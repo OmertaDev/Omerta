@@ -129,3 +129,13 @@ html[data-omerta-skin="retro"] #screen-main .retro-property-picker select {
   #retro-city-directory { flex:0 0 100%; min-width:0; }
   #retro-city-directory > summary { width:max-content; max-width:100%; }
 }
+@media (max-width:600px) {
+  html[data-omerta-skin="retro"] .crime-lock-frame {padding:14px;}
+  html[data-omerta-skin="retro"] .crime-lock-job {margin-bottom:10px;}
+  html[data-omerta-skin="retro"] .crime-lock-board {margin:10px 0;padding:10px 0;}
+  html[data-omerta-skin="retro"] .crime-lock-stages {margin-bottom:10px;}
+  html[data-omerta-skin="retro"] .crime-lock-sequence {margin:12px 0;}
+  html[data-omerta-skin="retro"] .crime-lock-begin {margin-bottom:8px;}
+  html[data-omerta-skin="retro"] .crime-lock-pad {min-height:58px;padding-block:6px;}
+  html[data-omerta-skin="retro"] .crime-lock-status {min-height:2.5em;}
+}

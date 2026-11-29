@@ -1,0 +1,42 @@
+# Retro UI coverage ledger
+
+These targets are existing native tabs or published route candidates, not new permissions. A tab smoke proves navigation only. For each family, verify its actual controls, named states, responsive layout and backend effects separately before approving production. Public/legal routes also need verified availability. This ledger pairs the delivered work with concrete remaining acceptance targets.
+
+| Surface family | Native tabs / public route candidates | Outcome and state to verify |
+| --- | --- | --- |
+| Start & identity | start profile /play | Guest/account identity preserved; sealed portrait explained separately from Character NFT and auction eligibility |
+| Onboarding & progression | start streets life /getting-started | Unaided discovery, result, win and reward claim measured separately; cooldown and unlock reasons |
+| Player sheet | profile life | Stale, depleted, next refill, account mismatch, pending updates |
+| City & travel | map city world | Origin/destination, route cost and lock reason; offline/stale snapshot; unknown geometry never fabricated |
+| Suburbs & City Home | map deeds estate | Visible ownership and access; no automatic claim from visiting; interior/exit and restart continuity |
+| Street jobs | streets | Cost before commit; study text accessible, conceal on entry; cancellation/pending/failure/cooldown explicitly distinct |
+| Fieldwork | desk fieldwork | Clue discovery ≠ qualification; errors retain notes; show unspoiled clue states and a non-color reading order |
+| Quests & story | fieldwork desk start | Prerequisites and reward state; branches protected; draft/review/publish permission distinct |
+| Cars & racing | garage races | Ownership, condition and irreversible salvage receipt; distinguish native pilot from live; no lost-wallet guesswork |
+| Gear & packing | garage fieldwork | Owned vs bound vs reserved vs consumed; exact amount and provenance; inventory limit and retry |
+| Crafting & Kitchen | kitchen fieldwork | Atomic consumptions and costs; sample pilot chain is not general availability; show blocked reasons |
+| Ports & logistics | port | Staged vs loaded vs underway vs delivered; handle partials, recovery, and replay without double debit |
+| Skill contests & PvP | pvp boxing law | Challenge is not acceptance; timer and stakes visible; avoid irreversible default action |
+| The Den & social play | den speakeasy stable races | Clear rules, costs, odds where applicable, and eligibility; no simulated UI can place a real wager |
+| Law & recovery | law pen | Explain why blocked, duration if known, irreversible outcomes and safe recovery; private records redacted |
+| Dynasty & estate | profile estate | Show what survives, who controls succession, re-entry and irrevocable loss; custody source precise |
+| Family & crew | family crew | Pending membership and role authority; free-credit eligibility ≠ personalized portrait; sane phone PNG path |
+| Coordination & operations | scores crew fieldwork | Authority, missed clocks, missing participants, reservation vs execution, outcome/receipt |
+| Contacts & social | wire discover family | Explicit audience; mute/block/report; timezone/chronology and read state |
+| Territory & rackets | map family world | Identify controller, contest status and expiry; do not equate preview map with live control |
+| Businesses | business empire | Booked vs paid; obligation and authority; no auto-settlement implied |
+| Bank & loans | loans streets portfolio | Available vs pending vs reserved; fee/rate basis; failed/returned/reconciled receipts |
+| Goods & services | market store desk | Expiration, fill/refund, inventory and settlement; no exchange balances presented as bank cash |
+| Street Deeds | deeds map | Eligibility not mint; paid and partnership are separate; equip/loss/release and pending chain rails explicit |
+| Character collectible | portfolio profile | Same confirmed wallet at bid time; stale voucher/reconciliation states; no export of generic image as personal |
+| Chain & wallet | portfolio deeds garage | Correct chain/wallet; waiting/rejected/dropped/replaced/confirmed; no auto-repeat; no claims while inactive |
+| OMR & Genesis | portfolio /sale | State by phase and chain finality; eligible ≠ allocated; distinguish in-game and onchain amounts |
+| Stock Token delivery | deeds portfolio /defi | Stock-price exposure not direct shares; allocated vs delivered; holds, quarantine and successor control when applicable |
+| ETH staking & yield | portfolio /defi | Pending vs claimable vs paid, deployment/funding/availability explicit; no APY or guaranteed rewards implied |
+| Liquidity & backing | market business /defi | Distinguish observable chain state from experimental/test/pending routes; no activation from a mockup |
+| Governance & city goals | family city world | Proposal vs vote vs execution, voting power, time remaining and exact change; show public/private audience |
+| Activity & growth | discover profile /arena | Human/agent and verified counts separate; activity window, empty and stale states; notification choices |
+| Agent & spectator surfaces | deck /play /arena | Stable machine errors and receipts unchanged; roles, rate-limit and auth requirements explicit |
+| Settlement & failure | start portfolio deeds | Loading, no result, interruption, stale, rollback and failed settlement; stable redaction; retain intent |
+| Public, legal & trust | / /wiki /sale /getting-started /terms /privacy /dmca | No artificial activity or active financial labels; signed-out, keyboard and static reading parity |
+| Settings & operator tools | deck profile /admin | No secrets in public screens; safe defaults and audit trails; user confirms consequential operations |
