@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
+import { PACING } from '../src/rules.js';
 if (process.env.DATABASE_URL) throw new Error('Retro verification requires a disposable local database.');
 const executablePath = process.env.CHROMIUM_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -62,6 +63,76 @@ try {
   const id=await picker.locator('option').nth(1).getAttribute('value');
   await picker.selectOption(id);
   await page.locator('#deed-property-detail').getByText(id,{exact:false}).first().waitFor();
+  // In the same local browser, follow the server-issued case without substituting any receipt.
+  const authHeaders={authorization:'Bearer '+token};
+  const me=async ()=>(await app.inject({method:'GET',url:'/v1/me',headers:authHeaders})).json().character;
+  const who=(await me()).id;
+  const readCase=async ()=>(await app.inject({method:'GET',url:'/v1/deeds/discovery?district=docks',headers:authHeaders})).json();
+  const detail=page.locator('#deed-property-detail');
+  const seedLevel=level=>app.pool.query("UPDATE characters SET respect=$1,loc='docks',energy=100,cash=100000 WHERE id=$2",[(level-1)**2*PACING.LEVEL_DIVISOR,who]);
+  const building='docks-0001';
+  const openDockFile=async ()=>{
+    await summary.waitFor();
+    const modal=page.locator('.modal-bg[data-managed-dialog]:visible');
+    if(await modal.count()){
+      assert.match(await modal.first().innerText(),/YOUR CASH IS EXPOSED/);
+      await page.keyboard.press('Escape');
+      await modal.first().waitFor({state:'hidden',timeout:5000});
+    }
+    await open('map');
+    await page.locator('[data-retro-deed-district="docks"]').click();
+    await picker.locator('option[value="'+building+'"]').waitFor({state:'attached'});
+    await picker.selectOption(building);
+    await detail.getByText(building,{exact:false}).first().waitFor();
+  };
+  const clickPost=async (selector,path)=>{
+    const sent=page.waitForResponse(r=>r.url()===origin+path&&r.request().method()==='POST');
+    await detail.locator(selector).click();
+    const res=await sent;
+    assert.equal(res.status(),200,await res.text());
+    return res.json();
+  };
+  await seedLevel(24);
+  await page.reload();
+  await openDockFile();
+  const locked=await me();
+  assert.equal(locked.level,24);
+  await detail.getByText(/cannot act right now/).waitFor();
+  assert.equal(await detail.locator('#deed-investigate,#deed-property-claim').count(),0);
+  assert.equal((await me()).energy,locked.energy);
+  assert.equal((await readCase()).buildings.find(b=>b.id===building).steps,0);
+  await seedLevel(25);
+  await page.reload();
+  await openDockFile();
+  assert.equal((await me()).level,25);
+  const hops=[];
+  for(let next=1;next<=4;next++){
+    const board=await readCase(), entry=board.buildings.find(b=>b.id===building), o=entry.objective;
+    assert(o?.actionId);
+    if(board.currentDistrict!==o.requiredDistrict){
+      const before=await me();
+      const reply=await clickPost('#deed-objective-travel','/v1/travel/'+o.requiredDistrict);
+      const after=await me();
+      assert.equal(reply.loc,o.requiredDistrict);
+      assert.equal(after.loc,o.requiredDistrict);
+      assert(reply.cost>0);
+      assert.equal(Number(before.cash)-Number(after.cash),reply.cost);
+      hops.push(reply.loc);
+      await detail.getByText(building,{exact:false}).first().waitFor();
+    }
+    const reply=await clickPost('#deed-investigate','/v1/deeds/investigate');
+    assert.equal(reply.steps,next);
+    assert.equal(reply.energySpent,board.config.energyPerStep);
+    await detail.getByText(new RegExp('Investigation '+next+'/4')).waitFor();
+  }
+  assert.deepEqual(hops,['foundry','canal','docks']);
+  const earned=await readCase();
+  assert.equal(earned.primaryClaimed,false,'Finishing the case must not automatically claim.');
+  await detail.locator('#deed-property-name').fill('Relay Row');
+  const deed=await clickPost('#deed-property-claim','/v1/deeds/claim');
+  assert.equal(deed.building.id,building);
+  assert.equal((await readCase()).primaryClaimed,true);
+  console.log('Retro Deed case: level-24 read only; 4 real objectives, 3 exact fare receipts, separate earned claim.');
   for(const w of [390,320]){
     await page.setViewportSize({width:w,height:844});
     for(const id of ['streets','map','deeds','family','garage','law','portfolio']){
