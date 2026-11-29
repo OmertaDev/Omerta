@@ -176,6 +176,53 @@ try {
   await page.goto(origin+'/?ui=classic');
   await page.locator('#tab-start.on').waitFor();
   assert.equal(await page.locator('#retro-city-directory').count(),0);
+  const returningToken=(await app.inject({method:'POST',url:'/v1/auth/guest'})).json().token;
+  assert.ok(returningToken);
+  const returningCharacter=await app.inject({method:'POST',url:'/v1/character',headers:{authorization:'Bearer '+returningToken},payload:{name:'Returning Retro'}});
+  assert.equal(returningCharacter.statusCode,200);
+  const installed=await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'});
+  try {
+    const returning=await installed.newPage();
+    returning.on('pageerror',e=>errors.push(e.message));
+    await returning.goto(origin+'/wiki',{waitUntil:'domcontentloaded'});
+    await returning.evaluate(async token=>{
+      await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      localStorage.setItem('omerta_token',token);
+      localStorage.setItem('omerta_tour2','1');
+      localStorage.setItem('omerta_welcomed','1');
+    },returningToken);
+    await returning.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    await returning.evaluate(async ()=>{
+      const name=(await caches.keys()).find(k=>k.startsWith('omerta-shell-'));
+      if(!name) throw Error('No installed shell cache');
+      const cache=await caches.open(name);
+      await cache.put('/retro-console.js?v=20261128-2',new Response('window.__staleRetroJS = true;',{headers:{'content-type':'application/javascript'}}));
+      await cache.put('/retro-console.css?v=20261128-2',new Response('html { --stale-retro: yes; }',{headers:{'content-type':'text/css'}}));
+    });
+    await returning.goto(origin+'/?ui=retro',{waitUntil:'domcontentloaded'});
+    await returning.locator('#retro-city-directory > summary').waitFor();
+    const actual=await returning.evaluate(()=>[
+      document.querySelector('script[src^="/retro-console.js"]')?.getAttribute('src'),
+      document.querySelector('link[href^="/retro-console.css"]')?.getAttribute('href'),
+    ]);
+    for(const url of actual) assert.match(url,/&client=[a-f0-9]{16}$/);
+    assert.equal(await returning.evaluate(()=>window.__staleRetroJS),undefined);
+    assert.equal(await returning.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--stale-retro')),'');
+    const shell=returning.locator('#retro-city-directory');
+    await shell.locator('summary').click();
+    await shell.locator('[data-retro-tab="map"]').click();
+    const atlas=returning.getByRole('navigation',{name:'District Atlas'});
+    await atlas.locator('[data-atlas-district="docks"]').click();
+    assert.equal(await returning.locator('[data-atlas-card="docks"]').evaluate(e=>e.matches(':focus')),true);
+    await returning.goto(origin+'/?ui=classic',{waitUntil:'domcontentloaded'});
+    await returning.locator('#tab-start.on').waitFor();
+    assert.equal(await returning.locator('#retro-city-directory').count(),0);
+    assert.equal(await returning.locator('html').getAttribute('data-omerta-skin'),null);
+    assert.equal(await returning.evaluate(()=>!!navigator.serviceWorker.controller),true);
+    assert.match(await returning.evaluate(async ()=>(await caches.match('/retro-console.js?v=20261128-2')).text()),/__staleRetroJS/);
+    console.log('Installed returning player: current Atlas works with old cached JS/CSS, classic fallback on same browser.');
+  } finally { await installed.close(); }
   assert.deepEqual(errors,[]);
   console.log('Retro: '+ids.length+' native destinations; 14 mobile destination checks; classic rollback unchanged.');
 } finally {
