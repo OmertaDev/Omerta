@@ -22,6 +22,69 @@
       navigate(id);
       directory.querySelector('summary')?.focus?.();
     }
+    function atlas(tab, districts) {
+      const positions = new Map([
+        ['docks',[15,22]], ['canal',[50,16]], ['neon',[85,22]],
+        ['brick',[17,76]], ['foundry',[50,65]], ['cathedral',[84,76]],
+      ]);
+      if (!tab || !districts.length) return;
+      const board = document.createElement('nav');
+      board.className = 'retro-atlas';
+      board.setAttribute('aria-label', 'District Atlas');
+      const caption = document.createElement('h2');
+      caption.textContent = 'District Atlas';
+      const legend = document.createElement('p');
+      legend.className = 'retro-atlas-legend';
+      legend.textContent = 'Borders only. Select a district to inspect its turf and properties.';
+      const graph = document.createElement('div');
+      graph.className = 'retro-atlas-plot';
+      const svg = name => document.createElementNS('http://www.w3.org/2000/svg',name);
+      const wires = svg('svg');
+      wires.setAttribute('viewBox','0 0 100 100');
+      wires.setAttribute('preserveAspectRatio','none');
+      wires.setAttribute('aria-hidden','true');
+      graph.append(wires);
+      const seen = new Set();
+      const placed = new Set(districts.filter(d => positions.has(d.id)).map(d => d.id));
+      for (const d of districts) {
+        const p = positions.get(d.id);
+        if (!placed.has(d.id)) continue;
+        for (const neighbour of Array.isArray(d.neighbours) ? d.neighbours : []) {
+          if (!placed.has(neighbour) || neighbour === d.id) continue;
+          const edge = [d.id,neighbour].sort().join(':');
+          if (seen.has(edge)) continue;
+          seen.add(edge);
+          const line = svg('line'), q = positions.get(neighbour);
+          for (const [k,v] of Object.entries({x1:p[0],y1:p[1],x2:q[0],y2:q[1]})) line.setAttribute(k,v);
+          line.setAttribute('data-atlas-edge',edge);
+          wires.append(line);
+        }
+      }
+      const other = document.createElement('div');
+      other.className = 'retro-atlas-other';
+      for (const d of districts) {
+        const target = [...tab.querySelectorAll('[data-atlas-card]')].find(c => c.dataset.atlasCard === d.id);
+        if (!target) continue;
+        const key = document.createElement('button');
+        key.type = 'button';
+        key.className = 'retro-atlas-district';
+        key.textContent = d.name;
+        key.dataset.atlasDistrict = d.id;
+        key.addEventListener('click', () => {
+          target.focus();
+          target.scrollIntoView({block:'nearest'});
+        });
+        const p = positions.get(d.id);
+        if (p) {
+          key.style.insetInlineStart = p[0] + '%';
+          key.style.insetBlockStart = p[1] + '%';
+          graph.append(key);
+        } else other.append(key);
+      }
+      board.append(caption,legend,graph);
+      if (other.childElementCount) board.append(other);
+      tab.prepend(board);
+    }
     function family(tab, state) {
       if (!tab || tab.querySelector('.retro-switchboard')) return;
       const panel = document.createElement('section');
@@ -126,6 +189,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family };
+    return { render, afterRender: render, family, atlas };
   };
 }());

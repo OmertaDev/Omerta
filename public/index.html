@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261128-2">
+<link rel="stylesheet" href="/retro-console.css?v=20261129-1">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261128-2"></script>
+<script src="/retro-console.js?v=20261129-1"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -9178,7 +9178,7 @@
       const who = d.holder ? `<b style="color:${d.holder.mine ? 'var(--neon)' : 'var(--gold)'}">${esc(d.holder.tag || d.holder.name)}</b>`
         : d.occupier ? `<span style="color:var(--bad)">${esc(d.occupier.name)}</span> <span class="chip">${d.occupier.strengthPct}% strength</span>`
         : '<span style="color:var(--dim)">nobody holds it</span>';
-      return `<div class="card" style="border-color:${accent}">
+      return `<div class="card" style="border-color:${accent}"${retroMap ? ` data-atlas-card="${esc(d.id)}" tabindex="-1"` : ''}>
         <span class="t">${esc(d.name)}</span> <span class="chip" style="border-color:${accent};color:${accent}">${label}</span>
         <div class="d" style="margin-top:3px">${who}</div>
         <div class="d" style="font-size:11px;color:var(--dim);margin-top:2px">${esc(d.perk || '')}</div>
@@ -9203,6 +9203,7 @@
       <div class="grid" style="margin-top:8px">${tiles}</div>
       ${powerBoard}
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:8px">Fight for turf from <b>The Family</b> tab — seize, declare a watch, or stake a sealed bid on contested ground.</div>`;
+    if (reply.code < 400) retroUX?.atlas?.(t, districts);
     t.querySelectorAll('[data-retro-deed-district]').forEach(button => {
       button.onclick = () => {
         if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;

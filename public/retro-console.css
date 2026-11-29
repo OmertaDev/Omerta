@@ -180,3 +180,39 @@ html[data-omerta-skin="retro"] .retro-switchboard h2 {margin:4px 0 10px;color:#f
   background:var(--retro-phosphor);
   border-color:#d7eeb1;
 }
+
+html[data-omerta-skin="retro"] .retro-atlas {
+  margin-block:4px 14px;
+  padding:10px;
+  border:1px solid #84976a;
+  background:#1a2417;
+  box-shadow:inset 0 0 0 3px #141811;
+}
+html[data-omerta-skin="retro"] .retro-atlas h2 {margin:0 0 4px;}
+.retro-atlas-legend {margin:0 0 8px;color:#c2d4b4;font:12px/1.5 var(--retro-mono);}
+.retro-atlas-plot {
+  position:relative;
+  height:clamp(210px,33vw,310px);
+  isolation:isolate;
+  border:1px solid #5d734f;
+  background-color:#121d13;
+  background-image:linear-gradient(#9cc97628 1px,transparent 1px),linear-gradient(90deg,#9cc97628 1px,transparent 1px),radial-gradient(ellipse at center,#35482a,transparent 68%);
+  background-size:16px 16px,16px 16px,auto;
+}
+.retro-atlas-plot svg {position:absolute;inset:0;width:100%;height:100%;z-index:-1;}
+.retro-atlas-plot line {stroke:#adc87e;stroke-width:2px;vector-effect:non-scaling-stroke;}
+.retro-atlas-district {
+  min-height:44px;
+  padding:4px 5px;
+  width:28%;
+  max-width:145px;
+  border:1px solid #96b575;
+  border-radius:4px;
+  color:#e8f3ce;
+  background:linear-gradient(#2a4324,#152513);
+  font:700 clamp(10px,2.1vw,15px)/1.25 var(--retro-mono);
+  cursor:pointer;
+}
+.retro-atlas-plot .retro-atlas-district {position:absolute;transform:translate(-50%,-50%);}
+.retro-atlas-other {display:flex;flex-wrap:wrap;gap:6px;margin-block-start:6px;}
+html[data-omerta-skin="retro"] [data-atlas-card]:focus {outline:2px solid #e6f7bd;outline-offset:2px;}

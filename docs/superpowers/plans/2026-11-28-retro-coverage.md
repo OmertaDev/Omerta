@@ -44,3 +44,7 @@ These targets are existing native tabs or published route candidates, not new pe
 ## Verified Family Switchboard slice
 
 The optional retro layout opens the existing Family roster, posts, turf, diplomacy, stronghold, Commission, foundation, charter and regalia drawers. Keyboard activation moves focus to the drawer summary; the original open state persists across reloads. A local Chromium test verified the empty recruitment screen, seeded one family in the disposable database, joined through the normal player UI and verified the resulting soldier role and roster after reload. A soldier cannot see the declare-war control. Founding, leadership actions, pending invitations, crew operations and the personalized portrait path are not qualified by this test.
+
+## Verified District Atlas slice
+
+The retro district map is a clickable schematic, not a travel command. All eight displayed connections were compared against the current six districts' actual server-provided borders in the browser. Keyboard selection focuses the matching territory card; its named link leads into existing Deed discovery, where selecting a real building opens its detail. Exact physical geography, traversable suburb/interior links, travel costs, and stale/offline action acceptance are not qualified here.
