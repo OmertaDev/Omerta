@@ -230,3 +230,59 @@ html[data-omerta-skin="retro"] .retro-deed-docket {
 .retro-docket-steps span {padding:3px 7px;color:#e1ceac;background:#171811;border:1px solid #776c51;font:700 11px/1.3 var(--retro-mono);}
 .retro-docket-steps span.recorded {color:#182011;background:#afcb7e;border-color:#c5dc9a;}
 .retro-docket-steps span.next {color:#f2deb5;border-color:#edc780;}
+
+/* Garage service console. Keep all content and controls in the native views. */
+html[data-omerta-skin="retro"] #tab-garage .native-garage {
+  --garage-bezel:1px solid #9c8b6b;
+  padding:clamp(10px,2vw,22px);
+  border:var(--garage-bezel);
+  border-top:3px solid #c9b58c;
+  border-radius:6px;
+  background:var(--retro-metal);
+  box-shadow:inset 0 0 0 3px #161812, 0 8px 18px #0006;
+  overflow-wrap:anywhere;
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-header,.ng-section-head) {flex-wrap:wrap;}
+html[data-omerta-skin="retro"] #tab-garage .ng-header {
+  border-bottom:1px solid #75664f;
+  padding-block-end:10px;
+}
+html[data-omerta-skin="retro"] #tab-garage .ng-account {gap:6px 10px;}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-kicker,.ng-tag,.ng-energy b,.ng-materials dd) {
+  font-family:var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-tag,.ng-materials,.ng-energy) {
+  color:var(--retro-green);
+  background:#131c12;
+  border:1px solid #82986a;
+  border-radius:3px;
+}
+html[data-omerta-skin="retro"] #tab-garage .ng-energy {
+  min-width:0;
+  padding:8px 12px;
+}
+html[data-omerta-skin="retro"] #tab-garage .ng-energy b {color:inherit;}
+html[data-omerta-skin="retro"] #tab-garage .ng-energy span {color:#bed3ad;}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-materials > div:first-child,.ng-materials > div:nth-child(3)) {padding-inline-start:10px;}
+html[data-omerta-skin="retro"] #tab-garage .ng-theft {
+  border:var(--garage-bezel);
+  padding:12px;
+  background:#1d2419;
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-recovery,.ng-unavailable,.ng-claim,.ng-item,.ng-recipes article,.ng-pending) {
+  border:var(--garage-bezel);
+  background:linear-gradient(150deg,#303025,#181d16 85%);
+  box-shadow:inset 0 1px #d8c49b35;
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-recovery,.ng-pending) {border-inline-start:3px solid var(--retro-brass);}
+html[data-omerta-skin="retro"] #tab-garage :is(.native-garage button,.native-garage summary,[data-cardo],[data-do="POST /v1/garage/boost"]) {min-height:44px;}
+html[data-omerta-skin="retro"] #tab-garage :is([data-ng-action="requestGta"],[data-ng-resume],[data-do="POST /v1/garage/boost"]):not(:disabled) {
+  border-color:#efc480;
+  color:#241809;
+  background:var(--retro-amber);
+  box-shadow:inset 0 1px #ffefb8;
+}
+@media (max-width:420px) {
+  html[data-omerta-skin="retro"] #tab-garage .ng-theft {grid-template-columns:minmax(0,1fr);}
+  html[data-omerta-skin="retro"] #tab-garage .ng-energy {align-items:flex-start;justify-self:start;}
+}
