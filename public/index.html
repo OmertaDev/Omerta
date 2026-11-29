@@ -1306,6 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
+<link rel="stylesheet" href="/retro-console.css?v=20261128-1">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1787,6 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
+<script src="/retro-console.js?v=20261128-1"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -9163,6 +9165,7 @@
       || !projections.current(stamp) || identity !== cityIdentity()) return;
     const b = reply.body || {};
     const districts = b.districts || [], powers = b.powers || [], season = b.season || {}, mine = b.mine || {};
+    const retroMap = document.documentElement.dataset.omertaSkin === 'retro';
     const seasonBanner = season.reckoning
       ? `<div class="card" style="border-color:#e0a800;background:linear-gradient(180deg,rgba(224,168,0,.08),transparent)"><span class="t">⚔ THE RECKONING</span> <span class="d">— the last week. Turf is cheap to challenge and contests settle fast — whatever you hold when the books close is what the city remembers.</span></div>`
       : `<div class="card"><span class="t">🗺 The City</span> <span class="chip">${esc(season.name || '')}</span> <span class="d">— ${mine.gangId ? `your family holds <b>${mine.districts}</b> of ${b.total} core districts.` : 'six core districts. join a family and take some ground.'}</span></div>`;
@@ -9185,6 +9188,7 @@
         ${d.sov ? `<div class="d" style="font-size:11px;margin-top:2px">🏰 ${esc(d.sov.name || 'stronghold')}${d.sov.ownerTag ? ' · ' + esc(d.sov.ownerTag) : ''}</div>` : ''}
         ${d.deeds ? `<div class="d" style="font-size:11px;margin-top:2px">🏠 ${d.deeds} street${d.deeds === 1 ? '' : 's'}${d.myDeed ? ` · <b style="color:var(--neon)">${esc(d.myDeed)}</b> is yours` : ''}</div>` : ''}
         <div class="d" style="font-size:10.5px;color:var(--dim);margin-top:3px">borders: ${d.neighbours ? d.neighbours.join(', ') : ''}</div>
+        ${retroMap ? `<button type="button" class="act retro-map-deeds" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>` : ''}
       </div>`;
     }).join('');
     const powerBoard = powers.length ? `<div class="card" style="margin-top:8px"><span class="t">Who holds the city</span>
@@ -9197,6 +9201,14 @@
       <div class="grid" style="margin-top:8px">${tiles}</div>
       ${powerBoard}
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:8px">Fight for turf from <b>The Family</b> tab — seize, declare a watch, or stake a sealed bid on contested ground.</div>`;
+    t.querySelectorAll('[data-retro-deed-district]').forEach(button => {
+      button.onclick = () => {
+        if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
+        if (deedPropertyActor !== me.id) { deedPropertyActor = me.id; deedPropertyNames.clear(); }
+        deedPropertyFocus = { district: button.dataset.retroDeedDistrict, buildingId: null };
+        setTab('deeds');
+      };
+    });
   }
 
   // ── STREET DEEDS — the map as property (the Monopoly layer). Claim a named, mapped plot of the world
@@ -9486,6 +9498,21 @@
       host.querySelectorAll('[data-deed-resume]').forEach(button => button.onclick = () =>
         openPropertyDistrict(button.dataset.deedResumeDistrict, button.dataset.deedResume));
       host.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { const el = ev.target.closest('[data-property]'); if (el) { ev.preventDefault(); inspect(el); } } };
+      if (document.documentElement.dataset.omertaSkin === 'retro') {
+        const label = document.createElement('label'); label.htmlFor = 'retro-deed-building'; label.textContent = 'Find a property by name or ID';
+        const picker = document.createElement('select'); picker.id = 'retro-deed-building';
+        const option = (value, name) => { const el = document.createElement('option'); el.value = value; el.textContent = name; return el; };
+        picker.append(option('', 'Choose a property'));
+        for (const building of atlas.buildings) picker.append(option(building.id, [building.street, building.id].filter(Boolean).join(' / ')));
+        picker.value = buildingId || '';
+        picker.onchange = () => {
+          if (!valid() || read !== propertyRead) return;
+          const building = atlas.buildings.find(item => item.id === picker.value);
+          if (building) showProperty(building);
+        };
+        const wrap = document.createElement('div'); wrap.className = 'retro-property-picker'; wrap.append(label, picker);
+        host.prepend(wrap);
+      }
       if (buildingId) { const p = atlas.buildings.find(x => x.id === buildingId); if (p) showProperty(p); }
     };
     $('#deed-atlas-open').onclick = () => openPropertyDistrict(me.loc);
@@ -14656,7 +14683,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   if (workspaceUX) uxModules.push(workspaceUX);
   for (const factory of [window.createOmertaFeedback, window.createOmertaProgression, window.createOmertaSocial, window.createOmertaNavigation,
     window.createOmertaInvestigation, window.createOmertaCoordination,
-    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere]) {
+    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {
     if (!factory) continue;
     try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; }
     catch (error) { console.warn('UI enhancement unavailable', error); }
