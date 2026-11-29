@@ -40,3 +40,7 @@ These targets are existing native tabs or published route candidates, not new pe
 | Settlement & failure | start portfolio deeds | Loading, no result, interruption, stale, rollback and failed settlement; stable redaction; retain intent |
 | Public, legal & trust | / /wiki /sale /getting-started /terms /privacy /dmca | No artificial activity or active financial labels; signed-out, keyboard and static reading parity |
 | Settings & operator tools | deck profile /admin | No secrets in public screens; safe defaults and audit trails; user confirms consequential operations |
+
+## Verified Family Switchboard slice
+
+The optional retro layout opens the existing Family roster, posts, turf, diplomacy, stronghold, Commission, foundation, charter and regalia drawers. Keyboard activation moves focus to the drawer summary; the original open state persists across reloads. A local Chromium test verified the empty recruitment screen, seeded one family in the disposable database, joined through the normal player UI and verified the resulting soldier role and roster after reload. A soldier cannot see the declare-war control. Founding, leadership actions, pending invitations, crew operations and the personalized portrait path are not qualified by this test.

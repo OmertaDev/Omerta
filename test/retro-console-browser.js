@@ -60,6 +60,37 @@ try {
       assert(size[1]<=size[0]+1,id+': page overflows at '+w+' ('+size[1]+')');
     }
   }
+  {
+    await open('family');
+    await page.getByRole('heading',{name:'Family Switchboard',exact:true}).waitFor();
+    assert.equal(await page.getByText('no families yet',{exact:false}).count(),1);
+    await app.pool.query("INSERT INTO gangs (id,name,tag) VALUES ('retro-family','Relay Family','RLY')");
+    await page.reload();
+    await open('family');
+    const outfit=page.locator('#tab-family [data-join]').first();
+    const outfitId=await outfit.getAttribute('data-join');
+    const joined=page.waitForResponse(r=>r.url()===origin+'/v1/gangs/'+outfitId+'/join'&&r.request().method()==='POST');
+    await outfit.click();
+    assert.equal((await joined).status(),200);
+    const membership=(await app.inject({method:'GET',url:'/v1/me',headers:{authorization:'Bearer '+token}})).json().character.gang;
+    assert.equal(membership.id,outfitId);
+    assert.equal(membership.role,'soldier');
+    const relay=page.getByRole('navigation',{name:'Family channels'});
+    const roster=relay.getByRole('button',{name:'Roster',exact:true});
+    await roster.focus();
+    await page.keyboard.press('Enter');
+    const drawer=page.locator('#tab-family [data-sect="fam-members"]');
+    assert(await drawer.evaluate(el=>el.open));
+    assert(await drawer.locator('summary').evaluate(el=>el===document.activeElement));
+    await drawer.getByText('Retro Test Player',{exact:true}).waitFor();
+    assert.match(await page.locator('#tab-family h2').filter({hasText:'you are soldier'}).first().textContent(),/soldier/);
+    assert.equal(await page.locator('#tab-family #war-go').count(),0);
+    await page.reload();
+    await open('family');
+    await page.locator('#tab-family [data-sect="fam-members"][open]').waitFor();
+    assert.equal(await page.locator('#tab-family [data-retro-family-channel="fam-members"]').getAttribute('aria-controls'),'retro-fam-members');
+    console.log('Family Switchboard: real enrollment, role, roster, keyboard channel, and reload persistence.');
+  }
   await page.goto(origin+'/?ui=classic');
   await page.locator('#tab-start.on').waitFor();
   assert.equal(await page.locator('#retro-city-directory').count(),0);

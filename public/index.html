@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261128-1">
+<link rel="stylesheet" href="/retro-console.css?v=20261128-2">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261128-1"></script>
+<script src="/retro-console.js?v=20261128-2"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -2535,7 +2535,7 @@
   let me = null, rules = null, ws = null, session = null;
   let _businessDesk = null, _businessDeskEpoch = 0;
   let streetActionReadyAt = 0;
-  let feedbackUX = null;
+  let feedbackUX = null, retroUX = null;
   const uxModules = [];
   // Optional presentation modules never grant actions or replace server decisions.
   function uxCall(method, ...args) {
@@ -8539,6 +8539,7 @@
         <h2 style="margin-top:14px">Found Your Own <span class="d" style="font-size:11px">($${fmt(rules?.family?.foundCost || 25000)} — level-gated)</span></h2>
         <input id="g-name" placeholder="family name" size="18"> <input id="g-tag" placeholder="TAG" size="5">
         <button class="act" id="g-found">found it</button>`;
+      retroUX?.family?.(t, 'recruit');
       t.querySelectorAll('[data-join]').forEach((b) => b.onclick = () =>
         act('POST', `/v1/gangs/${b.dataset.join}/join`, {}).then(() => renderFamily()));
       t.querySelector('#g-found').onclick = () =>
@@ -8547,7 +8548,7 @@
     }
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
     const rost = (await api('GET', '/v1/roster')).body;
-    if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; return; }
+    if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; retroUX?.family?.(t, 'unavailable'); return; }
     const com = (await api('GET', '/v1/commission')).body || {};
     const tkb = (await api('GET', '/v1/commission/ticker')).body || {};
     const mySeat = (com.seats || []).find((s) => s.name === g.name);
@@ -8743,6 +8744,7 @@
         <div style="margin-top:4px"><input id="fam-rename" placeholder="new family name" size="16"> <input id="fam-retag" placeholder="TAG" size="5" maxlength="4"> <button class="act" id="fam-rename-go">rename the family (${rules?.seals?.renameOmr ?? ''} $OMR)</button></div></div>` : ''}`)}
 
       <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" style="border-color:var(--blood)">walk away from the family</button></div>`;
+    retroUX?.family?.(t, 'member');
     wireSects(t);
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
@@ -14685,7 +14687,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     window.createOmertaInvestigation, window.createOmertaCoordination,
     window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {
     if (!factory) continue;
-    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; }
+    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; if (factory === window.createOmertaRetroConsole) retroUX = module; }
     catch (error) { console.warn('UI enhancement unavailable', error); }
   }
   // The shell reveals optional controls without replacing their original action handlers.

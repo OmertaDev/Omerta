@@ -139,3 +139,44 @@ html[data-omerta-skin="retro"] #screen-main .retro-property-picker select {
   html[data-omerta-skin="retro"] .crime-lock-pad {min-height:58px;padding-block:6px;}
   html[data-omerta-skin="retro"] .crime-lock-status {min-height:2.5em;}
 }
+
+/* The Family instrument treats its existing drawers as a patch panel. */
+html[data-omerta-skin="retro"] .retro-switchboard {
+  border:1px solid #a3916a;
+  border-top:3px solid #c2ae81;
+  border-radius:5px;
+  margin-block:4px 18px;
+  padding:14px;
+  background:linear-gradient(135deg,#302d21,#181a13 77%);
+  box-shadow:inset 0 0 0 3px #1b1a14, 0 4px 12px #0007;
+}
+html[data-omerta-skin="retro"] .retro-switchboard h2 {margin:4px 0 10px;color:#f2deb2;}
+.retro-switchboard-line {
+  width:max-content;
+  max-width:100%;
+  padding:4px 8px;
+  color:#dcf4ad;
+  background:#111a0e;
+  border:1px solid #65734a;
+  font:700 11px/1.3 var(--retro-mono);
+  letter-spacing:.12em;
+}
+.retro-switchboard nav {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(105px,100%),1fr));
+  gap:6px;
+}
+.retro-switchboard nav button {
+  min-height:44px;
+  color:#efdab2;
+  background:var(--retro-key);
+  border:1px solid #a3916a;
+  border-radius:3px;
+  font:700 12px/1.3 var(--retro-mono);
+  cursor:pointer;
+}
+.retro-switchboard nav button[aria-expanded="true"] {
+  color:#19200e;
+  background:var(--retro-phosphor);
+  border-color:#d7eeb1;
+}

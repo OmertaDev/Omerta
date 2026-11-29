@@ -22,6 +22,51 @@
       navigate(id);
       directory.querySelector('summary')?.focus?.();
     }
+    function family(tab, state) {
+      if (!tab || tab.querySelector('.retro-switchboard')) return;
+      const panel = document.createElement('section');
+      panel.className = 'retro-switchboard';
+      panel.setAttribute('aria-labelledby', 'retro-family-title');
+      const line = document.createElement('div');
+      line.className = 'retro-switchboard-line';
+      line.textContent = state === 'member' ? 'MEMBER LINE' : state === 'recruit' ? 'RECRUITMENT LINE' : 'RECORD UNAVAILABLE';
+      const title = document.createElement('h2');
+      title.id = 'retro-family-title';
+      title.textContent = 'Family Switchboard';
+      panel.append(line, title);
+      const channels = [
+        ['fam-members', 'Roster'], ['fam-roster', 'Posts'],
+        ['fam-war', 'Turf'], ['fam-diplomacy', 'Diplomacy'],
+        ['fam-sov', 'Strongholds'], ['fam-commission', 'Commission'],
+        ['fam-foundation', 'Foundation'], ['fam-charter', 'Charter'],
+        ['fam-regalia', 'Regalia'],
+      ];
+      const panelNav = document.createElement('nav');
+      panelNav.setAttribute('aria-label', 'Family channels');
+      for (const [id, label] of channels) {
+        const drawer = tab.querySelector('[data-sect="' + id + '"]');
+        const summary = drawer?.querySelector('summary');
+        if (!summary) continue;
+        drawer.id = 'retro-' + id;
+        const key = document.createElement('button');
+        key.type = 'button';
+        key.dataset.retroFamilyChannel = id;
+        key.textContent = label;
+        key.setAttribute('aria-controls', drawer.id);
+        const sync = () => key.setAttribute('aria-expanded', String(drawer.open));
+        sync();
+        drawer.addEventListener('toggle', sync);
+        key.addEventListener('click', () => {
+          drawer.open = true;
+          sync();
+          summary.focus();
+          summary.scrollIntoView({ block: 'nearest' });
+        });
+        panelNav.append(key);
+      }
+      if (panelNav.childElementCount) panel.append(panelNav);
+      tab.prepend(panel);
+    }
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -81,6 +126,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render };
+    return { render, afterRender: render, family };
   };
 }());
