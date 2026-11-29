@@ -98,6 +98,10 @@ try {
   const locked=await me();
   assert.equal(locked.level,24);
   await detail.getByText(/cannot act right now/).waitFor();
+  const docket=detail.getByRole('region',{name:'Property case file'});
+  await docket.getByRole('progressbar',{name:'Investigation progress'}).waitFor();
+  assert.equal(await docket.getByRole('progressbar').getAttribute('value'),'0');
+  assert.equal(await docket.getByText('Read only',{exact:true}).count(),1);
   assert.equal(await detail.locator('#deed-investigate,#deed-property-claim').count(),0);
   assert.equal((await me()).energy,locked.energy);
   assert.equal((await readCase()).buildings.find(b=>b.id===building).steps,0);
@@ -124,9 +128,11 @@ try {
     assert.equal(reply.steps,next);
     assert.equal(reply.energySpent,board.config.energyPerStep);
     await detail.getByText(new RegExp('Investigation '+next+'/4')).waitFor();
+    assert.equal(await docket.getByRole('progressbar').getAttribute('value'),String(next));
   }
   assert.deepEqual(hops,['foundry','canal','docks']);
   const earned=await readCase();
+  assert.equal(await docket.getByText('Claim earned',{exact:true}).count(),1);
   assert.equal(earned.primaryClaimed,false,'Finishing the case must not automatically claim.');
   await detail.locator('#deed-property-name').fill('Relay Row');
   const deed=await clickPost('#deed-property-claim','/v1/deeds/claim');

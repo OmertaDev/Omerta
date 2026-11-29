@@ -54,3 +54,5 @@ The local browser now also verifies a full investigation for Docks house docks-0
 ## Installed browser compatibility
 
 A separate Chromium browser context with a controlling service worker, old cached retro script/style URLs and a restored guest session loaded current content-tagged assets and opened Docks through the Atlas at 390 px. Switching the same browser back to classic removed the retro directory and theme while the original cache entries remained. This is a local UI fallback rehearsal, not a Render rollback; rerun against the final candidate, including any newly mounted City/Home dependencies.
+
+The retro Deed view now has a labeled case-file region, a native progress meter, an evidence strip, and explicit read-only, travel, blocked, earned and claimed states. It reflects existing discovery responses, never adds eligibility, and does not expose future evidence or intermingle paid and partnership allocation UI. Chromium asserted read-only and zero progress at level 24, all four progress updates, and claim-earned before the distinct in-game claim.

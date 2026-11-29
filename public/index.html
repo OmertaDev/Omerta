@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261129-1">
+<link rel="stylesheet" href="/retro-console.css?v=20261129-2">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -9448,7 +9448,20 @@
         const away = requiredDistrict && discovery.currentDistrict !== requiredDistrict;
         const fareKnown = rules?.travelCost != null && Number.isFinite(Number(rules.travelCost));
         const canTravel = away && fareKnown && districts.some(d => d.id === requiredDistrict);
-        detail.innerHTML = `<span class="t">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>
+        const caseTotal = Number(config.stepsRequired), caseDone = Number(entry.steps || 0);
+        const showDocket = document.documentElement.dataset.omertaSkin === 'retro'
+          && Number.isInteger(caseTotal) && caseTotal > 0 && caseTotal <= 12
+          && Number.isInteger(caseDone) && caseDone >= 0 && caseDone <= caseTotal;
+        const caseState = p.claimed || entry.claimed ? 'Claimed' : discovery.primaryClaimed ? 'Primary claim used'
+          : !discovery.actorEligible ? 'Read only' : entry.qualified ? 'Claim earned'
+          : away ? 'Travel required' : objective?.canAct && entry.canInvestigate ? 'Lead available' : 'Lead blocked';
+        const docket = showDocket ? `<section class="retro-deed-docket" aria-labelledby="retro-deed-docket-title">
+          <div class="retro-docket-strip"><h3 id="retro-deed-docket-title">Property case file</h3><span class="retro-docket-state">${caseState}</span></div>
+          <progress aria-label="Investigation progress" max="${caseTotal}" value="${caseDone}">${caseDone} of ${caseTotal}</progress>
+          <div class="retro-docket-steps" aria-hidden="true">${Array.from({length:caseTotal},(_,i) =>
+            `<span class="${i < caseDone ? 'recorded' : i === caseDone && discovery.actorEligible && !entry.claimed && !p.claimed && !discovery.primaryClaimed ? 'next' : ''}">${String(i+1).padStart(2,'0')}</span>`).join('')}</div>
+        </section>` : '';
+        detail.innerHTML = `${docket}<span class="t">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>
           <div class="d">${p.claimed || entry.claimed ? `Already claimed: ${esc(entry.street || p.street || 'this permanent property')}${p.tokenId ? ' · deed ' + esc(p.tokenId) : ''}.` : `Investigation ${Number(entry.steps || 0)}/${config.stepsRequired}${entry.qualified ? ' · claim earned' : ''}.`}</div>
           ${!(p.claimed || entry.claimed) && !discovery.primaryClaimed ? `
             ${entry.legacyReset ? '<p class="d">This property now requires a complete investigation; earlier visits do not replace its evidence.</p>' : ''}
