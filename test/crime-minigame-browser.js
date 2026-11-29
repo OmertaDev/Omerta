@@ -45,7 +45,11 @@ try {
     if (request.method() === 'POST' && /\/v1\/crimes\/[^/?]+$/.test(new URL(request.url()).pathname)) attempts.push(request.postDataJSON());
   });
   const openStreets = async () => {
-    await page.goto(`http://127.0.0.1:${app.server.address().port}`, { waitUntil: 'domcontentloaded' });
+    const variant = process.env.OMERTA_UI_VARIANT === 'retro' ? '/?ui=retro' : '/';
+    await page.goto(`http://127.0.0.1:${app.server.address().port}${variant}`, { waitUntil: 'domcontentloaded' });
+    if (variant !== '/') {
+      await page.locator('html[data-omerta-skin="retro"]').waitFor({ state: 'attached' });
+    }
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.evaluate(() => document.querySelectorAll('.modal-bg:not(.hidden)').forEach(node => node.classList.add('hidden')));
     await page.locator('#btn-jump').click(); await page.locator('#jump-q').fill('streets');
