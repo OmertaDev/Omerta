@@ -72,3 +72,7 @@ The signed-in profile now starts with actual Health/Energy/Nerve meters, wallet 
 ## Verified Streets Bank Counter slice
 
 The retro Streets board exposes pocket cash, total banked, the cleared portion, and lootable cash in transit with the original amount, deposit, and withdraw controls. Transit is still withdrawable under existing bank rules. Chromium at 390 and 1440 px exercised the zero-write keyboard shortcut, native deposit/withdraw/refusal receipts, canonical amounts, refresh/reload, and clearing after a controlled local clock change. Bank focus clears the mobile job tray from the viewport without changing its controls. No PostgreSQL, real funds, wallet, Loans, or production proof.
+
+## Verified Loans Credit Ledger slice
+
+The Loans screen splits active player debt from money owed to the player and shows listed offers separately. The House window, Paper Market, warnings, and native credit actions remain distinct. The 390 and 1440 px Chromium tests seeded a real server-side offer, accepted it in the native borrower UI, confirmed the same $6,000 obligation on both sides, repaid through the native control, verified no duplicate writes and reopened after reload with no debt. Keyboard shortcuts do not submit actions. Classic loan controls remain available. Offer creation through the browser, collateral, delinquency, collection, house markers, and paper purchases were not qualified here.

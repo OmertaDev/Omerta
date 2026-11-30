@@ -397,3 +397,26 @@ html[data-omerta-skin="retro"] #tab-streets #bank-amt {scroll-margin-top:165px}
 @media(max-width:760px) {
   html[data-omerta-skin="retro"] #tab-streets:has(.retro-bank-counter:focus-within) #ux-action-pocket:not(:focus-within) {visibility:hidden}
 }
+
+/* Credit Ledger uses existing peer-to-peer loan controls and cleared loan-board responses. */
+html[data-omerta-skin="retro"] #tab-loans .retro-credit-ledger {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);
+}
+.retro-credit-ledger h2 {margin:0}
+.retro-credit-ledger dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 0}
+.retro-credit-ledger dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-credit-ledger dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-credit-ledger dd {font:700 clamp(12px,3.2vw,18px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-credit-ledger dl > div:first-child dd {color:#f3d7a3}
+.retro-credit-note {margin:8px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-credit-ledger nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-credit-ledger button {
+  min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer;
+}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans :is([data-retro-loan-target], #ln-amt) {scroll-margin-top:130px}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans .card {overflow-wrap:anywhere}
+@media(max-width:540px) {.retro-credit-ledger nav {grid-template-columns:repeat(2,minmax(0,1fr))}}

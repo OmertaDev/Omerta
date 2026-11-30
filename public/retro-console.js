@@ -284,6 +284,56 @@
       }
     }
 
+    function loans(tab, board, me) {
+      const offerTitle = tab.querySelector('[data-retro-loan-target="offers"]');
+      const bookTitle = tab.querySelector('[data-retro-loan-target="book"]');
+      const amount = tab.querySelector('#ln-amt');
+      if (!offerTitle || !bookTitle || !amount || !me || tab.querySelector('.retro-credit-ledger')) return;
+      const section = document.createElement('section');
+      section.className = 'retro-credit-ledger';
+      section.setAttribute('aria-labelledby','retro-credit-ledger-title');
+      section.innerHTML = '<p class="retro-record-kicker">LENDING DESK / IN-GAME CASH</p>'
+        + '<h2 id="retro-credit-ledger-title">Credit Ledger</h2><dl>'
+        + '<div><dt>You owe</dt><dd data-retro-loan-debt></dd></div>'
+        + '<div><dt>Owed to you</dt><dd data-retro-loan-receivable></dd></div>'
+        + '<div><dt>Listed offers</dt><dd data-retro-loan-offers></dd></div>'
+        + '</dl><p class="retro-credit-note"></p><nav aria-label="Lending desk shortcuts"></nav>';
+      const active = Array.isArray(board?.active) ? board.active : null;
+      const sum = role => active?.filter(loan=>loan.role===role).reduce(
+        (total, loan) => total+Number(loan.owed),0);
+      const cash = value => Number.isFinite(value) ? '$'+value.toLocaleString('en-US') : 'Unavailable';
+      section.querySelector('[data-retro-loan-debt]').textContent = cash(sum('borrower'));
+      section.querySelector('[data-retro-loan-receivable]').textContent = cash(sum('lender'));
+      section.querySelector('[data-retro-loan-offers]').textContent = Array.isArray(board?.offers)
+        ? String(board.offers.length) : 'Unavailable';
+      const overdue = active?.filter(loan=>loan.role==='borrower' && loan.overdue).length;
+      section.querySelector('.retro-credit-note').textContent = overdue
+        ? 'Overdue player debt: '+overdue+'. Check Your Book.'
+        : 'Player loans only. House markers are shown separately.';
+      offerTitle.id = 'retro-loan-offers';
+      bookTitle.id = 'retro-loan-book';
+      const paper = tab.querySelector('[data-retro-loan-target="paper"]');
+      for (const [label,target] of [['Browse offers',offerTitle],['Post an offer',amount],['View your book',bookTitle],['Paper market',paper]]) {
+        if (!target) continue;
+        if (target.tagName === 'H2') target.tabIndex = -1;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click',()=>{
+          if (!target.isConnected) return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        section.querySelector('nav').append(button);
+      }
+      for (const [id,label] of [['ln-amt','Loan principal'],['ln-rate','Interest rate as a decimal'],['ln-hours','Term in hours'],['ln-to','Offer recipient'],['ln-coll','Minimum car value'],['ln-collomr','OMR collateral'],['house-amt','House marker amount']]) {
+        tab.querySelector('#'+id)?.setAttribute('aria-label',label);
+      }
+      tab.classList.add('retro-loans');
+      if ((me.wanted || me.welsher) && tab.firstElementChild) tab.firstElementChild.after(section);
+      else tab.prepend(section);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -346,6 +396,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans };
   };
 }());
