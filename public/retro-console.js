@@ -186,6 +186,53 @@
       entry.textContent = 'Choose a street job';
     }
 
+
+    function profile(tab, me) {
+      if (!tab?.querySelector('.msp-banner') || !me?.id) return;
+      let panel = tab.querySelector('.retro-player-record');
+      if (!panel) {
+        panel = document.createElement('section');
+        panel.className = 'retro-player-record';
+        panel.setAttribute('aria-labelledby', 'retro-player-record-title');
+        panel.innerHTML = '<p class="retro-record-kicker">PERSONAL FILE / CURRENT STATUS</p><h2 id="retro-player-record-title">Player Record</h2>'
+          + '<p class="retro-record-status"></p><dl class="retro-record-readings"></dl><nav aria-label="Profile tools"></nav>';
+        const readings = panel.querySelector('dl');
+        for (const [id, label] of [['health','Health'], ['energy','Energy'], ['nerve','Nerve']]) {
+          const group = document.createElement('div'), name = document.createElement('dt'), data = document.createElement('dd');
+          const value = document.createElement('span'), bar = document.createElement('meter');
+          name.textContent = label;
+          bar.dataset.retroPlayerStat = id;
+          bar.setAttribute('aria-label', label);
+          data.append(value, bar);
+          group.append(name, data);
+          readings.append(group);
+        }
+        const controls = panel.querySelector('nav');
+        for (const [label, action] of [
+          ['Edit my story', () => { const bio = tab.querySelector('#prof-bio'); bio?.focus(); }],
+          ['View estate', () => navigate('estate')],
+        ]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.addEventListener('click', action);
+          controls.append(button);
+        }
+        tab.prepend(panel);
+      }
+      const identity = Number(me.jailSeconds) > 0 ? 'In lockup' : Number(me.hospSeconds) > 0 ? 'Recovering in hospital' : '';
+      const wallet = me.wallet ? 'Wallet linked' : 'Wallet not linked';
+      panel.querySelector('.retro-record-status').textContent = [identity,wallet].filter(Boolean).join(' · ');
+      for (const [id, cap] of [['health',null],['energy','maxEnergy'],['nerve','maxNerve']]) {
+        const meter = panel.querySelector('[data-retro-player-stat="' + id + '"]');
+        const amount = me[id], limit = cap ? me[cap] : 100, known = Number.isFinite(amount) && Number.isFinite(limit) && limit > 0;
+        meter.hidden = !known;
+        meter.previousElementSibling.textContent = known ? amount + ' / ' + limit : 'Unavailable';
+        if (known) { meter.max = limit; meter.value = amount; meter.setAttribute('aria-valuetext', amount + ' of ' + limit); }
+        else { meter.removeAttribute('value'); meter.removeAttribute('max'); meter.removeAttribute('aria-valuetext'); }
+      }
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -199,6 +246,7 @@
       screen.dataset.retroSurface = currentTab || 'start';
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
+      if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);
       if (!directory) {
         directory = document.createElement('details');
         directory.id = 'retro-city-directory';
@@ -247,6 +295,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas };
+    return { render, afterRender: render, family, atlas, profile };
   };
 }());

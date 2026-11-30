@@ -64,3 +64,7 @@ The retro Streets screen now includes a Street Wire desk with live Nerve and Hea
 ## Verified First Week dossier slice
 
 Start Here presents the existing server-backed Make Your Bones checklist as a case file. Only the next active First Job card gets the three-step strip and one direct Street Jobs CTA; later ready tasks still come from the server. In fresh isolated Chromium profiles at 390 px and 1440 px, the visible guest flow created a new character (no seeded authentication or player stats), showed the checklist without requiring a tour, routed through the real job and lock input, and recorded one result per player. Winning paths required a separate native onboarding claim and displayed 1 complete on reload. Desktop's winning roll was controlled in the fixture; no user-study or real retention conclusion. Wallet linking, further first-week milestones, and production are not qualified by this slice.
+
+## Verified Player Record slice
+
+The signed-in profile now starts with actual Health/Energy/Nerve meters, wallet link status only, a profile editor jump, and an Estate shortcut. The 390px and 1440px browser runs compare numbers and caps to canonical rules/player data, read a sealed portrait, exercise the real bio save and reload, verify a local lockup condition, and open the Estate without wallet, mint, or estate mutations. Revealed portraits, linked-wallet verification, publishing/recruitment, and succession are separate scope.

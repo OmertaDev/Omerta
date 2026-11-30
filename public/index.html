@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-5">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-6">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-5"></script>
+<script src="/retro-console.js?v=20261130-6"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -10473,6 +10473,7 @@ async function renderStart() {
       catch { toast(link); } // no clipboard permission → show it instead
     };
     // IDENTITY — save your "about me" (free, status text)
+    if (currentTab === 'profile') retroUX?.profile?.(t, me);
     const bs = t.querySelector('#prof-bio-save');
     if (bs) bs.onclick = () => act('POST', '/v1/identity/bio', { bio: t.querySelector('#prof-bio').value }).then(() => renderProfile());
     // THE DISPATCH — opt into / update the email digest

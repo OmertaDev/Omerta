@@ -353,3 +353,23 @@ html[data-omerta-skin="retro"] #tab-start .start-next-card .prime:not(:disabled)
   html[data-omerta-skin="retro"] #tab-start .start-next-card .prime {width:100%}
   .retro-first-job-steps li::before {display:block;margin:0 0 .3em}
 }
+
+/* Profile instrument panel. Existing identity, portrait, share and editor stay native. */
+html[data-omerta-skin="retro"] #tab-profile .retro-player-record {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);box-shadow:inset 0 0 0 3px #181b13;
+}
+.retro-record-kicker {margin:0 0 3px;color:var(--retro-brass);font:700 10px/1.4 var(--retro-mono);letter-spacing:.14em}
+.retro-player-record h2 {margin:0}
+.retro-record-status {margin:5px 0 8px;color:#d0ddbd;font-size:13px}
+.retro-record-readings {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-record-readings > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-record-readings dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-record-readings dd {font:700 clamp(11px,2.8vw,16px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-record-readings meter {width:100%;height:9px;margin-block-start:4px;vertical-align:top}
+.retro-record-readings meter::-webkit-meter-optimum-value {background:#b0d776}
+.retro-player-record nav {display:flex;flex-wrap:wrap;gap:6px;margin-block-start:10px}
+.retro-player-record button {padding:5px 10px;min-height:44px;border:1px solid #ac996f;border-radius:4px;background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-profile .msp-h {color:#f3d7a3;background:#26291f;border-color:#6c604a}
+html[data-omerta-skin="retro"] #tab-profile .msp-box {background:#1b2118;border-color:#71664f;overflow-wrap:anywhere}
+html[data-omerta-skin="retro"] #tab-profile #prof-bio {scroll-margin-top:125px}
