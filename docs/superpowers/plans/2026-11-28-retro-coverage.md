@@ -84,3 +84,7 @@ The retro Black Market shows location and live matching counts with thumb-sized 
 ## Verified Estate Register slice
 
 The register displays the account property tier, past spend, next tier cost, and household wages in in-game OMR. Named keyboard jumps do not act. At 390 and 1440 px Chromium verified no estate initially, the native purchase of a Safe House for exactly 240 in-game OMR once, the updated tier/price, household navigation, persistence after reload, and intact classic controls. Succession, wages, staffing, auction settlement, and chain ownership were not qualified.
+
+## Verified Business Control Desk styling
+
+The retro skin restyles the native six-stage desk, balance tiles, section controls, and cash ledger. The underlying component, consent, recovery, and mutation handlers are unchanged. With the existing disposable in-memory business fixture, Chromium at 390 and 1440 px verified the native scoped cash ledger, keyboard focus, a single $1,000 purchase of the exact junker, the updated cash balance and garage custody, and unchanged classic controls. This run did not repeat the complete supply-to-reinvestment loop or verify paid production functions.
