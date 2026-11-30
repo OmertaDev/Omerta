@@ -88,3 +88,7 @@ The register displays the account property tier, past spend, next tier cost, and
 ## Verified Business Control Desk styling
 
 The retro skin restyles the native six-stage desk, balance tiles, section controls, and cash ledger. The underlying component, consent, recovery, and mutation handlers are unchanged. With the existing disposable in-memory business fixture, Chromium at 390 and 1440 px verified the native scoped cash ledger, keyboard focus, a single $1,000 purchase of the exact junker, the updated cash balance and garage custody, and unchanged classic controls. This run did not repeat the complete supply-to-reinvestment loop or verify paid production functions.
+
+## Verified Empire Front Office slice
+
+The retro Empire separates money still in front tills, upkeep owed, and the posted hourly rate. It retains all native gate states and monetary controls, and places read-only keyboard jumps ahead of the boards. Chromium at 390 and 1440 px matched the amounts to real server responses, submitted one native collection against a disposable owned laundromat, confirmed higher pocket cash and a cleared till after reload, and retained classic behavior. Front acquisitions via browser, upheaval, raids, safehouse refusal, recurring recovery, and production are separate cases.

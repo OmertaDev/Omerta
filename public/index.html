@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-11">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-12">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-10"></script>
+<script src="/retro-console.js?v=20261130-12"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -12228,7 +12228,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   async function renderEmpire() {
     const t = $('#tab-empire');
     await refresh();
-    const owned = (await api('GET', '/v1/business')).body?.businesses || [];
+    const frontsReply = await api('GET', '/v1/business');
+    const owned = frontsReply.body?.businesses || [];
     const cat = (await api('GET', '/v1/catalog')).body?.businesses || [];
     const ownedKinds = new Set(owned.map((b) => b.kind));
     const emp = rules?.empire || {};
@@ -12258,7 +12259,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">lifetime cash washed through your own fronts, back when the wash years ran — $${fmt(me.launderer.washed || 0)} <span style="color:var(--dim)">(a closed book: laundering is history, the title survives death)</span>
         ${(me.frontTitles || []).map((x) => `<span class="chip good">${x}</span>`).join(' ')}
         · <a href="#" id="launderer-board">the biggest money-men →</a></div><div id="launderer-lb"></div></div>` : ''}
-      <h2>Your Fronts (${owned.length})
+      <h2 data-retro-empire-target="fronts">Your Fronts (${owned.length})
         <button class="act" data-do="POST /v1/business/collect" style="margin-left:8px"${groundOff('The take')}>collect all</button>
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
       ${owned.length ? `<div class="grid">${owned.map((b) => `
@@ -12282,7 +12283,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">force a rival's front to sell to you ($${fmt(rules?.empire?.takeover?.fee || 0)} fee, burns win or lose; lvl ${rules?.empire?.takeover?.minLevel || 20}+, you can't already run that kind)</div>
         <input id="biz-takeover-id" placeholder="rival front id" size="24"> <button class="act" id="biz-takeover-go"${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : ' disabled'}>${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : `🔒 lvl ${rules?.empire?.takeover?.minLevel || 20}+ — `}muscle in</button></div>
 
-      <h2 style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
+      <h2 data-retro-empire-target="catalog" style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
       ${cat.length ? `<div class="card" style="border-color:var(--warn)"><span class="t" style="color:var(--warn)">THE TERMS, BEFORE YOU BUY</span>
         <div class="d">A front earns while you're away — but only the first <b>${cat[0].incomeCapHours}h</b> of it banks in the till,
         and the pad (protection, wages) is <b>${(cat[0].upkeepBps / 100).toFixed(0)}% of the take</b> and keeps running for <b>${cat[0].upkeepCapHours}h</b>
@@ -12329,13 +12330,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               <button class="act" data-rkout="${r.id}:${esc(r.name)}" style="border-color:var(--warn);color:var(--warn)">retire</button>`
             : locked ? '' : `<button class="act" data-rkbuy="${r.id}"${noSeat ? ' disabled' : ''}>${noSeat ? '🔒 no free seat' : 'buy'}</button>`}</div>`; }).join('')}</div>
 
-      <h2 style="margin-top:14px">Assets <span class="d" style="font-size:11px">— wheels (cargo/speed), property (energy cap) & legit fronts (income)</span></h2>
+      <h2 data-retro-empire-target="assets" style="margin-top:14px">Assets <span class="d" style="font-size:11px">— wheels (cargo/speed), property (energy cap) & legit fronts (income)</span></h2>
       <div class="grid">${(rules?.assets || []).map((a) => { const owned = (me.assets || []).includes(a.id);
         // Only the metered category takes a seat — so only those buttons can be gated by one.
         const seats = a.cat === (rules?.operations?.meteredCat || ''), noSeat = seats && !owned && (me.ops?.free || 0) <= 0;
         return `<div class="card"><span class="t">${esc(a.name)}</span>${owned ? '<span class="chip good">owned</span>' : `<span class="chip">${a.cat}</span>`}${seats ? '<span class="chip">takes a seat</span>' : ''}
           <div class="d">$${fmt(a.price)}${a.boost ? ` · +${a.boost} ${a.stat}` : ''}${a.cargo ? ` · +${a.cargo} cargo` : ''} · ${esc(a.desc)}</div>
           ${owned ? '' : `<button class="act" data-asbuy="${a.id}"${noSeat ? ' disabled' : ''}>${noSeat ? '🔒 no free seat' : 'buy'}</button>`}</div>`; }).join('')}</div>`;
+    if (currentTab === 'empire') retroUX?.empire?.(t, frontsReply.body?.businesses, toGround());
     t.querySelectorAll('[data-bizbuy]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/business/${b.dataset.bizbuy}/buy`, {}).then(() => renderEmpire()));
     t.querySelectorAll('[data-bizup]').forEach((b) => b.onclick = () =>

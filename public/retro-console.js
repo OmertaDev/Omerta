@@ -413,6 +413,49 @@
       tab.prepend(panel);
     }
 
+    function empire(tab, owned, grounded) {
+      const fronts=tab.querySelector('[data-retro-empire-target="fronts"]');
+      if(!fronts || tab.querySelector('.retro-front-office'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-front-office';
+      panel.setAttribute('aria-labelledby','retro-empire-title');
+      panel.innerHTML='<p class="retro-record-kicker">OPERATING FRONTS / IN-GAME CASH</p>'
+        + '<h2 id="retro-empire-title">Front Office</h2><dl>'
+        + '<div><dt>Cash in tills</dt><dd data-retro-empire-pending></dd></div>'
+        + '<div><dt>Upkeep owed</dt><dd data-retro-empire-upkeep></dd></div>'
+        + '<div><dt>Posted hourly rate</dt><dd data-retro-empire-rate></dd></div>'
+        + '</dl><p class="retro-empire-note"></p><nav aria-label="Empire sections"></nav>';
+      const rows=Array.isArray(owned)?owned:null;
+      const total=field=>rows?.reduce((sum,front)=>sum+(Number.isFinite(front[field])?front[field]:NaN),0);
+      for(const [label,field] of [['pending','pending'],['upkeep','upkeepOwed'],['rate','incomePerHr']]){
+        const amount=total(field);
+        panel.querySelector('[data-retro-empire-'+label+']').textContent=Number.isFinite(amount)
+          ? '$'+Math.floor(amount).toLocaleString('en-US'):'Unavailable';
+      }
+      panel.querySelector('.retro-empire-note').textContent=!rows?'Front records could not be read.'
+        : !rows.length?'No fronts owned. Browse the catalog for level and upkeep requirements.'
+        : grounded?'Collection is locked while you’re in a safehouse. Cash in tills is not pocket cash.'
+        : 'Cash in tills is not pocket cash. Upkeep can reduce what you collect.';
+      for(const [key,label] of [['fronts','View fronts'],['catalog','Browse catalog'],['assets','View assets']]){
+        const target=tab.querySelector('[data-retro-empire-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-empire-'+key;
+        target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.querySelector(':scope > .hband')?.remove();
+      tab.classList.add('retro-empire');
+      tab.prepend(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -475,6 +518,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire };
   };
 }());

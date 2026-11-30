@@ -503,3 +503,22 @@ html[data-omerta-skin="retro"] #tab-business .business-heading h2 {font-size:cla
   html[data-omerta-skin="retro"] #tab-business .business-movements li {grid-template-columns:minmax(0,1fr) auto}
   html[data-omerta-skin="retro"] #tab-business .business-movements time {grid-column:1/-1}
 }
+
+/* Passive fronts stay separate from the production desk and its cash ledger. */
+html[data-omerta-skin="retro"] #tab-empire .retro-front-office {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-empire .retro-front-office h2 {margin:3px 0 8px;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-front-office dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-front-office dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-front-office dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-front-office dd {font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-front-office dl > div:nth-child(2) dd {color:#f3d7a3}
+.retro-empire-note {margin:8px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-front-office nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-front-office button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-empire.retro-empire [data-retro-empire-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-empire.retro-empire :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-empire.retro-empire .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
