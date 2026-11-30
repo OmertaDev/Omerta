@@ -168,3 +168,7 @@ The Sale page opens its actual signed-out property guide, instead of sending vis
 ## Verified public Codex slice
 
 All 57 chapters now arrive in the signed-out HTML, including direct links, illustrations and horizontally scrollable tables. Search progressively enhances the same document. The manual Streets flow describes its required lock and distinguishes an attempt from a win; no gameplay route changed. A baseline parity check preserved every other chapter body. The focused browser test verifies signed-out anchors without JavaScript and search, clearing, and no writes at 390 and 1440 px. Not deployed.
+
+## Verified public First Night guide
+
+The beginner guide opens with a clickable field index and a ready-to-play route to the real guest-entry control. It names the required Streets lock and separates submitting an attempt from winning the job. Browser checks at 390 and 1440 px plus phone without JavaScript verified the job anchor, Codex link, game-entry route and zero writes. The earlier First Week fixture covers actual guest creation and entering a job; this signed-out pass does not create accounts. Not deployed.
