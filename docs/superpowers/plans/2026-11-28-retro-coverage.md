@@ -76,3 +76,7 @@ The retro Streets board exposes pocket cash, total banked, the cleared portion, 
 ## Verified Loans Credit Ledger slice
 
 The Loans screen splits active player debt from money owed to the player and shows listed offers separately. The House window, Paper Market, warnings, and native credit actions remain distinct. The 390 and 1440 px Chromium tests seeded a real server-side offer, accepted it in the native borrower UI, confirmed the same $6,000 obligation on both sides, repaid through the native control, verified no duplicate writes and reopened after reload with no debt. Keyboard shortcuts do not submit actions. Classic loan controls remain available. Offer creation through the browser, collateral, delinquency, collection, house markers, and paper purchases were not qualified here.
+
+## Verified Black Market Exchange slice
+
+The retro Black Market shows location and live matching counts with thumb-sized native filters and read-only links to the relevant boards. Prices, district gates, inventory, fees, and receipts stay with existing game logic. At 390 and 1440 px, Chromium verified filter-sensitive results, fractional quantity refusal, the exact $1,000 quote and debit for two goods, single purchase receipt, delivered cargo, seller net proceeds, and seller cancellation returning six unfilled units. Classic retains the original board. Native listing creation, auctions, buy-order fulfillment, expiry settlement, and external market rails were not qualified.

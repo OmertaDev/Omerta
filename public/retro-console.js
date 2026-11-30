@@ -334,6 +334,45 @@
       else tab.prepend(section);
     }
 
+    function market(tab, board, listings, me) {
+      const filter = tab.querySelector('#market-kind'), header = tab.querySelector('[data-retro-market-target="listings"]');
+      if (!filter || !header || !me || tab.querySelector('.retro-market-exchange')) return;
+      const panel = document.createElement('section');
+      panel.className = 'retro-market-exchange';
+      panel.setAttribute('aria-labelledby','retro-market-title');
+      panel.innerHTML = '<div class="retro-market-header"><div><p class="retro-record-kicker">DISTRICT TRADE / IN-GAME CASH</p>'
+        + '<h2 id="retro-market-title">Black Market Exchange</h2></div>'
+        + '<dl><div><dt>Your district</dt><dd data-retro-market-district></dd></div>'
+        + '<div><dt>Matching listings</dt><dd data-retro-market-shown></dd></div>'
+        + '<div><dt>Local goods &amp; orders</dt><dd data-retro-market-local></dd></div></dl></div>'
+        + '<p class="retro-market-note">Trade goods at the listed district. Set a quantity for the total before you buy or sell.</p>'
+        + '<nav aria-label="Market shortcuts"></nav>';
+      const loc = typeof me.loc === 'string' ? me.loc : '';
+      panel.querySelector('[data-retro-market-district]').textContent =
+        loc ? loc.replace(/(^|[-_ ])([a-z])/g,(_,sp,ch)=>(sp?' ':'')+ch.toUpperCase()) : 'Unavailable';
+      const available = Array.isArray(board?.listings);
+      panel.querySelector('[data-retro-market-shown]').textContent = available ? String(listings.length) : 'Unavailable';
+      panel.querySelector('[data-retro-market-local]').textContent = available && loc
+        ? String(listings.filter(item=>item.district===loc && (item.kind==='good' || item.kind==='order')).length) : 'Unavailable';
+      for (const [label,target] of [['Browse listings',filter],['List goods',tab.querySelector('[data-retro-market-target="goods"]')],['Post a buy order',tab.querySelector('[data-retro-market-target="order"]')]]) {
+        if (!target) continue;
+        if(target.tagName==='H2')target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-market');
+      filter.parentElement?.parentElement?.classList.add('retro-market-filters');
+      header.nextElementSibling?.classList.add('retro-market-results');
+      tab.prepend(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -396,6 +435,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market };
   };
 }());

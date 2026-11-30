@@ -420,3 +420,27 @@ html[data-omerta-skin="retro"] #tab-loans.retro-loans :is(button.act,input,selec
 html[data-omerta-skin="retro"] #tab-loans.retro-loans .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
 html[data-omerta-skin="retro"] #tab-loans.retro-loans .card {overflow-wrap:anywhere}
 @media(max-width:540px) {.retro-credit-ledger nav {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Black Market trading board. Existing transaction quotes and receipts remain authoritative. */
+html[data-omerta-skin="retro"] #tab-market .retro-market-exchange {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+.retro-market-header {display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+html[data-omerta-skin="retro"] #tab-market .retro-market-header h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-market-header dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0;min-width:min(100%,300px)}
+.retro-market-header dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:7px;min-width:0}
+.retro-market-header dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-market-header dd {font:700 clamp(12px,3.2vw,18px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-market-note {margin:8px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-market-exchange nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-market-exchange button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-market.retro-market :is(#market-kind,[data-retro-market-target]) {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-market.retro-market :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-market .retro-market-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-block:8px}
+.retro-market-filters label {font:700 11px/1.2 var(--retro-mono);min-width:0}
+.retro-market-filters select {display:block;width:100%;margin-block-start:3px}
+html[data-omerta-skin="retro"] #tab-market .retro-market-results.grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.retro-market-results .card {overflow-wrap:anywhere;border-color:#8d805e}
+.retro-market-results [aria-live] {line-height:1.4;color:#d4e3bd}
