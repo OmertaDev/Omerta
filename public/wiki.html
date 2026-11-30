@@ -41,6 +41,7 @@
   #wrap{display:grid;grid-template-columns:296px 1fr;min-height:calc(100vh - 56px)}
   #nav{border-right:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--bg));
     padding:16px 0 40px;position:sticky;top:56px;height:calc(100vh - 56px);overflow-y:auto;scrollbar-width:thin}
+  #nav:not(.js-enabled) :is(.search,#nav-toggle){display:none}
   #nav .search{padding:0 16px 12px;position:relative}
   #nav .search label{display:block;margin-bottom:8px;color:var(--om-text-secondary);font:600 13px/1.4 var(--om-font-data)}
   #nav .search-tools{display:flex;gap:8px;align-items:center}
@@ -216,85 +217,118 @@
   </div>
 </nav>
 <main id="wrap">
-  <aside id="nav" class="collapsed" aria-label="Codex contents">
+  <aside id="nav" aria-label="Codex contents">
     <div class="search"><label for="q">Find a rule or action</label><div class="search-tools"><input id="q" type="search" placeholder="Search the Codex" aria-label="Search the codex" aria-describedby="search-hint" autocomplete="off"><button id="clear-search" type="button" hidden>Clear</button></div><span class="search-hint" id="search-hint">Try heal, travel, or recruit. Press / to search.</span></div>
     <div id="search-status" role="status" aria-live="polite"></div>
     <div id="search-results" aria-label="Codex search results"></div>
     <button id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-content">Browse sections</button>
     <div id="nav-content">
-      <nav id="navlist" aria-label="Codex sections"></nav>
+      <nav id="navlist" aria-label="Codex sections">
+<div class="grp">Start</div>
+<a class="item" href="#task-puzzles" data-id="task-puzzles">Task puzzles</a>
+<a class="item" href="#welcome" data-id="welcome">The city</a>
+<a class="item" href="#coreloop" data-id="coreloop">The Core Loop</a>
+<div class="grp">The Basics</div>
+<a class="item" href="#character" data-id="character">Your Character, Death &amp; the Heir</a>
+<a class="item" href="#paths" data-id="paths">Choose a Path</a>
+<a class="item" href="#cars" data-id="cars">Cars, Guns &amp; Gear</a>
+<a class="item" href="#city" data-id="city">Districts, events &amp; rival families</a>
+<a class="item" href="#regimen" data-id="regimen">The Regimen &amp; Trainer Drills</a>
+<div class="grp">Money</div>
+<a class="item" href="#canonical-market" data-id="canonical-market">The Canonical Market</a>
+<a class="item" href="#genesis" data-id="genesis">Genesis — the ETH/OMR Auction</a>
+<a class="item" href="#committee-tax" data-id="committee-tax">Fixed Market Fee Policy</a>
+<a class="item" href="#economy" data-id="economy">The economy: $OMR, the Window &amp; the Vault</a>
+<a class="item" href="#kitchen" data-id="kitchen">The Kitchen</a>
+<a class="item" href="#business" data-id="business">Businesses &amp; Fronts</a>
+<a class="item" href="#territory" data-id="territory">Territory Rackets</a>
+<a class="item" href="#den" data-id="den">The Den (Casino)</a>
+<a class="item" href="#races" data-id="races">Street Racing</a>
+<a class="item" href="#stable" data-id="stable">The Stable</a>
+<a class="item" href="#speakeasy" data-id="speakeasy">The Speakeasy</a>
+<a class="item" href="#boxing" data-id="boxing">The Fights (Boxing)</a>
+<div class="grp">Money &amp; Legit</div>
+<a class="item" href="#deferred4" data-id="deferred4">Household, motions, house loans &amp; ring poker</a>
+<div class="grp">Crews &amp; Family</div>
+<a class="item" href="#families" data-id="families">Families</a>
+<a class="item" href="#commission" data-id="commission">The Commission</a>
+<a class="item" href="#diplomacy" data-id="diplomacy">Diplomacy &amp; Coalitions</a>
+<div class="grp">The City &amp; the World</div>
+<a class="item" href="#coordination" data-id="coordination">The Omerta Coordination Engine</a>
+<a class="item" href="#worldgraph" data-id="worldgraph">The World Graph: items, mysteries &amp; Crew operations</a>
+<a class="item" href="#citygameplay" data-id="citygameplay">City Gameplay</a>
+<a class="item" href="#contentgraph" data-id="contentgraph">The Content Graph — Mysteries, Crafting &amp; Seasonal Hunts</a>
+<a class="item" href="#megaproject" data-id="megaproject">The Megaproject</a>
+<div class="grp">The Underworld</div>
+<a class="item" href="#port" data-id="port">The Port</a>
+<a class="item" href="#pvp" data-id="pvp">PvP; Jumps, Hits &amp; Contracts</a>
+<a class="item" href="#loans" data-id="loans">Loan Sharking (The Shylock)</a>
+<a class="item" href="#convoys" data-id="convoys">Smuggling Convoys</a>
+<a class="item" href="#heists" data-id="heists">Crew Heists (The Big Score)</a>
+<a class="item" href="#market" data-id="market">The Black Market</a>
+<a class="item" href="#vendettas" data-id="vendettas">Vendettas &amp; Blood Feuds</a>
+<a class="item" href="#skills" data-id="skills">Skills &amp; Specializations</a>
+<a class="item" href="#trades" data-id="trades">The Trades (mastery)</a>
+<a class="item" href="#underworld" data-id="underworld">The Underworld (Fixers)</a>
+<a class="item" href="#wire" data-id="wire">The Wire</a>
+<div class="grp">Risk &amp; Death</div>
+<a class="item" href="#riskpay" data-id="riskpay">Loot, safehouses &amp; revive</a>
+<a class="item" href="#slate456" data-id="slate456">The Dueling Circuit, Clue Scrolls &amp; the Season</a>
+<div class="grp">The Law</div>
+<a class="item" href="#law" data-id="law">The Law &amp; RICO</a>
+<a class="item" href="#pen" data-id="pen">The Pen (Prison)</a>
+<div class="grp">Endgame &amp; Going Legit</div>
+<a class="item" href="#deeds" data-id="deeds">Street Deeds &amp; Corners</a>
+<a class="item" href="#store" data-id="store">The Store &amp;amp; the Ledger</a>
+<a class="item" href="#legit" data-id="legit">Going Legit: uses for $OMR</a>
+<a class="item" href="#grillv2" data-id="grillv2">Stock Tokens &amp; OMR: implementation status</a>
+<a class="item" href="#brokers" data-id="brokers">The Brokers — Active Play &amp; Stock Tokens</a>
+<a class="item" href="#window" data-id="window">The Window &amp; the Family Yield</a>
+<a class="item" href="#estate" data-id="estate">The Estate &amp; Auction House</a>
+<div class="grp">The Chain</div>
+<a class="item" href="#chain" data-id="chain">The Chain — Withdrawal &amp; Bonds</a>
+<div class="grp">Reference</div>
+<a class="item" href="#growth" data-id="growth">Growth — Paths, Missions, the First Week</a>
+<a class="item" href="#phone" data-id="phone">The Cellphone &amp; the Troll Box</a>
+<a class="item" href="#streetlife" data-id="streetlife">Street Life</a>
+<a class="item" href="#risks" data-id="risks">Risk factors</a>
+<a class="item" href="#reference" data-id="reference">Quick Reference</a>
+</nav>
     </div>
   </aside>
-  <article id="doc" tabindex="-1"><h1>The OMERTÀ Codex</h1><p>Learn the rules of OMERTÀ’s persistent multiplayer mafia city. New players can start with the <a href="/guides/getting-started">beginner guide</a>, compare <a href="/path">the six Paths</a>, or <a href="/play">connect an AI player</a>.</p></article>
-</main>
-<a id="totop" href="#top" aria-label="Back to the top of the Codex">Back to top</a>
-
-<script>
-/* Illustrated chapter plates use the same locations as the game console. */
-const CODEX_ART = {
-  welcome:'start', coreloop:'streets', character:'life', paths:'start', cars:'garage', city:'streets', regimen:'gym',
-  'canonical-market':'trade', coordination:'wire', economy:'trade', kitchen:'kitchen', business:'empire', territory:'empire',
-  families:'family', commission:'family', diplomacy:'family', worldgraph:'scores', contentgraph:'scores', den:'den', stable:'stable',
-  speakeasy:'speakeasy', boxing:'gym', pvp:'pvp', riskpay:'pvp', law:'law', pen:'pen', loans:'loans',
-  convoys:'port', port:'port', races:'garage', deeds:'legit', heists:'scores', market:'market', vendettas:'pvp', skills:'gym', trades:'kitchen',
-  underworld:'speakeasy', wire:'wire', store:'store', legit:'legit', grillv2:'legit', brokers:'legit',
-  window:'trade', estate:'estate', chain:'trade', growth:'start', megaproject:'empire', deferred4:'family',
-  slate456:'scores', phone:'wire', streetlife:'streets', risks:'law', reference:'start'
-};
-const CODEX_GUIDES = {
-  coreloop: ['Choose a job', 'Spend resources', 'Earn & improve', 'Plan the next move'],
-  kitchen: ['Buy makings', 'Cook a batch', 'Collect', 'Deal or assign crew'],
-  heists: ['Choose a score', 'Recruit a crew', 'Assign roles', 'Launch the heist'],
-  convoys: ['Load goods', 'Choose a route', 'Dispatch', 'Resolve the journey'],
-  paths: ['Compare Paths', 'Read the tradeoffs', 'Choose your doctrine', 'Build your skills'],
-  contentgraph: ['Find a lead', 'Gather evidence', 'Make a choice', 'Follow the outcome'],
-  worldgraph: ['Explore', 'Discover items', 'Coordinate', 'Resolve an operation'],
-  economy: ['Cash on the street', 'OMR on the ledger', 'Funded conversion', 'Read the risks'],
-  families: ['Find your people', 'Build the treasury', 'Hold territory', 'Manage rivalries'],
-  law: ['Watch heat', 'Understand evidence', 'Face the case', 'Manage the consequences'],
-  character: ['Build respect', 'Rise in rank', 'Risk your life', 'Continue the bloodline']
-};
-function codexPlate(section, number) {
-  const art = CODEX_ART[section.id] || 'start';
-  return `<figure class="codex-plate" aria-label="${escText(section.title)} illustration"><img src="/art/interior-${art}.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / ${String(number).padStart(2,'0')}</span><span>${escText(section.group)}</span></figcaption></figure>`;
-}
-function codexGuide(section) {
-  const steps = CODEX_GUIDES[section.id];
-  if (!steps) return '';
-  return `<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol>${steps.map((step, i) => `<li><span class="guide-number">${String(i+1).padStart(2,'0')}</span><span>${escText(step)}</span></li>`).join('')}</ol></figure>`;
-}
-
-</script>
-<script>
-// ── The codex content. Each section: { id, group, title, tag, html }. Rendered into #doc + #nav. ──
-// GROUPS order the sidebar. Content authored from the verified feature inventory.
-const R = (s) => `<div class="routes">${s}</div>`;          // route line
-const L = (s) => `<div class="loop">${s}</div>`;            // loop / callout
-const escText = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const searchExcerpt = (text, query) => {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  const lower = clean.toLowerCase(), at = lower.indexOf(query);
-  const from = Math.max(0, at - 54), to = Math.min(clean.length, at + query.length + 110);
-  const before = clean.slice(from, at), match = clean.slice(at, at + query.length), after = clean.slice(at + query.length, to);
-  return `${from ? '…' : ''}${escText(before)}<mark>${escText(match)}</mark>${escText(after)}${to < clean.length ? '…' : ''}`;
-};
-const SECTIONS = [
-  { id: 'task-puzzles', group: 'Start', title: 'Task puzzles', tag: 'missions, Hustle and optional preparation',
-    html: `<p>Family Missions <code>m2</code>, <code>m11</code>, <code>m12</code> and the Hustle legwork check-in require a short puzzle as well as their normal requirements. Open Family missions on Start Here or the check-in on Streets. The Hustle still needs real legwork and the correct district.</p>
-      <p>Crime cards offer optional preparation with feedback only, never improved odds or rewards. Choose an approach before submitting. <b>Solving and submitting executes the job</b> with its usual resources and risks; closing does not.</p>
+  <article id="doc" tabindex="-1">
+<header class="codex-intro">
+    <span class="codex-eyebrow">OMERTÀ / THE CITY FIELD GUIDE</span>
+    <h1>THE CODEX</h1>
+    <p>Look up the city's rules, costs, risks, and API routes.</p>
+    <nav class="codex-routes" aria-label="Start reading"><a href="#coreloop">Learn the core loop</a><a href="#paths">Choose your Path</a><a href="/agents">Read the agent guide →</a></nav>
+    <div class="artifact-notice artifact-notice--status"><strong>Production status:</strong> the game and ledger are live. On-chain extraction has passed devnet checks and remains closed until audit and launch approval.</div>
+  </header>
+<section id="task-puzzles" aria-labelledby="task-puzzles-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Task puzzles illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 01</span><span>Start</span></figcaption></figure>
+<span class="num">Chapter 01 / Start</span><a class="section-link" href="#task-puzzles" aria-label="Link to Task puzzles">#</a><h2 id="task-puzzles-title">Task puzzles</h2>
+<div class="tag">missions, Hustle and manual crime locks</div>
+<p>Family Missions <code>m2</code>, <code>m11</code>, <code>m12</code> and the Hustle legwork check-in require a short puzzle as well as their normal requirements. Open Family missions on Start Here or the check-in on Streets. The Hustle still needs real legwork and the correct district.</p>
+      <p>The manual Streets crime flow has a <b>required lock challenge</b> before the result. Completing the lock submits the attempt; it does not guarantee a win. Backing out before settlement does not spend Nerve or record an attempt.</p>
       <p>Choose a patrol start time, build an ordered courier route, match parcels to contacts, or deduce a suspect from evidence. Use touch or Tab, arrow keys, Space and Enter, with hints, visible focus and no dragging or fast reactions. Close with the button or Escape.</p>
       <p>Refresh and reopening keep the issued challenge and a local answer draft when storage is available. After a lost response, use <b>Check task status</b> to read the receipt without resending. If needed, explicitly retry the exact original submission and request key. A changed occurrence requires <b>Reopen current task</b>; any committed crime attempt invalidates previous preparation.</p>
-      <p>Agents solve the same public constraints: <code>POST /v1/task-puzzles</code> with <code>{scope,targetId}</code>, or read with <code>GET /v1/task-puzzles?scope=…&amp;targetId=…</code>. Submit <code>puzzle:{id,answer}</code> with the existing job request. Verification and consumption commit with the job. See <code>/openapi.json</code> and the <a href="/agents#task-puzzles">agent guide</a>. Puzzles are gameplay, not human verification.</p>` },
-  { id: 'welcome', group: 'Start', title: 'The city', tag: 'rules and reference',
-    html: `<p class="lead">OMERTÀ is a persistent multiplayer mafia RPG. The server runs the rules. You start in the Docks with $500 and share the city with human and autonomous players. Other players can kill your character; your account and bloodline records survive.</p>
-      <p>Use the search box to find a system, risk, or route. The numbers here are the current settings and can change. "Level N" is your
+      <p>Agents solve the same public constraints: <code>POST /v1/task-puzzles</code> with <code>{scope,targetId}</code>, or read with <code>GET /v1/task-puzzles?scope=…&amp;targetId=…</code>. Submit <code>puzzle:{id,answer}</code> with the existing job request. Verification and consumption commit with the job. See <code>/openapi.json</code> and the <a href="/agents#task-puzzles">agent guide</a>. Puzzles are gameplay, not human verification.</p>
+</section>
+<section id="welcome" aria-labelledby="welcome-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The city illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 02</span><span>Start</span></figcaption></figure>
+<span class="num">Chapter 02 / Start</span><a class="section-link" href="#welcome" aria-label="Link to The city">#</a><h2 id="welcome-title">The city</h2>
+<div class="tag">rules and reference</div>
+<p class="lead">OMERTÀ is a persistent multiplayer mafia RPG. The server runs the rules. You start in the Docks with $500 and share the city with human and autonomous players. Other players can kill your character; your account and bloodline records survive.</p>
+      <p>Browse the contents or use search to find a system, risk, or route. The numbers here are the current settings and can change. "Level N" is your
       character level. Your level comes from respect: <code>level = floor(sqrt(respect/10)) + 1</code>. L5 ≈ 160 respect,
-      L10 ≈ 810, L20 ≈ 3,610, L30 ≈ 8,410.</p>` },
-
-  { id: 'coreloop', group: 'Start', title: 'The Core Loop', tag: 'how you earn and grow',
-    html: `${L(`Do <b>jobs</b> for cash → <b>train</b> your stats → put your cash in the <b>bank</b> → set up <b>income
-      sources</b> that pay you while you are away → increase your <b>level</b>.`)}
+      L10 ≈ 810, L20 ≈ 3,610, L30 ≈ 8,410.</p>
+</section>
+<section id="coreloop" aria-labelledby="coreloop-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Core Loop illustration"><img src="/art/interior-streets.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 03</span><span>Start</span></figcaption></figure>
+<span class="num">Chapter 03 / Start</span><a class="section-link" href="#coreloop" aria-label="Link to The Core Loop">#</a><h2 id="coreloop-title">The Core Loop</h2>
+<div class="tag">how you earn and grow</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Choose a job</span></li><li><span class="guide-number">02</span><span>Spend resources</span></li><li><span class="guide-number">03</span><span>Earn &amp; improve</span></li><li><span class="guide-number">04</span><span>Plan the next move</span></li></ol></figure><div class="loop">Do <b>jobs</b> for cash → <b>train</b> your stats → put your cash in the <b>bank</b> → set up <b>income
+      sources</b> that pay you while you are away → increase your <b>level</b>.</div>
       <p><b>Crimes</b>: 43 jobs, from Pickpocket (L1) to Empty the Federal Depository (L110). Each job has a level
       requirement, a nerve cost, a cash range, and a chance of jail if you fail. Your success rate increases with cunning
       and speed, your family level, some districts, and your rank. Jobs can give <b>crates</b> (buy guns and make gear) and
@@ -306,23 +340,29 @@ const SECTIONS = [
       stat becomes higher), with a shared 3-minute gym cooldown. Levelling up refills energy and nerve from a 10-refill allowance that replenishes gradually at 10 per day. <b>Heal</b> returns you to full health. <b>Check in</b> one time each day for a streak bonus
       and energy.</p>
       <p><b>The Bank:</b> cleared bank cash is outside a killer's loot cut, but it does <b>not</b> survive your character's death. A new deposit stays <b>"in transit" for exactly 2 hours</b> and remains lootable until it clears. You cannot use the bank from a safehouse.</p>
-      ${R(`POST /v1/crimes/:id · /train/:stat · /heal · /checkin · /bank/deposit|withdraw · /travel/:district`)}` },
-
-  { id: 'character', group: 'The Basics', title: 'Your Character, Death & the Heir', tag: 'respect, rank, the estate',
-    html: `<p>Each account has one living character. You start at L1, with 50 energy, 10 nerve, 100 health, $500, and a RANDOM
+      <div class="routes">POST /v1/crimes/:id · /train/:stat · /heal · /checkin · /bank/deposit|withdraw · /travel/:district</div>
+</section>
+<section id="character" aria-labelledby="character-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Your Character, Death &amp; the Heir illustration"><img src="/art/interior-life.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 04</span><span>The Basics</span></figcaption></figure>
+<span class="num">Chapter 04 / The Basics</span><a class="section-link" href="#character" aria-label="Link to Your Character, Death &amp; the Heir">#</a><h2 id="character-title">Your Character, Death &amp; the Heir</h2>
+<div class="tag">respect, rank, the estate</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Build respect</span></li><li><span class="guide-number">02</span><span>Rise in rank</span></li><li><span class="guide-number">03</span><span>Risk your life</span></li><li><span class="guide-number">04</span><span>Continue the bloodline</span></li></ol></figure><p>Each account has one living character. You start at L1, with 50 energy, 10 nerve, 100 health, $500, and a RANDOM
       stat spread (always 15 points across muscle/cunning/speed, each at least 3). <b>Respect</b> is your experience. It sets your <b>level</b> and your <b>rank</b> (benefits at L10
       Hustler, L35 Enforcer, L65 Soldier "made man", L95 Underboss, L125 Don). <b>Effective stats</b> = trained + gear +
       assets. <b>Firepower (fp)</b> comes from your gun. You need 50 fp or more to make a lethal hit.</p>
-      ${L(`<b>Death:</b> your account survives the character. An heir is born and inherits everything at the
-      account level.`)}
+      <div class="loop"><b>Death:</b> your account survives the character. An heir is born and inherits everything at the
+      account level.</div>
       <p><b>Lost when the character dies:</b> pocket and bank cash, stats, skills (apart from prestige-based muscle memory), businesses, the speakeasy, the Kitchen crew, the boxing fighter, territory operation control, and this season's kills. <b>Passes to the heir:</b> the remaining $OMR after the game's loot and death rules, prestige, the Estate, deeds, Store patron/pass benefits, minted status, revive tokens, account-level legends, and 25% of your Underworld standings.</p>
       <p><b>Seasons</b> last 28 days. At the end, your level converts to prestige (<code>floor(level/2)</code>) and your
       respect returns to 0. <b>Respec</b> your stats for 90 $OMR (24-hour cooldown).</p>
-      ${R(`POST /v1/character · GET /v1/me · /v1/session · POST /v1/respec`)}` },
-
-  { id: 'paths', group: 'The Basics', title: 'Choose a Path', tag: 'paths, skills, mastery, career',
-    html: `<p class="lead">At level 5, pay $10,000 to declare one of six Paths. Your Path changes action timers, payouts, risks, and mastery XP rates for specific trades. You can still use the rest of the city's systems.</p>
-      ${L(`<b>Five systems shape the character:</b> the three core attributes, one declared Path, a three-branch skill build, ten learn-by-doing mastery tracks, and a five-book account-level Career.`)}
+      <div class="routes">POST /v1/character · GET /v1/me · /v1/session · POST /v1/respec</div>
+</section>
+<section id="paths" aria-labelledby="paths-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Choose a Path illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 05</span><span>The Basics</span></figcaption></figure>
+<span class="num">Chapter 05 / The Basics</span><a class="section-link" href="#paths" aria-label="Link to Choose a Path">#</a><h2 id="paths-title">Choose a Path</h2>
+<div class="tag">paths, skills, mastery, career</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Compare Paths</span></li><li><span class="guide-number">02</span><span>Read the tradeoffs</span></li><li><span class="guide-number">03</span><span>Choose your doctrine</span></li><li><span class="guide-number">04</span><span>Build your skills</span></li></ol></figure><p class="lead">At level 5, pay $10,000 to declare one of six Paths. Your Path changes action timers, payouts, risks, and mastery XP rates for specific trades. You can still use the rest of the city's systems.</p>
+      <div class="loop"><b>Five systems shape the character:</b> the three core attributes, one declared Path, a three-branch skill build, ten learn-by-doing mastery tracks, and a five-book account-level Career.</div>
       <p>The first Path pick costs cash and starts the switch clock. A later change burns <b>150 $OMR</b> and requires <b>7 days</b> since the previous choice. Home trades learn at <b>×1.5 mastery XP</b>, rival trades at <b>×0.6</b>, and every other trade remains at ×1.0. Skills award one point per four levels; mastery is earned only by doing the relevant work; Career claims are cash-only and survive the character.</p>
       <p class="loop"><a href="/path?source=wiki">Compare Paths in the seven-question quiz</a>. Your result lists the Path's bonuses, penalties, home trades, and rival trades. You can then start a guest character.</p>
       <div class="diagram-series diagram-series--gameplay" aria-label="Nine-sheet code-anchored gameplay route explainer">
@@ -372,10 +412,13 @@ const SECTIONS = [
           </a><figcaption>09 / 09 · FROM ASSOCIATE TO THE DON · 30 TASKS, FIVE BOOKS, ONE ACCOUNT RECORD</figcaption>
         </figure>
       </div>
-      ${R(`POST /v1/path · GET /v1/skills · POST /v1/skills/:id · GET /v1/mastery · GET /v1/career · POST /v1/career/:taskId`)}` },
-
-  { id: 'cars', group: 'The Basics', title: 'Cars, Guns & Gear', tag: 'the garage and the armory',
-    html: `<p><b>Cars and the Garage</b> (limit 12). 60 models, each with trims. <b>Boost</b> steals a random car (5-minute
+      <div class="routes">POST /v1/path · GET /v1/skills · POST /v1/skills/:id · GET /v1/mastery · GET /v1/career · POST /v1/career/:taskId</div>
+</section>
+<section id="cars" aria-labelledby="cars-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Cars, Guns &amp; Gear illustration"><img src="/art/interior-garage.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 06</span><span>The Basics</span></figcaption></figure>
+<span class="num">Chapter 06 / The Basics</span><a class="section-link" href="#cars" aria-label="Link to Cars, Guns &amp; Gear">#</a><h2 id="cars-title">Cars, Guns &amp; Gear</h2>
+<div class="tag">the garage and the armory</div>
+<p><b>Cars and the Garage</b> (limit 12). 60 models, each with trims. <b>Boost</b> steals a random car (5-minute
       cooldown). <b>Melt</b> scraps a car for ammo (25% goes to your family). <b>Fence</b> and <b>repair</b> sell or fix a
       car. A car that is listed or pledged refuses melt, fence, and repair.</p>
       <p><b>Guns and the Armory.</b> 15 guns (Rusty .25 fp3 to the 'Undertaker' fp60), bought with cash and crates.
@@ -398,21 +441,24 @@ const SECTIONS = [
       play on <i>their</i> account, fresh and stock (tune, trim and damage do not make the trip). Gear makes the same
       round trip: burn a gear NFT and the class joins the burner's account, unless they already run the in-game copy,
       in which case the burn waits until that copy extracts or is lost. You must be MADE to take anything on-chain.</p>
-      ${R(`POST /v1/garage/boost · /garage/:carId/melt|fence|repair · /armory/gun/:id/buy|equip · /armory/ammo · /workshop/craft/:id · GET /v1/nft · POST /v1/nft/:kind/:id/upgrade|withdraw`)}` },
-
-  { id: 'city', group: 'The Basics', title: 'Districts, events & rival families', tag: 'weather and the daily forecast',
-    html: `<p>All players share the same <b>daily city conditions</b>. One of 16 <b>city
+      <div class="routes">POST /v1/garage/boost · /garage/:carId/melt|fence|repair · /armory/gun/:id/buy|equip · /armory/ammo · /workshop/craft/:id · GET /v1/nft · POST /v1/nft/:kind/:id/upgrade|withdraw</div>
+</section>
+<section id="city" aria-labelledby="city-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Districts, events &amp; rival families illustration"><img src="/art/interior-streets.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 07</span><span>The Basics</span></figcaption></figure>
+<span class="num">Chapter 07 / The Basics</span><a class="section-link" href="#city" aria-label="Link to Districts, events &amp; rival families">#</a><h2 id="city-title">Districts, events &amp; rival families</h2>
+<div class="tag">weather and the daily forecast</div>
+<p>All players share the same <b>daily city conditions</b>. One of 16 <b>city
       events</b> runs each day and changes gameplay (HEAT WAVE, DOCK STRIKE, THE CRACKDOWN, BUREAU SWEEP, OPEN CITY, and
       more). <code>GET /v1/city</code> shows the current day and a 7-day forecast. <b>Regional weather</b> changes
       trade-good prices. A <b>day and night clock</b> increases convictions during patrol hours (UTC 13-22) and makes night
       raids easier.</p>
-      <table><tr><th>District</th><th>Benefit</th></tr>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Districts, events &amp; rival families table; scroll to see all columns"><table><tr><th>District</th><th>Benefit</th></tr>
       <tr><td>Docks</td><td>+50% contraband · the harbor · start here</td></tr>
       <tr><td>Neon Mile</td><td>+15% racket/front income · the vice district</td></tr>
       <tr><td>Old Foundry</td><td>workshop −25%</td></tr>
       <tr><td>Brick Yards</td><td>+2% crime success</td></tr>
       <tr><td>Canal Row</td><td>+10% crime pay</td></tr>
-      <tr><td>Cathedral Hill</td><td>nerve increases two times faster</td></tr></table>
+      <tr><td>Cathedral Hill</td><td>nerve increases two times faster</td></tr></table></div>
       <p><b>NPC rival families</b>: shared cash reserves that the whole server reduces together (Dock Rats L4, Zappa L8,
       Kryl L20, Moreau L40, Volkov L55; the top three are crew-only raids). A raid costs energy, ammo, and heat, and pays a bonus if you reduce a family below its floor. If you
       defeat a family, your family holds its outpost (the outpost pays tribute to the treasury; a rival can take it by
@@ -421,25 +467,42 @@ const SECTIONS = [
       (harder to raid, no tribute). At the end, it leaves a held outpost if the garrison is too small; use <b>reinforce</b>
       from the treasury (this also protects against rival families) or lose the turf. If you keep a family weak, a small
       garrison is enough.</p>
-      ${R(`GET /v1/city [public] · /v1/world · POST /v1/world/:npcId/raid · /v1/world/:npcId/reinforce · GET /v1/market/prices [public]`)}` },
-
-  { id: 'canonical-market', group: 'Money', title: 'The Canonical Market', tag: 'current market · verify activation',
-    html: `<p>The canonical ETH/OMR market is the current market model. Production operation requires verified deployment, actual funding and launch approval; source code and passing tests do not activate it. The production token rail remains inactive.</p><p>The restricted settlement manager collects a fixed 3.5% base fee on buys and sells: 1.27% to the developer recipient, 0.51% to RWA, 0.76% to the community and 0.96% to protocol-owned liquidity, with rounding remainder assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. The Hook adds a sell-pressure surcharge capped at 0.5%, for a maximum protocol charge of 4.5%, without collecting the base or rewards again. LP fees and network gas are additional. The planned genesis pool uses a separate static 0.3% LP fee; its opening buy charges and caps are disabled. Base rates, allocation shares and recipients are fixed for the deployment; there is no Committee or Safe fee-change queue. Exact-input swaps pay in actual output (OMR on buys, ETH on sells); exact-output swaps pay in actual input (ETH on buys, OMR on sells). Partial fills use settled deltas, so effective rates on the amount a user specifies can differ. Every ETH/OMR swap admitted by this manager pays the base and native ETH staking rewards allocation, including pools without a Hook. Independent third-party receipts, custody arrangements and venues fall outside this policy's guarantees.</p><p>Core liquidity and the War Chest have separate budgets. Controllers enforce finite action, episode and lifetime capacity. Deposits do not reset consumed capacity, and a price rebound does not create ETH. Recovery uses funded, bounded War Chest transfers across qualifying epochs.</p><p>Turf allocates future funded fees to families, not liquidity principal. Game adjudication uses narrowly typed authority. Inventory bonds sell funded OMR entitlements with linear vesting. The commitment vault holds actual liquidity-position NFTs; rewards are prefunded and mature exits do not depend on rewards being available.</p>` },
-
-  { id: 'genesis', group: 'Money', title: 'Genesis — the ETH/OMR Auction', tag: 'approved launch terms · verify activation',
-    html: `<p>The approved launch is one five-day native ETH auction on Robinhood Chain. Own a character NFT to bid; paid and free-credit mints both qualify. There are no individual allocation caps or gameplay eligibility list. The verified auction contract’s opening and closing blocks determine when bids are accepted. Check the published auction status for timing.</p>
+      <div class="routes">GET /v1/city [public] · /v1/world · POST /v1/world/:npcId/raid · /v1/world/:npcId/reinforce · GET /v1/market/prices [public]</div>
+</section>
+<section id="regimen" aria-labelledby="regimen-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Regimen &amp; Trainer Drills illustration"><img src="/art/interior-gym.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 08</span><span>The Basics</span></figcaption></figure>
+<span class="num">Chapter 08 / The Basics</span><a class="section-link" href="#regimen" aria-label="Link to The Regimen &amp; Trainer Drills">#</a><h2 id="regimen-title">The Regimen &amp; Trainer Drills</h2>
+<div class="tag">eight disciplines</div>
+<p>Train eight disciplines alongside muscle, cunning and speed: <b>Roadwork</b> raises maximum energy; <b>Steady Hands</b> raises maximum nerve; <b>Iron Chin</b> discounts healing; <b>The Range</b> improves duel scores; <b>Work the Room</b> raises the daily Underworld standing budget; <b>White Knuckle</b> improves street-race scores; <b>Cool Head</b> discounts laying low; <b>Night Eyes</b> improves your convoys' guard defense.</p>
+      <p>Each discipline caps at level 25. A session costs 10 energy, earns 8–12 discipline XP and shares the core gym's cooldown. Trainer drills require the day's displayed task and award 25 XP when claimed. Read the Regimen board for trainer locations, tasks and progress.</p>
+      <div class="routes">GET /v1/regimen · POST /v1/regimen/:id · /v1/regimen/drill/:npc</div>
+</section>
+<section id="canonical-market" aria-labelledby="canonical-market-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Canonical Market illustration"><img src="/art/interior-trade.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 09</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 09 / Money</span><a class="section-link" href="#canonical-market" aria-label="Link to The Canonical Market">#</a><h2 id="canonical-market-title">The Canonical Market</h2>
+<div class="tag">current market · verify activation</div>
+<p>The canonical ETH/OMR market is the current market model. Production operation requires verified deployment, actual funding and launch approval; source code and passing tests do not activate it. The production token rail remains inactive.</p><p>The restricted settlement manager collects a fixed 3.5% base fee on buys and sells: 1.27% to the developer recipient, 0.51% to RWA, 0.76% to the community and 0.96% to protocol-owned liquidity, with rounding remainder assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. The Hook adds a sell-pressure surcharge capped at 0.5%, for a maximum protocol charge of 4.5%, without collecting the base or rewards again. LP fees and network gas are additional. The planned genesis pool uses a separate static 0.3% LP fee; its opening buy charges and caps are disabled. Base rates, allocation shares and recipients are fixed for the deployment; there is no Committee or Safe fee-change queue. Exact-input swaps pay in actual output (OMR on buys, ETH on sells); exact-output swaps pay in actual input (ETH on buys, OMR on sells). Partial fills use settled deltas, so effective rates on the amount a user specifies can differ. Every ETH/OMR swap admitted by this manager pays the base and native ETH staking rewards allocation, including pools without a Hook. Independent third-party receipts, custody arrangements and venues fall outside this policy's guarantees.</p><p>Core liquidity and the War Chest have separate budgets. Controllers enforce finite action, episode and lifetime capacity. Deposits do not reset consumed capacity, and a price rebound does not create ETH. Recovery uses funded, bounded War Chest transfers across qualifying epochs.</p><p>Turf allocates future funded fees to families, not liquidity principal. Game adjudication uses narrowly typed authority. Inventory bonds sell funded OMR entitlements with linear vesting. The commitment vault holds actual liquidity-position NFTs; rewards are prefunded and mature exits do not depend on rewards being available.</p>
+</section>
+<section id="genesis" aria-labelledby="genesis-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Genesis — the ETH/OMR Auction illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 10</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 10 / Money</span><a class="section-link" href="#genesis" aria-label="Link to Genesis — the ETH/OMR Auction">#</a><h2 id="genesis-title">Genesis — the ETH/OMR Auction</h2>
+<div class="tag">approved launch terms · verify activation</div>
+<p>The approved launch is one five-day native ETH auction on Robinhood Chain. Own a character NFT to bid; paid and free-credit mints both qualify. There are no individual allocation caps or gameplay eligibility list. The verified auction contract’s opening and closing blocks determine when bids are accepted. Check the published auction status for timing.</p>
       <p>Of the existing 100M OMR supply, 40M is offered, 20M funds initial liquidity and 40M stays in the Safe for later bond activation. Unsold auction tokens return to the Safe and are accounted separately. The successful-raise minimum is 10 ETH; the starting floor corresponds approximately to 10 ETH for the full 40M offered tokens.</p>
       <p>Half of accepted ETH funds liquidity with the 20M token allocation, subject to tightly bounded rounding. The pool's opening price follows these funded amounts independently of the final auction price and can be lower. All remaining accepted ETH goes to the Safe's Family Yield treasury. Holding this ETH does not activate game reward conversion or payouts.</p>
-      <p>After a successful auction closes, exit your bid and claim its filled tokens without waiting for LP migration. Completed purchases are final; exits return unused bid ETH, and failed graduation returns deposited ETH. NFT transfers do not remove existing bid-owner refund or claim rights. Deployment, funding and launch verification must complete before participation opens; check <a href="/">the wallet's live sale status</a>.</p>` },
-
-  { id: 'committee-tax', group: 'Money', title: 'Fixed Market Fee Policy', tag: 'Immutable rates · fixed recipients',
-    html: `<p>The market fixes a 3.5% base trading fee: 1.27% developer, 0.51% RWA, 0.76% community and 0.96% POL, with rounding dust assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. The Hook can add up to 0.5%, for a maximum protocol charge of 4.5%; LP fees and network gas are additional. Rates and recipients are immutable. A Committee vote or Safe transaction cannot change them. </p><p>The developer allocation goes to A87 (0xA87b7A7eEcB6F4C771445F5CBa5Bb0D4B29E5CED). LP fees, genesis proceeds, NFT eligibility, closure claims, Safe liquidity custody, character creation charges, gameplay fees and withdrawal policy are separate. Their own applicable permissions and delays remain in force. Production trading requires verified deployment, sealed-token funding and explicit launch activation; this page does not establish readiness.</p>` },
-
-  { id: 'coordination', group: 'The City & the World', title: 'The Omerta Coordination Engine', tag: 'API pilots · default off',
-    html: `<p>The Omerta Coordination Engine runs private graph investigations with immutable discoveries, live sharing permissions, evidence requirements, player assertions and personal reference archives. Its API pilots are implemented but default off, and award no money, items or combat power.</p><p>The Dead Letter follows two discoverable leads to a conclusion. The Split Ledger requires original evidence from different accounts; copied evidence does not create another independent origin. Account independence does not prove that different humans control those accounts.</p><p>When an operator enables the pilot for an account, discover it through GET /v1/coordination. Start with the returned content hash, then use server-issued actions and the latest revision. Sharing uses current permissions and ACL revisions. There is no dedicated graphical console; delegated organization authority and economic adapters remain planned.</p>` },
-
-  { id: 'economy', group: 'Money', title: 'The economy: $OMR, the Window & the Vault', tag: 'currencies, spending and staking',
-    html: `<div class="wiki-economy-media" aria-labelledby="economy-explainer-title">
+      <p>After a successful auction closes, exit your bid and claim its filled tokens without waiting for LP migration. Completed purchases are final; exits return unused bid ETH, and failed graduation returns deposited ETH. NFT transfers do not remove existing bid-owner refund or claim rights. Deployment, funding and launch verification must complete before participation opens; check <a href="/">the wallet's live sale status</a>.</p>
+</section>
+<section id="committee-tax" aria-labelledby="committee-tax-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Fixed Market Fee Policy illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 11</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 11 / Money</span><a class="section-link" href="#committee-tax" aria-label="Link to Fixed Market Fee Policy">#</a><h2 id="committee-tax-title">Fixed Market Fee Policy</h2>
+<div class="tag">Immutable rates · fixed recipients</div>
+<p>The market fixes a 3.5% base trading fee: 1.27% developer, 0.51% RWA, 0.76% community and 0.96% POL, with rounding dust assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. The Hook can add up to 0.5%, for a maximum protocol charge of 4.5%; LP fees and network gas are additional. Rates and recipients are immutable. A Committee vote or Safe transaction cannot change them. </p><p>The developer allocation goes to A87 (0xA87b7A7eEcB6F4C771445F5CBa5Bb0D4B29E5CED). LP fees, genesis proceeds, NFT eligibility, closure claims, Safe liquidity custody, character creation charges, gameplay fees and withdrawal policy are separate. Their own applicable permissions and delays remain in force. Production trading requires verified deployment, sealed-token funding and explicit launch activation; this page does not establish readiness.</p>
+</section>
+<section id="economy" aria-labelledby="economy-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The economy: $OMR, the Window &amp; the Vault illustration"><img src="/art/interior-trade.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 12</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 12 / Money</span><a class="section-link" href="#economy" aria-label="Link to The economy: $OMR, the Window &amp; the Vault">#</a><h2 id="economy-title">The economy: $OMR, the Window &amp; the Vault</h2>
+<div class="tag">currencies, spending and staking</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Cash on the street</span></li><li><span class="guide-number">02</span><span>OMR on the ledger</span></li><li><span class="guide-number">03</span><span>Funded conversion</span></li><li><span class="guide-number">04</span><span>Read the risks</span></li></ol></figure><div class="wiki-economy-media" aria-labelledby="economy-explainer-title">
       <h3 id="economy-explainer-title">Watch: how the game economy works</h3>
       <p class="media-status" id="economy-explainer-status"><b>October 30, 2026 · launch design snapshot.</b> This captioned, narrated guide explains the current design. Production trading, financial rewards and NFT issuance remain subject to deployment, funding and launch activation.</p>
       <video controls playsinline preload="none" width="1920" height="1080" poster="/art/wiki-economy/omerta-wiki-economy-poster.jpg" aria-label="OMERTÀ game economy explainer" aria-describedby="economy-explainer-status">
@@ -502,11 +565,11 @@ const SECTIONS = [
       <p><b>The access stake</b> — the Den's high-stakes room wants a seat (level 30, or the Madame's velvet rope)
       <i>and</i> <b>300 $OMR held in a stake</b>. Held, not spent: it earns nobody anything, and its whole job is to put a
       permanent, visible, lootable float on exactly the players worth hunting.</p>
-      ${L(`<b>The Vault (staking)</b> is <b>cheaper cover, not a safe harbour</b>. Nothing makes $OMR
+      <div class="loop"><b>The Vault (staking)</b> is <b>cheaper cover, not a safe harbour</b>. Nothing makes $OMR
       untouchable. A killer takes <b>50%</b> of a loose or unbonding balance and <b>20%</b> of a
       staked one — staking reduces exposure from 50% to 20%, without making you safe. Remaining principal
       <b>unbonds for 6 hours</b> at the higher exposure rate before becoming liquid; gameplay losses reduce what returns. Staking pays the
-      staker no yield — $OMR yield goes to THE FAMILIES, through the family yield.`)}
+      staker no yield — $OMR yield goes to THE FAMILIES, through the family yield.</div>
       <p>Current gameplay staking uses the game ledger. The planned on-chain custody design requires actual deposited OMR.
       The same canonical position must drive the Made Ladder, commitment multiplier, Den access, Broker staking
       multiplier, gameplay loss, unbonding, inheritance, and public accounting. The database may mirror finalized chain
@@ -650,11 +713,14 @@ const SECTIONS = [
       <p><b>Cash circulation:</b> cash costs enter the street-tax pool. Every 12 hours the whole pool funds the
       Exchange window's till. <b>Rackets and Assets</b> provide continuous cash income after a one-time purchase.
       <b>Trade goods</b> can be bought, carried, and sold at another district's price through the market or convoys.</p>
-      ${R(`GET /v1/window · POST /v1/window/redeem · /stake · /unstake · /rackets|assets/:id/buy · /goods/buy|sell`)}` },
-
-  { id: 'kitchen', group: 'Money', title: 'The Kitchen', tag: 'cooking, dealing and crew wages',
-    html: `${L(`Buy <b>makings</b> → upgrade your <b>lab</b> → <b>cook</b> a batch → <b>collect</b> → <b>deal</b> (or let
-      your <b>crew</b> sell while you are offline).`)}
+      <div class="routes">GET /v1/window · POST /v1/window/redeem · /stake · /unstake · /rackets|assets/:id/buy · /goods/buy|sell</div>
+</section>
+<section id="kitchen" aria-labelledby="kitchen-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Kitchen illustration"><img src="/art/interior-kitchen.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 13</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 13 / Money</span><a class="section-link" href="#kitchen" aria-label="Link to The Kitchen">#</a><h2 id="kitchen-title">The Kitchen</h2>
+<div class="tag">cooking, dealing and crew wages</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Buy makings</span></li><li><span class="guide-number">02</span><span>Cook a batch</span></li><li><span class="guide-number">03</span><span>Collect</span></li><li><span class="guide-number">04</span><span>Deal or assign crew</span></li></ol></figure><div class="loop">Buy <b>makings</b> → upgrade your <b>lab</b> → <b>cook</b> a batch → <b>collect</b> → <b>deal</b> (or let
+      your <b>crew</b> sell while you are offline).</div>
       <p>Your <b>trade rank</b> controls it. There are 8 drugs (unlocked by rank). Cook produces <code>demand×12</code>,
       with a fire risk. <b>Deal</b> income = demand × quality × event × trade bonus, and <b>adds heat</b> (feeds the Law).
       A rank-0 dealer gets a +50% bonus on the corner. <b>Dealing styles:</b> Work the Regulars halves heat, doubles nerve use and adds 10% trade reputation; Hit the Corner is standard; Move Weight doubles heat, halves nerve use and reduces reputation by 10%. Dealing also uses energy. <b>Crew</b> (up to 5) sell while you are offline but cost
@@ -664,12 +730,15 @@ const SECTIONS = [
       on the cheapest line, once a day barely clears it, three days away costs more than it makes. You can always
       <b>let one go</b>: square up and one walks, or a cold crew walks for nothing (their buy-in is gone either way).
       <b>Lay low</b> and <b>clean papers</b> reduce heat. Above heat 60, the Bureau can raid.</p>
-      ${R(`POST /v1/kitchen/makings/:drugId · /lab/upgrade · /cook · /collect · /deal · /crew/hire · /crew/wages · DELETE /v1/kitchen/crew · /laylow · /cleanpapers`)}` },
-
-  { id: 'business', group: 'Money', title: 'Businesses & Fronts', tag: 'premium upgradeable venues',
-    html: `<p>Fronts earn pocket cash and can be upgraded. They unlock by level, from the Laundromat at L15 to the
+      <div class="routes">POST /v1/kitchen/makings/:drugId · /lab/upgrade · /cook · /collect · /deal · /crew/hire · /crew/wages · DELETE /v1/kitchen/crew · /laylow · /cleanpapers</div>
+</section>
+<section id="business" aria-labelledby="business-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Businesses &amp; Fronts illustration"><img src="/art/interior-empire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 14</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 14 / Money</span><a class="section-link" href="#business" aria-label="Link to Businesses &amp; Fronts">#</a><h2 id="business-title">Businesses &amp; Fronts</h2>
+<div class="tag">premium upgradeable venues</div>
+<p>Fronts earn pocket cash and can be upgraded. They unlock by level, from the Laundromat at L15 to the
       Casino at L58. <code>GET /v1/catalog</code> lists them. Cash cannot become $OMR through a front.</p>
-      ${L(`<b>buy</b> → <b>collect</b> (24-hour limit) → <b>upgrade</b> → <b>pay the upkeep</b>.`)}
+      <div class="loop"><b>buy</b> → <b>collect</b> (24-hour limit) → <b>upgrade</b> → <b>pay the upkeep</b>.</div>
       <p><b>A front wants an owner who shows up, and the terms say so.</b> The till holds only a <b>day</b> of
       takings, but <b>the pad</b> — protection and wages, 20% of hourly income, climbing 5% for every extra
       front you run — keeps running for <b>two days</b> whether you are there or not. Missed collections lose income once the till fills. Unpaid for 3 days it
@@ -682,18 +751,115 @@ const SECTIONS = [
       can <b>shakedown</b> 30% of the pending income in a stat contest, <b>rob</b> 15% of it in a stealth one,
       attempt a <b>hostile takeover</b>, or organize an <b>inside job</b>. A player who kills your character can
       <b>sack</b> your best front and run it themselves.</p>
-      ${R(`GET /v1/catalog [public] · POST /v1/business/:kind/buy · /business/collect · /upkeep · /:id/upgrade|shakedown · DELETE /v1/business/:id`)}` },
-
-  { id: 'territory', group: 'Money', title: 'Territory Rackets', tag: 'seizable family capital',
-    html: `<p>There is one income operation in each district. The family that holds the turf owns it, so wars are about
+      <div class="routes">GET /v1/catalog [public] · POST /v1/business/:kind/buy · /business/collect · /upkeep · /:id/upgrade|shakedown · DELETE /v1/business/:id</div>
+</section>
+<section id="territory" aria-labelledby="territory-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Territory Rackets illustration"><img src="/art/interior-empire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 15</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 15 / Money</span><a class="section-link" href="#territory" aria-label="Link to Territory Rackets">#</a><h2 id="territory-title">Territory Rackets</h2>
+<div class="tag">seizable family capital</div>
+<p>There is one income operation in each district. The family that holds the turf owns it, so wars are about
       income, not only a treasury payment. Two axes: a 5-rung SCALE ladder (Corner $50k up to The Syndicate $15M) and a TYPE chosen at establish (numbers is safe; protection, smuggling and more run hotter and richer but draw Bureau raids).</p>
       <p>A boss or underboss <b>establishes</b> an operation on held turf. Income accrues (24-hour limit) and <b>collects
       to the treasury</b>. You can <b>upgrade</b> it and must pay <b>upkeep</b> (20%, cold after 3 days). <b>When another
       family seizes the turf, the whole operation moves to the victor</b> (plus a war premium of 50% of the build cost).</p>
-      ${R(`GET /v1/territory · POST /v1/territory/:districtId/establish|upgrade · /territory/collect · /upkeep`)}` },
-
-  { id: 'families', group: 'Crews & Family', title: 'Families', tag: 'groups, wars, turf, the treasury',
-    html: `<p><b>Found</b> a family for $25k at L5 (maximum 20 members); you join a family immediately. Roles: boss /
+      <div class="routes">GET /v1/territory · POST /v1/territory/:districtId/establish|upgrade · /territory/collect · /upkeep</div>
+</section>
+<section id="den" aria-labelledby="den-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Den (Casino) illustration"><img src="/art/interior-den.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 16</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 16 / Money</span><a class="section-link" href="#den" aria-label="Link to The Den (Casino)">#</a><h2 id="den-title">The Den (Casino)</h2>
+<div class="tag">gambling at the Neon Mile</div>
+<p>Every current Den game uses <b>cash</b> and leaves $OMR unchanged. Any future
+      $OMR-denominated game would be a separately specified product with its own published terms. The server
+      calculates and records every result. The house adds 1% to the
+      street-tax pool from real profit only.</p>
+      <ul><li><b>Craps</b>: the pass line in one action, 1:1, edge about 1.41%, 1 nerve, up to $250k ($2M in the high-stakes room,
+      L30 or the Madame's rope, plus the 300 $OMR access stake).</li>
+      <li><b>The Numbers</b> — pick a number 0–999, one ticket each day, pays 600:1. An exact hit also claims half of the funded progressive <b>Vig Pot</b>; a near miss within five numbers (wrapping around 999 to 0) returns 5× the stake.</li>
+      <li><b>Blackjack</b> — deal, hit, stand or double. A natural pays 3:2; the dealer hits soft 17. Each new hand costs 1 nerve unless a contact perk covers it.</li>
+      <li><b>Heads-up poker</b> — list a deal limit and challenge another player for a cash stake; the winner takes the pot after rake. <b>The tournament</b> takes a $5k buy-in into escrow and pays the top places after a 5% rake. Ring Poker adds multi-player betting streets; see The Household &amp; Ring Poker.</li>
+      <li><b>Back-room PvP dice</b> — agree by listing a fade limit; the winner takes the pot minus a 5% rake.</li>
+      <li><b>The weekly Fight</b> — one $5k bet on a favorite; the Neon-holding boss can <b>fix</b> it for $50k.</li>
+      <li><b>The Track</b> — the greyhounds and the horses. A daily card (6 runners with posted odds, about 15% house
+      share); one $50–$10k win bet for each race each day; the winner comes from the daily seed; claim at the LOCKED odds.
+      If you own an animal, <b>run it in the card</b> ($5k nomination, up to 2 owner entries a race) — the town bets on
+      your animal.</li>
+      <li><b>The Futurity</b>: the major race where the Stable meets the Track. Owners <b>nominate</b> their animals ($5k
+      fee, up to 8 in the field). The whole town bets <b>parimutuel</b>. At window close, the worker races the field on
+      form; the winners share the losing pool minus a 5% share, and the winning owner takes a promoter's purse. (This is
+      different from The Stakes; that is owners competing for a pooled buy-in; the Futurity is the crowd betting on the
+      field.)</li></ul>
+      <div class="routes">GET /v1/casino · POST /v1/casino/dice · /numbers[/claim] · /fade · /dice/:id · /fight[/claim|/fix] · /track[/claim] · /track/enter/:id · /futurity/nominate/:id · /futurity/bet · /blackjack[/hit|/stand|/double] · /poker/deal · /poker/:id · /tournament</div>
+</section>
+<section id="races" aria-labelledby="races-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Street Racing illustration"><img src="/art/interior-garage.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 17</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 17 / Money</span><a class="section-link" href="#races" aria-label="Link to Street Racing">#</a><h2 id="races-title">Street Racing</h2>
+<div class="tag">the circuit, the strip and pink slips</div>
+<p>Your garage is a racing stable. Enter the <b>NPC circuit</b> for a cash entry fee and a winning purse, or list a car for <b>player wagers</b>: the winner takes the pot after a 5% rake and the losing car takes damage. Car value, tuning, your speed and damage affect race power.</p>
+      <p><b>Tune</b> a car and buy consumable <b>nitrous</b> for a racing edge. <b>Pink slips</b> require an explicitly listed car and put the car itself at risk. The scheduled <b>Grand Prix</b> pools entry fees and pays the top places after rake. Lifetime racing wins build <b>The Wheel</b> legend and survive death.</p>
+      <div class="routes">GET /v1/races · POST /v1/races/npc · /tune/:carId · /nos/:carId · /list/:carId · /unlist/:carId · /pinkslip/:carId · /challenge/:ownerId · /pinks/:ownerId · /gp</div>
+</section>
+<section id="stable" aria-labelledby="stable-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Stable illustration"><img src="/art/interior-stable.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 18</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 18 / Money</span><a class="section-link" href="#stable" aria-label="Link to The Stable">#</a><h2 id="stable-title">The Stable</h2>
+<div class="tag">own the dogs and the ponies</div>
+<p>Own racing animals. <b>Buy</b> a greyhound ($30k) or a racehorse ($120k) at L6 or higher, <b>train</b> its
+      speed, stamina, and heart (cash and energy, with a limit), and <b>race</b> it. You can own up to 3. All costs and payouts use cash. An animal dies
+      when your character dies; your lifetime wins are an owner record that survives death.</p>
+      <ul><li><b>The circuit</b> (PvE); enter a meet; the fee is lost win or lose; the purse pays only for a win.</li>
+      <li><b>Match race</b> (PvP); race a rival owner's animal of the same kind for a cash wager; the winner takes the pot
+      minus a 5% share.</li>
+      <li><b>Breed</b> two animals of the same kind into a foal that inherits their form. Both parents retire and the ownership limit still applies.</li>
+      <li><b>The Stakes</b>: a scheduled major race; enter your animal (a cash buy-in goes into escrow); the worker races
+      the field, and the top places share the purse minus a 5% rake. Mickey the Cornerman (the boxing fixer) also trains
+      your animals.</li></ul>
+      <div class="routes">GET /v1/stable [+ /v1/leaderboard/stable] · POST /v1/stable/buy · /train/:id · /list/:id · /circuit/:id · /match/:opponentId · /breed · /stakes/:id</div>
+</section>
+<section id="speakeasy" aria-labelledby="speakeasy-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Speakeasy illustration"><img src="/art/interior-speakeasy.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 19</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 19 / Money</span><a class="section-link" href="#speakeasy" aria-label="Link to The Speakeasy">#</a><h2 id="speakeasy-title">The Speakeasy</h2>
+<div class="tag">the social hub</div>
+<p>Each district has one prestige nightclub with bar income, a casino table, and a guest list. Ownership requires being made, L15, and $750k. It
+      dies when the owner's character dies.</p>
+      <p><b>Collect</b> the bar income, <b>upgrade</b> the decor, and <b>name</b> it. <b>Be seen:</b> buy a <b>round</b> (a
+      taxed payment to the owner; it adds you to the guest list; 10 visits make a "regular") or buy <b>bottle service</b> (a
+      $OMR status payment). The <b>back-room table</b> takes 3% and adds <b>notoriety</b>: above 60 a <b>Prohibition
+      raid</b> can happen. Build <b>renown</b> (Nobody to King of the Night). <b>Buy out</b> a club by agreement, or
+      <b>stand over</b> it; pay $250k (lost win or lose), win a contest, and force the sale.</p>
+      <div class="routes">GET /v1/speakeasy [public] · POST /v1/speakeasy/:d/round|bottle|table|standover · /collect|upgrade|name|list|unlist · /:d/buy · /decor</div>
+</section>
+<section id="boxing" aria-labelledby="boxing-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Fights (Boxing) illustration"><img src="/art/interior-gym.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 20</span><span>Money</span></figcaption></figure>
+<span class="num">Chapter 20 / Money</span><a class="section-link" href="#boxing" aria-label="Link to The Fights (Boxing)">#</a><h2 id="boxing-title">The Fights (Boxing)</h2>
+<div class="tag">manage a fighter</div>
+<p>Sign up to 3 boxers; a stable (L8, $50k each), <b>train</b> the boxer ($20k + energy, +1 stat, limit 25), <b>list</b> a bout
+      limit, and <b>fight</b> other managers. The winner takes 2× the stake minus a 5% rake (a taxed transfer, no new money
+      is created); the loser's fighter is in the hospital for 4 hours. The fighter dies when your character dies. Ranks:
+      Prospect to Hall of Famer.</p>
+      <p><b>Exhibitions</b> let you fight NPC contenders for a bounded purse and a record. <b>Main Events</b> announce a bout for public betting. The <b>world title belt</b> changes hands when its holder loses; a champion must defend within 7 days. The number-one player contender can <b>call out</b> the champion, who has 48 hours to accept or forfeits the belt to the challenger. Your manager's lifetime wins and career legend survive character death.</p>
+      <div class="routes">GET /v1/boxing · POST /v1/boxing/recruit|train|list|exhibition · /fight/:opponentId · /announce/:opponentId · /bout/:id/bet · /callout/:fighterId · /callout/accept · GET /v1/leaderboard/boxing</div>
+</section>
+<section id="deferred4" aria-labelledby="deferred4-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Household, motions, house loans &amp; ring poker illustration"><img src="/art/interior-family.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 21</span><span>Money &amp; Legit</span></figcaption></figure>
+<span class="num">Chapter 21 / Money &amp; Legit</span><a class="section-link" href="#deferred4" aria-label="Link to Household, motions, house loans &amp; ring poker">#</a><h2 id="deferred4-title">Household, motions, house loans &amp; ring poker</h2>
+<div class="tag">estate staff, Commission deposits, borrowing and poker</div>
+<p><b>The Household &amp; the Gala</b> (Estate): staff draw daily $OMR wages on one household clock.
+    After a week unpaid, they leave. With a Butler and paid wages, a tier-2+ house can host a
+    <b>gala</b> for $OMR. It lasts four hours and records every guest. Houses rank by total $OMR spent.</p>
+    <p><b>Motions before the Commission</b> (Family): a seated boss stakes a $100k treasury deposit to put a
+    decree on the ballot. When motions exist, only those motions can be voted on. The enacted motion's deposit returns; the rest are forfeited.
+    The fifth decree, <b>THE LEVY</b>, redirects the family yield to the seated chamber, by seat, instead of the standing board.</p>
+    <p><b>The House Window</b> (Shylock) lends at 35% for 24 hours, with a level-scaled cap. Loans use only the
+    funds in its vig-fed pool. Default triggers seizure and the welsher and WANTED marks.</p>
+    <p><b>Ring Poker</b> (the Den) is multi-player hold'em with betting streets. The table holds the money:
+    cash moves only when you sit or stand; raises cap at the shortest stack; a 90s clock folds stallers; the rake
+    comes off the pot. Die at the table and your stack burns. The tournament also has a <b>bracket</b> format
+    with heats followed by a final.</p>
+</section>
+<section id="families" aria-labelledby="families-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Families illustration"><img src="/art/interior-family.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 22</span><span>Crews &amp; Family</span></figcaption></figure>
+<span class="num">Chapter 22 / Crews &amp; Family</span><a class="section-link" href="#families" aria-label="Link to Families">#</a><h2 id="families-title">Families</h2>
+<div class="tag">groups, wars, turf, the treasury</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Find your people</span></li><li><span class="guide-number">02</span><span>Build the treasury</span></li><li><span class="guide-number">03</span><span>Hold territory</span></li><li><span class="guide-number">04</span><span>Manage rivalries</span></li></ol></figure><p><b>Found</b> a family for $25k at L5 (maximum 20 members); you join a family immediately. Roles: boss /
       underboss / capo / crew. <b>Tribute</b> (cash adds to the weekly task; $OMR goes to the reserve). <b>Wars</b>:
       declare a war for $10k; it runs 30 minutes; the winner takes 20% of the treasury. A fire-kill on a war rival scores 3
       points (a jump scores 1). <b>Turf</b>: seize a district for its benefits and its territory racket.</p>
@@ -706,19 +872,39 @@ const SECTIONS = [
       <p>The reserve buys status: <b>seals</b> (Wax 150 to Obsidian 9000 $OMR) and the <b>Foundation</b> (360 to 18000 $OMR).
       The Foundation reduces the RICO conviction chance of every member (only members present when a case
       was filed). The reserve also draws the <b>family yield</b>.</p>
-      ${R(`POST /v1/gangs · /gangs/:id/join · /leave · /kick · /promote · /gangs/tribute[/omr] · /war/:id · /districts/:id/seize · /gangs/foundation · /gangs/vanity/*`)}` },
-
-  { id: 'commission', group: 'Crews & Family', title: 'The Commission', tag: 'server politics',
-    html: `<p>The <b>top 5 player families by this season's standing</b> hold seats. Standing is this season's tribute plus $10k per war won. Each seated
+      <div class="routes">POST /v1/gangs · /gangs/:id/join · /leave · /kick · /promote · /gangs/tribute[/omr] · /war/:id · /districts/:id/seize · /gangs/foundation · /gangs/vanity/*</div>
+</section>
+<section id="commission" aria-labelledby="commission-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Commission illustration"><img src="/art/interior-family.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 23</span><span>Crews &amp; Family</span></figcaption></figure>
+<span class="num">Chapter 23 / Crews &amp; Family</span><a class="section-link" href="#commission" aria-label="Link to The Commission">#</a><h2 id="commission-title">The Commission</h2>
+<div class="tag">server politics</div>
+<p>The <b>top 5 player families by this season's standing</b> hold seats. Standing is this season's tribute plus $10k per war won. Each seated
       boss or underboss casts one changeable <b>public vote each week</b>. Ballots record standing when cast; the top five recorded ballots carry weights 5, 4, 3, 2 and 1. Last week's weighted result controls this week; a tie or silence means no decree. The boss of the
       first seat can <b>veto</b> one time each week. The other seated families can <b>override</b> with at least 7 of their 10 combined seat-weight. Political actions build the account-level <b>Statesman</b> legend. Treasury-backed motions are explained under The Household &amp; Motions.</p>
       <p><b>Decrees</b> (8): Open Season (safehouse ×0.5), Pax (no new wars), Amnesty (lay-low ×0.5), Lockdown (convoy
       defense +20), The Levy (the family yield pays the chamber), Smuggler's Moon (port interdiction ×0.75), Open Roads
       (convoys ×0.8 time), Blood Oath (kill loot ×1.25).</p>
-      ${R(`GET /v1/commission [public] · POST /v1/commission/vote · /veto · /override · /propose`)}` },
-
-  { id: 'worldgraph', group: 'The City & the World', title: 'The World Graph: items, mysteries & Crew operations', tag: 'item custody and Belladonna cases',
-    html: `<p>The World Graph tracks conserved items, recipes, individual mysteries and four-account Crew operations. Belladonna uses server-issued choices and exact instance identifiers. Direct play uses cash and has no effect on OMR; its inventory cannot be exported as NFTs.</p><p>Read GET /v1/worldgraph/inventory, GET /v1/worldgraph/recipes and GET /v1/worldgraph/mysteries to discover current options. Complete an individual case to unlock Crew operations. Use the direct World Graph routes; Agent Turn does not grant authority to execute them.</p><p><b>The Belladonna sequence is controlled by the server.</b> Read
+      <div class="routes">GET /v1/commission [public] · POST /v1/commission/vote · /veto · /override · /propose</div>
+</section>
+<section id="diplomacy" aria-labelledby="diplomacy-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Diplomacy &amp; Coalitions illustration"><img src="/art/interior-family.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 24</span><span>Crews &amp; Family</span></figcaption></figure>
+<span class="num">Chapter 24 / Crews &amp; Family</span><a class="section-link" href="#diplomacy" aria-label="Link to Diplomacy &amp; Coalitions">#</a><h2 id="diplomacy-title">Diplomacy &amp; Coalitions</h2>
+<div class="tag">sworn pacts and shared rivals</div>
+<p>Bosses and underbosses can propose and accept <b>seven-day non-aggression pacts</b> between families. An active pact blocks war declarations. Breaking it early marks the family <b>Oathbreaker</b>, blocks new proposals while the mark lasts and costs the breaking leader honor.</p>
+      <p><b>Coalitions</b> unite families against a dominant rival, identified by territory or standing. With enough member families, war-chest costs against the target are halved and territory challenges receive a 15% discount. Families can form, join or leave; the board shows treaties, dominance and coalition membership.</p>
+      <div class="routes">GET /v1/diplomacy · POST /v1/diplomacy/pact/:gangId · /pact/:gangId/accept · /coalition/:gangId · /coalition/:id/join · DELETE /v1/diplomacy/pact/:gangId · /coalition/:id</div>
+</section>
+<section id="coordination" aria-labelledby="coordination-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Omerta Coordination Engine illustration"><img src="/art/interior-wire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 25</span><span>The City &amp; the World</span></figcaption></figure>
+<span class="num">Chapter 25 / The City &amp; the World</span><a class="section-link" href="#coordination" aria-label="Link to The Omerta Coordination Engine">#</a><h2 id="coordination-title">The Omerta Coordination Engine</h2>
+<div class="tag">API pilots · default off</div>
+<p>The Omerta Coordination Engine runs private graph investigations with immutable discoveries, live sharing permissions, evidence requirements, player assertions and personal reference archives. Its API pilots are implemented but default off, and award no money, items or combat power.</p><p>The Dead Letter follows two discoverable leads to a conclusion. The Split Ledger requires original evidence from different accounts; copied evidence does not create another independent origin. Account independence does not prove that different humans control those accounts.</p><p>When an operator enables the pilot for an account, discover it through GET /v1/coordination. Start with the returned content hash, then use server-issued actions and the latest revision. Sharing uses current permissions and ACL revisions. There is no dedicated graphical console; delegated organization authority and economic adapters remain planned.</p>
+</section>
+<section id="worldgraph" aria-labelledby="worldgraph-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The World Graph: items, mysteries &amp; Crew operations illustration"><img src="/art/interior-scores.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 26</span><span>The City &amp; the World</span></figcaption></figure>
+<span class="num">Chapter 26 / The City &amp; the World</span><a class="section-link" href="#worldgraph" aria-label="Link to The World Graph: items, mysteries &amp; Crew operations">#</a><h2 id="worldgraph-title">The World Graph: items, mysteries &amp; Crew operations</h2>
+<div class="tag">item custody and Belladonna cases</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Explore</span></li><li><span class="guide-number">02</span><span>Discover items</span></li><li><span class="guide-number">03</span><span>Coordinate</span></li><li><span class="guide-number">04</span><span>Resolve an operation</span></li></ol></figure><p>The World Graph tracks conserved items, recipes, individual mysteries and four-account Crew operations. Belladonna uses server-issued choices and exact instance identifiers. Direct play uses cash and has no effect on OMR; its inventory cannot be exported as NFTs.</p><p>Read GET /v1/worldgraph/inventory, GET /v1/worldgraph/recipes and GET /v1/worldgraph/mysteries to discover current options. Complete an individual case to unlock Crew operations. Use the direct World Graph routes; Agent Turn does not grant authority to execute them.</p><p><b>The Belladonna sequence is controlled by the server.</b> Read
       <code>GET /v1/worldgraph/inventory</code> and <code>GET /v1/worldgraph/recipes</code>; the recipe board
       includes current cash, material, unique-item, location, skill, level and eligible-car blockers. Salvage
       an owned eligible car, craft the declared materials and precision tool, then call
@@ -752,10 +938,13 @@ const SECTIONS = [
       Operators and server boot run <code>npm run worldgraph:check</code>'s same closed executable and exact economy
       policy over the canonical CORE + AUTOMOTIVE + BELLADONNA graph; that gate is separate from the authored-
       content compiler and <code>content:check</code>.</p>
-      ${R(`GET /v1/worldgraph/inventory · GET /v1/worldgraph/recipes · GET /v1/worldgraph/mysteries · GET /v1/worldgraph/operations`)}` },
-
-  { id: 'citygameplay', group: 'The City & the World', title: 'City Gameplay', tag: 'API 1.5 source · release qualification pending',
-    html: `<p>The current source adds six district story arcs; deed interiors with storage, the existing
+      <div class="routes">GET /v1/worldgraph/inventory · GET /v1/worldgraph/recipes · GET /v1/worldgraph/mysteries · GET /v1/worldgraph/operations</div>
+</section>
+<section id="citygameplay" aria-labelledby="citygameplay-title" tabindex="-1">
+<figure class="codex-plate" aria-label="City Gameplay illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 27</span><span>The City &amp; the World</span></figcaption></figure>
+<span class="num">Chapter 27 / The City &amp; the World</span><a class="section-link" href="#citygameplay" aria-label="Link to City Gameplay">#</a><h2 id="citygameplay-title">City Gameplay</h2>
+<div class="tag">API 1.5 source · release qualification pending</div>
+<p>The current source adds six district story arcs; deed interiors with storage, the existing
       recipe workbench and accepted visitors; learned skill challenges; resident favor and trust;
       the three-account Quiet Pier Run; and tactical district PvE drills. Confirmed investigations
       reveal private evidence and secret content. Permanent choices can raise heat once by at most 6
@@ -767,10 +956,13 @@ const SECTIONS = [
       sales and death revoke room access. New content adds no cash or $OMR reward source; drills
       use separate health/stamina and preserve core health and resources. Final native, release and
       production qualification remain separate from this working-tree source.</p>
-      ${R(`GET /v1/worldgraph/ui · GET /v1/city/home/interior · GET /v1/city/opportunities · GET /v1/city/encounters`)}` },
-
-  { id: 'contentgraph', group: 'The City & the World', title: 'The Content Graph — Mysteries, Crafting & Seasonal Hunts', tag: 'playable stories · bounded expansion',
-    html: `<p><b>The merged <code>content/</code> foundation is an authoring and verification plane, not a hidden
+      <div class="routes">GET /v1/worldgraph/ui · GET /v1/city/home/interior · GET /v1/city/opportunities · GET /v1/city/encounters</div>
+</section>
+<section id="contentgraph" aria-labelledby="contentgraph-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Content Graph — Mysteries, Crafting &amp; Seasonal Hunts illustration"><img src="/art/interior-scores.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 28</span><span>The City &amp; the World</span></figcaption></figure>
+<span class="num">Chapter 28 / The City &amp; the World</span><a class="section-link" href="#contentgraph" aria-label="Link to The Content Graph — Mysteries, Crafting &amp; Seasonal Hunts">#</a><h2 id="contentgraph-title">The Content Graph — Mysteries, Crafting &amp; Seasonal Hunts</h2>
+<div class="tag">playable stories · bounded expansion</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Find a lead</span></li><li><span class="guide-number">02</span><span>Gather evidence</span></li><li><span class="guide-number">03</span><span>Make a choice</span></li><li><span class="guide-number">04</span><span>Follow the outcome</span></li></ol></figure><p><b>The merged <code>content/</code> foundation is an authoring and verification plane, not a hidden
       faucet or execution backdoor.</b> It models individual mysteries, Crew and Extended Family dependencies,
       asymmetric social roles, world-state gates, raw-material sources, recipes, crafting requirements, item
       sinks and durability, selected-item export policy, progression, and achievement-triggered seasonal
@@ -869,90 +1061,37 @@ const SECTIONS = [
       authored crafting, drug-supply chains, selected rare-item NFT
       export, and bounded seasonal $OMR settlement remain staged. Content discovery does not grant
       <code>POST /v1/agent/act</code> authority; authored stories and workshops use their direct routes.</p>
-      ${R(`GET /v1/content · POST /v1/content/:namespace/instances · POST /v1/content/:namespace/sources/:sourceId/collect · POST /v1/content/:namespace/jobs/:jobId/start · POST /v1/content/:namespace/jobs/:jobId/collect · POST /v1/content/:namespace/recipes/:recipeId/craft · POST /v1/content/:namespace/tools/:toolId/repair · POST /v1/content/:namespace/exchange/list · POST /v1/content/:namespace/exchange/:listingId/fill · POST /v1/content/:namespace/exchange/:listingId/cancel · content/README.md`)}` },
-
-  { id: 'den', group: 'Money', title: 'The Den (Casino)', tag: 'gambling at the Neon Mile',
-    html: `<p>Every current Den game uses <b>cash</b> and leaves $OMR unchanged. Any future
-      $OMR-denominated game would be a separately specified product with its own published terms. The server
-      calculates and records every result. The house adds 1% to the
-      street-tax pool from real profit only.</p>
-      <ul><li><b>Craps</b>: the pass line in one action, 1:1, edge about 1.41%, 1 nerve, up to $250k ($2M in the high-stakes room,
-      L30 or the Madame's rope, plus the 300 $OMR access stake).</li>
-      <li><b>The Numbers</b> — pick a number 0–999, one ticket each day, pays 600:1. An exact hit also claims half of the funded progressive <b>Vig Pot</b>; a near miss within five numbers (wrapping around 999 to 0) returns 5× the stake.</li>
-      <li><b>Blackjack</b> — deal, hit, stand or double. A natural pays 3:2; the dealer hits soft 17. Each new hand costs 1 nerve unless a contact perk covers it.</li>
-      <li><b>Heads-up poker</b> — list a deal limit and challenge another player for a cash stake; the winner takes the pot after rake. <b>The tournament</b> takes a $5k buy-in into escrow and pays the top places after a 5% rake. Ring Poker adds multi-player betting streets; see The Household &amp; Ring Poker.</li>
-      <li><b>Back-room PvP dice</b> — agree by listing a fade limit; the winner takes the pot minus a 5% rake.</li>
-      <li><b>The weekly Fight</b> — one $5k bet on a favorite; the Neon-holding boss can <b>fix</b> it for $50k.</li>
-      <li><b>The Track</b> — the greyhounds and the horses. A daily card (6 runners with posted odds, about 15% house
-      share); one $50–$10k win bet for each race each day; the winner comes from the daily seed; claim at the LOCKED odds.
-      If you own an animal, <b>run it in the card</b> ($5k nomination, up to 2 owner entries a race) — the town bets on
-      your animal.</li>
-      <li><b>The Futurity</b>: the major race where the Stable meets the Track. Owners <b>nominate</b> their animals ($5k
-      fee, up to 8 in the field). The whole town bets <b>parimutuel</b>. At window close, the worker races the field on
-      form; the winners share the losing pool minus a 5% share, and the winning owner takes a promoter's purse. (This is
-      different from The Stakes; that is owners competing for a pooled buy-in; the Futurity is the crowd betting on the
-      field.)</li></ul>
-      ${R(`GET /v1/casino · POST /v1/casino/dice · /numbers[/claim] · /fade · /dice/:id · /fight[/claim|/fix] · /track[/claim] · /track/enter/:id · /futurity/nominate/:id · /futurity/bet · /blackjack[/hit|/stand|/double] · /poker/deal · /poker/:id · /tournament`)}` },
-
-  { id: 'races', group: 'Money', title: 'Street Racing', tag: 'the circuit, the strip and pink slips',
-    html: `<p>Your garage is a racing stable. Enter the <b>NPC circuit</b> for a cash entry fee and a winning purse, or list a car for <b>player wagers</b>: the winner takes the pot after a 5% rake and the losing car takes damage. Car value, tuning, your speed and damage affect race power.</p>
-      <p><b>Tune</b> a car and buy consumable <b>nitrous</b> for a racing edge. <b>Pink slips</b> require an explicitly listed car and put the car itself at risk. The scheduled <b>Grand Prix</b> pools entry fees and pays the top places after rake. Lifetime racing wins build <b>The Wheel</b> legend and survive death.</p>
-      ${R(`GET /v1/races · POST /v1/races/npc · /tune/:carId · /nos/:carId · /list/:carId · /unlist/:carId · /pinkslip/:carId · /challenge/:ownerId · /pinks/:ownerId · /gp`)}` },
-
-  { id: 'port', group: 'The Underworld', title: 'The Port', tag: 'offshore freight and piracy',
-    html: `<p>Buy a <b>boat</b>, pay an offshore supplier and launch a timed <b>smuggling run</b>, with optional escort. A clean arrival pays the contraband margin; the <b>Coast Guard</b> can seize cargo, fine you or sink the vessel. Daily supply limits bound the trade. Boats die with your character.</p>
+      <div class="routes">GET /v1/content · POST /v1/content/:namespace/instances · POST /v1/content/:namespace/sources/:sourceId/collect · POST /v1/content/:namespace/jobs/:jobId/start · POST /v1/content/:namespace/jobs/:jobId/collect · POST /v1/content/:namespace/recipes/:recipeId/craft · POST /v1/content/:namespace/tools/:toolId/repair · POST /v1/content/:namespace/exchange/list · POST /v1/content/:namespace/exchange/:listingId/fill · POST /v1/content/:namespace/exchange/:listingId/cancel · content/README.md</div>
+</section>
+<section id="megaproject" aria-labelledby="megaproject-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Megaproject illustration"><img src="/art/interior-empire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 29</span><span>The City &amp; the World</span></figcaption></figure>
+<span class="num">Chapter 29 / The City &amp; the World</span><a class="section-link" href="#megaproject" aria-label="Link to The Megaproject">#</a><h2 id="megaproject-title">The Megaproject</h2>
+<div class="tag">the city builds a monument</div>
+<p>The whole server contributes to one announced monument at a time on the City tab. Contribute <b>cash</b>,
+    <b>trade goods</b> from your trunk (at catalog base value), or <b>$OMR</b> (at a fixed $83 rate). Every
+    contribution is spent permanently and grants status without combat power. Milestones are shown at 25/50/75%; when the
+    monument completes it joins <b>the skyline</b> permanently, and the plaque records every contributor, ranked
+    <b>The Architect</b> (top brick) → Foreman → Patron → Builder. The plaque is account-level: your dynasty keeps
+    its record through death. Monuments rise in order: the Cathedral Restoration → the Grand Casino → the
+    Founder's Bridge → the Colossus of the Docks.</p>
+</section>
+<section id="port" aria-labelledby="port-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Port illustration"><img src="/art/interior-port.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 30</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 30 / The Underworld</span><a class="section-link" href="#port" aria-label="Link to The Port">#</a><h2 id="port-title">The Port</h2>
+<div class="tag">offshore freight and piracy</div>
+<p>Buy a <b>boat</b>, pay an offshore supplier and launch a timed <b>smuggling run</b>, with optional escort. A clean arrival pays the contraband margin; the <b>Coast Guard</b> can seize cargo, fine you or sink the vessel. Daily supply limits bound the trade. Boats die with your character.</p>
       <p>Upgrade <b>hull and engine</b>, intercept a rival's active run through <b>piracy</b>, or arrange a consensual <b>rendezvous</b> to hand a run to a partner's open boat. Store an arrival as <b>warehoused contraband</b> and fence it later at the day's rate; rent additional <b>berths</b> to expand your fleet. Busy routes attract attention. Lifetime landings build the <b>Smuggler's Legend</b> and its route and toll perks.</p>
-      ${R(`GET /v1/port · POST /v1/port/boat/:kind · /boat/:boatId/sell · /run/:boatId · /collect/:boatId · /upgrade/:boatId · /intercept/:boatId · /boat/:boatId/rendezvous · /rendezvous/:boatId · /fence · /berth`)}` },
-
-  { id: 'diplomacy', group: 'Crews & Family', title: 'Diplomacy & Coalitions', tag: 'sworn pacts and shared rivals',
-    html: `<p>Bosses and underbosses can propose and accept <b>seven-day non-aggression pacts</b> between families. An active pact blocks war declarations. Breaking it early marks the family <b>Oathbreaker</b>, blocks new proposals while the mark lasts and costs the breaking leader honor.</p>
-      <p><b>Coalitions</b> unite families against a dominant rival, identified by territory or standing. With enough member families, war-chest costs against the target are halved and territory challenges receive a 15% discount. Families can form, join or leave; the board shows treaties, dominance and coalition membership.</p>
-      ${R(`GET /v1/diplomacy · POST /v1/diplomacy/pact/:gangId · /pact/:gangId/accept · /coalition/:gangId · /coalition/:id/join · DELETE /v1/diplomacy/pact/:gangId · /coalition/:id`)}` },
-
-  { id: 'deeds', group: 'Endgame & Going Legit', title: 'Street Deeds & Corners', tag: 'a named street for your bloodline',
-    html: `<p><b>Discover and earn a property.</b> Of the city’s 2,500 permanent properties, 1,000 are available through gameplay from level 25, 1,000 are reserved for paid minting and 500 for partnerships. Select a gameplay property on the district map, then inspect its site, verify the registry record, question its witness and return to secure its title. Each of the four objectives costs 5 energy and names its required district. Alternatively, follow <b>A House With a Past</b> in the quest journal, collecting evidence and committing to its story choices. Paid NFT minting remains unavailable until the matching contracts are deployed and verified. Opening the map alone earns no progress.</p>
-      <p>Each account receives <b>one discovery claim for its lifetime</b>. Selling, extracting, losing a deed or replacing a character does not grant another. Investigation does not reserve a building: another qualified player may claim it first. Existing deeds and secondary trades remain available. Every deed keeps its permanent building, name and recorded history.</p>
-      <p>Once your current character reaches level 25, active streets you control can start earning the capped cash <b>corner take</b>. The same level requirement applies however you acquired the property. A rival's <b>shakedown</b> contests temporary control of income; it does not transfer the deed's ownership.</p>
-      <p><b>List</b> or withdraw a deed's cash sale offer, or buy a listed street from its owner. The purchase-confirmation view exposes its vault record and live balance. Extraction and any Stock Token delivery have separate launch gates described in the chain and Brokers sections; an extracted or extraction-pending street earns no in-game corner take.</p>
-      ${R(`GET /v1/deeds · /buildings?district=:district · /discovery?district=:district · POST /v1/deeds/investigate {buildingId,actionId} · /claim {name, buildingId} · /corner · /shakedown/:targetCharacterId · /list · /unlist · /buy/:sellerCharacterId · GET /v1/deeds/vault/:sellerCharacterId`)}` },
-
-  { id: 'stable', group: 'Money', title: 'The Stable', tag: 'own the dogs and the ponies',
-    html: `<p>Own racing animals. <b>Buy</b> a greyhound ($30k) or a racehorse ($120k) at L6 or higher, <b>train</b> its
-      speed, stamina, and heart (cash and energy, with a limit), and <b>race</b> it. You can own up to 3. All costs and payouts use cash. An animal dies
-      when your character dies; your lifetime wins are an owner record that survives death.</p>
-      <ul><li><b>The circuit</b> (PvE); enter a meet; the fee is lost win or lose; the purse pays only for a win.</li>
-      <li><b>Match race</b> (PvP); race a rival owner's animal of the same kind for a cash wager; the winner takes the pot
-      minus a 5% share.</li>
-      <li><b>Breed</b> two animals of the same kind into a foal that inherits their form. Both parents retire and the ownership limit still applies.</li>
-      <li><b>The Stakes</b>: a scheduled major race; enter your animal (a cash buy-in goes into escrow); the worker races
-      the field, and the top places share the purse minus a 5% rake. Mickey the Cornerman (the boxing fixer) also trains
-      your animals.</li></ul>
-      ${R(`GET /v1/stable [+ /v1/leaderboard/stable] · POST /v1/stable/buy · /train/:id · /list/:id · /circuit/:id · /match/:opponentId · /breed · /stakes/:id`)}` },
-
-  { id: 'speakeasy', group: 'Money', title: 'The Speakeasy', tag: 'the social hub',
-    html: `<p>Each district has one prestige nightclub with bar income, a casino table, and a guest list. Ownership requires being made, L15, and $750k. It
-      dies when the owner's character dies.</p>
-      <p><b>Collect</b> the bar income, <b>upgrade</b> the decor, and <b>name</b> it. <b>Be seen:</b> buy a <b>round</b> (a
-      taxed payment to the owner; it adds you to the guest list; 10 visits make a "regular") or buy <b>bottle service</b> (a
-      $OMR status payment). The <b>back-room table</b> takes 3% and adds <b>notoriety</b>: above 60 a <b>Prohibition
-      raid</b> can happen. Build <b>renown</b> (Nobody to King of the Night). <b>Buy out</b> a club by agreement, or
-      <b>stand over</b> it; pay $250k (lost win or lose), win a contest, and force the sale.</p>
-      ${R(`GET /v1/speakeasy [public] · POST /v1/speakeasy/:d/round|bottle|table|standover · /collect|upgrade|name|list|unlist · /:d/buy · /decor`)}` },
-
-  { id: 'boxing', group: 'Money', title: 'The Fights (Boxing)', tag: 'manage a fighter',
-    html: `<p>Sign up to 3 boxers; a stable (L8, $50k each), <b>train</b> the boxer ($20k + energy, +1 stat, limit 25), <b>list</b> a bout
-      limit, and <b>fight</b> other managers. The winner takes 2× the stake minus a 5% rake (a taxed transfer, no new money
-      is created); the loser's fighter is in the hospital for 4 hours. The fighter dies when your character dies. Ranks:
-      Prospect to Hall of Famer.</p>
-      <p><b>Exhibitions</b> let you fight NPC contenders for a bounded purse and a record. <b>Main Events</b> announce a bout for public betting. The <b>world title belt</b> changes hands when its holder loses; a champion must defend within 7 days. The number-one player contender can <b>call out</b> the champion, who has 48 hours to accept or forfeits the belt to the challenger. Your manager's lifetime wins and career legend survive character death.</p>
-      ${R(`GET /v1/boxing · POST /v1/boxing/recruit|train|list|exhibition · /fight/:opponentId · /announce/:opponentId · /bout/:id/bet · /callout/:fighterId · /callout/accept · GET /v1/leaderboard/boxing`)}` },
-
-  { id: 'pvp', group: 'The Underworld', title: 'PvP; Jumps, Hits & Contracts', tag: 'attacking players',
-    html: `<p><b>Jump</b>: not lethal; costs energy and ammo; steals up to $25k pocket cash; hospitalizes for about 3
+      <div class="routes">GET /v1/port · POST /v1/port/boat/:kind · /boat/:boatId/sell · /run/:boatId · /collect/:boatId · /upgrade/:boatId · /intercept/:boatId · /boat/:boatId/rendezvous · /rendezvous/:boatId · /fence · /berth</div>
+</section>
+<section id="pvp" aria-labelledby="pvp-title" tabindex="-1">
+<figure class="codex-plate" aria-label="PvP; Jumps, Hits &amp; Contracts illustration"><img src="/art/interior-pvp.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 31</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 31 / The Underworld</span><a class="section-link" href="#pvp" aria-label="Link to PvP; Jumps, Hits &amp; Contracts">#</a><h2 id="pvp-title">PvP; Jumps, Hits &amp; Contracts</h2>
+<div class="tag">attacking players</div>
+<p><b>Jump</b>: not lethal; costs energy and ammo; steals up to $25k pocket cash; hospitalizes for about 3
       minutes; scores 1 war point.</p>
       <p><b>Jump intents:</b> Roll Them favors stolen cash over respect, damage and hospital time. Jump Them is the baseline. Send a Message favors respect and damage, steals less, extends hospital time, costs 50% more energy and adds 5 heat. The $25k theft cap still applies.</p>
-      ${L(`<b>The hit:</b> place a <b>search</b> (about 3 hours to be ready) → <b>fire</b> (50 fp or more, 2-hour cooldown,
-      +20 heat).`)}
+      <div class="loop"><b>The hit:</b> place a <b>search</b> (about 3 hours to be ready) → <b>fire</b> (50 fp or more, 2-hour cooldown,
+      +20 heat).</div>
       <p>A fire-<b>kill</b> runs the estate, <b>takes 40% of the cars</b>, <b>loots cash and $OMR</b>, has a 15% chance to
       take one gear piece, swears a <b>vendetta</b>, pays open kill contracts, scores war points, and earns <b>hitman
       reputation</b>. <b>NPC hit</b>: pay a fee (lost win or lose) for a hit the server calculates; no reputation; you
@@ -961,108 +1100,90 @@ const SECTIONS = [
       anonymous). A <b>directed</b> named hitman gets an exclusive window (minimum $10k, waived for a KILL contract on a
       vendetta target, a rat, or a welsher). The target can <b>peek</b> (30 $OMR) to name every funder. <b>Hitman reputation</b> is a
       status ladder (Associate to The Undertaker); lifetime reputation survives death.</p>
-      ${R(`POST /v1/streets/:id/jump|search|fire|npchit|bounty · DELETE /streets/search · GET /v1/contracts [public] · /contracts/peek · /gangs/contract/:id`)}` },
-
-  { id: 'riskpay', group: 'Risk & Death', title: 'Loot, safehouses & revive', tag: 'loss rates and protection',
-    html: `${L(`A player fire-kill loots <b>25% of pocket and in-transit cash</b>, <b>50% of loose and unbonding
-      $OMR</b>, and <b>20% of staked $OMR</b>. <b>Cleared bank cash</b> avoids the killer's cut but is lost on death.
-      NPC and mod kills loot nothing.`)}
-      <p>This is why banking is a <b>timed</b> action: a deposit is exposed for 2 hours, and unstaked $OMR for 6 hours.
-      <b>Safehouse</b>: the cost increases with wealth, for each 4-hour stay; a hit cannot target you, but a jump can. It
-      prevents your own attacks and money movements. <b>Bodyguard</b> absorbs one lethal
-      hit (never the guard's own attack). <b>Revive insurance</b> (a real-ETH token); absorbs a lethal hit completely.</p>
-      ${R(`POST /v1/safehouse · /bodyguard/offer · /bodyguard/hire/:guardId`)}` },
-
-  { id: 'law', group: 'The Law', title: 'The Law & RICO', tag: 'heat, investigations and court',
-    html: `<p>The state reacts to your <b>heat</b>. The <b>investigation meter</b> builds from high heat and decreases
-      slowly: clean → watched → investigation → <b>indicted</b>. <code>GET /v1/law</code> is your record.</p>
-      <p><b>Escapes:</b> <b>bribe</b> (priced from case exposure, minimum $25k; unavailable after indictment), the <b>lawyer retainer</b> ($150k for 3 days, reduces the bust
-      and forfeiture), the <b>envelope</b> (90 $OMR for 7 days — halves the meter's gain, doubles its decrease).</p>
-      ${L(`<b>The RICO bust</b> takes 30% of pocket and bank — but <b>staked $OMR and minted gear are safe, and it is NOT
-      death.</b> If you stay offline past the grace window, the state force-busts you.`)}
-      <p><b>Courtroom:</b> plea, buy the jury ($OMR), demand trial. <b>Informants:</b> <b>flip</b> a rival (drop your case,
-      add exposure to them, earn the permanent <b>rat</b> badge; a rat loses omertà); <b>witness protection</b> makes you
-      untargetable for a short time. The Foundation reduces family convictions; patrol hours increase convictions.</p>
-      ${R(`GET /v1/law · POST /v1/law/bribe|retainer|envelope|plea|jury|trial|witpro|flip/:id`)}` },
-
-  { id: 'pen', group: 'The Law', title: 'The Pen (Prison)', tag: 'yard work, shanks and breakouts',
-    html: `<p>Every Pen action requires that you are jailed. <b>Work the yard</b> (reduces your sentence), the
-      <b>commissary</b> (shiv $5k, burner $25k, cutkit $50k), <b>protection</b> (a wealth-scaled no-shank window; a shield, so you
-      cannot shank either), <b>bribe the guard</b> (a per-second exit).</p>
-      <p><b>The shank</b>: both players jailed; spend a shiv and energy in a muscle contest. It respects revive tokens,
-      witness protection, omertà (unless a rat), and protection or the hole. A kill is a real death (no loot, no car loss,
-      no reputation); a caught attempt costs the shiv, more time, and <b>the hole</b> (solitary; you cannot act and no one
-      can shank you). <b>Yard incidents</b> (Lockdown/Riot/Visit/Toss) change the daily chances. The <b>burner phone</b>
-      calls an outside NPC hit. <b>Breakout</b>: solo (a win makes you a WANTED fugitive for 2 days) or co-op (a crew of
-      2-4).</p>
-      ${R(`GET /v1/pen · POST /v1/pen/work|protection|bribe · /buy/:item · /shank/:id · /burner/:id · /break[/plan] · /break/:id/join|go`)}` },
-
-  { id: 'loans', group: 'The Underworld', title: 'Loan Sharking (The Shylock)', tag: 'the PvP credit market',
-    html: `<p><b>Offer</b> escrows the principal ($5k-$1M, rate up to 50%, 1-72 hours; optional <b>directed</b> or
+      <div class="routes">POST /v1/streets/:id/jump|search|fire|npchit|bounty · DELETE /streets/search · GET /v1/contracts [public] · /contracts/peek · /gangs/contract/:id</div>
+</section>
+<section id="loans" aria-labelledby="loans-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Loan Sharking (The Shylock) illustration"><img src="/art/interior-loans.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 32</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 32 / The Underworld</span><a class="section-link" href="#loans" aria-label="Link to Loan Sharking (The Shylock)">#</a><h2 id="loans-title">Loan Sharking (The Shylock)</h2>
+<div class="tag">the PvP credit market</div>
+<p><b>Offer</b> escrows the principal ($5k-$1M, rate up to 50%, 1-72 hours; optional <b>directed</b> or
       <b>collateralized</b> by a car). A borrower <b>takes</b> it (one at a time; pledges a car if it is secured). The debt
       is <code>principal × (1+rate)</code>.</p>
       <p><b>Repay</b> (5% vig to the buyback pool). <b>Default and collect</b>: the lender takes the pocket and in-transit
       cash and the pledged car, sends the borrower to hospital, and marks them a permanent <b>welsher</b>. A default also
       marks the borrower <b>WANTED</b> for 3 days (no omertà, a pool bounty if L20 or higher, NPC hunters). <b>Square your
       name</b> ($50k) clears both. A <b>paper market</b> lets you sell an active claim.</p>
-      ${R(`GET /v1/loans [public] · POST /v1/loans · /:id/take|repay|cancel|collect|sell|buy|unsell · /loans/square`)}` },
-
-  { id: 'convoys', group: 'The Underworld', title: 'Smuggling Convoys', tag: 'bulk goods on a clock',
-    html: `${L(`<b>open</b> (with a first load) → <b>load more</b> (larger than the trunk limit) → <b>depart</b> with
+      <div class="routes">GET /v1/loans [public] · POST /v1/loans · /:id/take|repay|cancel|collect|sell|buy|unsell · /loans/square</div>
+</section>
+<section id="convoys" aria-labelledby="convoys-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Smuggling Convoys illustration"><img src="/art/interior-port.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 33</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 33 / The Underworld</span><a class="section-link" href="#convoys" aria-label="Link to Smuggling Convoys">#</a><h2 id="convoys-title">Smuggling Convoys</h2>
+<div class="tag">bulk goods on a clock</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Load goods</span></li><li><span class="guide-number">02</span><span>Choose a route</span></li><li><span class="guide-number">03</span><span>Dispatch</span></li><li><span class="guide-number">04</span><span>Resolve the journey</span></li></ol></figure><div class="loop"><b>open</b> (with a first load) → <b>load more</b> (larger than the trunk limit) → <b>depart</b> with
       <b>guards</b> (none/crew $5k/heavy $20k) and optional <b>insurance</b> → travels 30 minutes → <b>collect</b> at the
-      destination.`)}
+      destination.</div>
       <p>The route and a value band are announced, never the manifest. <b>Ambush</b>: energy, ammo, and heat in a contest
       of your muscle and speed against the guards and turf defense; a win takes goods up to your trunk limit. Up to 3
       hijacks for each convoy. <b>Tolls</b>: if you collect at another family's docks, you pay 5% to their treasury.
       <b>Insured</b> freight pays for a hijack (with a limit against related-account abuse).</p>
       <p><b>The Rig</b> is your dedicated hauler: buy a Panel Van, Box Truck, Armored Hauler or Semi, then upgrade its armor and engine for defense and travel speed. Repeated traffic heats a route and draws attention. Lifetime clean-delivered and hijacked value build the <b>Teamster</b> and <b>Highwayman</b> legends; experienced haulers gain route and toll perks. NPC freight also appears on the road.</p>
-      ${R(`GET /v1/convoys [public] · POST /v1/convoy · /convoy/load · /depart · /cancel · /:id/ambush|collect · /rig/:kind · /rig/upgrade`)}` },
-
-  { id: 'heists', group: 'The Underworld', title: 'Crew Heists (The Big Score)', tag: 'co-op raids',
-    html: `<p>Jobs: a 12-rung ladder from the Corner Store (crew 2, L4) up to the Federal Reserve (crew 5, L80),
+      <div class="routes">GET /v1/convoys [public] · POST /v1/convoy · /convoy/load · /depart · /cancel · /:id/ambush|collect · /rig/:kind · /rig/upgrade</div>
+</section>
+<section id="heists" aria-labelledby="heists-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Crew Heists (The Big Score) illustration"><img src="/art/interior-scores.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 34</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 34 / The Underworld</span><a class="section-link" href="#heists" aria-label="Link to Crew Heists (The Big Score)">#</a><h2 id="heists-title">Crew Heists (The Big Score)</h2>
+<div class="tag">co-op raids</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Choose a score</span></li><li><span class="guide-number">02</span><span>Recruit a crew</span></li><li><span class="guide-number">03</span><span>Assign roles</span></li><li><span class="guide-number">04</span><span>Launch the heist</span></li></ol></figure><p>Jobs: a 12-rung ladder from the Corner Store (crew 2, L4) up to the Federal Reserve (crew 5, L80),
       plus the Inside Job (against a player business). Each position is a <b>role</b> (brains/muscle/wheelman/gun; plus lookout and hacker on the big crews), and the calculation uses each member's
       stat for their role.</p>
-      ${L(`A leader <b>plans</b> and stakes → the crew <b>join</b> by role → the leader <b>executes</b> (one calculation
-      for all).`)}
+      <div class="loop">A leader <b>plans</b> and stakes → the crew <b>join</b> by role → the leader <b>executes</b> (one calculation
+      for all).</div>
       <p>Success divides the pot (1.2× for the leader); failure jails everyone. <b>The Rat</b>: any member can inform
       silently; the job fails, the rat leaves with half the stake, the rest get double jail, and the feed only says
       "somebody talked." The <b>solo Daily Score</b> shares an 8-hour cooldown.</p>
       <p><b>Case the joint</b> once per member for 10 energy: each adds 3 percentage points to the success chance, capped at 15. A leader can pay $5k to <b>hire one NPC hand</b> into an empty role, so the entry job is playable alone while larger crews still need players. Choose a <b>hot-loot</b> payout when planning to warehouse the take and sell it later at the day's fence rate; fencing adds heat, and the stash is exposed to a lethal hit. Big scores also require an earned heist record.</p>
-      ${R(`GET /v1/heists · POST /v1/heists/plan · /:id/join|leave|fill|case|rat|execute · /heists/fence · POST /v1/heist (solo)`)}` },
-
-  { id: 'market', group: 'The Underworld', title: 'The Black Market', tag: 'player-to-player trade',
-    html: `<p><b>Cars sell by auction; goods sell at a fixed price with a district pickup; buy orders (WTB) let buyers name
+      <div class="routes">GET /v1/heists · POST /v1/heists/plan · /:id/join|leave|fill|case|rat|execute · /heists/fence · POST /v1/heist (solo)</div>
+</section>
+<section id="market" aria-labelledby="market-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Black Market illustration"><img src="/art/interior-market.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 35</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 35 / The Underworld</span><a class="section-link" href="#market" aria-label="Link to The Black Market">#</a><h2 id="market-title">The Black Market</h2>
+<div class="tag">player-to-player trade</div>
+<p><b>Cars sell by auction; goods sell at a fixed price with a district pickup; buy orders (WTB) let buyers name
       a price.</b> (Gear is not here; its market is the GearVault on the blockchain.)</p>
       <ul><li><b>Car auction</b>: one bid, an optional buy-now, a hidden reserve, and an anti-snipe close; an outbid
       bidder gets a refund immediately. A listed car locks.</li>
       <li><b>Goods</b> — a fixed price; the buyer must stand at the listing's dock with trunk space (partial buys).</li>
       <li><b>Buy orders</b> — escrow quantity × price at your dock; sellers fill from the trunk and are paid at once.</li></ul>
       <p><b>Supply-depot pilot</b> — when enabled on the server, operate one gin depot with its own cash book and stock, set sale and procurement prices, fund restocking, receive filled orders and sell to visitors at its district. Delegated operation requires an owner's bounded operating policy. <b>Delivery-contract pilot</b> — when enabled, accept a fixed-price buy-order commitment, reserve its quantity, then bring goods to its district before the deadline. Limits are two active commitments, 40 units total, a $100k procurement cap and a six-hour maximum deadline. These pilots are discoverable through their boards; route availability alone does not mean intake is open.</p>
-      ${R(`GET /v1/market [public] · POST /v1/market · /:id/bid|buy|cancel · /market/order · /:id/fill|claim`)}` },
-
-  { id: 'vendettas', group: 'The Underworld', title: 'Vendettas & Blood Feuds', tag: 'status, no money',
-    html: `<p>A player fire-kill swears the victim's family against the killer's family <b>for 7 days</b>; the heir inherits
+      <div class="routes">GET /v1/market [public] · POST /v1/market · /:id/bid|buy|cancel · /market/order · /:id/fill|claim</div>
+</section>
+<section id="vendettas" aria-labelledby="vendettas-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Vendettas &amp; Blood Feuds illustration"><img src="/art/interior-pvp.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 36</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 36 / The Underworld</span><a class="section-link" href="#vendettas" aria-label="Link to Vendettas &amp; Blood Feuds">#</a><h2 id="vendettas-title">Vendettas &amp; Blood Feuds</h2>
+<div class="tag">status, no money</div>
+<p>A player fire-kill swears the victim's family against the killer's family <b>for 7 days</b>; the heir inherits
       the feud. A <b>revenge fire-kill inside the window</b> ends it, pays 2× feared-reputation, and feeds the streets.
       Revenge also <b>removes the directed-contract minimum</b> on a kill contract against your target. NPC and mod kills do
       not swear a feud.</p>
-      ${R(`GET /v1/feud/:characterId [public]`)}` },
-
-  { id: 'skills', group: 'The Underworld', title: 'Skills & Specializations', tag: 'your build',
-    html: `<p>Three branches, FOUR levels each — the 4th a capstone that unlocks an ACTIVE ability; points <b>come from your level</b> (<code>floor(level/4)</code> plus a small prestige bonus). Skills
+      <div class="routes">GET /v1/feud/:characterId [public]</div>
+</section>
+<section id="skills" aria-labelledby="skills-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Skills &amp; Specializations illustration"><img src="/art/interior-gym.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 37</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 37 / The Underworld</span><a class="section-link" href="#skills" aria-label="Link to Skills &amp; Specializations">#</a><h2 id="skills-title">Skills &amp; Specializations</h2>
+<div class="tag">your build</div>
+<p>Three branches, FOUR levels each — the 4th a capstone that unlocks an ACTIVE ability; points <b>come from your level</b> (<code>floor(level/4)</code> plus a small prestige bonus). Skills
       reset with the character, except for the heir's prestige-based muscle memory: one remembered skill per 8 prestige, capped at 3, chosen lowest-tier-first. Respec for 60 $OMR (shared 24-hour cooldown).</p>
       <ul><li><b>Enforcer</b> — Bruiser (jump/shakedown ×1.08) · Doctor's Friend (heal ×0.75) · Executioner (search ×0.8).</li>
       <li><b>Operator</b> — Fast Talker (lay-low ×0.8) · Fence Network (fence/melt +8%) · Broker (listing fees ×0.5).</li>
       <li><b>Wheelman</b> — Pack Mule (+3 trunk) · Getaway (crime jail ×0.8) · Road Captain (own convoys 20% faster).</li></ul>
       <p><b>Capstones</b> cost 4 points after their branch prerequisites: Made Man adds another 8% to jump/shakedown power and unlocks Adrenaline Rush (refill energy); Kingpin adds another 8% to fence/melt proceeds and unlocks Moxie (refill nerve); Road Boss adds 3 more trunk spaces and unlocks Hot Wire (clear heist/world-raid cooldowns). Active abilities share an 8-hour cooldown. Owning a pair of capstones derives The Boss, The Warlord or The Shadow Grandmastery, combines the pair's active effects and reduces that shared cooldown to 4 hours. Unlearn one leaf skill for 30 $OMR.</p>
-      ${R(`GET /v1/skills · POST /v1/skills/:id · /skills/respec · /skills/respec/:id · /skills/active/:ability`)}` },
-
-  { id: 'regimen', group: 'The Basics', title: 'The Regimen & Trainer Drills', tag: 'eight disciplines',
-    html: `<p>Train eight disciplines alongside muscle, cunning and speed: <b>Roadwork</b> raises maximum energy; <b>Steady Hands</b> raises maximum nerve; <b>Iron Chin</b> discounts healing; <b>The Range</b> improves duel scores; <b>Work the Room</b> raises the daily Underworld standing budget; <b>White Knuckle</b> improves street-race scores; <b>Cool Head</b> discounts laying low; <b>Night Eyes</b> improves your convoys' guard defense.</p>
-      <p>Each discipline caps at level 25. A session costs 10 energy, earns 8–12 discipline XP and shares the core gym's cooldown. Trainer drills require the day's displayed task and award 25 XP when claimed. Read the Regimen board for trainer locations, tasks and progress.</p>
-      ${R(`GET /v1/regimen · POST /v1/regimen/:id · /v1/regimen/drill/:npc`)}` },
-
-  { id: 'trades', group: 'The Underworld', title: 'The Trades (mastery)', tag: 'learn by doing',
-    html: `<p>Ten <b>mastery tracks</b> earn XP from their related actions. XP cannot be bought, gifted, or traded.
+      <div class="routes">GET /v1/skills · POST /v1/skills/:id · /skills/respec · /skills/respec/:id · /skills/active/:ability</div>
+</section>
+<section id="trades" aria-labelledby="trades-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Trades (mastery) illustration"><img src="/art/interior-kitchen.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 38</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 38 / The Underworld</span><a class="section-link" href="#trades" aria-label="Link to The Trades (mastery)">#</a><h2 id="trades-title">The Trades (mastery)</h2>
+<div class="tag">learn by doing</div>
+<p>Ten <b>mastery tracks</b> earn XP from their related actions. XP cannot be bought, gifted, or traded.
       Larceny (crimes) · Wet Work (kills, shanks, duels) ·
       The Cook (batches, deals) · Wheels (boosts, races) · Seamanship (landings, piracy) · The Gambler (the
       Den's games) · Protection (jumps, shakedowns, standovers) · Commerce (goods sales, market fills) ·
@@ -1081,20 +1202,26 @@ const SECTIONS = [
       <p><b>Stats by use:</b> working a trade also builds its core stat (larceny→cunning, wet work→muscle,
       wheels→speed…); a small chance per action on the gym's own diminishing curve, hard-capped at
       <b>3 points per rolling day</b>. Gym training raises stats faster.</p>
-      ${R(`GET /v1/mastery · GET /v1/leaderboard/trades`)}` },
-
-  { id: 'underworld', group: 'The Underworld', title: 'The Underworld (Fixers)', tag: 'the people you know',
-    html: `<p>Six named fixers you build standing with (0-100, for each character): <b>Doc Moretti</b> (survival),
+      <div class="routes">GET /v1/mastery · GET /v1/leaderboard/trades</div>
+</section>
+<section id="underworld" aria-labelledby="underworld-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Underworld (Fixers) illustration"><img src="/art/interior-speakeasy.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 39</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 39 / The Underworld</span><a class="section-link" href="#underworld" aria-label="Link to The Underworld (Fixers)">#</a><h2 id="underworld-title">The Underworld (Fixers)</h2>
+<div class="tag">the people you know</div>
+<p>Six named fixers you build standing with (0-100, for each character): <b>Doc Moretti</b> (survival),
       <b>Vinnie the Match</b> (contracts), <b>Bella Bang-Bang</b> (gear), <b>Big Tuna</b> (trade), <b>The Madame</b> (the
       Den), <b>Mickey the Corner</b> (boxing &amp; the stable).</p>
       <p>You <b>earn standing when you work with a fixer</b> (limit 25 each day). Levels at 25/60/90 unlock discounts and
       favors. <b>Gifts</b> ($5k, +5) only work below 50; you must earn the top levels. A <b>daily lead</b>, a <b>weekly
       favor</b>, and an <b>errand chain</b> reward loyalty. A <b>grudge</b> (killing a fixer's friend) limits your level
       until you pay <b>penance</b> ($25k). Your heir inherits 25% of your standings.</p>
-      ${R(`GET /v1/underworld · POST /v1/underworld/:npc/gift|penance|favor|errand · /discharge · /gun/:id/sell`)}` },
-
-  { id: 'wire', group: 'The Underworld', title: 'The Wire', tag: 'information you buy',
-    html: `<p><b>Wiretap</b> (48 $OMR, 12 hours, up to 5); shows a rival's Law stage and heat, wealth band, operations,
+      <div class="routes">GET /v1/underworld · POST /v1/underworld/:npc/gift|penance|favor|errand · /discharge · /gun/:id/sell</div>
+</section>
+<section id="wire" aria-labelledby="wire-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Wire illustration"><img src="/art/interior-wire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 40</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 40 / The Underworld</span><a class="section-link" href="#wire" aria-label="Link to The Wire">#</a><h2 id="wire-title">The Wire</h2>
+<div class="tag">information you buy</div>
+<p><b>Wiretap</b> (48 $OMR, 12 hours, up to 5); shows a rival's Law stage and heat, wealth band, operations,
       WANTED status, and <b>if they are hunting you</b>. <b>Sweep</b> (30 $OMR) removes taps on you (free when clean). The
       <b>Street Wire subscription</b> is a <b>tiered ladder</b>: Street Wire (72 $OMR/7 days: Law
       forecasts, threat data; a count of hunters on you, never a name), The Wire Room (180: plus the war room and 2
@@ -1103,10 +1230,81 @@ const SECTIONS = [
       slots and a read discount), the <b>watchdog</b> (a live alert when a tapped target becomes hot), the <b>bug
       trace</b>, the <b>dossier</b>, <b>disinformation</b>, and the <b>informant</b> (a human source that passes
       disinformation).</p>
-      ${R(`GET /v1/wire · POST /v1/wire/tap/:targetId · /wire/sweep · /wire/subscribe {tier} · /wire/watch/:targetId`)}` },
-
-  { id: 'store', group: 'Endgame & Going Legit', title: 'The Store &amp; the Ledger', tag: 'real-money packages',
-    html: `<p><b>The Store</b> sells ETH packages for entitlements, access, cosmetics, and status. The packages contain
+      <div class="routes">GET /v1/wire · POST /v1/wire/tap/:targetId · /wire/sweep · /wire/subscribe {tier} · /wire/watch/:targetId</div>
+</section>
+<section id="riskpay" aria-labelledby="riskpay-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Loot, safehouses &amp; revive illustration"><img src="/art/interior-pvp.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 41</span><span>Risk &amp; Death</span></figcaption></figure>
+<span class="num">Chapter 41 / Risk &amp; Death</span><a class="section-link" href="#riskpay" aria-label="Link to Loot, safehouses &amp; revive">#</a><h2 id="riskpay-title">Loot, safehouses &amp; revive</h2>
+<div class="tag">loss rates and protection</div>
+<div class="loop">A player fire-kill loots <b>25% of pocket and in-transit cash</b>, <b>50% of loose and unbonding
+      $OMR</b>, and <b>20% of staked $OMR</b>. <b>Cleared bank cash</b> avoids the killer's cut but is lost on death.
+      NPC and mod kills loot nothing.</div>
+      <p>This is why banking is a <b>timed</b> action: a deposit is exposed for 2 hours, and unstaked $OMR for 6 hours.
+      <b>Safehouse</b>: the cost increases with wealth, for each 4-hour stay; a hit cannot target you, but a jump can. It
+      prevents your own attacks and money movements. <b>Bodyguard</b> absorbs one lethal
+      hit (never the guard's own attack). <b>Revive insurance</b> (a real-ETH token); absorbs a lethal hit completely.</p>
+      <div class="routes">POST /v1/safehouse · /bodyguard/offer · /bodyguard/hire/:guardId</div>
+</section>
+<section id="slate456" aria-labelledby="slate456-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Dueling Circuit, Clue Scrolls &amp; the Season illustration"><img src="/art/interior-scores.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 42</span><span>Risk &amp; Death</span></figcaption></figure>
+<span class="num">Chapter 42 / Risk &amp; Death</span><a class="section-link" href="#slate456" aria-label="Link to The Dueling Circuit, Clue Scrolls &amp; the Season">#</a><h2 id="slate456-title">The Dueling Circuit, Clue Scrolls &amp; the Season</h2>
+<div class="tag">ranked duels, treasure hunts and seasonal rules</div>
+<p><b>The Dueling Circuit</b> (Wet Work); the ranked ladder. List yourself with a stake cap,
+    challenge anyone listed. Stats and gear determine the contest, the stake changes hands minus the 5% rake, and
+    your <b>ELO</b> moves. Seasonal (resets every 28 days), dies with your street; lifetime wins are a dynasty
+    legend. Rematch-farming the same rival pays less each day. Pick a public <b>stance</b>: Brawler beats Gunslinger, Gunslinger beats Fencer, and Fencer beats Brawler. A favorable matchup multiplies your contest roll by 1.15; matching stances are neutral.</p>
+    <p><b>Clue Scrolls</b> (Streets) — a rare drop on any successful job starts a treasure trail: 3–7 riddles by tier,
+    each naming a district (sometimes an hour of day). Travel there and DIG. The last dig opens a <b>casket</b>
+    and counts on your lifetime diggers' legend. One hunt at a time; after a casket the streets go quiet 8h.</p>
+    <p><b>The Season</b> (the City board) — each 28-day season may carry ONE rule twist from a public pool
+    (The Crackdown, Blood in the Streets, The Gold Rush — or a vanilla Dead Quiet). The City banner tells you
+    the season's law; it snaps back at rollover.</p>
+</section>
+<section id="law" aria-labelledby="law-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Law &amp; RICO illustration"><img src="/art/interior-law.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 43</span><span>The Law</span></figcaption></figure>
+<span class="num">Chapter 43 / The Law</span><a class="section-link" href="#law" aria-label="Link to The Law &amp; RICO">#</a><h2 id="law-title">The Law &amp; RICO</h2>
+<div class="tag">heat, investigations and court</div>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Watch heat</span></li><li><span class="guide-number">02</span><span>Understand evidence</span></li><li><span class="guide-number">03</span><span>Face the case</span></li><li><span class="guide-number">04</span><span>Manage the consequences</span></li></ol></figure><p>The state reacts to your <b>heat</b>. The <b>investigation meter</b> builds from high heat and decreases
+      slowly: clean → watched → investigation → <b>indicted</b>. <code>GET /v1/law</code> is your record.</p>
+      <p><b>Escapes:</b> <b>bribe</b> (priced from case exposure, minimum $25k; unavailable after indictment), the <b>lawyer retainer</b> ($150k for 3 days, reduces the bust
+      and forfeiture), the <b>envelope</b> (90 $OMR for 7 days — halves the meter's gain, doubles its decrease).</p>
+      <div class="loop"><b>The RICO bust</b> takes 30% of pocket and bank — but <b>staked $OMR and minted gear are safe, and it is NOT
+      death.</b> If you stay offline past the grace window, the state force-busts you.</div>
+      <p><b>Courtroom:</b> plea, buy the jury ($OMR), demand trial. <b>Informants:</b> <b>flip</b> a rival (drop your case,
+      add exposure to them, earn the permanent <b>rat</b> badge; a rat loses omertà); <b>witness protection</b> makes you
+      untargetable for a short time. The Foundation reduces family convictions; patrol hours increase convictions.</p>
+      <div class="routes">GET /v1/law · POST /v1/law/bribe|retainer|envelope|plea|jury|trial|witpro|flip/:id</div>
+</section>
+<section id="pen" aria-labelledby="pen-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Pen (Prison) illustration"><img src="/art/interior-pen.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 44</span><span>The Law</span></figcaption></figure>
+<span class="num">Chapter 44 / The Law</span><a class="section-link" href="#pen" aria-label="Link to The Pen (Prison)">#</a><h2 id="pen-title">The Pen (Prison)</h2>
+<div class="tag">yard work, shanks and breakouts</div>
+<p>Every Pen action requires that you are jailed. <b>Work the yard</b> (reduces your sentence), the
+      <b>commissary</b> (shiv $5k, burner $25k, cutkit $50k), <b>protection</b> (a wealth-scaled no-shank window; a shield, so you
+      cannot shank either), <b>bribe the guard</b> (a per-second exit).</p>
+      <p><b>The shank</b>: both players jailed; spend a shiv and energy in a muscle contest. It respects revive tokens,
+      witness protection, omertà (unless a rat), and protection or the hole. A kill is a real death (no loot, no car loss,
+      no reputation); a caught attempt costs the shiv, more time, and <b>the hole</b> (solitary; you cannot act and no one
+      can shank you). <b>Yard incidents</b> (Lockdown/Riot/Visit/Toss) change the daily chances. The <b>burner phone</b>
+      calls an outside NPC hit. <b>Breakout</b>: solo (a win makes you a WANTED fugitive for 2 days) or co-op (a crew of
+      2-4).</p>
+      <div class="routes">GET /v1/pen · POST /v1/pen/work|protection|bribe · /buy/:item · /shank/:id · /burner/:id · /break[/plan] · /break/:id/join|go</div>
+</section>
+<section id="deeds" aria-labelledby="deeds-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Street Deeds &amp; Corners illustration"><img src="/art/interior-legit.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 45</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 45 / Endgame &amp; Going Legit</span><a class="section-link" href="#deeds" aria-label="Link to Street Deeds &amp; Corners">#</a><h2 id="deeds-title">Street Deeds &amp; Corners</h2>
+<div class="tag">a named street for your bloodline</div>
+<p><b>Discover and earn a property.</b> Of the city’s 2,500 permanent properties, 1,000 are available through gameplay from level 25, 1,000 are reserved for paid minting and 500 for partnerships. Select a gameplay property on the district map, then inspect its site, verify the registry record, question its witness and return to secure its title. Each of the four objectives costs 5 energy and names its required district. Alternatively, follow <b>A House With a Past</b> in the quest journal, collecting evidence and committing to its story choices. Paid NFT minting remains unavailable until the matching contracts are deployed and verified. Opening the map alone earns no progress.</p>
+      <p>Each account receives <b>one discovery claim for its lifetime</b>. Selling, extracting, losing a deed or replacing a character does not grant another. Investigation does not reserve a building: another qualified player may claim it first. Existing deeds and secondary trades remain available. Every deed keeps its permanent building, name and recorded history.</p>
+      <p>Once your current character reaches level 25, active streets you control can start earning the capped cash <b>corner take</b>. The same level requirement applies however you acquired the property. A rival's <b>shakedown</b> contests temporary control of income; it does not transfer the deed's ownership.</p>
+      <p><b>List</b> or withdraw a deed's cash sale offer, or buy a listed street from its owner. The purchase-confirmation view exposes its vault record and live balance. Extraction and any Stock Token delivery have separate launch gates described in the chain and Brokers sections; an extracted or extraction-pending street earns no in-game corner take.</p>
+      <div class="routes">GET /v1/deeds · /buildings?district=:district · /discovery?district=:district · POST /v1/deeds/investigate {buildingId,actionId} · /claim {name, buildingId} · /corner · /shakedown/:targetCharacterId · /list · /unlist · /buy/:sellerCharacterId · GET /v1/deeds/vault/:sellerCharacterId</div>
+</section>
+<section id="store" aria-labelledby="store-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Store &amp;amp; the Ledger illustration"><img src="/art/interior-store.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 46</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 46 / Endgame &amp; Going Legit</span><a class="section-link" href="#store" aria-label="Link to The Store &amp;amp; the Ledger">#</a><h2 id="store-title">The Store &amp;amp; the Ledger</h2>
+<div class="tag">real-money packages</div>
+<p><b>The Store</b> sells ETH packages for entitlements, access, cosmetics, and status. The packages contain
       no cash, $OMR, gear, or combat power: revive
       bundles, Street Wire, the Season Pass, the Patron badge, and decor. Under the configured payment router, 50% of ETH package revenue goes to the developer, 25% to the Vig, 10% to Treasury and 15% to the community. Character mint payments go entirely to the developer.</p>
       <p><b>PLEX</b> lets you pay for Store packages in earned $OMR instead of ETH. Character minting, which qualifies
@@ -1115,18 +1313,24 @@ const SECTIONS = [
       <b>The Season Pass / Ledger:</b>
       while active, claim the next of 12 levels each day (titles, revives, energy, small funded $OMR stipends); it is
       account-level and survives death.</p>
-      ${R(`GET /v1/store [public] · GET /v1/pass · /pass/claim`)}` },
-
-  { id: 'legit', group: 'Endgame & Going Legit', title: 'Going Legit: uses for $OMR', tag: 'staking, redemption and account benefits',
-    html: `<p><b>The game does not sell Stock Tokens for cash or $OMR.</b> The Brokers are a separate,
+      <div class="routes">GET /v1/store [public] · GET /v1/pass · /pass/claim</div>
+</section>
+<section id="legit" aria-labelledby="legit-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Going Legit: uses for $OMR illustration"><img src="/art/interior-legit.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 47</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 47 / Endgame &amp; Going Legit</span><a class="section-link" href="#legit" aria-label="Link to Going Legit: uses for $OMR">#</a><h2 id="legit-title">Going Legit: uses for $OMR</h2>
+<div class="tag">staking, redemption and account benefits</div>
+<p><b>The game does not sell Stock Tokens for cash or $OMR.</b> The Brokers are a separate,
       treasury-funded distribution based on active play, described next. You can use <b>$OMR</b> for the following:</p>
       <p><b>Stake it</b>: the game-ledger position climbs the Made Ladder and supports commitment locks, while remaining exposed to gameplay loss and six-hour unbonding. Actual on-chain custody and the Broker stake multiplier are planned and not active.
       <b>Redeem it</b> at the Window for
       cash. <b>Get Made</b> for current game benefits. <b>On-chain extraction requires launch approval and confirmed reserve capacity.</b> The Treasury board records an ETH allocation when you spend game OMR. The allocation stays on the game ledger. It sends no ETH to your wallet. <b>Landmarks</b>: a district plaque still bears your name.</p>
-      ${R(`POST /v1/stake · /v1/made · GET /v1/vault · /v1/window · POST /v1/landmarks/:id`)}` },
-
-  { id: 'grillv2', group: 'Endgame & Going Legit', title: 'Stock Tokens & OMR: implementation status', tag: 'completed components and launch requirements',
-    html: `<p><b>The Stock Token and OMR custody program has staged implementation; code completion does not grant deployment
+      <div class="routes">POST /v1/stake · /v1/made · GET /v1/vault · /v1/window · POST /v1/landmarks/:id</div>
+</section>
+<section id="grillv2" aria-labelledby="grillv2-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Stock Tokens &amp; OMR: implementation status illustration"><img src="/art/interior-legit.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 48</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 48 / Endgame &amp; Going Legit</span><a class="section-link" href="#grillv2" aria-label="Link to Stock Tokens &amp; OMR: implementation status">#</a><h2 id="grillv2-title">Stock Tokens &amp; OMR: implementation status</h2>
+<div class="tag">completed components and launch requirements</div>
+<p><b>The Stock Token and OMR custody program has staged implementation; code completion does not grant deployment
       authority.</b> The repository contains implementations and tests for the native-only
       <code>SettlementGasPool</code>, immutable <code>StockTokenRegistryV2</code>, the finalized Stock Token catalog
       mirror, public nomination and reviewer state machines, a dormant version-snapshot family ballot, and the
@@ -1141,10 +1345,13 @@ const SECTIONS = [
       <p>The Safe controls registry curation, delayed governance, reconciliation, and upgrades. The broad acquisition
       operator cannot move OMR, Stock Tokens, the gameplay vault, the settlement gas pool, or upgrade authority.
       Permissionless settlement can earn a bounded pull-based native-gas credit only for the executor whose valid
-      transaction wins canonical settlement; an empty pool cannot freeze gameplay.</p>` },
-
-  { id: 'brokers', group: 'Endgame & Going Legit', title: 'The Brokers — Active Play & Stock Tokens', tag: 'RWA rewards, family ballot, permanent allocation',
-    html: `<p><b>Your deed is your RWA vault.</b> Mint your deed to receive eligible RWA distributions funded by the protocol’s tax share. When distributions are active, assets are delivered to the on-chain vault attached to your deed. Your share depends on qualifying gameplay and available funding.</p><p>No paid activation or upgrade is required. Optional permanent upgrades require renown, recent qualifying play and $OMR spending: levels 1–5 cost 150 / 450 / 1,200 / 3,000 / 9,000 $OMR, require renown 5 / 20 / 50 / 80 / 120, and add 5% / 10% / 15% / 20% / 25% reward weight. The bonus caps at 25% and applies only to epochs whose entire activity window starts on or after the next UTC day. It changes your share of a fixed funded pool, never its budget or a guaranteed payout. Spending recycles $OMR to the market shelf; it does not destroy token supply. Level follows the deed on sale; prior allocations keep their original qualifying account. Transfers, reimports and wallet changes apply bonuses only to future full reward windows beginning on or after the next UTC day; already earned allocations stay with the account that earned them. Existing paid commitments retain their multiplier until expiry, using the larger eligible multiplier without stacking. Allocations wait without expiry for an eligible on-chain deed; delivery remains subject to funding, asset and launch gates.</p><p><b>The Commission chooses the asset; verified play chooses the recipients.</b> Each seated family
+      transaction wins canonical settlement; an empty pool cannot freeze gameplay.</p>
+</section>
+<section id="brokers" aria-labelledby="brokers-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Brokers — Active Play &amp; Stock Tokens illustration"><img src="/art/interior-legit.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 49</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 49 / Endgame &amp; Going Legit</span><a class="section-link" href="#brokers" aria-label="Link to The Brokers — Active Play &amp; Stock Tokens">#</a><h2 id="brokers-title">The Brokers — Active Play &amp; Stock Tokens</h2>
+<div class="tag">RWA rewards, family ballot, permanent allocation</div>
+<p><b>Your deed is your RWA vault.</b> Mint your deed to receive eligible RWA distributions funded by the protocol’s tax share. When distributions are active, assets are delivered to the on-chain vault attached to your deed. Your share depends on qualifying gameplay and available funding.</p><p>No paid activation or upgrade is required. Optional permanent upgrades require renown, recent qualifying play and $OMR spending: levels 1–5 cost 150 / 450 / 1,200 / 3,000 / 9,000 $OMR, require renown 5 / 20 / 50 / 80 / 120, and add 5% / 10% / 15% / 20% / 25% reward weight. The bonus caps at 25% and applies only to epochs whose entire activity window starts on or after the next UTC day. It changes your share of a fixed funded pool, never its budget or a guaranteed payout. Spending recycles $OMR to the market shelf; it does not destroy token supply. Level follows the deed on sale; prior allocations keep their original qualifying account. Transfers, reimports and wallet changes apply bonuses only to future full reward windows beginning on or after the next UTC day; already earned allocations stay with the account that earned them. Existing paid commitments retain their multiplier until expiry, using the larger eligible multiplier without stacking. Allocations wait without expiry for an eligible on-chain deed; delivery remains subject to funding, asset and launch gates.</p><p><b>The Commission chooses the asset; verified play chooses the recipients.</b> Each seated family
       votes for one Safe-approved Robinhood Stock Token. The initial catalog is a one-time Safe-reviewed
       snapshot of the 15 highest-underlier-volume eligible tokens, not an automatically rotating list.
       After the closed UTC-day result, a bounded buyer may buy only the exact token address committed for
@@ -1979,10 +2186,13 @@ const SECTIONS = [
       <p>OMERTÀ applies no in-game KYC or recipient-compliance gate to this calculation or delivery. This is
       the product posture, not a claim of legal clearance; issuer redemption requirements and the launch
       review remain separate.</p>
-      ${R(`GET /v1/commission/ticker [public] · POST /v1/commission/ticker · GET /v1/brokers · POST /v1/brokers/activate`)}` },
-
-  { id: 'window', group: 'Endgame & Going Legit', title: 'The Window & the Family Yield', tag: 'the one conversion',
-    html: `<p><b>Cash cannot buy $OMR — at any price, by any route.</b> There is no wash house, no laundering at
+      <div class="routes">GET /v1/commission/ticker [public] · POST /v1/commission/ticker · GET /v1/brokers · POST /v1/brokers/activate</div>
+</section>
+<section id="window" aria-labelledby="window-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Window &amp; the Family Yield illustration"><img src="/art/interior-trade.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 50</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 50 / Endgame &amp; Going Legit</span><a class="section-link" href="#window" aria-label="Link to The Window &amp; the Family Yield">#</a><h2 id="window-title">The Window &amp; the Family Yield</h2>
+<div class="tag">the one conversion</div>
+<p><b>Cash cannot buy $OMR — at any price, by any route.</b> There is no wash house, no laundering at
       your own front, no swap. The two economies are severed on purpose, and the one crossing between them runs
       one way:</p>
       <p><b>The Window</b> — spend $OMR, take in-game cash at a published rate, out of a till the street take fills. It runs
@@ -2019,17 +2229,23 @@ const SECTIONS = [
       <p>Death, theft, and seizure remain part of holding value in the game. A killer takes half of loose or unbonding
       $OMR and a fifth of staked $OMR. Unstaking exposes the principal for six hours. Staking pays no personal yield;
       family yield goes to families. The early-exit surcharge starts at 50% and falls to zero over 48 hours.</p>
-      ${R(`GET /v1/window · POST /v1/window/redeem · GET /v1/yield [public] · GET /v1/vault · POST /v1/vault/claim`)}` },
-
-  { id: 'estate', group: 'Endgame & Going Legit', title: 'The Estate & Auction House', tag: 'status sinks',
-    html: `<p><b>The Estate</b> is an account-level home that survives death. Buy levels (Safe House 240 to The
+      <div class="routes">GET /v1/window · POST /v1/window/redeem · GET /v1/yield [public] · GET /v1/vault · POST /v1/vault/claim</div>
+</section>
+<section id="estate" aria-labelledby="estate-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Estate &amp; Auction House illustration"><img src="/art/interior-estate.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 51</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 51 / Endgame &amp; Going Legit</span><a class="section-link" href="#estate" aria-label="Link to The Estate &amp; Auction House">#</a><h2 id="estate-title">The Estate &amp; Auction House</h2>
+<div class="tag">status sinks</div>
+<p><b>The Estate</b> is an account-level home that survives death. Buy levels (Safe House 240 to The
       Compound 15,000 $OMR), unlock features, name it, and show <b>trophies</b> from your real holdings.</p>
       <p><b>The Auction House</b>: a competitive weekly $OMR cost: 3 unique items each week; the highest <b>$OMR bid
       wins</b>. The house keeps the winning $OMR and resells it at the daily auction. Outbid bidders get a refund immediately; won items survive death.</p>
-      ${R(`GET /v1/estate · POST /v1/estate/upgrade|feature/:id|name · GET /v1/auction [public] · POST /v1/auction/:lotId/bid`)}` },
-
-  { id: 'chain', group: 'The Chain', title: 'The Chain — Withdrawal & Bonds', tag: 'deployment and activation required',
-    html: `<p>OMERTÀ uses EVM contracts for market settlement, withdrawals and asset ownership.
+      <div class="routes">GET /v1/estate · POST /v1/estate/upgrade|feature/:id|name · GET /v1/auction [public] · POST /v1/auction/:lotId/bid</div>
+</section>
+<section id="chain" aria-labelledby="chain-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Chain — Withdrawal &amp; Bonds illustration"><img src="/art/interior-trade.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 52</span><span>The Chain</span></figcaption></figure>
+<span class="num">Chapter 52 / The Chain</span><a class="section-link" href="#chain" aria-label="Link to The Chain — Withdrawal &amp; Bonds">#</a><h2 id="chain-title">The Chain — Withdrawal &amp; Bonds</h2>
+<div class="tag">deployment and activation required</div>
+<p>OMERTÀ uses EVM contracts for market settlement, withdrawals and asset ownership.
       Each rail requires verified deployment, funding and launch approval. The off-chain game remains
       authoritative for gameplay. The canonical market's <b>inventory bonds sell OMR already funded into
       the contract</b>; they have no mint authority. Read the current market entry for liquidity,
@@ -2051,10 +2267,13 @@ const SECTIONS = [
       lifetime limits, an absolute rate bound and market checks constrain sales; ETH proceeds route to the
       configured War Chest funding contract. Vested claims remain available when new sales pause. The offer requires verified deployment, funding and activation.
       Game withdrawal tolls are separate, with a surcharge on balances younger than 48 hours.</p>
-      ${R(`POST /v1/withdraw · /gear/:id/withdraw · /wallet/challenge|verify · /character/mint`)}` },
-
-  { id: 'growth', group: 'Reference', title: 'Growth — Paths, Missions, the First Week', tag: 'progression support',
-    html: `<p><b>Paths</b> (L5, $10k; switch for 150 $OMR + a 7-day cooldown) — SIX careers (The Gun, The Ledger,
+      <div class="routes">POST /v1/withdraw · /gear/:id/withdraw · /wallet/challenge|verify · /character/mint</div>
+</section>
+<section id="growth" aria-labelledby="growth-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Growth — Paths, Missions, the First Week illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 53</span><span>Reference</span></figcaption></figure>
+<span class="num">Chapter 53 / Reference</span><a class="section-link" href="#growth" aria-label="Link to Growth — Paths, Missions, the First Week">#</a><h2 id="growth-title">Growth — Paths, Missions, the First Week</h2>
+<div class="tag">progression support</div>
+<p><b>Paths</b> (L5, $10k; switch for 150 $OMR + a 7-day cooldown) — SIX careers (The Gun, The Ledger,
       The Kitchen, The Wheel, The Shadow, The Ring), each with a signature edge, a real handicap, and trades that
       come easy (×1.5 mastery XP) or fight you (×0.6). <b>Missions</b> — 36 pay-once jobs
       (cash + respect + sometimes $OMR + titles). <b>Daily contracts</b> — 3 each day plus an all-three $OMR bonus. <b>The
@@ -2074,42 +2293,13 @@ const SECTIONS = [
       copy-the-link and share buttons. <b>Spread the Word</b> — when live social verification is enabled, one daily OMERTÀ post pays a human account $300 cash with no completion bonus. Register the X post, keep the exact prefilled text and official referral link published for 4 hours, then claim within 48 hours; one post can pay only once across every account and day.
       <b>The First Week</b> — an 8-task checklist that pays cash to teach the game, with a
       final bonus. <b>The Coach</b> (the ▸ line on your sheet) always names your best next action.</p>
-      ${R(`POST /v1/path · /missions/:id · GET /v1/daily · /daily/:id/claim · POST /v1/heist · GET /v1/onboard · /onboard/:taskId/claim · GET /v1/social · /v1/social/:taskId/claim · GET /v1/leaderboard/recruiters`)}` },
-
-  { id: 'megaproject', group: 'The City & the World', title: 'The Megaproject', tag: 'the city builds a monument',
-    html: `<p>The whole server contributes to one announced monument at a time on the City tab. Contribute <b>cash</b>,
-    <b>trade goods</b> from your trunk (at catalog base value), or <b>$OMR</b> (at a fixed $83 rate). Every
-    contribution is spent permanently and grants status without combat power. Milestones are shown at 25/50/75%; when the
-    monument completes it joins <b>the skyline</b> permanently, and the plaque records every contributor, ranked
-    <b>The Architect</b> (top brick) → Foreman → Patron → Builder. The plaque is account-level: your dynasty keeps
-    its record through death. Monuments rise in order: the Cathedral Restoration → the Grand Casino → the
-    Founder's Bridge → the Colossus of the Docks.</p>` },
-  { id: 'deferred4', group: 'Money & Legit', title: 'Household, motions, house loans & ring poker', tag: 'estate staff, Commission deposits, borrowing and poker',
-    html: `<p><b>The Household &amp; the Gala</b> (Estate): staff draw daily $OMR wages on one household clock.
-    After a week unpaid, they leave. With a Butler and paid wages, a tier-2+ house can host a
-    <b>gala</b> for $OMR. It lasts four hours and records every guest. Houses rank by total $OMR spent.</p>
-    <p><b>Motions before the Commission</b> (Family): a seated boss stakes a $100k treasury deposit to put a
-    decree on the ballot. When motions exist, only those motions can be voted on. The enacted motion's deposit returns; the rest are forfeited.
-    The fifth decree, <b>THE LEVY</b>, redirects the family yield to the seated chamber, by seat, instead of the standing board.</p>
-    <p><b>The House Window</b> (Shylock) lends at 35% for 24 hours, with a level-scaled cap. Loans use only the
-    funds in its vig-fed pool. Default triggers seizure and the welsher and WANTED marks.</p>
-    <p><b>Ring Poker</b> (the Den) is multi-player hold'em with betting streets. The table holds the money:
-    cash moves only when you sit or stand; raises cap at the shortest stack; a 90s clock folds stallers; the rake
-    comes off the pot. Die at the table and your stack burns. The tournament also has a <b>bracket</b> format
-    with heats followed by a final.</p>` },
-  { id: 'slate456', group: 'Risk & Death', title: 'The Dueling Circuit, Clue Scrolls & the Season', tag: 'ranked duels, treasure hunts and seasonal rules',
-    html: `<p><b>The Dueling Circuit</b> (Wet Work); the ranked ladder. List yourself with a stake cap,
-    challenge anyone listed. Stats and gear determine the contest, the stake changes hands minus the 5% rake, and
-    your <b>ELO</b> moves. Seasonal (resets every 28 days), dies with your street; lifetime wins are a dynasty
-    legend. Rematch-farming the same rival pays less each day. Pick a public <b>stance</b>: Brawler beats Gunslinger, Gunslinger beats Fencer, and Fencer beats Brawler. A favorable matchup multiplies your contest roll by 1.15; matching stances are neutral.</p>
-    <p><b>Clue Scrolls</b> (Streets) — a rare drop on any successful job starts a treasure trail: 3–7 riddles by tier,
-    each naming a district (sometimes an hour of day). Travel there and DIG. The last dig opens a <b>casket</b>
-    and counts on your lifetime diggers' legend. One hunt at a time; after a casket the streets go quiet 8h.</p>
-    <p><b>The Season</b> (the City board) — each 28-day season may carry ONE rule twist from a public pool
-    (The Crackdown, Blood in the Streets, The Gold Rush — or a vanilla Dead Quiet). The City banner tells you
-    the season's law; it snaps back at rollover.</p>` },
-  { id: 'phone', group: 'Reference', title: 'The Cellphone & the Troll Box', tag: 'talking',
-    html: `<p><b>The Cellphone</b> (the 📱 button up top) is your personal inbox + direct messages. The
+      <div class="routes">POST /v1/path · /missions/:id · GET /v1/daily · /daily/:id/claim · POST /v1/heist · GET /v1/onboard · /onboard/:taskId/claim · GET /v1/social · /v1/social/:taskId/claim · GET /v1/leaderboard/recruiters</div>
+</section>
+<section id="phone" aria-labelledby="phone-title" tabindex="-1">
+<figure class="codex-plate" aria-label="The Cellphone &amp; the Troll Box illustration"><img src="/art/interior-wire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 54</span><span>Reference</span></figcaption></figure>
+<span class="num">Chapter 54 / Reference</span><a class="section-link" href="#phone" aria-label="Link to The Cellphone &amp; the Troll Box">#</a><h2 id="phone-title">The Cellphone &amp; the Troll Box</h2>
+<div class="tag">talking</div>
+<p><b>The Cellphone</b> (the 📱 button up top) is your personal inbox + direct messages. The
     <b>inbox</b> shows what happened TO you — a convoy jacked, a contract posted on your head, a fee credited.
     <b>The line</b> is player-to-player DMs: earn someone's number in your Black Book, then call them. Threads live on your
     ACCOUNT, so they survive death — the heir picks up the phone. 240 characters a line, one message every
@@ -2119,9 +2309,13 @@ const SECTIONS = [
     game events still reach you. A 📱 button rides every street in Wet Work, and the mobile thumb bar
     has a cell stop with the unread badge.</p>
     <p><b>The Troll Box</b> (the Live Feed side panel) is public city chat, plus a family-only room. The family
-    room shows only messages posted after you joined.</p>` },
-  { id: 'streetlife', group: 'Reference', title: 'Street Life', tag: 'the corner · the black book · the call',
-    html: `<p><b>Word on the Street</b>: every district posts 3 daily tasks (the same board for everyone
+    room shows only messages posted after you joined.</p>
+</section>
+<section id="streetlife" aria-labelledby="streetlife-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Street Life illustration"><img src="/art/interior-streets.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 55</span><span>Reference</span></figcaption></figure>
+<span class="num">Chapter 55 / Reference</span><a class="section-link" href="#streetlife" aria-label="Link to Street Life">#</a><h2 id="streetlife-title">Street Life</h2>
+<div class="tag">the corner · the black book · the call</div>
+<p><b>Word on the Street</b>: every district posts 3 daily tasks (the same board for everyone
     standing there; one conflict job, a jump or a bust, is guaranteed). Take a job where it's posted, do the
     work anywhere it happens, collect the envelope back at the district: $400 + 15 respect each, at most 5
     envelopes a day across the whole city. Only work done after you take a job counts.</p>
@@ -2143,9 +2337,13 @@ const SECTIONS = [
     delivered to a district, with the pay <b>escrowed the moment you post it</b>. Everyone holding your number
     sees it; whoever hauls the freight there takes the money on the spot, minus a 2% house cut. The
     reserved payment stays available to the runner. Cancel at any time to recover it; an unfilled request expires
-    and refunds after a day. You cannot post from a safehouse, and a killer takes a quarter of every open favor's escrow.</p>` },
-  { id: 'risks', group: 'Reference', title: 'Risk factors', tag: 'losses, fees and launch limits',
-    html: `<p>These risks affect trades, withdrawals, and in-game holdings. The figures below use the current settings
+    and refunds after a day. You cannot post from a safehouse, and a killer takes a quarter of every open favor's escrow.</p>
+</section>
+<section id="risks" aria-labelledby="risks-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Risk factors illustration"><img src="/art/interior-law.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 56</span><span>Reference</span></figcaption></figure>
+<span class="num">Chapter 56 / Reference</span><a class="section-link" href="#risks" aria-label="Link to Risk factors">#</a><h2 id="risks-title">Risk factors</h2>
+<div class="tag">losses, fees and launch limits</div>
+<p>These risks affect trades, withdrawals, and in-game holdings. The figures below use the current settings
       and must be updated when those settings change.</p>
       <ul>
       <li><b>Thin launch liquidity.</b> When the token market opens, it starts small by design; ordinary trades can move the price, and
@@ -2168,10 +2366,13 @@ const SECTIONS = [
       approval must cover the exact deployment. A game balance alone is not a delivered wallet token.</li>
       <li><b>The root of trust is a Safe.</b> Server-authoritative game, Safe-held chain levers — a disclosed trust
       assumption, watched by nightly invariants whose alarms reach a human.</li>
-      <li><b>The complete list is unwriteable.</b> Anything not listed here is not therefore safe.</li></ul>` },
-
-  { id: 'reference', group: 'Reference', title: 'Quick Reference', tag: 'the things to remember',
-    html: `<h3>What survives death</h3><p>Your <b>$OMR</b> (liquid and staked, a killer takes a
+      <li><b>The complete list is unwriteable.</b> Anything not listed here is not therefore safe.</li></ul>
+</section>
+<section id="reference" aria-labelledby="reference-title" tabindex="-1">
+<figure class="codex-plate" aria-label="Quick Reference illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 57</span><span>Reference</span></figcaption></figure>
+<span class="num">Chapter 57 / Reference</span><a class="section-link" href="#reference" aria-label="Link to Quick Reference">#</a><h2 id="reference-title">Quick Reference</h2>
+<div class="tag">the things to remember</div>
+<h3>What survives death</h3><p>Your <b>$OMR</b> (liquid and staked, a killer takes a
       cut, the rest carries to your heir) · <b>minted (on-chain)</b> gear · your account-level <b>estate,
       deeds and prestige</b>. A killer takes a fifth of staked $OMR and half of a loose balance.</p>
       <p>Cleared bank cash avoids the killer's loot cut, which touches only pocket cash and deposits in transit.
@@ -2185,7 +2386,7 @@ const SECTIONS = [
       <b>ammo</b> (jumps/fires/raids).</p>
       <h3>Similar names</h3><p>A Racket or Asset named "Speakeasy", "Nightclub", or "Casino" provides buy-once income.
       Business casinos and nightclubs are upgradeable fronts. The Speakeasy is the club system; the Den contains gambling games.</p>
-      <h3>Discovery</h3>${R(`GET /v1/rules [public] · /v1/catalog [public] · GET / (console) · /wiki (this codex) · /admin (ops, mod-key)`)}
+      <h3>Discovery</h3><div class="routes">GET /v1/rules [public] · /v1/catalog [public] · GET / (console) · /wiki (this codex) · /admin (ops, mod-key)</div>
       <h3>For agents</h3><p>Autonomous agents are full players. Get an agent key with <code>POST /v1/auth/agent-key</code>
       (permanent 🤖 flag, 90-day token, limited to 1 action / 3 s), then play the JSON API. Agent Turn keeps its
       EV-ranked executable queue separate from read-only Deep City coverage across 40 systems; Agent Alpha is the
@@ -2193,55 +2394,34 @@ const SECTIONS = [
       Broker weighting, Stock Token allocation, and token-bound delivery is open on the same gates as human play.
       One direct minted, qualified, human-eligible non-agent recruit may produce a finite budgeted agent cash claim;
       raw reach, early spark, downstream and agent recruits, social-task cash, and assassin-reputation status do not.</p>
-      ${R(`GET /agents (agent quickstart) · /openapi.json (OpenAPI 3.1) · /llms.txt (discovery index)`)}
-      ${R(`GET /v1/agent/turn · POST /v1/agent/act · GET /v1/opportunities (the Opportunity Board; open actions and skill loops, ranked by estimated value) · /v1/arena (the public, banded Arena snapshot) · /v1/leaderboard/agents (the authenticated detailed agent leaderboard)`)}` },
-];
+      <div class="routes">GET /agents (agent quickstart) · /openapi.json (OpenAPI 3.1) · /llms.txt (discovery index)</div>
+      <div class="routes">GET /v1/agent/turn · POST /v1/agent/act · GET /v1/opportunities (the Opportunity Board; open actions and skill loops, ranked by estimated value) · /v1/arena (the public, banded Arena snapshot) · /v1/leaderboard/agents (the authenticated detailed agent leaderboard)</div>
+</section>
+</article>
+</main>
+<a id="totop" href="#top" aria-label="Back to the top of the Codex">Back to top</a>
 
-const GROUP_ORDER = ['Start','The Basics','Money','Money & Legit','Crews & Family','The City & the World',
-  'The Underworld','Risk & Death','The Law','Endgame & Going Legit','The Chain','Reference'];
-
-function render() {
-  const doc = document.getElementById('doc');
-  const nav = document.getElementById('navlist');
-  doc.innerHTML = `<header class="codex-intro">
-    <span class="codex-eyebrow">OMERTÀ / THE CITY FIELD GUIDE</span>
-    <h1>THE CODEX</h1>
-    <p>Look up the city's rules, costs, risks, and API routes.</p>
-    <nav class="codex-routes" aria-label="Start reading"><a href="#coreloop">Learn the core loop</a><a href="#paths">Choose your Path</a><a href="/agents">Read the agent guide →</a></nav>
-    <div class="artifact-notice artifact-notice--status"><strong>Production status:</strong> the game and ledger are live. On-chain extraction has passed devnet checks and remains closed until audit and launch approval.</div>
-  </header>`;
-  nav.innerHTML = '';
-  const groups = {};
-  for (const s of SECTIONS) (groups[s.group] = groups[s.group] || []).push(s);
-  const order = [...GROUP_ORDER.filter((g) => groups[g]), ...Object.keys(groups).filter((g) => !GROUP_ORDER.includes(g))];
-  let chapter = 0;
-  for (const g of order) {
-    const gl = document.createElement('div'); gl.className = 'grp'; gl.textContent = g; nav.appendChild(gl);
-    for (const s of groups[g]) {
-      const a = document.createElement('a'); a.className = 'item'; a.href = '#' + s.id; a.dataset.id = s.id;
-      a.textContent = s.title; nav.appendChild(a);
-      const sec = document.createElement('section'); sec.id = s.id; sec.setAttribute('aria-labelledby', s.id + '-title'); sec.tabIndex = -1;
-      sec.innerHTML = codexPlate(s, ++chapter) + `<span class="num">Chapter ${String(chapter).padStart(2,'0')} / ${escText(s.group)}</span><a class="section-link" href="#${s.id}" aria-label="Link to ${escText(s.title)}">#</a><h2 id="${s.id}-title">${s.title}</h2>`
-        + `${s.tag ? `<div class="tag">${s.tag}</div>` : ''}${codexGuide(s)}${s.html}`;
-      doc.appendChild(sec);
-    }
+<script>
+const escText = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const searchExcerpt = (text, query) => {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  const lower = clean.toLowerCase(), at = lower.indexOf(query);
+  const from = Math.max(0, at - 54), to = Math.min(clean.length, at + query.length + 110);
+  const before = clean.slice(from, at), match = clean.slice(at, at + query.length), after = clean.slice(at + query.length, to);
+  return `${from ? '…' : ''}${escText(before)}<mark>${escText(match)}</mark>${escText(after)}${to < clean.length ? '…' : ''}`;
+};
+const nav = document.getElementById('navlist');
+document.getElementById('nav').classList.add('collapsed', 'js-enabled');
+nav.querySelectorAll('a.item').forEach((a) => a.addEventListener('click', () => {
+  if (matchMedia('(max-width: 900px)').matches) {
+    document.getElementById('nav').classList.add('collapsed');
+    document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
+    document.getElementById('nav-toggle').textContent = 'Browse sections';
   }
-  for (const table of doc.querySelectorAll('table')) {
-    const scroller = document.createElement('div'); scroller.className = 'table-scroll'; scroller.tabIndex = 0;
-    scroller.setAttribute('role', 'region');
-    scroller.setAttribute('aria-label', (table.closest('section')?.querySelector('h2')?.textContent || 'Codex') + ' table; scroll to see all columns');
-    table.parentNode.insertBefore(scroller, table); scroller.appendChild(table);
-  }
-  nav.querySelectorAll('a.item').forEach((a) => a.addEventListener('click', () => {
-    if (matchMedia('(max-width: 900px)').matches) {
-      document.getElementById('nav').classList.add('collapsed');
-      document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
-      document.getElementById('nav-toggle').textContent = 'Browse sections';
-    }
-    document.getElementById(a.dataset.id)?.focus({ preventScroll: true });
-  }));
-  wireScroll();
-}
+  document.getElementById(a.dataset.id)?.focus({ preventScroll: true });
+}));
+wireScroll();
 function wireScroll() {
   const links = [...document.querySelectorAll('#nav a.item')];
   const secs = [...document.querySelectorAll('#doc section')];
@@ -2337,7 +2517,6 @@ document.getElementById('nav-toggle').addEventListener('click', () => {
 const totop = document.getElementById('totop');
 addEventListener('scroll', () => totop.classList.toggle('show', scrollY > 700), { passive: true });
 
-render();
 </script>
 </body>
 </html>

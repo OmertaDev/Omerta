@@ -164,3 +164,7 @@ Store distinguishes game OMR, recorded mint credits, and the inactive ETH checko
 ## Verified public Deed guide slice
 
 The Sale page opens its actual signed-out property guide, instead of sending visitors unannounced to guest entry. The guide separates level eligibility, casework, and NFT minting, and links explicitly to public district artwork rather than pretending to open the signed-in Atlas. Browser tests at 390 and 1440 px, plus 390 px with JavaScript disabled, verified both links, visible guide content, disabled mint controls and no writes or login requirement. No production or launch configuration changed.
+
+## Verified public Codex slice
+
+All 57 chapters now arrive in the signed-out HTML, including direct links, illustrations and horizontally scrollable tables. Search progressively enhances the same document. The manual Streets flow describes its required lock and distinguishes an attempt from a win; no gameplay route changed. A baseline parity check preserved every other chapter body. The focused browser test verifies signed-out anchors without JavaScript and search, clearing, and no writes at 390 and 1440 px. Not deployed.
