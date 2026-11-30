@@ -184,3 +184,7 @@ The Signal Room separates Claude Desktop, other desktop MCP hosts and direct JSO
 ## Verified public boot screen
 
 The signed-out lean landing now uses a phosphor guest control, tactile navigation and poster-first styling when the retro preview is explicitly selected. Classic keeps its own appearance. The shared banner points to auction and Deed details without implying minting is open. A 390 and 1440 px browser pass verified the real signed-out route and chapter links before any writes, successful guest creation after an explicit click, reduced-motion access with no ambient video load, and a Classic phone control. Not deployed.
+
+## Verified public Path Terminal
+
+The seven-decision terminal now lets keyboard users continue from the next question, preserves the selected answer on Back and returns focus to the retry choice on failed completion. All six real dossiers can be opened before taking the quiz, including on a phone with JavaScript off. Browser checks used the existing server scorer and verified a complete Ledger result with its real tradeoffs, same-answer retry after a simulated service outage, and navigation to Wheel. No account changes; the quiz recommends a Path but does not select one in-game. Not deployed.
