@@ -778,6 +778,24 @@
       if(form)form.setAttribute('aria-label','Batch size; leave blank for maximum');
     }
 
+    function life(tab, player, skills, mastery) {
+      const content=document.createElement('dl');
+      for(const [label,value] of [
+        ['Available skill points',Number.isFinite(skills.points?.available)?String(skills.points.available):'Unavailable'],
+        ['Bloodline schooling',Number.isFinite(mastery.legend?.total)?mastery.legend.total.toLocaleString('en-US')+' XP':'Unavailable'],
+        ['Street standing',player.honor?.tier || 'Unavailable']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);content.append(tile);
+      }
+      dossier(tab,'progress-console','Progress Console','CHARACTER / SKILLS AND LEGACY',content,[['life-skills','View skill tree'],['life-trades','View trades'],['life-bloodline','View bloodline']]);
+      const learning=new Map((skills.tree || []).map(skill=>[skill.id,skill.name]));
+      for(const button of tab.querySelectorAll('[data-learn], [data-respec1]')){
+        const name=learning.get(button.dataset.learn || button.dataset.respec1);
+        if(name)button.setAttribute('aria-label',button.dataset.learn?'Learn '+name:'Unlearn '+name+' ('+button.textContent.trim()+')');
+      }
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -840,6 +858,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life };
   };
 }());

@@ -13787,7 +13787,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(sr.recaps || []).length ? `<div class="card"><span class="t">YOUR SEASONS <span class="d" style="font-size:11px">(the seasons your bloodline has closed — survives death)</span></span>
         ${sr.recaps.map((s) => `<div class="d" style="margin-top:3px">Season ${s.season}: <b style="color:var(--gold)">${esc(s.title || '')}</b> — level ${s.level}${s.kills ? ` · ${s.kills} kill${s.kills === 1 ? '' : 's'}` : ''}${s.prestigeGained ? ` · +${s.prestigeGained} prestige` : ''}</div>`).join('')}</div>` : ''}
 
-      <h2>The Trades <span class="d" style="font-size:11px">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>
+      <h2 data-retro-dossier-target="life-trades">The Trades <span class="d" style="font-size:11px">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Working a trade also builds its stat — up to <b>${ms.statUse?.capDay ?? 3}/day</b> (${ms.statUse?.left ?? '—'} left today). The gym is still the fast lane.</div>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">The bloodline's lifetime schooling: <b>${(ms.legend?.total ?? 0).toLocaleString()}</b> XP — <b>${ms.legend?.rank || 'Dabbler'}</b> · <a href="#" id="trades-board">the deepest tradesmen →</a></div><div id="trades-lb"></div>
       <div class="grid">${(ms.tracks || []).map((k) => `
@@ -13802,7 +13802,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <button class="act" data-trait="${k.id}:dynast" data-confirm="Permanent. The Dynast hands your heir HALF this trade's schooling.">Dynast</button></div>` : ''}
           ${k.nextAt != null ? `<div class="bar" style="margin-top:4px"><div class="fill" style="width:${Math.min(100, Math.round(100 * (k.xp - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0)) / Math.max(1, k.nextAt - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0))))}%"></div></div>` : ''}</div>`).join('')}</div>
 
-      <h2>The Build <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
+      <h2 data-retro-dossier-target="life-skills">The Build <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
         <button class="act" data-do="POST /v1/skills/respec" style="margin-left:6px">respec (${sk.respecOmr || 60} $OMR)</button></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Bloodline (prestige ${sk.prestige ?? 0}):
         ${sk.points?.prestigeBonus ? `+${sk.points.prestigeBonus} bonus point${sk.points.prestigeBonus > 1 ? 's' : ''}` : `no bonus points yet (1 per ${sk.prestigePerPoint || 10} prestige)`}
@@ -13856,7 +13856,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${!c.active && !c.claimed && !c.locked && !c.completed ? `<button class="act" data-camstart="${c.id}">take the job</button>` : ''}
           ${c.completed && !c.claimed ? `<button class="act" data-camclaim="${c.id}">collect — $${fmt(c.reward.cash)}${c.reward.standing ? ` · +${c.reward.standing} ${c.npc}` : ''}${c.reward.title ? ` · "${esc(c.reward.title)}"` : ''}</button>` : ''}</div>`).join('')}</div>
 
-      <h2 style="margin-top:12px">The Bloodline <span class="d" style="font-size:11px">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)})</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="life-bloodline">The Bloodline <span class="d" style="font-size:11px">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)})</span></h2>
       <div class="card">
         ${(bl.ancestors || []).length ? (bl.ancestors || []).slice().reverse().map((a) => `
           <div class="d" style="margin-top:4px">⚰ <b>${esc(a.title)}</b>${a.epithet ? `, ${esc(a.epithet)}` : ''} <span class="chip">${a.honorTier}</span>
@@ -13968,6 +13968,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const b = $('#van-title-go'); if (b) b.onclick = () => act('POST', '/v1/vanity/title', { title: $('#van-title').value.trim() }).then(() => renderLife()); }
     { const b = $('#van-plate-go'); if (b) b.onclick = () => act('POST', `/v1/vanity/plate/${$('#van-car').value}`, { plate: $('#van-plate').value.trim() }).then(() => renderLife()); }
     t.querySelectorAll('[data-guide-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.guideTab));
+    if (currentTab === 'life') retroUX?.life?.(t,me,sk,ms);
   }
 
   // ── THE PEN: dead time made a place (jailed only) ──
