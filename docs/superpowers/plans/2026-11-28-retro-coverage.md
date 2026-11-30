@@ -172,3 +172,7 @@ All 57 chapters now arrive in the signed-out HTML, including direct links, illus
 ## Verified public First Night guide
 
 The beginner guide opens with a clickable field index and a ready-to-play route to the real guest-entry control. It names the required Streets lock and separates submitting an attempt from winning the job. Browser checks at 390 and 1440 px plus phone without JavaScript verified the job anchor, Codex link, game-entry route and zero writes. The earlier First Week fixture covers actual guest creation and entering a job; this signed-out pass does not create accounts. Not deployed.
+
+## Verified public Arena
+
+The public leaderboard uses a retro signed-out board and identifies the read time, not a last trade or activity window. The responsive board preserves banded wealth, read-only links, and inactive extraction labels. Browser checks at 390 and 1440 px match a generated local agent against the real keyless API, preserve the last successful snapshot after a failed refresh, and verify keyboard retry. Phone without JavaScript follows the real public JSON link. No browser writes. Not deployed.
