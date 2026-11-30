@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261129-1"></script>
+<script src="/retro-console.js?v=20261130-2"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -9203,7 +9203,7 @@
       <div class="grid" style="margin-top:8px">${tiles}</div>
       ${powerBoard}
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:8px">Fight for turf from <b>The Family</b> tab — seize, declare a watch, or stake a sealed bid on contested ground.</div>`;
-    if (reply.code < 400) retroUX?.atlas?.(t, districts);
+    if (reply.code < 400) { retroUX?.atlas?.(t, districts); retroUX?.walk?.(t, districts); }
     t.querySelectorAll('[data-retro-deed-district]').forEach(button => {
       button.onclick = () => {
         if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
@@ -14689,7 +14689,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   const uxContext = {
     getState: () => ({ me: me ? { ...me, accountId: session?.accountId || me.id } : null, rules, currentTab, session, tabs: TABS,
       venues: Object.entries(TABS).map(([tab, name]) => ({ id: tab, name, tab })) }),
-    read: api.bind(null, 'GET'), navigate: setTab, notify: toast, action: act,
+    read: api.bind(null, 'GET'), navigate: setTab, notify: toast, action: act, confirmWalk: ask, travel: travelTo, loadScript: loadGameScript,
     getOrigin: () => lastPressRect, syncAudio: () => AMBIENT.sync(), celebrate: playCine,
     getSoundscapes: () => [...MOTION.beds], setSoundscape: settings => AMBIENT.soundscape(settings),
   };
