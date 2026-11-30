@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-12">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-13">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-12"></script>
+<script src="/retro-console.js?v=20261130-13"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -12715,12 +12715,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${b.legend ? `<div class="card" style="border-color:var(--gold)"><span class="t">The Smuggler's Legend</span><div class="d"><b style="color:var(--gold)">${b.legend.rank}</b> — $${fmt(b.legend.smuggled)} landed for life <span class="chip">survives death</span> · <a href="#" id="pt-lb">the leaderboard →</a></div></div>` : ''}
       <div class="card"><span class="t">The Supplier</span><div class="d">Contraband headroom today: <b>$${fmt(b.supplyLeft || 0)}</b> of $${fmt(b.supplyCap || 0)} — the offshore supplier only moves so much per day.
         ${(b.harbormaster && b.harbormaster.tolled) ? `<br><span class="chip" style="color:var(--bad)">${esc(art(b.harbormaster.holder.name))} [${esc(b.harbormaster.holder.tag)}] hold the docks — a ${(b.harbormaster.tollBps/100)}% toll on every clean landing</span>` : ''}</div></div>
-      ${routes.length ? `<div class="card"><span class="t">Sea Lanes <span class="chip">route notoriety</span></span><div class="d">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>
+      ${routes.length ? `<div class="card"><span class="t" data-retro-port-target="lanes">Sea Lanes <span class="chip">route notoriety</span></span><div class="d">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>
         ${routes.map((r) => `${esc(r.name)}: ~${r.interdictPct}% caught ${r.notoriety > 0 ? `<span class="chip ${r.hot ? 'bad' : ''}">heat ${r.notoriety}/${r.notorietyMax}${r.hot ? ' 🔥' : ''}</span>` : '<span class="chip good">cold</span>'}`).join(' · ')}<br>${repLine}</div></div>` : ''}
-      ${b.contraband ? `<div class="card"><span class="t">The Warehouse & Fence</span><div class="d">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class="chip">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class="chip bad">at risk — a killer loots half your stash, so don\'t sit on it marked</span>' : ''}
+      ${b.contraband ? `<div class="card"><span class="t" data-retro-port-target="warehouse">The Warehouse & Fence</span><div class="d">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class="chip">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class="chip bad">at risk — a killer loots half your stash, so don\'t sit on it marked</span>' : ''}
         ${b.contraband.book > 0 ? `<button class="act" data-fence="1"${b.atDocks ? '' : ' disabled'}>fence it all</button>` : ''}</div></div>` : ''}
       <div class="grid wide">
-        <div class="card"><span class="t">Your Fleet <span class="chip">${fleet.length}/${b.fleetMax || 5}</span></span>
+        <div class="card"><span class="t" data-retro-port-target="fleet">Your Fleet <span class="chip">${fleet.length}/${b.fleetMax || 5}</span></span>
           ${fleet.length ? fleet.map((f) => `<div class="row" style="margin-top:4px"><span><img class="ico row" alt="" src="/v1/art/boat/${f.kind || ''}">${esc(f.name)} — hold ${f.hold} · ${f.speed} kn ${f.utilityBps ? `<span class="chip good">${esc(f.rarity.toUpperCase())} +${f.utilityBps / 100}% base</span>` : ''} ${f.status === 'at_sea' ? `<span class="chip">at sea · ${mins(f.etaSeconds)}</span>` : f.status === 'arrived' ? '<span class="chip good">home — collect</span>' : '<span class="chip">docked</span>'}</span>
             <span>${f.status === 'arrived' ? `<label style="font-size:.8em"><input type="checkbox" class="pt-wh" data-for="${f.id}"> warehouse</label> <button class="act" data-collect="${f.id}"${b.atDocks ? groundOff('The captain\'s take') : ' disabled'}>collect</button>` : f.status === 'docked' ? `<button class="act" data-sell="${f.id}"${b.atDocks ? '' : ' disabled'}>sell</button>` : ''}</span></div>
             ${f.status === 'docked' ? `<div class="row" style="margin-top:2px"><select class="pt-route" data-for="${f.id}">${routeOpts}</select><label style="font-size:.8em"><input type="checkbox" class="pt-esc" data-for="${f.id}"> escort +$${fmt((b.escort || {}).cost || 0)}</label><button class="act" data-run="${f.id}"${b.atDocks && anyRoute ? '' : ' disabled'}>run it</button>${anyRoute ? '' : `<span class="chip">no lane open to you yet — the first runs at lvl ${routes[0] ? routes[0].minLvl : 6}</span>`}</div>
@@ -12729,7 +12729,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               <label style="font-size:.9em"><input type="checkbox" class="pt-rdv" data-for="${f.id}" ${f.rendezvous ? 'checked' : ''}> ready for a handoff</label></div>` : ''}
             ${f.status === 'at_sea' ? `<div class="row" style="margin-top:2px;font-size:.85em"><span class="d">hand off to a partner's boat:</span><input class="pt-to" data-for="${f.id}" placeholder="partner boat id" style="flex:1"><button class="act" data-rdv="${f.id}">rendezvous</button></div>` : ''}`).join('') : '<div class="d">No boats. Buy one below.</div>'}
         </div>
-        <div class="card"><span class="t">The Boatyard</span>
+        <div class="card"><span class="t" data-retro-port-target="yard">The Boatyard</span>
           ${cat.map((c) => `<div class="row" style="margin-top:4px"><span><img class="ico row" alt="" src="/v1/art/boat/${c.id}">${esc(c.name)} — hold ${c.hold} · ${c.speed} kn</span><span>$${fmt(c.cost)} <button class="act" data-buy="${c.id}"${b.atDocks && fleet.length < (b.fleetMax || 5) ? '' : ' disabled'}>buy</button></span></div>`).join('')}
           <div class="d" style="margin-top:4px">Boats resell at ${Math.round(((cat[0]||{}).resale||0)/((cat[0]||{}).cost||1)*100)}% and die with your street.</div>
           ${b.berth ? `<div class="row" style="margin-top:4px"><span>Harbor slips <span class="chip">${b.berth.count}/${b.berth.max}</span> — +1 fleet cap each</span>${b.berth.count < b.berth.max ? `<button class="act" data-berth="1"${b.atDocks ? '' : ' disabled'}>rent $${fmt(b.berth.cost)}</button>` : ''}</div>` : ''}
@@ -12739,6 +12739,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">Run down a rival's cargo with your own fast boat + guns (${(b.piracy||{}).ammo} rounds, ${(b.piracy||{}).energy} energy). A win takes a cut of the haul; a loss puts you in the water. ${b.atDocks ? '' : '<b>Travel to the docks to give chase.</b>'}</div>
         ${b.seas.map((s) => `<div class="row" style="margin-top:4px"><span><b>${s.runner}</b> — ${esc(s.routeName)} · <span class="chip">${s.band}</span> · in ${mins(s.etaSeconds)}</span><button class="act" data-pirate="${s.boatId}"${b.atDocks ? '' : ' disabled'}>run her down</button></div>`).join('')}
       </div>` : (me.level >= ((b.piracy||{}).minLevel||10) ? '<div class="card" style="margin-top:12px"><span class="t">The Seas</span><div class="d">No rival runs out there right now. Keep a fast boat docked and check back — a loaded run is worth chasing.</div></div>' : '')}`;
+    if (currentTab === 'port') retroUX?.port?.(t, b);
     t.querySelectorAll('[data-buy]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.buy}`, null).then(() => renderPort()));
     t.querySelectorAll('[data-sell]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.sell}/sell`, null).then(() => renderPort()));
     t.querySelectorAll('[data-collect]').forEach((x) => x.onclick = () => {

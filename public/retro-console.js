@@ -456,6 +456,44 @@
       tab.prepend(panel);
     }
 
+    function port(tab, board) {
+      const fleetTitle=tab.querySelector('[data-retro-port-target="fleet"]');
+      if(!fleetTitle || tab.querySelector('.retro-harbor-control'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-harbor-control';
+      panel.setAttribute('aria-labelledby','retro-harbor-title');
+      panel.innerHTML='<p class="retro-record-kicker">PORT DISPATCH / IN-GAME CASH</p>'
+        + '<h2 id="retro-harbor-title">Harbor Control</h2><p class="retro-harbor-location"></p><dl>'
+        + '<div><dt>Docked</dt><dd data-retro-port-docked></dd></div>'
+        + '<div><dt>At sea</dt><dd data-retro-port-at_sea></dd></div>'
+        + '<div><dt>Back to collect</dt><dd data-retro-port-arrived></dd></div>'
+        + '</dl><nav aria-label="Harbor sections"></nav>';
+      const fleet=Array.isArray(board?.fleet)?board.fleet:null;
+      panel.querySelector('.retro-harbor-location').textContent=board?.atDocks===true?'At the docks'
+        : board?.atDocks===false?'Away from the docks':'Port location unavailable';
+      for(const status of ['docked','at_sea','arrived']){
+        panel.querySelector('[data-retro-port-'+status+']').textContent=fleet
+          ? String(fleet.filter(boat=>boat.status===status).length):'Unavailable';
+      }
+      for(const [key,label] of [['fleet','View fleet'],['lanes','View sea lanes'],['yard','View boatyard'],['warehouse','View warehouse']]){
+        const target=tab.querySelector('[data-retro-port-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-port-'+key;
+        target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-port');
+      tab.prepend(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -518,6 +556,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port };
   };
 }());

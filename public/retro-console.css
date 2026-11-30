@@ -522,3 +522,25 @@ html[data-omerta-skin="retro"] #tab-empire .retro-front-office h2 {margin:3px 0 
 html[data-omerta-skin="retro"] #tab-empire.retro-empire [data-retro-empire-target] {scroll-margin-top:125px}
 html[data-omerta-skin="retro"] #tab-empire.retro-empire :is(button.act,input,select) {min-height:44px;max-width:100%}
 html[data-omerta-skin="retro"] #tab-empire.retro-empire .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+
+/* Port dispatch. Fleet state is read from the native server board. */
+html[data-omerta-skin="retro"] #tab-port .retro-harbor-control {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-port .retro-harbor-control h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-harbor-location {margin:6px 0 8px;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-harbor-control dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-harbor-control dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-harbor-control dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-harbor-control dd {font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-harbor-control dl > div:last-child dd {color:#f3d7a3}
+.retro-harbor-control nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-harbor-control button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-port.retro-port [data-retro-port-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-port.retro-port :is(button.act,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-port.retro-port .grid.wide {grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+html[data-omerta-skin="retro"] #tab-port.retro-port .row {flex-wrap:wrap}
+html[data-omerta-skin="retro"] #tab-port.retro-port .pt-route {width:min(100%,26rem)}
+@media(max-width:540px) {.retro-harbor-control nav {grid-template-columns:repeat(2,minmax(0,1fr))}}

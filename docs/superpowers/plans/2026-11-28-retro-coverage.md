@@ -92,3 +92,7 @@ The retro skin restyles the native six-stage desk, balance tiles, section contro
 ## Verified Empire Front Office slice
 
 The retro Empire separates money still in front tills, upkeep owed, and the posted hourly rate. It retains all native gate states and monetary controls, and places read-only keyboard jumps ahead of the boards. Chromium at 390 and 1440 px matched the amounts to real server responses, submitted one native collection against a disposable owned laundromat, confirmed higher pocket cash and a cleared till after reload, and retained classic behavior. Front acquisitions via browser, upheaval, raids, safehouse refusal, recurring recovery, and production are separate cases.
+
+## Verified Harbor Control slice
+
+The redesigned Port shows current dock access and canonical fleet counts for docked, at sea, and returned to collect. Navigation to fleet, lanes, yard and warehouse is read-only. Chromium at 390 and 1440 px used a disposable cutter on a clean, instant-arrival fixture: native launch debit, one native collect, confirmed payout and docked return, and disabled run after reloading away from the docks. Classic remains available. Timed transitions, interception, rendezvous, warehouse sale, PostgreSQL recovery, and production are separate checks.
