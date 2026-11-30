@@ -796,6 +796,26 @@
       }
     }
 
+    function pvp(tab, player, contracts, hunt) {
+      const content=document.createElement('div'), body=document.createElement('dl');
+      const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      const sheltered=player.safeSeconds>0;
+      for(const [label,value] of [
+        ['Safehouse',sheltered?'In shelter':Number.isFinite(player.safehouseCost)?money.format(player.safehouseCost)+' game cash':'Unavailable'],
+        ['Contracts on you',String(contracts)],
+        ['Your search',hunt?'Active':'None']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      const note=document.createElement('p');note.className='retro-shelter-note';
+      note.textContent=sheltered?'Income keeps accruing. Collection waits until you leave shelter.':'Review what shelter blocks before you spend.';
+      content.append(body,note);
+      dossier(tab,'protection-board','Protection Board','STREETS / DEFENSE',content,[['pvp-defense','View defenses'],['pvp-hunt','View your search']]);
+      const urgent=tab.querySelector('.card.threat');
+      if(contracts&&urgent?.parentElement===tab)urgent.after(tab.querySelector('.retro-protection-board'));
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -858,6 +878,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp };
   };
 }());

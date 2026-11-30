@@ -140,3 +140,7 @@ The retro palette applies to the actual Field Office with original Inventory, Cr
 ## Verified Progress Console slice
 
 Life separates available skill points, inherited schooling and current street standing. The tree uses named learn and unlearn controls, and shortcuts move focus without changing skills. At 390 and 1440 px, verified current values against the native server, a prerequisite rejection without points spent, one eligible skill learn for the exact number of points, persistence after reload and intact Classic. Respec, active skills, season reset and succession were not exercised.
+
+## Verified Protection Board slice
+
+The retro defense screen distinguishes the exact safehouse quote, contracts on the player and active search status. Existing urgent contract notices keep priority and the new buttons only move to existing sections. Chromium 390 and 1440 px verified an exact safehouse price and one native debit, a persistent sheltered state with no duplicate entry button, and a server-refused bank deposit with no cash change during the stay. Classic is unchanged. Combat, guard offers, challenge and bounty mutations were not tested.

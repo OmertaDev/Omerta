@@ -11435,7 +11435,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <input id="fc-amt" placeholder="pot $ from treasury" size="16">
       <button class="act" id="fc-post" style="border-color:var(--bad)">put the family on it</button>` : ''}
 
-      <h2 style="margin-top:12px">Your Hunt</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="pvp-hunt">Your Hunt</h2>
       ${hunt ? `
         <div class="card${huntReadyS > 0 ? '' : ' liveshot'}"><span class="t">hunting ${esc(hunt.name)}</span>
           <div class="d">${huntReadyS > 0 ? `your people place them in ${mins(huntReadyS)}` : 'PLACED — take the shot'}${me.shootCdSeconds > 0 ? ` · trigger cools ${mins(me.shootCdSeconds)}` : ''}</div>
@@ -11444,7 +11444,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act" id="hunt-off">call it off</button></div>`
         : '<span class="d" style="color:var(--dim)">nobody in the crosshairs — start a search from the roster below (3h to place a mark)</span>'}
 
-      <h2 style="margin-top:12px">Your Defenses</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="pvp-defense">Your Defenses</h2>
       <div class="grid">
         <div class="card"><span class="t">Safehouse</span>
           <div class="d">${me.safeSeconds > 0
@@ -11723,6 +11723,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (off) off.onclick = () => act('DELETE', '/v1/streets/search').then(() => { localStorage.removeItem(huntKey()); renderPvp(); });
     t.querySelector('#bg-offer').onclick = () =>
       act('POST', '/v1/bodyguard/offer', { price: Number(t.querySelector('#bg-price').value) }).then(() => renderPvp());
+    if (currentTab === 'pvp') retroUX?.pvp?.(t,me,onMe.length,hunt);
   }
 
   // ── THE LAW: the investigation meter, the escapes, the courtroom, the informant's door ──
