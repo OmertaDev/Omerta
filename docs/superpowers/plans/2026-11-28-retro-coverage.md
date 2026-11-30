@@ -80,3 +80,7 @@ The Loans screen splits active player debt from money owed to the player and sho
 ## Verified Black Market Exchange slice
 
 The retro Black Market shows location and live matching counts with thumb-sized native filters and read-only links to the relevant boards. Prices, district gates, inventory, fees, and receipts stay with existing game logic. At 390 and 1440 px, Chromium verified filter-sensitive results, fractional quantity refusal, the exact $1,000 quote and debit for two goods, single purchase receipt, delivered cargo, seller net proceeds, and seller cancellation returning six unfilled units. Classic retains the original board. Native listing creation, auctions, buy-order fulfillment, expiry settlement, and external market rails were not qualified.
+
+## Verified Estate Register slice
+
+The register displays the account property tier, past spend, next tier cost, and household wages in in-game OMR. Named keyboard jumps do not act. At 390 and 1440 px Chromium verified no estate initially, the native purchase of a Safe House for exactly 240 in-game OMR once, the updated tier/price, household navigation, persistence after reload, and intact classic controls. Succession, wages, staffing, auction settlement, and chain ownership were not qualified.

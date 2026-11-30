@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-9">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-10">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-9"></script>
+<script src="/retro-console.js?v=20261130-10"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -13605,7 +13605,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const tr = e.trophies || {};
     t.innerHTML = `
       ${e.tier === 0 ? coachCard('Build your estate', 'Spend $OMR to buy and furnish an estate. Display your rare cars, financial record, and kills there. The estate belongs to your account, so your heir inherits it.') : ''}
-      <h2>${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}
+      <h2 data-retro-estate-target="property">${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}
         <span class="d" style="font-size:12.5px">${e.tierName ? `· ${esc(e.tierName)} · ${fmt(e.spent)} $OMR sunk` : ''}</span>
         ${auc.collector ? `<span class="chip">${auc.collector.rank} · ${fmt(auc.collector.sunk)} $OMR sunk into prestige</span>` : ''}</h2>
       <div class="card">${e.tier > 0 ? aart('estate', e.tier) : ''}<span class="t">The Deed</span>
@@ -13614,7 +13614,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${e.tier > 0 ? `<div style="margin-top:6px"><input id="est-name" placeholder="name the place" size="18"> <button class="act" id="est-name-go">name it (${fmt(rules?.estate?.nameOmr ?? 18)} $OMR)</button></div>` : ''}</div>
 
       ${(() => { const hh = e.household, ga = e.gala; if (!hh) return ''; return `
-      <h2 style="margin-top:12px">The Household <span class="d" style="font-size:11px">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>
+      <h2 data-retro-estate-target="household" style="margin-top:12px">The Household <span class="d" style="font-size:11px">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>
       <div class="card">
         ${hh.walked ? '<span class="chip bad">THE STAFF WALKED — back wages went unpaid. Rehire from scratch.</span>' : ''}
         ${hh.staff.length ? `<div class="d">on the payroll: ${hh.staff.map((s) => `${esc(s.name)} (${s.wageOmrDay}/day)`).join(' · ')}</div>
@@ -13644,14 +13644,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">bodies: ${tr.kills || 0} · ${tr.hitmanTitle || 'Associate'}${tr.crest ? ` · ${tr.crest}` : ''}</div>
       </div>
 
-      <h2 style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated)</span></h2>
+      <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated)</span></h2>
       <div class="grid">${(e.features || []).map((f) => `
         <div class="card"><span class="t">${esc(f.name)}</span>
           ${f.owned ? '<span class="chip good">built</span>' : f.locked ? `<span class="chip cold">needs tier ${f.minTier}</span>` : ''}
           <div class="d">${esc(f.blurb)}</div>
           ${f.owned ? '' : f.locked ? '' : `<button class="act" data-estfeat="${f.id}">build (${fmt(f.omr)} $OMR)</button>`}</div>`).join('')}</div>
 
-      <h2 style="margin-top:14px">The Auction Block <span class="d" style="font-size:11px">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>
+      <h2 data-retro-estate-target="auction" style="margin-top:14px">The Auction Block <span class="d" style="font-size:11px">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>
       <div class="grid">${(auc.lots || []).map((l) => `
         <div class="card" ${l.youLead ? 'style="border-color:var(--neon)"' : ''}><span class="t">${esc(l.name)} <span class="d">#${l.serial}</span></span>
           ${l.rarity === 'legendary' ? '<span class="chip good">LEGENDARY</span>' : ''}${l.youLead ? '<span class="chip good">you lead</span>' : ''}
@@ -13699,6 +13699,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${esc(f.blurb)}</div>
           ${f.taken && !f.mine ? `<div class="d" style="font-size:10.5px;color:var(--dim)">gone — ${esc(f.holder || 'somebody')} got there first${f.steward && f.steward !== f.holder ? `, carried now by ${esc(f.steward)}` : ''}</div>`
             : (f.taken ? '' : '<div class="d" style="font-size:10.5px;color:var(--dim)">nobody has done this yet</div>')}</div>`).join('')}</div>`;
+    if (currentTab === 'estate') retroUX?.estate?.(t, e);
     const up = $('#est-up');
     if (up) up.onclick = () => act('POST', '/v1/estate/upgrade', {}).then(() => renderEstate());
     const nb = $('#est-name-go');

@@ -444,3 +444,23 @@ html[data-omerta-skin="retro"] #tab-market .retro-market-filters {display:grid;g
 html[data-omerta-skin="retro"] #tab-market .retro-market-results.grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
 .retro-market-results .card {overflow-wrap:anywhere;border-color:#8d805e}
 .retro-market-results [aria-live] {line-height:1.4;color:#d4e3bd}
+
+/* Estate register: account property and in-game obligations, never wallet ownership. */
+html[data-omerta-skin="retro"] #tab-estate .retro-estate-register {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-estate .retro-estate-header h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-estate-status {margin:4px 0 8px;color:var(--retro-green);font:700 13px/1.4 var(--retro-mono)}
+.retro-estate-register dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-estate-register dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-estate-register dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-estate-register dd {font:700 clamp(11px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-estate-register dl > div:last-child dd {color:#f3d7a3}
+.retro-estate-register nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-estate-register button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-estate.retro-estate [data-retro-estate-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-estate.retro-estate :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-estate.retro-estate .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+@media(max-width:540px) {.retro-estate-register nav {grid-template-columns:repeat(2,minmax(0,1fr))}}

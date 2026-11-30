@@ -373,6 +373,46 @@
       tab.prepend(panel);
     }
 
+    function estate(tab, ledger) {
+      const property = tab.querySelector('[data-retro-estate-target="property"]');
+      if (!property || tab.querySelector('.retro-estate-register')) return;
+      const panel = document.createElement('section');
+      panel.className = 'retro-estate-register';
+      panel.setAttribute('aria-labelledby','retro-estate-title');
+      panel.innerHTML = '<div class="retro-estate-header"><p class="retro-record-kicker">ACCOUNT PROPERTY / IN-GAME OMR</p>'
+        + '<h2 id="retro-estate-title">Estate Register</h2><p class="retro-estate-status"></p></div><dl>'
+        + '<div><dt>Estate spend</dt><dd data-retro-estate-spent></dd></div>'
+        + '<div><dt>Next tier cost</dt><dd data-retro-estate-next></dd></div>'
+        + '<div><dt>Wages owed</dt><dd data-retro-estate-wages></dd></div>'
+        + '</dl><nav aria-label="Estate sections"></nav>';
+      const known = Number.isInteger(ledger?.tier), tier = known ? ledger.tier : null;
+      const amount = value => Number.isFinite(value)
+        ? Math.floor(value).toLocaleString('en-US') + ' OMR' : 'Unavailable';
+      panel.querySelector('.retro-estate-status').textContent = !known ? 'Estate record unavailable'
+        : tier === 0 ? 'No estate yet' : ledger.tierName || 'Tier '+tier;
+      panel.querySelector('[data-retro-estate-spent]').textContent = known ? amount(ledger.spent) : 'Unavailable';
+      panel.querySelector('[data-retro-estate-next]').textContent = !known ? 'Unavailable'
+        : ledger.nextTier ? amount(ledger.nextTier.omr) : 'Top tier';
+      panel.querySelector('[data-retro-estate-wages]').textContent = known && !tier ? 'No household' : amount(ledger?.household?.owed);
+      for (const [id,label] of [['property','View property'],['household','View household'],['wings','View wings'],['auction','View auction']]) {
+        const target = tab.querySelector('[data-retro-estate-target="'+id+'"]');
+        if (!target) continue;
+        target.id='retro-estate-'+id;
+        target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if (!target.isConnected) return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-estate');
+      tab.prepend(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -435,6 +475,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate };
   };
 }());
