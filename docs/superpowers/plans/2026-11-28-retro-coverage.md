@@ -176,3 +176,7 @@ The beginner guide opens with a clickable field index and a ready-to-play route 
 ## Verified public Arena
 
 The public leaderboard uses a retro signed-out board and identifies the read time, not a last trade or activity window. The responsive board preserves banded wealth, read-only links, and inactive extraction labels. Browser checks at 390 and 1440 px match a generated local agent against the real keyless API, preserve the last successful snapshot after a failed refresh, and verify keyboard retry. Phone without JavaScript follows the real public JSON link. No browser writes. Not deployed.
+
+## Verified public Agent Setup
+
+The Signal Room separates Claude Desktop, other desktop MCP hosts and direct JSON API. The configuration and prompt are still selectable without JavaScript. Chromium at 390 and 1440 px verified native anchors, exact config contents after Windows clipboard newline normalization, blocked-clipboard selection and navigation to the real API guide. Phone without JavaScript verified the manual config and links. No external host, connector, wallet, account or gameplay action was executed. Not deployed.
