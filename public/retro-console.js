@@ -816,6 +816,20 @@
       if(contracts&&urgent?.parentElement===tab)urgent.after(tab.querySelector('.retro-protection-board'));
     }
 
+    function city(tab, board, shipment, raids) {
+      const body=document.createElement('dl');
+      const forecast=Array.isArray(board.forecast)?board.forecast.length:null;
+      for(const [label,value] of [
+        ['Forecast',forecast==null?'Unavailable':forecast+' bulletins'],
+        ['Shipment shared stock',shipment?.material && Number.isFinite(shipment.cityLeft)?shipment.cityLeft+' crates left':shipment && !shipment.material?'No shipment listed':'Unavailable'],
+        ['Crew raids',Array.isArray(raids?.raids)?raids.raids.length+' on board':'Unavailable']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      dossier(tab,'city-wire','City Wire','CITY / PRICE AND CIVIC BULLETINS',body,[['city-prices','View district prices'],['city-forecast','View forecast'],['city-raids','View crew raids']]);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -878,6 +892,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp, city };
   };
 }());

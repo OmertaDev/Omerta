@@ -10917,13 +10917,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${(mega.skyline || []).length ? `<div class="card" style="margin-top:8px"><span class="t">THE SKYLINE</span>
           ${mega.skyline.map((sk) => `<div class="d">🏛 <b>${esc(sk.name)}</b> in ${esc(sk.district)} — raised by the city, Architect: <span style="color:var(--gold,#c9a227)">${esc(sk.architect || 'unknown')}</span>${(sk.plaque || []).length > 1 ? `<br><span style="font-size:11px">the plaque: ${sk.plaque.map((pl, i) => `${i + 1}. ${esc(pl.name)} (${pl.tier})`).join(' · ')}</span>` : ''}</div>`).join('')}
         </div>` : ''}`; })()}
-      <h2 style="margin-top:12px">Trade Winds <span class="d" style="font-size:11px">— today's goods prices by district (the arbitrage map)</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="city-prices">Trade Winds <span class="d" style="font-size:11px">— today's goods prices by district (the arbitrage map)</span></h2>
       ${cheap && rich ? `<div class="card"><span class="t">📦 the play today</span>
         <div class="d">goods run <b>cheapest in ${cheap[0]}</b> (×${cheap[1].toFixed(2)}) and <b>richest in ${rich[0]}</b> (×${rich[1].toFixed(2)})
         — a ~${spreadPct}% spread. Buy where it's cheap, haul, sell where it's rich. Prices hold until midnight.</div></div>` : ''}
       <div class="grid">${shocks.map(([d, x]) =>
         `<div class="card distcard"${DISTRICT_ART[d] ? ` style="--art:url(/art/${DISTRICT_ART[d]}.jpg)" ${DISTRICT_ART[d].startsWith('district-v2-') ? '' : `data-mkey="${DISTRICT_ART[d]}"`}` : ''}><span class="t">${d}</span><div class="d">${x < 0.97 ? '<span style="color:var(--ok)">cheap — buy here</span>' : x > 1.03 ? '<span style="color:var(--gold, #d4af37)">rich — sell here</span>' : 'fair prices'} (×${x.toFixed(2)})</div></div>`).join('')}</div>
-      <h2 style="margin-top:12px">The Forecast <span class="d" style="font-size:11px">— the next days are knowable. Plan around them.</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="city-forecast">The Forecast <span class="d" style="font-size:11px">— the next days are knowable. Plan around them.</span></h2>
       <div class="grid">${(c.forecast || []).map((f) => {
         const dd = f.day - c.day;
         return `<div class="card"><span class="t">${dd <= 0 ? 'today' : dd === 1 ? 'tomorrow' : `in ${dd} days`}</span><div class="d">${f.city || ''}<br><span style="color:var(--dim)">law: ${f.law || ''}</span></div></div>`;
@@ -10943,7 +10943,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${n.heldBy?.mine && n.rising ? `<div class="d" style="color:var(--bad)">⚠ garrison $${fmt(n.garrison)} — needs ~$${fmt(n.upriseNeed || 0)} to hold the line at the reckoning</div>` : ''}
           ${n.heldBy?.mine && w.frontier?.canCommand ? `<button class="act" data-reinforce="${n.id}" style="border-color:var(--gold)">reinforce garrison (min $${fmt(n.reinforceMin)})</button>` : ''}
           ${n.invadeCost != null && w.frontier?.canCommand ? `<button class="act" data-invade="${n.id}" style="border-color:var(--blood)">invade ($${fmt(n.invadeCost)} from treasury)</button>` : ''}</div>`).join('') || '<span class="d" style="color:var(--dim)">the streets are quiet</span>'}</div>
-      <h2 style="margin-top:12px">Crew Raids <span class="d" style="font-size:11px">(the apex outfits take a crew of ${w.coop?.min || 2}–${w.coop?.max || 4} — combined firepower cracks their defense; rout one to seize its frontier)</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="city-raids">Crew Raids <span class="d" style="font-size:11px">(the apex outfits take a crew of ${w.coop?.min || 2}–${w.coop?.max || 4} — combined firepower cracks their defense; rout one to seize its frontier)</span></h2>
       ${w.myRaid ? `<div class="card" style="border-color:var(--neon)"><span class="t">your raid on ${esc(w.myRaid.name || w.myRaid.npc)}</span> <span class="chip">crew ${w.myRaid.crew}/${w.myRaid.crewMax}</span>${w.myRaid.hired ? ` <span class="chip">${w.myRaid.hired} hired</span>` : ''}${w.myRaid.leader ? ' <span class="chip good">you lead</span>' : ''}
         <div class="d" style="margin-top:3px">${(w.myRaid.members || []).map((m) => `${m.leader ? '★ ' : ''}${esc(m.name)}${m.hired ? ' <span style="color:var(--dim)">(hired gun — no cut)</span>' : m.leader ? '' : ' <span style="color:var(--neon)">(crew)</span>'}`).join(' · ')}</div>
         ${w.myRaid.needMore > 0 ? `<div class="d" style="color:var(--warn)">needs ${w.myRaid.needMore} more ${w.myRaid.needMore === 1 ? 'body' : 'bodies'} before the go — join up a friend or hire a gun</div>` : '<div class="d" style="color:var(--good)">crew is ready — call the go</div>'}
@@ -11031,6 +11031,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d" style="font-size:11px;margin-top:4px">the $OMR is BURNED, and a bigger flex takes the plaque off you — no refund, ever. Bid what the glory is worth.</div></div>`).join('')}</div>`;
     $('#landmark-slot').querySelectorAll('[data-lm]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/landmarks/${b.dataset.lm}`, { amount: Number($('#landmark-slot').querySelector(`[data-lmamt="${b.dataset.lm}"]`).value) }).then(() => renderCity()));
+    if (currentTab === 'city') retroUX?.city?.(t,c,cw.shipment,cw.raids);
   }
 
   // The Den

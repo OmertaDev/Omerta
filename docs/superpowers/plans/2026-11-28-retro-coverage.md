@@ -148,3 +148,7 @@ The retro defense screen distinguishes the exact safehouse quote, contracts on t
 ## Verified Content Desk slice
 
 The signed-in Content Desk uses a retro terminal hierarchy across Cases, Workshop, Exchange and Archive, retaining native permissions and server-issued actions. When the first read fails, retro shows an explicit retry instead of an indefinite loading state. Browser tests at 390 and 1440 px exercised the interruption and recovery, matched the four counters to the current server response, verified keyboard focus persists through section redraw, and checked zero mutations and the unchanged Classic palette. Case acceptance, publishing, crafting and exchange settlement were not performed in this slice.
+
+## Verified City Wire slice
+
+City Wire separates the published forecast count, shared shipment inventory and listed crew raids. These are board reads, not guarantees that the player may claim a shipment or join a raid. Native trade, forecast and raid sections get read-only keyboard jumps. At 390 and 1440 px, matched figures to /v1/city and /v1/citywide, verified focus and zero writes, and confirmed no canvas, no walking and unchanged Classic. City economy, vote and raid mutations were not qualified in this check.
