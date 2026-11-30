@@ -733,6 +733,30 @@
       }
     }
 
+    function races(tab, board) {
+      const content=document.createElement('dl');
+      const fill=(title,value)=>{const tile=document.createElement('div'),name=document.createElement('dt'),label=document.createElement('dd');
+        name.textContent=title;label.textContent=value;tile.append(name,label);content.append(tile);};
+      fill('Garage',Array.isArray(board.cars)?String(board.cars.length):'Unavailable');
+      fill('Circuit',Number.isFinite(board.cooldownSeconds)?(board.cooldownSeconds>0?'Cooling down':'No cooldown'):'Unavailable');
+      fill('Driver record',Number.isFinite(board.legend?.wins)?String(board.legend.wins)+' wins':'Unavailable');
+      dossier(tab,'race-pit','Pit Console','VENUES / STREET RACES',content,[['race-garage','View garage'],['race-circuit','View circuit'],['race-prix','View Grand Prix']]);
+      tab.querySelector('#rc-car')?.setAttribute('aria-label','Choose a circuit car');
+    }
+    function den(tab, board) {
+      const bounds=board.dice, values=document.createElement('div');
+      const rules=document.createElement('p');rules.className='retro-den-rules';rules.textContent='Game cash only. These shortcuts open the game rules and controls; they do not place a bet.';
+      const price=document.createElement('p');price.className='retro-den-range';
+      const fmt=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      price.textContent=Number.isFinite(bounds?.minBet)&&Number.isFinite(bounds?.maxBet)
+        ? 'Street Craps · '+fmt.format(bounds.minBet)+' to '+fmt.format(bounds.maxBet)+' · Neon only'
+        : 'Street Craps limits unavailable';
+      values.append(rules,price);
+      dossier(tab,'den-board','The Den','VENUES / GAME TABLES',values,[['den-craps','Street Craps'],['den-numbers','The Numbers'],['den-blackjack','Blackjack']]);
+      for(const [selector,name] of [['#dice-amt','Street Craps stake'],['#num-pick','Numbers pick'],['#num-amt','Numbers stake'],['#bj-amt','Blackjack stake']])
+        tab.querySelector(selector)?.setAttribute('aria-label',name);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -795,6 +819,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den };
   };
 }());

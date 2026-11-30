@@ -124,3 +124,7 @@ The offices surface the native roster capacity, counts not injured, and the sign
 ## Verified Nightlife Office slice
 
 The Speakeasy shows local district and room status, ownership intake or the uncollected bar take. In retro, the existing opening action stays disabled when either the published level requirement or server-supplied Made status is not met. Chromium 390 and 1440 px tested both eligibility states, one native opening costing exactly the server's published in-game price, persistent room ownership, and a bar collection with the returned gross/upkeep/net accounting and confirmed pocket credit. Classic controls remain unchanged. A fixture advanced the accrual timestamp; raids, patronage, ownership transfer, wagering and paid rails were not tested.
+
+## Verified Pit Console and Den directory slice
+
+Street Races now puts garage count, circuit cooldown and driver wins above the native activity. Browser tests at 390 and 1440 px verified the disabled early circuit, one tune with exact in-game debit and persisted power increase, and one native circuit run with fee, purse and cooldown reconciled to the server. The Den presents the actual Street Craps minimum/maximum, provides labeled inputs, and brings the three main rules sections into keyboard focus. Browser tests matched the public fairness seal preview and verified opening the section controls submits no requests or wagers and moves no cash. Classic remains available. Grand Prix, PvP, pink slips and Den wagers/settlements were not tested.
