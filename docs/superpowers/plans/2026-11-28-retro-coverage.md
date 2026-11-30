@@ -104,3 +104,7 @@ The retro Crew board shows membership, its capacity, invitations sent to you, an
 ## Verified Capital Desk account-status slice
 
 Retro Portfolio displays in-game OMR beside, but distinct from, wallet link and recorded Character NFT state. Deed, character, extraction and ETH labels are status links, not promises of activation. Local Chromium 390 and 1440 verified the known game balance, unlinked/unminted account, displayed server reason for unavailable ETH staking, no stake, approval, claim, mint or extraction button in the observed fixture, normal keyboard navigation to Deeds, zero HTTP POSTs and no provider calls, and intact classic mode. Linked-wallet and funded chain states are not qualified.
+
+## Verified Score Operations slice
+
+The Big Scores surface shows native solo cooldown, current crew heist readiness, and convoy state separately. Keyboard jumps perform no action. Chromium at 390 and 1440 px used the native controls to plan a disposable two-person job, checked the exact stake and disabled execute while a seat was empty, confirmed the second participant through the public fixture API, then executed once and matched the server share to the pocket credit. Success was pinned only for the local fixture. Convoy lifecycle, solo payout, failures, expired plans, and restart recovery remain separate.

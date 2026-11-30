@@ -565,6 +565,43 @@
       nav.before(panel);
     }
 
+    function scores(tab, heists, convoys, me) {
+      const solo=tab.querySelector('[data-retro-scores-target="solo"]');
+      if(!solo || tab.querySelector('.retro-score-ops'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-harbor-control retro-score-ops';
+      panel.setAttribute('aria-labelledby','retro-scores-title');
+      panel.innerHTML='<p class="retro-record-kicker">ACTIVE JOBS / CITY OPERATIONS</p>'
+        + '<h2 id="retro-scores-title">Score Operations</h2><dl>'
+        + '<div><dt>Solo score</dt><dd data-score-solo></dd></div>'
+        + '<div><dt>Crew heist</dt><dd data-score-crew></dd></div>'
+        + '<div><dt>Your convoy</dt><dd data-score-convoy></dd></div>'
+        + '</dl><nav aria-label="Score sections"></nav>';
+      const job=heists?.mine, cargo=convoys?.mine;
+      panel.querySelector('[data-score-solo]').textContent=Number.isFinite(me?.heistSeconds)
+        ?me.heistSeconds>0?'On cooldown':'No cooldown':'Unavailable';
+      panel.querySelector('[data-score-crew]').textContent=job
+        ?job.expired?'Plan expired':job.crewReady?'Crew ready':job.crewNeeded>0
+          ?job.crewNeeded+' crew seat'+(job.crewNeeded===1?'':'s')+' open':'Crew not ready'
+        :Object.hasOwn(heists,'mine')?'No crew heist':'Unavailable';
+      const statuses={loading:'Loading cargo',in_transit:'On the road',transit:'On the road',arrived:'Ready to collect'};
+      panel.querySelector('[data-score-convoy]').textContent=cargo
+        ?statuses[cargo.status]||'Check shipment':Object.hasOwn(convoys,'mine')?'No active shipment':'Unavailable';
+      for(const [key,label] of [['solo','View solo score'],['heists','View crew heists'],['convoys','View convoys']]){
+        const target=tab.querySelector('[data-retro-scores-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-scores-'+key;target.tabIndex=-1;
+        const button=document.createElement('button');button.type='button';button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-scores');
+      tab.prepend(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -627,6 +664,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores };
   };
 }());

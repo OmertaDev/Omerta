@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-15">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-16">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-15"></script>
+<script src="/retro-console.js?v=20261130-16"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -12776,11 +12776,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const cb = (await api('GET', '/v1/convoys')).body || {};
     const my = hb.mine, cv = cb.mine;
     t.innerHTML = `
-      <h2>The Solo Score</h2>
+      <h2 data-retro-scores-target="solo">The Solo Score</h2>
       <div class="card"><div class="d">a one-man job — quick cash, shared cooldown with crew work</div>
         ${me.heistSeconds > 0 ? `<span class="chip cold">cooling ${mins(me.heistSeconds)}</span>` : '<button class="act" data-do="POST /v1/heist">pull it</button>'}</div>
 
-      <h2 style="margin-top:12px">Crew Heists</h2>
+      <h2 data-retro-scores-target="heists" style="margin-top:12px">Crew Heists</h2>
       ${hb.you ? `<div class="card"><span class="t">YOUR JACKET</span>
         <span class="chip">${esc(hb.you.rank)}</span> <span class="d">${hb.you.pulled} score${hb.you.pulled === 1 ? '' : 's'} pulled</span>
         ${hb.you.hotLoot > 0 ? `<div style="margin-top:6px">🔥 <b>hot loot: $${fmt(hb.you.hotLoot)}</b> <span class="d">— fence it at today's rate (draws heat; a killer loots half if you're marked)</span>
@@ -12822,7 +12822,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               : `<select aria-label="Role for ${esc(o.name)}" data-joinrole="${o.id}">${o.rolesOpen.map((ro) => `<option value="${esc(ro)}"${ro===o.recommendedRole?' selected':''}>${esc(PX.roleLabel(ro,hb.roleStats || {}))}</option>`).join('')}</select>
           <button class="act" data-joinheist="${o.id}">crew up</button>`) : ''}</div>`; }).join('')}</div>` : ''}
 
-      <h2 style="margin-top:12px">Smuggling Convoys</h2>
+      <h2 data-retro-scores-target="convoys" style="margin-top:12px">Smuggling Convoys</h2>
       ${cb.legend ? `<div class="card" style="border-color:var(--gold,#c9a227)"><span class="t">🚚 ${cb.legend.hauler} · 🔫 ${cb.legend.bandit}</span>
         <div class="d">delivered clean $${fmt(cb.legend.delivered || 0)} · hijacked off the roads $${fmt(cb.legend.hijacked || 0)} <span style="color:var(--dim)">(survives death)</span> · <a href="#" id="cv-lb">🏆 the roads →</a></div>
         ${cb.roadBoss || cb.teamsterOfWeek ? `<div class="d">${cb.roadBoss ? `👑 ROAD BOSS this week: <b>${esc(cb.roadBoss.name)}</b> ($${fmt(cb.roadBoss.value)})` : ''}${cb.roadBoss && cb.teamsterOfWeek ? ' · ' : ''}${cb.teamsterOfWeek ? `🏅 TEAMSTER OF THE WEEK: <b>${esc(cb.teamsterOfWeek.name)}</b> ($${fmt(cb.teamsterOfWeek.value)})` : ''}</div>` : ''}
@@ -12857,6 +12857,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${c.from} → ${c.to} · value ${c.band} · arrives ${mins(c.arrivesSeconds)} · ${c.ambushesLeft} ambush${c.ambushesLeft === 1 ? '' : 'es'} left</div>
           <button class="act" data-ambush="${c.id}"${c.canAmbush !== false ? '' : ' disabled'}>AMBUSH (energy + ammo + heat)</button></div>`).join('')}</div>`
         : '<div class="d" style="color:var(--dim);font-size:12.5px;margin-top:4px">no freight on the roads</div>'}`;
+    if (currentTab === 'scores') retroUX?.scores?.(t,hb,cb,me);
     const jobSel = t.querySelector('#hj-job');
     if (jobSel) {
       const syncRoles = () => {
