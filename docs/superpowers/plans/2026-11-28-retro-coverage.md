@@ -68,3 +68,7 @@ Start Here presents the existing server-backed Make Your Bones checklist as a ca
 ## Verified Player Record slice
 
 The signed-in profile now starts with actual Health/Energy/Nerve meters, wallet link status only, a profile editor jump, and an Estate shortcut. The 390px and 1440px browser runs compare numbers and caps to canonical rules/player data, read a sealed portrait, exercise the real bio save and reload, verify a local lockup condition, and open the Estate without wallet, mint, or estate mutations. Revealed portraits, linked-wallet verification, publishing/recruitment, and succession are separate scope.
+
+## Verified Streets Bank Counter slice
+
+The retro Streets board exposes pocket cash, total banked, the cleared portion, and lootable cash in transit with the original amount, deposit, and withdraw controls. Transit is still withdrawable under existing bank rules. Chromium at 390 and 1440 px exercised the zero-write keyboard shortcut, native deposit/withdraw/refusal receipts, canonical amounts, refresh/reload, and clearing after a controlled local clock change. Bank focus clears the mobile job tray from the viewport without changing its controls. No PostgreSQL, real funds, wallet, Loans, or production proof.

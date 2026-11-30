@@ -131,9 +131,48 @@
       tab.prepend(panel);
     }
 
+    const bankOwner = new WeakMap();
+    function bankDraft(tab, me) {
+      const input = tab?.querySelector('#bank-amt');
+      return me?.id && input && document.activeElement === input && bankOwner.get(input) === me.id ? input.value : null;
+    }
+
+    function bankCounter(tab, me) {
+      const amount = tab?.querySelector('#bank-amt'), panel = amount?.parentElement;
+      if (!panel || !me) return;
+      bankOwner.set(amount, me.id);
+      let detail = panel.querySelector('.retro-bank-readings');
+      if (!detail) {
+        panel.classList.add('retro-bank-counter');
+        const title = panel.querySelector('.t');
+        if (title) {
+          title.id = 'retro-bank-title';
+          panel.setAttribute('role', 'region');
+          panel.setAttribute('aria-labelledby', title.id);
+        }
+        detail = document.createElement('div');
+        detail.className = 'retro-bank-readings';
+        detail.innerHTML = '<dl>'
+          + '<div><dt>Pocket cash</dt><dd data-retro-bank-cash></dd></div>'
+          + '<div><dt>Total banked</dt><dd data-retro-bank-bank></dd></div>'
+          + '<div><dt>Cleared</dt><dd data-retro-bank-cleared></dd></div>'
+          + '<div><dt>In transit</dt><dd data-retro-bank-transit></dd></div>'
+          + '</dl><p class="retro-bank-courier"></p>';
+        title?.after(detail);
+      }
+      const { cash, bank, bankInTransit: transit } = me;
+      for (const [key, value] of [['cash',cash], ['bank',bank], ['cleared',Number.isFinite(bank) && Number.isFinite(transit) ? Math.max(0,bank-transit) : null], ['transit',transit]]) {
+        detail.querySelector('[data-retro-bank-' + key + ']').textContent =
+          Number.isFinite(value) ? '$' + value.toLocaleString('en-US') : 'Unavailable';
+      }
+      detail.querySelector('.retro-bank-courier').textContent = !Number.isFinite(transit) ? 'Courier status unavailable.'
+        : transit > 0 ? 'Courier out. Lootable until it clears.' : 'No cash in transit.';
+    }
+
     function streets(tab, me) {
       const jobs = tab?.querySelector('.noir-job-card');
       if (!jobs || !me) return;
+      bankCounter(tab, me);
       let panel = tab.querySelector('.retro-street-wire');
       if (!panel) {
         panel = document.createElement('section');
@@ -158,6 +197,18 @@
             focus.scrollIntoView({ block: 'start' });
           });
           controls.append(key);
+        }
+        if (tab.querySelector('#bank-amt')) {
+          const bank = document.createElement('button');
+          bank.type = 'button';
+          bank.textContent = 'Bank Counter';
+          bank.addEventListener('click', () => {
+            const input = tab.querySelector('#bank-amt');
+            if (!input) return;
+            input.focus({ preventScroll: true });
+            input.closest('.retro-bank-counter')?.scrollIntoView({ block: 'center' });
+          });
+          controls.append(bank);
         }
         panel.append(controls);
         tab.prepend(panel);
@@ -295,6 +346,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft };
   };
 }());

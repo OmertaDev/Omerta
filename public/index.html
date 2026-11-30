@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-6">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-7">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-6"></script>
+<script src="/retro-console.js?v=20261130-7"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -10662,6 +10662,7 @@ async function renderStart() {
     // the density fix (tester: "you have to scroll a while between disparate functions"): the best
     // jobs + the bank/map lead the screen; everything else is a labeled drawer that stays how you
     // left it. One glance = act; the depth is a click away, not a scroll away.
+    const bankDraft = currentTab === 'streets' ? (retroUX?.bankDraft?.(t, me) ?? null) : null;
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
       ${streetActionClock()}
@@ -10734,6 +10735,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
       act('DELETE', `/v1/soldiers/${b.dataset.solddismiss}`, {}).then(() => renderStreets()));
+    if (currentTab === 'streets') retroUX?.streets?.(t, me);
+    if (bankDraft !== null) {
+      const bankAmount = t.querySelector('#bank-amt');
+      bankAmount.value = bankDraft;
+      bankAmount.focus({ preventScroll: true });
+    }
     t.querySelector('#bank-dep').onclick = () => act('POST', '/v1/bank/deposit', { amount: Number(t.querySelector('#bank-amt').value) });
     t.querySelector('#bank-wd').onclick = () => act('POST', '/v1/bank/withdraw', { amount: Number(t.querySelector('#bank-amt').value) });
     const gq = (id) => Number(t.querySelector(`[data-gd="${id}"]`)?.value) || 0;
