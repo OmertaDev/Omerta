@@ -144,3 +144,7 @@ Life separates available skill points, inherited schooling and current street st
 ## Verified Protection Board slice
 
 The retro defense screen distinguishes the exact safehouse quote, contracts on the player and active search status. Existing urgent contract notices keep priority and the new buttons only move to existing sections. Chromium 390 and 1440 px verified an exact safehouse price and one native debit, a persistent sheltered state with no duplicate entry button, and a server-refused bank deposit with no cash change during the stay. Classic is unchanged. Combat, guard offers, challenge and bounty mutations were not tested.
+
+## Verified Content Desk slice
+
+The signed-in Content Desk uses a retro terminal hierarchy across Cases, Workshop, Exchange and Archive, retaining native permissions and server-issued actions. When the first read fails, retro shows an explicit retry instead of an indefinite loading state. Browser tests at 390 and 1440 px exercised the interruption and recovery, matched the four counters to the current server response, verified keyboard focus persists through section redraw, and checked zero mutations and the unchanged Classic palette. Case acceptance, publishing, crafting and exchange settlement were not performed in this slice.

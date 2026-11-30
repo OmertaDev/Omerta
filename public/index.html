@@ -8186,7 +8186,12 @@
   function drawContentDesk() {
     const panel = $('#tab-desk');
     if (!panel) return;
-    panel.innerHTML = deskState.board ? deskShell(deskState.board) : deskLoading();
+    panel.innerHTML = deskState.board ? deskShell(deskState.board)
+      : (document.documentElement.dataset.omertaSkin === 'retro' && deskState.error
+        ? '<div class="content-desk"><header class="desk-mast"><div><h1>Content Desk</h1></div></header>'
+          + '<div class="desk-error" role="alert"><b>Could not load your records.</b><span>'
+          + esc(deskState.error) + '</span><button class="act" type="button" data-desk-reload>Try again</button></div></div>'
+        : deskLoading());
     bindContentDesk();
     uxCall('render');
   }
@@ -8243,7 +8248,11 @@
       button.onclick = () => document.dispatchEvent(new CustomEvent('omerta:quality-case', { detail: { instanceId: button.dataset.deskQualityCase } }));
     });
     panel.querySelectorAll('[data-desk-view]').forEach((button) => {
-      button.onclick = () => { deskState.view = button.dataset.deskView; drawContentDesk(); };
+      button.onclick = () => {
+        deskState.view = button.dataset.deskView; drawContentDesk();
+        if (document.documentElement.dataset.omertaSkin === 'retro' && currentTab === 'desk')
+          panel.querySelector('[data-desk-view="' + deskState.view + '"]')?.focus({preventScroll:true});
+      };
     });
     panel.querySelectorAll('[data-desk-case]').forEach((button) => {
       button.onclick = () => { deskState.selectedCase = button.dataset.deskCase; drawContentDesk(); };
