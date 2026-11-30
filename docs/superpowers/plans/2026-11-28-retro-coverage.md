@@ -192,3 +192,7 @@ The seven-decision terminal now lets keyboard users continue from the next quest
 ## Verified public Capital Desk
 
 The public page puts the actual snapshot above planned terms and does not suggest that Deed minting, Stock Token delivery, or ETH claims are live. The isolated candidate returns 404 for the live snapshot endpoint; the browser now reports “Live snapshot not published,” clears loading indicators, leaves unknown figures blank and disables the connect prompt. At 390 and 1440 px the new navigation and keyboard retry were tested against that real response, and the phone with JavaScript off still opens the planned terms and sale guide. No transaction, wallet connection or route activation. Not deployed.
+
+## Verified public Fee Sandbox
+
+The browser-only fee sandbox now puts editable controls first and keeps planned policy in a native disclosure. Browser checks at 390 and 1440 px verified a hypothetical change from 10,000 to 9,000 basis points, imbalance feedback, local persistence, the JSON download and both cancel/confirm reset. Phone without JavaScript could read terms and open the public Capital Desk; no dead edit controls. No browser writes to any server or on-chain calls. Not deployed.

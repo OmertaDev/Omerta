@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>Fee allocation sandbox | OMERTÀ</title>
@@ -155,6 +155,26 @@
   .legend-cur{display:inline-flex; gap:14px; flex-wrap:wrap; margin-top:6px}
   .legend-cur span{display:inline-flex; align-items:center; gap:5px; font-family:"SF Mono",ui-monospace,monospace; font-size:11px}
   .sw{width:11px; height:11px; border-radius:3px; display:inline-block}
+  :root[data-theme="dark"]{--bg:#101610;--panel:#1c251b;--ink:#e7efda;--faint:#b7c4ab;--line:#4e5d43;--gold:#c5ed79;--rule:#e6cd90;--stamp:#e8ac87}
+  .fee-page .public-nav{background:linear-gradient(#292e27,#111711);border-bottom:1px solid #67734f}
+  .fee-page header{border:1px solid var(--line);border-top:3px solid var(--gold);margin-top:22px;padding:clamp(18px,4vw,42px);background:var(--panel);box-shadow:inset 0 0 0 3px var(--bg)}
+  :root[data-theme="dark"] .fee-page header{background:repeating-linear-gradient(0deg,#151c14 0 3px,#192218 3px 4px)}
+  .fee-page header h1{color:var(--gold);line-height:1.04}
+  .fee-page .stamp{top:18px;right:18px;transform:none;border-radius:2px}
+  .sandbox-policy{margin:12px 0;border:1px solid var(--line);background:var(--panel)}
+  .sandbox-policy summary{padding:12px 14px;min-height:44px;font:700 12px/1.45 var(--om-font-data);cursor:pointer;color:var(--gold)}
+  .sandbox-policy .scenario-notice{margin:0 14px;padding:12px 0;border-bottom:0}
+  .sandbox-nav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+  .sandbox-nav a{display:inline-flex;min-height:44px;align-items:center;padding:7px 11px;border:1px solid var(--line);background:var(--panel);font:700 11px/1.35 var(--om-font-data);letter-spacing:.04em;text-decoration:none}
+  .sandbox-nav a:hover{border-color:var(--gold)}
+  .fee-page .bar{border:1px solid var(--line);background:var(--panel);padding:9px;margin-top:10px}
+  .fee-page .bar button{border-radius:2px}
+  .fee-page [id]:is(section,h2){scroll-margin-top:85px}
+  .fee-page #destination-title{margin-top:22px}
+  .fee-page :is(a,summary):focus-visible{outline:2px solid var(--rule);outline-offset:3px}
+  .sandbox-noscript{padding:12px;border:1px solid var(--line);background:var(--panel)}
+  @media(max-width:640px){.sandbox-nav a{flex:1 1 auto;justify-content:center}.fee-page header{margin-top:14px}.fee-page .bar button{font-size:11px}}
+  @media(forced-colors:active){.fee-page header,.sandbox-policy,.sandbox-nav a,.fee-page .bar{border-color:CanvasText;box-shadow:none}}
 </style>
 </head>
 <body class="public-page fee-page">
@@ -168,12 +188,17 @@
   <header>
     <div class="stamp">Illustrative<br>scenario</div>
     <h1>Where the fees go</h1>
-    <p class="sub">Try a fee allocation. Change each source's split, trace its destinations, then export your proposal.</p>
+    <p class="sub">Build a fee split, trace where it goes, and export the scenario. Edits stay in this browser. They do not move funds or change live fees.</p>
   </header>
+  <details id="sandbox-policy" class="sandbox-policy" aria-label="Market policy and genesis terms"><summary>Market policy and genesis terms</summary>
   <div class="scenario-notice"><b>This is an illustrative scenario, not current production.</b> The current restricted-manager policy charges a fixed 3.5% base on buys and sells: 1.27% developer, 0.51% RWA, 0.76% community and 0.96% POL, with rounding remainder assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. The Hook adds a sell-pressure surcharge of at most 0.5%, for a maximum protocol charge of 4.5%, without collecting the base or rewards twice. LP fees and network gas are additional. The planned genesis pool uses a separate static 0.3% LP fee; its opening buy charges and caps are disabled. Base rates, allocation shares and recipients are fixed for the deployment; local edits cannot become an executable Committee or Safe fee-change proposal. Inventory-bond proceeds, surge receipts and the arbitrage reserve share fund the War Chest; the base POL fee funds Core. ETH and OMR receipts are separate, and each currency row is an example; exact-input fees use actual output and exact-output fees use actual input. Character creation proceeds go 100% to DEV_WALLET. The payment router divides ETH from respawn, reroll and Store purchases into 50% for the developer, 25% for the Vig, 10% for Treasury and 15% for the community. Game withdrawal charges follow their own schedule. All edits stay in this browser; they cannot change policy, move money or open extraction. Production trading remains inactive. Read the <a href="/wiki#canonical-market">current market mechanics</a> and <a href="/wiki#chain">production rail status</a>.</div>
 
   <div class="scenario-notice"><b>Approved genesis terms, subject to deployment and launch verification.</b> One five-day ETH/OMR auction admits paid or free-credit character NFT holders without individual allocation caps. The 100M allocation is 40M offered, 20M for initial liquidity and 40M held at the Safe until bond activation; unsold sale tokens are tracked separately. The successful-raise minimum is 10 ETH. Half of accepted ETH funds liquidity at the funded asset ratio, independently of the last auction price; all remaining accepted ETH credits the Safe’s Family Yield treasury. Successful-auction filled tokens are claimable at closure after bid exit, without waiting for LP migration; completed purchases are final and unused ETH is returned. Read <a href="/wiki#genesis">the full terms and native-clock timing</a>.</div>
 
+  </details>
+  <noscript><p class="sandbox-noscript">Turn on JavaScript to edit the scenario. You can still read the market terms above or open the <a href="/defi">public Capital Desk</a>.</p></noscript>
+  <div class="sandbox-tools" hidden>
+    <nav class="sandbox-nav" aria-label="Sandbox sections"><a href="#destination-totals">Destinations</a><a href="#flow-diagram">Flow diagram</a><a href="#allocation-editor">Edit allocations</a></nav>
   <div class="bar">
     <button id="theme" type="button" title="Toggle light/dark">Change theme</button>
     <span class="grow"></span>
@@ -185,9 +210,9 @@
   <div class="pill" id="status" role="status" aria-live="polite">Loading the local scenario…</div>
   <p class="note">Each active source has equal weight in the destination totals below, regardless of currency or revenue. Select a destination to trace its flows.</p>
 
-  <div class="totals" id="totals"></div>
+  <section id="destination-totals" aria-labelledby="destination-title"><h2 id="destination-title">Destination totals</h2><div class="totals" id="totals"></div></section>
 
-  <div class="flowcard">
+  <section id="flow-diagram" class="flowcard" aria-label="Flow diagram">
     <figure>
       <div class="svgscroll" tabindex="0" role="region" aria-label="Fee-flow diagram; scroll horizontally to see all destinations">
         <svg id="flow" role="img" aria-label="Fee allocation diagram for this hypothetical scenario"></svg>
@@ -199,9 +224,9 @@
       <span><i class="sw" style="background:var(--omr)"></i> $OMR</span>
       <span><i class="sw" style="background:var(--usd)"></i> USD (market underlying)</span>
     </div>
-  </div>
+  </section>
 
-  <h2>Edit the allocations</h2>
+  <h2 id="allocation-editor" tabindex="-1">Edit the allocations</h2>
   <p class="note" style="margin:6px 0 0">Each source's slices must total <b>10,000 bps (100%)</b>. The badge turns red when they don't.
     Retiring a source excludes it from the diagram and totals while keeping it in the ledger.</p>
   <div id="ledger"></div>
@@ -211,6 +236,7 @@
     <span class="mono">fee-structure.json</span>. The export dialog also contains the text for manual copying. Import accepts the same format.
     <div style="margin-top:8px">Slices marked <span class="mono">implicit</span> are paid on-chain without a separate destination-ledger row; some are calculated as a remainder.</div>
   </footer>
+  </div>
 </main>
 
 <dialog id="io" aria-labelledby="io-h" aria-describedby="io-note">
@@ -551,6 +577,7 @@ document.getElementById("add").onclick=()=>{ model.unshift({id:"new"+Math.random
 
 /* ── go ── */
 renderLedger(); draw();
+document.querySelector(".sandbox-tools").hidden=false;
 addEventListener("resize",()=>draw());
 </script>
 </body>
