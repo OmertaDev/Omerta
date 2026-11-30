@@ -11342,18 +11342,33 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const fillRoutes = () => {
       const routes = DECK[groupSel.value] || [];
       routeSel.innerHTML = routes.map(([m, p], i) => `<option value="${i}">${m} ${p}</option>`).join('');
+      if (retroUX?.toolShelf) {
+        const firstRead = routes.findIndex(([method]) => method === 'GET');
+        if (firstRead >= 0) routeSel.value = String(firstRead);
+        else {
+          routeSel.prepend(new Option('Choose a route', '', true, true));
+          routeSel.value = '';
+        }
+      }
       fillRoute();
     };
     const fillRoute = () => {
+      if (retroUX?.toolShelf && routeSel.value === '') {
+        goBtn.disabled = true; goBtn.textContent = 'Choose a route'; paramBox.textContent = '';
+        bodyTa.value = ''; bodyTa.style.display = 'none'; return;
+      }
+      goBtn.disabled = false;
       const [m, p, body] = (DECK[groupSel.value] || [])[Number(routeSel.value) || 0] || [];
       paramBox.innerHTML = '';
       for (const prm of (p?.match(/:([A-Za-z]+)/g) || []))
         paramBox.appendChild(el(`<label class="f">${prm.slice(1)} <input data-prm="${prm}" size="24"></label>`));
       bodyTa.value = m === 'GET' || body === undefined ? '' : JSON.stringify(body, null, 2);
       bodyTa.style.display = m === 'GET' ? 'none' : 'block';
+      if (retroUX?.toolShelf) goBtn.textContent = m === 'GET' ? 'Run read' : 'Send command';
     };
     groupSel.onchange = fillRoutes; routeSel.onchange = fillRoute;
     goBtn.onclick = async () => {
+      if (retroUX?.toolShelf && routeSel.value === '') return;
       const [m, p] = (DECK[groupSel.value] || [])[Number(routeSel.value) || 0] || [];
       let path = p;
       for (const inp of paramBox.querySelectorAll('input')) path = path.replace(inp.dataset.prm, encodeURIComponent(inp.value.trim()));
@@ -11364,6 +11379,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       await act(m, path, body);
     };
     fillRoutes();
+    if (retroUX?.toolShelf) {
+      retroUX.toolShelf(t,groupSel,routeSel,bodyTa,goBtn);
+    }
   }
 
   // ── WET WORK: the contract board, the streets roster, your hunt, your defenses ──
@@ -12033,7 +12051,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div style="margin-top:6px;color:var(--dim);font-size:11px">The mission ladder pays a bit over a thousand $OMR across a career.
         You can also buy it, receive it from another player, or loot it from a kill, which takes 20% to 50%
         depending on how it is held. Regular street jobs do not issue $OMR.</div></div></div>
-      <h2 style="margin-top:12px">What You Hold</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="store-owned">What You Hold</h2>
       <div class="grid">
         <div class="card"><span class="t">${o.minted ? 'MINTED' : 'Not minted'}</span><div class="d">${o.minted ? 'identity minted; extraction still requires an active launch rail' : `${o.mintCredits} mint credit(s)${o.mintCredits ? ': use a credit to mint your identity' : ''}`}</div></div>
         <div class="card"><span class="t">Revives</span><div class="d">${o.respawnTokens} pre-paid revive token(s)</div></div>
@@ -12043,7 +12061,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card"><span class="t">Season Pass</span><div class="d">${o.pass.active ? `active — ${mins(o.pass.seconds)} left` : 'no active pass'}${o.pass.seasons ? ` · ${o.pass.prestigeName}` : ''}</div></div>
         <div class="card"><span class="t">Street Wire</span><div class="d">${o.wire.active ? `subscribed — ${mins(o.wire.seconds)} left` : 'not subscribed'}</div></div>
       </div>
-      <h2 style="margin-top:12px">The Shelf</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="store-shelf">The Shelf</h2>
       <div class="grid">${S.packages.map((p) => `
         <div class="card"><span class="t">${esc(p.name)}</span> <span class="chip">${eth(p.priceEth)}</span>${p.plexOmr ? ` <span class="chip good">${fmt(Math.ceil(p.plexOmr))} $OMR</span>` : ''}
           <div class="d">${esc(p.blurb)}</div>
@@ -12051,8 +12069,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                paywall ships, but the $OMR rail is LIVE right now — showing only the dead one made the
                whole shelf read as unbuyable. A price with no way to pay it is the withheld-terms class. -->
           ${p.plexOmr ? `<button class="act" data-plex="${p.sku}" ${myOmr >= p.plexOmr ? '' : `disabled title="you hold ${fmt(Math.floor(myOmr))} $OMR"`}>${myOmr >= p.plexOmr ? `pay ${fmt(Math.ceil(p.plexOmr))} $OMR` : `needs ${fmt(Math.ceil(p.plexOmr - myOmr))} more $OMR`}</button>` : ''}
-          <button class="act" disabled title="the on-chain checkout is not live yet">ETH checkout opens at launch</button></div>`).join('')}</div>
-      <div class="card" style="margin-top:8px"><div class="d">${esc(S.note)} ${me.wallet ? '' : '<b>Link a wallet first</b> (Going Legit → Your Wallet) — a purchase made before linking is credited the moment you link.'}</div></div>
+          <button class="act" disabled title="the on-chain checkout is not live yet">${retroUX?.store ? "ETH checkout inactive" : "ETH checkout opens at launch"}</button></div>`).join('')}</div>
+      <div class="card" style="margin-top:8px"><div class="d">${retroUX?.store ? "ETH checkout is inactive. The shelf shows game-currency prices separately." : esc(S.note)} ${retroUX?.store || me.wallet ? '' : '<b>Link a wallet first</b> (Going Legit → Your Wallet) — a purchase made before linking is credited the moment you link.'}</div></div>
       <div class="d" style="font-size:11px;margin-top:6px">ETH package fees through the payment router: developer ${S.split.founder / 100}% · Vig prize funding ${S.split.buyback / 100}% · treasury ${S.split.rwa / 100}% · community ${S.split.community / 100}%. PLEX spends game $OMR.</div>
       <div id="pass-slot"></div>
       <h2 style="margin-top:14px">The Benefactors <span class="d" style="font-size:11px">(the family's biggest patrons — a status board, no power)</span> <a href="#" id="patron-lb" style="font-size:12px">🏛 the league →</a></h2>
@@ -12083,6 +12101,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       $('#patron-board').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
         <div style="flex:1;min-width:200px"><div class="d"><b>THE BENEFACTORS</b>${b.favor ? ` · 👑 ${esc(b.favor.steward)} holds the House's Favor` : ''}</div>${(b.patrons || []).slice(0, 10).map((p) => `<div class="d">${p.favor ? '' : `#${p.rank} `}${esc(p.steward)} — ${esc(p.tierName)} (Ξ${p.spentEth})${p.seasons ? ` · ${p.prestigeName}` : ''}</div>`).join('') || '<div class="d">none yet</div>'}</div>
         <div style="flex:1;min-width:200px"><div class="d"><b>PATRON FAMILIES</b></div>${(b.families || []).slice(0, 8).map((g) => `<div class="d">#${g.rank} ${esc(g.name)}${g.tag ? ` [${esc(g.tag)}]` : ''} — Ξ${g.spentEth} (${g.patrons})</div>`).join('') || '<div class="d">none yet</div>'}</div></div>`; }; }
+    if (currentTab === 'store') retroUX?.store?.(t,S,myOmr);
   }
 
   let nativeGarageView, nativeGarageSession, nativeGarageRevision = 0;

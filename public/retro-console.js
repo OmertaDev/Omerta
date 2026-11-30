@@ -830,6 +830,26 @@
       dossier(tab,'city-wire','City Wire','CITY / PRICE AND CIVIC BULLETINS',body,[['city-prices','View district prices'],['city-forecast','View forecast'],['city-raids','View crew raids']]);
     }
 
+    function store(tab, data, inGame) {
+      const body=document.createElement('dl');
+      for(const [label,value] of [['Game OMR',Number.isFinite(inGame)?new Intl.NumberFormat('en-US',{maximumFractionDigits:6}).format(inGame):'Unavailable'],
+        ['ETH checkout','Inactive'],['Recorded mint credits',Number.isFinite(data.owned?.mintCredits)?String(data.owned.mintCredits):'Unavailable']]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      dossier(tab,'store-counter','Store Counter','ENTERPRISE / ENTITLEMENTS',body,[['store-owned','View entitlements'],['store-shelf','View shelf']]);
+    }
+    function toolShelf(tab,group,route,body,button) {
+      const header=tab.firstElementChild;
+      if(!header)return;
+      const title=document.createElement('h2');title.textContent='Tools Console';title.className='retro-tools-heading';
+      header.prepend(title);header.classList.add('retro-tools-mast');
+      const note=document.createElement('p');note.textContent='Reads inspect game data. Commands can change the signed-in account. Use the regular game screens when possible.';
+      header.append(note);
+      group.setAttribute('aria-label','Tool category');route.setAttribute('aria-label','Game API route');
+      body.setAttribute('aria-label','Command request body');button.classList.add('retro-tools-submit');
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -892,6 +912,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp, city };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp, city, store, toolShelf };
   };
 }());

@@ -156,3 +156,7 @@ City Wire separates the published forecast count, shared shipment inventory and 
 ## Verified World Command Center style
 
 World gets a retro command-desk palette, a compact account/context strip, clear ready and waiting commands and notice styling. The component, rules, cached retry identity and gates did not change. At 390 and 1440 px, two explicitly allowlisted local fixture accounts read the native command projection, received an injected read failure with no stale executable commands, and recovered via keyboard refresh with unchanged balances and no gameplay mutation. Command execution was not tested here. Classic remains unchanged; no avatar, canvas, map movement, broader rollout or production activation.
+
+## Verified Store Counter and Tools Console slice
+
+Store distinguishes game OMR, recorded mint credits, and the inactive ETH checkout. In retro it does not offer wallet linking as a way around a disabled rail or promise checkout at launch. Tools opens in read mode if the selected category offers a GET; categories with only writes start with no route and the submit button disabled. The two layouts preserve native runtime permissions. Chromium 390 and 1440 px matched Store balances and credits, verified checkout controls are disabled, ran one real market-data GET via Tools, checked the write-only category default, and observed zero browser writes. Payments, minting, extraction and command submission were not tested or activated. Classic is unchanged.
