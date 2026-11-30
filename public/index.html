@@ -9616,6 +9616,8 @@
         ${canMentor && r.seekingMentor ? `<button class="act" data-mentor="${r.id}" style="border-color:var(--gold)">offer to mentor</button>` : ''}
         ${vouchBtn(r)}</div>`;
 
+    const restore = currentTab === "discover" && retroUX?.discover && t.contains(document.activeElement)
+      && ["disc-district", "lfg-toggle"].includes(document.activeElement.id) ? document.activeElement.id : null;
     t.innerHTML = `
       <div class="card"><span class="t">Looking for a crew?</span>
         <div class="d" style="margin-top:4px">${dm.lfg ? "You're flagged <span class=\"chip good\">looking for a crew</span> — you'll show up on other players' boards near their level."
@@ -9713,6 +9715,7 @@
           : '<p class="dim">No mentor has raised a protégé yet.</p>');
       }
     });
+    if (currentTab === "discover") retroUX?.discover?.(t,dm, looking, crews, restore);
   }
 
   // ── BLACK MARKET: the board (auctions / goods / buy orders) + your sell side ──
@@ -11983,6 +11986,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       sheetModal('THE SPYMASTER — busiest intel operators',
         rankRows((d.spies || []).map((x) => ({ name: x.name, note: x.rank, val: `${fmt(x.ops)} ops` })),
           'nobody\'s been listening yet')); };
+    if (currentTab === "wire") retroUX?.wire?.(t,W, SEC);
   }
 
   // ── THE STORE: ETH revenue packages (informational — purchases are made at the on-chain paywall) ──

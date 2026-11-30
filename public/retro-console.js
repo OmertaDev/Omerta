@@ -665,6 +665,40 @@
       }
     }
 
+    function switchboard(tab, key, title, kicker, rows, targets) {
+      const body=document.createElement('dl');
+      for(const [name,value] of rows){
+        const tile=document.createElement('div'),term=document.createElement('dt'),detail=document.createElement('dd');
+        term.textContent=name;detail.textContent=value;tile.append(term,detail);body.append(tile);
+      }
+      for(const [name, selector] of targets) {
+        const control=tab.querySelector(selector);
+        const target=control?.closest('.card') || control;
+        if(target) target.dataset.retroDossierTarget=name;
+      }
+      dossier(tab,key,title,kicker,body,targets.map(([name,,label])=>[name,label]));
+    }
+    function discover(tab, account, looking, crews, restore) {
+      switchboard(tab,'player-switchboard','Player Switchboard','DISCOVERY / PEOPLE AND CREWS',[
+        ['Your crew signal',account.lfg ? 'Looking for a crew' : 'Off'],
+        ['Players looking',String(looking.length)],
+        ['Crews recruiting',account.inCrew ? 'Already in a crew' : String(crews.length)]
+      ],[['discover-signal','#lfg-toggle','Crew signal'],['discover-filter','#disc-district','District filter'],['discover-mentor','#seek-toggle, #mentor-claim, [data-maccept]','Mentor offers']]);
+      const filter=tab.querySelector('#disc-district');
+      if(filter) filter.setAttribute('aria-label','Filter players by district');
+      if(restore && document.activeElement === document.body) tab.querySelector('#'+restore)?.focus({preventScroll:true});
+    }
+    function wire(tab, feed, secrets) {
+      const known=Number.isInteger(feed.bugsOnYou),bugs=feed.bugsOnYou;
+      switchboard(tab,'wire-room','Wire Room','INTELLIGENCE / STREET WIRE',[
+        ['Your taps',(feed.taps || []).length+' / '+(feed.tapMax ?? '?')],
+        ['Taps on you',known ? (bugs ? String(bugs) : 'Lines clear') : 'Unknown'],
+        ['Pressure notices',Array.isArray(secrets.onMe) ? String(secrets.onMe.length) : 'Unavailable']
+      ],[['wire-sources','#wire-target','Run a wire'],['wire-defense','#wire-trace','Sweep and trace'],['wire-premium','[data-do="POST /v1/wire/subscribe"]','Premium passes']]);
+      const urgent=tab.querySelector('[data-secpay]')?.closest('.grid');
+      if(urgent?.parentElement===tab) urgent.after(tab.querySelector('.retro-wire-room'));
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -727,6 +761,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire };
   };
 }());

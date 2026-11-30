@@ -112,3 +112,7 @@ The Big Scores surface shows native solo cooldown, current crew heist readiness,
 ## Verified Case Docket and Pen Intake slice
 
 The retro Law screen shows the server stage, exposure/indictment threshold, and counsel status; Pen shows custody and the native sentence clock separate from release and work options. Chromium at 390 and 1440 px verified an exact native retainer debit, outside custody with no work action, an inside fixture with read-only yard navigation, and one paid yard shift that reduced the sentence and updated the clock. Classic entry remains intact. Indictment disposition, commissary, release, safehouse, trial and escape are separate checks.
+
+## Verified Player Switchboard and Wire Room slice
+
+Discover separates the player's crew signal from the board's looking-player and recruiting-crew counts, with a labeled district filter and compact keyboard navigation. The Wire Room shows the current outgoing tap capacity, incoming taps, and pressure notices; existing urgent notices stay above the summary. Chromium at 390 and 1440 px verified a read-only district filter and focus restoration, crew signal on/off via the native endpoint and persistence across reload, and one free native trace on clear lines with no OMR change. Classic retains its original controls. Mentor acceptance, vouches, paid taps and recurring subscriptions were not qualified.
