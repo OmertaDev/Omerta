@@ -539,6 +539,32 @@
       tab.prepend(panel);
     }
 
+    function capital(tab, me) {
+      const overview=tab.querySelector('#capital-overview'), nav=overview?.querySelector('.capital-nav');
+      if(!nav || !me || overview.querySelector('.retro-capital-account'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-capital-account';
+      panel.setAttribute('aria-labelledby','retro-capital-account-title');
+      panel.innerHTML='<h3 id="retro-capital-account-title">Game OMR and wallet status</h3><dl>'
+        + '<div><dt>In-game OMR</dt><dd data-retro-capital-omr></dd></div>'
+        + '<div><dt>Wallet</dt><dd data-retro-capital-wallet></dd></div>'
+        + '<div><dt>Character NFT</dt><dd data-retro-capital-character></dd></div>'
+        + '</dl><p>A game balance is not a wallet balance. Wallet linking or minting alone does not open extraction.</p>';
+      const omr=Number(me.omr);
+      panel.querySelector('[data-retro-capital-omr]').textContent=me.omr!=null && Number.isFinite(omr)
+        ? Math.floor(omr).toLocaleString('en-US')+' OMR':'Unavailable';
+      panel.querySelector('[data-retro-capital-wallet]').textContent=me.wallet?'Linked':'Not linked';
+      panel.querySelector('[data-retro-capital-character]').textContent=me.minted?'Mint recorded':'Not minted';
+      const labels=[['a[href="#capital-wallet"]','Character status'],['[data-capital-tab="deeds"]','Deed status'],
+        ['a[href="#capital-chain"]','Extraction status'],['a[href="#capital-eth-staking"]','ETH staking status']];
+      for(const [selector,label] of labels){
+        const link=nav.querySelector(selector);
+        if(link)link.textContent=label;
+      }
+      overview.classList.add('retro-capital');
+      nav.before(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -601,6 +627,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital };
   };
 }());

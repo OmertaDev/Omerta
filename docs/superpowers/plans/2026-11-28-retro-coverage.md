@@ -100,3 +100,7 @@ The redesigned Port shows current dock access and canonical fleet counts for doc
 ## Verified Crew Dispatch slice
 
 The retro Crew board shows membership, its capacity, invitations sent to you, and the weekly job status. Keyboard shortcuts jump to native invites, roster and crew room without submitting. Chromium at 390 and 1440 px used a real invitation between two disposable accounts, joined through existing controls, confirmed member rather than leader permissions, sent one local message visible to the other crew account, and confirmed persistence after reload and intact classic. Recruiting, leadership transfer, crew objectives and operations were not separately qualified.
+
+## Verified Capital Desk account-status slice
+
+Retro Portfolio displays in-game OMR beside, but distinct from, wallet link and recorded Character NFT state. Deed, character, extraction and ETH labels are status links, not promises of activation. Local Chromium 390 and 1440 verified the known game balance, unlinked/unminted account, displayed server reason for unavailable ETH staking, no stake, approval, claim, mint or extraction button in the observed fixture, normal keyboard navigation to Deeds, zero HTTP POSTs and no provider calls, and intact classic mode. Linked-wallet and funded chain states are not qualified.

@@ -562,3 +562,23 @@ html[data-omerta-skin="retro"] #tab-crew .retro-crew-dispatch h2 {margin:3px 0 0
 html[data-omerta-skin="retro"] #tab-crew.retro-crew :is([data-retro-crew-target],#crew-say,#crew-name) {scroll-margin-top:125px}
 html[data-omerta-skin="retro"] #tab-crew.retro-crew :is(button.act,input,select) {min-height:44px;max-width:100%}
 html[data-omerta-skin="retro"] #tab-crew.retro-crew #crew-room {padding:8px;background:#121c12;border:1px solid #768960;border-radius:4px;overflow-wrap:anywhere}
+
+/* Capital Desk. The account strip is separate from any wallet or chain transaction. */
+html[data-omerta-skin="retro"] #capital-overview.retro-capital {
+  border-color:#b19e78;border-top:3px solid #cab48a;border-radius:6px;background:#171d14;
+}
+html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-desk__head {background:var(--retro-metal);row-gap:10px}
+html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-desk__title {color:#f3d7a3}
+.retro-capital-account {padding:clamp(10px,2vw,18px);background:#1d2419;border-block:1px solid #8d805e}
+.retro-capital-account h3 {margin:0 0 6px;color:#f3d7a3}
+.retro-capital-account dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-capital-account dl > div {padding:8px;min-width:0;background:#152012;border:1px solid #768960;border-radius:4px}
+.retro-capital-account dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-capital-account dd {margin:2px 0 0;color:var(--retro-green);font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);overflow-wrap:anywhere}
+.retro-capital-account p {margin:7px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-nav a {
+  min-height:44px;align-content:center;text-align:center;background:var(--retro-key);border-color:#a59473;color:var(--retro-fg)
+}
+@media(max-width:540px) {
+  html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+}
