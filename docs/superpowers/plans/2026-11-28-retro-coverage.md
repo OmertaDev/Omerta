@@ -188,3 +188,7 @@ The signed-out lean landing now uses a phosphor guest control, tactile navigatio
 ## Verified public Path Terminal
 
 The seven-decision terminal now lets keyboard users continue from the next question, preserves the selected answer on Back and returns focus to the retry choice on failed completion. All six real dossiers can be opened before taking the quiz, including on a phone with JavaScript off. Browser checks used the existing server scorer and verified a complete Ledger result with its real tradeoffs, same-answer retry after a simulated service outage, and navigation to Wheel. No account changes; the quiz recommends a Path but does not select one in-game. Not deployed.
+
+## Verified public Capital Desk
+
+The public page puts the actual snapshot above planned terms and does not suggest that Deed minting, Stock Token delivery, or ETH claims are live. The isolated candidate returns 404 for the live snapshot endpoint; the browser now reports “Live snapshot not published,” clears loading indicators, leaves unknown figures blank and disables the connect prompt. At 390 and 1440 px the new navigation and keyboard retry were tested against that real response, and the phone with JavaScript off still opens the planned terms and sale guide. No transaction, wallet connection or route activation. Not deployed.
