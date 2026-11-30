@@ -12462,6 +12462,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       sheetModal('THE NIGHTLIFE — top of the scene',
         rankRows((nl.board || []).map((x) => ({ name: x.name, note: x.rank, val: fmt(x.renown), you: x.you })),
           'nobody has been seen out yet')); };
+    if (currentTab === 'speakeasy') retroUX?.speakeasy?.(t,b,me,distName(me.loc));
   }
 
   // ── THE FIGHTS: sign a contender, train them, stake them in PvP bouts ──

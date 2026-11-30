@@ -120,3 +120,7 @@ Discover separates the player's crew signal from the board's looking-player and 
 ## Verified Fight Office and Stable Office slice
 
 The offices surface the native roster capacity, counts not injured, and the signing gate. Native forms keep their original fee and outcome; keyboard jumps do not submit. Chromium at 390 and 1440 px verified the locked fighter recruit control on a fresh account, exact in-game cash debits for one recruited boxer and one purchased greyhound on an eligible local account, one training session and stat improvement each, and both rosters after reload. Classic controls remain unchanged. PvP, wagering, scheduled bouts, circuit starts, races and breeding were not qualified.
+
+## Verified Nightlife Office slice
+
+The Speakeasy shows local district and room status, ownership intake or the uncollected bar take. In retro, the existing opening action stays disabled when either the published level requirement or server-supplied Made status is not met. Chromium 390 and 1440 px tested both eligibility states, one native opening costing exactly the server's published in-game price, persistent room ownership, and a bar collection with the returned gross/upkeep/net accounting and confirmed pocket credit. Classic controls remain unchanged. A fixture advanced the accrual timestamp; raids, patronage, ownership transfer, wagering and paid rails were not tested.

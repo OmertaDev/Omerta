@@ -712,6 +712,27 @@
       tab.querySelector('#st-kind')?.setAttribute('aria-label','Racer type and price');
     }
 
+    function speakeasy(tab, feed, account, district) {
+      const local=feed.clubs?.find(club=>club.district===account.loc), owned=account.speakeasy;
+      const vacant=feed.open?.includes(account.loc), min=feed.minLevel;
+      const eligible=Number.isFinite(min) && account.level>=min;
+      const intake=tab.querySelector('#sp-open');
+      const reason=!eligible&&Number.isFinite(min)?'Requires level '+min:account.made===false?'Made status required':null;
+      const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      switchboard(tab,'nightlife-office','Nightlife Office','VENUES / THE SPEAKEASY',[
+        ['Your district',district || 'Unknown'],
+        ['Local room',local?(local.shut?'Shuttered':(local.name || local.tierName || 'Open')):(vacant?'No club yet':'Unavailable')],
+        [owned?'Uncollected bar take':'Open a club',owned?(Number.isFinite(owned.pending)?cash.format(owned.pending)+' game cash':'Unavailable')
+          :(vacant?(reason || (Number.isFinite(feed.openCost)?cash.format(feed.openCost)+' game cash':'Unavailable')):'District occupied')]
+      ],[['club-work','[data-do="POST /v1/speakeasy/collect"], #sp-open',owned?'View your house':'View opening terms'],['club-reputation','#sp-nl','Find nightlife board']]);
+      if(intake && reason){
+        intake.disabled=true;
+        const note=document.createElement('p');
+        note.className='retro-club-note';note.id='retro-club-requirement';
+        note.textContent=reason+'.';intake.setAttribute('aria-describedby',note.id);intake.after(note);
+      }
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -774,6 +795,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy };
   };
 }());
