@@ -180,3 +180,7 @@ The public leaderboard uses a retro signed-out board and identifies the read tim
 ## Verified public Agent Setup
 
 The Signal Room separates Claude Desktop, other desktop MCP hosts and direct JSON API. The configuration and prompt are still selectable without JavaScript. Chromium at 390 and 1440 px verified native anchors, exact config contents after Windows clipboard newline normalization, blocked-clipboard selection and navigation to the real API guide. Phone without JavaScript verified the manual config and links. No external host, connector, wallet, account or gameplay action was executed. Not deployed.
+
+## Verified public boot screen
+
+The signed-out lean landing now uses a phosphor guest control, tactile navigation and poster-first styling when the retro preview is explicitly selected. Classic keeps its own appearance. The shared banner points to auction and Deed details without implying minting is open. A 390 and 1440 px browser pass verified the real signed-out route and chapter links before any writes, successful guest creation after an explicit click, reduced-motion access with no ambient video load, and a Classic phone control. Not deployed.
