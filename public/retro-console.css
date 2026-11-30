@@ -320,3 +320,36 @@ html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow .prime:no
   .retro-street-live {align-items:start}
   .retro-street-live dl {grid-template-columns:repeat(2,minmax(58px,1fr))}
 }
+
+/* First-week case file. The current next step and reward remain server-selected. */
+html[data-omerta-skin="retro"] #tab-start [data-retro-first-week="dossier"] {
+  padding:10px;
+  border:1px solid #ac9978;
+  border-top:3px solid #c9b18a;
+  border-radius:6px;
+  background:var(--retro-metal);
+  box-shadow:inset 0 0 0 3px #191c14,0 8px 18px #0005;
+}
+html[data-omerta-skin="retro"] #tab-start .start-week-progress {accent-color:#abd775}
+html[data-omerta-skin="retro"] #tab-start .start-week-heading .chip {
+  background:#162012;color:var(--retro-green);font-family:var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #tab-start .start-next-card {
+  border-color:#93815f;border-inline-start:3px solid var(--retro-brass);background:#1c2418;
+}
+html[data-omerta-skin="retro"] #tab-start .start-next-card .prime:not(:disabled) {
+  color:#241809;background:var(--retro-amber);border:1px solid #eec684;min-height:44px;
+}
+.retro-first-job-steps {
+  counter-reset:retro-first-job-step;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:0;margin:10px 0;gap:5px;max-width:600px;
+}
+.retro-first-job-steps li {
+  counter-increment:retro-first-job-step;border:1px solid #758861;padding:7px 5px;border-radius:3px;
+  background:#111a10;color:#e0efc9;font:700 clamp(10px,2.7vw,13px)/1.25 var(--retro-mono);overflow-wrap:anywhere;
+}
+.retro-first-job-steps li::before {content:'0' counter(retro-first-job-step);color:var(--retro-brass);margin-inline-end:.4em}
+@media(max-width:460px) {
+  html[data-omerta-skin="retro"] #tab-start .start-next-card .prime {width:100%}
+  .retro-first-job-steps li::before {display:block;margin:0 0 .3em}
+}

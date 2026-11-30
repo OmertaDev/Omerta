@@ -167,6 +167,25 @@
       panel.querySelector('[data-retro-street-heat]').textContent = value(me.heat);
     }
 
+
+    function firstWeek(tab) {
+      const dossier = tab?.querySelector('.start-first-week');
+      if (!dossier || dossier.dataset.retroFirstWeek) return;
+      dossier.dataset.retroFirstWeek = 'dossier';
+      const entry = dossier.querySelector('.start-next-card [data-obgo="ob_crime"]');
+      if (!entry) return;
+      const strip = document.createElement('ol');
+      strip.className = 'retro-first-job-steps';
+      strip.setAttribute('aria-label', 'Your first street job');
+      for (const label of ['Pick a job', 'Play the lock', 'Check the result']) {
+        const step = document.createElement('li');
+        step.textContent = label;
+        strip.append(step);
+      }
+      entry.before(strip);
+      entry.textContent = 'Choose a street job';
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -179,6 +198,7 @@
       }
       screen.dataset.retroSurface = currentTab || 'start';
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
+      if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
       if (!directory) {
         directory = document.createElement('details');
         directory.id = 'retro-city-directory';
