@@ -128,3 +128,7 @@ The Speakeasy shows local district and room status, ownership intake or the unco
 ## Verified Pit Console and Den directory slice
 
 Street Races now puts garage count, circuit cooldown and driver wins above the native activity. Browser tests at 390 and 1440 px verified the disabled early circuit, one tune with exact in-game debit and persisted power increase, and one native circuit run with fee, purse and cooldown reconciled to the server. The Den presents the actual Street Craps minimum/maximum, provides labeled inputs, and brings the three main rules sections into keyboard focus. Browser tests matched the public fairness seal preview and verified opening the section controls submits no requests or wagers and moves no cash. Classic remains available. Grand Prix, PvP, pink slips and Den wagers/settlements were not tested.
+
+## Verified Kitchen Control slice
+
+The workspace presents lab tier, batch state, wages due and Heat distinctly. Read-only jumps land at the existing lab, batch and crew controls. The two verified retro decisions refresh the visible board on the same screen after a successful native receipt. Chromium at 390 and 1440 px verified keyboard navigation, a first lab purchase and hire through the existing endpoints, exact game-cash debits and retained ownership and headcount after reload. Classic remains unchanged. Batches, stock sales, wages settlement and premium rails were not exercised.

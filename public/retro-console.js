@@ -757,6 +757,27 @@
         tab.querySelector(selector)?.setAttribute('aria-label',name);
     }
 
+    function kitchen(tab, player, lab) {
+      const body=document.createElement('dl');
+      const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      for(const [label,value] of [
+        ['Lab',player.lab ? (lab?.name || 'Tier unavailable'):'No lab'],
+        ['Batch',player.batch ? (player.batch.readySeconds>0?'In progress':'Ready to collect'):'None running'],
+        ['Crew wages due',Number.isFinite(player.crewWageOwed)?money.format(player.crewWageOwed)+' game cash':'Unavailable']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      const heat=document.createElement('p');heat.className='retro-kitchen-heat';
+      heat.textContent=Number.isFinite(player.heat)?'Street heat: '+player.heat+' / 100':'Street heat unavailable';
+      const content=document.createElement('div');content.append(body,heat);
+      const wage=tab.querySelector('[data-do="POST /v1/kitchen/crew/wages"]')?.closest('details');
+      const crest=wage?.querySelector('summary');if(crest)crest.dataset.retroDossierTarget='kitchen-wages';
+      dossier(tab,'kitchen-control','Kitchen Control','ENTERPRISE / WORKSPACE',content,[['kitchen-lab','View lab'],['kitchen-batch','View batch'],['kitchen-wages','View wages']]);
+      const form=tab.querySelector('#cook-qty');
+      if(form)form.setAttribute('aria-label','Batch size; leave blank for maximum');
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -819,6 +840,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen };
   };
 }());

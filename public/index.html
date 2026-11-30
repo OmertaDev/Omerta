@@ -8438,7 +8438,7 @@
         <div class="d">gross moved $${fmt(me.tradeRep || 0)} · rank bonus +${Math.round(rank.bonus * 100)}%${nextRank ? ` · next: ${esc(nextRank.name)} at $${fmt(nextRank.at)}` : ' · the top of the trade'}</div>
         ${me.kingpin ? `<div class="d" style="color:var(--gold)">THE KINGPIN — <b>${me.kingpin.rank}</b> · lifetime empire $${fmt(me.kingpin.moved || 0)} <span style="color:var(--dim)">(survives death)</span> · <a href="#" id="kingpin-board">the biggest distributors →</a></div><div id="kingpin-lb"></div>` : ''}</div>
 
-      <h2 style="margin-top:12px">The Lab</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="kitchen-lab">The Lab</h2>
       <div class="card"><span class="t">${lab ? esc(lab.name) : 'no kitchen'}</span>
         <div class="d">${lab ? `batch cap ${lab.cap} · cook ~${lab.mins * 12}min · fire risk ${Math.round(lab.fire * 100)}%` : 'even a bathtub beats the corner'}</div>
         ${nextLab ? `<button class="act" data-do="POST /v1/kitchen/lab/upgrade">upgrade → ${esc(nextLab.name)} ($${fmt(nextLab.cost)}${nextLab.omr ? ` + ${nextLab.omr} $OMR` : ''})</button>` : ''}</div>
@@ -8459,7 +8459,7 @@
         `<span class="chip">${esc(d.name)} — locked (rank ${d.unlock})</span>`).join(' ')}`,
         !!me.lab && !Object.values(me.makings || {}).some((n) => n > 0))}
 
-      <h2 style="margin-top:12px">The Burner</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="kitchen-batch">The Burner</h2>
       ${me.batch ? `
         <div class="card"><span class="t">${drugName(me.batch.drug)} × ${me.batch.qty}</span>
           <div class="d">${me.batch.readySeconds > 0 ? `ready in ${mins(me.batch.readySeconds)}` : 'DONE — pull it off the heat'}</div>
@@ -8520,6 +8520,19 @@
     if (kb) kb.onclick = async (e) => { e.preventDefault();
       const r = (await api('GET', '/v1/leaderboard/kingpins')).body?.kingpins || [];
       t.querySelector('#kingpin-lb').innerHTML = `<div class="grid" style="margin-top:4px">${r.map((k) => `<div class="card"><span class="t">#${k.pos} ${esc(k.name)}</span><div class="d">${k.rank} · $${fmt(k.moved)} moved</div></div>`).join('') || '<span class="d">no distributors ranked yet</span>'}</div>`; };
+    if (currentTab === 'kitchen' && retroUX?.kitchen) {
+      retroUX.kitchen(t,me,lab);
+      for (const path of ['/v1/kitchen/lab/upgrade', '/v1/kitchen/crew/hire']) {
+        const button = t.querySelector('[data-do="POST ' + path + '"]');
+        button?.addEventListener('click', async event => {
+          event.stopPropagation(); // the native command still owns submission and the receipt
+          const nav = navigationRevision, character = me.id;
+          const result = await act('POST', path, {});
+          if (result.code < 400 && !result.ignored && nav === navigationRevision && currentTab === 'kitchen' && me.id === character)
+            await renderKitchen();
+        });
+      }
+    }
   }
 
   // ── THE FAMILY: your family's dashboard, or the boards to found/join one ──
