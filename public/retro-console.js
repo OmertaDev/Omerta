@@ -130,6 +130,43 @@
       if (panelNav.childElementCount) panel.append(panelNav);
       tab.prepend(panel);
     }
+
+    function streets(tab, me) {
+      const jobs = tab?.querySelector('.noir-job-card');
+      if (!jobs || !me) return;
+      let panel = tab.querySelector('.retro-street-wire');
+      if (!panel) {
+        panel = document.createElement('section');
+        panel.className = 'retro-street-wire';
+        panel.setAttribute('aria-labelledby', 'retro-street-wire-title');
+        panel.innerHTML = '<div class="retro-street-live"><div><p>THE STREETS / JOB DESK</p><h2 id="retro-street-wire-title">Street Wire</h2></div>'
+          + '<dl><div><dt>Nerve</dt><dd data-retro-street-nerve></dd></div><div><dt>Heat</dt><dd data-retro-street-heat></dd></div></dl></div>';
+        const controls = document.createElement('nav');
+        controls.setAttribute('aria-label', 'Street boards');
+        for (const [label, id] of [['Street Jobs', null], ['Daily Work', 'streets-daily'], ['Training', 'streets-train'], ['Freight', 'streets-goods']]) {
+          const target = id ? tab.querySelector('[data-sect="' + id + '"]') : jobs;
+          const focus = id ? target?.querySelector('summary') : target;
+          if (!target || !focus) continue;
+          if (!id) focus.tabIndex = -1;
+          const key = document.createElement('button');
+          key.type = 'button';
+          key.textContent = label;
+          key.addEventListener('click', () => {
+            if (!focus.isConnected) return;
+            if (id) target.open = true;
+            focus.focus({ preventScroll: true });
+            focus.scrollIntoView({ block: 'start' });
+          });
+          controls.append(key);
+        }
+        panel.append(controls);
+        tab.prepend(panel);
+      }
+      const value = number => Number.isFinite(number) ? String(number) : '—';
+      panel.querySelector('[data-retro-street-nerve]').textContent = value(me.nerve) + ' / ' + value(me.maxNerve);
+      panel.querySelector('[data-retro-street-heat]').textContent = value(me.heat);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -141,6 +178,7 @@
         return;
       }
       screen.dataset.retroSurface = currentTab || 'start';
+      if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (!directory) {
         directory = document.createElement('details');
         directory.id = 'retro-city-directory';

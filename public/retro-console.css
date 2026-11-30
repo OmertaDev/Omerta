@@ -286,3 +286,37 @@ html[data-omerta-skin="retro"] #tab-garage :is([data-ng-action="requestGta"],[da
   html[data-omerta-skin="retro"] #tab-garage .ng-theft {grid-template-columns:minmax(0,1fr);}
   html[data-omerta-skin="retro"] #tab-garage .ng-energy {align-items:flex-start;justify-self:start;}
 }
+
+
+/* Street Wire: a read-only instrument strip, then the original game controls. */
+html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {
+  padding:clamp(10px,2vw,18px);
+  margin-block-end:12px;
+  border:1px solid #b5a283;
+  border-top:3px solid #cfbb91;
+  border-radius:6px;
+  background:var(--retro-metal);
+  box-shadow:inset 0 0 0 3px #181a12,0 6px 18px #0005;
+}
+.retro-street-live {display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.retro-street-live p {margin:0;color:var(--retro-brass);font:700 10px/1.4 var(--retro-mono);letter-spacing:.14em}
+.retro-street-live h2 {margin:3px 0 2px;font-size:clamp(22px,4vw,34px);line-height:1.1}
+.retro-street-live dl {display:grid;grid-template-columns:repeat(2,minmax(74px,1fr));gap:5px;margin:0}
+.retro-street-live dl div {padding:6px 9px;background:#151f13;border:1px solid #6e8059;border-radius:3px;min-width:0}
+.retro-street-live dt {color:#becbb3;font:700 10px/1.2 var(--retro-mono);text-transform:uppercase}
+.retro-street-live dd {color:var(--retro-green);font:700 15px/1.35 var(--retro-mono);margin:2px 0 0}
+.retro-street-wire nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:10px}
+.retro-street-wire button {min-height:44px;padding:5px;border:1px solid #a59473;border-radius:4px;background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+.retro-street-wire button:first-child {color:#15200d;background:var(--retro-phosphor);border-color:#d0e2a5}
+html[data-omerta-skin="retro"] #tab-streets :is(.noir-job-card,[data-sect] summary) {scroll-margin-top:120px}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-card {border-color:#a48d67;background:var(--retro-metal);box-shadow:inset 0 1px #e0c49742}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-card:focus {outline:2px solid #d8edaa;outline-offset:-3px}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-eyebrow {color:var(--retro-brass);font-family:var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-content .operation-action-terms {background:#161d14;border:1px solid #657254;border-radius:3px;padding:7px;overflow-wrap:anywhere}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow button {min-height:44px}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow .prime:not(:disabled) {background:var(--retro-amber);border:1px solid #f0c77d;color:#221707}
+@media(max-width:570px) {
+  .retro-street-wire nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .retro-street-live {align-items:start}
+  .retro-street-live dl {grid-template-columns:repeat(2,minmax(58px,1fr))}
+}

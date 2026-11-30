@@ -55,6 +55,31 @@ try {
     await page.locator('#btn-jump').click(); await page.locator('#jump-q').fill('streets');
     await page.locator('#jump-list [data-jump="streets"]').first().click();
     await page.locator('#tab-streets .noir-job-card .prime:enabled').first().waitFor();
+    if (variant !== '/') {
+      const wire = page.getByRole('region', { name: 'Street Wire' });
+      await wire.waitFor({ timeout: 5000 });
+      const live = (await api('GET', '/v1/me', token)).character;
+      assert.equal(await wire.locator('[data-retro-street-nerve]').textContent(), live.nerve + ' / ' + live.maxNerve);
+      if (attempts.length === 0) {
+        const daily = wire.getByRole('button', { name:'Daily Work', exact:true });
+        await daily.press('Enter');
+        assert.equal(await page.locator('[data-sect="streets-daily"]').evaluate(el=>el.open),true);
+        assert.equal(await page.locator('[data-sect="streets-daily"] > summary').evaluate(el=>el===document.activeElement),true);
+        assert.equal(attempts.length,0,'Opening a drawer must not submit a job.');
+        await wire.getByRole('button',{name:'Street Jobs',exact:true}).click();
+        assert.equal(await page.locator('#tab-streets .noir-job-card').first().evaluate(el=>el===document.activeElement),true);
+        const display = process.env.OMERTA_STREET_WIRE_CAPTURE;
+        if (display && attempts.length === 0) {
+          await page.evaluate(()=>document.activeElement?.blur());
+          await page.setViewportSize({width:1440,height:1000});
+          await page.evaluate(()=>window.scrollTo(0,0));
+          await page.screenshot({path:display+'-desktop.png',animations:'disabled'});
+          await page.setViewportSize({width:390,height:844});
+          await wire.evaluate(el=>window.scrollTo(0, Math.max(0,el.getBoundingClientRect().top+scrollY-144)));
+          await page.screenshot({path:display+'-mobile.png',animations:'disabled'});
+        }
+      }
+    } else assert.equal(await page.getByRole('region',{name:'Street Wire'}).count(),0,'Classic does not show the new console.');
   };
   const job = () => page.locator('#tab-streets .noir-job-card .prime:enabled').first();
   const dialog = page.locator('dialog.crime-minigame');

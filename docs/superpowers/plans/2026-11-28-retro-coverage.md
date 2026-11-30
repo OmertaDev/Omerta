@@ -7,8 +7,8 @@ These targets are existing native tabs or published route candidates, not new pe
 | Start & identity | start profile /play | Guest/account identity preserved; sealed portrait explained separately from Character NFT and auction eligibility |
 | Onboarding & progression | start streets life /getting-started | Unaided discovery, result, win and reward claim measured separately; cooldown and unlock reasons |
 | Player sheet | profile life | Stale, depleted, next refill, account mismatch, pending updates |
-| City & travel | map city world | Origin/destination, route cost and lock reason; offline/stale snapshot; unknown geometry never fabricated |
-| Suburbs & City Home | map deeds estate | Visible ownership and access; no automatic claim from visiting; interior/exit and restart continuity |
+| City & travel | map city world | Schematic territory map and button travel only; origin/destination, fare and lock reason; offline/stale snapshot |
+| Suburbs & City Home | map deeds estate | Property inspection and verified ownership through the existing cards; no walking avatar, no automatic claim from visiting |
 | Street jobs | streets | Cost before commit; study text accessible, conceal on entry; cancellation/pending/failure/cooldown explicitly distinct |
 | Fieldwork | desk fieldwork | Clue discovery ≠ qualification; errors retain notes; show unspoiled clue states and a non-color reading order |
 | Quests & story | fieldwork desk start | Prerequisites and reward state; branches protected; draft/review/publish permission distinct |
@@ -47,12 +47,16 @@ The optional retro layout opens the existing Family roster, posts, turf, diploma
 
 ## Verified District Atlas slice
 
-The retro district map is a clickable schematic, not a travel command. All eight displayed connections were compared against the current six districts' actual server-provided borders in the browser. Keyboard selection focuses the matching territory card; its named link leads into existing Deed discovery, where selecting a real building opens its detail. Exact physical geography, traversable suburb/interior links, travel costs, and stale/offline action acceptance are not qualified here.
+The retro district map is a clickable schematic, not a travel command. All eight displayed connections were compared against the current six districts' actual server-provided borders in the browser. Keyboard selection focuses the matching territory card; its named link leads into existing Deed discovery, where selecting a real building opens its detail. Playable character movement and physical crossings are retired and excluded. Travel is via existing buttons; stale/offline action acceptance remains unqualified.
 
 The local browser now also verifies a full investigation for Docks house docks-0001. At level 24 the file is readable with neither investigate nor claim controls, and inspection spends no energy or progress. At level 25 the four actions follow server-issued objectives, spend the server-quoted energy, and keep the same building file through Foundry, Canal Row and return-to-Docks travel. Each confirmed trip changes server location and deducts exactly its response fare. Completing the case does not claim the house; a separate submitted in-game claim does. This covers button-based travel, not physical suburb crossings, explicit denied/pending crossings, restart recovery, NFT minting, or production.
 
 ## Installed browser compatibility
 
-A separate Chromium browser context with a controlling service worker, old cached retro script/style URLs and a restored guest session loaded current content-tagged assets and opened Docks through the Atlas at 390 px. Switching the same browser back to classic removed the retro directory and theme while the original cache entries remained. This is a local UI fallback rehearsal, not a Render rollback; rerun against the final candidate, including any newly mounted City/Home dependencies.
+A separate Chromium browser context with a controlling service worker, old cached retro script/style URLs and a restored guest session loaded current content-tagged assets and opened Docks through the Atlas at 390 px. Switching the same browser back to classic removed the retro directory and theme while the original cache entries remained. This is a local UI fallback rehearsal, not a Render rollback; rerun against the final candidate, without adding a playable character map.
 
 The retro Deed view now has a labeled case-file region, a native progress meter, an evidence strip, and explicit read-only, travel, blocked, earned and claimed states. It reflects existing discovery responses, never adds eligibility, and does not expose future evidence or intermingle paid and partnership allocation UI. Chromium asserted read-only and zero progress at level 24, all four progress updates, and claim-earned before the distinct in-game claim.
+
+## Verified Street Wire slice
+
+The retro Streets screen now includes a Street Wire desk with live Nerve and Heat from the current player state. Quick controls go to the original job cards and open the native Daily Work, Training and Freight drawers; none of the desk controls submits an action. Job cards retain the server-provided cost, baseline win range, heat/jail tradeoffs, disabled states, and all three approach controls. Local Chromium re-exercised opening a job (no charge), backing out (no charge, focus restored), playing the native lock by keyboard/touch, server receipt and failure. The test also checks the desk is absent from classic mode. Daily claim, training, freight, and seeding-free first-time discovery remain separate acceptance cases.
