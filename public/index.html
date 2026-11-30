@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-16">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-17">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-16"></script>
+<script src="/retro-console.js?v=20261130-17"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -11736,7 +11736,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <span>watched @ ${L.thresholds.watched}</span><span>investigation @ ${L.thresholds.investigation}</span><span style="color:var(--bad)">INDICTMENT @ ${L.thresholds.indict}</span></div></div>
 
       ${L.indicted ? `
-      <h2 style="margin-top:12px" >The Case Against You</h2>
+      <h2 data-retro-dossier-target="law-case" style="margin-top:12px" >The Case Against You</h2>
       <div class="card" style="border-color:var(--blood)">
         <span class="t" style="color:var(--bad)">UNDER INDICTMENT</span>
         <!-- the two numbers that decide your fate were inside a 12.5px dim paragraph -->
@@ -11757,7 +11757,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card"><span class="t">Grease the Beat Cop</span>
           <div class="d">${L.bribeCost != null ? `$${fmt(L.bribeCost)} knocks ${L.bribeClears} off the meter (wealth-scaled)` : 'a FILED case is past bribing'}</div>
           ${L.bribeCost != null ? '<button class="act" data-do="POST /v1/law/bribe">pay</button>' : ''}</div>
-        <div class="card"><span class="t">The Lawyer</span>
+        <div class="card"><span class="t" data-retro-dossier-target="law-counsel">The Lawyer</span>
           <div class="d">${L.retainer.active ? `on retainer — ${mins(L.retainer.seconds)} left (softer busts, smaller forfeits)` : `$${fmt(L.retainer.cost)} keeps counsel on call`}</div>
           ${L.retainer.active ? '' : '<button class="act" data-do="POST /v1/law/retainer">retain</button>'}</div>
         <div class="card"><span class="t">The Envelope</span>
@@ -11778,6 +11778,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${L.witpro.active ? `<span class="chip cold">WITPRO — untargetable ${mins(L.witpro.seconds)}</span>` : ''}
       </div>`;
     const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
+    if (currentTab === 'law') retroUX?.law?.(t,L);
     $('#flip-target').innerHTML = streets.filter((s) => s.name).map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('');
     $('#flip-go').onclick = async () => {
       if (!await ask('Give them a name?', 'Your case goes away and theirs begins. You are branded a RAT for good — omertà no longer protects you, and your own family can hunt you. It follows your bloodline.',
@@ -13954,10 +13955,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const r = await api('GET', '/v1/pen');
     const p = r.body || {};
     const bb = (await api('GET', '/v1/pen/breaks')).body || {};
+    const retroFocus = currentTab === 'pen' && retroUX?.pen && t.contains(document.activeElement)
+      ? document.activeElement.dataset.retroDossierTarget : null;
     if (!p.inside) {
       t.innerHTML = `<h2>The Pen</h2><div class="card"><div class="d">You're on the outside. The yard only opens from a cell —
         get busted (or don't) and this tab becomes your world: work the yard, buy contraband, pay the yard boss,
         bribe the guard… or shank somebody who thought lockup made them safe.</div></div>`;
+      if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);
       return;
     }
     t.innerHTML = `
@@ -13977,14 +13981,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         // ranked plainest-first, with the one-click full buy-out priced live. No guessing required.
         const buyout = Math.ceil(Number(p.sentenceSeconds || 0) * Number(p.bribePerSecond || 0));
         return `<div class="card" style="border-color:var(--neon);margin-top:6px">
-          <span class="t" style="color:var(--neon)">YOUR WAYS OUT</span>
+          <span class="t" data-retro-dossier-target="pen-exits" style="color:var(--neon)">YOUR WAYS OUT</span>
           <div class="d" style="line-height:1.55"><b>1. Wait.</b> The sentence runs down on its own — ${mins(p.sentenceSeconds)} to go.<br>
             <b>2. Work the yard</b> (below) — every shift pays cash AND shaves time off.<br>
             <b>3. Buy your way out</b> — the guard takes $${fmt(p.bribePerSecond)} a second. The whole rest of it: <b>$${fmt(buyout)}</b>
             ${buyout > 0 ? `<button class="act prime" id="pen-buyout" style="margin-left:6px">pay it all off</button>` : ''}<br>
             <b>4. Over the wall</b> — free but WANTED. Read the red card before you try it.</div></div>`; })()}
       <div class="grid" style="margin-top:6px">
-        <div class="card"><span class="t">Work the Yard</span><div class="d">energy → a little cash + time off the stretch</div>
+        <div class="card"><span class="t" data-retro-dossier-target="pen-work">Work the Yard</span><div class="d">energy → a little cash + time off the stretch</div>
           <button class="act" data-do="POST /v1/pen/work">work</button></div>
         <div class="card"><span class="t">Protection</span><div class="d">$${fmt(p.protectionCost)} buys the yard boss's word — no shanks (shield, not bunker)</div>
           <button class="act" data-do="POST /v1/pen/protection">pay</button></div>
@@ -13994,7 +13998,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${p.breakout?.blocked ? 'LOCKDOWN — no wall to go over today.' : p.breakout?.ready ? `you've got the kit. A win CLEARS the sentence but you walk out a WANTED fugitive (~${p.breakout?.fugitiveHours}h — no family cover, NPC bounty hunters). Caught = the hole + a long stretch + a beating.` : `buy a Hacksaw &amp; Rope ($${fmt(p.breakout?.cost || 0)}) at the commissary first. High risk — a win frees you but marks you WANTED.`}</div>
           ${p.breakout?.ready && !p.breakout?.blocked ? '<button class="act" data-do="POST /v1/pen/break" style="border-color:var(--blood)">GO over the wall</button>' : ''}</div>
       </div>
-      <h2 style="margin-top:10px">The Commissary</h2>
+      <h2 data-retro-dossier-target="pen-supply" style="margin-top:10px">The Commissary</h2>
       <div class="grid">${(p.commissary || []).map((it) => `
         <div class="card"><span class="t">${esc(it.name)}</span><div class="d">$${fmt(it.cost)} — ${esc(it.desc)}</div>
           <button class="act" data-penbuy="${it.id}">buy</button></div>`).join('')}</div>
@@ -14037,6 +14041,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelector('#pen-bribe').onclick = () =>
       act('POST', '/v1/pen/bribe', { seconds: Number(t.querySelector('#pen-secs').value) }).then(() => renderPen());
     // one-click full buy-out (WAYS OUT #3): the remaining sentence, priced live — no typing seconds
+    if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);
     { const bo = t.querySelector('#pen-buyout'); if (bo) bo.onclick = () =>
       act('POST', '/v1/pen/bribe', { seconds: Number(p.sentenceSeconds || 0) }).then(() => renderPen()); }
     t.querySelectorAll('[data-penbuy]').forEach((btn) => btn.onclick = () =>

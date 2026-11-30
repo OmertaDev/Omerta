@@ -108,3 +108,7 @@ Retro Portfolio displays in-game OMR beside, but distinct from, wallet link and 
 ## Verified Score Operations slice
 
 The Big Scores surface shows native solo cooldown, current crew heist readiness, and convoy state separately. Keyboard jumps perform no action. Chromium at 390 and 1440 px used the native controls to plan a disposable two-person job, checked the exact stake and disabled execute while a seat was empty, confirmed the second participant through the public fixture API, then executed once and matched the server share to the pocket credit. Success was pinned only for the local fixture. Convoy lifecycle, solo payout, failures, expired plans, and restart recovery remain separate.
+
+## Verified Case Docket and Pen Intake slice
+
+The retro Law screen shows the server stage, exposure/indictment threshold, and counsel status; Pen shows custody and the native sentence clock separate from release and work options. Chromium at 390 and 1440 px verified an exact native retainer debit, outside custody with no work action, an inside fixture with read-only yard navigation, and one paid yard shift that reduced the sentence and updated the clock. Classic entry remains intact. Indictment disposition, commissary, release, safehouse, trial and escape are separate checks.

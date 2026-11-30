@@ -602,6 +602,69 @@
       tab.prepend(panel);
     }
 
+    function dossier(tab, kind, title, kicker, body, shortcuts) {
+      const panel=document.createElement('section');
+      panel.className='retro-harbor-control retro-dossier retro-'+kind;
+      panel.setAttribute('aria-labelledby','retro-'+kind+'-title');
+      const label=document.createElement('p'),heading=document.createElement('h2'),nav=document.createElement('nav');
+      label.className='retro-record-kicker';label.textContent=kicker;
+      heading.id='retro-'+kind+'-title';heading.textContent=title;
+      nav.setAttribute('aria-label',title+' sections');
+      for(const [key,name] of shortcuts){
+        const target=tab.querySelector('[data-retro-dossier-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-'+key;target.tabIndex=-1;
+        const button=document.createElement('button');button.type='button';button.textContent=name;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+        });
+        nav.append(button);
+      }
+      panel.append(label,heading,body);
+      if(nav.childElementCount)panel.append(nav);
+      tab.prepend(panel);
+    }
+    function law(tab, record) {
+      const body=document.createElement('div');
+      body.innerHTML='<dl><div><dt>Case stage</dt><dd data-retro-law-stage></dd></div>'
+        +'<div><dt>Counsel</dt><dd data-retro-law-counsel></dd></div></dl>'
+        +'<div class="retro-dossier-meter"><label for="retro-law-exposure">Case exposure</label>'
+        +'<meter id="retro-law-exposure" min="0"></meter><span></span></div>';
+      const meter=body.querySelector('meter'),limit=record.thresholds.indict,exposure=record.exposure;
+      body.querySelector('[data-retro-law-stage]').textContent=record.stage;
+      body.querySelector('[data-retro-law-counsel]').textContent=record.retainer.active?'On retainer':'Not on retainer';
+      meter.max=Math.max(1,limit,exposure);
+      meter.low=record.thresholds.watched;
+      meter.high=record.thresholds.investigation;
+      meter.optimum=0;meter.value=exposure;
+      meter.setAttribute('aria-valuetext',exposure+' exposure; indictment threshold '+limit);
+      body.querySelector('.retro-dossier-meter span').textContent=exposure+' exposure · indictment at '+limit;
+      dossier(tab,'case-docket','Case Docket','BUREAU RECORD / CITY LAW',body,[['law-counsel','View counsel'],['law-case','View filed case']]);
+    }
+    function pen(tab, record, focused) {
+      const body=document.createElement('div');
+      body.innerHTML='<dl><div><dt>Custody</dt><dd data-retro-pen-custody></dd></div>'
+        +'<div><dt>Sentence remaining</dt><dd data-retro-pen-sentence></dd></div></dl>';
+      const inside=record?.inside;
+      body.querySelector('[data-retro-pen-custody]').textContent=inside===true?'In custody':inside===false?'Outside custody':'Custody unknown';
+      const duration=body.querySelector('[data-retro-pen-sentence]');
+      const seconds=record.sentenceSeconds;
+      if(inside && Number.isFinite(seconds)){
+        const time=document.createElement('time');
+        time.dateTime='PT'+seconds+'S';time.dataset.sentenceSeconds=String(seconds);
+        time.className='cdt';time.dataset.until=String(Date.now()+seconds*1000);
+        time.textContent=Math.ceil(seconds/60)+' min';
+        duration.append(time);
+      }else duration.textContent=inside===false?'None':'Unavailable';
+      dossier(tab,'pen-intake','Pen Intake','CUSTODY RECORD / THE YARD',body,
+        [['pen-exits','View release options'],['pen-work','View yard work'],['pen-supply','View commissary']]);
+      if (focused && document.activeElement === document.body) {
+        const target = document.getElementById('retro-'+focused);
+        if (target && tab.contains(target)) target.focus({preventScroll:true});
+      }
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -664,6 +727,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen };
   };
 }());
