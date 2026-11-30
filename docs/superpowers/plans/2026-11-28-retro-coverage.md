@@ -96,3 +96,7 @@ The retro Empire separates money still in front tills, upkeep owed, and the post
 ## Verified Harbor Control slice
 
 The redesigned Port shows current dock access and canonical fleet counts for docked, at sea, and returned to collect. Navigation to fleet, lanes, yard and warehouse is read-only. Chromium at 390 and 1440 px used a disposable cutter on a clean, instant-arrival fixture: native launch debit, one native collect, confirmed payout and docked return, and disabled run after reloading away from the docks. Classic remains available. Timed transitions, interception, rendezvous, warehouse sale, PostgreSQL recovery, and production are separate checks.
+
+## Verified Crew Dispatch slice
+
+The retro Crew board shows membership, its capacity, invitations sent to you, and the weekly job status. Keyboard shortcuts jump to native invites, roster and crew room without submitting. Chromium at 390 and 1440 px used a real invitation between two disposable accounts, joined through existing controls, confirmed member rather than leader permissions, sent one local message visible to the other crew account, and confirmed persistence after reload and intact classic. Recruiting, leadership transfer, crew objectives and operations were not separately qualified.

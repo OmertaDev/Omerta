@@ -494,6 +494,51 @@
       tab.prepend(panel);
     }
 
+    function crewDispatch(tab, board) {
+      if(tab.querySelector('.retro-crew-dispatch'))return;
+      const crew=board?.crew, invites=board?.invites;
+      const members=Array.isArray(crew?.members)?crew.members:null;
+      const panel=document.createElement('section');
+      panel.className='retro-crew-dispatch';
+      panel.setAttribute('aria-labelledby','retro-crew-title');
+      panel.innerHTML='<p class="retro-record-kicker">CREW FREQUENCY / MEMBER BOARD</p>'
+        + '<h2 id="retro-crew-title">Crew Dispatch</h2><p class="retro-crew-status"></p><dl>'
+        + '<div><dt>Members</dt><dd data-retro-crew-roster></dd></div>'
+        + '<div><dt>Pending invites to you</dt><dd data-retro-crew-invites></dd></div>'
+        + '<div><dt>Weekly job</dt><dd data-retro-crew-job></dd></div>'
+        + '</dl><nav aria-label="Crew sections"></nav>';
+      const known=Object.hasOwn(board,'crew');
+      panel.querySelector('.retro-crew-status').textContent=!known?'Crew records unavailable'
+        :crew?crew.leader?'Crew leader':'Crew member':'No crew yet';
+      panel.querySelector('[data-retro-crew-roster]').textContent=members && Number.isInteger(board.maxMembers)
+        ? members.length+' / '+board.maxMembers:known&&!crew?'Not in crew':'Unavailable';
+      panel.querySelector('[data-retro-crew-invites]').textContent=Array.isArray(invites)?String(invites.length):'Unavailable';
+      const job=crew?.objective;
+      panel.querySelector('[data-retro-crew-job]').textContent=job?.done?'Complete'
+        :Number.isFinite(job?.pct)?job.pct+'%':known?'No job shown':'Unavailable';
+      const records=[['invites','View invites',tab.querySelector('[data-retro-crew-target="invites"]')],
+        ['roster','View roster',tab.querySelector('[data-retro-crew-target="roster"]')],
+        ['room','Open crew room',tab.querySelector('#crew-say')],
+        ['start','Start a crew',tab.querySelector('#crew-name')]];
+      for(const [key,label,target] of records){
+        if(!target)continue;
+        if(target.tagName!=='INPUT'){target.id='retro-crew-'+key;target.tabIndex=-1;}
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.querySelector('#crew-say')?.setAttribute('aria-label','Message to the crew');
+      tab.querySelector('#crew-name')?.setAttribute('aria-label','Crew name');
+      tab.classList.add('retro-crew');
+      tab.prepend(panel);
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -556,6 +601,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch };
   };
 }());

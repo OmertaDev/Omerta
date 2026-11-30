@@ -1306,7 +1306,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-13">
+<link rel="stylesheet" href="/retro-console.css?v=20261130-14">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1788,7 +1788,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-13"></script>
+<script src="/retro-console.js?v=20261130-14"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -8880,7 +8880,7 @@
         <button class="act" id="bring-one-x" style="border-color:var(--gold)">📣 send them the invite ↗</button>
         <button class="act" id="bring-one-copy">copy your link</button></div>
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Your link carries your name as the referral code — no code to type. Then invite them to the crew by name.</div></div>`;
-    const inviteCards = invites.length ? `<div class="card" style="margin-top:6px"><span class="t">You're wanted</span>
+    const inviteCards = invites.length ? `<div class="card" style="margin-top:6px"><span class="t" data-retro-crew-target="invites">You're wanted</span>
       ${invites.map((iv) => `<div class="d" style="margin-top:4px"><b>${esc(iv.name)}</b> <span class="chip">${iv.members}/${b.maxMembers}</span> — ${esc(iv.from)} put your name in
         <button class="act" data-do="POST /v1/crew/accept/${iv.crewId}" style="border-color:var(--neon)">join</button>
         <button class="act" data-do="POST /v1/crew/decline/${iv.crewId}">pass</button></div>`).join('')}</div>` : '';
@@ -8895,6 +8895,7 @@
           <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Then invite people you've met — from the crew screen, by name.</div></div>
         ${bringOneCard}
         ${circleSection}`;
+      retroUX?.crewDispatch?.(t,b);
       const fb = t.querySelector('#crew-form');
       if (fb) fb.onclick = () => act('POST', '/v1/crew', { name: t.querySelector('#crew-name').value }).then(() => renderCrew());
       wireBringOne(t);
@@ -8909,7 +8910,7 @@
         ${launchInvites.eligible ? '<button class="act" id="launch-invite-generate" style="margin-top:8px">generate an invite</button>' : ''}
         ${(launchInvites.codes || []).map((entry) => `<div class="row" style="margin-top:10px;flex-wrap:wrap"><code style="overflow-wrap:anywhere">${esc(entry.code)}</code> <span class="chip">${entry.usesLeft > 0 ? 'unused' : 'claimed'}</span>${entry.usesLeft > 0 ? ` <button class="act" data-launch-copy="${esc(entry.code)}">copy invite link</button>` : ''}</div>`).join('')}
       </div>` : ''}
-      <div class="card"><span class="t">${esc(crew.name)}</span> <span class="chip">${mem.length}/${b.maxMembers}</span>${crew.leader ? ' <span class="chip good">you run it</span>' : ''} <a href="#" id="crew-lb" style="font-size:11px">the deadliest crews →</a>
+      <div class="card"><span class="t" data-retro-crew-target="roster">${esc(crew.name)}</span> <span class="chip">${mem.length}/${b.maxMembers}</span>${crew.leader ? ' <span class="chip good">you run it</span>' : ''} <a href="#" id="crew-lb" style="font-size:11px">the deadliest crews →</a>
         <div class="grid" style="margin-top:6px">${mem.map((m) => `
           <div class="card">${av(m.characterId, 30)}<span class="t">${esc(m.name)}${m.leader ? ' <span class="chip good">boss</span>' : ''}${m.isMe ? ' <span class="chip">you</span>' : ''}</span>
             <div class="d">${m.level != null ? 'level ' + m.level : ''}${m.districtName ? ' · ' + esc(m.districtName) : ''}${m.family ? ' · ' + esc(m.family) : ''}</div>
@@ -8950,6 +8951,7 @@
       ${mem.length < b.maxMembers ? bringOneCard : ''}
       ${circleSection}`;
 
+    retroUX?.crewDispatch?.(t,b);
     wireBringOne(t);
     const ib = t.querySelector('#crew-invite-btn');
     const generateLaunchInvite = t.querySelector('#launch-invite-generate');
