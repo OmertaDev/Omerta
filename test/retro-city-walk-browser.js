@@ -85,11 +85,20 @@ try {
   await recover.waitFor();
   await walk.locator('canvas').waitFor();
   assert.equal(await page.evaluate(()=>window.__walk.getState().region.id),'docks');
+  const stored=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('omerta.walk.pending:')).map(k=>JSON.parse(sessionStorage.getItem(k))));
+  const pending=await stored(); assert.equal(pending.length,1); assert.equal(pending[0].key,sent[0]); assert.equal(Object.hasOwn(pending[0],'token'),false);
+  await page.reload();
+  await open('map');
+  await page.getByRole('button',{name:'Walk the city',exact:true}).click();
+  await recover.waitFor({timeout:6500});
+  await walk.locator('canvas').waitFor();
+  assert.equal(await page.evaluate(()=>window.__walk.getState().region.id),'docks',
+    'An unconfirmed fare keeps the starting pose after a same-tab reload.');
   await recover.click();
   await walk.getByText('Arrived in Canal Row.',{exact:true}).waitFor();
   await page.waitForFunction(()=>window.__walk.getState().region?.id==='canal' && window.__walk.getState().position?.x+window.__walk.getState().world.origin.x>=2560);
   if(process.env.RETRO_WALK_CAPTURE) await walk.screenshot({path:process.env.RETRO_WALK_CAPTURE+'-canal.png',animations:'disabled'});
-  assert.equal(sent.length,2); assert.equal(sent[0],sent[1]);
+  assert.equal(sent.length,2); assert.equal(sent[0],sent[1]); assert.deepEqual(await stored(),[]);
   assert.deepEqual(await ledger(),[{currency:'cash',amount:'-250'}]);
   assert.equal(Number(before.cash)-Number((await snapshot()).cash),250);
 
@@ -99,6 +108,6 @@ try {
   await open('map');
   assert.equal(await walk.count(),0);
   assert.deepEqual(errors,[]);
-  console.log('Native retro city walk: declined without request; committed once; lost response recovered with the same key after navigation; exact seam arrival and one fare.');
+  console.log('Native retro city walk: declined without request; committed once; lost response recovered with the same key after navigation and reload; exact seam arrival and one fare.');
 } finally { if(browser) await browser.close(); await app.close(); await app.pool.end(); }
 

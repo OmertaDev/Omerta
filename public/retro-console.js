@@ -134,6 +134,64 @@
     let walking = false, walkPanel, walkHost, walkStatus, walkRetry, walkScene, walkDistrict;
     let walkActor = '', walkLoad, walkEpoch = 0, walkBusy = false, walkRecovery = null, walkArrival = null, walkPending = null, walkDistricts = [];
     const actorKey = state => state?.me?.id ? [state.me.accountId, state.me.id, state.me.generation].join(':') : '';
+
+    const walkStorageKey = owner => 'omerta.walk.pending:' + owner;
+    const walkLifetime = 20 * 60 * 60 * 1000; // below the server's 24-hour completed-key retention
+    function saveWalkPending(owner, pending) {
+      try { sessionStorage.setItem(walkStorageKey(owner), JSON.stringify(pending)); } catch { /* current session still recovers */ }
+    }
+    function clearWalkPending(owner) {
+      const storedKey = walkPending?.key;
+      try {
+        const key = walkStorageKey(owner);
+        if (!storedKey || JSON.parse(sessionStorage.getItem(key) || 'null')?.key === storedKey) sessionStorage.removeItem(key);
+      } catch { /* storage unavailable */ }
+      walkRecovery = walkPending = null;
+    }
+    function readWalkPending(owner, districts) {
+      try {
+        const value = JSON.parse(sessionStorage.getItem(walkStorageKey(owner)) || 'null');
+        const point = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) < 8000 && Math.abs(p.y) < 8000;
+        if (!value || value.owner !== owner || !/^[0-9a-f-]{36}$/i.test(value.key)
+          || !Number.isSafeInteger(value.at) || Date.now() < value.at || Date.now() - value.at >= walkLifetime
+          || value.origin === value.target || !districts.some(d => d.id === value.origin) || !districts.some(d => d.id === value.target)
+          || !point(value.position) || !point(value.pose)) return null;
+        return value;
+      } catch { return null; }
+    }
+    function receiptForWalk(pending, receipt) {
+      if (actorKey(getState()) !== pending.owner || walkPending?.key !== pending.key) return;
+      const selected = walkDistricts.find(d => d.id === pending.target);
+      if (receipt.state === 'success' && getState().me?.loc === pending.target) {
+        walkArrival = { district: pending.target, position: pending.position };
+        clearWalkPending(pending.owner);
+        showWalkReceipt('Arrived in ' + (selected?.name || pending.target) + '.');
+      } else if (receipt.recovery?.sameKey || receipt.state === 'success') {
+        walkRecovery = () => retryWalk(pending);
+        showWalkReceipt('Fare not confirmed. Recover this crossing before trying another.');
+      } else {
+        clearWalkPending(pending.owner);
+        showWalkReceipt(receipt.summary);
+      }
+      if (!walkBusy) mountWalk();
+    }
+    function retryWalk(pending) {
+      const same = () => actorKey(getState()) === pending.owner && walkPending?.key === pending.key
+        && Date.now() >= pending.at && Date.now() - pending.at < walkLifetime;
+      if (!same()) {
+        if (actorKey(getState()) === pending.owner) {
+          clearWalkPending(pending.owner);
+          showWalkReceipt('That recovery has expired. Check your current district before trying another crossing.');
+        }
+        return;
+      }
+      return travel(pending.target, {
+        idempotencyKey: pending.key, beforeDispatch: same, retryBeforeDispatch: same,
+        isCurrent: () => actorKey(getState()) === pending.owner,
+        onReceipt: receipt => receiptForWalk(pending, receipt),
+      });
+    }
+
     function stopWalk() {
       walking = false;
       walkEpoch++;
@@ -200,25 +258,22 @@
           'Crossing changes your district only after the server confirms the $' + fare + ' fare.',
           { yes: 'Pay $' + fare, no: 'Stay here' });
         if (!allowed || !current() || !canPay()) return ignored;
-        walkPending = { origin, pose: walkScene?.getState()?.position };
+        const pending = { owner, origin, target: id, key: crypto.randomUUID(), at: Date.now(),
+          position, pose: walkScene?.getState()?.position };
+        walkPending = pending;
         showWalkReceipt('Waiting for the city ledger.');
         const result = await travel(id, {
-          beforeDispatch: () => current() && canPay(), retryBeforeDispatch: sameActor, isCurrent: sameActor,
-          onReceipt(receipt) {
-            if (!sameActor()) return;
-            if (receipt.state === 'success' && getState().me.loc === id) {
-              walkArrival = { district: id, position };
-              walkRecovery = walkPending = null;
-              showWalkReceipt('Arrived in ' + selected.name + '.');
-            } else {
-              walkRecovery = receipt.recovery?.sameKey ? receipt.recovery.run : null;
-              if (!walkRecovery) walkPending = null;
-              showWalkReceipt(walkRecovery ? 'Fare not confirmed. Recover this crossing before trying another.' : receipt.summary);
-            }
-            if (!walkBusy) mountWalk();
-          }
+          idempotencyKey: pending.key,
+          beforeDispatch: () => {
+            if (!current() || !canPay()) return false;
+            saveWalkPending(owner, pending);
+            return true;
+          },
+          retryBeforeDispatch: sameActor, isCurrent: sameActor,
+          onReceipt: receipt => receiptForWalk(pending, receipt),
         });
-        if (sameActor() && (result?.ignored || result?.code === 429)) walkPending = null;
+        if (sameActor() && (result?.ignored || result?.code === 429)) clearWalkPending(owner);
+
         if (result?.code === 429) showWalkReceipt('Finish your current move before trying to cross.');
         return result?.code >= 400 ? { ...result, ignored: true } : result;
       } finally {
@@ -229,6 +284,10 @@
       const owner = syncWalkActor();
       if (!owner || !districts.some(d => d.id === getState().me?.loc)) return;
       walkDistricts = districts;
+      if (!walkPending) {
+        const pending = readWalkPending(owner, districts);
+        if (pending) { walkPending = pending; walkRecovery = () => retryWalk(pending); }
+      }
       const launcher = document.createElement('button');
       launcher.className = 'act';
       launcher.type = 'button';
