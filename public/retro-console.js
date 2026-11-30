@@ -673,7 +673,7 @@
       }
       for(const [name, selector] of targets) {
         const control=tab.querySelector(selector);
-        const target=control?.closest('.card') || control;
+        const target=control?.closest('.card') || (control?.parentElement===tab ? null : control?.parentElement);
         if(target) target.dataset.retroDossierTarget=name;
       }
       dossier(tab,key,title,kicker,body,targets.map(([name,,label])=>[name,label]));
@@ -697,6 +697,19 @@
       ],[['wire-sources','#wire-target','Run a wire'],['wire-defense','#wire-trace','Sweep and trace'],['wire-premium','[data-do="POST /v1/wire/subscribe"]','Premium passes']]);
       const urgent=tab.querySelector('[data-secpay]')?.closest('.grid');
       if(urgent?.parentElement===tab) urgent.after(tab.querySelector('.retro-wire-room'));
+    }
+
+    function venueRoster(tab, kind, board, roster, fit, level) {
+      const boxing=kind==='boxing', limit=board.stableMax, entry=board.minLevel;
+      const title=boxing?'Fight Office':'Stable Office';
+      const intake=boxing?'#bx-sign':'#st-buy', table=boxing?'[data-fid][data-train]':'[data-rid][data-train]';
+      switchboard(tab,boxing?'fight-office':'stable-office',title,boxing?'VENUES / FIGHT CIRCUIT':'VENUES / ANIMAL CIRCUIT',[
+        [boxing?'Fighters signed':'Racers owned',roster.length+' / '+(limit ?? '?')],
+        ['Not injured',String(fit.length)],
+        ['Signing gate',Number.isFinite(entry)?(level>=entry?'Level '+entry+' met':'Requires level '+entry):'Unavailable']
+      ],[[kind+'-intake',intake,boxing?'Sign a contender':'Buy a racer'],[kind+'-training',table,'View training'],[kind+'-standings',boxing?'#bx-lb':'#st-lb','Find standings']]);
+      tab.querySelector(boxing?'#bx-name':'#st-name')?.setAttribute('aria-label',boxing?'Fighter name':'Racer name');
+      tab.querySelector('#st-kind')?.setAttribute('aria-label','Racer type and price');
     }
 
     function render() {
@@ -761,6 +774,6 @@
         else button.removeAttribute('aria-current');
       }
     }
-    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire };
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster };
   };
 }());

@@ -12548,6 +12548,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         + rankRows((d.fighters || []).map((x) => ({ name: `${x.belt ? '🏆 ' : ''}${x.fighter}`, note: `${x.manager} · ${x.rank}`, val: x.record })), 'no fighters ranked yet')
         + `<h3 style="color:var(--dim);font-size:12px;letter-spacing:2px;margin:16px 0 4px">MANAGER LEGEND — lifetime wins</h3>`
         + rankRows((d.legend || []).map((x) => ({ name: x.manager, note: x.title, val: `${x.wins} wins` })), 'no manager has banked a win yet')); };
+    if (currentTab === 'boxing') retroUX?.venueRoster?.(t,'boxing',b,stable,ready,me.level);
   }
 
   // ── THE STABLE: own the dogs & the ponies (buy/train/list/circuit(PvE)/match(PvP) + the legend) ──
@@ -12616,6 +12617,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         + rankRows((d.racers || []).map((x) => ({ name: `${x.kind === 'horse' ? '🐎' : '🐕'} ${x.racer}`, note: `${x.owner} · ${x.rank}`, val: x.record })), 'no racers ranked yet')
         + `<h3 style="color:var(--dim);font-size:12px;letter-spacing:2px;margin:16px 0 4px">OWNER LEGEND — lifetime wins</h3>`
         + rankRows((d.legend || []).map((x) => ({ name: x.owner, note: x.title, val: `${x.wins} wins` })), 'no owner has banked a win yet')); };
+    if (currentTab === 'stable') retroUX?.venueRoster?.(t,'stable',b,stable,ready,me.level);
   }
 
   // ── STREET RACES: the car catalog as a competitive loop (PvE circuit + tuning + PvP wagers) ──

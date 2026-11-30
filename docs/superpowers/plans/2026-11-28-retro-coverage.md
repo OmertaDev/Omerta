@@ -116,3 +116,7 @@ The retro Law screen shows the server stage, exposure/indictment threshold, and 
 ## Verified Player Switchboard and Wire Room slice
 
 Discover separates the player's crew signal from the board's looking-player and recruiting-crew counts, with a labeled district filter and compact keyboard navigation. The Wire Room shows the current outgoing tap capacity, incoming taps, and pressure notices; existing urgent notices stay above the summary. Chromium at 390 and 1440 px verified a read-only district filter and focus restoration, crew signal on/off via the native endpoint and persistence across reload, and one free native trace on clear lines with no OMR change. Classic retains its original controls. Mentor acceptance, vouches, paid taps and recurring subscriptions were not qualified.
+
+## Verified Fight Office and Stable Office slice
+
+The offices surface the native roster capacity, counts not injured, and the signing gate. Native forms keep their original fee and outcome; keyboard jumps do not submit. Chromium at 390 and 1440 px verified the locked fighter recruit control on a fresh account, exact in-game cash debits for one recruited boxer and one purchased greyhound on an eligible local account, one training session and stat improvement each, and both rosters after reload. Classic controls remain unchanged. PvP, wagering, scheduled bouts, circuit starts, races and breeding were not qualified.
