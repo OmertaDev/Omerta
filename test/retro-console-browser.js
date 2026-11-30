@@ -31,6 +31,10 @@ try {
   },token);
   const page=await ctx.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  const retiredRendererRequests=[];
+  page.on('request', request=>{
+    if (/\/(?:city-scene\.(?:js|css)|city-world-layout\.js|vendor\/phaser\.js)$/.test(new URL(request.url()).pathname)) retiredRendererRequests.push(request.url());
+  });
   await page.goto(origin+'/?ui=retro',{waitUntil:'domcontentloaded'});
   const directory=page.locator('#retro-city-directory'),summary=directory.locator('summary');
   await summary.waitFor({timeout:20000});
@@ -46,6 +50,9 @@ try {
   };
   if (!process.env.RETRO_MOBILE_ONLY) for(const id of ids) await open(id);
   await open('map');
+  assert.equal(await page.getByRole('button',{name:'Walk the city',exact:true}).count(),0,'Retired character movement must never be offered in the retro Atlas.');
+  assert.equal(await page.locator('#tab-map canvas,.retro-city-walk').count(),0);
+  assert.deepEqual(retiredRendererRequests,[]);
   const atlasMap=page.getByRole('navigation',{name:'District Atlas'});
   await atlasMap.waitFor({timeout:8000});
   const truth=(await app.inject({method:'GET',url:'/v1/map',headers:{authorization:'Bearer '+token}})).json().districts;
@@ -138,11 +145,13 @@ try {
   const deed=await clickPost('#deed-property-claim','/v1/deeds/claim');
   assert.equal(deed.building.id,building);
   assert.equal((await readCase()).primaryClaimed,true);
+  assert.deepEqual(retiredRendererRequests,[]);
   console.log('Retro Deed case: level-24 read only; 4 real objectives, 3 exact fare receipts, separate earned claim.');
   for(const w of [390,320]){
     await page.setViewportSize({width:w,height:844});
     for(const id of ['streets','map','deeds','family','garage','law','portfolio']){
       await open(id);
+      if(id==='map') assert.equal(await page.getByRole('button',{name:'Walk the city',exact:true}).count(),0,'No retired walking mode on mobile');
       const size=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth]);
       if(size[1]>size[0]+1)console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('body *')).filter(e=>{const b=e.getBoundingClientRect();const s=getComputedStyle(e);return b.width>0&&b.right>innerWidth+4&&s.position!=='fixed'&&!e.closest('svg')}).slice(0,20).map(e=>[e.tagName,e.id,String(e.className),Math.round(e.getBoundingClientRect().right)])));
       assert(size[1]<=size[0]+1,id+': page overflows at '+w+' ('+size[1]+')');
