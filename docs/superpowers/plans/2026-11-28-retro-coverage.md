@@ -160,3 +160,7 @@ World gets a retro command-desk palette, a compact account/context strip, clear 
 ## Verified Store Counter and Tools Console slice
 
 Store distinguishes game OMR, recorded mint credits, and the inactive ETH checkout. In retro it does not offer wallet linking as a way around a disabled rail or promise checkout at launch. Tools opens in read mode if the selected category offers a GET; categories with only writes start with no route and the submit button disabled. The two layouts preserve native runtime permissions. Chromium 390 and 1440 px matched Store balances and credits, verified checkout controls are disabled, ran one real market-data GET via Tools, checked the write-only category default, and observed zero browser writes. Payments, minting, extraction and command submission were not tested or activated. Classic is unchanged.
+
+## Verified public Deed guide slice
+
+The Sale page opens its actual signed-out property guide, instead of sending visitors unannounced to guest entry. The guide separates level eligibility, casework, and NFT minting, and links explicitly to public district artwork rather than pretending to open the signed-in Atlas. Browser tests at 390 and 1440 px, plus 390 px with JavaScript disabled, verified both links, visible guide content, disabled mint controls and no writes or login requirement. No production or launch configuration changed.

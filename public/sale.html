@@ -112,6 +112,16 @@
   }
   @media (max-width: 380px) { .deed-districts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .sale-progress__fill { transition: none; } }
+
+  .public-deed-guide { scroll-margin-top: 76px; margin: 28px 0; border: 1px solid #8d8057; border-top: 3px double #c4ab72; border-radius: 6px; background: #20261c; color: #f2e4c1; padding: clamp(14px, 3vw, 25px); }
+  .public-deed-guide:focus-visible { outline: 2px solid #ddf2a5; outline-offset: 3px; }
+  .public-deed-guide header h2 { margin: 4px 0 12px; font-size: clamp(24px, 4vw, 36px); }
+  .public-deed-guide ol { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); list-style: none; padding: 0; margin: 0; gap: 8px; }
+  .public-deed-guide li { display: flex; gap: 8px; padding: 11px; border: 1px solid #776448; border-radius: 4px; background: #2d3123; }
+  .public-deed-guide li > span { color: #d6eca1; font: 700 12px/1.4 ui-monospace, monospace; }
+  .public-deed-guide li h3 { margin: 0 0 5px; font-size: 15px; }
+  .public-deed-guide li p { margin: 0; color: #e1d3b1; font-size: 13px; line-height: 1.45; }
+  @media (max-width: 680px) { .public-deed-guide ol { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body class="public-page">
@@ -206,8 +216,17 @@
       <button class="sale-action" id="deed-pending" type="button" disabled>Deed mint coming soon</button>
       <a class="sale-action" id="deed-link" hidden target="_blank" rel="noopener noreferrer">Open Deed mint <span class="sale-sr-only">(opens in a new tab)</span></a>
       <p class="sale-message" id="deed-message" role="status">Mint availability and wallet steps will appear here when connected.</p>
-      <a class="deed-discover" href="/">Explore gameplay properties in the city <span aria-hidden="true">↗</span></a>
+      <a class="deed-discover" href="#deed-gameplay">How gameplay Deeds work</a>
     </div>
+  </section>
+  <section class="public-deed-guide" id="deed-gameplay" aria-labelledby="deed-gameplay-title" tabindex="-1">
+    <header><p class="sale-kicker">Property records / Gameplay</p><h2 id="deed-gameplay-title">From case file to Deed</h2></header>
+    <ol>
+      <li><span aria-hidden="true">01</span><div><h3>Make level 25</h3><p>Play the city and build your street reputation. Level 25 opens eligibility; it does not grant a Deed on its own.</p></div></li>
+      <li><span aria-hidden="true">02</span><div><h3>Follow the property case</h3><p>Open Street Deeds in the signed-in game. An eligible investigation or qualifying quest can lead to a gameplay claim.</p></div></li>
+      <li><span aria-hidden="true">03</span><div><h3>Check the claim and mint separately</h3><p>A gameplay claim does not mint an NFT. Mint availability is listed above; this guide does not open minting or deliver rewards.</p></div></li>
+    </ol>
+    <a class="deed-discover" href="/#district-atlas">Preview the city districts</a>
   </section>
   <section class="sale-faq" aria-labelledby="sale-faq-title">
     <h2 id="sale-faq-title">BEFORE THE OPENING</h2>
