@@ -132,3 +132,7 @@ Street Races now puts garage count, circuit cooldown and driver wins above the n
 ## Verified Kitchen Control slice
 
 The workspace presents lab tier, batch state, wages due and Heat distinctly. Read-only jumps land at the existing lab, batch and crew controls. The two verified retro decisions refresh the visible board on the same screen after a successful native receipt. Chromium at 390 and 1440 px verified keyboard navigation, a first lab purchase and hire through the existing endpoints, exact game-cash debits and retained ownership and headcount after reload. Classic remains unchanged. Batches, stock sales, wages settlement and premium rails were not exercised.
+
+## Verified Fieldwork Journal slice
+
+The retro palette applies to the actual Field Office with original Inventory, Crafting, Journal and Crew Operations tabs, clear focus, case stamps and success/error states. The component and server data are unchanged. At 390 and 1440 px, tested accepting a real local test case, keeping its next clue sealed, navigating to the visible step without submitting, revealing the next server-issued lead only through the prior action, and reopening the journal after reload. Classic remains unchanged. Full later-case resolution, crafting and crew-operation lifecycles were not repeated in this retro browser run.

@@ -627,3 +627,37 @@ html[data-omerta-skin="retro"] #tab-races:has(.retro-race-pit) .card .row {flex-
 
 html[data-omerta-skin="retro"] #tab-kitchen .retro-kitchen-control {border-top-color:#b5be78;background:repeating-linear-gradient(0deg,#25311e55 0 1px,transparent 1px 12px),var(--retro-metal)}
 .retro-kitchen-heat {margin:8px 0 0;font:700 12px/1.4 var(--retro-mono);color:#e4ce9d}
+
+/* Fieldwork keeps its native state machine and uses the original controls and redactions. */
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork {
+  --journal-muted:#c3bd9e;--journal-line:#70684d;--journal-paper:#22251f;--journal-lamp:#d9f5ad;
+  --fw-ink:#eee8d2;--fw-paper:#151915;border-color:var(--journal-line);box-shadow:0 4px 0 #0d100d;
+}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast {
+  border-bottom:3px double #bca772;min-height:180px;padding:24px;
+  background:linear-gradient(90deg,#141912 8%,#141912b0 63%,#14191258),url('/art/city-neighborhood-v2.png') center 46% / cover;
+}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast span {font:700 11px var(--retro-mono);color:var(--journal-lamp);letter-spacing:.12em}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast h1 {font-size:clamp(25px,5vw,39px)}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-toolbar {background:var(--retro-metal);border-color:var(--journal-line)}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork button {color:#f1e7ce;background:#34382b;border-color:#8c7f5b;font-family:var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork button:hover:not(:disabled) {background:#4b4c36;border-color:#ccb779}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-toolbar button[aria-pressed="true"] {color:#172115;background:var(--journal-lamp);border-color:#c7e990}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork :focus-visible {outline-color:#e1f5a7}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork :is(h2,h3) {color:#f4e5bd}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-intro p,.fieldwork-empty,.fieldwork-blockers,.fieldwork-materials span,.fieldwork-choices small) {color:var(--journal-muted)}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-card,.fieldwork-item,.fieldwork-node,.fieldwork-choices > div,.fieldwork-next-lead,.fieldwork-confirm > div) {
+  background:var(--journal-paper);border-color:var(--journal-line);color:var(--fw-ink);box-shadow:0 2px 0 #0c100b;
+}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-cost,.fieldwork-case,.fieldwork-empty) {border-color:var(--journal-line)}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-stamp,.fieldwork-progress,.fieldwork-clue) {color:var(--journal-lamp)}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-stamp,.fieldwork-clue) {background:#242d20;border-color:#74885b}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-dialogue,.fieldwork-consequence) {background:#302b21;color:#efdfb3;border-color:#ba9961}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-dialogue cite {color:#e7c88d}
+@media (max-width:640px) {
+  html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast {min-height:0;padding:16px}
+  html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-toolbar,.fieldwork-body) {padding:11px}
+}
+
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-notice:not(.fieldwork-notice--error) {color:#e4f0c8;background:#283423;border-color:#70885a}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-notice--error,.fieldwork-pane-error) {color:#ffdacf;background:#411f19;border-color:#a86a52}
