@@ -695,3 +695,25 @@ html[data-omerta-skin="retro"] #tab-desk .content-desk :focus-visible {outline:2
 
 html[data-omerta-skin="retro"] #tab-city .retro-city-wire {border-top-color:#a4bc98;background:repeating-linear-gradient(0deg,#252b2155 0 1px,transparent 1px 5px),linear-gradient(120deg,#383423,#222d23)}
 html[data-omerta-skin="retro"] #tab-city:has(.retro-city-wire) [data-retro-dossier-target] {overflow-wrap:anywhere}
+
+/* The existing world projection is a desk, never an avatar or movement mode. */
+html[data-omerta-skin="retro"] #tab-world .world-board {--world-lamp:#e1f4ac;--world-metal:#2c3327}
+html[data-omerta-skin="retro"] #tab-world .world-heading {
+  margin-bottom:0;padding:clamp(12px,3vw,23px);border:1px solid #9b8c63;border-top:3px double #c6ae73;border-radius:6px 6px 0 0;
+  background:repeating-linear-gradient(0deg,#2d382655 0 1px,transparent 1px 7px),linear-gradient(115deg,#343c2a,#24251d);
+}
+html[data-omerta-skin="retro"] #tab-world .world-heading .dim {font:700 11px/1.35 var(--retro-mono);color:var(--world-lamp);letter-spacing:.08em}
+html[data-omerta-skin="retro"] #tab-world .world-heading h2 {font-size:clamp(25px,4vw,42px);color:#f2e2b1}
+html[data-omerta-skin="retro"] #tab-world .world-summary {
+  margin-bottom:12px;padding:9px 12px;gap:6px 16px;border:1px solid #5c654a;background:#1b2519;border-radius:0 0 6px 6px;
+  color:var(--world-lamp);font:700 12px/1.4 var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #tab-world :is(.world-card,.world-notice) {border-radius:5px;border-color:#71694d;background:#22261f}
+html[data-omerta-skin="retro"] #tab-world :is(.world-notice,[role='status'].world-card) {border-left:3px solid #d1ac66}
+html[data-omerta-skin="retro"] #tab-world .world-entry {border-color:#5c5844}
+html[data-omerta-skin="retro"] #tab-world .world-command {padding:7px 9px;border-color:#a49165;background:var(--world-metal)}
+html[data-omerta-skin="retro"] #tab-world .world-command-heading small {color:#e4d6aa}
+html[data-omerta-skin="retro"] #tab-world .world-command-heading .world-ready {color:var(--world-lamp)}
+html[data-omerta-skin="retro"] #tab-world .world-board :is(button,summary) {min-height:44px}
+html[data-omerta-skin="retro"] #tab-world .world-board :focus-visible {outline:2px solid #e6d789;outline-offset:2px}
+@media(max-width:540px){html[data-omerta-skin="retro"] #tab-world .world-columns{gap:9px}html[data-omerta-skin="retro"] #tab-world .world-card{padding:12px}}

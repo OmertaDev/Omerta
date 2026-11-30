@@ -152,3 +152,7 @@ The signed-in Content Desk uses a retro terminal hierarchy across Cases, Worksho
 ## Verified City Wire slice
 
 City Wire separates the published forecast count, shared shipment inventory and listed crew raids. These are board reads, not guarantees that the player may claim a shipment or join a raid. Native trade, forecast and raid sections get read-only keyboard jumps. At 390 and 1440 px, matched figures to /v1/city and /v1/citywide, verified focus and zero writes, and confirmed no canvas, no walking and unchanged Classic. City economy, vote and raid mutations were not qualified in this check.
+
+## Verified World Command Center style
+
+World gets a retro command-desk palette, a compact account/context strip, clear ready and waiting commands and notice styling. The component, rules, cached retry identity and gates did not change. At 390 and 1440 px, two explicitly allowlisted local fixture accounts read the native command projection, received an injected read failure with no stale executable commands, and recovered via keyboard refresh with unchanged balances and no gameplay mutation. Command execution was not tested here. Classic remains unchanged; no avatar, canvas, map movement, broader rollout or production activation.
