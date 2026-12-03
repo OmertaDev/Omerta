@@ -3,8 +3,8 @@ const freeze = value => { if (value && typeof value === "object") { Object.value
 export const RETRO_UI_SOURCE = freeze({
   "status": "SEALED",
   "phase": "EXACT_RETRO_UI_SOURCE_COMPARISON_ONLY",
-  "revision": "3a45750e97299f9b90d28f23c5c2dc50e714843b",
-  "tree": "32b33f7ca9af12f166f26ec673710c0366f4443f",
+  "revision": "2465c05638bb823a5ba1bd2388fa0c423bedef93",
+  "tree": "0eac4bdead77e1ba070175861ff3101a7090bafd",
   "predecessor": "83baa47c51c00ec16ac982aa751ee0c1cb6e00c7",
   "predecessorTree": "6aafe091338ca76f50b1c65bae0c43b1326751e1",
   "files": {
@@ -1986,9 +1986,9 @@ export const RETRO_UI_SOURCE = freeze({
     "tools/crime-minigame-source-compatibility.js": {
       "current": {
         "mode": "100644",
-        "blob": "85976479fee1d49d5941af513573131e7aae0c09",
+        "blob": "7cbc81cc327ca2fc437bc86c2fba610b0d8ef7c2",
         "bytes": 11227,
-        "sha256": "e0c68b0f9ff5a5bef66cc39b03d042ee7b72af01adf4e4add316db099164f1dd"
+        "sha256": "a48128326468a63b989672e21b43655ec25619b1d40870f4aab4bbceb7ee06fa"
       },
       "baseline": {
         "mode": "100644",
@@ -2004,12 +2004,12 @@ export const RETRO_UI_SOURCE = freeze({
         },
         {
           "at": 4938,
-          "current": "  qualifyRetroUiRelease();\n  const allowedRetro = new Set([\n    ...Object.keys(RETRO_UI_SOURCE.files || {}),\n    ...Object.keys(RETRO_UI_SOURCE.additions || {}),\n    ...RETRO_UI_GENERATED_FILES,\n  ]);\n",
+          "current": "  const allowedRetro = new Set([\n    ...Object.keys(RETRO_UI_SOURCE.files || {}),\n    ...Object.keys(RETRO_UI_SOURCE.additions || {}),\n    ...RETRO_UI_GENERATED_FILES,\n  ]);\n",
           "baseline": ""
         },
         {
-          "at": 5234,
-          "current": "    .filter(Boolean).every((file) => excluded.has(file) || allowedRetro.has(file)),\n    'No unreviewed authored changes may follow the fixed successor candidate');\n",
+          "at": 5207,
+          "current": "    .filter(Boolean).every((file) => excluded.has(file) || allowedRetro.has(file)),\n    'No unreviewed authored changes may follow the fixed successor candidate');\n  qualifyRetroUiRelease();\n",
           "baseline": "    .filter(Boolean).every((file) => excluded.has(file)), 'No authored changes may follow the fixed successor candidate');\n"
         },
         {
@@ -2337,9 +2337,9 @@ export const RETRO_UI_SOURCE = freeze({
     },
     "tools/retro-ui-source-compatibility.js": {
       "mode": "100644",
-      "blob": "0ccb28e7a4f7ed67fa61adee73b65924b8b88e67",
-      "bytes": 10202,
-      "sha256": "a627bed9092dc20e416dec54df44858b25de6274ab8b42e6b5f412749b5affe2"
+      "blob": "8b8fbf87ebf4183059e5c3d2e0713fd94ac24f8d",
+      "bytes": 10164,
+      "sha256": "83ff95ea29e6eed7ff381dde1e4abfb9f33542012da8f630d348d4d985958c61"
     },
     "tools/seal-retro-ui-source.js": {
       "mode": "100644",
@@ -2349,4 +2349,4 @@ export const RETRO_UI_SOURCE = freeze({
     }
   }
 });
-export const RETRO_UI_SOURCE_SHA256 = '28655d9b31a91cb0434fe570215dd49b3890d2cd4c1bc9dcc976e4b64e5978f6';
+export const RETRO_UI_SOURCE_SHA256 = '4a98979e53fafa5c543cdd66c429b1d1a44604acadf68cfbd56dc29bf2565087';
