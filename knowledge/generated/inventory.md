@@ -1,22 +1,22 @@
 # Generated repository inventory
 
-> Source: worktree at `d825b1399b78`. Rebuild with `npm run knowledge`. Do not edit by hand.
+> Source: worktree at `845954ef94d5`. Rebuild with `npm run knowledge`. Do not edit by hand.
 
 ## Census
 
 | Measure | Count |
 |---|---:|
-| Current artifacts | 7,951 |
-| Text lines | 6,383,991 |
-| Repository bytes inventoried | 3,606,406,691 |
+| Current artifacts | 7,997 |
+| Text lines | 6,393,907 |
+| Repository bytes inventoried | 3,607,212,738 |
 | Backend/route modules | 624 |
 | HTTP route registrations / unique routes | 1,081 / 1,081 |
 | Database tables | 586 |
 | Solidity declarations | 156 |
-| Git commits | 5,964 |
+| Git commits | 6,029 |
 | GitHub pull requests in snapshot | 126 |
 | GitHub issues in snapshot | 0 |
-| Graph nodes / edges | 19,502 / 77,460 |
+| Graph nodes / edges | 19,655 / 78,085 |
 
 ## Artifact kinds
 
@@ -24,16 +24,16 @@
 |---|---:|
 | media-asset | 2,278 |
 | artifact | 1,282 |
-| test-suite | 1,057 |
+| test-suite | 1,096 |
 | contract-project | 1,028 |
-| documentation | 624 |
+| documentation | 626 |
 | backend-module | 520 |
-| engineering-harness | 461 |
+| engineering-harness | 464 |
 | contract-test | 136 |
 | contract-source | 117 |
+| web-surface | 104 |
 | route-module | 104 |
 | audit | 102 |
-| web-surface | 102 |
 | design | 91 |
 | operations | 21 |
 | knowledge-base | 11 |
