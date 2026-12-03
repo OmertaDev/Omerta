@@ -5,6 +5,7 @@ import {
   NATIVE_GARAGE_SOURCE, assertNativeGarageCurrentSource, nativeGarageActual,
   nativeGarageHistoricalInput,
 } from './native-garage-source-transfer.js';
+import { RETRO_UI_SOURCE, retroUiActual, retroUiHistoricalInput } from './retro-ui-source-compatibility.js';
 
 export const NATIVE_GARAGE_SOURCE_METADATA = 'tools/native-garage-source-data.js';
 export function nativeGarageEnterpriseBinary(file, baselineBinary = false) {
@@ -17,6 +18,18 @@ export function nativeGarageEnterprisePredecessor(file, current, bytes, expected
   assert(Buffer.isBuffer(bytes));
   // Ordinary predecessor inputs still face every original pin assertion.
   if (sha(bytes) === expected.sha256 && blob(bytes) === expected.blob) return { current, bytes };
+  const retroRow = RETRO_UI_SOURCE.files?.[file];
+  if (retroRow && sha(bytes) === retroRow.current.sha256 && blob(bytes) === retroRow.current.blob) {
+    const actualRetro = retroUiActual(file);
+    assert.equal(current.type, 'blob');
+    assert.equal(current.mode, actualRetro.head.mode);
+    assert.equal(current.blob, actualRetro.head.blob);
+    assert(bytes.equals(actualRetro.committed), 'Enterprise execution must use the complete genuine retro UI successor');
+    const restored83 = Buffer.from(retroUiHistoricalInput(file, bytes.toString('utf8')));
+    current = { ...current, mode: retroRow.baseline.mode, blob: retroRow.baseline.blob };
+    bytes = restored83;
+    if (sha(bytes) === expected.sha256 && blob(bytes) === expected.blob) return { current, bytes };
+  }
   const row = NATIVE_GARAGE_SOURCE.files[file];
   assert(row, 'Only an explicitly pinned garage successor may extend a native input');
   assert.equal(row.baseline.mode, expected.mode);
