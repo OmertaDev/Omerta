@@ -39,7 +39,7 @@ export const LAUNCH_INTEGRATION_AUTHORED_PATHS = Object.freeze([
   'tools/launch-integration-source-transfer.js', 'tools/native-garage-source-transfer.js',
 ]);
 const generated = Object.freeze([
-  'knowledge/generated/graph.json', 'knowledge/generated/graph-summary.md',
+  'knowledge/generated/contracts.md', 'knowledge/generated/graph.json', 'knowledge/generated/graph-summary.md',
   'knowledge/generated/github-history.md', 'knowledge/generated/inventory.md',
   'knowledge/generated/modules.md', 'knowledge/generated/routes.md', 'knowledge/generated/documents.md',
   'knowledge/generated/graph.mmd', 'knowledge/generated/schema.md',

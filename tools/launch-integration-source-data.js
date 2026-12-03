@@ -1294,16 +1294,16 @@ export const LAUNCH_INTEGRATION_SOURCE = freeze({
     },
     "tools/launch-enterprise-source-data.js": {
       "mode": "100644",
-      "blob": "d14a51f1ecd74efb5d53fde5158a6df561ec83af",
-      "sha256": "474a49ea50d42920b01f577bccb183d6b0b5c4084c40e288670bcd7f9631c15f",
+      "blob": "ac5f3b2c94961cdae3309f695ca265ff13334967",
+      "sha256": "6093d36df3f3d62a4e64185189b9a864db477201864f30595bee89423086c1ef",
       "bytes": 91508
     },
     "tools/launch-integration-source-transfer.js": {
       "mode": "100644",
-      "blob": "17451455c8f266307ad0cc8044ade763c40962a0",
-      "sha256": "dbf08eee52575904bf5b17745cf09c2b4bfad18e21c810f971bae1c4ac13f3e5",
-      "bytes": 19277
+      "blob": "89eb049603b54c1c3e2ac4205b9d7f9dd470437b",
+      "sha256": "89f08d236c739463fdca1e65aefbec72a2b572a34a26605d3c7859550cb47480",
+      "bytes": 19313
     }
   }
 });
-export const LAUNCH_INTEGRATION_SOURCE_SHA256 = '02a4087ab257cf71d1b75c81e11ffb32ec6771f4356104b46b2759e53b9f3a8f';
+export const LAUNCH_INTEGRATION_SOURCE_SHA256 = 'f228fd52e1b83573b3cd2b48adbb814e1da62e7e795011e9ca386b55b0c09363';

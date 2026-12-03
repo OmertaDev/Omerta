@@ -517,9 +517,9 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       "file": "tools/launch-integration-source-transfer.js",
       "current": {
         "mode": "100644",
-        "blob": "17451455c8f266307ad0cc8044ade763c40962a0",
-        "sha256": "dbf08eee52575904bf5b17745cf09c2b4bfad18e21c810f971bae1c4ac13f3e5",
-        "bytes": 19277
+        "blob": "89eb049603b54c1c3e2ac4205b9d7f9dd470437b",
+        "sha256": "89f08d236c739463fdca1e65aefbec72a2b572a34a26605d3c7859550cb47480",
+        "bytes": 19313
       }
     }
   ],
@@ -2465,4 +2465,4 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
     "tools/ui-trim-source-transfer.js"
   ]
 });
-export const LAUNCH_ENTERPRISE_SOURCE_SHA256 = '424167ba4ee28505b0391d764f2ba03e6b8a90e201e67d123d43748e575537d7';
+export const LAUNCH_ENTERPRISE_SOURCE_SHA256 = '01ca1472e4d8ebde30a85ba3633048a44c8c6f66cf29f1b71570498879152034';
