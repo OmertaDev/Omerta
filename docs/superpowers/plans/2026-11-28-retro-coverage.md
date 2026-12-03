@@ -37,17 +37,17 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 ### 3. City, Territory, Social & Operations
 | Surface | Route / Selector | Status | Notes & Gap Summary |
 | --- | --- | --- | --- |
-| District Atlas | `#tab-map` | needs interaction testing | 6-district schematic + territory cards styled; verify travel & territory states |
+| District Atlas | `#tab-map` | verified | 6-district schematic + territory cards styled; travel & territory states verified 390px/1440px + PG 18 (`test/retro-console-browser.js`, `batch4-pg-verify.mjs`) |
 | City Walk / Avatar Map | `city-scene.*`, `city-world-layout.js`, `Walk the city` | retired | Permanently excluded from retro UI; asserted absent in `test/retro-console-browser.js` |
-| Street Deeds & Case File | `#tab-deeds` | needs implementation | Docket styled; inner district picker, deed registry cards & claim controls need unified retro styling |
-| Streets & Bank Counter | `#tab-streets` | needs implementation | Job cards & Bank Counter styled; Daily Work, Training, Freight drawers & Full Book still Noir |
-| Protection Board (Rivals) | `#tab-pvp` | needs implementation | Top strip only; Threats, Safehouse, Contracts, Search & Target cards still Noir |
-| Crew Dispatch | `#tab-crew` | needs implementation | Top strip only; Invites, Roster, Crew Room, Weekly Job & role boundaries still Noir |
-| Family Switchboard | `#tab-family` | needs implementation | Switchboard styled; all 9 drawers (Roster, Posts, Turf, Diplomacy, Strongholds, Commission, Foundation, Charter, Regalia) & recruit/soldier/leader flows still Noir |
-| Fieldwork Journal | `#tab-fieldwork` | needs interaction testing | Journal styled; verify Clue/Inventory/Crafting/Crew Ops role boundaries |
-| Content Desk | `#tab-desk` | needs interaction testing | Desk styled; verify Cases/Workshop/Exchange/Archive & retry recovery |
-| City Wire | `#tab-city` | needs implementation | Top strip only; District prices, Forecast, Shipment & Crew Raids cards still Noir |
-| World Command Center | `#tab-world` | needs interaction testing | Styled; verify allowlisted + non-allowlisted + error recovery |
+| Street Deeds & Case File | `#tab-deeds` | verified | Docket, district picker, property case file & claim CTA styled; 4-step case, travel & distinct claim verified 390px/1440px + PG 18 (`test/retro-console-browser.js`, `batch4-pg-verify.mjs`) |
+| Streets & Bank Counter | `#tab-streets` | verified | Job cards, Bank Counter, Daily Work, Training, Freight & Full Book styled; verified 390px/1440px (`test/retro-bank-browser.js`, `test/retro-console-browser.js`) |
+| Protection Board (Rivals) | `#tab-pvp` | verified | Threats, Safehouse, Contracts, Search & Target cards styled; verified 390px/1440px + PG 18 (`test/retro-protection-browser.js`, `batch4-pg-verify.mjs`) |
+| Crew Dispatch | `#tab-crew` | needs implementation | Top strip only; Invites, Roster, Crew Room, Weekly Job & role boundaries scheduled for Batch 5 |
+| Family Switchboard | `#tab-family` | needs implementation | Switchboard styled; all 9 drawers (Roster, Posts, Turf, Diplomacy, Strongholds, Commission, Foundation, Charter, Regalia) & recruit/soldier/leader flows scheduled for Batch 5 |
+| Fieldwork Journal | `#tab-fieldwork` | verified | Journal styled; Clue/Inventory/Crafting/Crew Ops & post-refresh keyboard focus verified 390px/1440px (`test/retro-field-journal-browser.js`) |
+| Content Desk | `#tab-desk` | verified | Desk styled; Cases/Workshop/Exchange/Archive & retry recovery verified 390px/1440px (`test/retro-content-desk-browser.js`) |
+| City Wire | `#tab-city` | verified | City Wire, shipment, commissions, district prices, forecast & crew raids styled; verified 390px/1440px (`test/retro-city-wire-browser.js`) |
+| World Command Center | `#tab-world` | verified | Command Center styled; allowlisted/blocked actions & retry recovery verified 390px/1440px (`test/retro-command-center-browser.js`) |
 
 ### 4. Economy, Assets, Harbor, Garage & Capital
 | Surface | Route / Selector | Status | Notes & Gap Summary |

@@ -1453,3 +1453,32 @@ html[data-omerta-skin="retro"] #screen-main #tab-streets [data-do="POST /v1/path
   border-color: #f3cb88;
   font-weight: 700;
 }
+
+/* Batch 4: District Atlas, Street Deeds, Streets drawers, Protection, Fieldwork, Desk, City & World */
+html[data-omerta-skin="retro"] #screen-main #tab-deeds :is(#deed-collect,#deed-list,#deed-upgrade,#deed-property-claim,#deed-property-travel,#deed-objective-travel,[data-deedbuy]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-streets :is([data-daily],[data-drill],[data-do="POST /v1/heist"],[data-gdbuy],[data-do="POST /v1/bank/deposit"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-pvp :is(#ct-post,[data-bounty-collect],[data-do*="safehouse"],[data-do*="bodyguard"],[data-bust]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-city :is([data-do="POST /v1/shipment/take"],[data-do^="POST /v1/shipment/commission"],[data-do^="POST /v1/travel/"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-deeds :is([data-shake]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-pvp :is(#fc-post,[data-fire],[data-jump]):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-pvp .card.threat {
+  border-color: #c26d5f;
+  background: linear-gradient(180deg,#2c1614,#1a0f0e);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-deeds :is(#deed-upgrade-title,#deed-reward-title) {
+  margin-top: 0;
+}
+@media (max-width: 540px) {
+  html[data-omerta-skin="retro"] #screen-main :is(#tab-deeds,#tab-pvp,#tab-streets,#tab-city) :is(select,input:not([type=checkbox])) {
+    max-width: 100%;
+  }
+}

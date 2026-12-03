@@ -60,7 +60,9 @@ try{
    await commit(start);
    await field.locator('.fieldwork-case').waitFor();
    assert.equal(await field.locator('[data-fieldwork-node="mystery:belladonna-lock"]').count(),0);
+   await page.waitForLoadState('networkidle');
    const lead=field.locator('[data-fieldwork-lead]');
+   await lead.waitFor();
    await lead.press('Enter');
    assert.equal(await page.evaluate(()=>document.activeElement?.dataset.fieldworkNode),'mystery:belladonna-trace');
    assert.equal(posts.length,1);
