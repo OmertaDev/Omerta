@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `d825b1399b78`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `67fba73ca57e`.
 
 ## Repository
 
@@ -9,19 +9,19 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 5964 |
+| Commits in clone | 5987 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-11-16 — Merge pull request #339 from OmertaDev/codex/mandatory-crime-minigame-20261115 |
+| Latest commit | 2026-12-03 — fix: allow generated contracts.md in launch-integration source guard |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4825 |
+| OmertaDev | 4847 |
 | crvydev | 647 |
-| github-actions[bot] | 156 |
+| github-actions[bot] | 157 |
 | Claude | 156 |
 | Codex | 138 |
 | CRVYDEV | 41 |
@@ -31,17 +31,17 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 999 | historical |
-| knowledge/generated/graph-summary.md | 999 | historical |
-| knowledge/generated/graph.json | 999 | historical |
-| knowledge/generated/inventory.md | 999 | historical |
+| knowledge/generated/github-history.md | 1000 | historical |
+| knowledge/generated/graph-summary.md | 1000 | historical |
+| knowledge/generated/graph.json | 1000 | historical |
+| knowledge/generated/inventory.md | 1000 | historical |
 | [SPEC.md](../../SPEC.md) | 668 | yes |
-| [public/index.html](../../public/index.html) | 519 | yes |
+| [public/index.html](../../public/index.html) | 521 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
 | [src/server.js](../../src/server.js) | 471 | yes |
 | knowledge/generated/documents.md | 428 | historical |
-| [schema.sql](../../schema.sql) | 388 | yes |
-| [package.json](../../package.json) | 382 | yes |
+| [schema.sql](../../schema.sql) | 389 | yes |
+| [package.json](../../package.json) | 384 | yes |
 | knowledge/generated/modules.md | 333 | historical |
 | knowledge/generated/graph.mmd | 262 | historical |
 | [BALANCE.md](../../BALANCE.md) | 258 | yes |
@@ -68,9 +68,9 @@
 | [docs/WIKI.md](../../docs/WIKI.md) | 93 | yes |
 | [test/social.js](../../test/social.js) | 88 | yes |
 | [test/hardening.js](../../test/hardening.js) | 74 | yes |
+| [test/director-migration.js](../../test/director-migration.js) | 72 | yes |
+| [src/preflight.js](../../src/preflight.js) | 72 | yes |
 | [tools/enterprise-native-inputs.js](../../tools/enterprise-native-inputs.js) | 72 | yes |
-| [test/director-migration.js](../../test/director-migration.js) | 71 | yes |
-| [src/preflight.js](../../src/preflight.js) | 71 | yes |
 
 ## Pull requests
 

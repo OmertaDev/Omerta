@@ -1,36 +1,36 @@
 # Generated repository inventory
 
-> Source: worktree at `d825b1399b78`. Rebuild with `npm run knowledge`. Do not edit by hand.
+> Source: worktree at `67fba73ca57e`. Rebuild with `npm run knowledge`. Do not edit by hand.
 
 ## Census
 
 | Measure | Count |
 |---|---:|
-| Current artifacts | 7,951 |
-| Text lines | 6,383,991 |
-| Repository bytes inventoried | 3,606,406,691 |
+| Current artifacts | 8,011 |
+| Text lines | 6,400,578 |
+| Repository bytes inventoried | 3,610,068,436 |
 | Backend/route modules | 624 |
-| HTTP route registrations / unique routes | 1,081 / 1,081 |
-| Database tables | 586 |
-| Solidity declarations | 156 |
-| Git commits | 5,964 |
+| HTTP route registrations / unique routes | 1,082 / 1,082 |
+| Database tables | 587 |
+| Solidity declarations | 160 |
+| Git commits | 5,987 |
 | GitHub pull requests in snapshot | 126 |
 | GitHub issues in snapshot | 0 |
-| Graph nodes / edges | 19,502 / 77,460 |
+| Graph nodes / edges | 19,617 / 78,002 |
 
 ## Artifact kinds
 
 | Kind | Files |
 |---|---:|
 | media-asset | 2,278 |
-| artifact | 1,282 |
-| test-suite | 1,057 |
+| artifact | 1,314 |
+| test-suite | 1,070 |
 | contract-project | 1,028 |
 | documentation | 624 |
 | backend-module | 520 |
-| engineering-harness | 461 |
-| contract-test | 136 |
-| contract-source | 117 |
+| engineering-harness | 467 |
+| contract-test | 143 |
+| contract-source | 119 |
 | route-module | 104 |
 | audit | 102 |
 | web-surface | 102 |
