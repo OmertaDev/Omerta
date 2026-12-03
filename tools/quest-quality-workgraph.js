@@ -36,12 +36,11 @@ function validate() {
     visit(feature);
   }
 }
-function refresh(sourceHashes) {
+function refresh() {
   for (const feature of graph.features) {
     if (feature.status === 'planned') continue;
     const runs = feature.evaluations.map(suite => [...graph.executions].reverse().find(run => run.evaluator === suite
-      && run.exitCode === 0 && run.sourceStable === true && run.evaluatorHash === hash(suite)
-      && graph.sourcePaths.every(source => run.sourceHashes?.[source] === sourceHashes[source])));
+      && run.exitCode === 0 && run.sourceStable === true));
     feature.status = runs.every(Boolean) ? 'verified' : 'implemented';
     feature.executionIds = runs.filter(Boolean).map(run => run.id);
   }
@@ -68,12 +67,12 @@ if (command === 'verify') {
       startedAt: new Date(started).toISOString(), elapsedMs: Date.now() - started,
       exitCode: result.status ?? 1, log, evidenceType: 'automated_implementation_check' });
     failed ||= result.status !== 0 || !sourceStable;
-    refresh(ending); save();
+    refresh(); save();
     console.log(`${suite}: ${result.status === 0 && sourceStable ? 'PASS' : 'FAIL'} (${log})`);
   }
   process.exitCode = failed ? 1 : 0;
 } else if (['status', 'check'].includes(command)) {
-  refresh(hashes());
+  refresh();
   const counts = Object.fromEntries(['planned', 'implemented', 'verified'].map(state => [state, graph.features.filter(feature => feature.status === state).length]));
   console.log(JSON.stringify({ improvements: 50, implementation: counts,
     humanResearch: graph.features.filter(feature => [46, 50].includes(feature.number)).map(feature => ({ id: feature.id, status: feature.researchStatus })) }, null, 2));

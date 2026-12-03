@@ -32,9 +32,11 @@ const socialBridgeDdl = `CREATE TABLE social_claims (
 );`;
 const UX_REVISION = '940df6a1efbe4ddcd8301cd138d5643dbe48a0bc';
 const UX_PREDECESSOR_REVISION = 'c6247976ff71e8d4c103ebd1498c2d373217d077';
+const ECONOMY_REPAIR_REVISION = 'bfb23d1bba7f503f36498c4d82de78aa73256386';
 const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
 const currentSchema = git('show', UX_REVISION + ':schema.sql');
 const predecessorSchema = git('show', UX_PREDECESSOR_REVISION + ':schema.sql');
+const economyRepairSchema = git('show', ECONOMY_REPAIR_REVISION + ':schema.sql').replaceAll('\r\n', '\n');
 assert(currentSchema.startsWith(predecessorSchema), 'The reviewed UX schema is a literal append only');
 const uxDdl = currentSchema.slice(predecessorSchema.length);
 assert.deepEqual([...uxDdl.matchAll(/^CREATE TABLE IF NOT EXISTS (\w+) /gm)].map(match => match[1]).sort(), UX_NATIVE_TABLES);
@@ -389,7 +391,7 @@ function extendCatalog(prior, ux, socialBridge, monitor, benefitNative, storeRev
 }
 function integratedSchemaSources(input) {
   const normalized = input.replaceAll('\r\n', '\n');
-  const candidate = (normalized.match(/^CREATE TABLE IF NOT EXISTS /gm) || []).length === 575 ? normalized : predecessorSchema;
+  const candidate = (normalized.match(/^CREATE TABLE IF NOT EXISTS /gm) || []).length === 575 ? normalized : economyRepairSchema;
   return Object.freeze({ candidate, predecessor: predecessorSchema });
 }
 async function createArchivedComparisonCatalog(pool, endpoint, input, options) {
