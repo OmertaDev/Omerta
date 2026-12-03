@@ -8580,7 +8580,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         button?.addEventListener('click', async event => {
           event.stopPropagation(); // the native command still owns submission and the receipt
           const nav = navigationRevision, character = me.id;
-          const result = await act('POST', path, {});
+          const result = await act('POST', path.endsWith('upgrade') ? '/v1/kitchen/lab/upgrade' : '/v1/kitchen/crew/hire', {});
           if (result.code < 400 && !result.ignored && nav === navigationRevision && currentTab === 'kitchen' && me.id === character)
             await renderKitchen();
         });
