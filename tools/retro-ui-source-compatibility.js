@@ -113,9 +113,7 @@ export function retroUiActual(file) {
     regular: stat.isFile(), symbolic: stat.isSymbolicLink(),
   };
 }
-export function qualifyRetroUiSource(file, input) {
-  assert.equal(arguments.length, 2);
-  definition();
+function reconstructBaseline(file, input) {
   assert(known(file), 'No predecessor reconstruction for added or unknown source');
   const current = canonical(input);
   assert(current, 'Uniform complete LF/CRLF source required');
@@ -130,8 +128,29 @@ export function qualifyRetroUiSource(file, input) {
     end = inverse.at;
   }
   fingerprint(baselineText, row.baseline);
+  return { current, baselineText, row };
+}
+export function qualifyRetroUiSource(file, input) {
+  assert.equal(arguments.length, 2);
+  definition();
+  const { baselineText } = reconstructBaseline(file, input);
   retroUiActual(file);
   return Object.freeze({ file, baselineText, sourceRevision: source.revision, predecessorRevision: source.predecessor, ...flags });
+}
+export function retroUiPredecessorActual(file) {
+  definition();
+  if (!known(file)) return null;
+  const genuine = retroUiActual(file);
+  const { baselineText, row } = reconstructBaseline(file, genuine.committed);
+  const baseline = Buffer.from(baselineText);
+  return {
+    head: { mode: row.baseline.mode, blob: row.baseline.blob },
+    index: entry(file, row.baseline, 'index'),
+    committed: baseline,
+    physical: baseline,
+    regular: true,
+    symbolic: false,
+  };
 }
 // Unknown, older and malformed inputs remain raw for the original strict readers.
 export function retroUiHistoricalInput(file, input) {
@@ -161,7 +180,7 @@ export function retroUiHistoricalRecord(file, actual) {
   assert(actual.physical.equals(genuine.committed)
     || actual.physical.equals(Buffer.from(genuine.committed.toString('utf8').replaceAll('\n', '\r\n'))),
     'Supplied physical source must equal whole current HEAD in LF or uniform CRLF');
-  const baseline = Buffer.from(qualifyRetroUiSource(file, actual.committed).baselineText);
+  const baseline = Buffer.from(reconstructBaseline(file, actual.committed).baselineText);
   return {
     head: { mode: row.baseline.mode, blob: row.baseline.blob },
     index: entry(file, row.baseline, 'index'),
