@@ -3,8 +3,8 @@ const freeze = value => { if (value && typeof value === "object") { Object.value
 export const RETRO_UI_SOURCE = freeze({
   "status": "SEALED",
   "phase": "EXACT_RETRO_UI_SOURCE_COMPARISON_ONLY",
-  "revision": "d8ae2cba41e348da9c6890a543c77bf6767a5a7e",
-  "tree": "2081c3a7fae64d3637279f71e6c03004850b1150",
+  "revision": "844a3b08404dac2f7f71fa71ff5962ab39c05974",
+  "tree": "97ceb10cd0c888bd5075f3f6f3eec0669f7e3727",
   "predecessor": "83baa47c51c00ec16ac982aa751ee0c1cb6e00c7",
   "predecessorTree": "6aafe091338ca76f50b1c65bae0c43b1326751e1",
   "files": {
@@ -78,6 +78,27 @@ export const RETRO_UI_SOURCE = freeze({
           "at": 193230,
           "current": "**Task puzzles:** Family Missions `m2`, `m11`, `m12` and the Hustle legwork check-in require a short puzzle in addition to their normal requirements. Open them from Family missions or the Streets check-in. The manual Streets flow has a required lock challenge before the result. Completing it submits an attempt, not a guaranteed win. Backing out before settlement does not spend Nerve or record an attempt. All four mechanics support keyboard/touch, hints and refresh-stable challenges. After an interrupted request, check task status before an explicit exact-key retry. Puzzles are gameplay, not human verification; agents play on equal terms. See [controls, API and recovery](TASK-PUZZLES.md).\n",
           "baseline": "**Task puzzles:** Family Missions `m2`, `m11`, `m12` and the Hustle legwork check-in require a short puzzle in addition to their normal requirements. Open them from Family missions or the Streets check-in. Crime cards offer optional preparation with feedback only, never improved odds or rewards. Solving submits the answer and executes the job; closing does not. All four mechanics support keyboard/touch, hints and refresh-stable challenges. After an interrupted request, check task status before an explicit exact-key retry. Puzzles are gameplay, not human verification; agents play on equal terms. See [controls, API and recovery](TASK-PUZZLES.md).\n"
+        }
+      ]
+    },
+    "package.json": {
+      "current": {
+        "mode": "100644",
+        "blob": "13508878a49c296cf5328b8241a6048aeed05654",
+        "bytes": 66731,
+        "sha256": "81696db1ec9d06c7422c0bafa091df447bdf8e2e7b5a6ef5cbd03db08501651a"
+      },
+      "baseline": {
+        "mode": "100644",
+        "blob": "8ac7958703164e5f5b7d2c13816cdd50fcf08e01",
+        "bytes": 65055,
+        "sha256": "9e9b084efac7c9a0a24a839aceed84b23c1272ece8c93272a58642af93bbc454"
+      },
+      "inverses": [
+        {
+          "at": 64430,
+          "current": "    \"test:task-puzzles:browser\": \"node test/task-puzzles-browser.js && npm run test:crime-minigame:browser\",\n    \"test:retro:source\": \"node test/retro-ui-source-transfer.js\",\n    \"test:retro\": \"npm run test:retro:source && node test/retro-console.test.js\",\n    \"test:retro:browser\": \"node test/retro-bank-browser.js && node test/retro-business-browser.js && node test/retro-capital-browser.js && node test/retro-city-wire-browser.js && node test/retro-command-center-browser.js && node test/retro-console-browser.js && node test/retro-content-desk-browser.js && node test/retro-crew-browser.js && node test/retro-docket-browser.js && node test/retro-empire-browser.js && node test/retro-estate-browser.js && node test/retro-field-journal-browser.js && node test/retro-first-week-browser.js && node test/retro-kitchen-browser.js && node test/retro-loans-browser.js && node test/retro-market-browser.js && node test/retro-nightlife-browser.js && node test/retro-pit-den-browser.js && node test/retro-player-record-browser.js && node test/retro-port-browser.js && node test/retro-progress-browser.js && node test/retro-protection-browser.js && node test/retro-public-agent-setup-browser.js && node test/retro-public-arena-browser.js && node test/retro-public-boot-browser.js && node test/retro-public-codex-browser.js && node test/retro-public-deed-browser.js && node test/retro-public-defi-browser.js && node test/retro-public-fees-browser.js && node test/retro-public-first-night-browser.js && node test/retro-public-parity-browser.js && node test/retro-public-path-browser.js && node test/retro-scores-browser.js && node test/retro-social-roles-browser.js && node test/retro-store-tools-browser.js && node test/retro-switchboard-browser.js && node test/retro-venue-roster-browser.js\"\n",
+          "baseline": "    \"test:task-puzzles:browser\": \"node test/task-puzzles-browser.js && npm run test:crime-minigame:browser\"\n"
         }
       ]
     },
@@ -490,9 +511,9 @@ export const RETRO_UI_SOURCE = freeze({
     "public/index.html": {
       "current": {
         "mode": "100644",
-        "blob": "f34e67503fdb158f884b8d09ff1b13010dd041a4",
-        "bytes": 1419322,
-        "sha256": "e63838cac78dd0c3c7e7f2dae4007da55f19883139ff050d01a8d8328e611664"
+        "blob": "84effc477260d1cb24a60be8c316f1e82be440ff",
+        "bytes": 1419396,
+        "sha256": "cb7cba3a9adee572bbb6533d9c8ecd350fbd68f9a0ecc735acdd20a5c57cd58b"
       },
       "baseline": {
         "mode": "100644",
@@ -558,451 +579,451 @@ export const RETRO_UI_SOURCE = freeze({
         },
         {
           "at": 760150,
-          "current": "    if (currentTab === 'kitchen' && retroUX?.kitchen) {\n      retroUX.kitchen(t,me,lab);\n      for (const path of ['/v1/kitchen/lab/upgrade', '/v1/kitchen/crew/hire']) {\n        const button = t.querySelector('[data-do=\"POST ' + path + '\"]');\n        button?.addEventListener('click', async event => {\n          event.stopPropagation(); // the native command still owns submission and the receipt\n          const nav = navigationRevision, character = me.id;\n          const result = await act('POST', path, {});\n          if (result.code < 400 && !result.ignored && nav === navigationRevision && currentTab === 'kitchen' && me.id === character)\n            await renderKitchen();\n        });\n      }\n    }\n",
+          "current": "    if (currentTab === 'kitchen' && retroUX?.kitchen) {\n      retroUX.kitchen(t,me,lab);\n      for (const path of ['/v1/kitchen/lab/upgrade', '/v1/kitchen/crew/hire']) {\n        const button = t.querySelector('[data-do=\"POST ' + path + '\"]');\n        button?.addEventListener('click', async event => {\n          event.stopPropagation(); // the native command still owns submission and the receipt\n          const nav = navigationRevision, character = me.id;\n          const result = await act('POST', path.endsWith('upgrade') ? '/v1/kitchen/lab/upgrade' : '/v1/kitchen/crew/hire', {});\n          if (result.code < 400 && !result.ignored && nav === navigationRevision && currentTab === 'kitchen' && me.id === character)\n            await renderKitchen();\n        });\n      }\n    }\n",
           "baseline": ""
         },
         {
-          "at": 762282,
+          "at": 762356,
           "current": "      retroUX?.family?.(t, 'recruit');\n",
           "baseline": ""
         },
         {
-          "at": 762838,
+          "at": 762912,
           "current": "    if (!g) { t.innerHTML = '<span class=\"d\">the family is gone.</span>'; retroUX?.family?.(t, 'unavailable'); return; }\n",
           "baseline": "    if (!g) { t.innerHTML = '<span class=\"d\">the family is gone.</span>'; return; }\n"
         },
         {
-          "at": 790102,
+          "at": 790176,
           "current": "    retroUX?.family?.(t, 'member');\n",
           "baseline": ""
         },
         {
-          "at": 802710,
+          "at": 802784,
           "current": "    const inviteCards = invites.length ? `<div class=\"card\" style=\"margin-top:6px\"><span class=\"t\" data-retro-crew-target=\"invites\">You're wanted</span>\n",
           "baseline": "    const inviteCards = invites.length ? `<div class=\"card\" style=\"margin-top:6px\"><span class=\"t\">You're wanted</span>\n"
         },
         {
-          "at": 804247,
+          "at": 804321,
           "current": "      retroUX?.crewDispatch?.(t,b);\n",
           "baseline": ""
         },
         {
-          "at": 805572,
+          "at": 805646,
           "current": "      <div class=\"card\"><span class=\"t\" data-retro-crew-target=\"roster\">${esc(crew.name)}</span> <span class=\"chip\">${mem.length}/${b.maxMembers}</span>${crew.leader ? ' <span class=\"chip good\">you run it</span>' : ''} <a href=\"#\" id=\"crew-lb\" style=\"font-size:11px\">the deadliest crews →</a>\n",
           "baseline": "      <div class=\"card\"><span class=\"t\">${esc(crew.name)}</span> <span class=\"chip\">${mem.length}/${b.maxMembers}</span>${crew.leader ? ' <span class=\"chip good\">you run it</span>' : ''} <a href=\"#\" id=\"crew-lb\" style=\"font-size:11px\">the deadliest crews →</a>\n"
         },
         {
-          "at": 812113,
+          "at": 812187,
           "current": "    retroUX?.crewDispatch?.(t,b);\n",
           "baseline": ""
         },
         {
-          "at": 827630,
+          "at": 827704,
           "current": "    const retroMap = document.documentElement.dataset.omertaSkin === 'retro';\n",
           "baseline": ""
         },
         {
-          "at": 829017,
+          "at": 829091,
           "current": "      return `<div class=\"card\" style=\"border-color:${accent}\"${retroMap ? ` data-atlas-card=\"${esc(d.id)}\" tabindex=\"-1\"` : ''}>\n",
           "baseline": "      return `<div class=\"card\" style=\"border-color:${accent}\">\n"
         },
         {
-          "at": 830953,
+          "at": 831027,
           "current": "        ${retroMap ? `<button type=\"button\" class=\"act retro-map-deeds\" data-retro-deed-district=\"${esc(d.id)}\" aria-label=\"Explore properties in ${esc(d.name)}\">Explore properties</button>` : ''}\n",
           "baseline": ""
         },
         {
-          "at": 832448,
+          "at": 832522,
           "current": "    if (reply.code < 400) retroUX?.atlas?.(t, districts);\n    t.querySelectorAll('[data-retro-deed-district]').forEach(button => {\n      button.onclick = () => {\n        if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;\n        if (deedPropertyActor !== me.id) { deedPropertyActor = me.id; deedPropertyNames.clear(); }\n        deedPropertyFocus = { district: button.dataset.retroDeedDistrict, buildingId: null };\n        setTab('deeds');\n      };\n    });\n",
           "baseline": ""
         },
         {
-          "at": 859906,
+          "at": 859980,
           "current": "        const caseTotal = Number(config.stepsRequired), caseDone = Number(entry.steps || 0);\n        const showDocket = document.documentElement.dataset.omertaSkin === 'retro'\n          && Number.isInteger(caseTotal) && caseTotal > 0 && caseTotal <= 12\n          && Number.isInteger(caseDone) && caseDone >= 0 && caseDone <= caseTotal;\n        const caseState = p.claimed || entry.claimed ? 'Claimed' : discovery.primaryClaimed ? 'Primary claim used'\n          : !discovery.actorEligible ? 'Read only' : entry.qualified ? 'Claim earned'\n          : away ? 'Travel required' : objective?.canAct && entry.canInvestigate ? 'Lead available' : 'Lead blocked';\n        const docket = showDocket ? `<section class=\"retro-deed-docket\" aria-labelledby=\"retro-deed-docket-title\">\n          <div class=\"retro-docket-strip\"><h3 id=\"retro-deed-docket-title\">Property case file</h3><span class=\"retro-docket-state\">${caseState}</span></div>\n          <progress aria-label=\"Investigation progress\" max=\"${caseTotal}\" value=\"${caseDone}\">${caseDone} of ${caseTotal}</progress>\n          <div class=\"retro-docket-steps\" aria-hidden=\"true\">${Array.from({length:caseTotal},(_,i) =>\n            `<span class=\"${i < caseDone ? 'recorded' : i === caseDone && discovery.actorEligible && !entry.claimed && !p.claimed && !discovery.primaryClaimed ? 'next' : ''}\">${String(i+1).padStart(2,'0')}</span>`).join('')}</div>\n        </section>` : '';\n        detail.innerHTML = `${docket}<span class=\"t\">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>\n",
           "baseline": "        detail.innerHTML = `<span class=\"t\">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>\n"
         },
         {
-          "at": 866560,
+          "at": 866634,
           "current": "      if (document.documentElement.dataset.omertaSkin === 'retro') {\n        const label = document.createElement('label'); label.htmlFor = 'retro-deed-building'; label.textContent = 'Find a property by name or ID';\n        const picker = document.createElement('select'); picker.id = 'retro-deed-building';\n        const option = (value, name) => { const el = document.createElement('option'); el.value = value; el.textContent = name; return el; };\n        picker.append(option('', 'Choose a property'));\n        for (const building of atlas.buildings) picker.append(option(building.id, [building.street, building.id].filter(Boolean).join(' / ')));\n        picker.value = buildingId || '';\n        picker.onchange = () => {\n          if (!valid() || read !== propertyRead) return;\n          const building = atlas.buildings.find(item => item.id === picker.value);\n          if (building) showProperty(building);\n        };\n        const wrap = document.createElement('div'); wrap.className = 'retro-property-picker'; wrap.append(label, picker);\n        host.prepend(wrap);\n      }\n",
           "baseline": ""
         },
         {
-          "at": 875424,
+          "at": 875498,
           "current": "    const restore = currentTab === \"discover\" && retroUX?.discover && t.contains(document.activeElement)\n      && [\"disc-district\", \"lfg-toggle\"].includes(document.activeElement.id) ? document.activeElement.id : null;\n",
           "baseline": ""
         },
         {
-          "at": 887160,
+          "at": 887234,
           "current": "    if (currentTab === \"discover\") retroUX?.discover?.(t,dm, looking, crews, restore);\n",
           "baseline": ""
         },
         {
-          "at": 892187,
+          "at": 892261,
           "current": "      <h2 data-retro-market-target=\"listings\">The Board <span class=\"d\" style=\"font-size:11px\">(take ${(board.levers?.takeBps ?? 200) / 100}% · list fee ${(board.levers?.listFeeBps ?? 100) / 100}% · max ${board.levers?.maxListings} listings)</span></h2>\n",
           "baseline": "      <h2>The Board <span class=\"d\" style=\"font-size:11px\">(take ${(board.levers?.takeBps ?? 200) / 100}% · list fee ${(board.levers?.listFeeBps ?? 100) / 100}% · max ${board.levers?.maxListings} listings)</span></h2>\n"
         },
         {
-          "at": 893326,
+          "at": 893400,
           "current": "      <h2 data-retro-market-target=\"goods\" style=\"margin-top:12px\">Move Goods <span class=\"d\" style=\"font-size:11px\">(pinned to ${me.loc} — buyers come to you)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Move Goods <span class=\"d\" style=\"font-size:11px\">(pinned to ${me.loc} — buyers come to you)</span></h2>\n"
         },
         {
-          "at": 894003,
+          "at": 894077,
           "current": "      <h2 data-retro-market-target=\"order\" style=\"margin-top:12px\">Post a Buy Order <span class=\"d\" style=\"font-size:11px\">(escrows cash — sellers deliver to ${me.loc})</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Post a Buy Order <span class=\"d\" style=\"font-size:11px\">(escrows cash — sellers deliver to ${me.loc})</span></h2>\n"
         },
         {
-          "at": 894560,
+          "at": 894634,
           "current": "    if (currentTab === 'market') retroUX?.market?.(t, board, listings, me);\n",
           "baseline": ""
         },
         {
-          "at": 961649,
+          "at": 961723,
           "current": "    if (currentTab === 'profile') retroUX?.profile?.(t, me);\n",
           "baseline": ""
         },
         {
-          "at": 979114,
+          "at": 979188,
           "current": "    const bankDraft = currentTab === 'streets' ? (retroUX?.bankDraft?.(t, me) ?? null) : null;\n",
           "baseline": ""
         },
         {
-          "at": 987175,
+          "at": 987249,
           "current": "    if (currentTab === 'streets') retroUX?.streets?.(t, me);\n    if (bankDraft !== null) {\n      const bankAmount = t.querySelector('#bank-amt');\n      bankAmount.value = bankDraft;\n      bankAmount.focus({ preventScroll: true });\n    }\n",
           "baseline": ""
         },
         {
-          "at": 1003998,
+          "at": 1004072,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"city-prices\">Trade Winds <span class=\"d\" style=\"font-size:11px\">— today's goods prices by district (the arbitrage map)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Trade Winds <span class=\"d\" style=\"font-size:11px\">— today's goods prices by district (the arbitrage map)</span></h2>\n"
         },
         {
-          "at": 1005057,
+          "at": 1005131,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"city-forecast\">The Forecast <span class=\"d\" style=\"font-size:11px\">— the next days are knowable. Plan around them.</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Forecast <span class=\"d\" style=\"font-size:11px\">— the next days are knowable. Plan around them.</span></h2>\n"
         },
         {
-          "at": 1009378,
+          "at": 1009452,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"city-raids\">Crew Raids <span class=\"d\" style=\"font-size:11px\">(the apex outfits take a crew of ${w.coop?.min || 2}–${w.coop?.max || 4} — combined firepower cracks their defense; rout one to seize its frontier)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Crew Raids <span class=\"d\" style=\"font-size:11px\">(the apex outfits take a crew of ${w.coop?.min || 2}–${w.coop?.max || 4} — combined firepower cracks their defense; rout one to seize its frontier)</span></h2>\n"
         },
         {
-          "at": 1023827,
+          "at": 1023901,
           "current": "    if (currentTab === 'city') retroUX?.city?.(t,c,cw.shipment,cw.raids);\n",
           "baseline": ""
         },
         {
-          "at": 1028869,
+          "at": 1028943,
           "current": "      <h2 data-retro-dossier-target=\"den-craps\">Street Craps <span class=\"d\" style=\"font-size:11px\">(neon only — pays 1:1)</span></h2>\n",
           "baseline": "      <h2>Street Craps <span class=\"d\" style=\"font-size:11px\">(neon only — pays 1:1)</span></h2>\n"
         },
         {
-          "at": 1029809,
+          "at": 1029883,
           "current": "      <h2 data-retro-dossier-target=\"den-numbers\" style=\"margin-top:14px\">The Numbers <span class=\"d\" style=\"font-size:11px\">(0–999, pays ${den.numbers?.pays || '600:1'}, one/day${den.numbers?.nearBand ? ` — a NEAR MISS within ±${den.numbers.nearBand} pays ${den.numbers.nearMult}× back` : ''})</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:14px\">The Numbers <span class=\"d\" style=\"font-size:11px\">(0–999, pays ${den.numbers?.pays || '600:1'}, one/day${den.numbers?.nearBand ? ` — a NEAR MISS within ±${den.numbers.nearBand} pays ${den.numbers.nearMult}× back` : ''})</span></h2>\n"
         },
         {
-          "at": 1033839,
+          "at": 1033913,
           "current": "      <h2 data-retro-dossier-target=\"den-blackjack\" style=\"margin-top:14px\">Blackjack <span class=\"d\" style=\"font-size:11px\">(a natural pays 3:2 — dealer hits soft 17)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:14px\">Blackjack <span class=\"d\" style=\"font-size:11px\">(a natural pays 3:2 — dealer hits soft 17)</span></h2>\n"
         },
         {
-          "at": 1043907,
+          "at": 1043981,
           "current": "    if (currentTab === 'den') retroUX?.den?.(t,den);\n",
           "baseline": ""
         },
         {
-          "at": 1054659,
+          "at": 1054733,
           "current": "      if (retroUX?.toolShelf) {\n        const firstRead = routes.findIndex(([method]) => method === 'GET');\n        if (firstRead >= 0) routeSel.value = String(firstRead);\n        else {\n          routeSel.prepend(new Option('Choose a route', '', true, true));\n          routeSel.value = '';\n        }\n      }\n",
           "baseline": ""
         },
         {
-          "at": 1055025,
+          "at": 1055099,
           "current": "      if (retroUX?.toolShelf && routeSel.value === '') {\n        goBtn.disabled = true; goBtn.textContent = 'Choose a route'; paramBox.textContent = '';\n        bodyTa.value = ''; bodyTa.style.display = 'none'; return;\n      }\n      goBtn.disabled = false;\n",
           "baseline": ""
         },
         {
-          "at": 1055732,
+          "at": 1055806,
           "current": "      if (retroUX?.toolShelf) goBtn.textContent = m === 'GET' ? 'Run read' : 'Send command';\n",
           "baseline": ""
         },
         {
-          "at": 1055933,
+          "at": 1056007,
           "current": "      if (retroUX?.toolShelf && routeSel.value === '') return;\n",
           "baseline": ""
         },
         {
-          "at": 1056496,
+          "at": 1056570,
           "current": "    if (retroUX?.toolShelf) {\n      retroUX.toolShelf(t,groupSel,routeSel,bodyTa,goBtn);\n    }\n",
           "baseline": ""
         },
         {
-          "at": 1063571,
+          "at": 1063645,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"pvp-hunt\">Your Hunt</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Your Hunt</h2>\n"
         },
         {
-          "at": 1064456,
+          "at": 1064530,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"pvp-defense\">Your Defenses</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Your Defenses</h2>\n"
         },
         {
-          "at": 1092690,
+          "at": 1092764,
           "current": "    if (currentTab === 'pvp') retroUX?.pvp?.(t,me,onMe.length,hunt);\n",
           "baseline": ""
         },
         {
-          "at": 1094940,
+          "at": 1095014,
           "current": "      <h2 data-retro-dossier-target=\"law-case\" style=\"margin-top:12px\" >The Case Against You</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\" >The Case Against You</h2>\n"
         },
         {
-          "at": 1097153,
+          "at": 1097227,
           "current": "        <div class=\"card\"><span class=\"t\" data-retro-dossier-target=\"law-counsel\">The Lawyer</span>\n",
           "baseline": "        <div class=\"card\"><span class=\"t\">The Lawyer</span>\n"
         },
         {
-          "at": 1099233,
+          "at": 1099307,
           "current": "    if (currentTab === 'law') retroUX?.law?.(t,L);\n",
           "baseline": ""
         },
         {
-          "at": 1118397,
+          "at": 1118471,
           "current": "    if (currentTab === \"wire\") retroUX?.wire?.(t,W, SEC);\n",
           "baseline": ""
         },
         {
-          "at": 1119807,
+          "at": 1119881,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"store-owned\">What You Hold</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">What You Hold</h2>\n"
         },
         {
-          "at": 1121454,
+          "at": 1121528,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"store-shelf\">The Shelf</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Shelf</h2>\n"
         },
         {
-          "at": 1122440,
+          "at": 1122514,
           "current": "          <button class=\"act\" disabled title=\"the on-chain checkout is not live yet\">${retroUX?.store ? \"ETH checkout inactive\" : \"ETH checkout opens at launch\"}</button></div>`).join('')}</div>\n      <div class=\"card\" style=\"margin-top:8px\"><div class=\"d\">${retroUX?.store ? \"ETH checkout is inactive. The shelf shows game-currency prices separately.\" : esc(S.note)} ${retroUX?.store || me.wallet ? '' : '<b>Link a wallet first</b> (Going Legit → Your Wallet) — a purchase made before linking is credited the moment you link.'}</div></div>\n",
           "baseline": "          <button class=\"act\" disabled title=\"the on-chain checkout is not live yet\">ETH checkout opens at launch</button></div>`).join('')}</div>\n      <div class=\"card\" style=\"margin-top:8px\"><div class=\"d\">${esc(S.note)} ${me.wallet ? '' : '<b>Link a wallet first</b> (Going Legit → Your Wallet) — a purchase made before linking is credited the moment you link.'}</div></div>\n"
         },
         {
-          "at": 1126326,
+          "at": 1126400,
           "current": "    if (currentTab === 'store') retroUX?.store?.(t,S,myOmr);\n",
           "baseline": ""
         },
         {
-          "at": 1141342,
+          "at": 1141416,
           "current": "    const frontsReply = await api('GET', '/v1/business');\n    const owned = frontsReply.body?.businesses || [];\n",
           "baseline": "    const owned = (await api('GET', '/v1/business')).body?.businesses || [];\n"
         },
         {
-          "at": 1144388,
+          "at": 1144462,
           "current": "      <h2 data-retro-empire-target=\"fronts\">Your Fronts (${owned.length})\n",
           "baseline": "      <h2>Your Fronts (${owned.length})\n"
         },
         {
-          "at": 1148151,
+          "at": 1148225,
           "current": "      <h2 data-retro-empire-target=\"catalog\" style=\"margin-top:12px\">The Catalog <span class=\"d\" style=\"font-size:11px\">(passive income — but a front wants an owner who shows up)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Catalog <span class=\"d\" style=\"font-size:11px\">(passive income — but a front wants an owner who shows up)</span></h2>\n"
         },
         {
-          "at": 1153335,
+          "at": 1153409,
           "current": "      <h2 data-retro-empire-target=\"assets\" style=\"margin-top:14px\">Assets <span class=\"d\" style=\"font-size:11px\">— wheels (cargo/speed), property (energy cap) & legit fronts (income)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:14px\">Assets <span class=\"d\" style=\"font-size:11px\">— wheels (cargo/speed), property (energy cap) & legit fronts (income)</span></h2>\n"
         },
         {
-          "at": 1154398,
+          "at": 1154472,
           "current": "    if (currentTab === 'empire') retroUX?.empire?.(t, frontsReply.body?.businesses, toGround());\n",
           "baseline": ""
         },
         {
-          "at": 1168747,
+          "at": 1168821,
           "current": "    if (currentTab === 'speakeasy') retroUX?.speakeasy?.(t,b,me,distName(me.loc));\n",
           "baseline": ""
         },
         {
-          "at": 1179893,
+          "at": 1179967,
           "current": "    if (currentTab === 'boxing') retroUX?.venueRoster?.(t,'boxing',b,stable,ready,me.level);\n",
           "baseline": ""
         },
         {
-          "at": 1189366,
+          "at": 1189440,
           "current": "    if (currentTab === 'stable') retroUX?.venueRoster?.(t,'stable',b,stable,ready,me.level);\n",
           "baseline": ""
         },
         {
-          "at": 1191075,
+          "at": 1191149,
           "current": "        <div class=\"card\"><span class=\"t\" data-retro-dossier-target=\"race-circuit\">The Circuit (PvE)</span>\n",
           "baseline": "        <div class=\"card\"><span class=\"t\">The Circuit (PvE)</span>\n"
         },
         {
-          "at": 1191998,
+          "at": 1192072,
           "current": "        <div class=\"card\"><span class=\"t\" data-retro-dossier-target=\"race-garage\">Your Garage</span>\n",
           "baseline": "        <div class=\"card\"><span class=\"t\">Your Garage</span>\n"
         },
         {
-          "at": 1194897,
+          "at": 1194971,
           "current": "      ${b.grandPrix ? `<div class=\"card\"><span class=\"t\" data-retro-dossier-target=\"race-prix\">The Grand Prix <span class=\"chip\">the big race</span></span>\n",
           "baseline": "      ${b.grandPrix ? `<div class=\"card\"><span class=\"t\">The Grand Prix <span class=\"chip\">the big race</span></span>\n"
         },
         {
-          "at": 1199592,
+          "at": 1199666,
           "current": "    if (currentTab === 'races') retroUX?.races?.(t,b);\n",
           "baseline": ""
         },
         {
-          "at": 1202513,
+          "at": 1202587,
           "current": "      ${routes.length ? `<div class=\"card\"><span class=\"t\" data-retro-port-target=\"lanes\">Sea Lanes <span class=\"chip\">route notoriety</span></span><div class=\"d\">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>\n",
           "baseline": "      ${routes.length ? `<div class=\"card\"><span class=\"t\">Sea Lanes <span class=\"chip\">route notoriety</span></span><div class=\"d\">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>\n"
         },
         {
-          "at": 1203096,
+          "at": 1203170,
           "current": "      ${b.contraband ? `<div class=\"card\"><span class=\"t\" data-retro-port-target=\"warehouse\">The Warehouse & Fence</span><div class=\"d\">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class=\"chip\">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class=\"chip bad\">at risk — a killer loots half your stash, so don\\'t sit on it marked</span>' : ''}\n",
           "baseline": "      ${b.contraband ? `<div class=\"card\"><span class=\"t\">The Warehouse & Fence</span><div class=\"d\">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class=\"chip\">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class=\"chip bad\">at risk — a killer loots half your stash, so don\\'t sit on it marked</span>' : ''}\n"
         },
         {
-          "at": 1203777,
+          "at": 1203851,
           "current": "        <div class=\"card\"><span class=\"t\" data-retro-port-target=\"fleet\">Your Fleet <span class=\"chip\">${fleet.length}/${b.fleetMax || 5}</span></span>\n",
           "baseline": "        <div class=\"card\"><span class=\"t\">Your Fleet <span class=\"chip\">${fleet.length}/${b.fleetMax || 5}</span></span>\n"
         },
         {
-          "at": 1206383,
+          "at": 1206457,
           "current": "        <div class=\"card\"><span class=\"t\" data-retro-port-target=\"yard\">The Boatyard</span>\n",
           "baseline": "        <div class=\"card\"><span class=\"t\">The Boatyard</span>\n"
         },
         {
-          "at": 1208361,
+          "at": 1208435,
           "current": "    if (currentTab === 'port') retroUX?.port?.(t, b);\n",
           "baseline": ""
         },
         {
-          "at": 1211119,
+          "at": 1211193,
           "current": "      <h2 data-retro-scores-target=\"solo\">The Solo Score</h2>\n",
           "baseline": "      <h2>The Solo Score</h2>\n"
         },
         {
-          "at": 1211457,
+          "at": 1211531,
           "current": "      <h2 data-retro-scores-target=\"heists\" style=\"margin-top:12px\">Crew Heists</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Crew Heists</h2>\n"
         },
         {
-          "at": 1217143,
+          "at": 1217217,
           "current": "      <h2 data-retro-scores-target=\"convoys\" style=\"margin-top:12px\">Smuggling Convoys</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Smuggling Convoys</h2>\n"
         },
         {
-          "at": 1223128,
+          "at": 1223202,
           "current": "    if (currentTab === 'scores') retroUX?.scores?.(t,hb,cb,me);\n",
           "baseline": ""
         },
         {
-          "at": 1230661,
+          "at": 1230735,
           "current": "      <h2 data-retro-loan-target=\"offers\" style=\"margin-top:12px\">Open Offers <span class=\"d\" style=\"font-size:11px\">(vig ${(b.terms?.vigBps ?? 500) / 100}% of every settle → the pool)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Open Offers <span class=\"d\" style=\"font-size:11px\">(vig ${(b.terms?.vigBps ?? 500) / 100}% of every settle → the pool)</span></h2>\n"
         },
         {
-          "at": 1233946,
+          "at": 1234020,
           "current": "      <h2 data-retro-loan-target=\"book\" style=\"margin-top:12px\">Your Book</h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">Your Book</h2>\n"
         },
         {
-          "at": 1235326,
+          "at": 1235400,
           "current": "      <h2 data-retro-loan-target=\"paper\" style=\"margin-top:12px\">The Paper Market <span class=\"d\" style=\"font-size:11px\">(buy a claim — the debt + collateral carry over)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Paper Market <span class=\"d\" style=\"font-size:11px\">(buy a claim — the debt + collateral carry over)</span></h2>\n"
         },
         {
-          "at": 1236455,
+          "at": 1236529,
           "current": "    if (currentTab === 'loans') retroUX?.loans?.(t, b, me);\n",
           "baseline": ""
         },
         {
-          "at": 1288298,
+          "at": 1288372,
           "current": "    if (currentTab === 'portfolio') retroUX?.capital?.(t,me);\n",
           "baseline": ""
         },
         {
-          "at": 1298864,
+          "at": 1298938,
           "current": "      <h2 data-retro-estate-target=\"property\">${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}\n",
           "baseline": "      <h2>${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}\n"
         },
         {
-          "at": 1300074,
+          "at": 1300148,
           "current": "      <h2 data-retro-estate-target=\"household\" style=\"margin-top:12px\">The Household <span class=\"d\" style=\"font-size:11px\">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Household <span class=\"d\" style=\"font-size:11px\">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>\n"
         },
         {
-          "at": 1303232,
+          "at": 1303306,
           "current": "      <h2 data-retro-estate-target=\"wings\" style=\"margin-top:12px\">The Wings <span class=\"d\" style=\"font-size:11px\">(one-time $OMR, tier-gated)</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Wings <span class=\"d\" style=\"font-size:11px\">(one-time $OMR, tier-gated)</span></h2>\n"
         },
         {
-          "at": 1303844,
+          "at": 1303918,
           "current": "      <h2 data-retro-estate-target=\"auction\" style=\"margin-top:14px\">The Auction Block <span class=\"d\" style=\"font-size:11px\">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:14px\">The Auction Block <span class=\"d\" style=\"font-size:11px\">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>\n"
         },
         {
-          "at": 1310554,
+          "at": 1310628,
           "current": "    if (currentTab === 'estate') retroUX?.estate?.(t, e);\n",
           "baseline": ""
         },
         {
-          "at": 1317094,
+          "at": 1317168,
           "current": "      <h2 data-retro-dossier-target=\"life-trades\">The Trades <span class=\"d\" style=\"font-size:11px\">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>\n",
           "baseline": "      <h2>The Trades <span class=\"d\" style=\"font-size:11px\">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>\n"
         },
         {
-          "at": 1319798,
+          "at": 1319872,
           "current": "      <h2 data-retro-dossier-target=\"life-skills\">The Build <span class=\"d\" style=\"font-size:11px\">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>\n",
           "baseline": "      <h2>The Build <span class=\"d\" style=\"font-size:11px\">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>\n"
         },
         {
-          "at": 1326812,
+          "at": 1326886,
           "current": "      <h2 style=\"margin-top:12px\" data-retro-dossier-target=\"life-bloodline\">The Bloodline <span class=\"d\" style=\"font-size:11px\">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)})</span></h2>\n",
           "baseline": "      <h2 style=\"margin-top:12px\">The Bloodline <span class=\"d\" style=\"font-size:11px\">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)})</span></h2>\n"
         },
         {
-          "at": 1339245,
+          "at": 1339319,
           "current": "    if (currentTab === 'life') retroUX?.life?.(t,me,sk,ms);\n",
           "baseline": ""
         },
         {
-          "at": 1339583,
+          "at": 1339657,
           "current": "    const retroFocus = currentTab === 'pen' && retroUX?.pen && t.contains(document.activeElement)\n      ? document.activeElement.dataset.retroDossierTarget : null;\n",
           "baseline": ""
         },
         {
-          "at": 1340100,
+          "at": 1340174,
           "current": "      if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);\n",
           "baseline": ""
         },
         {
-          "at": 1341777,
+          "at": 1341851,
           "current": "          <span class=\"t\" data-retro-dossier-target=\"pen-exits\" style=\"color:var(--neon)\">YOUR WAYS OUT</span>\n",
           "baseline": "          <span class=\"t\" style=\"color:var(--neon)\">YOUR WAYS OUT</span>\n"
         },
         {
-          "at": 1342548,
+          "at": 1342622,
           "current": "        <div class=\"card\"><span class=\"t\" data-retro-dossier-target=\"pen-work\">Work the Yard</span><div class=\"d\">energy → a little cash + time off the stretch</div>\n",
           "baseline": "        <div class=\"card\"><span class=\"t\">Work the Yard</span><div class=\"d\">energy → a little cash + time off the stretch</div>\n"
         },
         {
-          "at": 1344038,
+          "at": 1344112,
           "current": "      <h2 data-retro-dossier-target=\"pen-supply\" style=\"margin-top:10px\">The Commissary</h2>\n",
           "baseline": "      <h2 style=\"margin-top:10px\">The Commissary</h2>\n"
         },
         {
-          "at": 1349653,
+          "at": 1349727,
           "current": "    if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);\n",
           "baseline": ""
         },
         {
-          "at": 1402968,
+          "at": 1403042,
           "current": "    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {\n",
           "baseline": "    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere]) {\n"
         },
         {
-          "at": 1403330,
+          "at": 1403404,
           "current": "    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; if (factory === window.createOmertaRetroConsole) retroUX = module; }\n",
           "baseline": "    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; }\n"
         }
@@ -2118,6 +2139,12 @@ export const RETRO_UI_SOURCE = freeze({
     }
   },
   "additions": {
+    ".github/workflows/retro-ui.yml": {
+      "mode": "100644",
+      "blob": "1f86da9290cfd9b1de55925a542142979bff71c6",
+      "bytes": 1783,
+      "sha256": "d029bcac395af89663d000f23a973c18ace9112cc9e55062f71f882ccd2e95f3"
+    },
     "docs/superpowers/plans/2026-11-28-retro-console.md": {
       "mode": "100644",
       "blob": "b46687e1f5ce6ee52e706855b35e11fdc64727b1",
@@ -2390,4 +2417,4 @@ export const RETRO_UI_SOURCE = freeze({
     }
   }
 });
-export const RETRO_UI_SOURCE_SHA256 = 'fa14e9b3475873ebc4d9d72002606ec3af9b9c48c3f55927c8132b6be4835f43';
+export const RETRO_UI_SOURCE_SHA256 = '8903829accc6ba64743f236c1545153cc561789dd2ca1d115ece33923064ba59';
