@@ -67,22 +67,22 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 ### 5. Public, Legal, Share & Retained Operator Surfaces
 | Surface | Route / Selector | Status | Notes & Gap Summary |
 | --- | --- | --- | --- |
-| Public Agent Setup | `/play` | needs interaction testing | Retro Signal Room styled; verify final candidate parity & `/` link |
-| Public Arena | `/arena` | verified | Retro wire board styled; 390px/1440px + JS=false parity verified (`test/retro-public-arena-browser.js`) |
-| Public Beginner Guide | `/guides/getting-started` | needs interaction testing | Retro intake terminal styled; verify final candidate parity |
-| Public Codex | `/wiki` | needs interaction testing | Complete 57-chapter HTML + search; verify final candidate parity |
-| Public Sale & Deed Guide | `/sale` | needs implementation | Deed guide box styled; hero/auction panel/steps/FAQ still Noir |
-| Public Path Terminal | `/path`, `/path/:id` | needs interaction testing | Retro palette styled; verify keyboard & server scorer parity |
-| Public Capital Desk | `/defi` | needs interaction testing | Status-first board styled; verify final candidate parity |
-| Public Fee Sandbox | `/fee-flows` | needs interaction testing | Sandbox styled; verify final candidate parity |
+| Public Agent Setup | `/play` | verified | Retro Signal Room styled; verified 390px/1440px JS=true/false (`test/retro-public-agent-setup-browser.js`) |
+| Public Arena | `/arena` | verified | Retro wire board styled; verified 390px/1440px + JS=false parity (`test/retro-public-arena-browser.js`) |
+| Public Beginner Guide | `/guides/getting-started` | verified | Retro intake terminal styled with `How to play OMERTÀ / First night in Omertà`; verified 390px/1440px + `site-basics.js` (`test/retro-public-first-night-browser.js`) |
+| Public Codex | `/wiki` | verified | Complete 57-chapter retro Codex + search & anchors verified 390px/1440px (`test/retro-public-codex-browser.js`) |
+| Public Sale & Deed Guide | `/sale` | verified | Full page (`/sale` hero, auction panel, progress bar, steps, district preview, Deed guide box, FAQ) unified in dark-steel/phosphor/brass; verified 390px/1440px (`test/retro-public-deed-browser.js`, `test/retro-public-parity-browser.js`) |
+| Public Path Terminal | `/path`, `/path/:id` | verified | Retro Path palette + keyboard & server scorer verified 390px/1440px (`test/retro-public-path-browser.js`) |
+| Public Capital Desk | `/defi` | verified | Status-first dark-steel reserves & dormant contract board verified 390px/1440px (`test/retro-public-defi-browser.js`) |
+| Public Fee Sandbox | `/fee-flows` | verified | Interactive allocation sandbox & export verified 390px/1440px JS=true/false (`test/retro-public-fees-browser.js`) |
 | Public Profile & Beef | `/u/:name`, `/beef/:a/:b` | verified | Upgraded `src/cards.js` share pages to retro steel/phosphor/brass with OG tags & CTA preserved; verified 390px/1440px (`test/retro-social-roles-browser.js`) |
-| Public Deed Legend | `/deed/:tokenId` | needs implementation | Currently inline `#0c0b0d` purple page; align with retro Deed dossier |
-| Legal & Trust Pages | `/terms`, `/privacy`, `/dmca`, `/resources` | needs implementation | Minimal unstyled `<main>` HTML; apply clean retro readable framing |
-| Error & Invite Gate | `/404`, `/invite` | needs implementation | Plain dark HTML; align `/404` & `/invite` with retro entry aesthetic without changing invite gate |
-| Consigliere Portal | `/consigliere` | needs implementation | Player-facing AI advisor portal; align with retro dossier styling |
-| Classic UI Fallback | `/?ui=classic`, default `/` | deliberately retained | Required Classic fallback & rollback parity surface; kept functional & tested |
-| Operator Admin Console | `/admin` | deliberately retained | `MOD_KEY`-gated internal operator dashboard; not player-facing; parity checked |
-| Genesis Deploy Signer | `/genesis-deploy` | deliberately retained | Operator-only contract deploy signer; dormant in production; parity checked |
+| Public Deed Legend | `/deed/:tokenId` | verified | Upgraded `deedPage()` in `src/deeds.js` (missing & populated tokens) to dark-steel/phosphor/brass case file; verified `test/nft-art.js` & 390px/1440px (`test/retro-public-parity-browser.js`) |
+| Legal & Trust Pages | `/terms`, `/privacy`, `/dmca`, `/resources` | verified | Upgraded `legalPage()` in `src/legal.js` to framed dark-steel/brass console typography; verified `test/legal-security.js` & 390px/1440px (`test/retro-public-parity-browser.js`) |
+| Error & Invite Gate | `/404`, `/invite` (`public/invite.html`) | verified | Upgraded `public/404.html` and legacy launch `public/invite.html` to dark-steel/phosphor/brass while leaving invite logic/retirement untouched; verified 390px/1440px (`test/retro-public-parity-browser.js`) |
+| Consigliere Portal | `/consigliere` | verified | Upgraded `public/consigliere.html` AI advisor portal to dark-steel/phosphor/brass terminal preserving `consigliere.js` hooks; verified 390px/1440px (`test/retro-public-parity-browser.js`) |
+| Classic UI Fallback | `/?ui=classic`, default `/` | deliberately retained | Required Classic fallback & rollback parity surface; kept functional & parity checked in `test/retro-public-parity-browser.js` and `test/retro-console-browser.js` |
+| Operator Admin Console | `/admin` | deliberately retained | `MOD_KEY`-gated internal operator dashboard; not player-facing; parity checked (`200` + `noindex`) in `test/retro-public-parity-browser.js` |
+| Genesis Deploy Signer | `/genesis-deploy` | deliberately retained | Operator-only contract deploy signer; dormant in production; parity checked (`200`, dormant) in `test/retro-public-parity-browser.js` |
 
 | Surface family | Native tabs / public route candidates | Outcome and state to verify |
 | --- | --- | --- |

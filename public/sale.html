@@ -122,6 +122,26 @@
   .public-deed-guide li h3 { margin: 0 0 5px; font-size: 15px; }
   .public-deed-guide li p { margin: 0; color: #e1d3b1; font-size: 13px; line-height: 1.45; }
   @media (max-width: 680px) { .public-deed-guide ol { grid-template-columns: 1fr; } }
+  body.public-page { background: radial-gradient(circle at 18% 0%, #16241d 0%, #0b0e0d 54%, #070908 100%); color: #e9e4d5; }
+  .public-nav { background: rgba(13, 18, 16, .94); border-bottom: 1px solid #3c4a43; }
+  .public-nav__brand { color: #7ef29a; font-family: var(--om-font-data); letter-spacing: .16em; }
+  .public-nav__cta { background: linear-gradient(180deg, #e0bd72, #b98f3d); border: 1px solid #f0cf88; color: #110d07; font-weight: 700; }
+  .sale-sections { border-bottom-color: #3c4a43; }
+  .sale-kicker { color: #7ef29a; }
+  .sale-title span, .sale-step__number, .sale-percent { color: #e0bd72; }
+  .sale-panel, .deed-card { background: linear-gradient(180deg, #171f1c 0%, #101513 100%); border: 1px solid #4d5e55; border-top: 3px solid #cda653; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 40px rgba(0, 0, 0, .55); }
+  .sale-panel__head, .sale-metrics, .sale-metrics > div, .sale-faq details, .sale-faq { border-color: #313d37; }
+  .sale-status { background: #0c110f; border-color: #4d5e55; color: #e0bd72; }
+  .sale-status[data-status="live"] { color: #7ef29a; border-color: #3fa95d; }
+  .sale-progress { background: #0a0e0c; border: 1px solid #3c4a43; }
+  .sale-progress__fill { background: linear-gradient(90deg, #3fa95d, #e0bd72); }
+  .sale-action { background: linear-gradient(180deg, #e0bd72, #b88c3a); border-color: #f0cf88; color: #110d07; }
+  .sale-action:disabled { background: #18201c; border-color: #3c4a43; color: #a7b4ac; }
+  .sale-steps li { background: #131917; border: 1px solid #313d37; padding: 16px; }
+  .deed-districts button { background: #131917; border-color: #3c4a43; }
+  .deed-districts button[aria-pressed="true"] { border-color: #7ef29a; box-shadow: 0 0 0 1px #7ef29a; }
+  .sale-guide, .deed-mint, .sale-foot { border-top-color: #3c4a43; }
+  @media (max-width: 540px) { .sale-steps li { padding-left: 44px; } .sale-step__number { left: 16px; top: 18px; } }
 </style>
 </head>
 <body class="public-page">

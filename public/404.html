@@ -10,17 +10,18 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/omerta-ui.css">
 <style>
-body{margin:0;background:#0c0b0d;color:#f4efe5;font-family:system-ui,sans-serif;min-height:100svh;display:grid;place-items:center}
-main{box-sizing:border-box;width:min(100%,760px);padding:48px 24px}
-.edition{color:#c8a86c;letter-spacing:.16em;text-transform:uppercase;font-size:.8rem}
-h1{font-size:clamp(2.5rem,8vw,4.5rem);line-height:1.05;margin:24px 0}
-p{color:#c8c1b6;line-height:1.7;max-width:52ch}
-nav{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 20% 0%,#16241d 0%,#0b0e0d 55%,#070908 100%);color:#f3ecd8;font-family:system-ui,sans-serif;min-height:100svh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,760px);padding:32px 24px;background:#131816;border:1px solid #4d5e55;border-top:3px solid #cda653;box-shadow:0 18px 40px rgba(0,0,0,.55)}
+.edition{color:#7ef29a;font-family:ui-monospace,monospace;letter-spacing:.16em;text-transform:uppercase;font-size:.8rem;margin:20px 0 8px}
+h1{font-size:clamp(2.3rem,8vw,4.1rem);line-height:1.05;margin:10px 0 20px;color:#f3ecd8}
+p{color:#c9c0b1;line-height:1.7;max-width:52ch}
+nav{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
 a{color:#e0bd72;text-underline-offset:4px}
-nav a{display:inline-flex;align-items:center;min-height:48px;padding:0 18px;border:1px solid #75613e;border-radius:4px;text-decoration:none}
-nav a:first-child{background:#e0bd72;color:#17120c;border-color:#e0bd72;font-weight:700}
-a:focus-visible{outline:3px solid #f4efe5;outline-offset:5px}
-footer{margin-top:48px;font-size:.85rem}
+nav a{display:inline-flex;align-items:center;min-height:48px;padding:0 18px;border:1px solid #4d5e55;background:#171f1c;border-radius:3px;font:600 14px/1 ui-monospace,monospace;text-decoration:none}
+nav a:first-child{background:linear-gradient(180deg,#e0bd72,#b88c3a);color:#110d07;border-color:#f0cf88;font-weight:700}
+a:focus-visible{outline:2px solid #7ef29a;outline-offset:4px}
+footer{margin-top:36px;padding-top:16px;border-top:1px solid #313d37;font-size:.85rem}
 </style>
 </head>
 <body><main id="main">
