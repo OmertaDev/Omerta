@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4",
+  "sourceRevision": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19389,
-    "edges": 74515,
+    "nodes": 19391,
+    "edges": 74527,
     "byNodeType": {
       "Artifact": 7024,
       "Command": 319,
-      "Commit": 5966,
+      "Commit": 5968,
       "Contract": 156,
       "Document": 980,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5230,
-      "CHANGED": 31373,
+      "CHANGED": 31383,
       "CONTAINS": 7045,
       "DECLARES": 319,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1202,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 5966,
+      "HAS_COMMIT": 5968,
       "IMPLEMENTS": 124,
       "IMPORTS": 7686,
       "INHERITS": 47,
@@ -158501,20 +158501,20 @@
       "path": "tools/quest-quality-workgraph.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 5711,
-      "lines": 82,
-      "version": "c1228a648475f7ca",
+      "bytes": 5552,
+      "lines": 81,
+      "version": "a5c91f19ca96b281",
       "text": true,
       "provenance": [
         {
           "file": "tools/quest-quality-workgraph.js",
           "line": 1,
-          "version": "c1228a648475f7ca"
+          "version": "a5c91f19ca96b281"
         }
       ],
-      "lastChangedAt": "2026-11-08T05:15:34.000Z",
+      "lastChangedAt": "2026-12-03T04:18:49.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "f8930d4322a1e1bf2f59a2fc894ba8db76bb4776"
+      "lastChangedCommit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
     },
     {
       "key": "Artifact:tools/questing-content.js",
@@ -158570,20 +158570,20 @@
       "path": "tools/questing-ux-release-phase2-native-catalog.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 60129,
-      "lines": 815,
-      "version": "0e8d9c88599493d0",
+      "bytes": 60314,
+      "lines": 817,
+      "version": "3418a72708cfff6c",
       "text": true,
       "provenance": [
         {
           "file": "tools/questing-ux-release-phase2-native-catalog.js",
           "line": 1,
-          "version": "0e8d9c88599493d0"
+          "version": "3418a72708cfff6c"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T04:18:49.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
     },
     {
       "key": "Artifact:tools/questing-workgraph.js",
@@ -158593,20 +158593,20 @@
       "path": "tools/questing-workgraph.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 6468,
-      "lines": 100,
-      "version": "bf0869441eb7a3f3",
+      "bytes": 6234,
+      "lines": 97,
+      "version": "774e687b3d2bf56c",
       "text": true,
       "provenance": [
         {
           "file": "tools/questing-workgraph.js",
           "line": 1,
-          "version": "bf0869441eb7a3f3"
+          "version": "774e687b3d2bf56c"
         }
       ],
-      "lastChangedAt": "2026-11-07T00:16:11.000Z",
+      "lastChangedAt": "2026-12-03T04:18:49.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "dea68cece4aed9c81c14f728e871d7abcbecee21"
+      "lastChangedCommit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
     },
     {
       "key": "Artifact:tools/rc1-aggression-policy.js",
@@ -201001,6 +201001,22 @@
       ]
     },
     {
+      "key": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "type": "Commit",
+      "id": "5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "label": "chore(knowledge): refresh generated knowledge graph",
+      "title": "chore(knowledge): refresh generated knowledge graph",
+      "date": "2026-12-03T04:02:07.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "provenance": [
+        {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+          "url": "https://github.com/OmertaDev/Omerta/commit/5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+        }
+      ]
+    },
+    {
       "key": "Commit:5f40c8509f09fec3feb48c2517b89a6c925ac0dd",
       "type": "Commit",
       "id": "5f40c8509f09fec3feb48c2517b89a6c925ac0dd",
@@ -206949,6 +206965,22 @@
         {
           "commit": "6e9a026e57c4cad6b5fbe7d87261e2566c5c13ee",
           "url": "https://github.com/OmertaDev/Omerta/commit/6e9a026e57c4cad6b5fbe7d87261e2566c5c13ee"
+        }
+      ]
+    },
+    {
+      "key": "Commit:6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "type": "Commit",
+      "id": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "label": "fix(ci): decouple workgraph hash pins and restore 575-table catalog candidate",
+      "title": "fix(ci): decouple workgraph hash pins and restore 575-table catalog candidate",
+      "date": "2026-12-03T04:18:49.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "provenance": [
+        {
+          "commit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+          "url": "https://github.com/OmertaDev/Omerta/commit/6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
         }
       ]
     },
@@ -288702,6 +288734,9 @@
           "commit": "5ee68c063ea851c97d273aaa2e426e017c88e677"
         },
         {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+        },
+        {
           "commit": "5fb8ec516236ceb4456f1f38b0d19ac111c35087"
         },
         {
@@ -290641,6 +290676,9 @@
         },
         {
           "commit": "5ee68c063ea851c97d273aaa2e426e017c88e677"
+        },
+        {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
         },
         {
           "commit": "5f9c81da1eccbabce2890322fbce6c0677b26dda"
@@ -293652,6 +293690,9 @@
           "commit": "5ee68c063ea851c97d273aaa2e426e017c88e677"
         },
         {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+        },
+        {
           "commit": "5f9c81da1eccbabce2890322fbce6c0677b26dda"
         },
         {
@@ -296661,6 +296702,9 @@
           "commit": "5ee68c063ea851c97d273aaa2e426e017c88e677"
         },
         {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+        },
+        {
           "commit": "5f9c81da1eccbabce2890322fbce6c0677b26dda"
         },
         {
@@ -298788,6 +298832,9 @@
           "commit": "5e7944ca7a8e39fcbddd4041f9afcb6fce6f3f93"
         },
         {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+        },
+        {
           "commit": "5f9c81da1eccbabce2890322fbce6c0677b26dda"
         },
         {
@@ -300463,6 +300510,9 @@
         },
         {
           "commit": "5ee68c063ea851c97d273aaa2e426e017c88e677"
+        },
+        {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
         },
         {
           "commit": "5f9c81da1eccbabce2890322fbce6c0677b26dda"
@@ -302674,6 +302724,9 @@
         },
         {
           "commit": "5e7944ca7a8e39fcbddd4041f9afcb6fce6f3f93"
+        },
+        {
+          "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
         },
         {
           "commit": "5f9c81da1eccbabce2890322fbce6c0677b26dda"
@@ -337398,7 +337451,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4",
+      "revision": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
       "currentBranch": "chore/audit-cleanup-and-live-fixes",
       "defaultBranch": "main",
       "visibility": "public",
@@ -525293,6 +525346,62 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/documents.md",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/graph.mmd",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "to": "HistoricalArtifact:knowledge/generated/modules.md",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:5f40c8509f09fec3feb48c2517b89a6c925ac0dd",
       "to": "Artifact:SPEC.md",
       "provenance": {
@@ -539185,6 +539294,30 @@
       "to": "Artifact:test/supplier-history.js",
       "provenance": {
         "commit": "6e9a026e57c4cad6b5fbe7d87261e2566c5c13ee"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "to": "Artifact:tools/quest-quality-workgraph.js",
+      "provenance": {
+        "commit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "to": "Artifact:tools/questing-ux-release-phase2-native-catalog.js",
+      "provenance": {
+        "commit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "to": "Artifact:tools/questing-workgraph.js",
+      "provenance": {
+        "commit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
       }
     },
     {
@@ -809573,6 +809706,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:5f34bd781fa5ac3d1175aa36952b3c100ea30699",
+      "provenance": {
+        "commit": "5f34bd781fa5ac3d1175aa36952b3c100ea30699"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:5f40c8509f09fec3feb48c2517b89a6c925ac0dd",
       "provenance": {
         "commit": "5f40c8509f09fec3feb48c2517b89a6c925ac0dd"
@@ -812544,6 +812685,14 @@
       "to": "Commit:6e9a026e57c4cad6b5fbe7d87261e2566c5c13ee",
       "provenance": {
         "commit": "6e9a026e57c4cad6b5fbe7d87261e2566c5c13ee"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "provenance": {
+        "commit": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df"
       }
     },
     {
