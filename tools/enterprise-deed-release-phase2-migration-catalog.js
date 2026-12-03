@@ -358,9 +358,11 @@ export function enterpriseLegacySchema(profile, input) {
   assert.equal(Buffer.byteLength(prefix), pin.prefixBytes); assert.equal(hash(prefix), pin.prefixSha256);
   return prefix;
 }
-function resetTableDdl() {
-  const actualRaw=fs.readFileSync(new URL('../src/db.js',import.meta.url),'utf8');
-  assert(actualRaw.includes(RESET_DDL), 'Runtime db source retains reset-table DDL');
+function resetTableDdl(input) {
+  const reviewed = sourcePin(RESET_SOURCE);
+  const raw = fs.readFileSync(new URL('../src/db.js', import.meta.url), 'utf8');
+  assert(raw.includes(RESET_DDL), 'Runtime db source retains reset-table DDL');
+  if (input !== undefined) assert.equal(input, reviewed, 'Only complete frozen C2 runtime source binds reset-table DDL');
   return RESET_DDL;
 }
 export function enterpriseMigrationPredecessor(input) {
