@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+  "sourceRevision": "a8f81456d5e886c2cc5e543a4c8383ad327e793b",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19393,
-    "edges": 74534,
+    "nodes": 19395,
+    "edges": 74544,
     "byNodeType": {
       "Artifact": 7024,
       "Command": 319,
-      "Commit": 5970,
+      "Commit": 5972,
       "Contract": 156,
       "Document": 980,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5230,
-      "CHANGED": 31388,
+      "CHANGED": 31396,
       "CONTAINS": 7045,
       "DECLARES": 319,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1202,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 5970,
+      "HAS_COMMIT": 5972,
       "IMPLEMENTS": 124,
       "IMPORTS": 7686,
       "INHERITS": 47,
@@ -156184,20 +156184,20 @@
       "path": "tools/commerce-deed-release-phase2-native-catalog.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 488707,
-      "lines": 1321,
-      "version": "c29b1142e6f15e5f",
+      "bytes": 488882,
+      "lines": 1323,
+      "version": "8238882ee38eda2b",
       "text": true,
       "provenance": [
         {
           "file": "tools/commerce-deed-release-phase2-native-catalog.js",
           "line": 1,
-          "version": "c29b1142e6f15e5f"
+          "version": "8238882ee38eda2b"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T05:03:19.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
     },
     {
       "key": "Artifact:tools/commerce-graph-helpers.js",
@@ -156805,20 +156805,20 @@
       "path": "tools/enterprise-deed-release-phase2-migration-catalog.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 274718,
-      "lines": 828,
-      "version": "0e22bd1292b95680",
+      "bytes": 274881,
+      "lines": 830,
+      "version": "dcb22d123365a3d4",
       "text": true,
       "provenance": [
         {
           "file": "tools/enterprise-deed-release-phase2-migration-catalog.js",
           "line": 1,
-          "version": "0e22bd1292b95680"
+          "version": "dcb22d123365a3d4"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T05:03:19.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
     },
     {
       "key": "Artifact:tools/enterprise-graph-helpers.js",
@@ -157722,20 +157722,20 @@
       "path": "tools/market-operations-release-phase2-migration-catalog.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 140418,
-      "lines": 745,
-      "version": "51463a1b9914eb6e",
+      "bytes": 140577,
+      "lines": 747,
+      "version": "0dca0d4f7c823171",
       "text": true,
       "provenance": [
         {
           "file": "tools/market-operations-release-phase2-migration-catalog.js",
           "line": 1,
-          "version": "51463a1b9914eb6e"
+          "version": "0dca0d4f7c823171"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T05:03:19.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
     },
     {
       "key": "Artifact:tools/market-v2-deployment-plan.js",
@@ -157998,20 +157998,20 @@
       "path": "tools/next-layer-release-phase2-migration-catalog.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 95190,
-      "lines": 726,
-      "version": "d704df35b490fc01",
+      "bytes": 95349,
+      "lines": 728,
+      "version": "7d04360ab24ff89d",
       "text": true,
       "provenance": [
         {
           "file": "tools/next-layer-release-phase2-migration-catalog.js",
           "line": 1,
-          "version": "d704df35b490fc01"
+          "version": "7d04360ab24ff89d"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T05:03:19.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
     },
     {
       "key": "Artifact:tools/nft-art-preview.js",
@@ -187893,6 +187893,22 @@
         {
           "commit": "3b51a96555cdf665fd495fe86a66fc82835de583",
           "url": "https://github.com/OmertaDev/Omerta/commit/3b51a96555cdf665fd495fe86a66fc82835de583"
+        }
+      ]
+    },
+    {
+      "key": "Commit:3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "type": "Commit",
+      "id": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "label": "chore(knowledge): refresh generated knowledge graph",
+      "title": "chore(knowledge): refresh generated knowledge graph",
+      "date": "2026-12-03T04:42:29.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "provenance": [
+        {
+          "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+          "url": "https://github.com/OmertaDev/Omerta/commit/3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
         }
       ]
     },
@@ -229893,6 +229909,22 @@
         {
           "commit": "a8f24f1f845327e5011e151b606bc953a1986b9c",
           "url": "https://github.com/OmertaDev/Omerta/commit/a8f24f1f845327e5011e151b606bc953a1986b9c"
+        }
+      ]
+    },
+    {
+      "key": "Commit:a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "type": "Commit",
+      "id": "a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "label": "fix(ci): restore resetTableDdl input rejection in migration catalogs",
+      "title": "fix(ci): restore resetTableDdl input rejection in migration catalogs",
+      "date": "2026-12-03T05:03:19.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "provenance": [
+        {
+          "commit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+          "url": "https://github.com/OmertaDev/Omerta/commit/a8f81456d5e886c2cc5e543a4c8383ad327e793b"
         }
       ]
     },
@@ -290290,6 +290322,9 @@
           "commit": "3b4a222f7ead96c86b0eaa2d4d71a62c65fa709c"
         },
         {
+          "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+        },
+        {
           "commit": "3b9be8e1d08fd29cf0374fb9986b5097516d7381"
         },
         {
@@ -293305,6 +293340,9 @@
           "commit": "3b4a222f7ead96c86b0eaa2d4d71a62c65fa709c"
         },
         {
+          "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+        },
+        {
           "commit": "3b9be8e1d08fd29cf0374fb9986b5097516d7381"
         },
         {
@@ -296318,6 +296356,9 @@
         },
         {
           "commit": "3b4a222f7ead96c86b0eaa2d4d71a62c65fa709c"
+        },
+        {
+          "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
         },
         {
           "commit": "3b9be8e1d08fd29cf0374fb9986b5097516d7381"
@@ -300131,6 +300172,9 @@
         },
         {
           "commit": "3b4a222f7ead96c86b0eaa2d4d71a62c65fa709c"
+        },
+        {
+          "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
         },
         {
           "commit": "3b9be8e1d08fd29cf0374fb9986b5097516d7381"
@@ -337495,7 +337539,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+      "revision": "a8f81456d5e886c2cc5e543a4c8383ad327e793b",
       "currentBranch": "chore/audit-cleanup-and-live-fixes",
       "defaultBranch": "main",
       "visibility": "public",
@@ -486350,6 +486394,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:3b5f7429a76b50300060851e315ada3bee5d5780",
       "to": "Artifact:AUDIT-redteam-loop.md",
       "provenance": {
@@ -593522,6 +593598,38 @@
       "to": "Artifact:schema.sql",
       "provenance": {
         "commit": "a8f1760dbfe9249694b52b5b75aa8de1bfd57840"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "to": "Artifact:tools/commerce-deed-release-phase2-native-catalog.js",
+      "provenance": {
+        "commit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "to": "Artifact:tools/enterprise-deed-release-phase2-migration-catalog.js",
+      "provenance": {
+        "commit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "to": "Artifact:tools/market-operations-release-phase2-migration-catalog.js",
+      "provenance": {
+        "commit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "to": "Artifact:tools/next-layer-release-phase2-migration-catalog.js",
+      "provenance": {
+        "commit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
       }
     },
     {
@@ -803238,6 +803346,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:3b57be66f1e6bd49fc0efb08d4c8879732e8b524",
+      "provenance": {
+        "commit": "3b57be66f1e6bd49fc0efb08d4c8879732e8b524"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:3b5f7429a76b50300060851e315ada3bee5d5780",
       "provenance": {
         "commit": "3b5f7429a76b50300060851e315ada3bee5d5780"
@@ -824233,6 +824349,14 @@
       "to": "Commit:a8f24f1f845327e5011e151b606bc953a1986b9c",
       "provenance": {
         "commit": "a8f24f1f845327e5011e151b606bc953a1986b9c"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "provenance": {
+        "commit": "a8f81456d5e886c2cc5e543a4c8383ad327e793b"
       }
     },
     {
