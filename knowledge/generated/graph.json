@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+  "sourceRevision": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19395,
-    "edges": 74544,
+    "nodes": 19397,
+    "edges": 74552,
     "byNodeType": {
       "Artifact": 7024,
       "Command": 319,
-      "Commit": 5972,
+      "Commit": 5974,
       "Contract": 156,
       "Document": 980,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5230,
-      "CHANGED": 31396,
+      "CHANGED": 31402,
       "CONTAINS": 7045,
       "DECLARES": 319,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1202,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 5972,
+      "HAS_COMMIT": 5974,
       "IMPLEMENTS": 124,
       "IMPORTS": 7686,
       "INHERITS": 47,
@@ -116854,20 +116854,20 @@
       "path": "public/index.html",
       "kind": "web-surface",
       "extension": ".html",
-      "bytes": 1407590,
-      "lines": 14737,
-      "version": "f113f4ebf22a19e9",
+      "bytes": 1407768,
+      "lines": 14742,
+      "version": "00e9e417506b7e9a",
       "text": true,
       "provenance": [
         {
           "file": "public/index.html",
           "line": 1,
-          "version": "f113f4ebf22a19e9"
+          "version": "00e9e417506b7e9a"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T07:09:20.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e"
     },
     {
       "key": "Artifact:public/inventory-bond-client.js",
@@ -154344,20 +154344,20 @@
       "path": "test/ux-tactics-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 13295,
-      "lines": 179,
-      "version": "842c02f9e2f4e429",
+      "bytes": 13473,
+      "lines": 181,
+      "version": "f6f9ca62975f08ec",
       "text": true,
       "provenance": [
         {
           "file": "test/ux-tactics-browser.js",
           "line": 1,
-          "version": "842c02f9e2f4e429"
+          "version": "f6f9ca62975f08ec"
         }
       ],
-      "lastChangedAt": "2026-11-16T17:35:47.000Z",
+      "lastChangedAt": "2026-12-03T07:09:20.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "22f69e4dc93f490de58a1cca8177fd86534b9d81"
+      "lastChangedCommit": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e"
     },
     {
       "key": "Artifact:test/ux-tactics.js",
@@ -178213,6 +178213,22 @@
         {
           "commit": "217c319ea6b833d4852ba7e07a28976ecf512c57",
           "url": "https://github.com/OmertaDev/Omerta/commit/217c319ea6b833d4852ba7e07a28976ecf512c57"
+        }
+      ]
+    },
+    {
+      "key": "Commit:217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+      "type": "Commit",
+      "id": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+      "label": "fix(ui): prevent concurrent renderStreets /v1/block DOM clobbering",
+      "title": "fix(ui): prevent concurrent renderStreets /v1/block DOM clobbering",
+      "date": "2026-12-03T07:09:20.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+      "provenance": [
+        {
+          "commit": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+          "url": "https://github.com/OmertaDev/Omerta/commit/217cd0868c709ce7d96ad03b60aa398b9fdd0f4e"
         }
       ]
     },
@@ -233461,6 +233477,22 @@
         {
           "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5",
           "url": "https://github.com/OmertaDev/Omerta/commit/b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
+        }
+      ]
+    },
+    {
+      "key": "Commit:b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "type": "Commit",
+      "id": "b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "label": "chore(knowledge): refresh generated knowledge graph",
+      "title": "chore(knowledge): refresh generated knowledge graph",
+      "date": "2026-12-03T05:03:53.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "provenance": [
+        {
+          "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e",
+          "url": "https://github.com/OmertaDev/Omerta/commit/b389a31c09dc18f34f2d61355acc4b5683879a7e"
         }
       ]
     },
@@ -291777,6 +291809,9 @@
           "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
         },
         {
+          "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
+        },
+        {
           "commit": "b3999eef20574dbcaa6d2284f0d36e15798b302d"
         },
         {
@@ -294795,6 +294830,9 @@
           "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
         },
         {
+          "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
+        },
+        {
           "commit": "b3999eef20574dbcaa6d2284f0d36e15798b302d"
         },
         {
@@ -297811,6 +297849,9 @@
         },
         {
           "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
+        },
+        {
+          "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
         },
         {
           "commit": "b3999eef20574dbcaa6d2284f0d36e15798b302d"
@@ -301627,6 +301668,9 @@
         },
         {
           "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
+        },
+        {
+          "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
         },
         {
           "commit": "b3999eef20574dbcaa6d2284f0d36e15798b302d"
@@ -337539,7 +337583,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "a8f81456d5e886c2cc5e543a4c8383ad327e793b",
+      "revision": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
       "currentBranch": "chore/audit-cleanup-and-live-fixes",
       "defaultBranch": "main",
       "visibility": "public",
@@ -389843,13 +389887,13 @@
       "type": "TestSuite",
       "id": "test/ux-tactics-browser.js",
       "label": "test/ux-tactics-browser.js",
-      "lines": 179,
-      "version": "842c02f9e2f4e429",
+      "lines": 181,
+      "version": "f6f9ca62975f08ec",
       "provenance": [
         {
           "file": "test/ux-tactics-browser.js",
           "line": 1,
-          "version": "842c02f9e2f4e429"
+          "version": "f6f9ca62975f08ec"
         }
       ]
     },
@@ -463990,6 +464034,22 @@
       "to": "HistoricalArtifact:tools/age-removal-source-data.js",
       "provenance": {
         "commit": "217c319ea6b833d4852ba7e07a28976ecf512c57"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+      "to": "Artifact:public/index.html",
+      "provenance": {
+        "commit": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+      "to": "Artifact:test/ux-tactics-browser.js",
+      "provenance": {
+        "commit": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e"
       }
     },
     {
@@ -600958,6 +601018,38 @@
       "to": "HistoricalArtifact:knowledge/generated/schema.md",
       "provenance": {
         "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
       }
     },
     {
@@ -798506,6 +798598,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:217cd0868c709ce7d96ad03b60aa398b9fdd0f4e",
+      "provenance": {
+        "commit": "217cd0868c709ce7d96ad03b60aa398b9fdd0f4e"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:21801b7e34170fd1f3acd526db955e138c0ae958",
       "provenance": {
         "commit": "21801b7e34170fd1f3acd526db955e138c0ae958"
@@ -826125,6 +826225,14 @@
       "to": "Commit:b387389d69b7e0bb2ad8ae98d69c1884a83c85e5",
       "provenance": {
         "commit": "b387389d69b7e0bb2ad8ae98d69c1884a83c85e5"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:b389a31c09dc18f34f2d61355acc4b5683879a7e",
+      "provenance": {
+        "commit": "b389a31c09dc18f34f2d61355acc4b5683879a7e"
       }
     },
     {
