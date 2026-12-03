@@ -44,7 +44,7 @@
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -54,6 +54,85 @@ const DEPS = process.env.V4_DEPS || '/tmp/v4deps/node_modules';
 const PORT = Number(process.env.ANVIL_PORT || 8547);
 const RPC = `http://127.0.0.1:${PORT}`;
 const CHAIN_ID = 31337;                    // Permit2's precompiled bytecode has this chainId baked in
+
+function dexFixtureInputs(env) {
+  assert(!Object.hasOwn(env, 'DATABASE_URL'), 'DEX fixture refuses an inherited game database');
+  assert(!Object.keys(env).some((key) => key.startsWith('PG')), 'DEX fixture refuses inherited PostgreSQL configuration');
+  const controlUrl = env.DEX_E2E_CONTROL_DATABASE_URL;
+  const sourceRevision = env.DEX_E2E_SOURCE_REVISION;
+  assert(typeof controlUrl === 'string' && controlUrl.length > 0 && controlUrl.trim() === controlUrl,
+    'DEX_E2E_CONTROL_DATABASE_URL must explicitly select a local administrative database');
+  assert(typeof sourceRevision === 'string' && /^[a-f0-9]{40}$/.test(sourceRevision),
+    'DEX_E2E_SOURCE_REVISION must be an exact checked-out commit');
+  let parsed;
+  try { parsed = new URL(controlUrl); } catch { assert.fail('DEX control database URL is invalid'); }
+  assert(['postgres:', 'postgresql:'].includes(parsed.protocol) &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname) &&
+    /^[0-9]+$/.test(parsed.port) && Number(parsed.port) > 0 && Number(parsed.port) <= 65535 &&
+    parsed.username && parsed.password && parsed.pathname.startsWith('/') && /^[A-Za-z0-9_]+$/.test(parsed.pathname.slice(1)) &&
+    !parsed.search && !parsed.hash, 'DEX control database must be explicit, loopback-only and without URL overrides');
+  return { controlUrl, sourceRevision };
+}
+function dexCheckedOutRevision() {
+  try {
+    const revision = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {
+      cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, maxBuffer: 1024,
+    }).trim();
+    assert(/^[a-f0-9]{40}$/.test(revision));
+    return revision;
+  } catch { assert.fail('DEX fixture cannot verify the checked-out commit'); }
+}
+function withinDexCleanup(work, timeoutMs) {
+  let timer;
+  return Promise.race([
+    Promise.resolve().then(work),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('DEX owned resource close is unknown')), timeoutMs); }),
+  ]).finally(() => clearTimeout(timer));
+}
+function observeDexAnvil(child) {
+  const observation = { closed: null, spawnError: false };
+  observation.completion = new Promise((resolve) => {
+    child.once('error', () => { observation.spawnError = true; });
+    child.once('close', (code, signal) => { observation.closed = { code, signal }; resolve(observation.closed); });
+  });
+  return observation;
+}
+async function stopDexAnvil(child, observation) {
+  if (observation.closed) return observation.closed;
+  try { child.kill('SIGTERM'); } catch {}
+  try { return await withinDexCleanup(() => observation.completion, 5000); } catch {}
+  try { child.kill('SIGKILL'); } catch {}
+  return withinDexCleanup(() => observation.completion, 5000);
+}
+async function closeDexResources({ pool, lease, leaseCreated, anvil, observation }) {
+  const failed = [];
+  try {
+    try { if (pool) await withinDexCleanup(() => pool.end(), 10000); } catch { failed.push('pool_end_unknown'); }
+  } finally {
+    try {
+      try {
+        if (lease) {
+          const result = await withinDexCleanup(() => lease.close(), 10000);
+          assert(result && (result.closed === true || (!leaseCreated && result.created === false)));
+        }
+      } catch { failed.push('owned_database_close_unknown'); }
+    } finally {
+      try { if (anvil) await stopDexAnvil(anvil, observation); } catch { failed.push('owned_anvil_close_unknown'); }
+    }
+  }
+  return failed;
+}
+function dexBookingFailureReasons(result) {
+  const allowed = new Set(['reserve_precision', 'price_sanity', 'amount']);
+  const reasons = new Set();
+  for (const item of (Array.isArray(result.bookFailed) ? result.bookFailed.slice(0, 8) : [])) {
+    const why = item && typeof item.why === 'string' ? item.why : '';
+    reasons.add(allowed.has(why) || /^[0-9A-Z]{5}$/.test(why) ? why : 'booking_failed');
+  }
+  if (result.booked?.some((item) => item.bookedShort)) reasons.add('booked_short');
+  if (reasons.size === 0) reasons.add('booking_failed');
+  return [...reasons].slice(0, 8);
+}
 
 const steps = [];
 const step = (name, detail = '') => { steps.push(name); console.log(`  ✔ ${name}${detail ? ` — ${detail}` : ''}`); };
@@ -100,8 +179,17 @@ function startAnvil() {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const anvil = startAnvil();
-process.on('exit', () => { try { anvil.kill(); } catch {} });
+const fixture = dexFixtureInputs(process.env);
+assert.equal(dexCheckedOutRevision(), fixture.sourceRevision, 'DEX fixture revision differs from checked-out HEAD');
+let pool = null, lease = null, leaseCreated = false, anvil = null, observation = null, failure = null;
+process.on('exit', () => { try { anvil?.kill(); } catch {} });
+try {
+const { planOwnedWorldDatabase } = await import('./rc1-native-database.js');
+lease = planOwnedWorldDatabase({ controlUrl: fixture.controlUrl, runId: 'dexbot-e2e-' + fixture.sourceRevision,
+  sourceRevision: fixture.sourceRevision });
+await lease.create(); leaseCreated = true;
+anvil = startAnvil();
+observation = observeDexAnvil(anvil);
 
 const { createPublicClient, createWalletClient, http, parseEther, parseUnits, formatEther, formatUnits,
   getAddress, getContractAddress, encodeAbiParameters, encodePacked, keccak256 } = await import('viem');
@@ -111,7 +199,11 @@ const chain = { id: CHAIN_ID, name: 'anvil', nativeCurrency: { name: 'ETH', symb
   rpcUrls: { default: { http: [RPC] } } };
 const pub = createPublicClient({ chain, transport: http(RPC) });
 
-for (let i = 0; i < 60; i++) { try { await pub.getChainId(); break; } catch { await sleep(250); } }
+for (let i = 0; i < 60; i++) {
+  assert(!observation.spawnError && !observation.closed, 'Owned Anvil stopped during startup');
+  try { await pub.getChainId(); break; } catch { await sleep(250); }
+}
+assert(!observation.spawnError && !observation.closed, 'Owned Anvil stopped during startup');
 step('anvil up', `chain ${await pub.getChainId()} on ${RPC}`);
 
 // anvil's first funded account
@@ -235,8 +327,9 @@ Object.assign(process.env, {
   UNIVERSAL_ROUTER_ADDRESS: router, POSITION_MANAGER_ADDRESS: posm, STATE_VIEW_ADDRESS: stateView,
   POL_POSITION_OWNER: SAFE, DEX_POOL_FEE: String(FEE), DEX_POOL_TICK_SPACING: String(TICK_SPACING),
 });
+process.env.DATABASE_URL = lease.url;
 const { makeDb } = await import('../src/db.js');
-const pool = await makeDb();
+pool = await makeDb();
 const Dex = await import('../src/dexbot.js');
 
 // ══ 1. THE BUYBACK — the Universal Router's V4_SWAP, for real ═════════════════════════════════════
@@ -260,6 +353,9 @@ assert(buy.swap.priceOmrPerEth > PRICE * 0.90 && buy.swap.priceOmrPerEth < PRICE
 step('the achieved price cleared the slippage floor', `${buy.swap.priceOmrPerEth} vs oracle ${PRICE}`);
 
 // the sell tax is armed at zero for launch, so a BUY must cost nothing extra either way
+if (buy.booked.length !== 1 || buy.booked[0].bookedShort) {
+  console.error('[dex-e2e] booking_failure_reasons=' + dexBookingFailureReasons(buy).join(','));
+}
 assert(buy.booked.length === 1 && !buy.booked[0].bookedShort, 'the fill did not book cleanly');
 step('the fill booked through runVigBuyback', `${buy.booked[0].omrBought} OMR credited`);
 
@@ -422,8 +518,17 @@ const ledger2 = Number((await pool.query('SELECT COUNT(*)::int n FROM transactio
 assert(ledger2 === 0, `the LP league wrote ${ledger2} ledger rows — it is status only`);
 step('the league moved no value', '§10.4 untouched');
 
+} catch (error) { failure = error; }
+finally {
+  const cleanupFailures = await closeDexResources({ pool, lease, leaseCreated, anvil, observation });
+  delete process.env.DATABASE_URL;
+  if (cleanupFailures.length) {
+    console.error('[dex-e2e] cleanup_refused=' + cleanupFailures.join(','));
+    if (!failure) failure = new Error('DEX owned resource closure is unknown; runtime slot remains held');
+  }
+}
+if (failure) throw failure;
+
 console.log(`\n✅ dexbot-e2e passed — ${steps.length} asserted steps. The v4 encodings are real:\n` +
   '   the Universal Router accepted V4_SWAP and filled on the canonical pool, PositionManager accepted\n' +
   '   MINT_POSITION and minted POL to the Safe, and no ETH was left behind in either.\n');
-anvil.kill();
-process.exit(0);

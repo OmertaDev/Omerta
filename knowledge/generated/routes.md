@@ -1,6 +1,6 @@
 # Generated HTTP route catalog
 
-> 1081 literal registrations extracted from `src/server.js` and `src/routes/`. Runtime authority remains `GET /openapi.json`.
+> 1082 literal registrations extracted from `src/server.js` and `src/routes/`. Runtime authority remains `GET /openapi.json`.
 
 ## Route groups
 
@@ -19,8 +19,8 @@
 | pen | 19 |
 | coordination | 18 |
 | depot | 17 |
+| deeds | 15 |
 | gateway | 15 |
-| deeds | 14 |
 | streets | 14 |
 | speakeasy | 13 |
 | kitchen | 12 |
@@ -556,18 +556,19 @@
 | GET | `/v1/day` | authenticated | world-progression | [src/server.js:2843](../../src/server.js#L2843) | `Day.dayBoard` |
 | GET | `/v1/deeds` | authenticated | enterprise-logistics | [src/routes/deeds.js:19](../../src/routes/deeds.js#L19) | `Deeds.deedBoard` |
 | GET | `/v1/deeds/buildings` | authenticated | platform-core | [src/routes/deeds.js:11](../../src/routes/deeds.js#L11) | `buildingAtlas` |
-| POST | `/v1/deeds/buy/:sellerCharacterId` | authenticated | enterprise-logistics | [src/routes/deeds.js:35](../../src/routes/deeds.js#L35) | `Deeds.buyDeed` |
+| POST | `/v1/deeds/buy/:sellerCharacterId` | authenticated | enterprise-logistics | [src/routes/deeds.js:37](../../src/routes/deeds.js#L37) | `Deeds.buyDeed` |
 | POST | `/v1/deeds/claim` | authenticated | enterprise-logistics | [src/routes/deeds.js:21](../../src/routes/deeds.js#L21) | `Deeds.claimDeed` |
-| POST | `/v1/deeds/corner` | authenticated | enterprise-logistics | [src/routes/deeds.js:25](../../src/routes/deeds.js#L25) | `Deeds.collectCorner` |
+| POST | `/v1/deeds/corner` | authenticated | enterprise-logistics | [src/routes/deeds.js:27](../../src/routes/deeds.js#L27) | `Deeds.collectCorner` |
 | GET | `/v1/deeds/discovery` | authenticated | platform-core | [src/routes/deeds.js:13](../../src/routes/deeds.js#L13) | `G.readCharacter` |
 | POST | `/v1/deeds/extract` | authenticated | chain-economy | [src/server.js:3895](../../src/server.js#L3895) | `Chain.requestDeedWithdraw` |
 | POST | `/v1/deeds/investigate` | authenticated | platform-core | [src/routes/deeds.js:16](../../src/routes/deeds.js#L16) | `G.withCharacter` |
-| POST | `/v1/deeds/list` | authenticated | enterprise-logistics | [src/routes/deeds.js:31](../../src/routes/deeds.js#L31) | `Deeds.listDeed` |
+| POST | `/v1/deeds/list` | authenticated | enterprise-logistics | [src/routes/deeds.js:33](../../src/routes/deeds.js#L33) | `Deeds.listDeed` |
+| POST | `/v1/deeds/paid/reserve` | authenticated | enterprise-logistics | [src/routes/deeds.js:24](../../src/routes/deeds.js#L24) | `Deeds.reservePaidDeed` |
 | GET | `/v1/deeds/plate/:tokenId` | public | enterprise-logistics | [src/server.js:1000](../../src/server.js#L1000) | `Deeds.deedByToken` |
-| POST | `/v1/deeds/shakedown/:targetCharacterId` | authenticated | enterprise-logistics | [src/routes/deeds.js:27](../../src/routes/deeds.js#L27) | `Deeds.shakedownCorner` |
-| POST | `/v1/deeds/unlist` | authenticated | enterprise-logistics | [src/routes/deeds.js:33](../../src/routes/deeds.js#L33) | `Deeds.unlistDeed` |
+| POST | `/v1/deeds/shakedown/:targetCharacterId` | authenticated | enterprise-logistics | [src/routes/deeds.js:29](../../src/routes/deeds.js#L29) | `Deeds.shakedownCorner` |
+| POST | `/v1/deeds/unlist` | authenticated | enterprise-logistics | [src/routes/deeds.js:35](../../src/routes/deeds.js#L35) | `Deeds.unlistDeed` |
 | POST | `/v1/deeds/upgrade` | authenticated | platform-core | [src/server.js:3893](../../src/server.js#L3893) | `DeedUpgrades.upgradeDeed` |
-| GET | `/v1/deeds/vault/:sellerCharacterId` | authenticated | enterprise-logistics | [src/routes/deeds.js:43](../../src/routes/deeds.js#L43) | `Deeds.deedVaultRecord` |
+| GET | `/v1/deeds/vault/:sellerCharacterId` | authenticated | enterprise-logistics | [src/routes/deeds.js:45](../../src/routes/deeds.js#L45) | `Deeds.deedVaultRecord` |
 | GET | `/v1/defi` | public | platform-core | [src/routes/defi.js:29](../../src/routes/defi.js#L29) | — |
 | POST | `/v1/defi/tx` | public | platform-core | [src/routes/defi.js:41](../../src/routes/defi.js#L41) | — |
 | GET | `/v1/deliveries` | authenticated | platform-core | [src/routes/delivery.js:6](../../src/routes/delivery.js#L6) | `Delivery.deliveryBoard` |

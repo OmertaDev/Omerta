@@ -146,10 +146,64 @@ export async function runOpeningLiveBrowserProof() {
     // A real background quote can populate the cache before the visible button is
     // clicked. Observe the new page's quote rather than requiring a duplicate GET.
     const generationReloadAt = Date.now();
-    const currentQuote = page.waitForResponse(async response => {
+    const quoteRecords = [];
+    let quoteDiagnosticsActive = true;
+    const quoteErrorName = error => {
+      try {
+        const name = error?.name;
+        return ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError',
+          'AggregateError', 'TimeoutError', 'TargetClosedError', 'ProtocolError', 'AbortError'].includes(name) ? name : 'OtherError';
+      } catch { return 'OtherError'; }
+    };
+    const rememberQuote = record => {
+      if (!quoteDiagnosticsActive) return null;
+      quoteRecords.push(record); if (quoteRecords.length > 8) quoteRecords.shift();
+      return record;
+    };
+    const quoteRequestDetails = request => {
+      if (request.method() !== 'GET' || new URL(request.url()).pathname !== '/v1/ux/tactics') return null;
+      const start = request.timing().startTime, validStart = typeof start === 'number' && Number.isFinite(start) && start >= 0;
+      return { observedAfterCutoffMs: Math.round(Date.now() - generationReloadAt),
+        requestStartDeltaMs: validStart ? Math.round(start - generationReloadAt) : null,
+        requestAfterCutoff: validStart ? start >= generationReloadAt : null };
+    };
+    const observeQuoteRequest = request => {
+      try { const details = quoteRequestDetails(request); if (details) rememberQuote({ kind: 'request', ...details }); }
+      catch (error) { rememberQuote({ kind: 'request-observer-error', errorName: quoteErrorName(error) }); }
+    };
+    const currentQuotePredicate = async response => {
       if (response.request().method() !== 'GET' || new URL(response.url()).pathname !== '/v1/ux/tactics' || response.status() !== 200) return false;
       return response.request().timing().startTime >= generationReloadAt
         && (await response.json()).tactics?.characterId === alice.character.id;
+    };
+    page.on('request', observeQuoteRequest);
+    const currentQuote = page.waitForResponse(async response => {
+      let record = null, actorEligible = false;
+      try {
+        const details = quoteRequestDetails(response.request());
+        if (details) {
+          const status = response.status();
+          actorEligible = status === 200 && details.requestAfterCutoff === true
+            && new URL(response.url()).pathname === '/v1/ux/tactics';
+          record = rememberQuote({ kind: 'response', ...details,
+            status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+            actorMatch: null, errorName: null });
+        }
+      } catch (error) { rememberQuote({ kind: 'response-observer-error', errorName: quoteErrorName(error) }); }
+      try {
+        const accepted = await currentQuotePredicate(response);
+        if (record && actorEligible) record.actorMatch = accepted;
+        return accepted;
+      } catch (error) { if (record) record.errorName = quoteErrorName(error); throw error; }
+    }).catch(error => {
+      try {
+        console.error('Opening quote failure diagnostics:', JSON.stringify({ phase: 'generation-reload-quote',
+          errorName: quoteErrorName(error), records: quoteRecords.map(record => ({ ...record })) }));
+      } catch { /* Diagnostic output cannot replace the original waiter error. */ }
+      throw error;
+    }).finally(() => {
+      quoteDiagnosticsActive = false;
+      try { page.off('request', observeQuoteRequest); } catch { /* Keep the original waiter outcome. */ }
     });
     await page.reload({ waitUntil: 'domcontentloaded' }); await page.locator('#screen-main:not(.hidden)').waitFor();
     await openTab(page, 'start'); await openDetails(opening(page, 'start'));

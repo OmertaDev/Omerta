@@ -14,7 +14,7 @@ import { ENTERPRISE_NATIVE_UX_INPUTS as previous } from '../tools/enterprise-nat
 import { ENTERPRISE_NATIVE_UX_INPUTS as activeNative, assertEnterpriseUxTrackedInput } from '../tools/enterprise-native-ux.js';
 import { economicReleaseNativeProvenance } from '../tools/economic-release-native-provenance.js';
 import { QUESTING_ENTERPRISE_NATIVE_INPUTS as questingNative } from '../tools/enterprise-native-questing-inputs.js';
-import { assertQuestingEnterpriseTrackedInput } from '../tools/enterprise-native-questing.js';
+import { assertQuestingEnterpriseTrackedInput, captureQuestingEnterpriseSource, assertQuestingEnterpriseStable } from '../tools/enterprise-native-questing.js';
 
 assert.deepEqual(process.argv.slice(2),[],'Bare source-only entrypoint required');
 const git=(...args)=>execFileSync('git',['--no-replace-objects',...args],{windowsHide:true,maxBuffer:64*1024*1024});
@@ -133,33 +133,43 @@ for(const unknown of ['unknown','__proto__','constructor','../src/server.js',nul
 const addition=current.files.find(row=>!priorRows.has(row.file));assert(addition);assert.equal(businessDeskCombinedNativeProvenance(addition.file,undefined,addition),null);
 refuse(()=>{data.files.push({file:'unreviewed'});});refuse(()=>{parents.ownerByFile['package.json']='wiki';});
 
-// Independently admit the real current bytes through the new sealed declaration.
-// No source projector or archived native result participates in this path.
+// Admit real current bytes with an explicitly issued same-process Source capture.
+// Its bounded predecessor comparison transfers no archived native result.
+const realCurrentSource=captureQuestingEnterpriseSource();
+assertQuestingEnterpriseStable(realCurrentSource);
 const actualAuthored=tree(questingNative.authoredRevision);
-let actualCurrentRelations=0,actualCurrentRefusals=0,actualSample;
+let actualCurrentRelations=0,actualCurrentRefusals=0,actualSample,receiptSample;
 const refuseCurrent=operation=>{assert.throws(operation);actualCurrentRefusals++;};
 for(const row of data.files){
   const actual=immutableRecord(row.file),anchor=actualAuthored.get(row.file);
   const expected=questingNative.files.find(pin=>pin.file===row.file);assert(expected&&anchor);
-  const admitted=assertQuestingEnterpriseTrackedInput(row.file,actual.row,anchor,actual.bytes);
+  const admitted=assertQuestingEnterpriseTrackedInput(row.file,actual.row,anchor,actual.bytes,questingNative,realCurrentSource);
   assert.strictEqual(admitted.current,expected);
   assert(Object.isFrozen(admitted)&&Object.isFrozen(admitted.current));
   assert.equal(admitted.nativeAdmission,false);assert.equal(admitted.priorResultsTransferred,false);
   const archived=activeNative.files.find(pin=>pin.file===row.file);assert(archived);
   if(expected.blob!==archived.blob){
-    refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(row.file,actual.row,anchor,git('show',activeNative.authoredRevision+':'+row.file)));
+    refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(row.file,actual.row,anchor,git('show',activeNative.authoredRevision+':'+row.file),questingNative,realCurrentSource));
     actualSample||={file:row.file,...actual,anchor,admitted};
   }
+  if(actual.row.blob!==expected.blob)receiptSample||={file:row.file,...actual,anchor};
   actualCurrentRelations++;
 }
 assert.equal(actualCurrentRelations,currentRelations);assert(actualSample,'Exercise a genuinely changed current native input');
 const actualCase=actualSample;
 for(const raw of [Buffer.concat([actualCase.bytes,Buffer.from('\n')]),actualCase.bytes.subarray(1),actualCase.bytes.toString(),Buffer.from(actualCase.bytes.toString().replaceAll('\n','\r\n'))])
-  refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,actualCase.row,actualCase.anchor,raw));
-refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,{...actualCase.row,mode:actualCase.row.mode==='100644'?'100755':'100644'},actualCase.anchor,actualCase.bytes));
-refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,actualCase.row,{...actualCase.anchor,blob:'0'.repeat(40)},actualCase.bytes));
-refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,actualCase.row,actualCase.anchor,actualCase.bytes,Object.freeze({...questingNative})));
-refuseCurrent(()=>assertQuestingEnterpriseTrackedInput('unreviewed',actualCase.row,actualCase.anchor,actualCase.bytes));
+  refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,actualCase.row,actualCase.anchor,raw,questingNative,realCurrentSource));
+refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,{...actualCase.row,mode:actualCase.row.mode==='100644'?'100755':'100644'},actualCase.anchor,actualCase.bytes,questingNative,realCurrentSource));
+refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,actualCase.row,{...actualCase.anchor,blob:'0'.repeat(40)},actualCase.bytes,questingNative,realCurrentSource));
+refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(actualCase.file,actualCase.row,actualCase.anchor,actualCase.bytes,Object.freeze({...questingNative}),realCurrentSource));
+refuseCurrent(()=>assertQuestingEnterpriseTrackedInput('unreviewed',actualCase.row,actualCase.anchor,actualCase.bytes,questingNative,realCurrentSource));
+assert(receiptSample,'Exercise actual current bytes that differ from the original declaration');
+refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(receiptSample.file,receiptSample.row,receiptSample.anchor,receiptSample.bytes,questingNative));
+for(const forged of[{...realCurrentSource},JSON.parse(JSON.stringify(realCurrentSource)),Object.freeze({...realCurrentSource,revision:'0'.repeat(40)})]){
+  refuseCurrent(()=>assertQuestingEnterpriseTrackedInput(receiptSample.file,receiptSample.row,receiptSample.anchor,receiptSample.bytes,questingNative,forged));
+  refuseCurrent(()=>assertQuestingEnterpriseStable(forged));
+}
+assertQuestingEnterpriseStable(realCurrentSource);
 refuseCurrent(()=>{actualCase.admitted.nativeAdmission=true;});
 console.log(JSON.stringify({phase:'BUSINESS_DESK_COMBINED_NATIVE_SOURCE_GUARDS',source:current.authoredRevision,sourceCatalog:data.sourceRevision,
   parentTransitions:Object.fromEntries(Object.entries(parents.parentPaths).map(([name,rows])=>[name,rows.length])),currentRelations,checks,refusals,
