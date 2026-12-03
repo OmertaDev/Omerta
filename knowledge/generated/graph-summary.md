@@ -4,15 +4,15 @@
 
 ## Census
 
-19,655 nodes and 78,085 edges at `845954ef94d5`.
+19,663 nodes and 78,144 edges at `650cd2330f57`.
 
 ### Nodes
 
 | Type | Count |
 |---|---:|
-| Artifact | 7997 |
-| Command | 326 |
-| Commit | 6029 |
+| Artifact | 7998 |
+| Command | 329 |
+| Commit | 6032 |
 | Contract | 156 |
 | Document | 982 |
 | Domain | 13 |
@@ -25,26 +25,26 @@
 | Subsystem | 8 |
 | Table | 586 |
 | TestSuite | 1232 |
-| Workflow | 9 |
+| Workflow | 10 |
 
 ### Edges
 
 | Type | Count |
 |---|---:|
-| BELONGS_TO | 6192 |
-| CHANGED | 30628 |
-| CONTAINS | 8018 |
-| DECLARES | 326 |
+| BELONGS_TO | 6193 |
+| CHANGED | 30639 |
+| CONTAINS | 8019 |
+| DECLARES | 329 |
 | DEFINED_IN | 1823 |
 | DEPENDS_ON | 69 |
-| EXECUTES | 1284 |
+| EXECUTES | 1323 |
 | HANDLED_BY | 956 |
-| HAS_COMMIT | 6029 |
+| HAS_COMMIT | 6032 |
 | IMPLEMENTS | 124 |
 | IMPORTS | 9622 |
 | INHERITS | 47 |
 | REFERENCES | 4066 |
-| REPRESENTS | 2847 |
+| REPRESENTS | 2848 |
 | TESTS | 2661 |
 | TRACKS | 126 |
 | USES_TABLE | 3267 |

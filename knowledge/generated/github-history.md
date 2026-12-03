@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `845954ef94d5`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `650cd2330f57`.
 
 ## Repository
 
@@ -9,7 +9,7 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6029 |
+| Commits in clone | 6032 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
@@ -19,7 +19,7 @@
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4841 |
+| OmertaDev | 4844 |
 | crvydev | 647 |
 | github-actions[bot] | 157 |
 | Claude | 156 |
@@ -34,19 +34,19 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1000 | historical |
-| knowledge/generated/graph-summary.md | 1000 | historical |
-| knowledge/generated/graph.json | 1000 | historical |
-| knowledge/generated/inventory.md | 1000 | historical |
+| knowledge/generated/github-history.md | 1001 | historical |
+| knowledge/generated/graph-summary.md | 1001 | historical |
+| knowledge/generated/graph.json | 1001 | historical |
+| knowledge/generated/inventory.md | 1001 | historical |
 | [SPEC.md](../../SPEC.md) | 676 | yes |
-| [public/index.html](../../public/index.html) | 553 | yes |
+| [public/index.html](../../public/index.html) | 554 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
 | [src/server.js](../../src/server.js) | 472 | yes |
-| knowledge/generated/documents.md | 428 | historical |
+| knowledge/generated/documents.md | 429 | historical |
 | [schema.sql](../../schema.sql) | 388 | yes |
-| [package.json](../../package.json) | 382 | yes |
-| knowledge/generated/modules.md | 333 | historical |
-| knowledge/generated/graph.mmd | 262 | historical |
+| [package.json](../../package.json) | 383 | yes |
+| knowledge/generated/modules.md | 334 | historical |
+| knowledge/generated/graph.mmd | 263 | historical |
 | [BALANCE.md](../../BALANCE.md) | 258 | yes |
 | [test/gates.js](../../test/gates.js) | 230 | yes |
 | [src/game.js](../../src/game.js) | 202 | yes |
