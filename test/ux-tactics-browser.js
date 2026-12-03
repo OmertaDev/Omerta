@@ -71,7 +71,9 @@ try {
     assert.deepEqual(retiredRequests, [], 'The live shell never downloads retired planning assets.');
   };
   const openJobs = async () => {
+    const blockDone = page.waitForRequest(request => request.url().includes('/v1/block') && request.method() === 'GET').then(request => request.response());
     await openTab(page, 'streets');
+    await blockDone;
     await page.locator('#tab-streets .noir-job-card').first().waitFor();
     const fullBook = page.locator('#tab-streets details[data-sect="crimes-all"]');
     if (await fullBook.count() && !await fullBook.evaluate(node => node.open)) await fullBook.locator(':scope > summary').click();
