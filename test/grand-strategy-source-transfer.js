@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { crimeMinigameActual } from '../tools/crime-minigame-source-compatibility.js';
+import { retroUiActual } from '../tools/retro-ui-source-compatibility.js';
 import { AGE_REMOVAL_SOURCE, ageRemovalHistoricalRecord } from '../tools/age-removal-source-transfer.js';
 import { NATIVE_GARAGE_PREDECESSOR, assertNativeGarageCurrentSource, nativeGarageActual,
   nativeGarageHistoricalInput, nativeGarageHistoricalEntry } from '../tools/native-garage-source-transfer.js';
@@ -106,7 +107,7 @@ for (const [file, row] of Object.entries(source.files)) {
   assert.throws(() => grandStrategyHistoricalInput(file, invalid), /Lossless UTF-8/); refusals += 2;
 }
 const observedFile = 'public/index.html', observed = grandStrategyActual(observedFile);
-const currentObserved = crimeMinigameActual(observedFile);
+const currentObserved = retroUiActual(observedFile);
 const priorObserved = grandStrategyHistoricalRecord(observedFile, observed);
 for (const file of ['public/index.html', 'public/sw.js', 'src/server.js']) {
   const actual = grandStrategyActual(file), pin = AGE_REMOVAL_SOURCE.files[file].baseline;

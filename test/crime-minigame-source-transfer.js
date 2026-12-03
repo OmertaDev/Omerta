@@ -9,6 +9,7 @@ import { CRIME_MINIGAME_SOURCE as source, CRIME_MINIGAME_PREDECESSOR, CRIME_MINI
   qualifyCrimeMinigameRelease, crimeMinigameSourceDataBytes, crimeMinigameActual,
   qualifyCrimeMinigameSource, crimeMinigameHistoricalInput, crimeMinigameHistoricalEntry,
   crimeMinigameHistoricalRecord } from '../tools/crime-minigame-source-compatibility.js';
+import { retroUiActual } from '../tools/retro-ui-source-compatibility.js';
 import { NATIVE_GARAGE_SOURCE, nativeGarageActual, nativeGarageHistoricalInput, nativeGarageHistoricalRecord } from '../tools/native-garage-source-transfer.js';
 import { grandStrategyActual } from '../tools/grand-strategy-source-transfer.js';
 
@@ -126,7 +127,7 @@ try {
 // Refusal controls use an isolated real index/worktree, leaving the caller untouched.
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'omerta-crime-source-'));
 try {
-  const file = 'public/index.html', actual = crimeMinigameActual(file);
+  const file = 'public/index.html', actual = retroUiActual(file);
   const environment = { ...process.env, GIT_DIR: git('rev-parse', '--absolute-git-dir').trim(),
     GIT_WORK_TREE: temporary, GIT_INDEX_FILE: path.join(temporary, 'reviewed-index') };
   execFileSync('git', ['--no-replace-objects', 'read-tree', 'HEAD'], { cwd: temporary, env: environment, windowsHide: true });

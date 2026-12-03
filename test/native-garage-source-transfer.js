@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { crimeMinigameActual } from '../tools/crime-minigame-source-compatibility.js';
+import { retroUiActual } from '../tools/retro-ui-source-compatibility.js';
 import { NATIVE_GARAGE_SOURCE as source, NATIVE_GARAGE_SCOPE, NATIVE_GARAGE_GENERATED_FILES,
   assertNativeGarageCurrentSource, nativeGarageActual, qualifyNativeGarageSource,
   nativeGarageHistoricalInput, nativeGarageHistoricalEntry, nativeGarageHistoricalRecord } from '../tools/native-garage-source-transfer.js';
@@ -67,7 +68,7 @@ for (const file of Object.keys(source.additions)) {
 assert.strictEqual(nativeGarageHistoricalInput('src/unreviewed.js', 'arbitrary'), 'arbitrary');
 
 const observedFile = 'public/index.html', observed = nativeGarageActual(observedFile);
-const currentObserved = crimeMinigameActual(observedFile);
+const currentObserved = retroUiActual(observedFile);
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'omerta-native-source-'));
 const moduleUrl = new URL('../tools/native-garage-source-transfer.js', import.meta.url).href;
 const wrappedRead = spawnSync(process.execPath, ['--input-type=module', '-e',

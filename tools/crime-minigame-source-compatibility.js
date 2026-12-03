@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { CRIME_MINIGAME_SOURCE as source, CRIME_MINIGAME_SOURCE_SHA256 } from './crime-minigame-source-data.js';
+import { RETRO_UI_SOURCE, RETRO_UI_GENERATED_FILES, qualifyRetroUiRelease,
+  retroUiHistoricalInput, retroUiHistoricalEntry, retroUiHistoricalRecord } from './retro-ui-source-compatibility.js';
 
 // Historical fixtures project later reads. Actual-current admission must keep
 // reading the real file, with all HEAD/index/hash checks applied independently.
@@ -67,8 +69,15 @@ export function qualifyCrimeMinigameRelease() {
   assert.deepEqual(Object.keys(source.files), changed('M'), 'Every modified successor domain has an exact inverse');
   assert.deepEqual(Object.keys(source.additions), changed('A'), 'Every successor addition has an exact full-source pin');
   assert.deepEqual(changed('DRTCUXB'), [], 'No unreviewed deletion, rename, type change or conflict');
+  qualifyRetroUiRelease();
+  const allowedRetro = new Set([
+    ...Object.keys(RETRO_UI_SOURCE.files || {}),
+    ...Object.keys(RETRO_UI_SOURCE.additions || {}),
+    ...RETRO_UI_GENERATED_FILES,
+  ]);
   assert(git('diff', '--no-renames', '--name-only', '-z', source.revision, 'HEAD').split('\0')
-    .filter(Boolean).every((file) => excluded.has(file)), 'No authored changes may follow the fixed successor candidate');
+    .filter(Boolean).every((file) => excluded.has(file) || allowedRetro.has(file)),
+    'No unreviewed authored changes may follow the fixed successor candidate');
   assert.equal(fs.readFileSync('tools/crime-minigame-source-data.js', 'utf8').replaceAll('\r\n', '\n'),
     crimeMinigameSourceDataBytes(source), 'The generated self-reference is exact data only');
   return Object.freeze({ files: Object.freeze([...Object.keys(source.files), ...Object.keys(source.additions)]), ...flags });
@@ -76,21 +85,29 @@ export function qualifyCrimeMinigameRelease() {
 export function crimeMinigameActual(file) {
   definition(); assert(owned(file), 'Only explicitly pinned crime-minigame source domains');
   const pin = source.files[file]?.current || source.additions[file];
-  const head = git('ls-tree', 'HEAD', '--', file).trim(), index = git('ls-files', '--stage', '--', file).trim();
-  assert.equal(head, entry(file, pin, 'tree'), 'Genuine current HEAD must equal the reviewed minigame successor');
-  assert.equal(index, entry(file, pin, 'index'), 'Genuine stage-zero index must equal the reviewed minigame successor');
-  const stat = fs.lstatSync(file), physical = readActualPhysical(file);
+  const rawHead = git('ls-tree', 'HEAD', '--', file).trim(), rawIndex = git('ls-files', '--stage', '--', file).trim();
+  const stat = fs.lstatSync(file);
   assert(stat.isFile() && !stat.isSymbolicLink(), 'Regular physical reviewed source required');
-  const committed = execFileSync('git', ['--no-replace-objects', 'show', 'HEAD:' + file], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const descriptor = fs.openSync(file, 'r');
+  let rawPhysical;
+  try { rawPhysical = readActualPhysical(descriptor); } finally { fs.closeSync(descriptor); }
+  const rawCommitted = execFileSync('git', ['--no-replace-objects', 'show', 'HEAD:' + file], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const match = rawHead.match(/^(100644|100755) blob ([a-f0-9]{40})\t/);
+  assert(match, 'Genuine current HEAD must equal the reviewed minigame successor');
+  const actual = retroUiHistoricalRecord(file, { head: { mode: match[1], blob: match[2] },
+    index: rawIndex, committed: rawCommitted, physical: rawPhysical, regular: stat.isFile(), symbolic: stat.isSymbolicLink() });
+  const { index, committed, physical } = actual;
+  assert.equal(entry(file, actual.head, 'tree'), entry(file, pin, 'tree'), 'Genuine current HEAD must equal the reviewed minigame successor');
+  assert.equal(index, entry(file, pin, 'index'), 'Genuine stage-zero index must equal the reviewed minigame successor');
   fingerprint(committed, pin);
   const current = canonical(committed);
   assert(current && !committed.includes(13), 'Canonical committed LF UTF-8 source');
   assert(physical.equals(committed) || physical.equals(Buffer.from(current.lf.replaceAll('\n', '\r\n'))),
     'Physical source must equal whole current HEAD in LF or uniform CRLF');
-  return { head: { mode: pin.mode, blob: pin.blob }, index, committed, physical,
-    regular: stat.isFile(), symbolic: stat.isSymbolicLink() };
+  return actual;
 }
 export function qualifyCrimeMinigameSource(file, input) {
+  input = retroUiHistoricalInput(file, input);
   assert.equal(arguments.length, 2); definition(); assert(known(file), 'No predecessor reconstruction for added or unknown source');
   const current = canonical(input); assert(current, 'Uniform complete LF/CRLF source required');
   const row = source.files[file]; fingerprint(current.lf, row.current);
@@ -108,6 +125,7 @@ export function qualifyCrimeMinigameSource(file, input) {
 }
 // Unknown, older and malformed inputs remain raw for the original strict readers.
 export function crimeMinigameHistoricalInput(file, input) {
+  input = retroUiHistoricalInput(file, input);
   if (!known(file)) return input;
   const current = canonical(input);
   if (!current || sha(current.lf) !== source.files[file].current.sha256) return input;
@@ -116,6 +134,7 @@ export function crimeMinigameHistoricalInput(file, input) {
 }
 export function crimeMinigameHistoricalEntry(file, input, kind) {
   assert(kind === 'tree' || kind === 'index');
+  input = retroUiHistoricalEntry(file, input, kind);
   if (!known(file)) return input;
   const expected = entry(file, source.files[file].current, kind);
   if (input !== expected && input !== expected + '\n') return input;
@@ -124,6 +143,7 @@ export function crimeMinigameHistoricalEntry(file, input, kind) {
 }
 export function crimeMinigameHistoricalRecord(file, actual) {
   assert.equal(arguments.length, 2);
+  actual = retroUiHistoricalRecord(file, actual);
   if (!known(file)) return actual;
   definition();
   const row = source.files[file], genuine = crimeMinigameActual(file);
