@@ -4,48 +4,48 @@
 
 ## Census
 
-19,502 nodes and 77,460 edges at `d825b1399b78`.
+19,389 nodes and 74,515 edges at `5ef97fb38331`.
 
 ### Nodes
 
 | Type | Count |
 |---|---:|
-| Artifact | 7951 |
-| Command | 326 |
-| Commit | 5964 |
+| Artifact | 7024 |
+| Command | 319 |
+| Commit | 5966 |
 | Contract | 156 |
 | Document | 980 |
 | Domain | 13 |
-| ExternalDependency | 45 |
-| HistoricalArtifact | 439 |
+| ExternalDependency | 37 |
+| HistoricalArtifact | 1368 |
 | Module | 624 |
 | PullRequest | 126 |
 | Repository | 1 |
 | Route | 1081 |
 | Subsystem | 8 |
 | Table | 586 |
-| TestSuite | 1193 |
-| Workflow | 9 |
+| TestSuite | 1093 |
+| Workflow | 7 |
 
 ### Edges
 
 | Type | Count |
 |---|---:|
-| BELONGS_TO | 6148 |
-| CHANGED | 30365 |
-| CONTAINS | 7972 |
-| DECLARES | 326 |
+| BELONGS_TO | 5230 |
+| CHANGED | 31373 |
+| CONTAINS | 7045 |
+| DECLARES | 319 |
 | DEFINED_IN | 1823 |
 | DEPENDS_ON | 69 |
-| EXECUTES | 1284 |
+| EXECUTES | 1202 |
 | HANDLED_BY | 956 |
-| HAS_COMMIT | 5964 |
+| HAS_COMMIT | 5966 |
 | IMPLEMENTS | 124 |
-| IMPORTS | 9529 |
+| IMPORTS | 7686 |
 | INHERITS | 47 |
-| REFERENCES | 3996 |
-| REPRESENTS | 2806 |
-| TESTS | 2658 |
+| REFERENCES | 3918 |
+| REPRESENTS | 2704 |
+| TESTS | 2660 |
 | TRACKS | 126 |
 | USES_TABLE | 3267 |
 
