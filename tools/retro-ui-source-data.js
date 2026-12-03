@@ -3,8 +3,8 @@ const freeze = value => { if (value && typeof value === "object") { Object.value
 export const RETRO_UI_SOURCE = freeze({
   "status": "SEALED",
   "phase": "EXACT_RETRO_UI_SOURCE_COMPARISON_ONLY",
-  "revision": "957f44311a3186048d4588660eaf0d4d592cad04",
-  "tree": "c4cb05222355911ffc71aaee0ce32fe05ef55903",
+  "revision": "d8ae2cba41e348da9c6890a543c77bf6767a5a7e",
+  "tree": "2081c3a7fae64d3637279f71e6c03004850b1150",
   "predecessor": "83baa47c51c00ec16ac982aa751ee0c1cb6e00c7",
   "predecessorTree": "6aafe091338ca76f50b1c65bae0c43b1326751e1",
   "files": {
@@ -2064,6 +2064,32 @@ export const RETRO_UI_SOURCE = freeze({
         }
       ]
     },
+    "tools/native-garage-enterprise-source.js": {
+      "current": {
+        "mode": "100644",
+        "blob": "9e539851c0f9e7f5c93c5986bdd7fa5f21eda047",
+        "bytes": 4052,
+        "sha256": "15d4ec588f26e5faca350bd90cb37dcefafa206ec4126163e101f7ddc445ddee"
+      },
+      "baseline": {
+        "mode": "100644",
+        "blob": "ad95d4efb8551f60fcc3a1ff18663202bcf2eea4",
+        "bytes": 3167,
+        "sha256": "f56586cc88c39644bb8405db7eb16356373ab10a255a31830248bfea58409c17"
+      },
+      "inverses": [
+        {
+          "at": 327,
+          "current": "import { RETRO_UI_SOURCE, retroUiActual, retroUiHistoricalInput } from './retro-ui-source-compatibility.js';\n",
+          "baseline": ""
+        },
+        {
+          "at": 1147,
+          "current": "  const retroRow = RETRO_UI_SOURCE.files?.[file];\n  if (retroRow && sha(bytes) === retroRow.current.sha256 && blob(bytes) === retroRow.current.blob) {\n    const actualRetro = retroUiActual(file);\n    assert.equal(current.type, 'blob');\n    assert.equal(current.mode, actualRetro.head.mode);\n    assert.equal(current.blob, actualRetro.head.blob);\n    assert(bytes.equals(actualRetro.committed), 'Enterprise execution must use the complete genuine retro UI successor');\n    const restored83 = Buffer.from(retroUiHistoricalInput(file, bytes.toString('utf8')));\n    current = { ...current, mode: retroRow.baseline.mode, blob: retroRow.baseline.blob };\n    bytes = restored83;\n    if (sha(bytes) === expected.sha256 && blob(bytes) === expected.blob) return { current, bytes };\n  }\n",
+          "baseline": ""
+        }
+      ]
+    },
     "tools/native-garage-source-transfer.js": {
       "current": {
         "mode": "100644",
@@ -2364,4 +2390,4 @@ export const RETRO_UI_SOURCE = freeze({
     }
   }
 });
-export const RETRO_UI_SOURCE_SHA256 = '7f2d4a548b4d5304f9843137bdb6bf967f67b63e52fda88941e1b3034b201014';
+export const RETRO_UI_SOURCE_SHA256 = 'fa14e9b3475873ebc4d9d72002606ec3af9b9c48c3f55927c8132b6be4835f43';
