@@ -507,7 +507,7 @@ try {
   const fixtureCode = '0x60016000', fixtureRuntimeHash = keccak256(fixtureCode);
   process.env.STREET_DEED_RUNTIME_HASH = fixtureRuntimeHash; process.env.CHAIN_CONFIRMATIONS = '5';
   const { requestDeedWithdraw,markDeedExtracted,recordDeedTransfer,reimportDeed,sweepDeedVouchers,recoverStrandedDeed,
-    readDeedClaimQuote,deedTokenId,DEED_VOUCHER_TYPES,GAMEPLAY_DEED_VOUCHER_TYPES } = await import('../src/chain.js');
+    readDeedClaimQuote,deedAdmissionConfig,deedTokenId,DEED_VOUCHER_TYPES,GAMEPLAY_DEED_VOUCHER_TYPES } = await import('../src/chain.js');
   const { privateKeyToAccount } = await import('viem/accounts');
   const issuerActor = await actor('Home Chain Issuer'), receiverActor = await actor('Home Chain Receiver');
   const issuer = issuerActor.account, receiver = receiverActor.account;
@@ -520,7 +520,7 @@ try {
   const originalToken = (await chainRow()).home_authority_token, fixtureTokenId = deedTokenId(chainName);
   assert.equal((await chainRow()).issuance_kind, 'gameplay');
   let fixtureBlock = 100n, fixtureTransaction = 0, fixtureIssued = false, fixtureOwner = null, fixtureDistrict;
-  const fixtureTimestamp = BigInt(Math.floor(Date.now() / 1000));
+  let fixtureTimestamp = BigInt(Math.floor(Date.now() / 1000));
   const fixtureUsedNonces = new Set(), hash = value => keccak256(stringToHex('home-chain-fixture:' + value));
   const blockHash = number => hash('block:' + number), missingTokenAbi = [
     { type: 'error', name: 'ERC721NonexistentToken', inputs: [{ name: 'tokenId', type: 'uint256' }] },
@@ -587,21 +587,61 @@ try {
   fixtureUsedNonces.add(String(voucher.nonce)); const extractedToken = (await chainRow()).home_authority_token;
   assert.notEqual(extractedToken,reservedToken);
   await markDeedExtracted(app.pool,firstExtraction); assert.equal((await chainRow()).home_authority_token,extractedToken,'Repeated extraction does not create a fake ownership event.');
+  const transferNotices = async characterId => (await app.pool.query('SELECT id,payload FROM notifications WHERE character_id=$1 AND type=$2 ORDER BY id', [characterId,'deed_transferred'])).rows;
+  assert.deepEqual(await transferNotices(issuerActor.id), []);
   const firstTransfer = event({ from: issuerWallet, to: receiverWallet });
   await recordDeedTransfer(app.pool,firstTransfer); fixtureOwner = receiverWallet; const transferredToken = (await chainRow()).home_authority_token;
   assert.notEqual(transferredToken,extractedToken);
+  const firstTransferNotices = await transferNotices(issuerActor.id);
+  assert.equal(firstTransferNotices.length,1); assert.equal(typeof firstTransferNotices[0].id,'string'); assert(firstTransferNotices[0].id.length > 0);
   await recordDeedTransfer(app.pool,firstTransfer); assert.equal((await chainRow()).home_authority_token,transferredToken);
+  assert.deepEqual(await transferNotices(issuerActor.id),firstTransferNotices,'Transfer replay preserves the exact once-only notification and its ID.');
   const firstBurn = event({ from: receiverWallet }); firstBurn.ref = firstBurn.transactionHash + ':' + firstBurn.logIndex;
   fixtureOwner = null; await reimportDeed(app.pool,firstBurn,{reader});
   const returned = await chainRow(); assert.equal(returned.account_id,receiver); assert.notEqual(returned.home_authority_token,transferredToken);
   const expiry = await requestDeedWithdraw(app.pool,receiver,receiverWallet,{attest:true,reader}), expiringToken = (await chainRow()).home_authority_token;
+  const sweepGrace = Number(process.env.VOUCHER_RECLAIM_GRACE_SEC || 3600);
+  const nonceReader = { nonceState: async (nonce, deadline) => {
+    const snapshot = await reader(chainName,fixtureDistrict,{mode:'remint',nonce}), observedDomain = deedAdmissionConfig();
+    assert.equal(snapshot.chainId,observedDomain.chainId); assert.equal(snapshot.contract,observedDomain.verifyingContract); assert.equal(snapshot.runtimeHash,observedDomain.runtimeHash);
+    return { used:snapshot.usedNonce, expired:BigInt(snapshot.timestamp) > BigInt(deadline) + BigInt(sweepGrace), domain:observedDomain };
+  } };
+  const remainsPending = async result => {
+    assert.equal(result.cleared,0); const pending = await chainRow();
+    assert.equal(pending.onchain_token_id,expiry.tokenId); assert.equal(pending.home_authority_token,expiringToken);
+    assert.equal((await app.pool.query('SELECT status FROM vouchers WHERE id=$1',[expiry.id])).rows[0].status,'signed');
+  };
+  await remainsPending(await sweepDeedVouchers(app.pool,nonceReader));
+  // Historical-expiry assistance only: a SQL-only deadline edit must remain refused.
   await app.pool.query('UPDATE vouchers SET deadline=0 WHERE id=$1', [expiry.id]);
-  const swept = await sweepDeedVouchers(app.pool,{usedNonce:async nonce => (await reader(chainName,fixtureDistrict,{mode:'remint',nonce})).usedNonce}); assert.equal(swept.cleared,1);
+  await remainsPending(await sweepDeedVouchers(app.pool,nonceReader));
+  const expiredPayload = JSON.parse((await app.pool.query('SELECT signed_payload FROM vouchers WHERE id=$1',[expiry.id])).rows[0].signed_payload);
+  assert.equal(expiredPayload.route,'remint'); assert.equal(expiredPayload.primaryType,'DeedVoucher');
+  const historicalDeadline = Number(fixtureTimestamp) - sweepGrace - 60;
+  expiredPayload.voucher.deadline = String(historicalDeadline);
+  const expiredMessage = { ...expiredPayload.voucher, nonce:BigInt(expiredPayload.voucher.nonce), deadline:BigInt(expiredPayload.voucher.deadline) };
+  expiredPayload.signature = await privateKeyToAccount(process.env.VOUCHER_SIGNER_PK).signTypedData({
+    domain:expiredPayload.domain,types:DEED_VOUCHER_TYPES,primaryType:expiredPayload.primaryType,message:expiredMessage });
+  assert.equal((await recoverTypedDataAddress({domain:expiredPayload.domain,types:DEED_VOUCHER_TYPES,
+    primaryType:expiredPayload.primaryType,message:expiredMessage,signature:expiredPayload.signature})).toLowerCase(),
+    privateKeyToAccount(process.env.VOUCHER_SIGNER_PK).address.toLowerCase());
+  await app.pool.query('UPDATE vouchers SET deadline=$2,signed_payload=$3 WHERE id=$1',[expiry.id,historicalDeadline,JSON.stringify(expiredPayload)]);
+  await remainsPending(await sweepDeedVouchers(app.pool,{nonceState:async (...args) => {
+    const observed = await nonceReader.nonceState(...args); return {...observed,domain:{...observed.domain,runtimeHash:'0x'+'ab'.repeat(32)}};
+  }}));
+  fixtureUsedNonces.add(String(expiry.nonce));
+  try { await remainsPending(await sweepDeedVouchers(app.pool,nonceReader)); } finally { fixtureUsedNonces.delete(String(expiry.nonce)); }
+  const confirmedTimestamp = fixtureTimestamp; fixtureTimestamp = BigInt(historicalDeadline);
+  try { await remainsPending(await sweepDeedVouchers(app.pool,nonceReader)); } finally { fixtureTimestamp = confirmedTimestamp; }
+  const swept = await sweepDeedVouchers(app.pool,nonceReader); assert.equal(swept.cleared,1);
   const cleared = await chainRow(); assert.equal(cleared.onchain_token_id,null); assert.notEqual(cleared.home_authority_token,expiringToken);
   const stranded = await requestDeedWithdraw(app.pool,receiver,receiverWallet,{attest:true,reader});
   await markDeedExtracted(app.pool,extracted(stranded)); fixtureOwner = receiverWallet; fixtureUsedNonces.add(String(stranded.nonce));
   const unlinked = '0x' + crypto.randomBytes(20).toString('hex');
   await recordDeedTransfer(app.pool,event({from:receiverWallet,to:unlinked})); fixtureOwner = unlinked;
+  const nextTransferNotices = await transferNotices(receiverActor.id);
+  assert.equal(nextTransferNotices.length,1); assert.equal(typeof nextTransferNotices[0].id,'string'); assert(nextTransferNotices[0].id.length > 0);
+  assert.notEqual(nextTransferNotices[0].id,firstTransferNotices[0].id,'Distinct transfers have distinct notification IDs.');
   const strandedBurn = event({from:unlinked}), strandedRef = strandedBurn.transactionHash + ':' + strandedBurn.logIndex;
   strandedBurn.ref = strandedRef; fixtureOwner = null; await reimportDeed(app.pool,strandedBurn,{reader});
   await app.pool.query('UPDATE deed_reimports SET created_at=$2 WHERE ref=$1', [strandedRef,new Date(0)]);

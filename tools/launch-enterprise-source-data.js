@@ -18,9 +18,9 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       },
       "current": {
         "mode": "100644",
-        "blob": "76ea4665324d92732fe54e0d8a03dda651169bd4",
-        "sha256": "54dd886adfe6eea1e233ff836013bedef088c0c3433d6356c8f2f5fd7aafb402",
-        "bytes": 14059
+        "blob": "a6c97c2d09b43e3fda3fcbd97bd05eaf690da591",
+        "sha256": "46bc01e9123d69c6a8ba9b06e8915aa94bf44a9cdf1961ca2971635696b98eef",
+        "bytes": 14218
       }
     },
     {
@@ -93,9 +93,9 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       },
       "current": {
         "mode": "100644",
-        "blob": "889c851cc0de239c16768f895e76bfab7c22dbfc",
-        "sha256": "f4f665933d01f0f21093df572937613038935ccd85ea3776a34609039cec14c9",
-        "bytes": 157392
+        "blob": "51feca5b10961a673408f71ee0fde2b4d12ffd9b",
+        "sha256": "8ceba521ff3a8655a7175bed2f03f53f0c0803b1f01386ec673243194b2f6e82",
+        "bytes": 157406
       }
     },
     {
@@ -216,6 +216,21 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
         "blob": "6f3940d87f4a54d91c51946b24c0e40c9ad0e8f5",
         "sha256": "21255d4abdbe68cce4c2922f7677a11d422c569dbb0566cb12403bfb58e3dbb4",
         "bytes": 38049
+      }
+    },
+    {
+      "file": "test/businessdesk-combined-native-provenance.js",
+      "before": {
+        "mode": "100644",
+        "blob": "0241c03cba7a26615f644d1fea8c8e44de2be725",
+        "sha256": "57b040cc03c9ca24b57b8801a76b501e5d49afda71b918a11ca90a999fb68c17",
+        "bytes": 16054
+      },
+      "current": {
+        "mode": "100644",
+        "blob": "b5530ef02328eae83b0fd6b5ff8af94964ea7fb2",
+        "sha256": "3bcccdb09caca5f7ec725e5a2a1a315b46f642596a1e475eadf51634ecf178b3",
+        "bytes": 17222
       }
     },
     {
@@ -455,9 +470,9 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       },
       "current": {
         "mode": "100644",
-        "blob": "691d6f9d5af4799b7026ed6cb9f3d33aede5afbf",
-        "sha256": "cdf49abbd30f3d91855e0ee1424c11e1ee46dc416e37e3bdd9ad001c25f953fe",
-        "bytes": 19369
+        "blob": "bad53ecc949362f202c468de119c6ceb242b2299",
+        "sha256": "f5013b2c37868cc94536e608d711aeb8df194ed5ad004a4470eec526cb2a792e",
+        "bytes": 19422
       }
     }
   ],
@@ -466,18 +481,18 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       "file": "test/deed-primary-native-catalog-guard.js",
       "current": {
         "mode": "100644",
-        "blob": "6eafa9158ce878c1bdf03f6e63b0aeb7f06eea28",
-        "sha256": "9a9fe03d617d61c71b246514bfbf1f7604f16867b81131bc752a5f12f51f6775",
-        "bytes": 10224
+        "blob": "0612e88bf70a02dd4328af97e0a0401ae556f99c",
+        "sha256": "8540f19b65ad9b5cde911a506106d984e73c977c55425e13837ace19590814c5",
+        "bytes": 16145
       }
     },
     {
       "file": "test/launch-integration-source-transfer.js",
       "current": {
         "mode": "100644",
-        "blob": "837fccd7423dd73b19258151dd5004ab621fd32c",
-        "sha256": "b2851546210a6c8f43cf331f9e6fc9db436c66454149f9a4cff16728f7b3e98b",
-        "bytes": 14678
+        "blob": "b5b24350b21071348004fb999a381ec13718fae3",
+        "sha256": "38f13c43abc78cc9b822be21b97f1862bf7375704355621c136f6adc64eb984a",
+        "bytes": 15748
       }
     },
     {
@@ -493,18 +508,18 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       "file": "tools/deed-primary-native-catalog.js",
       "current": {
         "mode": "100644",
-        "blob": "b5ba572a4e679f03ad1afb58014179feb3f2d653",
-        "sha256": "d27cd44237f395299d77d2b66e69581f8415e75abf81ae48b265d28722b48bfa",
-        "bytes": 34198
+        "blob": "ac9d3a5fc08b60fb7edc88886feb67620cd7280f",
+        "sha256": "0b4bf607a92067139e5d0a28c9ff854b62c561e33356a8f37c48341973a0981f",
+        "bytes": 37475
       }
     },
     {
       "file": "tools/launch-integration-source-transfer.js",
       "current": {
         "mode": "100644",
-        "blob": "da3788b9c93c956bbf91daf6a9e13dd1b8ef34cb",
-        "sha256": "5bc07319b3f8523dfc787d99e1ade23fb3cadff1b9e2051cd40e723361a7a01e",
-        "bytes": 18926
+        "blob": "17451455c8f266307ad0cc8044ade763c40962a0",
+        "sha256": "dbf08eee52575904bf5b17745cf09c2b4bfad18e21c810f971bae1c4ac13f3e5",
+        "bytes": 19277
       }
     }
   ],
@@ -517,9 +532,9 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
       "file": "test/launch-enterprise-source-transfer.js",
       "current": {
         "mode": "100644",
-        "blob": "bae4ef33464731907aaf9c00bc3ef070690840df",
-        "sha256": "77d7bfd5b60f24f62b115934c23447590200bb1cc90d22b0fcea59cf57eebc55",
-        "bytes": 12531
+        "blob": "fbdab9ae901bfa92f66f17bb40b5b66ca278076c",
+        "sha256": "d1f0701311be2dfb0e18f08150d4b6649e91ed35c88ba0ab0570b634f02c492a",
+        "bytes": 12762
       }
     }
   ],
@@ -2450,4 +2465,4 @@ export const LAUNCH_ENTERPRISE_SOURCE = freeze({
     "tools/ui-trim-source-transfer.js"
   ]
 });
-export const LAUNCH_ENTERPRISE_SOURCE_SHA256 = 'c82c4487918312f310f9a97bad2ad708dd25e1abc8a291a591aeaa7c39e63498';
+export const LAUNCH_ENTERPRISE_SOURCE_SHA256 = '424167ba4ee28505b0391d764f2ba03e6b8a90e201e67d123d43748e575537d7';

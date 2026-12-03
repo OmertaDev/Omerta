@@ -17,16 +17,19 @@ export const LAUNCH_INTEGRATION_REVIEWED_PRODUCT_PATHS = Object.freeze([
   'tools/market-v2-deployment-plan.js',
 ]);
 export const LAUNCH_INTEGRATION_AUTHORED_PATHS = Object.freeze([
+  '.github/workflows/forge.yml',
   'test/audit/deed-reimport-order.js', 'tools/deed-quest-source-transfer.js',
+  'test/businessdesk-combined-native-provenance.js', 'src/chain.js',
   'tools/deed-primary-native-catalog.js', 'test/deed-primary-native-catalog-guard.js',
   'test/enterprise-release-phase2-migration-catalog.js', 'test/task-puzzle-native-catalog-guard.js',
   'test/task-puzzle-native-integration-guard.js', 'test/phase2-postgres.js', 'test/director-migration.js',
   'tools/questing-ux-release-phase2-native-catalog.js', 'tools/questing-enterprise-catalog.js',
   'omerta-contracts/test/audit/ComprehensiveCoreAudit.t.sol', 'test/city-home-interiors-api.js',
-  'tools/pgquery.js',
+  'tools/pgquery.js', 'tools/dexbot-e2e.js',
   'test/deeddiscovery-postgres.js',
   '.github/workflows/ui-trim-source.yml',
   'test/deeds-supply-postgres.js',
+  'test/lib/ux-opening-live-browser.js',
   'test/ux-tactics-browser.js', 'test/native-garage-enterprise-source.js',
   'test/grand-strategy-source-transfer.js', 'test/launch-integration-source-transfer.js',
   'test/crime-minigame-source-transfer.js', 'test/native-garage-source-transfer.js',
@@ -44,14 +47,16 @@ const generated = Object.freeze([
 const metadata = 'tools/launch-integration-source-data.js';
 const projectedPaths = Object.freeze([...LAUNCH_INTEGRATION_REVIEWED_PRODUCT_PATHS,
   'test/audit/deed-reimport-order.js', 'tools/deed-quest-source-transfer.js',
+  'test/businessdesk-combined-native-provenance.js', 'src/chain.js',
   'test/enterprise-release-phase2-migration-catalog.js', 'test/task-puzzle-native-catalog-guard.js',
   'test/task-puzzle-native-integration-guard.js', 'test/director-migration.js',
   'tools/questing-ux-release-phase2-native-catalog.js', 'tools/questing-enterprise-catalog.js',
   'omerta-contracts/test/audit/ComprehensiveCoreAudit.t.sol', 'test/city-home-interiors-api.js',
-  'tools/pgquery.js',
+  'tools/pgquery.js', 'tools/dexbot-e2e.js',
   'test/deeddiscovery-postgres.js',
   '.github/workflows/ui-trim-source.yml',
   'test/deeds-supply-postgres.js',
+  'test/lib/ux-opening-live-browser.js',
   'test/ux-tactics-browser.js', 'test/native-garage-enterprise-source.js',
   'test/grand-strategy-source-transfer.js', 'test/crime-minigame-source-transfer.js',
   'test/native-garage-source-transfer.js', 'tools/crime-minigame-source-compatibility.js',
@@ -112,7 +117,7 @@ function definition() {
   assert.equal(source.revision, LAUNCH_INTEGRATION_REVIEWED_REVISION);
   assert.equal(sha(JSON.stringify(source)), LAUNCH_INTEGRATION_SOURCE_SHA256);
   assert(Object.isFrozen(source) && Object.isFrozen(source.files) && Object.isFrozen(source.additions));
-  assert.deepEqual(Object.keys(source.files).sort(), projectedPaths, 'Exactly thirty-one reviewed predecessor projection domains');
+  assert.deepEqual(Object.keys(source.files).sort(), projectedPaths, 'Exactly thirty-five reviewed predecessor projection domains');
   assert.deepEqual(Object.keys(source.additions).sort(), addedPaths, 'Exactly six new qualification helper/test domains');
   const rendered = launchIntegrationSourceDataBytes(source);
   genuine(metadata, { mode: '100644', blob: blob(rendered), sha256: sha(rendered), bytes: Buffer.byteLength(rendered) });
@@ -182,8 +187,8 @@ export function assertLaunchIntegrationCurrentSource() {
     assert(modified(file), 'Reviewed product source must have an exact inverse');
     const anchor = git('ls-tree', source.revision, '--', file).trim();
     assert.equal(entry(file, source.candidateEntries[file], 'tree'), anchor, 'Reviewed product anchor entry is fixed');
-    if (file === 'test/phase2-postgres.js') {
-      assert(LAUNCH_INTEGRATION_AUTHORED_PATHS.includes(file), 'Only the explicitly authored Phase2 successor');
+    if (file === 'test/phase2-postgres.js' || file === '.github/workflows/forge.yml') {
+      assert(LAUNCH_INTEGRATION_AUTHORED_PATHS.includes(file), 'Only the explicitly authored Phase2 or Forge successor');
       const actual = genuine(file, source.files[file].current);
       baseline(file, actual.committed);
     } else assert.equal(entry(file, source.files[file].current, 'tree'), anchor, 'Product source is bound to the reviewed anchor');

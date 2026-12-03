@@ -231,6 +231,9 @@ jobs:
       # oracle-vs-spot gap, invisible to every other check because the journal booked the full ETH.
       - name: v4 encodings on a real pool (dexbot-e2e)
         working-directory: .
+        env:
+          DEX_E2E_CONTROL_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          DEX_E2E_SOURCE_REVISION: ${{ github.sha }}
         run: |
           npm i --no-save --prefix /tmp/v4deps \
             @uniswap/v4-periphery@1.0.3 @uniswap/universal-router@2.1.0

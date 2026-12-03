@@ -1,10 +1,14 @@
 // Synthetic catalog rows prove this validator, never PostgreSQL/catalog qualification.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import vm from 'node:vm';
+import { parse } from 'acorn';
 import { deedPrimaryCatalogSource, verifyDeedPrimaryCatalogDelta, deedPrimaryComparisonMetadata,
   deedPrimaryCatalogProjection, deedPrimaryComparisonConstraints, requireDeedPrimaryComparisonContext,
-  DEED_PRIMARY_DDL_CONTROLS } from '../tools/deed-primary-native-catalog.js';
+  DEED_PRIMARY_DDL_CONTROLS, DEED_PRIMARY_CATALOG_SOURCE, DEED_PRIMARY_CATALOG_PREDECESSOR,
+  DEED_PRIMARY_RUNTIME_SOURCES, deedPrimaryRuntimeSources } from '../tools/deed-primary-native-catalog.js';
 
 const raw = fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
 const source = deedPrimaryCatalogSource(raw), historical = execFileSync('git', ['--no-replace-objects', 'cat-file', 'blob', '511950e2a68d50cebebe6139098a5dbb609117c9'], { encoding: 'utf8', maxBuffer: 4e6 });
@@ -65,4 +69,63 @@ for (const file of ['phase2-postgres.js', 'director-migration.js']) {
   assert.match(caller, /assertDeedPrimaryPhase2SourceInputs as assertQuestingPhase2SourceInputs/);
   assert.match(caller, /from '\.\.\/tools\/deed-primary-native-catalog\.js'/);
 }
-console.log(JSON.stringify({ phase: 'DEED_PRIMARY587_PURE_SOURCE_AND_SYNTHETIC_CATALOG', profiles, refusals, ddlControls: DEED_PRIMARY_DDL_CONTROLS.length, nativeAttempts: 0, priorResultsTransferred: false }));
+// Execute only extracted pure/finite functions, never import the DB/native modules.
+const runtimeSources = Object.fromEntries(Object.keys(DEED_PRIMARY_RUNTIME_SOURCES).map(file => [file, fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8')]));
+const runtime = deedPrimaryRuntimeSources(runtimeSources);
+assert.deepEqual(Object.keys(runtime), Object.keys(DEED_PRIMARY_RUNTIME_SOURCES));
+deedPrimaryRuntimeSources(Object.fromEntries(Object.entries(runtime).map(([file, text]) => [file, text.replaceAll('\n', '\r\n')])));
+for (const file of Object.keys(runtime)) for (const change of [text => text + '\n', text => text.replace('\n', '\r\n'), text => text.slice(1)]) reject(() => deedPrimaryRuntimeSources({ ...runtimeSources, [file]: change(runtime[file]) }));
+reject(() => deedPrimaryRuntimeSources({ ...runtimeSources, unknown: '' }));
+const actualFunction = (text, name, globals = {}) => {
+  const ast = parse(text, { sourceType: 'module', ecmaVersion: 'latest' });
+  const nodes = ast.body.map(node => node.type === 'ExportNamedDeclaration' ? node.declaration : node).filter(node => node?.type === 'FunctionDeclaration' && node.id.name === name);
+  assert.equal(nodes.length, 1); return vm.runInNewContext('(' + text.slice(nodes[0].start, nodes[0].end) + ')', globals);
+};
+const moduleSource = fs.readFileSync(new URL('../tools/deed-primary-native-catalog.js', import.meta.url), 'utf8');
+const columnMigrations = actualFunction(runtime['src/db.js'], 'columnMigrations');
+const resetDdl = 'CREATE TABLE IF NOT EXISTS player_reset_migrations (\n    id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()\n  )';
+const sha = text => crypto.createHash('sha256').update(text).digest('hex');
+const applyRuntime = actualFunction(moduleSource, 'runtimeReferenceDdl', { assert, sha, DEED_PRIMARY_CATALOG_SOURCE, DEED_PRIMARY_CATALOG_PREDECESSOR, resetDdl });
+let runtimeProfiles = 0, oldRawReferenceRefusals = 0;
+for (const profile of ['fresh', 'phase2', 'director']) {
+  const pair = fixture(18, profile, true), withRuntime = value => {
+    const result = structuredClone(value);
+    result.relations.push(...['player_reset_migrations', 'street_deed_benefit_eligibility'].map(name => ({ name, kind: 'r', persistence: 'p' })));
+    result.columns.push(column('accounts', 'created_ip_authority', 13), column('player_reset_migrations', 'id', 1));
+    return result;
+  };
+  const live = withRuntime(pair.live), baseline = withRuntime(pair.baseline);
+  // The old raw-only reference rejects the actual boot profile. The successor
+  // compiles that profile on BOTH sides; equality still rejects unknown changes.
+  assert.throws(() => deedPrimaryCatalogProjection(pair.live, pair.baseline, 18, profile, true).verify(live), error => error?.code === 'ERR_ASSERTION'); oldRawReferenceRefusals++;
+  const proof = deedPrimaryCatalogProjection(live, baseline, 18, profile, true); proof.verify(live);
+  for (const field of fields) { const bad = structuredClone(live); bad[field].push({ unknown: 'unreviewed' }); reject(() => proof.verify(bad)); }
+  const calls = [], pool = {}, address = {}, prefix = 'exact-' + profile;
+  const compile = actualFunction(moduleSource, 'compileLiveReferences', { assert, upgradePrefix: value => { assert.equal(value, profile); return prefix; },
+    ownedCompile: async (actualPool, actualAddress, sources, inspect, enabled) => {
+      assert.equal(actualPool, pool); assert.equal(actualAddress, address); assert.equal(inspect, undefined); assert.equal(enabled, true);
+      calls.push(Array.from(sources)); return sources.at(-1) === source.predecessor ? baseline : live;
+    }, deedPrimaryCatalogProjection });
+  const references = await compile(pool, address, source, 18, profile);
+  assert.equal(references.reference, live); assert.equal(references.baseline, baseline);
+  assert.deepEqual(calls, profile === 'fresh' ? [[source.predecessor], [source.current]] : [[prefix, source.predecessor], [prefix, source.current]]);
+  runtimeProfiles++;
+}
+const migrationCounts = [];
+for (const schema of [source.predecessor, source.current]) {
+  const calls = [], statements = Array.from(columnMigrations(schema)), client = { query: async sql => { calls.push(sql); } };
+  await applyRuntime(client, schema, { columnMigrations,
+    migrateCityHomeStorage: async (value, options) => { assert.equal(value, client); assert.equal(options.compatibility, 'postgres'); calls.push('exact-home-migration'); },
+    migrateDeedBenefitStorage: async value => { assert.equal(value, client); calls.push('exact-benefit-migration'); } });
+  assert.deepEqual(calls, [...statements, 'exact-home-migration', resetDdl, 'exact-benefit-migration']); migrationCounts.push(statements.length);
+  assert.equal(statements.filter(sql => sql.startsWith('ALTER TABLE street_deed_paid_intents ')).length, schema === source.current ? 6 : 0, 'Each reference uses its own complete schema, never current587 for historical586');
+}
+assert.deepEqual(migrationCounts, [5081, 5087]);
+const stopped = [];
+await assert.rejects(applyRuntime({ query: async () => { throw new Error('synthetic-DDL-refusal'); } }, source.current, {
+  columnMigrations, migrateCityHomeStorage: async () => stopped.push('home'), migrateDeedBenefitStorage: async () => stopped.push('benefit'),
+}), /synthetic-DDL-refusal/); assert.deepEqual(stopped, []);
+assert.match(moduleSource, /const \{ columnMigrations \} = await import\('\.\.\/src\/db\.js'\)/);
+assert.match(moduleSource, /const \{ migrateCityHomeStorage \} = await import\('\.\.\/src\/city-home-migration\.js'\)/);
+assert.match(moduleSource, /const \{ migrateDeedBenefitStorage \} = await import\('\.\.\/src\/deedbenefits\.js'\)/);
+console.log(JSON.stringify({ phase: 'DEED_PRIMARY587_PURE_SOURCE_AND_SYNTHETIC_CATALOG', profiles, refusals, ddlControls: DEED_PRIMARY_DDL_CONTROLS.length, runtimeProfiles, oldRawReferenceRefusals, migrationCounts, nativeAttempts: 0, priorResultsTransferred: false }));

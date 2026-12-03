@@ -1303,8 +1303,8 @@ export async function recordDeedTransfer(pool, event) {
         const ch = (await client.query(
           'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [row.extracted_by_account])).rows[0];
         if (ch) await client.query(
-          `INSERT INTO notifications (character_id, type, payload) VALUES ($1,'deed_transferred',$2)`,
-          [ch.id, JSON.stringify({ name: row.name, note: 'your extracted street changed hands on-chain — new deliveries stop targeting it' })]);
+          `INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,'deed_transferred',$3)`,
+          [uid(), ch.id, JSON.stringify({ name: row.name, note: 'your extracted street changed hands on-chain — new deliveries stop targeting it' })]);
       }
     }
     await client.query('COMMIT');

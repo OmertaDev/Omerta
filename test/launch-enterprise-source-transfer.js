@@ -16,10 +16,10 @@ const before = JSON.stringify(declaration);
 assert.deepEqual(validateLaunchEnterpriseDefinition(source), {
   sourceOnly: true, currentSourceQualified: false, nativeAdmission: false, priorResultsTransferred: false,
 }); controls++;
-assert.equal(source.replacements.length, 28); assert.equal(source.authored.length, 2);
+assert.equal(source.replacements.length, 29); assert.equal(source.authored.length, 2);
 assert.equal(source.additions.length, 5); assert.equal(source.support.length, 1);
-assert.equal(source.replacements.length + source.authored.length + source.additions.length + source.support.length, 36);
-for (const file of ['tools/deed-quest-source-transfer.js', 'test/director-migration.js', 'test/enterprise-release-phase2-migration-catalog.js',
+assert.equal(source.replacements.length + source.authored.length + source.additions.length + source.support.length, 37);
+for (const file of ['test/businessdesk-combined-native-provenance.js', 'tools/deed-quest-source-transfer.js', 'test/director-migration.js', 'test/enterprise-release-phase2-migration-catalog.js',
   'test/task-puzzle-native-catalog-guard.js', 'test/task-puzzle-native-integration-guard.js',
   'tools/questing-enterprise-catalog.js', 'tools/questing-ux-release-phase2-native-catalog.js'])
   assert(source.replacements.some(row => row.file === file));
@@ -42,6 +42,7 @@ for (const edit of [
   value => { value.replacements.pop(); },
   value => { value.replacements.push(value.replacements[0]); },
   value => { value.replacements.reverse(); },
+  value => { value.replacements.find(row => row.file === 'test/businessdesk-combined-native-provenance.js').file = 'test/businessdesk-combined-native-provenance-unreviewed.js'; },
   value => { value.replacements[0].before.sha256 = '0'.repeat(64); },
   value => { value.replacements[0].before.blob = '0'.repeat(40); },
   value => { value.replacements[0].before.bytes += 1; },

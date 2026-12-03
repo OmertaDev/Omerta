@@ -16,6 +16,26 @@ const shape = (value, keys) => assert.deepEqual(Object.keys(value).sort(), [...k
 const git = (...args) => execFileSync('git', ['--no-optional-locks', '--no-replace-objects', ...args], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 32e6 });
 export const DEED_PRIMARY_CATALOG_SOURCE = freeze({ file: 'schema.sql', mode: '100755', blob: '538b702ca8c5cd39534c69835d62ecd07bc10d2e', sha256: 'fcd12b36f4c322ecbd5d6573f8ae780ce80a793b4911ea07d3268d4ab9861c90' });
 export const DEED_PRIMARY_CATALOG_PREDECESSOR = freeze({ file: 'schema.sql', mode: '100755', blob: '511950e2a68d50cebebe6139098a5dbb609117c9', sha256: 'b5c66d128de9b730bac19b135a8d13791f3bc70ba4a27818abec7de5141564de' });
+export const DEED_PRIMARY_RUNTIME_SOURCES = freeze({
+  'src/db.js': '1fae78103ce52304e84adb8b017ca16cfec3a775d394cddf8523c4117728012f',
+  'src/city-home-migration.js': '0d9609c6d5fcff0aa2e64f91fdd7167376281b436e4fd62617fe7fe5a8c9c051',
+  'src/deedbenefits.js': '87963b7d99e3093297010fa05b292f17f9c5dd0902ccc24e0b8de7b319ded8a2',
+});
+const resetDdl = 'CREATE TABLE IF NOT EXISTS player_reset_migrations (\n    id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()\n  )';
+const runtimeTables = ['player_reset_migrations', 'street_deed_benefit_eligibility'];
+// Source validation only. The native compiler below selects the actual functions;
+// neither this source descriptor nor a caller-created object issues native admission.
+export function deedPrimaryRuntimeSources(input) {
+  assert.equal(arguments.length, 1); shape(input, Object.keys(DEED_PRIMARY_RUNTIME_SOURCES));
+  const sources = {};
+  for (const [file, pin] of Object.entries(DEED_PRIMARY_RUNTIME_SOURCES)) {
+    assert.equal(typeof input[file], 'string'); const text = input[file].replaceAll('\r\n', '\n');
+    assert(!text.includes('\r') && (input[file] === text || input[file] === text.replaceAll('\n', '\r\n')), 'Whole runtime source LF/CRLF only');
+    assert.equal(sha(text), pin, 'Exact complete current runtime catalog source'); sources[file] = text;
+  }
+  assert.equal(sources['src/db.js'].split('await q.query(`' + resetDdl + '`);').length, 2, 'Exact boot reset DDL occurs once');
+  return freeze(sources);
+}
 const streetAnchor = 'CREATE UNIQUE INDEX IF NOT EXISTS ix_street_deeds_building ON street_deeds (building_id);\n';
 const c3Ddl = `-- Prospective provenance only. Legacy allocation/backfill is not evidence of payment or eligibility.
 ALTER TABLE street_deeds ADD COLUMN IF NOT EXISTS issuance_kind TEXT CHECK (issuance_kind IN ('gameplay','paid','partnership'));
@@ -174,7 +194,22 @@ async function empty(pool) {
 export async function readDeedPrimaryNativeMetadata(client) {
   const { readTaskPuzzleNativeMetadata } = await import('./task-puzzle-native-catalog.js'); return readTaskPuzzleNativeMetadata(client);
 }
-async function ownedCompile(pool, address, sources, inspect) {
+async function runtimeReferenceDdl(client, schema, runtime) {
+  assert([DEED_PRIMARY_CATALOG_SOURCE.sha256, DEED_PRIMARY_CATALOG_PREDECESSOR.sha256].includes(sha(schema)), 'Only the complete current587 or historical586 schema supplies its own column migrations');
+  for (const statement of runtime.columnMigrations(schema)) await client.query(statement);
+  await runtime.migrateCityHomeStorage(client, { compatibility: 'postgres' });
+  await client.query(resetDdl);
+  await runtime.migrateDeedBenefitStorage(client);
+}
+async function runtimeReferenceFunctions() {
+  stableSource();
+  deedPrimaryRuntimeSources(Object.fromEntries(Object.keys(DEED_PRIMARY_RUNTIME_SOURCES).map(file => [file, fs.readFileSync(path.join(root, file), 'utf8')])));
+  const { columnMigrations } = await import('../src/db.js');
+  const { migrateCityHomeStorage } = await import('../src/city-home-migration.js');
+  const { migrateDeedBenefitStorage } = await import('../src/deedbenefits.js');
+  stableSource(); return { columnMigrations, migrateCityHomeStorage, migrateDeedBenefitStorage };
+}
+async function ownedCompile(pool, address, sources, inspect, runtime = false) {
   const { default: pg } = await import('pg');
   const name = 'release_phase2_ref_' + crypto.randomBytes(8).toString('hex'); let created = false, client, failure;
   try {
@@ -184,8 +219,12 @@ async function ownedCompile(pool, address, sources, inspect) {
     client = new pg.Client({ connectionString: url.href }); await client.connect();
     assert.deepEqual((await client.query("SELECT current_schema() AS schema,current_database() AS database,current_user AS role,current_setting('statement_timeout') AS timeout,current_setting('lock_timeout') AS lock_timeout,current_setting('idle_in_transaction_session_timeout') AS idle_timeout")).rows[0], { schema: name, database: address.pathname.slice(1), role: address.username, timeout: '30s', lock_timeout: '5s', idle_timeout: '30s' });
     for (const source of sources) await client.query(source);
-    const metadata = await readDeedPrimaryNativeMetadata(client);
-    assert.deepEqual(metadata.relations.filter(row => ['r', 'p'].includes(row.kind)).map(row => row.name).sort(), [...sources.at(-1).matchAll(/^CREATE TABLE IF NOT EXISTS (\w+)/gm)].map(row => row[1]).sort(), 'Complete actually executed raw source table inventory');
+    assert.equal(typeof runtime, 'boolean');
+    const rawMetadata = await readDeedPrimaryNativeMetadata(client), rawTables = [...sources.at(-1).matchAll(/^CREATE TABLE IF NOT EXISTS (\w+)/gm)].map(row => row[1]).sort();
+    assert.deepEqual(rawMetadata.relations.filter(row => ['r', 'p'].includes(row.kind)).map(row => row.name).sort(), rawTables, 'Complete actually executed raw source table inventory');
+    if (runtime) await runtimeReferenceDdl(client, sources.at(-1), await runtimeReferenceFunctions());
+    const metadata = runtime ? await readDeedPrimaryNativeMetadata(client) : rawMetadata;
+    if (runtime) assert.deepEqual(metadata.relations.filter(row => ['r', 'p'].includes(row.kind)).map(row => row.name).sort(), [...rawTables, ...runtimeTables].sort(), 'Exact current boot catalog adds only the two named runtime tables');
     if (inspect) await inspect(client, metadata); return metadata;
   } catch (error) { failure = error; throw error; }
   finally {
@@ -215,6 +254,14 @@ function upgradePrefix(profile) {
   assert.equal(sha(text), '6be8c8b0f8cd99559713bb0552302fc399f1b3d88a98705f74c571090c18ca18'); return text;
 }
 const questDdl = ['ALTER TABLE quest_workshop_mysteries ADD COLUMN unreviewed TEXT', 'ALTER TABLE quest_workshop_plays ADD COLUMN unreviewed TEXT', 'ALTER TABLE quest_reading_room ADD COLUMN unreviewed TEXT', 'ALTER TABLE quest_workshop_mysteries DROP CONSTRAINT quest_workshop_mysteries_author_account_id_fkey', 'ALTER TABLE quest_workshop_plays DROP CONSTRAINT quest_workshop_plays_mystery_id_fkey', 'ALTER TABLE quest_workshop_plays DROP CONSTRAINT quest_workshop_plays_account_id_fkey', 'ALTER TABLE quest_reading_room DROP CONSTRAINT quest_reading_room_account_id_fkey', 'ALTER TABLE quest_workshop_mysteries DROP CONSTRAINT quest_workshop_mysteries_status_check', 'ALTER TABLE quest_workshop_plays DROP CONSTRAINT quest_workshop_plays_stars_check', 'ALTER TABLE quest_workshop_mysteries ALTER COLUMN author_credit DROP NOT NULL', 'ALTER TABLE quest_workshop_plays ALTER COLUMN attempts SET DEFAULT 42', 'DROP INDEX ix_quest_workshop_author', 'DROP INDEX ix_quest_workshop_published'];
+async function compileLiveReferences(pool, address, source, version, profile) {
+  assert(['fresh', 'phase2', 'director'].includes(profile));
+  const prefix = profile === 'fresh' ? [] : [upgradePrefix(profile)];
+  const baseline = await ownedCompile(pool, address, [...prefix, source.predecessor], undefined, true);
+  const reference = await ownedCompile(pool, address, [...prefix, source.current], undefined, true);
+  deedPrimaryCatalogProjection(reference, baseline, version, profile, true).verify(reference);
+  return { reference, baseline, profile };
+}
 async function compileReferences(pool, address, source, version, full, profile) {
   const task = await import('./task-puzzle-native-catalog.js'), quest = await import('./questing-enterprise-catalog.js');
   const historical = task.taskPuzzleCatalogSource(source.predecessor);
@@ -247,11 +294,7 @@ async function compileReferences(pool, address, source, version, full, profile) 
   };
   const current = await ownedCompile(pool, address, [source.current], inspect('fresh'));
   const upgraded = await ownedCompile(pool, address, [source.predecessor, source.current], inspect('upgrade586'));
-  const live = profile === 'fresh' ? { reference: current, baseline, profile } : await (async () => {
-    const prefix = upgradePrefix(profile), old = await ownedCompile(pool, address, [prefix, source.predecessor]);
-    const reference = await ownedCompile(pool, address, [prefix, source.current]);
-    deedPrimaryCatalogProjection(reference, old, version, profile, true).verify(reference); return { reference, baseline: old, profile };
-  })();
+  const live = await compileLiveReferences(pool, address, source, version, profile);
   stableSource();
   return freeze({ current, upgraded, baseline, live, actualTables: 587, baselineTables: 586, idempotent, c3DdlCausal, puzzleDdlCausal, questDdlCausal, casinoDdlCausal, priorResultsTransferred: false,
     taskReferences: { scope: 'independent-positive-current586-references', actualTables: 586, baselineTables: 585, idempotent: historicalIdempotent, comparisonOnly: true, referenceDdl: { status: 'not-run', owner: 'test/enterprise-release-phase2-migration-catalog.js --postgres' } } });
