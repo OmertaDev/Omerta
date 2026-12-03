@@ -2,6 +2,88 @@
 
 These targets are existing native tabs or published route candidates, not new permissions. A tab smoke proves navigation only. For each family, verify its actual controls, named states, responsive layout and backend effects separately before approving production. Public/legal routes also need verified availability. This ledger pairs the delivered work with concrete remaining acceptance targets.
 
+## Master Redesign Status Ledger (2026-12-02)
+
+Status values: `verified` | `needs implementation` | `needs interaction testing` | `deliberately retained` | `retired`
+
+### 1. Shared Shell, Entry, Identity & Onboarding
+| Surface | Route / Selector | Status | Notes & Gap Summary |
+| --- | --- | --- | --- |
+| Signed-out landing (retro) | `/?ui=retro` `#screen-auth` | needs interaction testing | Retro hero/ticker styled; verify Classic↔Retro toggle & links |
+| Character creation intake | `#screen-create` | needs implementation | Unstyled in `retro-console.css`; needs Xbox/steel intake dossier + error/referral states |
+| Connection down / recovery | `#screen-down` | needs implementation | Unstyled in `retro-console.css`; needs retro signal-lost panel + retry focus |
+| Shared shell & navigation | `#top`, `#vitals`, `#city-sidebar`, `#bnav`, `#retro-city-directory`, `#game-menu` | needs implementation | Needs Classic↔Retro switcher, consistent `#game-menu`/`#wirepanel`/`#bnav`/`#toast` retro chrome |
+| Shared dialogs & modals | `#welcome`, `#deathmodal`, `#walletpick`, `#jumpmodal`, `#confirmmodal`, `#sheetmodal`, `#helpmodal` | needs implementation | Currently inherit Noir modal chrome; need unified steel bezel, focus ring & button hierarchy |
+| Shared inner controls | `.card`, `.sect`, `.act`, `input`, `select`, `textarea`, `table`, `.chip`, `.bar` | needs implementation | Currently flat Noir cards/transparent buttons below retro top headers |
+| Start Here / First Week | `#tab-start` | needs interaction testing | Dossier strip styled; verify Path selection, full first-job→claim & PG check |
+| Signal Lock & task puzzles | `.crime-minigame`, `ux-task-puzzles.js` | needs interaction testing | Signal Lock styled; verify keyboard/touch, 3-alarm fail, and other task puzzles |
+| Player Record | `#tab-profile` | needs implementation | Top meters styled; inner identity, bio, referral, portrait & account-link cards still Noir |
+| Progress Console & Path | `#tab-life` | needs implementation | Top console styled; inner skill tree, trades, bloodline & Path cards still Noir |
+
+### 2. Priority Gaps: Big Scores/Coordination, Law/Pen, Wire/Discover & Venues
+| Surface | Route / Selector | Status | Notes & Gap Summary |
+| --- | --- | --- | --- |
+| Big Scores & Convoys | `#tab-scores` | needs implementation | Top strip only; Solo Score, Crew Heists, Convoys, Rig & Ambush cards/buttons still Noir |
+| The Law (Case Docket) | `#tab-law` | needs implementation | Top strip only; Rap Sheet, Indictment courtroom, Escapes & Informant's Door still Noir |
+| The Pen (Custody / Yard) | `#tab-pen` | needs implementation | Top strip only; Incident, Ways Out, Work/Bribe/Breakout, Commissary, Yard Crews & Roster still Noir |
+| Wire Room (Intelligence) | `#tab-wire` | needs implementation | Top strip only; Squeeze alerts, Premium Feed, Watches, Taps, Informants, Disinfo, Dossier, Dirty Laundry still Noir |
+| Player Switchboard | `#tab-discover` | needs implementation | Top strip only; LFG, Vouches, Mentor offers, Filter, Recruiting Crews & Peers cards still Noir |
+| The Speakeasy | `#tab-speakeasy` | needs implementation | Top strip only; Own house, rounds/bottles/table, and Nightlife district cards still Noir |
+| The Boxing Ring | `#tab-boxing` | needs implementation | Top strip only; Champion, NPC tiers, Stable training/listing, Circuit & Main Event cards still Noir |
+| The Stable | `#tab-stable` | needs implementation | Top strip only; Racers, Buy/Breed, Stakes & Field cards still Noir |
+| Street Races | `#tab-races` | needs implementation | Top strip only; Circuit PvE, NOS arming, Garage tuning, Strip PvP & Grand Prix still Noir |
+| The Gambling Den | `#tab-den` | needs implementation | Top strip only; 11 `.card.felt` games (Craps, Numbers, Fight, Track, Blackjack, Hold'em, Ring, Tournament, Futurity, Back Room) still Noir |
+
+### 3. City, Territory, Social & Operations
+| Surface | Route / Selector | Status | Notes & Gap Summary |
+| --- | --- | --- | --- |
+| District Atlas | `#tab-map` | needs interaction testing | 6-district schematic + territory cards styled; verify travel & territory states |
+| City Walk / Avatar Map | `city-scene.*`, `city-world-layout.js`, `Walk the city` | retired | Permanently excluded from retro UI; asserted absent in `test/retro-console-browser.js` |
+| Street Deeds & Case File | `#tab-deeds` | needs implementation | Docket styled; inner district picker, deed registry cards & claim controls need unified retro styling |
+| Streets & Bank Counter | `#tab-streets` | needs implementation | Job cards & Bank Counter styled; Daily Work, Training, Freight drawers & Full Book still Noir |
+| Protection Board (Rivals) | `#tab-pvp` | needs implementation | Top strip only; Threats, Safehouse, Contracts, Search & Target cards still Noir |
+| Crew Dispatch | `#tab-crew` | needs implementation | Top strip only; Invites, Roster, Crew Room, Weekly Job & role boundaries still Noir |
+| Family Switchboard | `#tab-family` | needs implementation | Switchboard styled; all 9 drawers (Roster, Posts, Turf, Diplomacy, Strongholds, Commission, Foundation, Charter, Regalia) & recruit/soldier/leader flows still Noir |
+| Fieldwork Journal | `#tab-fieldwork` | needs interaction testing | Journal styled; verify Clue/Inventory/Crafting/Crew Ops role boundaries |
+| Content Desk | `#tab-desk` | needs interaction testing | Desk styled; verify Cases/Workshop/Exchange/Archive & retry recovery |
+| City Wire | `#tab-city` | needs implementation | Top strip only; District prices, Forecast, Shipment & Crew Raids cards still Noir |
+| World Command Center | `#tab-world` | needs interaction testing | Styled; verify allowlisted + non-allowlisted + error recovery |
+
+### 4. Economy, Assets, Harbor, Garage & Capital
+| Surface | Route / Selector | Status | Notes & Gap Summary |
+| --- | --- | --- | --- |
+| Garage & Armory | `#tab-garage` | needs interaction testing | Native Garage styled; verify classic cars, salvage, gear assignment & recovery |
+| Black Market Exchange | `#tab-market` | needs implementation | Top header/filters styled; listing cards, auctions, buy orders & sell forms still Noir |
+| Credit Ledger (Loans) | `#tab-loans` | needs implementation | Top ledger styled; offer/book/house-marker/paper cards still Noir |
+| Kitchen Control | `#tab-kitchen` | needs implementation | Top strip only; Lab, Makings, Burner, Crew, Cooling & Sales cards still Noir |
+| Business Control Desk | `#tab-business` | needs interaction testing | Styled; verify full desk interactions & cash ledger |
+| Empire Front Office | `#tab-empire` | needs implementation | Top strip only; Owned fronts, Catalog & Assets cards still Noir |
+| Harbor Control (Port) | `#tab-port` | needs implementation | Top strip only; Fleet, Sea Lanes, Boatyard & Warehouse cards still Noir |
+| Estate Register | `#tab-estate` | needs implementation | Top strip only; Property, Household, Wings & Estate Auction cards still Noir |
+| Capital Desk (Portfolio) | `#tab-portfolio` | needs implementation | Overview strip styled; Wallet, Character NFT, Deeds, Extraction & ETH Staking panels need unified retro styling |
+| Store Counter | `#tab-store` | needs implementation | Top strip only; Entitlements & Shelf cards still Noir |
+| Tools Console | `#tab-deck` | needs implementation | Masthead styled; inner route/JSON body/output panels still Noir |
+
+### 5. Public, Legal, Share & Retained Operator Surfaces
+| Surface | Route / Selector | Status | Notes & Gap Summary |
+| --- | --- | --- | --- |
+| Public Agent Setup | `/play` | needs interaction testing | Retro Signal Room styled; verify final candidate parity & `/` link |
+| Public Arena | `/arena` | needs interaction testing | Retro wire board styled; verify final candidate parity |
+| Public Beginner Guide | `/guides/getting-started` | needs interaction testing | Retro intake terminal styled; verify final candidate parity |
+| Public Codex | `/wiki` | needs interaction testing | Complete 57-chapter HTML + search; verify final candidate parity |
+| Public Sale & Deed Guide | `/sale` | needs implementation | Deed guide box styled; hero/auction panel/steps/FAQ still Noir |
+| Public Path Terminal | `/path`, `/path/:id` | needs interaction testing | Retro palette styled; verify keyboard & server scorer parity |
+| Public Capital Desk | `/defi` | needs interaction testing | Status-first board styled; verify final candidate parity |
+| Public Fee Sandbox | `/fee-flows` | needs interaction testing | Sandbox styled; verify final candidate parity |
+| Public Profile & Beef | `/u/:name`, `/beef/:a/:b` | needs implementation | Share cards currently plain Noir (`omerta-ui.css`); align with retro dossier aesthetic |
+| Public Deed Legend | `/deed/:tokenId` | needs implementation | Currently inline `#0c0b0d` purple page; align with retro Deed dossier |
+| Legal & Trust Pages | `/terms`, `/privacy`, `/dmca`, `/resources` | needs implementation | Minimal unstyled `<main>` HTML; apply clean retro readable framing |
+| Error & Invite Gate | `/404`, `/invite` | needs implementation | Plain dark HTML; align `/404` & `/invite` with retro entry aesthetic without changing invite gate |
+| Consigliere Portal | `/consigliere` | needs implementation | Player-facing AI advisor portal; align with retro dossier styling |
+| Classic UI Fallback | `/?ui=classic`, default `/` | deliberately retained | Required Classic fallback & rollback parity surface; kept functional & tested |
+| Operator Admin Console | `/admin` | deliberately retained | `MOD_KEY`-gated internal operator dashboard; not player-facing; parity checked |
+| Genesis Deploy Signer | `/genesis-deploy` | deliberately retained | Operator-only contract deploy signer; dormant in production; parity checked |
+
 | Surface family | Native tabs / public route candidates | Outcome and state to verify |
 | --- | --- | --- |
 | Start & identity | start profile /play | Guest/account identity preserved; sealed portrait explained separately from Character NFT and auction eligibility |
