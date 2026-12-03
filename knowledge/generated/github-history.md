@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `217cd0868c70`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `00d42be8bab4`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 5974 |
+| Commits in clone | 5976 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-03 — fix(ui): prevent concurrent renderStreets /v1/block DOM clobbering |
+| Latest commit | 2026-12-03 — Merge pull request #343 from OmertaDev/chore/audit-cleanup-and-live-fixes |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4834 |
+| OmertaDev | 4836 |
 | crvydev | 647 |
 | github-actions[bot] | 157 |
 | Claude | 156 |
@@ -31,10 +31,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1004 | historical |
-| knowledge/generated/graph-summary.md | 1004 | historical |
-| knowledge/generated/graph.json | 1004 | historical |
-| knowledge/generated/inventory.md | 1004 | historical |
+| knowledge/generated/github-history.md | 1005 | historical |
+| knowledge/generated/graph-summary.md | 1005 | historical |
+| knowledge/generated/graph.json | 1005 | historical |
+| knowledge/generated/inventory.md | 1005 | historical |
 | [SPEC.md](../../SPEC.md) | 669 | yes |
 | [public/index.html](../../public/index.html) | 521 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
