@@ -68,6 +68,8 @@ try{
    const modal=page.locator('.modal-bg[data-managed-dialog]:visible').first();
    if(await modal.count()){await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});}
    await pen.getByText('In custody',{exact:true}).waitFor();
+   const insideText=await page.locator('#tab-pen h2',{hasText:'The Yard'}).first().innerText();
+   assert.match(insideText,/INSIDE — \S+ left/, 'Pen countdown must render immediately without blank gap');
    await pen.getByRole('button',{name:'View yard work',exact:true}).press('Enter');
    assert.equal(await page.evaluate(()=>document.activeElement?.id),'retro-pen-work');
    const before=await api('GET','/v1/pen',token),pcash=(await actor()).cash;
@@ -86,6 +88,13 @@ try{
    await open('law');
    await law.getByText('On retainer',{exact:true}).waitFor();
    if(to){await law.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));await page.screenshot({path:to+'-law-'+width+'.png',animations:'disabled'});}
+   await app.pool.query('UPDATE characters SET jail_until=NULL,heat_exposure=$2,indicted_at=now() WHERE id=$1',[id,docket.thresholds.indict]);
+   await page.reload();
+   await open('law');
+   await law.getByText('indicted',{exact:true}).waitFor();
+   await page.locator('#tab-law').getByText('UNDER INDICTMENT',{exact:true}).waitFor();
+   assert.equal(await page.locator('[data-do="POST /v1/law/plea"]').count(),1);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
    await page.goto(origin+'/?ui=classic');
    await page.locator('#screen-main').waitFor();
    await page.locator('#tab-control-law').evaluate(el=>el.click());

@@ -77,7 +77,17 @@ try{
    assert(result.score);assert.equal((await leader.view()).cash,pre+result.share);
    await panel.getByText('No crew heist',{exact:true}).waitFor();
    assert.equal((await board()).mine,null);
-   assert.deepEqual(posts,['/v1/heists/plan',path]);assert.deepEqual(errors,[]);
+   await panel.getByText('On cooldown',{exact:true}).waitFor();
+   await app.pool.query("INSERT INTO character_cargo (character_id,good_id,qty) VALUES ($1,'gin',2) ON CONFLICT (character_id,good_id) DO UPDATE SET qty=2",[(await leader.view()).id]);
+   await page.reload();await open();
+   await page.locator('#cv-qty0').fill('1');
+   const openConvoy=await action(page.locator('#cv-open'),'/v1/convoy');
+   assert(openConvoy && (openConvoy.id || openConvoy.convoy || openConvoy.ok));
+   await panel.getByText('Loading cargo',{exact:true}).waitFor();
+   await action(page.locator('[data-do="POST /v1/convoy/cancel"]'),'/v1/convoy/cancel');
+   await panel.getByText('No active shipment',{exact:true}).waitFor();
+   assert.equal((await leader.view()).cargo.gin,2);
+   assert.deepEqual(posts,['/v1/heists/plan',path,'/v1/convoy','/v1/convoy/cancel']);assert.deepEqual(errors,[]);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
    await page.goto(origin+'/?ui=classic');
    await page.locator('#screen-main').waitFor();

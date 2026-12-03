@@ -23,16 +23,16 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 ### 2. Priority Gaps: Big Scores/Coordination, Law/Pen, Wire/Discover & Venues
 | Surface | Route / Selector | Status | Notes & Gap Summary |
 | --- | --- | --- | --- |
-| Big Scores & Convoys | `#tab-scores` | needs implementation | Top strip only; Solo Score, Crew Heists, Convoys, Rig & Ambush cards/buttons still Noir |
-| The Law (Case Docket) | `#tab-law` | needs implementation | Top strip only; Rap Sheet, Indictment courtroom, Escapes & Informant's Door still Noir |
-| The Pen (Custody / Yard) | `#tab-pen` | needs implementation | Top strip only; Incident, Ways Out, Work/Bribe/Breakout, Commissary, Yard Crews & Roster still Noir |
-| Wire Room (Intelligence) | `#tab-wire` | needs implementation | Top strip only; Squeeze alerts, Premium Feed, Watches, Taps, Informants, Disinfo, Dossier, Dirty Laundry still Noir |
-| Player Switchboard | `#tab-discover` | needs implementation | Top strip only; LFG, Vouches, Mentor offers, Filter, Recruiting Crews & Peers cards still Noir |
-| The Speakeasy | `#tab-speakeasy` | needs implementation | Top strip only; Own house, rounds/bottles/table, and Nightlife district cards still Noir |
-| The Boxing Ring | `#tab-boxing` | needs implementation | Top strip only; Champion, NPC tiers, Stable training/listing, Circuit & Main Event cards still Noir |
-| The Stable | `#tab-stable` | needs implementation | Top strip only; Racers, Buy/Breed, Stakes & Field cards still Noir |
-| Street Races | `#tab-races` | needs implementation | Top strip only; Circuit PvE, NOS arming, Garage tuning, Strip PvP & Grand Prix still Noir |
-| The Gambling Den | `#tab-den` | needs implementation | Top strip only; 11 `.card.felt` games (Craps, Numbers, Fight, Track, Blackjack, Hold'em, Ring, Tournament, Futurity, Back Room) still Noir |
+| Big Scores & Convoys | `#tab-scores` | verified | Styled Solo Score, Crew Heists, Convoys, Rig & Ambush; verified 390px/1440px + PG 18 (`test/retro-scores-browser.js` + `batch2-pg-verify.mjs`) |
+| The Law (Case Docket) | `#tab-law` | verified | Styled Rap Sheet, Indictment courtroom (`UNDER INDICTMENT` / plea), Escapes & Informant's Door; verified 390px/1440px + PG 18 (`test/retro-docket-browser.js`) |
+| The Pen (Custody / Yard) | `#tab-pen` | verified | Styled Custody/Yard, Commissary, Escapes + immediate t=0 `syncCountdowns()` hydration; verified 390px/1440px + PG 18 (`test/retro-docket-browser.js`) |
+| Wire Room (Intelligence) | `#tab-wire` | verified | Styled Squeeze alerts, Premium Feed, Watches, Taps, Informants, Disinfo, Dossier, Dirty Laundry; verified live wiretap + reload 390px/1440px (`test/retro-switchboard-browser.js`) |
+| Player Switchboard | `#tab-discover` | verified | Styled LFG, Vouches, Mentor offers, Filter, Recruiting Crews & Peers; verified 390px/1440px (`test/retro-switchboard-browser.js`) |
+| The Speakeasy | `#tab-speakeasy` | verified | Styled Nightlife office, own house, bottles/table & districts; verified 390px/1440px + PG 18 (`test/retro-nightlife-browser.js`) |
+| The Boxing Ring | `#tab-boxing` | verified | Styled Fight Office, Champion, NPC tiers, Stable & Circuit; verified 390px/1440px + PG 18 (`test/retro-venue-roster-browser.js`) |
+| The Stable | `#tab-stable` | verified | Styled Stable Office, Racers, Buy/Breed & Stakes; verified 390px/1440px + PG 18 (`test/retro-venue-roster-browser.js`) |
+| Street Races | `#tab-races` | verified | Styled Pit Console, Circuit PvE, NOS arming, Garage tuning, Strip PvP & GP; verified 390px/1440px + PG 18 (`test/retro-pit-den-browser.js`) |
+| The Gambling Den | `#tab-den` | verified | Styled all 11 `.card.felt` tables + Hold'em/Futurity input widths; verified Blackjack pasteboards + stand 390px/1440px + PG 18 (`test/retro-pit-den-browser.js`) |
 
 ### 3. City, Territory, Social & Operations
 | Surface | Route / Selector | Status | Notes & Gap Summary |

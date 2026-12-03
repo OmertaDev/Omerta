@@ -1211,3 +1211,130 @@ html[data-omerta-skin="retro"] .modal :is(input,select,textarea,button,a,summary
   html[data-omerta-skin="retro"] #screen-create,
   html[data-omerta-skin="retro"] #screen-down { margin: 16px 12px; padding: 18px 16px; }
 }
+
+/* ── Batch 2: Big Scores, Law & Pen, Wire & Discover, and Venues Polish ── */
+html[data-omerta-skin="retro"] #screen-main #tab-scores #hj-preview {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  border: 1px solid #8f8060;
+  border-radius: 5px;
+  margin-bottom: 10px;
+  box-shadow: 0 4px 12px #0006;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores :is(#hj-job,#hj-role,#hj-biz,#cv-to,#cv-good0,#cv-qty0) {
+  margin: 4px 6px 4px 0;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores :is([data-do="POST /v1/heist"],[data-do="POST /v1/heists/fence"],[data-heistdo^="execute:"],#hj-plan,#cv-open,#cv-depart,[data-convoy-collect]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+  box-shadow: inset 0 2px #fff2c8a8, inset 0 -2px #7e572f;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores :is([data-heistdo^="rat:"],[data-ambush]):not(:disabled) {
+  opacity: 1 !important;
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-law .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-pen .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-wire .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-discover .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-speakeasy .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-boxing .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-stable .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-races .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-den .card .act {
+  margin: 4px 6px 4px 0;
+}
+
+/* Law & Pen action emphasis and readable thresholds */
+html[data-omerta-skin="retro"] #screen-main #tab-law .ricobar {
+  height: 18px;
+  border-color: #778762;
+  background: #0d130d;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-law :is([data-do="POST /v1/law/retainer"],[data-do="POST /v1/law/bribe"],[data-do="POST /v1/law/plea"],[data-do="POST /v1/law/envelope"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-law :is(#flip-go,[data-do="POST /v1/law/trial"]):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-pen :is([data-do="POST /v1/pen/work"],#pen-buyout):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-pen :is([data-do="POST /v1/pen/break"],[data-pengo],[data-penplan],[data-shank],[data-penrat]):not(:disabled) {
+  opacity: 1 !important;
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+
+/* Wire & Discover controls */
+html[data-omerta-skin="retro"] #screen-main #tab-wire :is([data-secpay],[data-do="POST /v1/wire/sweep"],#wire-trace,#wire-tap-go,#wire-dossier-go):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-discover :is(#mentor-claim,[data-maccept],[data-ask]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-wire [data-secexpose]:not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-discover #lfg-toggle:not(:disabled) {
+  border-color: #a6cb75;
+}
+
+/* Venues: Speakeasy, Boxing, Stable, Races, The Den */
+html[data-omerta-skin="retro"] #screen-main #tab-speakeasy :is([data-do="POST /v1/speakeasy/collect"],#sp-open,[data-buy]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-boxing :is(#bx-sign,#bx-accept):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-stable :is(#st-buy,#st-stake):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-races :is([data-npc],#rc-gp):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-den :is(#dice-go,#num-go,#bj-go,#trk-go,#fight-a,#fight-b,[data-do="POST /v1/casino/blackjack/hit"],[data-do="POST /v1/casino/blackjack/stand"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-speakeasy [data-standover]:not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-boxing :is([data-fight],#bx-callout):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-stable [data-match]:not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-races [data-pinkrace]:not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt :is(input,select) {
+  margin: 4px 6px 4px 0;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt :is(#pk-limit,#fut-nom,#fut-nom2) {
+  min-width: 17rem;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt > img.ico.wide {
+  border: 1px solid #6b7d58;
+  border-radius: 4px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 540px) {
+  html[data-omerta-skin="retro"] #screen-main #tab-law .ricobar + .d {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  html[data-omerta-skin="retro"] #screen-main :is(#tab-scores,#tab-wire,#tab-speakeasy,#tab-boxing,#tab-stable,#tab-races,#tab-den) :is(select,input:not([type=checkbox])) {
+    max-width: 100%;
+  }
+}

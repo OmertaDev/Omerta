@@ -907,6 +907,22 @@
       body.setAttribute('aria-label','Command request body');button.classList.add('retro-tools-submit');
     }
 
+    function syncCountdowns(rootNode) {
+      if (!rootNode || typeof rootNode.querySelectorAll !== 'function') return;
+      const now = Date.now();
+      for (const node of rootNode.querySelectorAll('.cdt[data-until]')) {
+        if (node.textContent && node.textContent.trim()) continue;
+        const left = Math.max(0, Math.floor((Number(node.dataset.until) - now) / 1000));
+        if (left <= 0) {
+          node.textContent = node.dataset.ready || 'READY';
+          node.classList?.add?.('cd-ready');
+        } else {
+          const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+          node.textContent = h > 0 ? h + 'h ' + m + 'm' : m > 0 ? m + ':' + String(s).padStart(2, '0') : s + 's';
+        }
+      }
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -921,6 +937,7 @@
       wireHistory();
       mountClassicSwitcher();
       if (currentTab) syncHistory(currentTab);
+      syncCountdowns(document.getElementById('tab-' + currentTab));
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
       if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);

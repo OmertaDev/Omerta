@@ -73,11 +73,12 @@ try{
    assert(await page.locator('[data-npc="backalley"]').isDisabled());
    await page.reload();await open('races');
    await page.locator('[data-tune="'+car+'"]').filter({hasText:'(1/'}).waitFor();
+   const to=process.env.OMERTA_PIT_CAPTURE;
    const capture=async(region,name)=>{
-     if(!process.env.OMERTA_PIT_CAPTURE)return;
+     if(!to)return;
      await page.locator('#toast.show').waitFor({state:'hidden'});
      await region.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
-     await page.screenshot({path:process.env.OMERTA_PIT_CAPTURE+'-'+name+'-'+width+'.png',animations:'disabled'});
+     await page.screenshot({path:to+'-'+name+'-'+width+'.png',animations:'disabled'});
    };
    await capture(pit,'races');
    await open('den');
@@ -92,7 +93,20 @@ try{
    assert.equal(await page.getByRole('textbox',{name:'Street Craps stake'}).count(),1);
    assert((await page.locator('#tab-den').innerText()).includes(String(table.fair.today).slice(0,16)));
    assert.equal((await actor()).cash,settled);
-   assert.deepEqual(posts,['/v1/races/tune/'+car,'/v1/races/npc']);
+   await den.getByRole('button',{name:'Blackjack',exact:true}).press('Enter');
+   await app.pool.query("UPDATE characters SET loc='neon' WHERE id=$1",[id]);
+   await page.reload();await open('den');
+   await den.getByRole('button',{name:'Blackjack',exact:true}).press('Enter');
+   const bjDeal=await act(page.locator('#bj-go'),'/v1/casino/blackjack');
+   if(!bjDeal.done){
+     await page.locator('#tab-den .pc').first().waitFor();
+     await page.locator('#tab-den .pc.down').waitFor();
+     await page.reload();await open('den');
+     await page.locator('#tab-den .pc').first().waitFor();
+     if(to){await page.locator('#retro-den-blackjack').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));await page.screenshot({path:to+'-den-bj-'+width+'.png',animations:'disabled'});}
+     await act(page.locator('[data-do="POST /v1/casino/blackjack/stand"]'),'/v1/casino/blackjack/stand');
+   }
+   assert.deepEqual(posts,['/v1/races/tune/'+car,'/v1/races/npc','/v1/casino/blackjack',...(bjDeal.done?[]:['/v1/casino/blackjack/stand'])]);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
    assert.deepEqual(errors,[]);
    await page.goto(origin+'/?ui=classic');
