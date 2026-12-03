@@ -9,16 +9,16 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 ### 1. Shared Shell, Entry, Identity & Onboarding
 | Surface | Route / Selector | Status | Notes & Gap Summary |
 | --- | --- | --- | --- |
-| Signed-out landing (retro) | `/?ui=retro` `#screen-auth` | needs interaction testing | Retro hero/ticker styled; verify Classic↔Retro toggle & links |
-| Character creation intake | `#screen-create` | needs implementation | Unstyled in `retro-console.css`; needs Xbox/steel intake dossier + error/referral states |
-| Connection down / recovery | `#screen-down` | needs implementation | Unstyled in `retro-console.css`; needs retro signal-lost panel + retry focus |
-| Shared shell & navigation | `#top`, `#vitals`, `#city-sidebar`, `#bnav`, `#retro-city-directory`, `#game-menu` | needs implementation | Needs Classic↔Retro switcher, consistent `#game-menu`/`#wirepanel`/`#bnav`/`#toast` retro chrome |
-| Shared dialogs & modals | `#welcome`, `#deathmodal`, `#walletpick`, `#jumpmodal`, `#confirmmodal`, `#sheetmodal`, `#helpmodal` | needs implementation | Currently inherit Noir modal chrome; need unified steel bezel, focus ring & button hierarchy |
-| Shared inner controls | `.card`, `.sect`, `.act`, `input`, `select`, `textarea`, `table`, `.chip`, `.bar` | needs implementation | Currently flat Noir cards/transparent buttons below retro top headers |
-| Start Here / First Week | `#tab-start` | needs interaction testing | Dossier strip styled; verify Path selection, full first-job→claim & PG check |
-| Signal Lock & task puzzles | `.crime-minigame`, `ux-task-puzzles.js` | needs interaction testing | Signal Lock styled; verify keyboard/touch, 3-alarm fail, and other task puzzles |
-| Player Record | `#tab-profile` | needs implementation | Top meters styled; inner identity, bio, referral, portrait & account-link cards still Noir |
-| Progress Console & Path | `#tab-life` | needs implementation | Top console styled; inner skill tree, trades, bloodline & Path cards still Noir |
+| Signed-out landing (retro) | `/?ui=retro` `#screen-auth` | verified | Retro hero/ticker + `.public-sale-banner strong` contrast styled; verified 390px/1440px & classic toggle (`test/retro-public-boot-browser.js`) |
+| Character creation intake | `#screen-create` | verified | Styled dark-steel/brass intake card + error/referral inputs; verified guest->create flow (`test/retro-first-week-browser.js`, `batch3-pg-verify.mjs`) |
+| Connection down / recovery | `#screen-down` | verified | Styled retro signal-lost recovery card and retry controls in `public/retro-console.css` |
+| Shared shell & navigation | `#top`, `#vitals`, `#city-sidebar`, `#bnav`, `#retro-city-directory`, `#game-menu` | verified | Classic↔Retro switcher (`#retro-switch-classic`), URL hash/query sync, SW network-first, shared nav/menu chrome verified (`test/retro-console-browser.js`) |
+| Shared dialogs & modals | `#welcome`, `#deathmodal`, `#walletpick`, `#jumpmodal`, `#confirmmodal`, `#sheetmodal`, `#helpmodal` | verified | Unified steel bezel, focus ring & button hierarchy in `public/retro-console.css`; verified across browser suites |
+| Shared inner controls | `.card`, `.sect`, `.act`, `input`, `select`, `textarea`, `table`, `.chip`, `.bar` | verified | Standardized beveled steel/brass/phosphor chrome globally across `#tabbodies` |
+| Start Here / First Week | `#tab-start` | verified | Dossier strip, `details.sect` summary spacing, Today/Payroll/Bulletin & Path cards styled; verified full first-job→claim & Path selection on PG 18 (`test/retro-first-week-browser.js`, `batch3-pg-verify.mjs`) |
+| Signal Lock & task puzzles | `.crime-minigame`, `ux-task-puzzles.js` | verified | Signal Lock & Task Puzzle dialogs styled in `public/retro-console.css`; verified keyboard/touch, 3-alarm fail, and mechanics (`test/crime-minigame-browser.js`, `test/task-puzzles-browser.js`) |
+| Player Record | `#tab-profile` | needs implementation | Top meters styled; inner identity, bio, referral, portrait & account-link cards scheduled for Batch 6 |
+| Progress Console & Path | `#tab-life` | needs implementation | Top console styled; inner skill tree, trades, bloodline & Path cards scheduled for Batch 6 |
 
 ### 2. Priority Gaps: Big Scores/Coordination, Law/Pen, Wire/Discover & Venues
 | Surface | Route / Selector | Status | Notes & Gap Summary |

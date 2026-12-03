@@ -1334,7 +1334,122 @@ html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt > img.ico.wide {
     flex-wrap: wrap;
     gap: 4px 10px;
   }
-  html[data-omerta-skin="retro"] #screen-main :is(#tab-scores,#tab-wire,#tab-speakeasy,#tab-boxing,#tab-stable,#tab-races,#tab-den) :is(select,input:not([type=checkbox])) {
+  html[data-omerta-skin="retro"] :is(#tab-scores,#tab-wire,#tab-speakeasy,#tab-boxing,#tab-stable,#tab-races,#tab-den) :is(select,input:not([type=checkbox])) {
     max-width: 100%;
   }
+}
+
+/* Batch 3: Public boot contrast, Signal Lock, Task Puzzles, First Week & Path cards */
+html[data-omerta-skin="retro"] #screen-auth a.public-sale-banner strong {
+  background: linear-gradient(#ffe1a4,#d4a263 60%,#b77d3c);
+  color: #1b1305 !important;
+  border: 1px solid #f3cb88;
+  font-weight: 700;
+  text-shadow: none;
+}
+html[data-omerta-skin="retro"] #screen-main details.sect > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+html[data-omerta-skin="retro"] dialog.crime-minigame {
+  border: 1px solid var(--retro-chrome);
+  background: linear-gradient(180deg,#1a1f1b,#0e130f 56%,#090d0a);
+  box-shadow: inset 0 1px #e2edcb33, 0 24px 80px #000d;
+}
+html[data-omerta-skin="retro"] .crime-lock-eyebrow,
+html[data-omerta-skin="retro"] .crime-lock-stages li[aria-current] {
+  color: #cbe2a4;
+  border-color: #93bd60;
+}
+html[data-omerta-skin="retro"] .crime-lock-stages li.complete {
+  color: #b5e38c;
+  border-color: #77b152;
+}
+html[data-omerta-skin="retro"] .crime-lock-sequence span {
+  background: #0b110d;
+  border-color: #5b6d49;
+  color: #cbe2a4;
+  box-shadow: inset 0 1px #000;
+}
+html[data-omerta-skin="retro"] .crime-lock-sequence span.matched {
+  border-color: #93bd60;
+  color: #d9f4b2;
+  background: #142213;
+}
+html[data-omerta-skin="retro"] .crime-lock-begin:not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border: 1px solid #f3cb88;
+  font-weight: 700;
+  border-radius: 6px;
+}
+html[data-omerta-skin="retro"] .crime-lock-pad {
+  background: linear-gradient(#2d332c,#1c211c 56%,#141814);
+  border-color: #6b7d58;
+  color: #d7e8bc;
+  box-shadow: inset 0 1px #e2edcb29;
+}
+html[data-omerta-skin="retro"] .crime-lock-pad:not(:disabled):hover {
+  background: linear-gradient(#384233,#232b22);
+  border-color: #a6cb75;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog {
+  background: linear-gradient(180deg,#1a1f1b,#0f1410);
+  border-color: var(--retro-chrome);
+  color: var(--retro-fg);
+  box-shadow: inset 0 1px #e2edcb2e, 0 22px 70px #000d;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .task-puzzle-terms {
+  background: #0d140f;
+  border-left-color: #93bd60;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .act {
+  background: linear-gradient(#2d332c,#1d221d);
+  border-color: #5c6d4e;
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .act.prime:not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .task-puzzle-choice {
+  background: #121714;
+  border-color: #4f5f47;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .task-puzzle-choice:has(:checked) {
+  border-color: #a6cb75;
+  background: #1a2619;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-start .start-first-week {
+  border: 1px solid #6b7d58;
+  background: linear-gradient(180deg,#181d18,#101410);
+  border-radius: 6px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-start .start-next-card {
+  border-color: #93bd60;
+  background: linear-gradient(180deg,#1d251b,#121812);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-start .retro-first-job-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  list-style-position: inside;
+  padding: 6px 10px;
+  margin: 8px 0;
+  background: #0d120e;
+  border: 1px solid #3f4b39;
+  border-radius: 4px;
+  color: #c7d9ad;
+  font-size: 12px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-streets [data-do="POST /v1/path"]:not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
 }

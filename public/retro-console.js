@@ -936,8 +936,9 @@
       screen.dataset.retroSurface = currentTab || 'start';
       wireHistory();
       mountClassicSwitcher();
-      if (currentTab) syncHistory(currentTab);
-      syncCountdowns(document.getElementById('tab-' + currentTab));
+      const currentPanel = document.getElementById('tab-' + currentTab);
+      if (currentTab && (currentPanel || !document.getElementById('tabbodies'))) syncHistory(currentTab);
+      syncCountdowns(currentPanel);
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
       if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);
