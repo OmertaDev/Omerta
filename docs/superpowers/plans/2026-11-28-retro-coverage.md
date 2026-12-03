@@ -42,8 +42,8 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 | Street Deeds & Case File | `#tab-deeds` | verified | Docket, district picker, property case file & claim CTA styled; 4-step case, travel & distinct claim verified 390px/1440px + PG 18 (`test/retro-console-browser.js`, `batch4-pg-verify.mjs`) |
 | Streets & Bank Counter | `#tab-streets` | verified | Job cards, Bank Counter, Daily Work, Training, Freight & Full Book styled; verified 390px/1440px (`test/retro-bank-browser.js`, `test/retro-console-browser.js`) |
 | Protection Board (Rivals) | `#tab-pvp` | verified | Threats, Safehouse, Contracts, Search & Target cards styled; verified 390px/1440px + PG 18 (`test/retro-protection-browser.js`, `batch4-pg-verify.mjs`) |
-| Crew Dispatch | `#tab-crew` | needs implementation | Top strip only; Invites, Roster, Crew Room, Weekly Job & role boundaries scheduled for Batch 5 |
-| Family Switchboard | `#tab-family` | needs implementation | Switchboard styled; all 9 drawers (Roster, Posts, Turf, Diplomacy, Strongholds, Commission, Foundation, Charter, Regalia) & recruit/soldier/leader flows scheduled for Batch 5 |
+| Crew Dispatch | `#tab-crew` | verified | Styled Crew Dispatch, Invites, Roster, Crew Room, Weekly Job & role boundaries; verified 390px/1440px + PG 18 (`test/retro-crew-browser.js`, `batch5-pg-verify.mjs`) |
+| Family Switchboard | `#tab-family` | verified | Styled Switchboard + 9 drawers (Roster, Posts, Turf, Diplomacy, Strongholds, Commission, Foundation, Charter, Regalia) & Boss vs Soldier role boundaries; verified 390px/1440px + PG 18 (`test/retro-social-roles-browser.js`, `batch5-pg-verify.mjs`) |
 | Fieldwork Journal | `#tab-fieldwork` | verified | Journal styled; Clue/Inventory/Crafting/Crew Ops & post-refresh keyboard focus verified 390px/1440px (`test/retro-field-journal-browser.js`) |
 | Content Desk | `#tab-desk` | verified | Desk styled; Cases/Workshop/Exchange/Archive & retry recovery verified 390px/1440px (`test/retro-content-desk-browser.js`) |
 | City Wire | `#tab-city` | verified | City Wire, shipment, commissions, district prices, forecast & crew raids styled; verified 390px/1440px (`test/retro-city-wire-browser.js`) |
@@ -68,14 +68,14 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 | Surface | Route / Selector | Status | Notes & Gap Summary |
 | --- | --- | --- | --- |
 | Public Agent Setup | `/play` | needs interaction testing | Retro Signal Room styled; verify final candidate parity & `/` link |
-| Public Arena | `/arena` | needs interaction testing | Retro wire board styled; verify final candidate parity |
+| Public Arena | `/arena` | verified | Retro wire board styled; 390px/1440px + JS=false parity verified (`test/retro-public-arena-browser.js`) |
 | Public Beginner Guide | `/guides/getting-started` | needs interaction testing | Retro intake terminal styled; verify final candidate parity |
 | Public Codex | `/wiki` | needs interaction testing | Complete 57-chapter HTML + search; verify final candidate parity |
 | Public Sale & Deed Guide | `/sale` | needs implementation | Deed guide box styled; hero/auction panel/steps/FAQ still Noir |
 | Public Path Terminal | `/path`, `/path/:id` | needs interaction testing | Retro palette styled; verify keyboard & server scorer parity |
 | Public Capital Desk | `/defi` | needs interaction testing | Status-first board styled; verify final candidate parity |
 | Public Fee Sandbox | `/fee-flows` | needs interaction testing | Sandbox styled; verify final candidate parity |
-| Public Profile & Beef | `/u/:name`, `/beef/:a/:b` | needs implementation | Share cards currently plain Noir (`omerta-ui.css`); align with retro dossier aesthetic |
+| Public Profile & Beef | `/u/:name`, `/beef/:a/:b` | verified | Upgraded `src/cards.js` share pages to retro steel/phosphor/brass with OG tags & CTA preserved; verified 390px/1440px (`test/retro-social-roles-browser.js`) |
 | Public Deed Legend | `/deed/:tokenId` | needs implementation | Currently inline `#0c0b0d` purple page; align with retro Deed dossier |
 | Legal & Trust Pages | `/terms`, `/privacy`, `/dmca`, `/resources` | needs implementation | Minimal unstyled `<main>` HTML; apply clean retro readable framing |
 | Error & Invite Gate | `/404`, `/invite` | needs implementation | Plain dark HTML; align `/404` & `/invite` with retro entry aesthetic without changing invite gate |

@@ -1478,7 +1478,65 @@ html[data-omerta-skin="retro"] #screen-main #tab-deeds :is(#deed-upgrade-title,#
   margin-top: 0;
 }
 @media (max-width: 540px) {
-  html[data-omerta-skin="retro"] #screen-main :is(#tab-deeds,#tab-pvp,#tab-streets,#tab-city) :is(select,input:not([type=checkbox])) {
+  html[data-omerta-skin="retro"] #screen-main :is(#tab-deeds,#tab-pvp,#tab-streets,#tab-city,#tab-crew,#tab-family) :is(select,input:not([type=checkbox])) {
     max-width: 100%;
   }
+}
+
+/* Batch 5: Crew Dispatch, Family Switchboard drawers, and Public Share Cards (/u/:name, /beef/:a/:b) */
+html[data-omerta-skin="retro"] #screen-main #tab-crew :is(#crew-form,#crew-invite-btn,#crew-send,#crew-recruit,#crew-hit-set,[data-do^="POST /v1/crew/accept/"],[data-do="POST /v1/crew/objective/claim"],[data-do*="/accept"],#launch-invite-generate):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-family :is(#g-found,[data-join],[data-post],[data-do="POST /v1/territory/collect"],#terr-establish,#trib-go,#tribo-go,#pact-go,[data-pactaccept],#sov-build,[data-sovup],[data-sovkeep],[data-do="POST /v1/sov/collect"],#com-vote,#com-propose,#com-ticker-cast,[data-do="POST /v1/gangs/foundation"],[data-do^="POST /v1/gangs/charter/"],[data-do="POST /v1/gangs/vanity/seal"],#crest-go,#fam-rename-go):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-crew :is(#crew-hit-fund,[data-do^="DELETE /v1/crew/member/"],[data-do="POST /v1/crew/leave"],[data-do="DELETE /v1/crew/target"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-family :is([data-claim],#war-go,[data-pactbreak],[data-sovsiege],[data-do="POST /v1/gangs/leave"],[data-do="POST /v1/commission/veto"],#terr-raid-go):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-crew #crew-room {
+  background: #0d130e;
+  border: 1px solid #3f4b39;
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-family: var(--retro-mono);
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] body.share-page {
+  background: radial-gradient(ellipse at 25% 0,#253020,#0e130d 55%,#090c09);
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] body.share-page .public-nav {
+  background: #10150f;
+  border-bottom: 1px solid var(--retro-chrome);
+}
+html[data-omerta-skin="retro"] body.share-page .public-nav__cta,
+html[data-omerta-skin="retro"] body.share-page .share-cta {
+  background: var(--retro-phosphor);
+  color: #172310;
+  border: 1px solid #dcf3b3;
+  border-radius: 4px;
+  font-weight: 700;
+  box-shadow: inset 0 1px #f3fce0, inset 0 -2px #587238;
+}
+html[data-omerta-skin="retro"] body.share-page .share-stat {
+  background: linear-gradient(180deg,#1c211a,#121711);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] body.share-page .share-stat__value {
+  font-family: var(--retro-mono);
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] body.share-page .share-stat--warning {
+  border-color: #c26d5f;
+  background: linear-gradient(180deg,#2c1614,#1a0f0e);
+}
+html[data-omerta-skin="retro"] body.share-page .share-card svg {
+  border: 1px solid var(--retro-chrome);
+  border-radius: 6px;
+  box-shadow: 0 14px 40px #000a;
 }
