@@ -1,43 +1,43 @@
 # Generated repository inventory
 
-> Source: worktree at `d825b1399b78`. Rebuild with `npm run knowledge`. Do not edit by hand.
+> Source: worktree at `217cd0868c70`. Rebuild with `npm run knowledge`. Do not edit by hand.
 
 ## Census
 
 | Measure | Count |
 |---|---:|
-| Current artifacts | 7,951 |
-| Text lines | 6,383,991 |
-| Repository bytes inventoried | 3,606,406,691 |
+| Current artifacts | 7,024 |
+| Text lines | 6,016,031 |
+| Repository bytes inventoried | 1,533,261,871 |
 | Backend/route modules | 624 |
 | HTTP route registrations / unique routes | 1,081 / 1,081 |
 | Database tables | 586 |
 | Solidity declarations | 156 |
-| Git commits | 5,964 |
+| Git commits | 5,974 |
 | GitHub pull requests in snapshot | 126 |
 | GitHub issues in snapshot | 0 |
-| Graph nodes / edges | 19,502 / 77,460 |
+| Graph nodes / edges | 19,397 / 74,552 |
 
 ## Artifact kinds
 
 | Kind | Files |
 |---|---:|
-| media-asset | 2,278 |
+| media-asset | 1,655 |
 | artifact | 1,282 |
-| test-suite | 1,057 |
 | contract-project | 1,028 |
+| test-suite | 957 |
 | documentation | 624 |
 | backend-module | 520 |
-| engineering-harness | 461 |
+| engineering-harness | 268 |
 | contract-test | 136 |
 | contract-source | 117 |
 | route-module | 104 |
 | audit | 102 |
 | web-surface | 102 |
 | design | 91 |
-| operations | 21 |
+| operations | 12 |
 | knowledge-base | 11 |
-| workflow | 9 |
+| workflow | 7 |
 | agent-interface | 4 |
 | package-config | 3 |
 | data-schema | 1 |
@@ -81,28 +81,27 @@
 
 | Extension | Files | Bytes |
 |---|---:|---:|
-| .wav | 168 | 1,218,737,842 |
-| .mp4 | 317 | 789,064,653 |
-| .png | 421 | 558,753,522 |
-| .svg | 166 | 107,620,458 |
-| .jpg | 340 | 65,307,548 |
-| .mp3 | 256 | 52,633,677 |
+| .mp4 | 290 | 682,437,418 |
+| .png | 281 | 323,267,678 |
+| .svg | 165 | 107,619,048 |
+| .jpg | 326 | 63,421,572 |
+| .mp3 | 33 | 9,082,974 |
 | .m4a | 10 | 6,069,278 |
 | .webp | 66 | 5,945,832 |
-| .json | 155 | 5,844,627 |
+| .json | 109 | 3,557,434 |
 | .mjs | 108 | 914,421 |
 | .md | 74 | 856,080 |
 | .csv | 9 | 351,226 |
 | .tsx | 76 | 313,083 |
 | .html | 27 | 259,977 |
-| .txt | 20 | 111,036 |
+| .txt | 18 | 110,590 |
 | .woff2 | 4 | 50,960 |
 | .ts | 24 | 31,586 |
-| .srt | 5 | 20,993 |
 | .ps1 | 6 | 19,870 |
 | .py | 8 | 15,477 |
 | .js | 5 | 13,998 |
 | .css | 4 | 12,612 |
 | .pdf | 3 | 8,849 |
 | .vtt | 3 | 6,512 |
+| .srt | 3 | 3,544 |
 | (none) | 3 | 262 |

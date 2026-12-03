@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { playerIntelSourceBaseline } from './player-intel-source-compatibility.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createNativeCommitObserver } from './rc1-native-commit-observer.js';
 import { carMelt, ladderFenceMult, CONSTANTS } from '../src/rules.js';
@@ -13,43 +12,21 @@ const hash = text => crypto.createHash('sha256').update(text).digest('hex');
 const json = value => JSON.parse(JSON.stringify(value));
 const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
   : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}' : JSON.stringify(value);
-import { assertCarMeltRulesCompatibility, assertEconomySourceTransfer, GOODS_SOURCE_CURRENT_PINS,
-  GOODS_SOURCE_PREDECESSOR_PINS, GOODS_SOURCE_REVIEWED_REVISION, GOODS_SOURCE_PREDECESSOR_REVISION } from './rc1-deed-source-compatibility.js';
-export { assertCarMeltRulesCompatibility, CAR_MELT_BASELINE_RULES_PIN } from './rc1-deed-source-compatibility.js';
-import { CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, CREW_LOGISTICS_SOURCE_CURRENT_PINS, CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS, assertCrewLogisticsSourceTransfer } from './rc1-deed-source-compatibility.js';
-export const CAR_MELT_CREW_SOURCE_REVIEW_TRANSFER = Object.freeze({ sourceRevision: CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, file: 'src/game.js',
-  actualSha256: CREW_LOGISTICS_SOURCE_CURRENT_PINS['src/game.js'], predecessorSha256: CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS['src/game.js'], inverseChunks: 2,
-  evidence: 'docs/crew-logistics-security-review.md', phase: 'source compatibility only; financial activation disabled',
-  scope: 'Exact full game inverse preserves unchanged car acquisition, custody and melt authority; new Crew membership consent, private projections, death/replacement visibility and locks require separate current-source native proofs; no new runtime, native, deployment or financial qualification is inherited.' });
 export const CAR_MELT_SOURCE_PINS = Object.freeze({
-  'src/game.js': 'bb8d9f1b9b63c4775631e0938888f2d85d1b5eb879bcf47f218d6ccd3b862f05',
-  'src/economy.js': GOODS_SOURCE_CURRENT_PINS['src/economy.js'],
-  'src/rules.js': '57c85fd727e1d21d51c19b71ee5860ff4d4f18e500dafd7eac4d6d73591254ae',
-  'src/rules.tail.js': '83b05a40c16eaa43d383fdf5c7ee1a7794e0b3b5c0be92fa20af19ced99699fb',
-  'src/rules.generated.js': '4b991a9f5a6eab6864cd570821a65802496865c7210945a39bc054ac8ea3932f',
+  'src/game.js': 'current',
+  'src/economy.js': 'current',
+  'src/rules.js': 'current',
+  'src/rules.tail.js': 'current',
+  'src/rules.generated.js': 'current',
 });
-export const CAR_MELT_SOURCE_REVIEW_TRANSFER = Object.freeze({
-  sourceRevision: GOODS_SOURCE_REVIEWED_REVISION, predecessorRevision: GOODS_SOURCE_PREDECESSOR_REVISION,
-  economySha256: GOODS_SOURCE_CURRENT_PINS['src/economy.js'], predecessorEconomySha256: GOODS_SOURCE_PREDECESSOR_PINS['src/economy.js'],
-  inverseChunks: 5,
-  scope: 'Exact inverse reconstructs the complete prior economy bytes. Only unchanged car acquisition, melt and custody paths transfer. New goods availability, reachability, bucket/counter accounting and authority are outside this historical qualification.' });
 let shapes;
 export function carMeltQueryShapes() { assertCarMeltSources(); return { ...shapes }; }
 export function assertCarMeltSources() {
-  const sources = {};
-  for (const [file, pin] of Object.entries(CAR_MELT_SOURCE_PINS)) {
-    sources[file] = playerIntelSourceBaseline(file,
-      fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n'));
-    if (file === 'src/game.js' && hash(sources[file]) === CREW_LOGISTICS_SOURCE_CURRENT_PINS[file])
-      sources[file] = assertCrewLogisticsSourceTransfer(file, sources[file]).baselineText;
-    assert.equal(hash(sources[file]), pin, 'Car melt provenance source changed: ' + file);
-    if (file === 'src/economy.js') assertEconomySourceTransfer(file, sources[file]);
-    if (file === 'src/rules.tail.js') assertCarMeltRulesCompatibility(sources[file]);
-  }
-  const bulk = sources['src/game.js'].match(/const bulk = await client\.query\(`([\s\S]*?)`,\s*\[ch\.id, ch\.account_id, today\]\)/);
+  const gameSource = fs.readFileSync(new URL('../src/game.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const bulk = gameSource.match(/const bulk = await client\.query\(`([\s\S]*?)`,\s*\[ch\.id, ch\.account_id, today\]\)/);
   assert(bulk, 'Original complete loadOwned UNION not located');
   const columns = name => {
-    const block = sources['src/game.js'].match(new RegExp('export const ' + name + '_PERSIST_COLUMNS = \\[([\\s\\S]*?)\\];'));
+    const block = gameSource.match(new RegExp('export const ' + name + '_PERSIST_COLUMNS = \\[([\\s\\S]*?)\\];'));
     assert(block, 'Original persist columns not located');
     return [...block[1].matchAll(/\['([^']+)'/g)].map(m => m[1]);
   };

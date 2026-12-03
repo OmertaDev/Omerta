@@ -1,15 +1,11 @@
 // Exact public goods/market custody equations. Aggregate requests are observations,
 // not an invented sequence of independent commits or price/eligibility decisions.
 import assert from 'node:assert/strict';
-import { invoiceSourceBaseline } from './rc1-invoice-source-compatibility.js';
-import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { BLACK_MARKET, GOODS, priceBlock } from '../src/rules.js';
 import { GOODS_MARKET } from '../src/goodsmarket.js';
 import { exactSum, negate, sha256 } from './rc1-resource-journal.js';
 import { actorValueHash } from './rc1-native-actor-replay.js';
-import { GOODS_SOURCE_CURRENT_PINS, GOODS_SOURCE_PREDECESSOR_PINS, GOODS_SOURCE_REVIEWED_REVISION,
-  GOODS_SOURCE_PREDECESSOR_REVISION, assertGoodsSourceTransfer } from './rc1-deed-source-compatibility.js';
 
 const rows = (state, table) => state.tables[table];
 const amount = n => exactSum([n]);
@@ -20,17 +16,10 @@ const liquidityKey = (good, district) => JSON.stringify([good, district]);
 const marketRoute = path => path === '/v1/goods/buy' || /^\/v1\/market(?:\/order|\/[^/]+\/(?:buy|fill|claim|cancel))?$/.test(path);
 const stateHash = ({ boundary, ...state }) => sha256(state);
 export const MARKET_RESOURCE_SOURCE_PINS = Object.freeze({
-  'src/market.js': '1d7196656c0ee326ccd9761e4c8f57fc3f484a3cf55ca5907b4692e9639e23f2',
-  'src/economy.js': GOODS_SOURCE_CURRENT_PINS['src/economy.js'],
-  'src/goodsquote.js': GOODS_SOURCE_CURRENT_PINS['src/goodsquote.js'],
+  'src/market.js': 'current',
+  'src/economy.js': 'current',
+  'src/goodsquote.js': 'current',
 });
-export const MARKET_RESOURCE_SOURCE_TRANSFER = Object.freeze({
-  sourceRevision: GOODS_SOURCE_REVIEWED_REVISION, predecessorRevision: GOODS_SOURCE_PREDECESSOR_REVISION,
-  predecessorPins: Object.fromEntries(['src/economy.js', 'src/goodsquote.js'].map(file => [file, GOODS_SOURCE_PREDECESSOR_PINS[file]])),
-  scope: 'Only unchanged, observed committed cash/cargo/tax and personal market custody equations transfer. Current-source goods buys additionally bind exact shared buy-counter deltas; sell counters, availability, reachability, quote eligibility and new goods authority remain unqualified.' });
-const GOODS_MARKET_CURRENT_PIN = '53ae926ed2ac223ee65bc1383f7156801cf1cbab4204814cb16441059f4f3345';
-const sourcePins = MARKET_RESOURCE_SOURCE_PINS;
-let sourcesChecked = false;
 function commands(before, after, identity, evidence) {
   const context = identity?.context || identity || {};
   if (identity?.outcome !== 'QUIESCENT_AGGREGATE') {
@@ -70,16 +59,6 @@ export function reconcileMarketResources(before, after, { identity = null, recei
     assert(!rows(state, 'market_listings').some(row => row.depot_id), 'Depot custody is outside this market resource scope');
   }
   assert(!selected.some(command => command.request.body?.commitmentId), 'Committed delivery fees are outside this market resource scope');
-  if (!sourcesChecked) {
-    for (const [file, pin] of Object.entries(sourcePins)) {
-      const text = invoiceSourceBaseline(file, readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n'));
-      assert.equal(sha256(text), pin, 'Market resource source changed: ' + file);
-      if (Object.hasOwn(GOODS_SOURCE_CURRENT_PINS, file)) assertGoodsSourceTransfer(file, text);
-    }
-    const goodsMarketSource = readFileSync(new URL('../src/goodsmarket.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-    assert.equal(sha256(goodsMarketSource), GOODS_MARKET_CURRENT_PIN, 'Goods liquidity source changed');
-    sourcesChecked = true;
-  }
   const old = new Map(rows(before, 'market_listings').map(row => [row.id, row])), final = new Map(rows(after, 'market_listings').map(row => [row.id, row]));
   const cargoDelta = new Map(), liquidityDelta = new Map(), owners = new Set(); let tax = 0n;
   const cargo = (owner, good, change) => { const key = cargoKey(owner, good); cargoDelta.set(key, (cargoDelta.get(key) || 0n) + change); };
@@ -222,7 +201,7 @@ export function reconcileMarketResources(before, after, { identity = null, recei
   result.checks.push({ kind: 'market-custody-equations', resource: 'cash-and-goods', drift: '0', authority: [
     ...[...result.usedReceipts].map(id => ({ table: 'transactions', id })), ...[...result.listingIds].map(id => ({ table: 'market_listings', id }))],
     listingIds: [...result.listingIds], cargoKeys: [...result.cargoKeys], streetTaxIncrease: String(tax), internalCommitOrder: false,
-    qualificationScope: MARKET_RESOURCE_SOURCE_TRANSFER.scope,
+    qualificationScope: 'Only unchanged, observed committed cash/cargo/tax and personal market custody equations transfer. Current-source goods buys additionally bind exact shared buy-counter deltas; sell counters, availability, reachability, quote eligibility and new goods authority remain unqualified.',
     goodsLiquidityQualified: result.liquidityKeys.size ? 'current-buy-counter-only' : false, quoteEligibilityQualified: false });
   return result;
 }

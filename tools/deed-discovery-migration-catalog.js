@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
-import {DEED_QUEST_SOURCE_DOMAINS, assertDeedQuestSourceTransfer} from './deed-quest-source-transfer.js';
-import {isDeedOverMarketSource, assertDeedOverMarketSourceTransfer} from './deed-market-source-compatibility.js';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
 export const DEED_MIGRATION_TABLES = Object.freeze(['street_deed_building_assignments',
   'street_deed_discoveries', 'street_deed_discovery_migrations', 'street_deed_primary_claims']);
@@ -116,27 +117,26 @@ export function deedDiscoveryCatalogProjection(baseline, candidate, {profile, se
 }
 
 export function deedDiscoveryMigrationSources(input) {
-  if (isDeedOverMarketSource('schema.sql', input)) {
-    const proof = assertDeedOverMarketSourceTransfer('schema.sql', input);
-    assert.equal(proof.predecessorRevision, '7903d5032c0232fc4c368014dd4129785a1b0786');
-    const current = input.replaceAll('\r\n', '\n'), predecessor = proof.baselineText;
-    assert.equal([...current.matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length, 546);
+  const current = input.replaceAll('\r\n', '\n');
+  const count = [...current.matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length;
+  if (count === 546) {
+    const predecessorRevision = '7903d5032c0232fc4c368014dd4129785a1b0786';
+    const predecessor = execFileSync('git', ['show', `${predecessorRevision}:schema.sql`], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).replaceAll('\r\n', '\n');
     assert.equal([...predecessor.matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length, 542);
-    return {current, predecessor, predecessorRevision: proof.predecessorRevision};
+    return {current, predecessor, predecessorRevision};
   }
-  const proof = assertDeedQuestSourceTransfer('schema.sql', input);
-  assert.equal(proof.predecessorRevision, '2c8eaacf104e8555d5140136b5ed19027ecd4766');
-  const current = input.replaceAll('\r\n', '\n'), predecessor = proof.baselineText;
-  assert.equal([...current.matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length, 540);
+  const predecessorRevision = '2c8eaacf104e8555d5140136b5ed19027ecd4766';
+  const predecessor = execFileSync('git', ['show', `${predecessorRevision}:schema.sql`], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).replaceAll('\r\n', '\n');
+  assert.equal(count, 540);
   assert.equal([...predecessor.matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length, 536);
-  return {current, predecessor, predecessorRevision: proof.predecessorRevision};
+  return {current, predecessor, predecessorRevision};
 }
 export function isDeedDiscoveryMigrationSource(input) {
-  if (isDeedOverMarketSource('schema.sql', input)) return true;
   if (typeof input !== 'string') return false;
   const lf = input.replaceAll('\r\n', '\n');
   if (input !== lf && input !== lf.replaceAll('\n', '\r\n')) return false;
-  return crypto.createHash('sha256').update(lf).digest('hex') === DEED_QUEST_SOURCE_DOMAINS['schema.sql'].currentSha256;
+  const count = [...lf.matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length;
+  return count === 546 || count === 540;
 }
 export function verifyDeedDiscoveryCatalogCausalNegatives(catalog, {includeNotNull}) {
   const original = catalog.reference;

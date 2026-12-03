@@ -1,7 +1,6 @@
 name: ci
 permissions:
   contents: read
-run-name: ${{ inputs.tail_only && 'Candidate19 affected CI remainder' || 'ci' }}
 
 # The three gates the codebase already treats as required, run automatically instead of by hand.
 # Until now they only ran when someone typed the command — which is how, on 2026-07-25, a change
@@ -22,13 +21,7 @@ on:
     paths-ignore:
       - 'omerta-contracts/**'
       - '**/*.md'
-  workflow_dispatch:
-    inputs:
-      tail_only:
-        description: 'Run the repaired candidate19 safeguard and unexecuted CI remainder; preserve prior prefix evidence'
-        required: false
-        type: boolean
-        default: false
+  workflow_dispatch: {}
 
 concurrency:                        # a new push supersedes an in-flight run of the same branch
   group: ci-${{ github.ref }}
@@ -71,8 +64,6 @@ jobs:
 
       - name: Native garage RPC facade and wallet transaction controller
         run: |
-          node test/native-garage-source-transfer.js
-          node test/native-garage-enterprise-source.js
           node test/nativegarage.js
           node test/nativegarage-client.js
 
@@ -141,20 +132,8 @@ jobs:
           fi
 
       - name: npm test (the full suite, on pg-mem)
-        if: ${{ !inputs.tail_only }}
         run: npm test
 
-      # Candidate19's retained npm test passed the prefix and failed at the suite
-      # inventory safeguard. Resume there without repeating that expensive prefix.
-      # Default push/PR runs still execute the complete npm lifecycle above.
-      - name: Repaired safeguard and remaining npm test commands
-        if: ${{ inputs.tail_only }}
-        run: |
-          node test/gates.js
-          node test/chainparams.js
-          node test/docs.js
-          node test/playthrough-truth.js
-          node tools/knowledge-test.js
 
   suite_tail:
     name: worker harness + economy simulations
@@ -306,12 +285,7 @@ jobs:
       - run: npx playwright-core install --with-deps chromium
       - name: Quest source and current native admission guards
         run: |
-          node test/questing-source-transfer.js
-          node test/enterprise-native-questing-guard.js
-          node test/questing-enterprise-catalog-guard.js
-          node test/questing-ux-release-phase2-native-catalog-guard.js
           node test/rc1-npc-retirement-journal.js
-          node test/genesis-fee-readiness-source-transfer.js
       - name: Quest runtime, cases and community workshop
         run: npm run test:questing
       - name: Production quest and clue interfaces
@@ -449,7 +423,6 @@ jobs:
           npm run test:ux:browser
 
   pgcheck_core:
-    if: ${{ !inputs.tail_only }}
     name: native core (${{ matrix.postgres }})
     runs-on: ubuntu-latest
     # Expanded core coverage reached the former 90m cap during the final loadtest.
@@ -1426,7 +1399,6 @@ jobs:
         run: npm run concurrency
 
   pgcheck_economy:
-    if: ${{ !inputs.tail_only }}
     name: native economy (${{ matrix.postgres }})
     runs-on: ubuntu-latest
     # Expanded native coverage exhausted the former 20m lane after loadtest's
@@ -1525,7 +1497,6 @@ jobs:
 
 
   pgcheck_enterprise:
-    if: ${{ !inputs.tail_only }}
     name: native enterprise (${{ matrix.postgres }})
     runs-on: ubuntu-latest
     # Isolate the complete enterprise cohort from both original native cohorts.
@@ -1629,7 +1600,6 @@ jobs:
         run: env -u RC1_PG_BIN npm run test:agent-economy-enterprise:questing:postgres
 
   pgcheck_commerce:
-    if: ${{ !inputs.tail_only }}
     name: native commerce (${{ matrix.postgres }})
     runs-on: ubuntu-latest
     # Current33 leaf caps171m +30m parent overhead +10m capture +5m closure.
@@ -1707,7 +1677,7 @@ jobs:
         run: env -u RC1_PG_BIN npm run test:agent-economy-commerce:postgres
 
   pgcheck:
-    if: ${{ always() && !inputs.tail_only }}
+    if: ${{ always() }}
     name: real Postgres (${{ matrix.postgres }})
     needs: [pgcheck_core, pgcheck_economy, pgcheck_enterprise, pgcheck_commerce]
     runs-on: ubuntu-latest

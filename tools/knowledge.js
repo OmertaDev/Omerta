@@ -1292,14 +1292,23 @@ function render(model) {
 
   const inventory = `# Generated repository inventory\n\n> Source: worktree at \`${head.slice(0,12)}\`. Rebuild with \`npm run knowledge\`. Do not edit by hand.\n\n## Census\n\n| Measure | Count |\n|---|---:|\n| Current artifacts | ${artifacts.length.toLocaleString()} |\n| Text lines | ${totalLines.toLocaleString()} |\n| Repository bytes inventoried | ${totalBytes.toLocaleString()} |\n| Backend/route modules | ${currentModules.length.toLocaleString()} |\n| HTTP route registrations / unique routes | ${routes.length.toLocaleString()} / ${(graph.census.byNodeType.Route||0).toLocaleString()} |\n| Database tables | ${tables.length.toLocaleString()} |\n| Solidity declarations | ${contracts.length.toLocaleString()} |\n| Git commits | ${commits.length.toLocaleString()} |\n| GitHub pull requests in snapshot | ${(github.pullRequests||[]).length.toLocaleString()} |\n| GitHub issues in snapshot | ${(github.issues||[]).length.toLocaleString()} |\n| Graph nodes / edges | ${graph.census.nodes.toLocaleString()} / ${graph.census.edges.toLocaleString()} |\n\n## Artifact kinds\n\n| Kind | Files |\n|---|---:|\n${byKind.map(([k,v])=>`| ${k} | ${v.toLocaleString()} |`).join('\n')}\n\n## Largest text artifacts\n\n| File | Lines | Kind | Last change |\n|---|---:|---|---|\n${largest.map((x)=>`| [${md(x.path)}](../../${x.path}) | ${x.lines.toLocaleString()} | ${x.kind} | ${x.lastChangedAt?.slice(0,10)||'uncommitted'} |`).join('\n')}\n\n## Media estate\n\n| Extension | Files | Bytes |\n|---|---:|---:|\n${mediaByExt.map(([k,v])=>`| ${k} | ${v.count.toLocaleString()} | ${v.bytes.toLocaleString()} |`).join('\n')}\n`;
 
+  const domainByArtifact = new Map();
+  const handledByPairs = new Set();
+  const tableCountByArtifact = new Map();
+  for (const e of graph.edges) {
+    if (e.type === 'BELONGS_TO' && !domainByArtifact.has(e.from)) domainByArtifact.set(e.from, e.to);
+    else if (e.type === 'HANDLED_BY') handledByPairs.add(`${e.from}\0${e.to}`);
+    else if (e.type === 'USES_TABLE') tableCountByArtifact.set(e.from, (tableCountByArtifact.get(e.from) || 0) + 1);
+  }
   const moduleRows = currentModules.map((m)=>{
     const ins = imports.get(m.path)?.size || 0;
     const outs = importers.get(m.path)?.size || 0;
-    const domainEdge = graph.edges.find((e)=>e.type==='BELONGS_TO'&&e.from===`Artifact:${m.path}`);
+    const targetKey = `Artifact:${m.path}`;
+    const domainEdgeTo = domainByArtifact.get(targetKey);
     const ts = testsByTarget.get(m.path) || [];
-    const routeCount = routes.filter((r)=>r.file===m.path || graph.edges.some((e)=>e.type==='HANDLED_BY'&&e.from===`Route:${r.method} ${r.url}`&&e.to===`Artifact:${m.path}`)).length;
-    const tableCount = graph.edges.filter((e)=>e.type==='USES_TABLE'&&e.from===`Artifact:${m.path}`).length;
-    return `| [${m.path}](../../${m.path}) | ${m.lines} | ${domainEdge?.to.slice(7)||'—'} | ${ins} / ${outs} | ${routeCount} | ${tableCount} | ${ts.length} |`;
+    const routeCount = routes.filter((r)=>r.file===m.path || handledByPairs.has(`Route:${r.method} ${r.url}\0${targetKey}`)).length;
+    const tableCount = tableCountByArtifact.get(targetKey) || 0;
+    return `| [${m.path}](../../${m.path}) | ${m.lines} | ${domainEdgeTo?.slice(7)||'—'} | ${ins} / ${outs} | ${routeCount} | ${tableCount} | ${ts.length} |`;
   });
   const modulesMd = `# Generated backend module map\n\n> Import counts are outgoing / incoming. Route and table counts are structurally extracted leads, not runtime coverage claims.\n\n| Module | Lines | Domain | Imports | Routes | Tables | Direct test imports |\n|---|---:|---|---:|---:|---:|---:|\n${moduleRows.join('\n')}\n`;
 

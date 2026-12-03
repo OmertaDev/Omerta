@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `d825b1399b78`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `217cd0868c70`.
 
 ## Repository
 
@@ -9,19 +9,19 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 5964 |
+| Commits in clone | 5974 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-11-16 — Merge pull request #339 from OmertaDev/codex/mandatory-crime-minigame-20261115 |
+| Latest commit | 2026-12-03 — fix(ui): prevent concurrent renderStreets /v1/block DOM clobbering |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4825 |
+| OmertaDev | 4834 |
 | crvydev | 647 |
-| github-actions[bot] | 156 |
+| github-actions[bot] | 157 |
 | Claude | 156 |
 | Codex | 138 |
 | CRVYDEV | 41 |
@@ -31,35 +31,35 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 999 | historical |
-| knowledge/generated/graph-summary.md | 999 | historical |
-| knowledge/generated/graph.json | 999 | historical |
-| knowledge/generated/inventory.md | 999 | historical |
-| [SPEC.md](../../SPEC.md) | 668 | yes |
-| [public/index.html](../../public/index.html) | 519 | yes |
+| knowledge/generated/github-history.md | 1004 | historical |
+| knowledge/generated/graph-summary.md | 1004 | historical |
+| knowledge/generated/graph.json | 1004 | historical |
+| knowledge/generated/inventory.md | 1004 | historical |
+| [SPEC.md](../../SPEC.md) | 669 | yes |
+| [public/index.html](../../public/index.html) | 521 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
 | [src/server.js](../../src/server.js) | 471 | yes |
-| knowledge/generated/documents.md | 428 | historical |
+| knowledge/generated/documents.md | 429 | historical |
 | [schema.sql](../../schema.sql) | 388 | yes |
-| [package.json](../../package.json) | 382 | yes |
-| knowledge/generated/modules.md | 333 | historical |
-| knowledge/generated/graph.mmd | 262 | historical |
+| [package.json](../../package.json) | 383 | yes |
+| knowledge/generated/modules.md | 334 | historical |
+| knowledge/generated/graph.mmd | 263 | historical |
 | [BALANCE.md](../../BALANCE.md) | 258 | yes |
-| [test/gates.js](../../test/gates.js) | 230 | yes |
+| [test/gates.js](../../test/gates.js) | 231 | yes |
 | [src/game.js](../../src/game.js) | 202 | yes |
 | [src/rules.js](../../src/rules.js) | 189 | yes |
 | knowledge/generated/schema.md | 181 | historical |
 | [src/invariants.js](../../src/invariants.js) | 171 | yes |
 | knowledge/generated/routes.md | 170 | historical |
 | [test/client.js](../../test/client.js) | 150 | yes |
-| [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | 148 | yes |
-| [src/worker.js](../../src/worker.js) | 144 | yes |
-| [MARKETING-POSTS.md](../../MARKETING-POSTS.md) | 130 | yes |
-| [tools/rc1-source-pair.js](../../tools/rc1-source-pair.js) | 130 | yes |
+| [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | 149 | yes |
+| [src/worker.js](../../src/worker.js) | 145 | yes |
+| [MARKETING-POSTS.md](../../MARKETING-POSTS.md) | 131 | yes |
+| tools/rc1-source-pair.js | 131 | historical |
 | [docs/rc1-source-pair-additive-review.md](../../docs/rc1-source-pair-additive-review.md) | 128 | yes |
 | [src/rules.tail.js](../../src/rules.tail.js) | 127 | yes |
 | [src/social.js](../../src/social.js) | 125 | yes |
-| [tools/enterprise-native-questing-inputs.js](../../tools/enterprise-native-questing-inputs.js) | 115 | yes |
+| tools/enterprise-native-questing-inputs.js | 116 | historical |
 | [src/agentgateway.js](../../src/agentgateway.js) | 105 | yes |
 | [public/wiki.html](../../public/wiki.html) | 105 | yes |
 | [test/growth.js](../../test/growth.js) | 98 | yes |
@@ -68,7 +68,7 @@
 | [docs/WIKI.md](../../docs/WIKI.md) | 93 | yes |
 | [test/social.js](../../test/social.js) | 88 | yes |
 | [test/hardening.js](../../test/hardening.js) | 74 | yes |
-| [tools/enterprise-native-inputs.js](../../tools/enterprise-native-inputs.js) | 72 | yes |
+| tools/enterprise-native-inputs.js | 73 | historical |
 | [test/director-migration.js](../../test/director-migration.js) | 71 | yes |
 | [src/preflight.js](../../src/preflight.js) | 71 | yes |
 

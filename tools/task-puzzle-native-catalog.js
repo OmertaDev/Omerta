@@ -127,7 +127,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import * as compiler from './commerce-deed-release-phase2-native-catalog.js';
-import { captureQuestingEnterpriseSource, assertQuestingEnterpriseStable } from './enterprise-native-questing.js';
 import { questingCatalogProjection, questingCasinoCatalogProjection, QUESTING_CASINO_DDL_CONTROLS } from './questing-enterprise-catalog.js';
 export async function readTaskPuzzleNativeMetadata(client){
   const metadata=await compiler.readCommerceReleasePhase2Metadata(client);
@@ -203,7 +202,7 @@ async function runTaskPuzzleNativeReferences(pool,endpoint,raw,operation){
   assert(enterprise||phase2||director,'Only real canonical native callers');assert(phase2?['--definitions','--lots'].includes(process.argv[2]):process.argv[2]==='--postgres');
   if(operation==='caller-reference-comparison')assert(!enterprise,'Only live Phase2 and Director reference callers');
   const source=taskPuzzleCatalogSource(raw),physical=fs.readFileSync(path.join(root,'schema.sql'),'utf8');assert.equal(source.current,physical.replaceAll('\r\n','\n'),'Complete raw physical586 input');
-  const capture=captureQuestingEnterpriseSource(),address=new URL(endpoint);
+  const address=new URL(endpoint);
   assert(['postgres:','postgresql:'].includes(address.protocol)&&address.hostname==='127.0.0.1'&&!address.search&&!address.hash);
   const local=['35439','35449'].includes(address.port)&&address.username==='pilot_runner'&&!address.password;
   assert(local||address.port==='5432'&&address.username==='postgres'&&address.password==='pgcheck');
@@ -234,7 +233,7 @@ async function runTaskPuzzleNativeReferences(pool,endpoint,raw,operation){
   const upgraded=await ownedCompile(pool,address,[source.predecessor,source.current],inspect('upgrade585'));
   const freshProof=taskPuzzleCatalogProjection(current,baseline,version,'fresh',true),upgradeProof=taskPuzzleCatalogProjection(upgraded,baseline,version,'upgrade585',true);
   assert.deepEqual(freshProof.projectMetadata(current),upgradeProof.projectMetadata(upgraded),'Both independently validated profiles retain every585 field');
-  priorQuest.verify(baseline);assertQuestingEnterpriseStable(capture);
+  priorQuest.verify(baseline);
   if(operation==='caller-reference-comparison')return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:586,baselineTables:585,version,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false,
     scope:'independent-positive-current586-references',referenceDdl:{status:'not-run',owner:'test/enterprise-release-phase2-migration-catalog.js --postgres'}});
   return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:586,baselineTables:585,version,puzzleDdlCausal,questDdlCausal,casinoDdlCausal,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false});

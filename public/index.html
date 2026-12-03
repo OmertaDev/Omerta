@@ -2047,8 +2047,24 @@
     const GROUP_BED = { streets: 'bed-streets', earners: 'bed-streets', city: 'bed-streets', start: 'bed-streets',
       vice: 'bed-den', blood: 'bed-law', family: 'bed-family', legit: 'bed-legit' };
     let cur = null, curKey = null, wantKey = null, gestured = false, customBed = null;
-    const bedFades = new Map(), retiringBeds = new Set();
+    const bedFades = new Map(), bedKills = new Map(), retiringBeds = new Set(), live = new Set();
     const VOL = 0.11;
+    const isOk = () => SFX.enabled() && feedbackPreferences().ambience && !navigator.connection?.saveData && !document.hidden && gestured;
+    const halt = (a) => {
+      if (!a) return;
+      clearInterval(bedFades.get(a)); bedFades.delete(a);
+      if (typeof clearTimeout === 'function' && bedKills.has(a)) { clearTimeout(bedKills.get(a)); bedKills.delete(a); }
+      try { a.pause(); a.volume = 0; } catch {}
+      try { a.src = ''; } catch {}
+      retiringBeds.delete(a); live.delete(a);
+    };
+    const silence = () => {
+      const targets = new Set(live);
+      for (const bed of retiringBeds) targets.add(bed);
+      if (cur) targets.add(cur);
+      cur = null; curKey = null;
+      for (const a of targets) halt(a);
+    };
     const fadeTo = (a, target, ms, done) => {
       clearInterval(bedFades.get(a)); bedFades.delete(a);
       if (Math.abs(target - a.volume) < 0.001) { a.volume = target; done?.(); return; }
@@ -2060,23 +2076,38 @@
         }
       }, 60); bedFades.set(a, timer);
     };
-    const stop = () => { if (cur) { const dying = cur; retiringBeds.add(dying); fadeTo(dying, 0, 500, () => { dying.pause(); dying.src = ''; retiringBeds.delete(dying); }); cur = null; curKey = null; } };
+    const stop = () => {
+      if (!cur) return;
+      const dying = cur; cur = null; curKey = null;
+      retiringBeds.add(dying);
+      if (typeof setTimeout === 'function') {
+        const killId = setTimeout(() => halt(dying), 1200);
+        bedKills.set(dying, killId);
+      }
+      fadeTo(dying, 0, 500, () => halt(dying));
+    };
     const start = (key) => {
       const a = new Audio(`/art/hype/${key}.m4a`);
       a.loop = true; a.preload = 'auto'; a.volume = 0;
+      live.add(a); cur = a; curKey = key;
       const p = a.play?.();
-      p?.then?.(() => { if (cur === a) fadeTo(a, VOL * (customBed?.volume ?? 100) / 100, 500); })?.catch?.(() => { /* pre-gesture — retried on the next pointerdown */ });
-      cur = a; curKey = key;
+      p?.then?.(() => { if (cur === a && isOk()) fadeTo(a, VOL * (customBed?.volume ?? 100) / 100, 500); else if (cur !== a || !isOk()) halt(a); })
+        ?.catch?.(() => { if (cur !== a) halt(a); /* pre-gesture — retried on the next pointerdown */ });
     };
     const sync = () => {
-      const ok = SFX.enabled() && feedbackPreferences().ambience && !navigator.connection?.saveData && !document.hidden && gestured;
+      const ok = isOk();
+      if (!ok) { silence(); return; }
       const wanted = customBed?.key || wantKey;
-      const key = ok && wanted && MOTION.beds.has(wanted) ? wanted : null;
+      const key = wanted && MOTION.beds.has(wanted) ? wanted : null;
       if (key === curKey) { if (cur && cur.paused && key) cur.play?.()?.catch?.(() => {}); if (cur) fadeTo(cur, VOL * (customBed?.volume ?? 100) / 100, 200); return; }
       stop(); if (key) start(key);
     };
     document.addEventListener('pointerdown', () => { if (!gestured) { gestured = true; sync(); } }, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { cur?.pause(); for (const bed of retiringBeds) bed.pause(); } else sync(); });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', silence);
+      window.addEventListener('freeze', silence);
+    }
     return { set(tabId, grp) { wantKey = TAB_BED[tabId] || GROUP_BED[grp] || null; sync(); }, sync,
       soundscape(settings = {}) {
         if (settings.enabled && !MOTION.beds.has(settings.key)) return false;
@@ -7705,7 +7736,10 @@
       e.preventDefault(); setTab(next.dataset.tab); next.focus({ preventScroll: true });
     });
     applyTabVisibility();
-    renderStreets(); renderCity(); renderDen(); renderDeck();
+    const jailed = Number(me?.jailSeconds) > 0;
+    const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : 'streets';
+    if (landingTab !== 'streets') renderStreets();
+    renderCity(); renderDen(); renderDeck();
     // LOADING WHILE JAILED lands in the Pen, and nothing after this may argue with it. The latch in
     // renderSheet() claims to cover "a page that LOADS jailed" and could not: renderSheet() runs
     // BEFORE this function, so its setTab('pen') fired at a moment when #tab-pen did not exist yet —
@@ -7716,8 +7750,7 @@
     // left on Home. So the landing decision lives here, where landings are decided, and jail outranks
     // every other reason to land somewhere — being in a cell is the strongest thing the game can say
     // about what you should be doing next.
-    const jailed = Number(me?.jailSeconds) > 0;
-    setTab(me?.onchainCrafting ? 'garage' : jailed ? 'pen' : 'streets');
+    setTab(landingTab);
     // THE LOGIN HOOK — where a returning player lands. The Morning Paper (while-you-were-gone) and
     // THE SITUATION (your people/threats) are the returning-player hook, and they live on Home — so a
     // player with anything to see there should LAND there, not a tab away:
@@ -10439,7 +10472,9 @@ async function renderStart() {
     if (doff) doff.onclick = () => act('POST', '/v1/digest', { optin: false }).then(() => renderProfile());
   }
 
+  let _streetsRenderSeq = 0;
   async function renderStreets() {
+    const seq = ++_streetsRenderSeq;
     const t = $('#tab-streets');
     // THE BLOCK — this screen's seven boards in ONE read (see src/streets.js). Streets is where a
     // player lives, so it was the largest remaining share of what one idle player costs once Home
@@ -10447,6 +10482,7 @@ async function renderStart() {
     // door. Bound in the `(await api(...)).body` shape ON PURPOSE (the mirror-guard idiom; a
     // `.then((r) => r.body)` slot loader passed the guard VACUOUSLY — planted mutations survived).
     const blk = (await api('GET', '/v1/block')).body || {};
+    if (seq !== _streetsRenderSeq) return;
     const prices = blk.prices || {};
     const buySpot = (prices.goodsBuy || prices.goods)?.[me?.loc] || {};
     const sellSpot = (prices.goodsSell || prices.goods)?.[me?.loc] || {};

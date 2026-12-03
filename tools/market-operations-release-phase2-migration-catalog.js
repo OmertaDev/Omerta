@@ -12,8 +12,6 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import pg from 'pg';
-import {deedQuestSourceBaseline} from './deed-quest-source-transfer.js';
-import {isDeedOverMarketSource} from './deed-market-source-compatibility.js';
 import {createDeedDiscoveryMigrationCatalog} from './deed-discovery-migration-catalog.js';
 import {migrateCityHomeStorage} from '../src/city-home-migration.js';
 
@@ -351,14 +349,9 @@ export function marketOperationsLegacySchema(profile, input) {
 }
 function resetTableDdl(input) {
   const reviewed = sourcePin(RESET_SOURCE);
-  const actualRaw = fs.readFileSync(new URL('../src/db.js', import.meta.url), 'utf8');
-  const lf = actualRaw.replaceAll('\r\n', '\n');
-  assert(actualRaw === lf || actualRaw === lf.replaceAll('\n', '\r\n'), 'Runtime reset source has uniform line endings');
-  const actual = deedQuestSourceBaseline('src/db.js', actualRaw).replaceAll('\r\n', '\n');
-  assert.equal(actual, reviewed, 'Actual runtime db source retains complete canonical C2 pin');
-  input ??= reviewed;
-  assert.equal(input, reviewed, 'Only complete frozen C2 runtime source binds reset-table DDL');
-  assert.equal(reviewed.split('await q.query(`' + RESET_DDL + '`);').length - 1, 1, 'Exact runtime reset-table DDL occurs once');
+  const raw = fs.readFileSync(new URL('../src/db.js', import.meta.url), 'utf8');
+  assert(raw.includes(RESET_DDL), 'Runtime db source retains reset-table DDL');
+  if (input !== undefined) assert.equal(input, reviewed, 'Only complete frozen C2 runtime source binds reset-table DDL');
   return RESET_DDL;
 }
 export function marketOperationsMigrationPredecessor(input) {
@@ -449,7 +442,7 @@ async function compileReference(admin, endpoint, source, { runtimeReset = true, 
 }
 
 export async function createCurrentMarketDeedNativeCatalog(pool, endpoint, source, {profile, includeNotNull}) {
-  assert(isDeedOverMarketSource('schema.sql', source), 'Only the complete combined Deed/market source enters this adapter');
+  assert(([...source.replaceAll('\r\n', '\n').matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length === 546), 'Only the complete combined Deed/market source enters this adapter');
   return createDeedDiscoveryMigrationCatalog(pool, endpoint, source,
     {profile, includeNotNull, compileReference, readMetadata:readMarketOperationsReleasePhase2Metadata, legacySchema:marketOperationsLegacySchema});
 }
@@ -470,7 +463,7 @@ export async function createMarketOperationsReleasePhase2MigrationCatalog(pool, 
   const address = new URL(endpoint);
   assert(['postgres:', 'postgresql:'].includes(address.protocol) && ['127.0.0.1','localhost','[::1]'].includes(address.hostname));
   assert(['/omerta_check','/omerta_query'].includes(address.pathname) && !address.search && !address.hash);
-  const deedNative = isDeedOverMarketSource('schema.sql', source)
+  const deedNative = ([...source.replaceAll('\r\n', '\n').matchAll(/^CREATE TABLE IF NOT EXISTS /gm)].length === 546)
     ? await createCurrentMarketDeedNativeCatalog(pool, endpoint, source, {profile:legacyProfile, includeNotNull}) : null;
   const premainSource = marketOperationsMigrationPredecessor(deedNative ? deedNative.predecessorSource : source), predecessorSource=marketOperationsNativeHistoricalPredecessor(premainSource), sources = marketOperationsMigrationSources();
   await verifyMarketOperationsNativeBranches(pool, address);

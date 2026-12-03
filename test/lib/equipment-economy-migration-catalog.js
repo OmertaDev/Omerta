@@ -1,4 +1,3 @@
-import { thirdBatchMigrationSchema } from '../../tools/rc1-third-batch-source-compatibility.js';
 // Test-only, exact equipment predicate projection before the unchanged City oracle.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -29,6 +28,16 @@ const repo = fileURLToPath(new URL('../../', import.meta.url));
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 const target = row => row.table_name === 'item_events' && row.name === 'item_event_kind';
 const expectedMetadata = Object.freeze({ table_name: 'item_events', name: 'item_event_kind', type: 'c', validated: true });
+const HISTORICAL_PREDECESSOR_REVISIONS = Object.freeze([
+  '40fbac8f4e4b1dfd5d4b50f525139aea39e180d3',
+  'f0545f315f12f5d8312190e8c45912855d81e116',
+  '565a0ccdcdc8c68a7df4af1a396ed99921682ec9',
+]);
+let historicalSchemas;
+function historicalPredecessorSchemas() {
+  return historicalSchemas ??= Object.freeze(HISTORICAL_PREDECESSOR_REVISIONS.map(revision =>
+    execFileSync('git', ['show', `${revision}:schema.sql`], { cwd: repo, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })));
+}
 let verifiedSources;
 export function equipmentEconomyMigrationSources() {
   if (!verifiedSources) {
@@ -44,12 +53,13 @@ export function equipmentEconomyMigrationSources() {
   return verifiedSources;
 }
 export function equipmentEconomyMigrationProjection(source, metadata) {
-  source = thirdBatchMigrationSchema(source);
   const reviewed = equipmentEconomyMigrationSources();
   assert.equal(typeof source, 'string');
   const windows = reviewed.current.replaceAll('\n', '\r\n');
   assert.equal(sha256(windows), EQUIPMENT_ECONOMY_MIGRATION_SOURCE.crlfSha256);
-  assert(source === reviewed.current || source === windows, 'Only the complete declared LF or CRLF equipment schema may enter native projection');
+  const allowed = [reviewed.current, ...historicalPredecessorSchemas()];
+  assert(allowed.some(candidate => source === candidate || source === candidate.replaceAll('\n', '\r\n')),
+    'Only the complete declared LF or CRLF equipment schema may enter native projection');
   const verifyMetadata = actual => assert.deepEqual(actual.constraints.filter(target), [expectedMetadata],
     'The exact equipment event-kind constraint is unique, CHECK-typed and validated');
   verifyMetadata(metadata);

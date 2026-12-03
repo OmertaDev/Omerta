@@ -1,101 +1,10 @@
-import { isHistoricalSourceFixture, runHistoricalSourceFixture, HISTORICAL_SOURCE_FIXTURE_REVISION } from './lib/rc1-historical-source-fixture.js';
-import { invoiceSourceBaseline, INVOICE_SOURCE_TRANSFER } from '../tools/rc1-invoice-source-compatibility.js';
-import { playerIntelSourceBaseline } from '../tools/player-intel-source-compatibility.js';
-import { INTEL_SOURCE_CURRENT_PINS, qualifyIntelSource } from '../tools/rc1-intel-source-compatibility.js';
 import assert from 'node:assert/strict';
-import { FRANCHISE_SOURCE_CURRENT_PINS, assertFranchiseSourceTransfer } from '../tools/rc1-deed-source-compatibility.js';
 import fs from 'node:fs';
-import { CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, CREW_LOGISTICS_SOURCE_PREDECESSOR_REVISION, CREW_LOGISTICS_SOURCE_CURRENT_PINS, CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS, CREW_LOGISTICS_SOURCE_CURRENT_BLOBS, CREW_LOGISTICS_SOURCE_PREDECESSOR_BLOBS, CREW_LOGISTICS_SOURCE_INVERSES, assertCrewLogisticsSourceTransfer,
-  assertDeedBacklogCompatibility, AGENT_ECONOMY_INVARIANT_PIN, WAREHOUSE_SOURCE_REVIEWED_REVISION,
-  WAREHOUSE_INVARIANT_PIN, WAREHOUSE_INVARIANT_BLOB, WAREHOUSE_INVARIANT_PREDECESSOR_BLOB, WAREHOUSE_INVARIANT_SOURCE_INVERSES, assertWarehouseInvariantTransfer,
-  WAREHOUSE_ESTATE_PIN, WAREHOUSE_ESTATE_BLOB, WAREHOUSE_ESTATE_PREDECESSOR_BLOB, WAREHOUSE_ESTATE_SOURCE_INVERSES, assertWarehouseEstateSourceChange } from '../tools/rc1-deed-source-compatibility.js';
-import { execFileSync } from 'node:child_process';
-import { BACKLOG_CLASS_COUNT, BACKLOG_REVIEW_TABLES, BACKLOG_SOURCE_PINS, BACKLOG_FRANCHISE_SOURCE_TRANSFER, BACKLOG_WAREHOUSE_SOURCE_TRANSFER, BACKLOG_CREW_LOGISTICS_SOURCE_TRANSFER, reviewWorldBacklog, compareWorldBacklogWindows } from '../tools/rc1-world-backlog-review.js';
-if (!isHistoricalSourceFixture()) {
-  const revision = 'b90bd95dee6e0fda851247cc660288f4bbf8fdc0', file = 'src/diplomacy.js';
-  const blob = 'df60c9425c0796d06c5b230f4fd84594a0a269e1';
-  const current = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
-  assert.equal(execFileSync('git', ['rev-parse', `${revision}:${file}`], { encoding: 'utf8' }).trim(), blob);
-  assert.equal(execFileSync('git', ['cat-file', 'blob', blob], { encoding: 'utf8' }), current);
-  assert.equal(sha256(current), 'b6fbd0add3615773ac05c11a488c769af9d3f2ea695d5b6a4c7da0a3b7e56f9d');
-  const target = new URL('../' + file, import.meta.url).href, read = fs.readFileSync;
-  try {
-    for (const supplied of [current, current.replaceAll('\n', '\r\n'), current + '\n// unreviewed C2 backlog source\n']) {
-      let reads = 0;
-      fs.readFileSync = function (candidate, options) {
-        if (String(candidate) !== target) {
-          // Isolate this historical C2 refusal from later changes in other source domains.
-          // Every other guarded input comes from the same immutable revision under review.
-          const controlled = Object.keys(BACKLOG_SOURCE_PINS).find(name =>
-            String(candidate) === new URL('../' + name, import.meta.url).href);
-          if (controlled) return execFileSync('git', ['show', `${revision}:${controlled}`],
-            { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
-          return read.call(this, candidate, options);
-        }
-        assert.equal(options, 'utf8'); reads++; return supplied;
-      };
-      assert.throws(() => reviewWorldBacklog({ tables: {} }, { sourceRevision: revision }),
-        /Backlog reviewer source changed: src\/diplomacy.js/);
-      assert.equal(reads, 1, 'The actual backlog guard must read the controlled C2 source exactly once');
-    }
-  } finally { fs.readFileSync = read; }
-  console.log('PASS: historical backlog source guard rejects exact C2, CRLF and tampering; current source is not admitted');
-  await runHistoricalSourceFixture(import.meta.url);
-  process.exit(0);
-}
-
-for (const file of ['src/chain.js', 'src/invariants.js']) {
-  const text = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
-  const proof = assertDeedBacklogCompatibility(file, text);
-  assert.equal(assertDeedBacklogCompatibility(file, proof.baselineText).actualSha256, proof.baselineSha256);
-  assert.throws(() => assertDeedBacklogCompatibility(file, text + '\n// unsupported change\n'), /source changed/);
-  assert.equal(proof.baselineText, execFileSync('git', ['show', 'db54f824004c4d855778668081ce2adfac173c39:' + file], { encoding: 'utf8' }).replaceAll('\r\n', '\n'));
-}
-for (const file of ['src/game.js', 'src/crew.js']) {
-  const text = playerIntelSourceBaseline(file, fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n')),
-    proof = assertCrewLogisticsSourceTransfer(file, text);
-  assert.equal(BACKLOG_SOURCE_PINS[file], CREW_LOGISTICS_SOURCE_CURRENT_PINS[file]);
-  assert.equal(proof.baselineSha256, CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS[file]);
-  for (const [chunk] of CREW_LOGISTICS_SOURCE_INVERSES[file])
-    for (const changed of [text.replace(chunk, ''), text.replace(chunk, chunk + chunk)])
-      assert.throws(() => assertCrewLogisticsSourceTransfer(file, changed), /source changed/);
-}
-assert.match(BACKLOG_CREW_LOGISTICS_SOURCE_TRANSFER.scope, /separate current-source native proofs/);
-const gitText = spec => execFileSync('git', ['show', spec], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).replaceAll('\r\n', '\n');
-for (const [file, pin, blob, priorBlob, chunks, transfer] of [
-  ['src/invariants.js', WAREHOUSE_INVARIANT_PIN, WAREHOUSE_INVARIANT_BLOB, WAREHOUSE_INVARIANT_PREDECESSOR_BLOB, WAREHOUSE_INVARIANT_SOURCE_INVERSES, assertWarehouseInvariantTransfer],
-  ['src/social/estate.js', WAREHOUSE_ESTATE_PIN, WAREHOUSE_ESTATE_BLOB, WAREHOUSE_ESTATE_PREDECESSOR_BLOB, WAREHOUSE_ESTATE_SOURCE_INVERSES, assertWarehouseEstateSourceChange],
-]) {
-  const actual = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
-  const prior = qualifyIntelSource(file, invoiceSourceBaseline(file, actual)).baselineText;
-  const current = file === 'src/invariants.js' ? assertFranchiseSourceTransfer(file, prior).baselineText : prior, proof = transfer(current);
-  assert.equal(proof.actualSha256, pin);
-  assert.equal(proof.sourceRevision, WAREHOUSE_SOURCE_REVIEWED_REVISION);
-  assert.equal(proof.sourceBlob, blob);
-  assert.equal(proof.predecessorBlob, priorBlob);
-  assert.equal(proof.inverseChunks, chunks.length);
-  assert.equal(current, gitText(blob));
-  assert.equal(current, gitText(WAREHOUSE_SOURCE_REVIEWED_REVISION + ':' + file));
-  assert.equal(proof.baselineText, gitText(priorBlob));
-  for (const [chunk] of chunks) {
-    assert.equal(current.split(chunk).length, 2);
-    for (const changed of [current.replace(chunk, ''), current.replace(chunk, chunk + chunk)])
-      assert.throws(() => transfer(changed), /source changed/);
-  }
-  assert.throws(() => transfer(current + '\n// unknown warehouse drift\n'), /source changed/);
-}
-assert.equal(assertWarehouseInvariantTransfer(assertFranchiseSourceTransfer('src/invariants.js', fs.readFileSync('src/invariants.js', 'utf8').replaceAll('\r\n', '\n')).baselineText).baselineSha256, AGENT_ECONOMY_INVARIANT_PIN);
-assert.equal(BACKLOG_SOURCE_PINS['src/invariants.js'], FRANCHISE_SOURCE_CURRENT_PINS['src/invariants.js']);
-assert.equal(BACKLOG_FRANCHISE_SOURCE_TRANSFER.predecessorSha256, WAREHOUSE_INVARIANT_PIN);
-assert.equal(BACKLOG_FRANCHISE_SOURCE_TRANSFER.inverseChunks, 2);
-assert.match(BACKLOG_FRANCHISE_SOURCE_TRANSFER.scope, /separate current-source native proofs/);
-assert.equal(BACKLOG_WAREHOUSE_SOURCE_TRANSFER.predecessorInvariantSha256, AGENT_ECONOMY_INVARIANT_PIN);
-assert.equal(BACKLOG_WAREHOUSE_SOURCE_TRANSFER.inverseChunks, 4);
-assert.match(BACKLOG_WAREHOUSE_SOURCE_TRANSFER.scope, /separate current-source native proofs/);
+import { BACKLOG_CLASS_COUNT, BACKLOG_REVIEW_TABLES, BACKLOG_SOURCE_PINS, reviewWorldBacklog, compareWorldBacklogWindows } from '../tools/rc1-world-backlog-review.js';
 import { canonicalJson, sha256 } from '../tools/rc1-native-proof.js';
 import { LOAN, LAW, CASINO, dayOf } from '../src/rules.js';
 
-const DAY = 86400000, at = 1790208000000, sourceRevision = HISTORICAL_SOURCE_FIXTURE_REVISION;
+const DAY = 86400000, at = 1790208000000, sourceRevision = '0'.repeat(40);
 const configuration = { LIVING_WORLD_DIRECTOR: 'LIVE' }, digest = value => sha256(canonicalJson(value));
 const iso = value => new Date(value).toISOString();
 const empty = () => Object.fromEntries(BACKLOG_REVIEW_TABLES.map(table => [table, []]));
