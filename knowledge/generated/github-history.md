@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `6ea4bf28aea8`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `936bc1d9e73c`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 5968 |
+| Commits in clone | 5970 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-03 — fix(ci): decouple workgraph hash pins and restore 575-table catalog candidate |
+| Latest commit | 2026-12-03 — fix(ci): accept historical predecessor schema in equipment migration catalog |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4828 |
+| OmertaDev | 4830 |
 | crvydev | 647 |
 | github-actions[bot] | 157 |
 | Claude | 156 |
@@ -31,10 +31,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1001 | historical |
-| knowledge/generated/graph-summary.md | 1001 | historical |
-| knowledge/generated/graph.json | 1001 | historical |
-| knowledge/generated/inventory.md | 1001 | historical |
+| knowledge/generated/github-history.md | 1002 | historical |
+| knowledge/generated/graph-summary.md | 1002 | historical |
+| knowledge/generated/graph.json | 1002 | historical |
+| knowledge/generated/inventory.md | 1002 | historical |
 | [SPEC.md](../../SPEC.md) | 669 | yes |
 | [public/index.html](../../public/index.html) | 520 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |

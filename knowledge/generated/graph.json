@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+  "sourceRevision": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19391,
-    "edges": 74527,
+    "nodes": 19393,
+    "edges": 74534,
     "byNodeType": {
       "Artifact": 7024,
       "Command": 319,
-      "Commit": 5968,
+      "Commit": 5970,
       "Contract": 156,
       "Document": 980,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5230,
-      "CHANGED": 31383,
+      "CHANGED": 31388,
       "CONTAINS": 7045,
       "DECLARES": 319,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1202,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 5968,
+      "HAS_COMMIT": 5970,
       "IMPLEMENTS": 124,
       "IMPORTS": 7686,
       "INHERITS": 47,
@@ -143143,20 +143143,20 @@
       "path": "test/lib/equipment-economy-migration-catalog.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 5570,
-      "lines": 64,
-      "version": "66a5e2ea4ed93a30",
+      "bytes": 6178,
+      "lines": 76,
+      "version": "cf40e9213f4814ea",
       "text": true,
       "provenance": [
         {
           "file": "test/lib/equipment-economy-migration-catalog.js",
           "line": 1,
-          "version": "66a5e2ea4ed93a30"
+          "version": "cf40e9213f4814ea"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-03T04:42:00.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b"
     },
     {
       "key": "Artifact:test/lib/phase2-architecture-upgrade-catalog.json",
@@ -221273,6 +221273,22 @@
       ]
     },
     {
+      "key": "Commit:936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+      "type": "Commit",
+      "id": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+      "label": "fix(ci): accept historical predecessor schema in equipment migration catalog",
+      "title": "fix(ci): accept historical predecessor schema in equipment migration catalog",
+      "date": "2026-12-03T04:42:00.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+      "provenance": [
+        {
+          "commit": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+          "url": "https://github.com/OmertaDev/Omerta/commit/936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b"
+        }
+      ]
+    },
+    {
       "key": "Commit:9376c5a4553bc1b95d3e74f9c7f0d88b794933d6",
       "type": "Commit",
       "id": "9376c5a4553bc1b95d3e74f9c7f0d88b794933d6",
@@ -252869,6 +252885,22 @@
         {
           "commit": "ea04050c700506907f53ea46fe3cd88032e050e1",
           "url": "https://github.com/OmertaDev/Omerta/commit/ea04050c700506907f53ea46fe3cd88032e050e1"
+        }
+      ]
+    },
+    {
+      "key": "Commit:ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "type": "Commit",
+      "id": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "label": "chore(knowledge): refresh generated knowledge graph",
+      "title": "chore(knowledge): refresh generated knowledge graph",
+      "date": "2026-12-03T04:19:13.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "provenance": [
+        {
+          "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+          "url": "https://github.com/OmertaDev/Omerta/commit/ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
         }
       ]
     },
@@ -292274,6 +292306,9 @@
           "commit": "e8ad3e2c13f64877982fdfa3f96349413cd61ce1"
         },
         {
+          "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
+        },
+        {
           "commit": "ea657b5b82ede6e25d120fc5ed167ceadd15c267"
         },
         {
@@ -295286,6 +295321,9 @@
           "commit": "e8ad3e2c13f64877982fdfa3f96349413cd61ce1"
         },
         {
+          "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
+        },
+        {
           "commit": "ea657b5b82ede6e25d120fc5ed167ceadd15c267"
         },
         {
@@ -298296,6 +298334,9 @@
         },
         {
           "commit": "e8ad3e2c13f64877982fdfa3f96349413cd61ce1"
+        },
+        {
+          "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
         },
         {
           "commit": "ea657b5b82ede6e25d120fc5ed167ceadd15c267"
@@ -302106,6 +302147,9 @@
         },
         {
           "commit": "e8ad3e2c13f64877982fdfa3f96349413cd61ce1"
+        },
+        {
+          "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
         },
         {
           "commit": "ea657b5b82ede6e25d120fc5ed167ceadd15c267"
@@ -337451,7 +337495,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "6ea4bf28aea8b64418bb7a8d5e8f9c54fb0889df",
+      "revision": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
       "currentBranch": "chore/audit-cleanup-and-live-fixes",
       "defaultBranch": "main",
       "visibility": "public",
@@ -382465,13 +382509,13 @@
       "type": "TestSuite",
       "id": "test/lib/equipment-economy-migration-catalog.js",
       "label": "test/lib/equipment-economy-migration-catalog.js",
-      "lines": 64,
-      "version": "66a5e2ea4ed93a30",
+      "lines": 76,
+      "version": "cf40e9213f4814ea",
       "provenance": [
         {
           "file": "test/lib/equipment-economy-migration-catalog.js",
           "line": 1,
-          "version": "66a5e2ea4ed93a30"
+          "version": "cf40e9213f4814ea"
         }
       ]
     },
@@ -572514,6 +572558,14 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+      "to": "Artifact:test/lib/equipment-economy-migration-catalog.js",
+      "provenance": {
+        "commit": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:9376c5a4553bc1b95d3e74f9c7f0d88b794933d6",
       "to": "Artifact:test/director-migration.js",
       "provenance": {
@@ -665806,6 +665858,38 @@
       "to": "HistoricalArtifact:tools/enterprise-native-ux.js",
       "provenance": {
         "commit": "ea04050c700506907f53ea46fe3cd88032e050e1"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
       }
     },
     {
@@ -819842,6 +819926,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b",
+      "provenance": {
+        "commit": "936bc1d9e73c2e1480ae3e4e098dbb41cbb4a40b"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:9376c5a4553bc1b95d3e74f9c7f0d88b794933d6",
       "provenance": {
         "commit": "9376c5a4553bc1b95d3e74f9c7f0d88b794933d6"
@@ -835637,6 +835729,14 @@
       "to": "Commit:ea04050c700506907f53ea46fe3cd88032e050e1",
       "provenance": {
         "commit": "ea04050c700506907f53ea46fe3cd88032e050e1"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:ea1544c5e7ca9ce78975e1bb2113e8d898a048bb",
+      "provenance": {
+        "commit": "ea1544c5e7ca9ce78975e1bb2113e8d898a048bb"
       }
     },
     {
