@@ -17,8 +17,8 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 | Shared inner controls | `.card`, `.sect`, `.act`, `input`, `select`, `textarea`, `table`, `.chip`, `.bar` | verified | Standardized beveled steel/brass/phosphor chrome globally across `#tabbodies` |
 | Start Here / First Week | `#tab-start` | verified | Dossier strip, `details.sect` summary spacing, Today/Payroll/Bulletin & Path cards styled; verified full first-job→claim & Path selection on PG 18 (`test/retro-first-week-browser.js`, `batch3-pg-verify.mjs`) |
 | Signal Lock & task puzzles | `.crime-minigame`, `ux-task-puzzles.js` | verified | Signal Lock & Task Puzzle dialogs styled in `public/retro-console.css`; verified keyboard/touch, 3-alarm fail, and mechanics (`test/crime-minigame-browser.js`, `test/task-puzzles-browser.js`) |
-| Player Record | `#tab-profile` | needs implementation | Top meters styled; inner identity, bio, referral, portrait & account-link cards scheduled for Batch 6 |
-| Progress Console & Path | `#tab-life` | needs implementation | Top console styled; inner skill tree, trades, bloodline & Path cards scheduled for Batch 6 |
+| Player Record | `#tab-profile` | verified | Styled dossier header, vitals meters, bio editor, referral card, account links & portrait custody; verified 390px/1440px (`test/retro-player-record-browser.js`) |
+| Progress Console & Path | `#tab-life` | verified | Styled progress console, skill tree, trades, bloodline & Path status; verified 390px/1440px (`test/retro-progress-browser.js`) |
 
 ### 2. Priority Gaps: Big Scores/Coordination, Law/Pen, Wire/Discover & Venues
 | Surface | Route / Selector | Status | Notes & Gap Summary |
@@ -52,17 +52,17 @@ Status values: `verified` | `needs implementation` | `needs interaction testing`
 ### 4. Economy, Assets, Harbor, Garage & Capital
 | Surface | Route / Selector | Status | Notes & Gap Summary |
 | --- | --- | --- | --- |
-| Garage & Armory | `#tab-garage` | needs interaction testing | Native Garage styled; verify classic cars, salvage, gear assignment & recovery |
-| Black Market Exchange | `#tab-market` | needs implementation | Top header/filters styled; listing cards, auctions, buy orders & sell forms still Noir |
-| Credit Ledger (Loans) | `#tab-loans` | needs implementation | Top ledger styled; offer/book/house-marker/paper cards still Noir |
-| Kitchen Control | `#tab-kitchen` | needs implementation | Top strip only; Lab, Makings, Burner, Crew, Cooling & Sales cards still Noir |
-| Business Control Desk | `#tab-business` | needs interaction testing | Styled; verify full desk interactions & cash ledger |
-| Empire Front Office | `#tab-empire` | needs implementation | Top strip only; Owned fronts, Catalog & Assets cards still Noir |
-| Harbor Control (Port) | `#tab-port` | needs implementation | Top strip only; Fleet, Sea Lanes, Boatyard & Warehouse cards still Noir |
-| Estate Register | `#tab-estate` | needs implementation | Top strip only; Property, Household, Wings & Estate Auction cards still Noir |
-| Capital Desk (Portfolio) | `#tab-portfolio` | needs implementation | Overview strip styled; Wallet, Character NFT, Deeds, Extraction & ETH Staking panels need unified retro styling |
-| Store Counter | `#tab-store` | needs implementation | Top strip only; Entitlements & Shelf cards still Noir |
-| Tools Console | `#tab-deck` | needs implementation | Masthead styled; inner route/JSON body/output panels still Noir |
+| Garage & Armory | `#tab-garage` | verified | Styled Native Garage bays, classic cars, salvage, gear assignment & recovery; verified 10 test groups 390px/1440px (`test/nativegarage-browser.js`) |
+| Black Market Exchange | `#tab-market` | verified | Styled live market filters, goods/gun cards, auctions, buy orders, sell post & `[data-gbuy]` CTAs; verified 390px/1440px + PG 18 buy/cancel (`test/retro-market-browser.js`, `batch6-pg-verify.mjs`) |
+| Credit Ledger (Loans) | `#tab-loans` | verified | Styled active debt, owed book, listed offers, House marker, warnings & paper market; verified 390px/1440px (`test/retro-loans-browser.js`) |
+| Kitchen Control | `#tab-kitchen` | verified | Styled Lab, Makings, Burner, Crew, Cooling & Sales panels; verified 390px/1440px (`test/retro-kitchen-browser.js`) |
+| Business Control Desk | `#tab-business` | verified | Styled 6-stage control desk, balance tiles, consent & cash ledger; verified 390px/1440px (`test/retro-business-browser.js`) |
+| Empire Front Office | `#tab-empire` | verified | Styled fronts, till/upkeep telemetry, catalog & assets; verified 390px/1440px (`test/retro-empire-browser.js`) |
+| Harbor Control (Port) | `#tab-port` | verified | Styled fleet bays, sea lanes, boatyard, warehouse & `[data-collect]` CTAs; verified 390px/1440px + PG 18 restart idempotent replay (`test/retro-port-browser.js`, `batch6-pg-verify.mjs`) |
+| Estate Register | `#tab-estate` | verified | Styled property tier, past spend, household, wings & estate auction; verified 390px/1440px (`test/retro-estate-browser.js`) |
+| Capital Desk (Portfolio) | `#tab-portfolio` | verified | Styled Capital Desk overview, Wallet link status, Character NFT, Deeds, dormant Extraction & inactive ETH Staking panels clearly separated from in-game claims; verified 390px/1440px (`test/retro-capital-browser.js`) |
+| Store Counter | `#tab-store` | verified | Styled entitlements, Store Shelf & in-game vs ETH checkout demarcation; verified 390px/1440px (`test/retro-store-tools-browser.js`) |
+| Tools Console | `#tab-deck` | verified | Styled masthead, route selector, monospace JSON body/output wells; verified 390px/1440px (`test/retro-store-tools-browser.js`) |
 
 ### 5. Public, Legal, Share & Retained Operator Surfaces
 | Surface | Route / Selector | Status | Notes & Gap Summary |

@@ -1478,9 +1478,62 @@ html[data-omerta-skin="retro"] #screen-main #tab-deeds :is(#deed-upgrade-title,#
   margin-top: 0;
 }
 @media (max-width: 540px) {
-  html[data-omerta-skin="retro"] #screen-main :is(#tab-deeds,#tab-pvp,#tab-streets,#tab-city,#tab-crew,#tab-family) :is(select,input:not([type=checkbox])) {
+  html[data-omerta-skin="retro"] #screen-main :is(#tab-deeds,#tab-pvp,#tab-streets,#tab-city,#tab-crew,#tab-family,#tab-profile,#tab-life,#tab-loans,#tab-market,#tab-kitchen,#tab-garage,#tab-port,#tab-estate,#tab-business,#tab-empire,#tab-store,#tab-portfolio,#tab-deck) :is(select,input:not([type=checkbox]),textarea) {
     max-width: 100%;
   }
+}
+
+/* Batch 6: Player Record, Progress, Loans, Market, Kitchen, Garage, Port, Estate, Business, Empire, Store, Capital Desk & Tools */
+html[data-omerta-skin="retro"] #screen-main #tab-profile :is(#prof-save,[data-learn],#link-privy,#link-x):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-life :is([data-learn],[data-do="POST /v1/respec"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-loans :is(#ln-offer,#ln-marker,[data-accept],[data-repay]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-market :is(#ex-list,#mkt-buy,#bo-post,[data-gbuy],[data-exbuy],[data-exorderfill],[data-bid],[data-buynow]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-kitchen :is([data-cook],[data-deal],[data-do="POST /v1/kitchen/collect"],[data-do="POST /v1/kitchen/cool"],#k-crew-hire):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-garage :is([data-do="POST /v1/garage/boost"],[data-craft],[data-ng-act]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-port :is(#pt-charter,#pt-run-go,[data-collect],[data-collect-run],[data-do^="POST /v1/port/"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-estate :is([data-buy-prop],[data-do^="POST /v1/estate/"],#est-bid-go):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-business :is([data-do^="POST /v1/business/"],[data-biz-act]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-empire :is([data-emp-buy],[data-do="POST /v1/empire/collect"],[data-do="POST /v1/empire/upkeep"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-store :is([data-plex],#pass-claim):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio :is(#wal-link,#wallet-connect,#wal-sign,[data-do^="POST /v1/window"],[data-do^="POST /v1/bonds/"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main :is(#tab-loans,#tab-market,#tab-kitchen,#tab-estate,#tab-portfolio) :is([data-excancel],[data-default],[data-scuttle],[data-do*="abandon"]):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-desk {
+  background: var(--retro-metal);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 6px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio :is(.capital-metric,.capital-readiness,.capital-launch) {
+  background: #121812;
+  border: 1px solid #49573f;
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-metric__value {
+  font-family: var(--retro-mono);
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-metric__value.is-money {
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-nav a {
+  background: var(--retro-key);
+  border: 1px solid #59604d;
+  color: var(--retro-fg);
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-deck :is(pre,#dk-out,#dk-body) {
+  background: #0d130e;
+  border: 1px solid #4d5d43;
+  color: #d6efb2;
+  font-family: var(--retro-mono);
 }
 
 /* Batch 5: Crew Dispatch, Family Switchboard drawers, and Public Share Cards (/u/:name, /beef/:a/:b) */
