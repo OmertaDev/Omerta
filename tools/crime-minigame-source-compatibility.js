@@ -69,7 +69,6 @@ export function qualifyCrimeMinigameRelease() {
   assert.deepEqual(Object.keys(source.files), changed('M'), 'Every modified successor domain has an exact inverse');
   assert.deepEqual(Object.keys(source.additions), changed('A'), 'Every successor addition has an exact full-source pin');
   assert.deepEqual(changed('DRTCUXB'), [], 'No unreviewed deletion, rename, type change or conflict');
-  qualifyRetroUiRelease();
   const allowedRetro = new Set([
     ...Object.keys(RETRO_UI_SOURCE.files || {}),
     ...Object.keys(RETRO_UI_SOURCE.additions || {}),
@@ -78,6 +77,7 @@ export function qualifyCrimeMinigameRelease() {
   assert(git('diff', '--no-renames', '--name-only', '-z', source.revision, 'HEAD').split('\0')
     .filter(Boolean).every((file) => excluded.has(file) || allowedRetro.has(file)),
     'No unreviewed authored changes may follow the fixed successor candidate');
+  qualifyRetroUiRelease();
   assert.equal(fs.readFileSync('tools/crime-minigame-source-data.js', 'utf8').replaceAll('\r\n', '\n'),
     crimeMinigameSourceDataBytes(source), 'The generated self-reference is exact data only');
   return Object.freeze({ files: Object.freeze([...Object.keys(source.files), ...Object.keys(source.additions)]), ...flags });

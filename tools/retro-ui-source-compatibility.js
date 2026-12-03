@@ -13,7 +13,6 @@ export { source as RETRO_UI_SOURCE };
 export const RETRO_UI_PREDECESSOR = '83baa47c51c00ec16ac982aa751ee0c1cb6e00c7';
 export const RETRO_UI_GENERATED_FILES = Object.freeze([
   'tools/retro-ui-source-data.js',
-  'knowledge/generated/contracts.md',
   'knowledge/generated/documents.md',
   'knowledge/generated/github-history.md',
   'knowledge/generated/graph-summary.md',
