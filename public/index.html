@@ -1343,7 +1343,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261130-17">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1825,7 +1825,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261130-17"></script>
+<script src="/retro-console.js?v=20261202-1"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -7756,7 +7756,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     // every other reason to land somewhere — being in a cell is the strongest thing the game can say
     // about what you should be doing next.
     const jailed = Number(me?.jailSeconds) > 0;
-    setTab(me?.onchainCrafting ? 'garage' : jailed ? 'pen' : 'streets');
+    const rawHash = (location.hash || '').replace(/^#/, '');
+    const hashTab = new URLSearchParams(rawHash).get('tab') || (TABS[rawHash] ? rawHash : '');
+    const queryTab = new URLSearchParams(location.search || '').get('tab') || '';
+    const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : '';
+    setTab(me?.onchainCrafting ? 'garage' : jailed ? 'pen' : (deepTab || 'streets'));
     // THE LOGIN HOOK — where a returning player lands. The Morning Paper (while-you-were-gone) and
     // THE SITUATION (your people/threats) are the returning-player hook, and they live on Home — so a
     // player with anything to see there should LAND there, not a tab away:
@@ -7766,7 +7770,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     //   • an active same-session player with nothing new → Streets (their bread and butter)
     // A jailed player is none of these — the digest keeps until they're out.
     const landingRevision = navigationRevision;
-    if (!jailed && !me?.onchainCrafting) Promise.all([api('GET', '/v1/onboard'), api('GET', '/v1/paper')]).then(([o, p]) => {
+    if (!jailed && !me?.onchainCrafting && !deepTab) Promise.all([api('GET', '/v1/onboard'), api('GET', '/v1/paper')]).then(([o, p]) => {
       if (navigationRevision === landingRevision && ((o.body && !o.body.allDone) || (p.body && p.body.fresh))) setTab('start');
     }).catch(() => { /* the current screen remains usable if optional landing data is unavailable */ });
   }

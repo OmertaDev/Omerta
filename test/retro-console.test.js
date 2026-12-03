@@ -60,3 +60,11 @@ test('the retro district board routes to existing Deed discovery and offers a na
  assert.ok(html.includes("deedPropertyFocus = { district: button.dataset.retroDeedDistrict, buildingId: null }"));
  assert.ok(html.includes("if (building) showProperty(building)"));
 });
+
+test('retro console exposes Classic fallback switcher and honors deep-linked tabs', () => {
+ const html = fs.readFileSync(file('index.html'),'utf8');
+ const js = fs.readFileSync(file('retro-console.js'),'utf8');
+ assert.ok(html.includes("hashTab") && html.includes("deepTab"), 'index.html honors deep-linked tabs on boot');
+ assert.ok(js.includes("retro-switch-classic"), 'retro-console.js exposes Classic UI fallback switcher');
+ assert.ok(js.includes("popstate") && js.includes("hashchange"), 'retro-console.js wires browser history navigation');
+});

@@ -16,11 +16,68 @@
       speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues', den: 'Venues',
       deck: 'Tools',
     };
-    let directory, nav, buttons = new Map(), signature = '';
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '';
     function openScreen(id) {
       directory.open = false;
       navigate(id);
       directory.querySelector('summary')?.focus?.();
+    }
+    function readDeepTab(tabs) {
+      if (!tabs) return null;
+      const hash = String(location.hash || '').replace(/^#/, '');
+      const hashParams = new URLSearchParams(hash);
+      const fromHash = hashParams.get('tab') || (tabs[hash] ? hash : null);
+      const fromQuery = new URLSearchParams(location.search || '').get('tab');
+      const candidate = fromHash || fromQuery;
+      return candidate && tabs[candidate] ? candidate : null;
+    }
+    function syncHistory(id) {
+      if (typeof history === 'undefined' || typeof history.pushState !== 'function' || !id) return;
+      if (restoring || lastHistoryTab === id) return;
+      const nextHash = '#tab=' + encodeURIComponent(id);
+      const targetUrl = (location.pathname || '/') + (location.search || '') + nextHash;
+      try {
+        if (!lastHistoryTab) history.replaceState({ retroTab: id }, '', targetUrl);
+        else if (location.hash !== nextHash) history.pushState({ retroTab: id }, '', targetUrl);
+        lastHistoryTab = id;
+      } catch { /* History updates are optional in restricted contexts. */ }
+    }
+    function wireHistory() {
+      if (historyWired || typeof window.addEventListener !== 'function') return;
+      historyWired = true;
+      const restore = event => {
+        const state = getState() || {};
+        if (!state.me || !state.tabs) return;
+        const target = event?.state?.retroTab || readDeepTab(state.tabs);
+        if (!target || !state.tabs[target] || target === state.currentTab) return;
+        restoring = true;
+        lastHistoryTab = target;
+        try { navigate(target); } finally { restoring = false; }
+      };
+      window.addEventListener('popstate', restore);
+      window.addEventListener('hashchange', restore);
+    }
+    function mountClassicSwitcher() {
+      if (classicToggle) return;
+      const menu = document.getElementById('game-menu-content');
+      if (!menu) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'retro-switch-classic';
+      btn.className = 'act';
+      btn.textContent = 'Classic UI fallback';
+      btn.addEventListener('click', () => {
+        const state = getState() || {};
+        const params = new URLSearchParams(location.search || '');
+        params.set('ui', 'classic');
+        params.delete('tab');
+        const hash = state.currentTab ? '#tab=' + encodeURIComponent(state.currentTab) : '';
+        location.assign((location.pathname || '/') + '?' + params.toString() + hash);
+      });
+      const logout = document.getElementById('btn-logout');
+      if (logout && logout.parentElement === menu && typeof logout.before === 'function') logout.before(btn);
+      else menu.append(btn);
+      classicToggle = btn;
     }
     function atlas(tab, districts) {
       const positions = new Map([
@@ -861,6 +918,9 @@
         return;
       }
       screen.dataset.retroSurface = currentTab || 'start';
+      wireHistory();
+      mountClassicSwitcher();
+      if (currentTab) syncHistory(currentTab);
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
       if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);
