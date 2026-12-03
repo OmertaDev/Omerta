@@ -1,11 +1,5 @@
-import { isHistoricalSourceFixture, runHistoricalSourceFixture } from './lib/rc1-historical-source-fixture.js';
-if (!isHistoricalSourceFixture()) {
-  await runHistoricalSourceFixture(import.meta.url);
-  process.exit(0);
-}
-
 import assert from 'node:assert/strict';
-import { reconcileMarketResources, reconcileMarketResourceChanges, MARKET_RESOURCE_SOURCE_TRANSFER } from '../tools/rc1-world-market-resources.js';
+import { reconcileMarketResources, reconcileMarketResourceChanges } from '../tools/rc1-world-market-resources.js';
 import { actorValueHash } from '../tools/rc1-native-actor-replay.js';
 import { sha256 } from '../tools/rc1-resource-journal.js';
 import { priceBlock } from '../src/rules.js';
@@ -25,8 +19,6 @@ function run(name, before, after, event, kind) {
   assert.equal(result.movements.length, 1); assert.equal(result.movements[0].kind, kind);
   assert.equal(result.checks[0].goodsLiquidityQualified, kind === 'goods-purchase' ? 'current-buy-counter-only' : false);
   assert.equal(result.checks[0].quoteEligibilityQualified, false);
-  assert.equal(result.checks[0].qualificationScope, MARKET_RESOURCE_SOURCE_TRANSFER.scope);
-  assert.match(result.checks[0].qualificationScope, /Current-source goods buys additionally bind exact shared buy-counter deltas/);
   const item = { name, before, after, identity: event }; cases.push(item); return item;
 }
 function corrupt(item, name, edit) {

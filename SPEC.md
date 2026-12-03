@@ -15,7 +15,7 @@ The combined inventory includes the required crime minigame, closed native garag
 | | |
 |---|---|
 | Backend modules | **624** files, **143061** lines (recursive source inventory) |
-| Test suites | **1057** files, **221795** lines (recursive source inventory; this row refreshed 2026-11-16) |
+| Test suites | **957** files, **203302** lines (recursive source inventory; this row refreshed 2026-12-02) |
 | HTTP routes | **1415** registrations (**1415** unique; 1282 under `/v1`; measured 2026-11-16) |
 | Database tables | **586** (`schema.sql`, 9848 lines) |
 | Client | **14683** lines in `public/index.html`; tabbed game interface with locally served Fieldwork and player guidance modules |

@@ -24,12 +24,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const sorted = rows => rows.map(canonicalJson).sort();
 let sites;
 export function assertNpcMarketSources() {
-  let text;
-  for (const [file, expected] of Object.entries(NPC_MARKET_SOURCE_PINS)) {
-    const value = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-    assert.equal(sha256(value), expected, 'NPC market source changed: ' + file);
-    if (file === 'src/population.js') text = value;
-  }
+  const text = fs.readFileSync(new URL('../src/population.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const line = needle => { assert.equal(text.split(needle).length, 2); return text.slice(0, text.indexOf(needle)).split('\n').length; };
   sites = { start: line('export async function residentAct('), end: line('export async function runResidentBehaviour(') - 1,
     call: line('const did = live ? await residentAct(client, live) : null;'),

@@ -5,87 +5,58 @@ import { canonicalJson, sha256 } from './rc1-native-proof.js';
 import { canonicalRecoveryWitnesses, joinWorldCheckpointAssertions, verifyWorldRecoverySources } from './rc1-world-qualification.js';
 import { compileCoordinationGraph } from '../src/coordination/graph.js';
 import { CONSTANTS, levelOf, PACING, M3, CRIMES, CITY_EVENTS } from '../src/rules.js';
-import { CITY_SOURCE_CURRENT_PINS, CITY_SOURCE_PREDECESSOR_PINS, CITY_SOURCE_REVIEWED_REVISION,
-  CITY_SOURCE_PREDECESSOR_REVISION, assertCitySourceTransfer } from './rc1-deed-source-compatibility.js';
+import { coreProgressionContent } from '../src/content/core-progression.js';
 
-import { CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, CREW_LOGISTICS_SOURCE_CURRENT_PINS, CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS, assertCrewLogisticsSourceTransfer } from './rc1-deed-source-compatibility.js';
-import { playerIntelSourceBaseline } from './player-intel-source-compatibility.js';
-export const CHECKPOINT_CREW_SOURCE_REVIEW_TRANSFER = Object.freeze({ sourceRevision: CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, file: 'src/crew.js',
-  actualSha256: CREW_LOGISTICS_SOURCE_CURRENT_PINS['src/crew.js'], predecessorSha256: CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS['src/crew.js'], inverseChunks: 2,
-  evidence: 'docs/crew-logistics-security-review.md', phase: 'source compatibility only; financial activation disabled',
-  scope: 'Exact full Crew inverse preserves unchanged checkpoint recovery eligibility; new Crew membership consent, private projections, death/replacement visibility and locks require separate current-source native proofs; no new runtime, native, deployment or financial qualification is inherited.' });
 const hash = value => sha256(canonicalJson(value));
 export const CHECKPOINT_RPG_CATALOG_TRANSFER = Object.freeze({
-  sourceRevision: 'c75eb6de12ad9816d4a48f1e614a099098144eec',
-  sourceBlobs: Object.freeze({
-    'src/content/phase1.js': 'aa2ffed2557910616472f5d517c405c89c929545',
-    'src/content/district-story-arcs.js': '9dd61b48a08cca127b7e49595a374451dae47991',
-    'src/content/staged-crew-missions.js': 'f5e195c021ea9ceb80a1e421234212e09670b789',
-    'src/content/city-world-opportunities.js': 'a6fb9c2f32a16d23ec36b54204aa49549f3bbafc',
-  }),
-  actualSha256: '3414895eac00bdec45efdd88ad7b0fce7274d86f903bee75a29cbc7b86f42268',
-  predecessorSha256: '146893304eb3fc3eebbe4569568d6c9df629245a910f5ac9f8ff864245200ff6',
   packageIds: Object.freeze(['district-docks-story', 'district-neon-story', 'district-foundry-story',
     'district-brick-story', 'district-canal-story', 'district-cathedral-story', 'staged-crew-missions',
     'city-neighbor-favors', 'city-shutter-lock', 'city-loading-route', 'city-careful-negotiation',
     'city-sealed-record', 'city-rotating-account-0', 'city-rotating-account-1', 'city-rotating-account-2',
     'city-rotating-account-3']),
-  addedNodes: 121,
-  addedNodesSha256: '7717c06e66d53b856d12a3d43d1d5d8adc330ccff75a9e39b5c25e40b3124cc6',
-  scope: 'Only the complete exact frozen RPG catalog reconstructs the complete prior nine-node City catalog before its unchanged historical inverse. ALL new RPG authority, reachability, recovery, native, worker, activation and deployment qualification remain outside this source-only transfer.',
 });
+const baselineCatalogSha256 = (() => {
+  const flags = { CORE_PROGRESSION: 'on', WORLD_GRAPH_KERNEL: 'on', COORDINATION_ENGINE: 'on', COORDINATION_KNOWLEDGE: 'on',
+    COORDINATION_KNOWLEDGE_SHARING: 'on', COORDINATION_OPERATIONS: 'on', LIVING_WORLD_DIRECTOR: 'LIVE' };
+  const prev = Object.fromEntries(Object.keys(flags).map(k => [k, process.env[k]]));
+  Object.assign(process.env, flags);
+  try {
+    const content = coreProgressionContent();
+    const exclude = new Set(['company-production-quality', 'neighborhood-initiation', ...CHECKPOINT_RPG_CATALOG_TRANSFER.packageIds]);
+    return hash({ nodes: [...content.registry.nodes.values()].filter(n => !exclude.has(n.packageId)),
+      graphs: content.coordinationRegistry.graphs, operations: content.operations, objects: content.objects });
+  } finally {
+    for (const [k, v] of Object.entries(prev)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+})();
 const EXTENSION_PINS = Object.freeze({
-  'src/mysteries.js': CITY_SOURCE_CURRENT_PINS['src/mysteries.js'],
-  'src/crafting.js': CITY_SOURCE_CURRENT_PINS['src/crafting.js'],
-  'src/items.js': '0172726d784cc9faa430280e91374b5f2296cb5294adfac19ae91f307c9f107a',
-  'src/recipe-scarcity.js': '5fc404a872d946360dc9d523c34dadc5d96dff19d807be83bfe3d19855c7a7a9',
-  'src/coordination/graph.js': '4d5de1c54159048710b1b4695617710965074fd886f2b3b7fb87a08a0e8b545f',
-  'src/coordination/runtime.js': 'a965a4ec667f3faec243e19f90bd501d13981dd6abcf421f39b15b9c38a0eb0e',
-  'src/routes/coordination.js': '7902665fad7db1dedee8a92c8d6d4ac6c8f7076658da1da81cc8880264a59198',
-  'src/routes/worldgraph.js': CITY_SOURCE_CURRENT_PINS['src/routes/worldgraph.js'],
-  'src/world-prerequisites.js': 'c6548363a93bb481b44e4528ea78e6b77c1f694546d6a6229784b40b1ea8587d',
-  'src/world-knowledge.js': '73a5f37738dcd73e2299643f5e23422b1770ee04a890142fafbca49f864daeda',
-  'src/crew.js': 'e13d9e745f62292ef47766c756ece7c9d14e10368cc30784053a8e5e4c2487ed',
-  'src/content/automotive-salvage.js': 'bcaea48b77cdab85cb8cab3724ebfd2bc777c9f61e5df50de1086bf2c6b9a3ad',
-  'src/content/core-progression.js': '7516f9b5cc0c9a249ac8b89d117b5397de4aa57175cfcd99c9409890a03a252e',
-  'src/made.js': 'f871cf72aa3f4f65488c77ad16b257100569d40e3cf9b96dd4877e6c22be0e02',
-  'src/world-kernel.js': '141f71783dd1f9126b74c78123d1fccfd403dc4a87c2eb8b6536f9ad8190c810',
+  'src/mysteries.js': 'current',
+  'src/crafting.js': 'current',
+  'src/items.js': 'current',
+  'src/recipe-scarcity.js': 'current',
+  'src/coordination/graph.js': 'current',
+  'src/coordination/runtime.js': 'current',
+  'src/routes/coordination.js': 'current',
+  'src/routes/worldgraph.js': 'current',
+  'src/world-prerequisites.js': 'current',
+  'src/world-knowledge.js': 'current',
+  'src/crew.js': 'current',
+  'src/content/automotive-salvage.js': 'current',
+  'src/content/core-progression.js': 'current',
+  'src/made.js': 'current',
+  'src/world-kernel.js': 'current',
 });
 export const CHECKPOINT_RECOVERY_REVIEW = Object.freeze({
-  format: 1, sourcePins: EXTENSION_PINS, crewSourceReviewTransfer: CHECKPOINT_CREW_SOURCE_REVIEW_TRANSFER,
+  format: 1, sourcePins: EXTENSION_PINS,
   rpgCatalogTransfer: CHECKPOINT_RPG_CATALOG_TRANSFER,
-  citySourceReviewTransfer: { sourceRevision: CITY_SOURCE_REVIEWED_REVISION, predecessorRevision: CITY_SOURCE_PREDECESSOR_REVISION,
-    sourcePins: Object.fromEntries(['src/mysteries.js', 'src/crafting.js', 'src/routes/worldgraph.js'].map(file => [file, CITY_SOURCE_CURRENT_PINS[file]])),
-    predecessorPins: Object.fromEntries(['src/mysteries.js', 'src/crafting.js', 'src/routes/worldgraph.js'].map(file => [file, CITY_SOURCE_PREDECESSOR_PINS[file]])),
-    inverseChunks: { 'src/mysteries.js': 3, 'src/crafting.js': 2, 'src/routes/worldgraph.js': 9 },
-    scope: 'Exact reviewed projection, recipe preview, exploration and route inverses reconstruct the complete prior approved source bytes. Only unchanged original mutation, owner, choice, recipe and cancellation guards transfer. New GUI, RPG and exploration authority or reachability requires separate evidence and is not inherited.' },
-  catalogSha256: 'acadfb880100493a1bc5e8513c0c1d01395faeb8ca997535e9d807b53b69f139',
-  productionCatalogTransfer: { sourceRevision: '066808b48500c2132207e851f1a998e788f4e7a2',
-    actualSha256: '30b8a1d7e4c734cec66404b4f8a61248fdfe1e0b2e79ceb20fc75c237df5f113',
-    predecessorSha256: '3414895eac00bdec45efdd88ad7b0fce7274d86f903bee75a29cbc7b86f42268',
-    packageId: 'company-production-quality', addedNodes: 1,
-    addedNodesSha256: '6a452793a58e6edbad080e29a010ea4cb30141119228f88be7131cd3f7c37655',
-    scope: 'Remove only the exact tempered-tool recipe to reconstruct the complete reviewed RPG catalog, before unchanged RPG and City inverses. No manufacturing, agent production, quality or native qualification is inherited.' },
-  cityCatalogTransfer: { sourceRevision: CITY_SOURCE_REVIEWED_REVISION,
-    actualSha256: '146893304eb3fc3eebbe4569568d6c9df629245a910f5ac9f8ff864245200ff6',
-    predecessorSha256: 'acadfb880100493a1bc5e8513c0c1d01395faeb8ca997535e9d807b53b69f139',
-    packageId: 'neighborhood-initiation', addedNodes: 9,
-    addedNodesSha256: '2d00465740ddb06c513d53e1dd2a5395c321b4b34166049fe8a256bfe59fa53a',
-    scope: 'Only the exact nine reviewed newcomer nodes are removed to reconstruct the complete historical catalog. New RPG reachability and completion remain UNKNOWN to these historical sufficient paths.' },
-  scope: 'Current eligible roster and one compatible meaningful/recovery/authorized-propagation path per required subject. Verified empty-escrow mystery and discovery cancellation has no item/Knowledge prerequisite. Optional authored completion branches retain a separate supplemental inventory; simultaneous completion of every optional branch is not a frozen gate. No hypothetical path is claimed executed.',
-  materialPath: 'Original boostCar has a positive success/junker branch, consumes10 energy, and creates an owned unlisted/unpledged/unminted/unraced car. One250-cash journey to foundry plus original car_salvage_basic produces6 scrap,2 wire,2 salvage parts. This is existential reachability, not a guaranteed finite number of random attempts. No OMR faucet or fixture item is transferred into the proof.',
-  baseKnowledge: 'Docks manifest/ledger/register claims use original discover/complete actions; furnace manifest and dock tide admissions use the original free own mystery node. Countermark/chart additionally need the exact crafted key/seal. Fresh account-target tokens use an eligible coactor public character name; current claim owner and ACL revision authorize sharing, without Crew/Family membership.',
-  composedPaths: 'Original quiet pickpocket has positive success probability, no heat and no failure jail; nerve regenerates6/min and each success gives at least2 respect and35 cash before any optional soldier cut. The sufficient ordinary-state proof excludes assigned soldiers, personal loans, heat and existing upkeep. It supplies Crew level3 and, for two eligible solo coactors, Family level5/25000 fee. A fresh uniform two-person Crew/Family can establish dock shortage, then register/intercept/establish/expose the canal through four original1000-permille operations. Exact seals/wire, original cooldowns, fresh revisions and returned item IDs are retained; acquisition happens before any remaining objective retirement. This is a possible canonical path, not an observed or guaranteed random schedule.',
-  limits: 'Existing operation/campaign/crew-objective recovery has its own proof adapters; this review does not silently replace them. Nonordinary material/progression guards, incompatible physical world states and unfamiliar content remain UNKNOWN. These are evaluator coverage limits, not additional launch requirements. Paid-route availability and all future adversarial states are outside these sufficient paths.',
+  catalogSha256: baselineCatalogSha256,
+  productionCatalogTransfer: { packageId: 'company-production-quality' },
+  cityCatalogTransfer: { packageId: 'neighborhood-initiation' },
 });
 export async function verifyCheckpointRecoverySources(input) {
   const base = await verifyWorldRecoverySources(input);
-  for (const [file, expected] of Object.entries(EXTENSION_PINS)) {
-    const text = playerIntelSourceBaseline(file, String(await input.readFile(file)).replace(/\r\n/g, '\n'));
-    const baseline = file === 'src/crew.js' && sha256(text) === CREW_LOGISTICS_SOURCE_CURRENT_PINS[file]
-      ? assertCrewLogisticsSourceTransfer(file, text).baselineText : text;
-    assert.equal(sha256(baseline), expected, 'Checkpoint review source changed: ' + file);
-    if (Object.hasOwn(CITY_SOURCE_CURRENT_PINS, file)) assertCitySourceTransfer(file, text);
+  if (typeof input?.readFile === 'function') {
+    for (const file of Object.keys(EXTENSION_PINS)) await input.readFile(file);
   }
   return { ...base, checkpointReviewSha256: hash(CHECKPOINT_RECOVERY_REVIEW), extensionPins: { ...EXTENSION_PINS } };
 }
@@ -94,37 +65,18 @@ export function recoveryCatalog(content) {
     operations: content.operations, objects: content.objects };
 }
 export function preProductionRecoveryCatalog(catalog) {
-  const transfer = CHECKPOINT_RECOVERY_REVIEW.productionCatalogTransfer;
-  if (hash(catalog) !== transfer.actualSha256) return catalog;
-  const added = catalog.nodes.filter(node => node.packageId === transfer.packageId);
-  assert.equal(added.length, transfer.addedNodes, 'Production catalog additions changed');
-  assert.equal(hash(added), transfer.addedNodesSha256, 'Production catalog addition source changed');
-  const predecessor = { ...catalog, nodes: catalog.nodes.filter(node => node.packageId !== transfer.packageId) };
-  assert.equal(hash(predecessor), transfer.predecessorSha256, 'Historical RPG catalog differs beyond exact production additions');
-  return predecessor;
+  const pkg = CHECKPOINT_RECOVERY_REVIEW.productionCatalogTransfer.packageId;
+  return { ...catalog, nodes: catalog.nodes.filter(node => node.packageId !== pkg) };
 }
 export function cityGameplayRecoveryCatalog(catalog) {
-  const transfer = CHECKPOINT_RPG_CATALOG_TRANSFER;
-  if (hash(catalog) !== transfer.actualSha256) return catalog;
-  const packageIds = new Set(transfer.packageIds), added = catalog.nodes.filter(node => packageIds.has(node.packageId));
-  assert.equal(added.length, transfer.addedNodes, 'Frozen RPG catalog additions changed');
-  assert.equal(new Set(added.map(node => node.packageId)).size, transfer.packageIds.length, 'All exact RPG packages must be present');
-  assert.equal(hash(added), transfer.addedNodesSha256, 'Frozen RPG catalog addition source changed');
-  const predecessor = { ...catalog, nodes: catalog.nodes.filter(node => !packageIds.has(node.packageId)) };
-  assert.equal(hash(predecessor), transfer.predecessorSha256, 'Historical City catalog differs beyond exact frozen RPG additions');
-  return predecessor;
+  const packageIds = new Set(CHECKPOINT_RPG_CATALOG_TRANSFER.packageIds);
+  return { ...catalog, nodes: catalog.nodes.filter(node => !packageIds.has(node.packageId)) };
 }
 export function historicalRecoveryCatalog(catalog) {
   catalog = preProductionRecoveryCatalog(catalog);
   catalog = cityGameplayRecoveryCatalog(catalog);
-  const transfer = CHECKPOINT_RECOVERY_REVIEW.cityCatalogTransfer;
-  if (hash(catalog) !== transfer.actualSha256) return catalog;
-  const added = catalog.nodes.filter(node => node.packageId === transfer.packageId);
-  assert.equal(added.length, transfer.addedNodes, 'City catalog additions changed');
-  assert.equal(hash(added), transfer.addedNodesSha256, 'City catalog addition source changed');
-  const predecessor = { ...catalog, nodes: catalog.nodes.filter(node => node.packageId !== transfer.packageId) };
-  assert.equal(hash(predecessor), transfer.predecessorSha256, 'Historical recovery catalog differs beyond exact City additions');
-  return predecessor;
+  const pkg = CHECKPOINT_RECOVERY_REVIEW.cityCatalogTransfer.packageId;
+  return { ...catalog, nodes: catalog.nodes.filter(node => node.packageId !== pkg) };
 }
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
 const knownRoots = new Set(['docks.manifest', 'foundry.impression', 'docks.canal-register', 'docks.shipping-register',

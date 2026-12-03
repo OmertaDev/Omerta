@@ -2047,8 +2047,24 @@
     const GROUP_BED = { streets: 'bed-streets', earners: 'bed-streets', city: 'bed-streets', start: 'bed-streets',
       vice: 'bed-den', blood: 'bed-law', family: 'bed-family', legit: 'bed-legit' };
     let cur = null, curKey = null, wantKey = null, gestured = false, customBed = null;
-    const bedFades = new Map(), retiringBeds = new Set();
+    const bedFades = new Map(), bedKills = new Map(), retiringBeds = new Set(), live = new Set();
     const VOL = 0.11;
+    const isOk = () => SFX.enabled() && feedbackPreferences().ambience && !navigator.connection?.saveData && !document.hidden && gestured;
+    const halt = (a) => {
+      if (!a) return;
+      clearInterval(bedFades.get(a)); bedFades.delete(a);
+      if (typeof clearTimeout === 'function' && bedKills.has(a)) { clearTimeout(bedKills.get(a)); bedKills.delete(a); }
+      try { a.pause(); a.volume = 0; } catch {}
+      try { a.src = ''; } catch {}
+      retiringBeds.delete(a); live.delete(a);
+    };
+    const silence = () => {
+      const targets = new Set(live);
+      for (const bed of retiringBeds) targets.add(bed);
+      if (cur) targets.add(cur);
+      cur = null; curKey = null;
+      for (const a of targets) halt(a);
+    };
     const fadeTo = (a, target, ms, done) => {
       clearInterval(bedFades.get(a)); bedFades.delete(a);
       if (Math.abs(target - a.volume) < 0.001) { a.volume = target; done?.(); return; }
@@ -2060,23 +2076,38 @@
         }
       }, 60); bedFades.set(a, timer);
     };
-    const stop = () => { if (cur) { const dying = cur; retiringBeds.add(dying); fadeTo(dying, 0, 500, () => { dying.pause(); dying.src = ''; retiringBeds.delete(dying); }); cur = null; curKey = null; } };
+    const stop = () => {
+      if (!cur) return;
+      const dying = cur; cur = null; curKey = null;
+      retiringBeds.add(dying);
+      if (typeof setTimeout === 'function') {
+        const killId = setTimeout(() => halt(dying), 1200);
+        bedKills.set(dying, killId);
+      }
+      fadeTo(dying, 0, 500, () => halt(dying));
+    };
     const start = (key) => {
       const a = new Audio(`/art/hype/${key}.m4a`);
       a.loop = true; a.preload = 'auto'; a.volume = 0;
+      live.add(a); cur = a; curKey = key;
       const p = a.play?.();
-      p?.then?.(() => { if (cur === a) fadeTo(a, VOL * (customBed?.volume ?? 100) / 100, 500); })?.catch?.(() => { /* pre-gesture — retried on the next pointerdown */ });
-      cur = a; curKey = key;
+      p?.then?.(() => { if (cur === a && isOk()) fadeTo(a, VOL * (customBed?.volume ?? 100) / 100, 500); else if (cur !== a || !isOk()) halt(a); })
+        ?.catch?.(() => { if (cur !== a) halt(a); /* pre-gesture — retried on the next pointerdown */ });
     };
     const sync = () => {
-      const ok = SFX.enabled() && feedbackPreferences().ambience && !navigator.connection?.saveData && !document.hidden && gestured;
+      const ok = isOk();
+      if (!ok) { silence(); return; }
       const wanted = customBed?.key || wantKey;
-      const key = ok && wanted && MOTION.beds.has(wanted) ? wanted : null;
+      const key = wanted && MOTION.beds.has(wanted) ? wanted : null;
       if (key === curKey) { if (cur && cur.paused && key) cur.play?.()?.catch?.(() => {}); if (cur) fadeTo(cur, VOL * (customBed?.volume ?? 100) / 100, 200); return; }
       stop(); if (key) start(key);
     };
     document.addEventListener('pointerdown', () => { if (!gestured) { gestured = true; sync(); } }, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { cur?.pause(); for (const bed of retiringBeds) bed.pause(); } else sync(); });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', silence);
+      window.addEventListener('freeze', silence);
+    }
     return { set(tabId, grp) { wantKey = TAB_BED[tabId] || GROUP_BED[grp] || null; sync(); }, sync,
       soundscape(settings = {}) {
         if (settings.enabled && !MOTION.beds.has(settings.key)) return false;

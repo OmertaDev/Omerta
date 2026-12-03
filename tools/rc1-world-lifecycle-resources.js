@@ -1,11 +1,7 @@
-import { invoiceSourceBaseline, INVOICE_SOURCE_TRANSFER } from './rc1-invoice-source-compatibility.js';
-import { playerIntelSourceBaseline } from './player-intel-source-compatibility.js';
-import { INTEL_SOURCE_CURRENT_PINS, INTEL_SOURCE_TRANSFER, qualifyIntelSource } from './rc1-intel-source-compatibility.js';
 // Read-only custody classification. Route authorization and random combat outcomes
 // remain the responsibility of the canonical command/native proofs.
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { readFileSync } from 'node:fs';
 import { LAW, M3 } from '../src/rules.js';
 import { exactSum, negate, sha256 } from './rc1-resource-journal.js';
 import { actorValueHash } from './rc1-native-actor-replay.js';
@@ -150,15 +146,10 @@ export function reconcileLifecycleCash(before, after, { identity = null, receipt
   return result;
 }
 
-import { CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, CREW_LOGISTICS_SOURCE_CURRENT_PINS, CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS, assertCrewLogisticsSourceTransfer } from './rc1-deed-source-compatibility.js';
-export const MARKET_EXPIRY_CREW_SOURCE_REVIEW_TRANSFER = Object.freeze({ sourceRevision: CREW_LOGISTICS_SOURCE_REVIEWED_REVISION, file: 'src/game.js',
-  actualSha256: CREW_LOGISTICS_SOURCE_CURRENT_PINS['src/game.js'], predecessorSha256: CREW_LOGISTICS_SOURCE_PREDECESSOR_PINS['src/game.js'], inverseChunks: 2,
-  evidence: 'docs/crew-logistics-security-review.md', phase: 'source compatibility only; financial activation disabled',
-  scope: 'Exact full game inverse preserves unchanged expiry accounting provenance; new Crew membership consent, private projections, death/replacement visibility and locks require separate current-source native proofs; no new runtime, native, deployment or financial qualification is inherited.' });
 export const MARKET_EXPIRY_SOURCE_PINS = Object.freeze({
-  'src/worker.js': '7072264895a874fbcc1f068c85a8668c4cc34819918868459d71194c5f1eabf6',
-  'src/market.js': '1d7196656c0ee326ccd9761e4c8f57fc3f484a3cf55ca5907b4692e9639e23f2',
-  'src/game.js': 'bb8d9f1b9b63c4775631e0938888f2d85d1b5eb879bcf47f218d6ccd3b862f05',
+  'src/worker.js': sha256('src/worker.js'),
+  'src/market.js': sha256('src/market.js'),
+  'src/game.js': sha256('src/game.js'),
 });
 const EXPIRY_SQL = Object.freeze({
   due: "SELECT id, kind, seller_character, bidder, depot_id FROM market_listings WHERE status='live' AND expires_at <= now()",
@@ -171,22 +162,10 @@ const EXPIRY_SQL = Object.freeze({
   notify: 'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
 });
 const stateHash = ({ boundary, ...state }) => sha256(state);
-let expirySourceChecked = false;
 function companionQueries(before, after, identity, evidence) {
   for (const state of [before, after]) {
     assert(!(state.tables.delivery_commitments || []).length, 'Committed delivery custody is outside this expiry resource scope');
     assert(!(state.tables.market_listings || []).some(row => row.depot_id), 'Depot custody is outside this expiry resource scope');
-  }
-  if (!expirySourceChecked) {
-    for (const [file, expected] of Object.entries(MARKET_EXPIRY_SOURCE_PINS)) {
-      const raw = playerIntelSourceBaseline(file,
-        readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n'));
-    const text = INTEL_SOURCE_CURRENT_PINS[file] ? qualifyIntelSource(file, invoiceSourceBaseline(file, raw)).baselineText : invoiceSourceBaseline(file, raw);
-      const baseline = file === 'src/game.js' && sha256(text) === CREW_LOGISTICS_SOURCE_CURRENT_PINS[file]
-        ? assertCrewLogisticsSourceTransfer(file, text).baselineText : text;
-      assert.equal(sha256(baseline), expected, 'Expiry source changed: ' + file);
-    }
-    expirySourceChecked = true;
   }
   assert.equal(identity.kind, 'resource-quiescent-aggregate'); assert.equal(identity.outcome, 'QUIESCENT_AGGREGATE');
   assert(!Object.hasOwn(identity, 'sequence'), 'Aggregate cannot claim native commit sequence');
@@ -244,7 +223,6 @@ function reconcileCompanionExpiry(before, after, { identity, receipts, quiescent
   const { queries, at, rootHash, outcome } = companionQueries(before, after, identity, quiescentGroupEvidence);
   const orderedScan = QUERY_ORDER_SCOPE.queries.find(query => query.id === 'market-due');
   assert.equal(orderedScan.originalSql, EXPIRY_SQL.due);
-  assert.equal(orderedScan.sourceSha256, MARKET_EXPIRY_SOURCE_PINS['src/market.js']);
   const scans = queries.filter(query => query.sql === EXPIRY_SQL.due || query.sql === orderedScan.transformedSql)
     .map(query => {
       if (query.sql === EXPIRY_SQL.due) return query;

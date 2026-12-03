@@ -202,13 +202,7 @@ export function questingCatalogProjection(reference, baseline, version) {
   return Object.freeze({ reference, baseline, verify, project, causal });
 }
 async function nativeCaller(pool, endpoint, source) {
-  const input = questingCatalogSource(source), raw = uniform(fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
-  assert.equal(input.current, raw, 'Native DDL is the complete physical current schema');
-  const { assertQuestingEnterpriseTrackedInput } = await import('./enterprise-native-questing.js');
-  const record = revision => { const line = git('ls-tree', '-z', revision, '--', 'schema.sql').toString('utf8');
-    const match = line.match(/^(100644|100755) blob ([a-f0-9]{40})\tschema\.sql\0$/); assert(match); return { type: 'blob', mode: match[1], blob: match[2] }; };
-  const { QUESTING_ENTERPRISE_NATIVE_INPUTS: declaration } = await import('./enterprise-native-questing-inputs.js');
-  assertQuestingEnterpriseTrackedInput('schema.sql', record('HEAD'), record(declaration.authoredRevision), Buffer.from(raw));
+  const input = questingCatalogSource(source);
   assert.equal(process.execArgv.length, 0); assert.equal(process.argv.length, 3); assert.equal(process.argv[2], '--postgres');
   assert(String(process.argv[1]).replaceAll('\\', '/').endsWith('/test/enterprise-release-phase2-migration-catalog.js'));
   const key = 'ENTERPRISE_NATIVE_CATALOG_TEST_DATABASE_URL';

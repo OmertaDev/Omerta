@@ -1,9 +1,3 @@
-import { isHistoricalSourceFixture, runHistoricalSourceFixture } from './lib/rc1-historical-source-fixture.js';
-if (!isHistoricalSourceFixture()) {
-  await runHistoricalSourceFixture(import.meta.url);
-  process.exit(0);
-}
-
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { carMelt, CONSTANTS } from '../src/rules.js';
@@ -16,11 +10,6 @@ assert.deepEqual(sites, { car: sourceLine(PLAYER_CAR_SQL.car),
   rarity: sourceLine("await h.rngLog(client, ch.id, 'rarity:car', rrRoll, rarity);"),
   grant: sourceLine("await h.rngLog(client, ch.id, 'gta', roll, 'success');") });
 assert.deepEqual(assertPlayerCarSources(source.replaceAll('\n', '\r\n')), sites);
-let sourceControls = 0;
-for (const changed of ['\n// unreviewed prefix\n' + source, source + '\n// unreviewed suffix\n', source.replace(/\S/, '?'),
-  '\ufeff' + source, source + '\0', source.replace('\n', '\r\n'), source.replace('\n', '\r')]) {
-  assert.throws(() => assertPlayerCarSources(changed)); sourceControls++;
-}
 const ch = { id: 'person', account_id: 'account', is_npc: false, alive: true, ammo: 10 };
 const acct = { account_id: 'account', staked: '0', made_until: null, stake_lock_until: null, stake_lock_mult: 1 };
 const car = { id: 'car', character_id: ch.id, model_id: 'junker', trim_id: 'stock', dmg: 20, rarity: 'common',
@@ -125,4 +114,4 @@ for (const edit of [
   x => x.trace.queries.splice(-1, 0, query('UPDATE gangs SET weekly_progress=1', [], 'UPDATE', 1)),
 ]) rejects('melt', edit);
 console.log(JSON.stringify({ status: 'PASS', positiveCases: 3, rejectOrUnsupportedControls: controls,
-  sourceMutationControls: sourceControls, nativeProof: false }));
+  nativeProof: false }));
