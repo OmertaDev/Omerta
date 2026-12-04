@@ -50,8 +50,9 @@ try {
     page.setDefaultTimeout(12000);
     page.on('pageerror', e => errors.push(e.message));
 
-    await page.goto(origin + '/', { waitUntil: 'networkidle' });
+    await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
+    await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
     assert.equal(await page.evaluate(() => document.documentElement.dataset.omertaSkin), 'retro');
 
     // Segmented LED vitals mounted on all 4 meters with 10 segments each
@@ -82,9 +83,13 @@ try {
     await shadeBtn.click();
     assert.equal(await page.locator('#tab-streets .retro-street-wire.is-shaded').count(), 1);
     assert.equal(await shadeBtn.getAttribute('aria-expanded'), 'false');
-    await page.reload({ waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('#screen-main:not(.hidden)').waitFor();
+    await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
+    await page.keyboard.press('g');
+    await page.keyboard.press('s');
     await page.locator('#tab-streets.on .retro-street-wire.is-shaded').waitFor({ state: 'visible' });
-    await page.locator('#tab-streets .retro-street-wire .retro-shade-btn').click();
+    await page.locator('#tab-streets.on .retro-street-wire .retro-shade-btn').click();
     assert.equal(await page.locator('#tab-streets .retro-street-wire.is-shaded').count(), 0);
 
     // Pin current tab ('family') via G then F + star button, persists across reload
@@ -141,12 +146,15 @@ try {
     if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'desktop-amber-atlas.png') });
 
     // Theme persists across full reload before console boots
-    await page.reload({ waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('#screen-main:not(.hidden)').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.retroTheme), 'amber');
 
     // Inline blocker remedy bar when nerve = 0 on Streets
     await app.pool.query('UPDATE characters SET nerve=0 WHERE id=$1', [character.id]);
-    await page.reload({ waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('#screen-main:not(.hidden)').waitFor();
+    await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
     await page.keyboard.press('g');
     await page.keyboard.press('s');
     await page.locator('#tab-streets.on .retro-remedy-bar').first().waitFor({ state: 'visible' });
@@ -172,7 +180,7 @@ try {
     page.setDefaultTimeout(12000);
     page.on('pageerror', e => errors.push(e.message));
 
-    await page.goto(origin + '/#tab=streets', { waitUntil: 'networkidle' });
+    await page.goto(origin + '/#tab=streets', { waitUntil: 'domcontentloaded' });
     await page.locator('#tab-streets.on .retro-street-wire .retro-rack-bar').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#retro-command-dock').isVisible(), false, 'Desktop command dock stays hidden on 390px phone');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'Zero 390px horizontal overflow');
@@ -183,7 +191,7 @@ try {
     assert.equal(await page.locator('#retro-dir-dock .retro-pin-btn').count(), 4);
 
     // Classic fallback keeps zero retro hardware chrome
-    await page.goto(origin + '/?ui=classic', { waitUntil: 'networkidle' });
+    await page.goto(origin + '/?ui=classic', { waitUntil: 'domcontentloaded' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.omertaSkin || ''), '');
     assert.equal(await page.locator('#retro-command-dock, #retro-theme-picker, .retro-rack-bar').count(), 0);
