@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "66a9be9bd7763dcce0cec314cd148c1afe96e395",
+  "sourceRevision": "caa8d8f61b09df1d2271b6d624936fd85f57e730",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19601,
-    "edges": 75454,
+    "nodes": 19605,
+    "edges": 75475,
     "byNodeType": {
-      "Artifact": 7067,
+      "Artifact": 7068,
       "Command": 321,
-      "Commit": 6087,
+      "Commit": 6089,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -60,24 +60,24 @@
       "Route": 1081,
       "Subsystem": 8,
       "Table": 586,
-      "TestSuite": 1131,
+      "TestSuite": 1132,
       "Workflow": 8
     },
     "byEdgeType": {
-      "BELONGS_TO": 5271,
-      "CHANGED": 31861,
-      "CONTAINS": 7088,
+      "BELONGS_TO": 5272,
+      "CHANGED": 31874,
+      "CONTAINS": 7089,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
-      "EXECUTES": 1240,
+      "EXECUTES": 1241,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6087,
+      "HAS_COMMIT": 6089,
       "IMPLEMENTS": 124,
-      "IMPORTS": 7771,
+      "IMPORTS": 7773,
       "INHERITS": 47,
       "REFERENCES": 3988,
-      "REPRESENTS": 2745,
+      "REPRESENTS": 2746,
       "TESTS": 2670,
       "TRACKS": 126,
       "USES_TABLE": 3267
@@ -98500,20 +98500,20 @@
       "path": "package.json",
       "kind": "package-config",
       "extension": ".json",
-      "bytes": 62145,
+      "bytes": 62191,
       "lines": 353,
-      "version": "77422b28414bf501",
+      "version": "cc7526c8570fd795",
       "text": true,
       "provenance": [
         {
           "file": "package.json",
           "line": 1,
-          "version": "77422b28414bf501"
+          "version": "cc7526c8570fd795"
         }
       ],
-      "lastChangedAt": "2026-12-03T08:06:44.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "844a3b08404dac2f7f71fa71ff5962ab39c05974"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:Procfile",
@@ -116925,18 +116925,18 @@
       "extension": ".html",
       "bytes": 1420864,
       "lines": 14907,
-      "version": "51ebd12b9fd9b031",
+      "version": "fbe467e6b1044601",
       "text": true,
       "provenance": [
         {
           "file": "public/index.html",
           "line": 1,
-          "version": "51ebd12b9fd9b031"
+          "version": "fbe467e6b1044601"
         }
       ],
-      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:public/inventory-bond-client.js",
@@ -116992,20 +116992,20 @@
       "path": "public/landing-loader.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 10947,
-      "lines": 168,
-      "version": "c81886ddca708be5",
+      "bytes": 11264,
+      "lines": 176,
+      "version": "fdefe4271140aa62",
       "text": true,
       "provenance": [
         {
           "file": "public/landing-loader.js",
           "line": 1,
-          "version": "c81886ddca708be5"
+          "version": "fdefe4271140aa62"
         }
       ],
-      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:public/manifest.json",
@@ -117245,20 +117245,20 @@
       "path": "public/retro-console.css",
       "kind": "web-surface",
       "extension": ".css",
-      "bytes": 85866,
-      "lines": 1609,
-      "version": "a05f882c0d1f166a",
+      "bytes": 104981,
+      "lines": 2226,
+      "version": "f33da5b08b3e1ad1",
       "text": true,
       "provenance": [
         {
           "file": "public/retro-console.css",
           "line": 1,
-          "version": "a05f882c0d1f166a"
+          "version": "f33da5b08b3e1ad1"
         }
       ],
-      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:public/retro-console.js",
@@ -117268,20 +117268,20 @@
       "path": "public/retro-console.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 60175,
-      "lines": 1031,
-      "version": "0bfba6870e07798a",
+      "bytes": 93223,
+      "lines": 1741,
+      "version": "8c4d5b0939578e98",
       "text": true,
       "provenance": [
         {
           "file": "public/retro-console.js",
           "line": 1,
-          "version": "0bfba6870e07798a"
+          "version": "8c4d5b0939578e98"
         }
       ],
-      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:public/sale.html",
@@ -117454,18 +117454,18 @@
       "extension": ".js",
       "bytes": 5080,
       "lines": 95,
-      "version": "6583c8cf8710f3c0",
+      "version": "fbddc00edb192554",
       "text": true,
       "provenance": [
         {
           "file": "public/sw.js",
           "line": 1,
-          "version": "6583c8cf8710f3c0"
+          "version": "fbddc00edb192554"
         }
       ],
-      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:public/ux-clues.css",
@@ -118742,18 +118742,18 @@
       "extension": ".md",
       "bytes": 57450,
       "lines": 762,
-      "version": "9c75a8e71ae1c290",
+      "version": "bdf8220cafe11b1c",
       "text": true,
       "provenance": [
         {
           "file": "SPEC.md",
           "line": 1,
-          "version": "9c75a8e71ae1c290"
+          "version": "bdf8220cafe11b1c"
         }
       ],
-      "lastChangedAt": "2026-12-04T01:33:48.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "3d7670b26557def2d22dbd6bb1ef72da08691acf"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:src/access.js",
@@ -151722,20 +151722,20 @@
       "path": "test/retro-console.test.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 4889,
-      "lines": 75,
-      "version": "895949c92847662a",
+      "bytes": 5968,
+      "lines": 87,
+      "version": "b9ad735361da5372",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-console.test.js",
           "line": 1,
-          "version": "895949c92847662a"
+          "version": "b9ad735361da5372"
         }
       ],
-      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:test/retro-content-desk-browser.js",
@@ -151897,6 +151897,29 @@
       "lastChangedAt": "2026-11-30T08:01:29.000Z",
       "lastChangedBy": "Omerta Development",
       "lastChangedCommit": "4e825f9615221e62de69b136dbab57586e62fd7b"
+    },
+    {
+      "key": "Artifact:test/retro-hardware-polish-browser.js",
+      "type": "Artifact",
+      "id": "test/retro-hardware-polish-browser.js",
+      "label": "retro-hardware-polish-browser.js",
+      "path": "test/retro-hardware-polish-browser.js",
+      "kind": "test-suite",
+      "extension": ".js",
+      "bytes": 11037,
+      "lines": 199,
+      "version": "54d881f3193c16a3",
+      "text": true,
+      "provenance": [
+        {
+          "file": "test/retro-hardware-polish-browser.js",
+          "line": 1,
+          "version": "54d881f3193c16a3"
+        }
+      ],
+      "lastChangedAt": "2026-12-04T22:45:25.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
     },
     {
       "key": "Artifact:test/retro-kitchen-browser.js",
@@ -166398,7 +166421,7 @@
       "type": "Command",
       "id": "npm:test:retro:browser",
       "label": "npm run test:retro:browser",
-      "command": "node test/retro-bank-browser.js && node test/retro-business-browser.js && node test/retro-capital-browser.js && node test/retro-city-wire-browser.js && node test/retro-command-center-browser.js && node test/retro-console-browser.js && node test/retro-content-desk-browser.js && node test/retro-crew-browser.js && node test/retro-docket-browser.js && node test/retro-empire-browser.js && node test/retro-estate-browser.js && node test/retro-field-journal-browser.js && node test/retro-first-week-browser.js && node test/retro-kitchen-browser.js && node test/retro-loans-browser.js && node test/retro-market-browser.js && node test/retro-nightlife-browser.js && node test/retro-pit-den-browser.js && node test/retro-player-record-browser.js && node test/retro-port-browser.js && node test/retro-progress-browser.js && node test/retro-protection-browser.js && node test/retro-public-agent-setup-browser.js && node test/retro-public-arena-browser.js && node test/retro-public-boot-browser.js && node test/retro-public-codex-browser.js && node test/retro-public-deed-browser.js && node test/retro-public-defi-browser.js && node test/retro-public-fees-browser.js && node test/retro-public-first-night-browser.js && node test/retro-public-parity-browser.js && node test/retro-public-path-browser.js && node test/retro-scores-browser.js && node test/retro-social-roles-browser.js && node test/retro-store-tools-browser.js && node test/retro-switchboard-browser.js && node test/retro-venue-roster-browser.js",
+      "command": "node test/retro-bank-browser.js && node test/retro-business-browser.js && node test/retro-capital-browser.js && node test/retro-city-wire-browser.js && node test/retro-command-center-browser.js && node test/retro-console-browser.js && node test/retro-content-desk-browser.js && node test/retro-crew-browser.js && node test/retro-docket-browser.js && node test/retro-empire-browser.js && node test/retro-estate-browser.js && node test/retro-field-journal-browser.js && node test/retro-first-week-browser.js && node test/retro-hardware-polish-browser.js && node test/retro-kitchen-browser.js && node test/retro-loans-browser.js && node test/retro-market-browser.js && node test/retro-nightlife-browser.js && node test/retro-pit-den-browser.js && node test/retro-player-record-browser.js && node test/retro-port-browser.js && node test/retro-progress-browser.js && node test/retro-protection-browser.js && node test/retro-public-agent-setup-browser.js && node test/retro-public-arena-browser.js && node test/retro-public-boot-browser.js && node test/retro-public-codex-browser.js && node test/retro-public-deed-browser.js && node test/retro-public-defi-browser.js && node test/retro-public-fees-browser.js && node test/retro-public-first-night-browser.js && node test/retro-public-parity-browser.js && node test/retro-public-path-browser.js && node test/retro-scores-browser.js && node test/retro-social-roles-browser.js && node test/retro-store-tools-browser.js && node test/retro-switchboard-browser.js && node test/retro-venue-roster-browser.js",
       "provenance": [
         {
           "file": "package.json",
@@ -213472,6 +213495,22 @@
       ]
     },
     {
+      "key": "Commit:79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "type": "Commit",
+      "id": "79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "label": "chore(knowledge): refresh generated artifacts for 66a9be9b",
+      "title": "chore(knowledge): refresh generated artifacts for 66a9be9b",
+      "date": "2026-12-04T21:50:37.000Z",
+      "author": "github-actions[bot]",
+      "url": "https://github.com/OmertaDev/Omerta/commit/79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "provenance": [
+        {
+          "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911",
+          "url": "https://github.com/OmertaDev/Omerta/commit/79d8c7f457000c0fe998b598c1067d9bbb60b911"
+        }
+      ]
+    },
+    {
       "key": "Commit:79e7d1d8e30f4be9fd1237a23f19ca69bb756cd1",
       "type": "Commit",
       "id": "79e7d1d8e30f4be9fd1237a23f19ca69bb756cd1",
@@ -244332,6 +244371,22 @@
         {
           "commit": "ca8505a0c2b896cc3f2c7b43ba82838c8675f0c7",
           "url": "https://github.com/OmertaDev/Omerta/commit/ca8505a0c2b896cc3f2c7b43ba82838c8675f0c7"
+        }
+      ]
+    },
+    {
+      "key": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "type": "Commit",
+      "id": "caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "label": "feat(ui): add 2002 Xbox/Winamp hardware polish, LED vitals, quick deck, chords, windowshade racks, and 3 finish themes",
+      "title": "feat(ui): add 2002 Xbox/Winamp hardware polish, LED vitals, quick deck, chords, windowshade racks, and 3 finish themes",
+      "date": "2026-12-04T22:45:25.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "provenance": [
+        {
+          "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730",
+          "url": "https://github.com/OmertaDev/Omerta/commit/caa8d8f61b09df1d2271b6d624936fd85f57e730"
         }
       ]
     },
@@ -282430,12 +282485,12 @@
       "label": "SPEC.md",
       "documentType": "documentation",
       "lines": 762,
-      "version": "9c75a8e71ae1c290",
+      "version": "bdf8220cafe11b1c",
       "provenance": [
         {
           "file": "SPEC.md",
           "line": 1,
-          "version": "9c75a8e71ae1c290"
+          "version": "bdf8220cafe11b1c"
         }
       ]
     },
@@ -285189,6 +285244,10 @@
         {
           "file": "test/retro-first-week-browser.js",
           "line": 3
+        },
+        {
+          "file": "test/retro-hardware-polish-browser.js",
+          "line": 4
         },
         {
           "file": "test/retro-kitchen-browser.js",
@@ -294164,6 +294223,9 @@
           "commit": "79b1c6dbfaa4f7046ae8e62da32d4e3a2d312c58"
         },
         {
+          "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+        },
+        {
           "commit": "7a6025496f71bab516b16eff152d8458dfaa57b7"
         },
         {
@@ -297260,6 +297322,9 @@
           "commit": "79b1c6dbfaa4f7046ae8e62da32d4e3a2d312c58"
         },
         {
+          "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+        },
+        {
           "commit": "7a6025496f71bab516b16eff152d8458dfaa57b7"
         },
         {
@@ -300354,6 +300419,9 @@
         },
         {
           "commit": "79b1c6dbfaa4f7046ae8e62da32d4e3a2d312c58"
+        },
+        {
+          "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
         },
         {
           "commit": "7a6025496f71bab516b16eff152d8458dfaa57b7"
@@ -304266,6 +304334,9 @@
         },
         {
           "commit": "79b1c6dbfaa4f7046ae8e62da32d4e3a2d312c58"
+        },
+        {
+          "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
         },
         {
           "commit": "7a6025496f71bab516b16eff152d8458dfaa57b7"
@@ -341060,12 +341131,12 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "66a9be9bd7763dcce0cec314cd148c1afe96e395",
-      "currentBranch": "main",
+      "revision": "caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "currentBranch": "retro-ui/xbox-winamp-polish",
       "defaultBranch": "main",
       "visibility": "public",
       "worktreeDirty": false,
-      "currentArtifactCount": 7067,
+      "currentArtifactCount": 7068,
       "provenance": [
         {
           "file": "README.md",
@@ -391579,13 +391650,13 @@
       "type": "TestSuite",
       "id": "test/retro-console.test.js",
       "label": "test/retro-console.test.js",
-      "lines": 75,
-      "version": "895949c92847662a",
+      "lines": 87,
+      "version": "b9ad735361da5372",
       "provenance": [
         {
           "file": "test/retro-console.test.js",
           "line": 1,
-          "version": "895949c92847662a"
+          "version": "b9ad735361da5372"
         }
       ]
     },
@@ -391691,6 +391762,21 @@
           "file": "test/retro-first-week-browser.js",
           "line": 1,
           "version": "8b2df5288318c777"
+        }
+      ]
+    },
+    {
+      "key": "TestSuite:test/retro-hardware-polish-browser.js",
+      "type": "TestSuite",
+      "id": "test/retro-hardware-polish-browser.js",
+      "label": "test/retro-hardware-polish-browser.js",
+      "lines": 199,
+      "version": "54d881f3193c16a3",
+      "provenance": [
+        {
+          "file": "test/retro-hardware-polish-browser.js",
+          "line": 1,
+          "version": "54d881f3193c16a3"
         }
       ]
     },
@@ -428287,6 +428373,15 @@
       "to": "Domain:delivery-assurance",
       "provenance": {
         "file": "test/retro-first-week-browser.js",
+        "line": 1
+      }
+    },
+    {
+      "type": "BELONGS_TO",
+      "from": "Artifact:test/retro-hardware-polish-browser.js",
+      "to": "Domain:delivery-assurance",
+      "provenance": {
+        "file": "test/retro-hardware-polish-browser.js",
         "line": 1
       }
     },
@@ -558213,6 +558308,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:79e7d1d8e30f4be9fd1237a23f19ca69bb756cd1",
       "to": "Artifact:test/rc1-car-melt-provenance.js",
       "provenance": {
@@ -644609,6 +644736,78 @@
       "to": "Artifact:tools/sim.js",
       "provenance": {
         "commit": "ca8505a0c2b896cc3f2c7b43ba82838c8675f0c7"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:package.json",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:public/index.html",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:public/landing-loader.js",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:public/retro-console.css",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:public/retro-console.js",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:public/sw.js",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:SPEC.md",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:test/retro-console.test.js",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "to": "Artifact:test/retro-hardware-polish-browser.js",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
       }
     },
     {
@@ -740777,6 +740976,15 @@
     {
       "type": "CONTAINS",
       "from": "Subsystem:quality",
+      "to": "Artifact:test/retro-hardware-polish-browser.js",
+      "provenance": {
+        "file": "test/retro-hardware-polish-browser.js",
+        "line": 1
+      }
+    },
+    {
+      "type": "CONTAINS",
+      "from": "Subsystem:quality",
       "to": "Artifact:test/retro-kitchen-browser.js",
       "provenance": {
         "file": "test/retro-kitchen-browser.js",
@@ -790737,6 +790945,15 @@
     {
       "type": "EXECUTES",
       "from": "Command:npm:test:retro:browser",
+      "to": "Artifact:test/retro-hardware-polish-browser.js",
+      "provenance": {
+        "file": "package.json",
+        "line": 1
+      }
+    },
+    {
+      "type": "EXECUTES",
+      "from": "Command:npm:test:retro:browser",
       "to": "Artifact:test/retro-kitchen-browser.js",
       "provenance": {
         "file": "package.json",
@@ -824568,6 +824785,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:79d8c7f457000c0fe998b598c1067d9bbb60b911",
+      "provenance": {
+        "commit": "79d8c7f457000c0fe998b598c1067d9bbb60b911"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:79e7d1d8e30f4be9fd1237a23f19ca69bb756cd1",
       "provenance": {
         "commit": "79e7d1d8e30f4be9fd1237a23f19ca69bb756cd1"
@@ -839995,6 +840220,14 @@
       "to": "Commit:ca8505a0c2b896cc3f2c7b43ba82838c8675f0c7",
       "provenance": {
         "commit": "ca8505a0c2b896cc3f2c7b43ba82838c8675f0c7"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "provenance": {
+        "commit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
       }
     },
     {
@@ -907463,6 +907696,24 @@
       "provenance": {
         "file": "test/retro-first-week-browser.js",
         "line": 3
+      }
+    },
+    {
+      "type": "IMPORTS",
+      "from": "Artifact:test/retro-hardware-polish-browser.js",
+      "to": "Artifact:test/server-fixture.js",
+      "provenance": {
+        "file": "test/retro-hardware-polish-browser.js",
+        "line": 5
+      }
+    },
+    {
+      "type": "IMPORTS",
+      "from": "Artifact:test/retro-hardware-polish-browser.js",
+      "to": "ExternalDependency:playwright-core",
+      "provenance": {
+        "file": "test/retro-hardware-polish-browser.js",
+        "line": 4
       }
     },
     {
@@ -980029,6 +980280,15 @@
       "to": "Artifact:test/retro-first-week-browser.js",
       "provenance": {
         "file": "test/retro-first-week-browser.js",
+        "line": 1
+      }
+    },
+    {
+      "type": "REPRESENTS",
+      "from": "TestSuite:test/retro-hardware-polish-browser.js",
+      "to": "Artifact:test/retro-hardware-polish-browser.js",
+      "provenance": {
+        "file": "test/retro-hardware-polish-browser.js",
         "line": 1
       }
     },
