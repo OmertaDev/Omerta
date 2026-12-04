@@ -72,3 +72,15 @@ test('retro console exposes Classic fallback switcher and honors deep-linked tab
  assert.ok(js.includes("retro-switch-classic"), 'retro-console.js exposes Classic UI fallback switcher');
  assert.ok(js.includes("popstate") && js.includes("hashchange"), 'retro-console.js wires browser history navigation');
 });
+
+test('retro hardware polish exposes theme presets, LED vitals, quick deck, windowshade racks, and shortcuts', () => {
+ const js = fs.readFileSync(file('retro-console.js'),'utf8');
+ const css = fs.readFileSync(file('retro-console.css'),'utf8');
+ const loader = fs.readFileSync(file('landing-loader.js'),'utf8');
+ assert.ok(loader.includes('omerta_retro_theme'), 'landing loader syncs saved retro theme on boot');
+ assert.ok(js.includes('retro-theme-picker') && js.includes('retro-command-dock'), 'theme picker and quick deck present');
+ assert.ok(js.includes('retro-led-bar') && js.includes('retro-delta'), 'segmented LED vitals and live deltas present');
+ assert.ok(js.includes('retro-rack-bar') && js.includes('retro-shade-btn'), 'Winamp rack titlebar and windowshade toggle present');
+ assert.ok(js.includes('retro-keys-dialog') && js.includes('retro-remedy-bar'), 'keyboard shortcuts dialog and blocker remedies present');
+ assert.ok(css.includes('data-retro-theme="winamp"') && css.includes('data-retro-theme="amber"'), 'Winamp Steel and CRT Amber CSS themes present');
+});

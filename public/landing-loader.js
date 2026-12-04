@@ -4,7 +4,15 @@ export function landingLoader() {
   /* OMERTA_LANDING_LANGUAGES */
   /* OMERTA_LANDING_SCENES */
   /* OMERTA_PUBLIC_LANDING */
-  if (new URLSearchParams(location.search).get('ui') !== 'classic') document.documentElement.dataset.omertaSkin = 'retro';
+  if (new URLSearchParams(location.search).get('ui') !== 'classic') {
+    document.documentElement.dataset.omertaSkin = 'retro';
+    try {
+      const savedTheme = localStorage.getItem('omerta_retro_theme');
+      if (savedTheme === 'xbox' || savedTheme === 'winamp' || savedTheme === 'amber') {
+        document.documentElement.dataset.retroTheme = savedTheme;
+      }
+    } catch { /* Storage is optional in restricted contexts. */ }
+  }
   const $ = selector => document.querySelector(selector);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-provider, #btn-wallet-onboard';
