@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+  "sourceRevision": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19405,
-    "edges": 74632,
+    "nodes": 19407,
+    "edges": 74639,
     "byNodeType": {
       "Artifact": 7024,
       "Command": 319,
-      "Commit": 5982,
+      "Commit": 5984,
       "Contract": 156,
       "Document": 980,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5230,
-      "CHANGED": 31466,
+      "CHANGED": 31471,
       "CONTAINS": 7045,
       "DECLARES": 319,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1202,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 5982,
+      "HAS_COMMIT": 5984,
       "IMPLEMENTS": 124,
       "IMPORTS": 7690,
       "INHERITS": 47,
@@ -142177,20 +142177,20 @@
       "path": "test/goods-market-postgres.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 11945,
-      "lines": 226,
-      "version": "bbf77dc40fbc4478",
+      "bytes": 12873,
+      "lines": 233,
+      "version": "1ffad1920291fc8c",
       "text": true,
       "provenance": [
         {
           "file": "test/goods-market-postgres.js",
           "line": 1,
-          "version": "bbf77dc40fbc4478"
+          "version": "1ffad1920291fc8c"
         }
       ],
-      "lastChangedAt": "2026-10-09T18:05:42.000Z",
+      "lastChangedAt": "2026-12-04T10:15:59.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "8d9f4d3b4fc03224fab2c4f719287f3f5ce125e2"
+      "lastChangedCommit": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c"
     },
     {
       "key": "Artifact:test/goods-market.js",
@@ -169973,6 +169973,22 @@
         {
           "commit": "0b2504a6045f7a6eec157f226857d21626b5e830",
           "url": "https://github.com/OmertaDev/Omerta/commit/0b2504a6045f7a6eec157f226857d21626b5e830"
+        }
+      ]
+    },
+    {
+      "key": "Commit:0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
+      "type": "Commit",
+      "id": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
+      "label": "test(postgres): derive goods-market-postgres bounds from GOODS_MARKET",
+      "title": "test(postgres): derive goods-market-postgres bounds from GOODS_MARKET",
+      "date": "2026-12-04T10:15:59.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
+      "provenance": [
+        {
+          "commit": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
+          "url": "https://github.com/OmertaDev/Omerta/commit/0b3ea195bc72c89691f4b5b227eeacdcac68f64c"
         }
       ]
     },
@@ -205653,6 +205669,22 @@
         {
           "commit": "6a897cb9b15af770ef22a6381ca2001700482a76",
           "url": "https://github.com/OmertaDev/Omerta/commit/6a897cb9b15af770ef22a6381ca2001700482a76"
+        }
+      ]
+    },
+    {
+      "key": "Commit:6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "type": "Commit",
+      "id": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "label": "chore(knowledge): refresh generated artifacts for ff510b9d",
+      "title": "chore(knowledge): refresh generated artifacts for ff510b9d",
+      "date": "2026-12-04T08:56:34.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "provenance": [
+        {
+          "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+          "url": "https://github.com/OmertaDev/Omerta/commit/6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
         }
       ]
     },
@@ -291034,6 +291066,9 @@
           "commit": "6a3124af8cd12688825a1899f5df187760bb057d"
         },
         {
+          "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
+        },
+        {
           "commit": "6ae9b8e9eb158180f3c98cfc4e19a645c4cc9b87"
         },
         {
@@ -294067,6 +294102,9 @@
           "commit": "6a3124af8cd12688825a1899f5df187760bb057d"
         },
         {
+          "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
+        },
+        {
           "commit": "6ae9b8e9eb158180f3c98cfc4e19a645c4cc9b87"
         },
         {
@@ -297098,6 +297136,9 @@
         },
         {
           "commit": "6a3124af8cd12688825a1899f5df187760bb057d"
+        },
+        {
+          "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
         },
         {
           "commit": "6ae9b8e9eb158180f3c98cfc4e19a645c4cc9b87"
@@ -300932,6 +300973,9 @@
         },
         {
           "commit": "6a3124af8cd12688825a1899f5df187760bb057d"
+        },
+        {
+          "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
         },
         {
           "commit": "6ae9b8e9eb158180f3c98cfc4e19a645c4cc9b87"
@@ -337777,7 +337821,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+      "revision": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
       "currentBranch": "feat/anti-speedrun-balance",
       "defaultBranch": "main",
       "visibility": "public",
@@ -382161,13 +382205,13 @@
       "type": "TestSuite",
       "id": "test/goods-market-postgres.js",
       "label": "test/goods-market-postgres.js",
-      "lines": 226,
-      "version": "bbf77dc40fbc4478",
+      "lines": 233,
+      "version": "1ffad1920291fc8c",
       "provenance": [
         {
           "file": "test/goods-market-postgres.js",
           "line": 1,
-          "version": "bbf77dc40fbc4478"
+          "version": "1ffad1920291fc8c"
         }
       ]
     },
@@ -445796,6 +445840,14 @@
       "to": "Artifact:test/emission.js",
       "provenance": {
         "commit": "0b2504a6045f7a6eec157f226857d21626b5e830"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
+      "to": "Artifact:test/goods-market-postgres.js",
+      "provenance": {
+        "commit": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c"
       }
     },
     {
@@ -537364,6 +537416,38 @@
       "to": "Artifact:LAUNCH.md",
       "provenance": {
         "commit": "6a897cb9b15af770ef22a6381ca2001700482a76"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
       }
     },
     {
@@ -795184,6 +795268,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:0b3ea195bc72c89691f4b5b227eeacdcac68f64c",
+      "provenance": {
+        "commit": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:0b455987ff82f8d8b3cb390659d9c363d566af04",
       "provenance": {
         "commit": "0b455987ff82f8d8b3cb390659d9c363d566af04"
@@ -813019,6 +813111,14 @@
       "to": "Commit:6a897cb9b15af770ef22a6381ca2001700482a76",
       "provenance": {
         "commit": "6a897cb9b15af770ef22a6381ca2001700482a76"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:6abac08f6301ab74082cdfbcc1ef5c05fddfd78f",
+      "provenance": {
+        "commit": "6abac08f6301ab74082cdfbcc1ef5c05fddfd78f"
       }
     },
     {
