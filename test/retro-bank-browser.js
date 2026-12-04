@@ -88,12 +88,12 @@ try {
     const refusal=await bank('withdraw',46,400);
     assert.equal(refusal.error,'bank');
     assert.equal((await check()).cash,980);
-    await page.reload();
+    await page.reload({waitUntil:'networkidle'});
     if(!await page.locator('#tab-streets.on').count()) await openStreets();
     const reloaded=await check();
     assert.equal(reloaded.bank,45);
     await app.pool.query('UPDATE characters SET bank_intransit_at=$2 WHERE id=$1',[id,new Date(Date.now()-86400000)]);
-    await page.reload();
+    await page.reload({waitUntil:'networkidle'});
     if(!await page.locator('#tab-streets.on').count()) await openStreets();
     await panel.getByText('No cash in transit.').waitFor();
     const cleared=await check();

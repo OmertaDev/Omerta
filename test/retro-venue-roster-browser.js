@@ -30,11 +30,14 @@ try{
    page.setDefaultTimeout(12000);
    page.on('pageerror',e=>errors.push(e.message));
    page.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname);});
+   const dismiss=async()=>{
+     const modal=page.locator('.modal-bg[data-managed-dialog]:visible').first();
+     if(await modal.count()){await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});}
+   };
    const open=async id=>{
      const dir=page.locator('#retro-city-directory');
      await dir.locator('summary').waitFor();
-     const modal=page.locator('.modal-bg[data-managed-dialog]:visible').first();
-     if(await modal.count()){await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});}
+     await dismiss();
      await dir.locator('summary').click();
      await dir.locator('[data-retro-tab="'+id+'"]').click();
    };
@@ -50,9 +53,11 @@ try{
    await fight.getByText('Requires level '+boxing.minLevel,{exact:true}).waitFor();
    assert(await page.locator('#bx-sign').isDisabled());
    assert.deepEqual(posts,[]);
+   await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET respect=1000000,cash=1000000,energy=100 WHERE id=$1',[(await actor()).id]);
-   await page.reload();
-   await open('boxing');
+   await page.reload({waitUntil:'networkidle'});
+   await dismiss();
+   if(!await page.locator('#tab-boxing.on').count()) await open('boxing');
    const capture=async(region,name)=>{
      if(!process.env.OMERTA_VENUE_CAPTURE)return;
      await page.locator('#toast.show').waitFor({state:'hidden'});
@@ -68,8 +73,9 @@ try{
    await fight.getByText('1 / '+boxing.stableMax,{exact:true}).waitFor();
    const boxerTrain=await act(page.locator('#tab-boxing [data-train="power"]'),'/v1/boxing/train');
    assert(boxerTrain.value>boxer.power || (await api('GET','/v1/boxing',token)).stable[0].power>boxer.power);
-   await page.reload();
-   await open('boxing');
+   await page.reload({waitUntil:'networkidle'});
+   await dismiss();
+   if(!await page.locator('#tab-boxing.on').count()) await open('boxing');
    await page.locator('#tab-boxing').getByText('Mickey Ledger',{exact:false}).first().waitFor();
    await capture(fight,'fight');
    await open('stable');
@@ -86,8 +92,9 @@ try{
    const train='/v1/stable/train/'+dog.id;
    await act(page.locator('#tab-stable [data-train="speed"]'),train);
    assert((await api('GET','/v1/stable',token)).stable[0].speed>dog.speed);
-   await page.reload();
-   await open('stable');
+   await page.reload({waitUntil:'networkidle'});
+   await dismiss();
+   if(!await page.locator('#tab-stable.on').count()) await open('stable');
    await page.locator('#tab-stable').getByText('Night Ledger',{exact:false}).first().waitFor();
    await capture(stable,'stable');
    assert.deepEqual(posts,['/v1/boxing/recruit','/v1/boxing/train','/v1/stable/buy',train]);

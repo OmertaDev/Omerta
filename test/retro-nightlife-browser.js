@@ -51,6 +51,7 @@ try{
    const initial=await api('GET','/v1/speakeasy',token);
    await office.getByText('Requires level '+initial.minLevel,{exact:true}).waitFor();
    assert(await button.isDisabled());
+   await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET respect=1000000 WHERE id=$1',[id]);
    await page.reload();await open('speakeasy');
    await office.getByText('Made status required',{exact:true}).waitFor();

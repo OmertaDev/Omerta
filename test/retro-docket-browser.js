@@ -62,6 +62,7 @@ try{
    await open('pen');
    await pen.getByText('Outside custody',{exact:true}).waitFor();
    assert.equal(await page.locator('[data-do="POST /v1/pen/work"]').count(),0);
+   await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET jail_until=$2 WHERE id=$1',[id,new Date(Date.now()+1800000)]);
    await page.reload();
    await page.locator('#tab-pen.on').waitFor({state:'attached'});
@@ -88,6 +89,7 @@ try{
    await open('law');
    await law.getByText('On retainer',{exact:true}).waitFor();
    if(to){await law.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));await page.screenshot({path:to+'-law-'+width+'.png',animations:'disabled'});}
+   await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET jail_until=NULL,heat_exposure=$2,indicted_at=now() WHERE id=$1',[id,docket.thresholds.indict]);
    await page.reload();
    await open('law');

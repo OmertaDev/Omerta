@@ -50,6 +50,7 @@ try{
    await pit.waitFor();
    assert(await page.locator('[data-npc="backalley"]').isDisabled());
    const car=randomUUID(), {id}=await actor();
+   await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET respect=9000,speed=200,cash=2000000 WHERE id=$1',[id]);
    await app.pool.query("INSERT INTO cars (id,character_id,model_id,trim_id) VALUES ($1,$2,'pigeon','stock')",[car,id]);
    await page.reload();await open('races');
@@ -94,6 +95,7 @@ try{
    assert((await page.locator('#tab-den').innerText()).includes(String(table.fair.today).slice(0,16)));
    assert.equal((await actor()).cash,settled);
    await den.getByRole('button',{name:'Blackjack',exact:true}).press('Enter');
+   await page.waitForLoadState('networkidle');
    await app.pool.query("UPDATE characters SET loc='neon' WHERE id=$1",[id]);
    await page.reload();await open('den');
    await den.getByRole('button',{name:'Blackjack',exact:true}).press('Enter');

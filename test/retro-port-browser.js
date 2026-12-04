@@ -79,6 +79,7 @@ try {
     assert.equal((await player()).cash,afterRun+collected.landed);
     await count('docked','1');
     await count('arrived','0');
+    await page.waitForLoadState('networkidle');
     await app.pool.query("UPDATE characters SET loc='neon' WHERE id=$1",[id]);
     await page.reload();
     await open();

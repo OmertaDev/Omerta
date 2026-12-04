@@ -64,12 +64,12 @@ try {
     await page.locator('#prof-bio-save').click();
     assert.equal((await saved).status(),200);
     assert.equal((await api('GET','/v1/profile',token)).bio,bioValue);
-    await page.reload();
+    await page.reload({waitUntil:'networkidle'});
     if(!await page.locator('#tab-profile.on').count()) await open('profile');
     await bio.waitFor();
     assert.equal(await bio.inputValue(),bioValue);
     await app.pool.query('UPDATE characters SET jail_until=$2 WHERE id=$1',[character.id,new Date(Date.now()+120000)]);
-    await page.reload();
+    await page.reload({waitUntil:'networkidle'});
     await page.locator('#tab-pen.on').waitFor({state:'attached'});
     const modal=page.locator('.modal-bg[data-managed-dialog]:visible').first();
     if(await modal.count()){ await page.keyboard.press('Escape'); await modal.waitFor({state:'hidden'}); }
