@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+  "sourceRevision": "bd7b218845e81784895d3caf740ca1697b50ca1a",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19589,
-    "edges": 75392,
+    "nodes": 19591,
+    "edges": 75400,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6075,
+      "Commit": 6077,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31815,
+      "CHANGED": 31821,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6075,
+      "HAS_COMMIT": 6077,
       "IMPLEMENTS": 124,
       "IMPORTS": 7769,
       "INHERITS": 47,
@@ -211296,6 +211296,22 @@
       ]
     },
     {
+      "key": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "type": "Commit",
+      "id": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T13:47:07.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "provenance": [
+        {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+          "url": "https://github.com/OmertaDev/Omerta/commit/74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+        }
+      ]
+    },
+    {
       "key": "Commit:750c07431ab157d8bf764ef1cb60d2cb4332c59b",
       "type": "Commit",
       "id": "750c07431ab157d8bf764ef1cb60d2cb4332c59b",
@@ -239548,6 +239564,22 @@
         {
           "commit": "bd659c86802c6fb2d6f8c5942ff6901f74fc4897",
           "url": "https://github.com/OmertaDev/Omerta/commit/bd659c86802c6fb2d6f8c5942ff6901f74fc4897"
+        }
+      ]
+    },
+    {
+      "key": "Commit:bd7b218845e81784895d3caf740ca1697b50ca1a",
+      "type": "Commit",
+      "id": "bd7b218845e81784895d3caf740ca1697b50ca1a",
+      "label": "Merge pull request #345 from OmertaDev/feat/anti-speedrun-balance",
+      "title": "Merge pull request #345 from OmertaDev/feat/anti-speedrun-balance",
+      "date": "2026-12-04T15:32:23.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/bd7b218845e81784895d3caf740ca1697b50ca1a",
+      "provenance": [
+        {
+          "commit": "bd7b218845e81784895d3caf740ca1697b50ca1a",
+          "url": "https://github.com/OmertaDev/Omerta/commit/bd7b218845e81784895d3caf740ca1697b50ca1a"
         }
       ]
     },
@@ -293894,6 +293926,9 @@
           "commit": "74e034aa635e5ee368a1e24a09ac842854422df8"
         },
         {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+        },
+        {
           "commit": "7513034368a2281262dc56792b1fba9d09501059"
         },
         {
@@ -296967,6 +297002,9 @@
         },
         {
           "commit": "74e034aa635e5ee368a1e24a09ac842854422df8"
+        },
+        {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
         },
         {
           "commit": "7513034368a2281262dc56792b1fba9d09501059"
@@ -300044,6 +300082,9 @@
           "commit": "74e034aa635e5ee368a1e24a09ac842854422df8"
         },
         {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+        },
+        {
           "commit": "7513034368a2281262dc56792b1fba9d09501059"
         },
         {
@@ -302015,6 +302056,9 @@
           "commit": "730fcf1c2ccac69a90a260af9def902c82ad90dc"
         },
         {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+        },
+        {
           "commit": "75fe94b43290dcd4c80927fe816eefd12fdbb188"
         },
         {
@@ -303927,6 +303971,9 @@
         },
         {
           "commit": "74e034aa635e5ee368a1e24a09ac842854422df8"
+        },
+        {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
         },
         {
           "commit": "7513034368a2281262dc56792b1fba9d09501059"
@@ -306003,6 +306050,9 @@
         },
         {
           "commit": "730fcf1c2ccac69a90a260af9def902c82ad90dc"
+        },
+        {
+          "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
         },
         {
           "commit": "75fe94b43290dcd4c80927fe816eefd12fdbb188"
@@ -340766,8 +340816,8 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
-      "currentBranch": "feat/anti-speedrun-balance",
+      "revision": "bd7b218845e81784895d3caf740ca1697b50ca1a",
+      "currentBranch": "main",
       "defaultBranch": "main",
       "visibility": "public",
       "worktreeDirty": false,
@@ -553035,6 +553085,54 @@
       "to": "Artifact:test/fundedworkescrowadapter.js",
       "provenance": {
         "commit": "74e2871039515b0de9943db9bf501ccca3e1d24c"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "to": "HistoricalArtifact:knowledge/generated/graph.mmd",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "to": "HistoricalArtifact:knowledge/generated/modules.md",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
       }
     },
     {
@@ -822818,6 +822916,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:74e84c2db3a095055f5cc74e0e06ff1860d3f1c9",
+      "provenance": {
+        "commit": "74e84c2db3a095055f5cc74e0e06ff1860d3f1c9"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:750c07431ab157d8bf764ef1cb60d2cb4332c59b",
       "provenance": {
         "commit": "750c07431ab157d8bf764ef1cb60d2cb4332c59b"
@@ -836941,6 +837047,14 @@
       "to": "Commit:bd659c86802c6fb2d6f8c5942ff6901f74fc4897",
       "provenance": {
         "commit": "bd659c86802c6fb2d6f8c5942ff6901f74fc4897"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:bd7b218845e81784895d3caf740ca1697b50ca1a",
+      "provenance": {
+        "commit": "bd7b218845e81784895d3caf740ca1697b50ca1a"
       }
     },
     {

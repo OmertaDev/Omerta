@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `a461cf8db4d8`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `bd7b218845e8`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6075 |
+| Commits in clone | 6077 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — test(rc1): derive market buy cap from GOODS_MARKET.STOCK_PER_BLOCK |
+| Latest commit | 2026-12-04 — Merge pull request #345 from OmertaDev/feat/anti-speedrun-balance |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4885 |
+| OmertaDev | 4887 |
 | crvydev | 647 |
 | github-actions[bot] | 159 |
 | Claude | 156 |
@@ -34,10 +34,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1022 | historical |
-| knowledge/generated/graph-summary.md | 1022 | historical |
-| knowledge/generated/graph.json | 1022 | historical |
-| knowledge/generated/inventory.md | 1022 | historical |
+| knowledge/generated/github-history.md | 1023 | historical |
+| knowledge/generated/graph-summary.md | 1023 | historical |
+| knowledge/generated/graph.json | 1023 | historical |
+| knowledge/generated/inventory.md | 1023 | historical |
 | [SPEC.md](../../SPEC.md) | 678 | yes |
 | [public/index.html](../../public/index.html) | 558 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
@@ -45,8 +45,8 @@
 | knowledge/generated/documents.md | 433 | historical |
 | [schema.sql](../../schema.sql) | 390 | yes |
 | [package.json](../../package.json) | 384 | yes |
-| knowledge/generated/modules.md | 338 | historical |
-| knowledge/generated/graph.mmd | 267 | historical |
+| knowledge/generated/modules.md | 339 | historical |
+| knowledge/generated/graph.mmd | 268 | historical |
 | [BALANCE.md](../../BALANCE.md) | 259 | yes |
 | [test/gates.js](../../test/gates.js) | 232 | yes |
 | [src/game.js](../../src/game.js) | 203 | yes |
