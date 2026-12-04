@@ -28,6 +28,11 @@
       const el = document.getElementById(lastFocus.id);
       if (el && tabEl.contains(el)) el.focus({ preventScroll: true });
     }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('focusin', event => {
+        if (lastFocus.id && event?.target?.id !== lastFocus.id) lastFocus = { tab: '', id: '', at: 0 };
+      });
+    }
     function openScreen(id) {
       directory.open = false;
       navigate(id);
@@ -674,6 +679,9 @@
     }
 
     function dossier(tab, kind, title, kicker, body, shortcuts) {
+      if (typeof tab.querySelectorAll === 'function') {
+        for (const existing of tab.querySelectorAll('.retro-' + kind)) existing.remove();
+      }
       const panel=document.createElement('section');
       panel.className='retro-harbor-control retro-dossier retro-'+kind;
       panel.setAttribute('aria-labelledby','retro-'+kind+'-title');
@@ -716,6 +724,7 @@
       dossier(tab,'case-docket','Case Docket','BUREAU RECORD / CITY LAW',body,[['law-counsel','View counsel'],['law-case','View filed case']]);
     }
     function pen(tab, record, focused) {
+      if (focused) lastFocus = { tab: '', id: '', at: 0 };
       const body=document.createElement('div');
       body.innerHTML='<dl><div><dt>Custody</dt><dd data-retro-pen-custody></dd></div>'
         +'<div><dt>Sentence remaining</dt><dd data-retro-pen-sentence></dd></div></dl>';
@@ -752,6 +761,7 @@
       dossier(tab,key,title,kicker,body,targets.map(([name,,label])=>[name,label]));
     }
     function discover(tab, account, looking, crews, restore) {
+      if (restore) lastFocus = { tab: '', id: '', at: 0 };
       switchboard(tab,'player-switchboard','Player Switchboard','DISCOVERY / PEOPLE AND CREWS',[
         ['Your crew signal',account.lfg ? 'Looking for a crew' : 'Off'],
         ['Players looking',String(looking.length)],
