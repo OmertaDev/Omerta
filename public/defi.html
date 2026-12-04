@@ -431,7 +431,7 @@
         <h3 id="wallet-heading">Wallet not connected</h3>
         <p id="wallet-copy">Connect to check which actions are available for your account.</p>
         <div class="wallet-identity" id="wallet-identity" hidden><span>Active account</span><code id="wallet-address"></code></div>
-        <div class="wallet-controls"><button class="control primary" type="button" id="connect-wallet" disabled>Connect wallet</button><button class="control" type="button" id="disconnect-wallet" hidden>Disconnect</button></div>
+        <div class="wallet-controls"><button class="control primary" type="button" id="connect-wallet">Connect wallet</button><button class="control" type="button" id="disconnect-wallet" hidden>Disconnect</button></div>
         <p class="wallet-caveat">Choose your browser wallet, or connect a mobile wallet when available. You review each transaction before signing.</p>
       </aside>
       <div class="wallet-main">
@@ -821,8 +821,10 @@
       $('snapshot-signal').className = 'signal bad';
       snapshotMissing = error?.status === 404;
       if (!activeAddress) {
-        $('connect-wallet').disabled = true;
-        $('wallet-copy').textContent = 'Wallet controls stay off until a usable deployment snapshot is available.';
+        $('connect-wallet').disabled = snapshotMissing;
+        $('wallet-copy').textContent = snapshotMissing
+          ? 'Wallet controls stay off until a usable deployment snapshot is available.'
+          : 'Connect to check which actions are available for your account.';
       }
       $('snapshot-title').textContent = projection ? 'Refresh failed' : snapshotMissing ? 'Live snapshot not published' : 'Public ledger unavailable';
       $('snapshot-detail').textContent = projection && lastSuccessfulAt ? 'Keeping the snapshot loaded at ' + lastSuccessfulAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.' : 'No protocol figures are available yet.';

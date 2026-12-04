@@ -7944,7 +7944,9 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       if (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable)) return;
       // Background updates wait for the reader. A completed action must refresh costs and outcomes,
       // even while its button keeps focus; later background signals cannot cancel that obligation.
-      if (!_reRenderAfterAction && ae?.closest?.('#tabbodies') && ae.matches('button, a[href], [role="button"], [tabindex="-1"]')) return;
+      const retroFocusTarget = document.documentElement.dataset.omertaSkin === 'retro'
+        && ae?.matches?.('[tabindex="-1"]:not(.tab)');
+      if (!_reRenderAfterAction && ae?.closest?.('#tabbodies') && (ae.matches('button, a[href], [role="button"]') || retroFocusTarget)) return;
       const restorePanel = _reRenderAfterAction && ae?.closest?.('#tab-' + currentTab);
       _reRenderNeeded = false; _reRenderAfterAction = false;
       try {
