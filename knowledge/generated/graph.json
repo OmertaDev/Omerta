@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "3d7670b26557def2d22dbd6bb1ef72da08691acf",
+  "sourceRevision": "1b98abb7c275ae48d50ea2720a8c66eec2d50386",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19561,
-    "edges": 75224,
+    "nodes": 19563,
+    "edges": 75235,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6047,
+      "Commit": 6049,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31685,
+      "CHANGED": 31694,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6047,
+      "HAS_COMMIT": 6049,
       "IMPLEMENTS": 124,
       "IMPORTS": 7764,
       "INHERITS": 47,
@@ -116923,20 +116923,20 @@
       "path": "public/index.html",
       "kind": "web-surface",
       "extension": ".html",
-      "bytes": 1420700,
+      "bytes": 1420717,
       "lines": 14905,
-      "version": "c33e0c0dc6018363",
+      "version": "99a4da74ed4e5900",
       "text": true,
       "provenance": [
         {
           "file": "public/index.html",
           "line": 1,
-          "version": "c33e0c0dc6018363"
+          "version": "99a4da74ed4e5900"
         }
       ],
-      "lastChangedAt": "2026-12-03T08:06:44.000Z",
+      "lastChangedAt": "2026-12-04T01:53:42.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "844a3b08404dac2f7f71fa71ff5962ab39c05974"
+      "lastChangedCommit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
     },
     {
       "key": "Artifact:public/inventory-bond-client.js",
@@ -117268,20 +117268,20 @@
       "path": "public/retro-console.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 58428,
-      "lines": 996,
-      "version": "76bb350953e33566",
+      "bytes": 59208,
+      "lines": 1013,
+      "version": "141ec638b4c7a66d",
       "text": true,
       "provenance": [
         {
           "file": "public/retro-console.js",
           "line": 1,
-          "version": "76bb350953e33566"
+          "version": "141ec638b4c7a66d"
         }
       ],
-      "lastChangedAt": "2026-12-03T02:32:47.000Z",
+      "lastChangedAt": "2026-12-04T01:53:42.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "d57f23edc60a5765a2adb956c8b02c4fc5445f90"
+      "lastChangedCommit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
     },
     {
       "key": "Artifact:public/sale.html",
@@ -177132,6 +177132,22 @@
         {
           "commit": "1b86770494c95bda0a98f486377273f819941c33",
           "url": "https://github.com/OmertaDev/Omerta/commit/1b86770494c95bda0a98f486377273f819941c33"
+        }
+      ]
+    },
+    {
+      "key": "Commit:1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+      "type": "Commit",
+      "id": "1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+      "label": "fix(retro-ui): preserve keyboard shortcut focus across async tab re-renders",
+      "title": "fix(retro-ui): preserve keyboard shortcut focus across async tab re-renders",
+      "date": "2026-12-04T01:53:42.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+      "provenance": [
+        {
+          "commit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+          "url": "https://github.com/OmertaDev/Omerta/commit/1b98abb7c275ae48d50ea2720a8c66eec2d50386"
         }
       ]
     },
@@ -262576,6 +262592,22 @@
       ]
     },
     {
+      "key": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "type": "Commit",
+      "id": "fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "label": "chore(knowledge): refresh generated artifacts after merge",
+      "title": "chore(knowledge): refresh generated artifacts after merge",
+      "date": "2026-12-04T01:35:20.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "provenance": [
+        {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+          "url": "https://github.com/OmertaDev/Omerta/commit/fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+        }
+      ]
+    },
+    {
       "key": "Commit:fd5bcbe7c7f869c092e4bcd1a89e029c6ca28150",
       "type": "Commit",
       "id": "fd5bcbe7c7f869c092e4bcd1a89e029c6ca28150",
@@ -291982,6 +292014,9 @@
           "commit": "fd496761625aaa9bc872e73ce8e5df8e08bb3e90"
         },
         {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+        },
+        {
           "commit": "fd9713822a96fe8eba6e9e3e582b45dd4104afb0"
         },
         {
@@ -294995,6 +295030,9 @@
         },
         {
           "commit": "fd496761625aaa9bc872e73ce8e5df8e08bb3e90"
+        },
+        {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
         },
         {
           "commit": "fd9713822a96fe8eba6e9e3e582b45dd4104afb0"
@@ -298030,6 +298068,9 @@
           "commit": "fd496761625aaa9bc872e73ce8e5df8e08bb3e90"
         },
         {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+        },
+        {
           "commit": "fd9713822a96fe8eba6e9e3e582b45dd4104afb0"
         },
         {
@@ -301063,6 +301104,9 @@
           "commit": "fd496761625aaa9bc872e73ce8e5df8e08bb3e90"
         },
         {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+        },
+        {
           "commit": "fd9713822a96fe8eba6e9e3e582b45dd4104afb0"
         },
         {
@@ -301898,6 +301942,9 @@
         },
         {
           "commit": "fd41232dffa31491628830869916fe246609b20f"
+        },
+        {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
         },
         {
           "commit": "ff0ff3aaf31e9d9473ea2437e10f26cbfd46a70d"
@@ -304897,6 +304944,9 @@
           "commit": "fd496761625aaa9bc872e73ce8e5df8e08bb3e90"
         },
         {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+        },
+        {
           "commit": "fd9713822a96fe8eba6e9e3e582b45dd4104afb0"
         },
         {
@@ -305936,6 +305986,9 @@
         },
         {
           "commit": "fd41232dffa31491628830869916fe246609b20f"
+        },
+        {
+          "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
         },
         {
           "commit": "fd9713822a96fe8eba6e9e3e582b45dd4104afb0"
@@ -340114,7 +340167,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "3d7670b26557def2d22dbd6bb1ef72da08691acf",
+      "revision": "1b98abb7c275ae48d50ea2720a8c66eec2d50386",
       "currentBranch": "retro-ui/complete-redesign",
       "defaultBranch": "main",
       "visibility": "public",
@@ -463775,6 +463828,22 @@
       "to": "HistoricalArtifact:knowledge/generated/inventory.md",
       "provenance": {
         "commit": "1b86770494c95bda0a98f486377273f819941c33"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+      "to": "Artifact:public/index.html",
+      "provenance": {
+        "commit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+      "to": "Artifact:public/retro-console.js",
+      "provenance": {
+        "commit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
       }
     },
     {
@@ -692467,6 +692536,62 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/documents.md",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/graph.mmd",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "to": "HistoricalArtifact:knowledge/generated/modules.md",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:fd5bcbe7c7f869c092e4bcd1a89e029c6ca28150",
       "to": "Artifact:public/index.html",
       "provenance": {
@@ -804046,6 +804171,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:1b98abb7c275ae48d50ea2720a8c66eec2d50386",
+      "provenance": {
+        "commit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:1b9ec624afe0092ae1f59ea72f47383ce7ed58b0",
       "provenance": {
         "commit": "1b9ec624afe0092ae1f59ea72f47383ce7ed58b0"
@@ -846761,6 +846894,14 @@
       "to": "Commit:fd4e3eee7636e79afa53f014cd47056e3963f76b",
       "provenance": {
         "commit": "fd4e3eee7636e79afa53f014cd47056e3963f76b"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:fd585d9d7a93767cc4d7e67ee999403e92b7f364",
+      "provenance": {
+        "commit": "fd585d9d7a93767cc4d7e67ee999403e92b7f364"
       }
     },
     {
