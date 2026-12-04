@@ -126,7 +126,7 @@ try {
 
   for (const side of ['buy', 'sell']) {
     const cap = side === 'buy' ? GOODS_MARKET.STOCK_PER_BLOCK : GOODS_MARKET.DEMAND_PER_BLOCK;
-    const big = cap - 35, part = Math.floor(cap / 4), chunk = Math.floor(cap / 5), rest = cap - part - chunk;
+    const big = cap - 35, part = Math.floor(cap / 4), chunk = Math.floor(cap / 5), rest = cap - part;
     await clear();
     const client = await pool.connect();
     try {

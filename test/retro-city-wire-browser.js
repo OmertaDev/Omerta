@@ -38,7 +38,7 @@ try{
      await dir.locator('summary').click();
      await dir.locator('[data-retro-tab="'+id+'"]').click();
    };
-   await page.goto(origin+'/?ui=retro');await open('city');
+   await page.goto(origin+'/?ui=retro',{waitUntil:'networkidle'});await open('city');
    const wire=page.getByRole('region',{name:'City Wire'});
    const c=await api('GET','/v1/city'), cw=await api('GET','/v1/citywide',token);
    const read=async key=>wire.getByText(key,{exact:true}).locator('..').locator('dd').innerText();
