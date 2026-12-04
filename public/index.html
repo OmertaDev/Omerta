@@ -1262,6 +1262,46 @@
   .world-board details { margin-top: 12px; }
   .world-board summary { cursor: pointer; min-height: 32px; color: var(--dim); }
   @media (max-width: 760px) { .world-columns { grid-template-columns: 1fr; } .world-heading { flex-wrap: wrap; } .world-card { padding: 16px; } }
+html[data-omerta-skin="retro"] #screen-auth { --retro-brass:#ffca7d; --retro-green:#d1f69b; --retro-chrome:#8c7c62; --retro-phosphor:linear-gradient(#e3f9bc,#acd57c 65%,#8cb75d); --retro-key:linear-gradient(#655a49,#3a362b 14%,#25281e 58%,#171a13 91%,#4a4030); }
+/* Signed-out boot screen, limited to the same explicit retro preview. */
+html[data-omerta-skin="retro"] #screen-auth .public-sale-banner strong {
+  background:linear-gradient(#ffe1a4,#d4a263 60%,#b77d3c);color:#1b1305;border:1px solid #f3cb88;font-weight:700;
+}
+html[data-omerta-skin="retro"] #screen-auth .hero {
+  border-bottom:1px solid #8f805e;
+  box-shadow:inset 0 -12px 54px #0e170ec9;
+  isolation:isolate;
+}
+html[data-omerta-skin="retro"] #screen-auth .hero::after {
+  content:"";position:absolute;top:0;bottom:0;left:50%;right:auto;width:100vw;height:100%;transform:translateX(-50%);z-index:-2;pointer-events:none;
+  background:linear-gradient(90deg,#081208ed 3%,#0a140cd9 34%,#08120978 69%,#0913094f),repeating-linear-gradient(0deg,#0107014d 0 1px,transparent 1px 5px);
+}
+html[data-omerta-skin="retro"] #screen-auth .hero h1 {
+  color:#e3f0b8;text-shadow:0 0 20px #c5ee7b66,0 4px 0 #151d13,0 7px 28px #000;
+  letter-spacing:.1em;
+}
+html[data-omerta-skin="retro"] #screen-auth .hero .tag { color:#f4e9c9; }
+html[data-omerta-skin="retro"] #screen-auth .hero #btn-guest {
+  min-height:52px;border:1px solid #d9efae;color:#192413;background:var(--retro-phosphor);
+  box-shadow:inset 0 1px #f0fbd6,inset 0 -3px #586d3999,0 4px 16px #0a1009c4;
+}
+html[data-omerta-skin="retro"] #screen-auth .hero #btn-guest:hover { background:#d8efa4; }
+html[data-omerta-skin="retro"] #screen-auth .hero-index a {
+  color:#e8d39c;background:var(--retro-key);border:1px solid var(--retro-chrome);min-height:44px;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+html[data-omerta-skin="retro"] #screen-auth .hero-index a:hover { color:#fbefd3;background:#4a5237; }
+html[data-omerta-skin="retro"] #screen-auth .hero :is(button,a):focus-visible {
+  outline:2px solid var(--retro-green);outline-offset:3px;
+}
+html[data-omerta-skin="retro"] #screen-auth .wire-ticker {
+  background:#121a13;border-color:#766a49;box-shadow:inset 0 2px 12px #0009;
+}
+html[data-omerta-skin="retro"] #screen-auth .wire-ticker .wl { color:var(--retro-green); }
+html[data-omerta-skin="retro"] #screen-auth .landing-proof {
+  background:#182016;border-block-color:#74674b;
+}
+html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro-brass); }
 </style>
 <link rel="stylesheet" href="/omerta-ui.css?v=20261105-noir-release">
 <link rel="stylesheet" href="/world-fieldwork.css?v=20261016-refinements-1">
@@ -1306,6 +1346,7 @@
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
 <link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1330,7 +1371,7 @@
 
 <div id="screen-auth" class="landing hidden">
   <a class="skip-link" href="#landing-main">Skip to the city</a>
-  <a class="public-sale-banner" href="/sale"><span>$OMR AUCTION · STREET DEEDS</span><strong>Token Sale &amp; Deed Mint <span aria-hidden="true">↗</span></strong></a>
+  <a class="public-sale-banner" href="/sale"><span>$OMR AUCTION · STREET DEEDS</span><strong>Auction &amp; Deed details <span aria-hidden="true">↗</span></strong></a>
   <nav class="public-nav" aria-label="Primary">
     <a class="public-nav__brand" href="/" aria-current="page">OMERTÀ</a>
     <details class="public-nav__menu"><summary>Explore</summary><div class="public-nav__menu-list">
@@ -1787,6 +1828,7 @@
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
+<script src="/retro-console.js?v=20261202-1"></script>
 <script src="/strategy-command.js?v=20261115-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
@@ -2564,7 +2606,7 @@
   let me = null, rules = null, ws = null, session = null;
   let _businessDesk = null, _businessDeskEpoch = 0;
   let streetActionReadyAt = 0;
-  let feedbackUX = null;
+  let feedbackUX = null, retroUX = null;
   const uxModules = [];
   // Optional presentation modules never grant actions or replace server decisions.
   function uxCall(method, ...args) {
@@ -7737,7 +7779,11 @@
     });
     applyTabVisibility();
     const jailed = Number(me?.jailSeconds) > 0;
-    const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : 'streets';
+    const rawHash = (location.hash || '').replace(/^#/, '');
+    const hashTab = new URLSearchParams(rawHash).get('tab') || (TABS[rawHash] ? rawHash : '');
+    const queryTab = new URLSearchParams(location.search || '').get('tab') || '';
+    const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : '';
+    const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : (deepTab || 'streets');
     if (landingTab !== 'streets') renderStreets();
     renderCity(); renderDen(); renderDeck();
     // LOADING WHILE JAILED lands in the Pen, and nothing after this may argue with it. The latch in
@@ -7760,7 +7806,7 @@
     //   • an active same-session player with nothing new → Streets (their bread and butter)
     // A jailed player is none of these — the digest keeps until they're out.
     const landingRevision = navigationRevision;
-    if (!jailed && !me?.onchainCrafting) Promise.all([api('GET', '/v1/onboard'), api('GET', '/v1/paper')]).then(([o, p]) => {
+    if (!jailed && !me?.onchainCrafting && !deepTab) Promise.all([api('GET', '/v1/onboard'), api('GET', '/v1/paper')]).then(([o, p]) => {
       if (navigationRevision === landingRevision && ((o.body && !o.body.allDone) || (p.body && p.body.fresh))) setTab('start');
     }).catch(() => { /* the current screen remains usable if optional landing data is unavailable */ });
   }
@@ -7898,7 +7944,9 @@
       if (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable)) return;
       // Background updates wait for the reader. A completed action must refresh costs and outcomes,
       // even while its button keeps focus; later background signals cannot cancel that obligation.
-      if (!_reRenderAfterAction && ae?.closest?.('#tabbodies') && ae.matches('button, a[href], [role="button"]')) return;
+      const retroFocusTarget = document.documentElement.dataset.omertaSkin === 'retro'
+        && ae?.matches?.('[tabindex="-1"]:not(.tab)');
+      if (!_reRenderAfterAction && ae?.closest?.('#tabbodies') && (ae.matches('button, a[href], [role="button"]') || retroFocusTarget)) return;
       const restorePanel = _reRenderAfterAction && ae?.closest?.('#tab-' + currentTab);
       _reRenderNeeded = false; _reRenderAfterAction = false;
       try {
@@ -8217,7 +8265,12 @@
   function drawContentDesk() {
     const panel = $('#tab-desk');
     if (!panel) return;
-    panel.innerHTML = deskState.board ? deskShell(deskState.board) : deskLoading();
+    panel.innerHTML = deskState.board ? deskShell(deskState.board)
+      : (document.documentElement.dataset.omertaSkin === 'retro' && deskState.error
+        ? '<div class="content-desk"><header class="desk-mast"><div><h1>Content Desk</h1></div></header>'
+          + '<div class="desk-error" role="alert"><b>Could not load your records.</b><span>'
+          + esc(deskState.error) + '</span><button class="act" type="button" data-desk-reload>Try again</button></div></div>'
+        : deskLoading());
     bindContentDesk();
     uxCall('render');
   }
@@ -8274,7 +8327,11 @@
       button.onclick = () => document.dispatchEvent(new CustomEvent('omerta:quality-case', { detail: { instanceId: button.dataset.deskQualityCase } }));
     });
     panel.querySelectorAll('[data-desk-view]').forEach((button) => {
-      button.onclick = () => { deskState.view = button.dataset.deskView; drawContentDesk(); };
+      button.onclick = () => {
+        deskState.view = button.dataset.deskView; drawContentDesk();
+        if (document.documentElement.dataset.omertaSkin === 'retro' && currentTab === 'desk')
+          panel.querySelector('[data-desk-view="' + deskState.view + '"]')?.focus({preventScroll:true});
+      };
     });
     panel.querySelectorAll('[data-desk-case]').forEach((button) => {
       button.onclick = () => { deskState.selectedCase = button.dataset.deskCase; drawContentDesk(); };
@@ -8469,7 +8526,7 @@
         <div class="d">gross moved $${fmt(me.tradeRep || 0)} · rank bonus +${Math.round(rank.bonus * 100)}%${nextRank ? ` · next: ${esc(nextRank.name)} at $${fmt(nextRank.at)}` : ' · the top of the trade'}</div>
         ${me.kingpin ? `<div class="d" style="color:var(--gold)">THE KINGPIN — <b>${me.kingpin.rank}</b> · lifetime empire $${fmt(me.kingpin.moved || 0)} <span style="color:var(--dim)">(survives death)</span> · <a href="#" id="kingpin-board">the biggest distributors →</a></div><div id="kingpin-lb"></div>` : ''}</div>
 
-      <h2 style="margin-top:12px">The Lab</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="kitchen-lab">The Lab</h2>
       <div class="card"><span class="t">${lab ? esc(lab.name) : 'no kitchen'}</span>
         <div class="d">${lab ? `batch cap ${lab.cap} · cook ~${lab.mins * 12}min · fire risk ${Math.round(lab.fire * 100)}%` : 'even a bathtub beats the corner'}</div>
         ${nextLab ? `<button class="act" data-do="POST /v1/kitchen/lab/upgrade">upgrade → ${esc(nextLab.name)} ($${fmt(nextLab.cost)}${nextLab.omr ? ` + ${nextLab.omr} $OMR` : ''})</button>` : ''}</div>
@@ -8490,7 +8547,7 @@
         `<span class="chip">${esc(d.name)} — locked (rank ${d.unlock})</span>`).join(' ')}`,
         !!me.lab && !Object.values(me.makings || {}).some((n) => n > 0))}
 
-      <h2 style="margin-top:12px">The Burner</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="kitchen-batch">The Burner</h2>
       ${me.batch ? `
         <div class="card"><span class="t">${drugName(me.batch.drug)} × ${me.batch.qty}</span>
           <div class="d">${me.batch.readySeconds > 0 ? `ready in ${mins(me.batch.readySeconds)}` : 'DONE — pull it off the heat'}</div>
@@ -8551,6 +8608,19 @@
     if (kb) kb.onclick = async (e) => { e.preventDefault();
       const r = (await api('GET', '/v1/leaderboard/kingpins')).body?.kingpins || [];
       t.querySelector('#kingpin-lb').innerHTML = `<div class="grid" style="margin-top:4px">${r.map((k) => `<div class="card"><span class="t">#${k.pos} ${esc(k.name)}</span><div class="d">${k.rank} · $${fmt(k.moved)} moved</div></div>`).join('') || '<span class="d">no distributors ranked yet</span>'}</div>`; };
+    if (currentTab === 'kitchen' && retroUX?.kitchen) {
+      retroUX.kitchen(t,me,lab);
+      for (const path of ['/v1/kitchen/lab/upgrade', '/v1/kitchen/crew/hire']) {
+        const button = t.querySelector('[data-do="POST ' + path + '"]');
+        button?.addEventListener('click', async event => {
+          event.stopPropagation(); // the native command still owns submission and the receipt
+          const nav = navigationRevision, character = me.id;
+          const result = await act('POST', path.endsWith('upgrade') ? '/v1/kitchen/lab/upgrade' : '/v1/kitchen/crew/hire', {});
+          if (result.code < 400 && !result.ignored && nav === navigationRevision && currentTab === 'kitchen' && me.id === character)
+            await renderKitchen();
+        });
+      }
+    }
   }
 
   // ── THE FAMILY: your family's dashboard, or the boards to found/join one ──
@@ -8570,6 +8640,7 @@
         <h2 style="margin-top:14px">Found Your Own <span class="d" style="font-size:11px">($${fmt(rules?.family?.foundCost || 25000)} — level-gated)</span></h2>
         <input id="g-name" placeholder="family name" size="18"> <input id="g-tag" placeholder="TAG" size="5">
         <button class="act" id="g-found">found it</button>`;
+      retroUX?.family?.(t, 'recruit');
       t.querySelectorAll('[data-join]').forEach((b) => b.onclick = () =>
         act('POST', `/v1/gangs/${b.dataset.join}/join`, {}).then(() => renderFamily()));
       t.querySelector('#g-found').onclick = () =>
@@ -8578,7 +8649,7 @@
     }
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
     const rost = (await api('GET', '/v1/roster')).body;
-    if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; return; }
+    if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; retroUX?.family?.(t, 'unavailable'); return; }
     const com = (await api('GET', '/v1/commission')).body || {};
     const tkb = (await api('GET', '/v1/commission/ticker')).body || {};
     const mySeat = (com.seats || []).find((s) => s.name === g.name);
@@ -8774,6 +8845,7 @@
         <div style="margin-top:4px"><input id="fam-rename" placeholder="new family name" size="16"> <input id="fam-retag" placeholder="TAG" size="5" maxlength="4"> <button class="act" id="fam-rename-go">rename the family (${rules?.seals?.renameOmr ?? ''} $OMR)</button></div></div>` : ''}`)}
 
       <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" style="border-color:var(--blood)">walk away from the family</button></div>`;
+    retroUX?.family?.(t, 'member');
     wireSects(t);
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
@@ -8909,7 +8981,7 @@
         <button class="act" id="bring-one-x" style="border-color:var(--gold)">📣 send them the invite ↗</button>
         <button class="act" id="bring-one-copy">copy your link</button></div>
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Your link carries your name as the referral code — no code to type. Then invite them to the crew by name.</div></div>`;
-    const inviteCards = invites.length ? `<div class="card" style="margin-top:6px"><span class="t">You're wanted</span>
+    const inviteCards = invites.length ? `<div class="card" style="margin-top:6px"><span class="t" data-retro-crew-target="invites">You're wanted</span>
       ${invites.map((iv) => `<div class="d" style="margin-top:4px"><b>${esc(iv.name)}</b> <span class="chip">${iv.members}/${b.maxMembers}</span> — ${esc(iv.from)} put your name in
         <button class="act" data-do="POST /v1/crew/accept/${iv.crewId}" style="border-color:var(--neon)">join</button>
         <button class="act" data-do="POST /v1/crew/decline/${iv.crewId}">pass</button></div>`).join('')}</div>` : '';
@@ -8924,6 +8996,7 @@
           <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Then invite people you've met — from the crew screen, by name.</div></div>
         ${bringOneCard}
         ${circleSection}`;
+      retroUX?.crewDispatch?.(t,b);
       const fb = t.querySelector('#crew-form');
       if (fb) fb.onclick = () => act('POST', '/v1/crew', { name: t.querySelector('#crew-name').value }).then(() => renderCrew());
       wireBringOne(t);
@@ -8938,7 +9011,7 @@
         ${launchInvites.eligible ? '<button class="act" id="launch-invite-generate" style="margin-top:8px">generate an invite</button>' : ''}
         ${(launchInvites.codes || []).map((entry) => `<div class="row" style="margin-top:10px;flex-wrap:wrap"><code style="overflow-wrap:anywhere">${esc(entry.code)}</code> <span class="chip">${entry.usesLeft > 0 ? 'unused' : 'claimed'}</span>${entry.usesLeft > 0 ? ` <button class="act" data-launch-copy="${esc(entry.code)}">copy invite link</button>` : ''}</div>`).join('')}
       </div>` : ''}
-      <div class="card"><span class="t">${esc(crew.name)}</span> <span class="chip">${mem.length}/${b.maxMembers}</span>${crew.leader ? ' <span class="chip good">you run it</span>' : ''} <a href="#" id="crew-lb" style="font-size:11px">the deadliest crews →</a>
+      <div class="card"><span class="t" data-retro-crew-target="roster">${esc(crew.name)}</span> <span class="chip">${mem.length}/${b.maxMembers}</span>${crew.leader ? ' <span class="chip good">you run it</span>' : ''} <a href="#" id="crew-lb" style="font-size:11px">the deadliest crews →</a>
         <div class="grid" style="margin-top:6px">${mem.map((m) => `
           <div class="card">${av(m.characterId, 30)}<span class="t">${esc(m.name)}${m.leader ? ' <span class="chip good">boss</span>' : ''}${m.isMe ? ' <span class="chip">you</span>' : ''}</span>
             <div class="d">${m.level != null ? 'level ' + m.level : ''}${m.districtName ? ' · ' + esc(m.districtName) : ''}${m.family ? ' · ' + esc(m.family) : ''}</div>
@@ -8979,6 +9052,7 @@
       ${mem.length < b.maxMembers ? bringOneCard : ''}
       ${circleSection}`;
 
+    retroUX?.crewDispatch?.(t,b);
     wireBringOne(t);
     const ib = t.querySelector('#crew-invite-btn');
     const generateLaunchInvite = t.querySelector('#launch-invite-generate');
@@ -9196,6 +9270,7 @@
       || !projections.current(stamp) || identity !== cityIdentity()) return;
     const b = reply.body || {};
     const districts = b.districts || [], powers = b.powers || [], season = b.season || {}, mine = b.mine || {};
+    const retroMap = document.documentElement.dataset.omertaSkin === 'retro';
     const seasonBanner = season.reckoning
       ? `<div class="card" style="border-color:#e0a800;background:linear-gradient(180deg,rgba(224,168,0,.08),transparent)"><span class="t">⚔ THE RECKONING</span> <span class="d">— the last week. Turf is cheap to challenge and contests settle fast — whatever you hold when the books close is what the city remembers.</span></div>`
       : `<div class="card"><span class="t">🗺 The City</span> <span class="chip">${esc(season.name || '')}</span> <span class="d">— ${mine.gangId ? `your family holds <b>${mine.districts}</b> of ${b.total} core districts.` : 'six core districts. join a family and take some ground.'}</span></div>`;
@@ -9206,7 +9281,7 @@
       const who = d.holder ? `<b style="color:${d.holder.mine ? 'var(--neon)' : 'var(--gold)'}">${esc(d.holder.tag || d.holder.name)}</b>`
         : d.occupier ? `<span style="color:var(--bad)">${esc(d.occupier.name)}</span> <span class="chip">${d.occupier.strengthPct}% strength</span>`
         : '<span style="color:var(--dim)">nobody holds it</span>';
-      return `<div class="card" style="border-color:${accent}">
+      return `<div class="card" style="border-color:${accent}"${retroMap ? ` data-atlas-card="${esc(d.id)}" tabindex="-1"` : ''}>
         <span class="t">${esc(d.name)}</span> <span class="chip" style="border-color:${accent};color:${accent}">${label}</span>
         <div class="d" style="margin-top:3px">${who}</div>
         <div class="d" style="font-size:11px;color:var(--dim);margin-top:2px">${esc(d.perk || '')}</div>
@@ -9218,6 +9293,7 @@
         ${d.sov ? `<div class="d" style="font-size:11px;margin-top:2px">🏰 ${esc(d.sov.name || 'stronghold')}${d.sov.ownerTag ? ' · ' + esc(d.sov.ownerTag) : ''}</div>` : ''}
         ${d.deeds ? `<div class="d" style="font-size:11px;margin-top:2px">🏠 ${d.deeds} street${d.deeds === 1 ? '' : 's'}${d.myDeed ? ` · <b style="color:var(--neon)">${esc(d.myDeed)}</b> is yours` : ''}</div>` : ''}
         <div class="d" style="font-size:10.5px;color:var(--dim);margin-top:3px">borders: ${d.neighbours ? d.neighbours.join(', ') : ''}</div>
+        ${retroMap ? `<button type="button" class="act retro-map-deeds" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>` : ''}
       </div>`;
     }).join('');
     const powerBoard = powers.length ? `<div class="card" style="margin-top:8px"><span class="t">Who holds the city</span>
@@ -9230,6 +9306,15 @@
       <div class="grid" style="margin-top:8px">${tiles}</div>
       ${powerBoard}
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:8px">Fight for turf from <b>The Family</b> tab — seize, declare a watch, or stake a sealed bid on contested ground.</div>`;
+    if (reply.code < 400) retroUX?.atlas?.(t, districts);
+    t.querySelectorAll('[data-retro-deed-district]').forEach(button => {
+      button.onclick = () => {
+        if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
+        if (deedPropertyActor !== me.id) { deedPropertyActor = me.id; deedPropertyNames.clear(); }
+        deedPropertyFocus = { district: button.dataset.retroDeedDistrict, buildingId: null };
+        setTab('deeds');
+      };
+    });
   }
 
   // ── STREET DEEDS — the map as property (the Monopoly layer). Claim a named, mapped plot of the world
@@ -9466,7 +9551,20 @@
         const away = requiredDistrict && discovery.currentDistrict !== requiredDistrict;
         const fareKnown = rules?.travelCost != null && Number.isFinite(Number(rules.travelCost));
         const canTravel = away && fareKnown && districts.some(d => d.id === requiredDistrict);
-        detail.innerHTML = `<span class="t">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>
+        const caseTotal = Number(config.stepsRequired), caseDone = Number(entry.steps || 0);
+        const showDocket = document.documentElement.dataset.omertaSkin === 'retro'
+          && Number.isInteger(caseTotal) && caseTotal > 0 && caseTotal <= 12
+          && Number.isInteger(caseDone) && caseDone >= 0 && caseDone <= caseTotal;
+        const caseState = p.claimed || entry.claimed ? 'Claimed' : discovery.primaryClaimed ? 'Primary claim used'
+          : !discovery.actorEligible ? 'Read only' : entry.qualified ? 'Claim earned'
+          : away ? 'Travel required' : objective?.canAct && entry.canInvestigate ? 'Lead available' : 'Lead blocked';
+        const docket = showDocket ? `<section class="retro-deed-docket" aria-labelledby="retro-deed-docket-title">
+          <div class="retro-docket-strip"><h3 id="retro-deed-docket-title">Property case file</h3><span class="retro-docket-state">${caseState}</span></div>
+          <progress aria-label="Investigation progress" max="${caseTotal}" value="${caseDone}">${caseDone} of ${caseTotal}</progress>
+          <div class="retro-docket-steps" aria-hidden="true">${Array.from({length:caseTotal},(_,i) =>
+            `<span class="${i < caseDone ? 'recorded' : i === caseDone && discovery.actorEligible && !entry.claimed && !p.claimed && !discovery.primaryClaimed ? 'next' : ''}">${String(i+1).padStart(2,'0')}</span>`).join('')}</div>
+        </section>` : '';
+        detail.innerHTML = `${docket}<span class="t">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>
           <div class="d">${p.claimed || entry.claimed ? `Already claimed: ${esc(entry.street || p.street || 'this permanent property')}${p.tokenId ? ' · deed ' + esc(p.tokenId) : ''}.` : `Investigation ${Number(entry.steps || 0)}/${config.stepsRequired}${entry.qualified ? ' · claim earned' : ''}.`}</div>
           ${!(p.claimed || entry.claimed) && !discovery.primaryClaimed ? `
             ${entry.legacyReset ? '<p class="d">This property now requires a complete investigation; earlier visits do not replace its evidence.</p>' : ''}
@@ -9519,6 +9617,21 @@
       host.querySelectorAll('[data-deed-resume]').forEach(button => button.onclick = () =>
         openPropertyDistrict(button.dataset.deedResumeDistrict, button.dataset.deedResume));
       host.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { const el = ev.target.closest('[data-property]'); if (el) { ev.preventDefault(); inspect(el); } } };
+      if (document.documentElement.dataset.omertaSkin === 'retro') {
+        const label = document.createElement('label'); label.htmlFor = 'retro-deed-building'; label.textContent = 'Find a property by name or ID';
+        const picker = document.createElement('select'); picker.id = 'retro-deed-building';
+        const option = (value, name) => { const el = document.createElement('option'); el.value = value; el.textContent = name; return el; };
+        picker.append(option('', 'Choose a property'));
+        for (const building of atlas.buildings) picker.append(option(building.id, [building.street, building.id].filter(Boolean).join(' / ')));
+        picker.value = buildingId || '';
+        picker.onchange = () => {
+          if (!valid() || read !== propertyRead) return;
+          const building = atlas.buildings.find(item => item.id === picker.value);
+          if (building) showProperty(building);
+        };
+        const wrap = document.createElement('div'); wrap.className = 'retro-property-picker'; wrap.append(label, picker);
+        host.prepend(wrap);
+      }
       if (buildingId) { const p = atlas.buildings.find(x => x.id === buildingId); if (p) showProperty(p); }
     };
     $('#deed-atlas-open').onclick = () => openPropertyDistrict(me.loc);
@@ -9604,6 +9717,8 @@
         ${canMentor && r.seekingMentor ? `<button class="act" data-mentor="${r.id}" style="border-color:var(--gold)">offer to mentor</button>` : ''}
         ${vouchBtn(r)}</div>`;
 
+    const restore = currentTab === "discover" && retroUX?.discover && t.contains(document.activeElement)
+      && ["disc-district", "lfg-toggle"].includes(document.activeElement.id) ? document.activeElement.id : null;
     t.innerHTML = `
       <div class="card"><span class="t">Looking for a crew?</span>
         <div class="d" style="margin-top:4px">${dm.lfg ? "You're flagged <span class=\"chip good\">looking for a crew</span> — you'll show up on other players' boards near their level."
@@ -9701,6 +9816,7 @@
           : '<p class="dim">No mentor has raised a protégé yet.</p>');
       }
     });
+    if (currentTab === "discover") retroUX?.discover?.(t,dm, looking, crews, restore);
   }
 
   // ── BLACK MARKET: the board (auctions / goods / buy orders) + your sell side ──
@@ -9748,7 +9864,7 @@
         <label>Kind <select id="market-kind"><option value="all">All kinds</option><option value="good">Goods</option><option value="order">Buy orders</option><option value="car">Cars</option></select></label>
         <label>District <select id="market-district"><option value="">All districts</option>${[...new Set(allListings.map(l=>l.district).filter(Boolean))].map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></label>
         <label>Sort <select id="market-sort"><option value="price">Unit price: low first</option><option value="expiry">Expires first</option></select></label></div>
-      <h2>The Board <span class="d" style="font-size:11px">(take ${(board.levers?.takeBps ?? 200) / 100}% · list fee ${(board.levers?.listFeeBps ?? 100) / 100}% · max ${board.levers?.maxListings} listings)</span></h2>
+      <h2 data-retro-market-target="listings">The Board <span class="d" style="font-size:11px">(take ${(board.levers?.takeBps ?? 200) / 100}% · list fee ${(board.levers?.listFeeBps ?? 100) / 100}% · max ${board.levers?.maxListings} listings)</span></h2>
       ${listings.length ? `<div class="grid">${listings.map((l) =>
         l.kind === 'car' ? carCard(l) : l.kind === 'good' ? goodCard(l) : orderCard(l)).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">No listings match these filters.</span>'}
@@ -9762,7 +9878,7 @@
         <button class="act" id="mk-listcar">auction it</button>`
         : '<span class="d" style="color:var(--dim)">no unlisted, unpledged iron in the garage</span>'}
 
-      <h2 style="margin-top:12px">Move Goods <span class="d" style="font-size:11px">(pinned to ${me.loc} — buyers come to you)</span></h2>
+      <h2 data-retro-market-target="goods" style="margin-top:12px">Move Goods <span class="d" style="font-size:11px">(pinned to ${me.loc} — buyers come to you)</span></h2>
       ${myCargo.length ? `
         <select id="mk-good">${myCargo.map(([id, q]) => `<option value="${id}">${esc(goodName(id))} (${q} in trunk, shop bid $${fmt(hereBid[id] ?? '?')})</option>`).join('')}</select>
         <input id="mk-gqty" placeholder="qty" size="6">
@@ -9770,11 +9886,12 @@
         <button class="act" id="mk-listgood">list it</button>`
         : '<span class="d" style="color:var(--dim)">the trunk is empty — buy goods on the Streets first</span>'}
 
-      <h2 style="margin-top:12px">Post a Buy Order <span class="d" style="font-size:11px">(escrows cash — sellers deliver to ${me.loc})</span></h2>
+      <h2 data-retro-market-target="order" style="margin-top:12px">Post a Buy Order <span class="d" style="font-size:11px">(escrows cash — sellers deliver to ${me.loc})</span></h2>
       <select id="mk-ogood">${(rules?.goods || []).map((g) => `<option value="${g.id}">${esc(g.name)} (ask $${fmt(hereAsk[g.id] ?? '?')} · bid $${fmt(hereBid[g.id] ?? '?')})</option>`).join('')}</select>
       <input id="mk-oqty" placeholder="qty" size="6">
       <input id="mk-oprice" placeholder="$/unit" size="8">
       <button class="act" id="mk-order">post it</button>`;
+    if (currentTab === 'market') retroUX?.market?.(t, board, listings, me);
     const rerender = () => { if(current()) return renderMarket(filters); };
     for(const field of ['direction','kind','district','sort']) {
       const select=t.querySelector('#market-'+field); select.value=filters[field] || (field==='sort'?'price':field==='district'?'':'all');
@@ -10463,6 +10580,7 @@ async function renderStart() {
       catch { toast(link); } // no clipboard permission → show it instead
     };
     // IDENTITY — save your "about me" (free, status text)
+    if (currentTab === 'profile') retroUX?.profile?.(t, me);
     const bs = t.querySelector('#prof-bio-save');
     if (bs) bs.onclick = () => act('POST', '/v1/identity/bio', { bio: t.querySelector('#prof-bio').value }).then(() => renderProfile());
     // THE DISPATCH — opt into / update the email digest
@@ -10654,6 +10772,7 @@ async function renderStart() {
     // the density fix (tester: "you have to scroll a while between disparate functions"): the best
     // jobs + the bank/map lead the screen; everything else is a labeled drawer that stays how you
     // left it. One glance = act; the depth is a click away, not a scroll away.
+    const bankDraft = currentTab === 'streets' ? (retroUX?.bankDraft?.(t, me) ?? null) : null;
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
       ${streetActionClock()}
@@ -10726,6 +10845,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
       act('DELETE', `/v1/soldiers/${b.dataset.solddismiss}`, {}).then(() => renderStreets()));
+    if (currentTab === 'streets') retroUX?.streets?.(t, me);
+    if (bankDraft !== null) {
+      const bankAmount = t.querySelector('#bank-amt');
+      bankAmount.value = bankDraft;
+      bankAmount.focus({ preventScroll: true });
+    }
     t.querySelector('#bank-dep').onclick = () => act('POST', '/v1/bank/deposit', { amount: Number(t.querySelector('#bank-amt').value) });
     t.querySelector('#bank-wd').onclick = () => act('POST', '/v1/bank/withdraw', { amount: Number(t.querySelector('#bank-amt').value) });
     const gq = (id) => Number(t.querySelector(`[data-gd="${id}"]`)?.value) || 0;
@@ -10874,13 +10999,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${(mega.skyline || []).length ? `<div class="card" style="margin-top:8px"><span class="t">THE SKYLINE</span>
           ${mega.skyline.map((sk) => `<div class="d">🏛 <b>${esc(sk.name)}</b> in ${esc(sk.district)} — raised by the city, Architect: <span style="color:var(--gold,#c9a227)">${esc(sk.architect || 'unknown')}</span>${(sk.plaque || []).length > 1 ? `<br><span style="font-size:11px">the plaque: ${sk.plaque.map((pl, i) => `${i + 1}. ${esc(pl.name)} (${pl.tier})`).join(' · ')}</span>` : ''}</div>`).join('')}
         </div>` : ''}`; })()}
-      <h2 style="margin-top:12px">Trade Winds <span class="d" style="font-size:11px">— today's goods prices by district (the arbitrage map)</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="city-prices">Trade Winds <span class="d" style="font-size:11px">— today's goods prices by district (the arbitrage map)</span></h2>
       ${cheap && rich ? `<div class="card"><span class="t">📦 the play today</span>
         <div class="d">goods run <b>cheapest in ${cheap[0]}</b> (×${cheap[1].toFixed(2)}) and <b>richest in ${rich[0]}</b> (×${rich[1].toFixed(2)})
         — a ~${spreadPct}% spread. Buy where it's cheap, haul, sell where it's rich. Prices hold until midnight.</div></div>` : ''}
       <div class="grid">${shocks.map(([d, x]) =>
         `<div class="card distcard"${DISTRICT_ART[d] ? ` style="--art:url(/art/${DISTRICT_ART[d]}.jpg)" ${DISTRICT_ART[d].startsWith('district-v2-') ? '' : `data-mkey="${DISTRICT_ART[d]}"`}` : ''}><span class="t">${d}</span><div class="d">${x < 0.97 ? '<span style="color:var(--ok)">cheap — buy here</span>' : x > 1.03 ? '<span style="color:var(--gold, #d4af37)">rich — sell here</span>' : 'fair prices'} (×${x.toFixed(2)})</div></div>`).join('')}</div>
-      <h2 style="margin-top:12px">The Forecast <span class="d" style="font-size:11px">— the next days are knowable. Plan around them.</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="city-forecast">The Forecast <span class="d" style="font-size:11px">— the next days are knowable. Plan around them.</span></h2>
       <div class="grid">${(c.forecast || []).map((f) => {
         const dd = f.day - c.day;
         return `<div class="card"><span class="t">${dd <= 0 ? 'today' : dd === 1 ? 'tomorrow' : `in ${dd} days`}</span><div class="d">${f.city || ''}<br><span style="color:var(--dim)">law: ${f.law || ''}</span></div></div>`;
@@ -10900,7 +11025,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${n.heldBy?.mine && n.rising ? `<div class="d" style="color:var(--bad)">⚠ garrison $${fmt(n.garrison)} — needs ~$${fmt(n.upriseNeed || 0)} to hold the line at the reckoning</div>` : ''}
           ${n.heldBy?.mine && w.frontier?.canCommand ? `<button class="act" data-reinforce="${n.id}" style="border-color:var(--gold)">reinforce garrison (min $${fmt(n.reinforceMin)})</button>` : ''}
           ${n.invadeCost != null && w.frontier?.canCommand ? `<button class="act" data-invade="${n.id}" style="border-color:var(--blood)">invade ($${fmt(n.invadeCost)} from treasury)</button>` : ''}</div>`).join('') || '<span class="d" style="color:var(--dim)">the streets are quiet</span>'}</div>
-      <h2 style="margin-top:12px">Crew Raids <span class="d" style="font-size:11px">(the apex outfits take a crew of ${w.coop?.min || 2}–${w.coop?.max || 4} — combined firepower cracks their defense; rout one to seize its frontier)</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="city-raids">Crew Raids <span class="d" style="font-size:11px">(the apex outfits take a crew of ${w.coop?.min || 2}–${w.coop?.max || 4} — combined firepower cracks their defense; rout one to seize its frontier)</span></h2>
       ${w.myRaid ? `<div class="card" style="border-color:var(--neon)"><span class="t">your raid on ${esc(w.myRaid.name || w.myRaid.npc)}</span> <span class="chip">crew ${w.myRaid.crew}/${w.myRaid.crewMax}</span>${w.myRaid.hired ? ` <span class="chip">${w.myRaid.hired} hired</span>` : ''}${w.myRaid.leader ? ' <span class="chip good">you lead</span>' : ''}
         <div class="d" style="margin-top:3px">${(w.myRaid.members || []).map((m) => `${m.leader ? '★ ' : ''}${esc(m.name)}${m.hired ? ' <span style="color:var(--dim)">(hired gun — no cut)</span>' : m.leader ? '' : ' <span style="color:var(--neon)">(crew)</span>'}`).join(' · ')}</div>
         ${w.myRaid.needMore > 0 ? `<div class="d" style="color:var(--warn)">needs ${w.myRaid.needMore} more ${w.myRaid.needMore === 1 ? 'body' : 'bodies'} before the go — join up a friend or hire a gun</div>` : '<div class="d" style="color:var(--good)">crew is ready — call the go</div>'}
@@ -10988,6 +11113,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d" style="font-size:11px;margin-top:4px">the $OMR is BURNED, and a bigger flex takes the plaque off you — no refund, ever. Bid what the glory is worth.</div></div>`).join('')}</div>`;
     $('#landmark-slot').querySelectorAll('[data-lm]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/landmarks/${b.dataset.lm}`, { amount: Number($('#landmark-slot').querySelector(`[data-lmamt="${b.dataset.lm}"]`).value) }).then(() => renderCity()));
+    if (currentTab === 'city') retroUX?.city?.(t,c,cw.shipment,cw.raids);
   }
 
   // The Den
@@ -11041,14 +11167,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const r = await api('GET', '/v1/casino');
     const den = r.code < 400 ? r.body : {};
     t.innerHTML = `
-      <h2>Street Craps <span class="d" style="font-size:11px">(neon only — pays 1:1)</span></h2>
+      <h2 data-retro-dossier-target="den-craps">Street Craps <span class="d" style="font-size:11px">(neon only — pays 1:1)</span></h2>
       <input id="dice-amt" placeholder="stake" size="10" value="1000">
       <button class="act" id="dice-go">roll</button>
       ${(() => { const d = den.dice || {}, hs = d.highStakes || {}; if (!d.maxBet) return '';
         // the table's LIVE limit + the way up (wave 75): the server publishes both conditions on
         // this very board, and the card rendered neither — so the $250k refusal arrived unexplained.
         return `<div class="d" style="color:var(--dim);font-size:12.5px;margin-top:4px">table: $${fmt(d.minBet)}–$${fmt(d.maxBet)}${hs.maxBet ? ` · the HIGH-STAKES room runs to $${fmt(hs.maxBet)} — level ${hs.level}+ (or the Madame's velvet rope) with ${hs.stakeOmr} $OMR staked${hs.stakeMet ? ' ✓ your stake covers the seat' : ` (you hold ${fmt(hs.staked || 0)})`}` : ''}</div>`; })()}
-      <h2 style="margin-top:14px">The Numbers <span class="d" style="font-size:11px">(0–999, pays ${den.numbers?.pays || '600:1'}, one/day${den.numbers?.nearBand ? ` — a NEAR MISS within ±${den.numbers.nearBand} pays ${den.numbers.nearMult}× back` : ''})</span></h2>
+      <h2 data-retro-dossier-target="den-numbers" style="margin-top:14px">The Numbers <span class="d" style="font-size:11px">(0–999, pays ${den.numbers?.pays || '600:1'}, one/day${den.numbers?.nearBand ? ` — a NEAR MISS within ±${den.numbers.nearBand} pays ${den.numbers.nearMult}× back` : ''})</span></h2>
       <input id="num-pick" placeholder="pick" size="6"> <input id="num-amt" placeholder="stake" size="8" value="100">
       <button class="act" id="num-go">play</button>
       <button class="act" data-do="POST /v1/casino/numbers/claim">claim tickets</button>
@@ -11072,7 +11198,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
            <button class="act" id="trk-go">bet the race</button>
            <button class="act" data-do="POST /v1/casino/track/claim">claim tickets</button></div>
            <div class="d" style="margin-top:4px;font-size:11px">★ = a player's racer. Run your own (fee $${fmt(tk.entryFee || 5000)}, ${tk.playerSlots || 2} owner posts per race): <input id="trk-racer" placeholder="racer id" size="14"> <button class="act" id="trk-enter">run in the card</button></div>`; })()}
-      <h2 style="margin-top:14px">Blackjack <span class="d" style="font-size:11px">(a natural pays 3:2 — dealer hits soft 17)</span></h2>
+      <h2 data-retro-dossier-target="den-blackjack" style="margin-top:14px">Blackjack <span class="d" style="font-size:11px">(a natural pays 3:2 — dealer hits soft 17)</span></h2>
       ${(() => { const hd = den.blackjack?.hand; const rk = (c) => c === 1 ? 'A' : c === 11 ? 'J' : c === 12 ? 'Q' : c === 13 ? 'K' : String(c);
         // a hand rendered as pasteboards, not as the letters "A 7 K" in a <b> — and the dealer's
         // hole card shown face-DOWN, which is the whole tension of the game (the server never
@@ -11148,6 +11274,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       if (tb) tb.onclick = () => act('POST', '/v1/casino/tournament', { bracket: true }).then(() => renderDen()); }
     renderRing(); // the back room paints itself (and repaints on every action)
     t.querySelectorAll('.pk-play').forEach((a) => a.onclick = (e) => { e.preventDefault(); act('POST', `/v1/casino/poker/${a.dataset.id}`, { amount: Number(t.querySelector('#pk-amt').value) }); });
+    if (currentTab === 'den') retroUX?.den?.(t,den);
   }
 
   // Everything Else — the grouped action deck over the full /v1 surface
@@ -11297,18 +11424,33 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const fillRoutes = () => {
       const routes = DECK[groupSel.value] || [];
       routeSel.innerHTML = routes.map(([m, p], i) => `<option value="${i}">${m} ${p}</option>`).join('');
+      if (retroUX?.toolShelf) {
+        const firstRead = routes.findIndex(([method]) => method === 'GET');
+        if (firstRead >= 0) routeSel.value = String(firstRead);
+        else {
+          routeSel.prepend(new Option('Choose a route', '', true, true));
+          routeSel.value = '';
+        }
+      }
       fillRoute();
     };
     const fillRoute = () => {
+      if (retroUX?.toolShelf && routeSel.value === '') {
+        goBtn.disabled = true; goBtn.textContent = 'Choose a route'; paramBox.textContent = '';
+        bodyTa.value = ''; bodyTa.style.display = 'none'; return;
+      }
+      goBtn.disabled = false;
       const [m, p, body] = (DECK[groupSel.value] || [])[Number(routeSel.value) || 0] || [];
       paramBox.innerHTML = '';
       for (const prm of (p?.match(/:([A-Za-z]+)/g) || []))
         paramBox.appendChild(el(`<label class="f">${prm.slice(1)} <input data-prm="${prm}" size="24"></label>`));
       bodyTa.value = m === 'GET' || body === undefined ? '' : JSON.stringify(body, null, 2);
       bodyTa.style.display = m === 'GET' ? 'none' : 'block';
+      if (retroUX?.toolShelf) goBtn.textContent = m === 'GET' ? 'Run read' : 'Send command';
     };
     groupSel.onchange = fillRoutes; routeSel.onchange = fillRoute;
     goBtn.onclick = async () => {
+      if (retroUX?.toolShelf && routeSel.value === '') return;
       const [m, p] = (DECK[groupSel.value] || [])[Number(routeSel.value) || 0] || [];
       let path = p;
       for (const inp of paramBox.querySelectorAll('input')) path = path.replace(inp.dataset.prm, encodeURIComponent(inp.value.trim()));
@@ -11319,6 +11461,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       await act(m, path, body);
     };
     fillRoutes();
+    if (retroUX?.toolShelf) {
+      retroUX.toolShelf(t,groupSel,routeSel,bodyTa,goBtn);
+    }
   }
 
   // ── WET WORK: the contract board, the streets roster, your hunt, your defenses ──
@@ -11400,7 +11545,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <input id="fc-amt" placeholder="pot $ from treasury" size="16">
       <button class="act" id="fc-post" style="border-color:var(--bad)">put the family on it</button>` : ''}
 
-      <h2 style="margin-top:12px">Your Hunt</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="pvp-hunt">Your Hunt</h2>
       ${hunt ? `
         <div class="card${huntReadyS > 0 ? '' : ' liveshot'}"><span class="t">hunting ${esc(hunt.name)}</span>
           <div class="d">${huntReadyS > 0 ? `your people place them in ${mins(huntReadyS)}` : 'PLACED — take the shot'}${me.shootCdSeconds > 0 ? ` · trigger cools ${mins(me.shootCdSeconds)}` : ''}</div>
@@ -11409,7 +11554,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act" id="hunt-off">call it off</button></div>`
         : '<span class="d" style="color:var(--dim)">nobody in the crosshairs — start a search from the roster below (3h to place a mark)</span>'}
 
-      <h2 style="margin-top:12px">Your Defenses</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="pvp-defense">Your Defenses</h2>
       <div class="grid">
         <div class="card"><span class="t">Safehouse</span>
           <div class="d">${me.safeSeconds > 0
@@ -11688,6 +11833,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (off) off.onclick = () => act('DELETE', '/v1/streets/search').then(() => { localStorage.removeItem(huntKey()); renderPvp(); });
     t.querySelector('#bg-offer').onclick = () =>
       act('POST', '/v1/bodyguard/offer', { price: Number(t.querySelector('#bg-price').value) }).then(() => renderPvp());
+    if (currentTab === 'pvp') retroUX?.pvp?.(t,me,onMe.length,hunt);
   }
 
   // ── THE LAW: the investigation meter, the escapes, the courtroom, the informant's door ──
@@ -11718,7 +11864,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <span>watched @ ${L.thresholds.watched}</span><span>investigation @ ${L.thresholds.investigation}</span><span style="color:var(--bad)">INDICTMENT @ ${L.thresholds.indict}</span></div></div>
 
       ${L.indicted ? `
-      <h2 style="margin-top:12px" >The Case Against You</h2>
+      <h2 data-retro-dossier-target="law-case" style="margin-top:12px" >The Case Against You</h2>
       <div class="card" style="border-color:var(--blood)">
         <span class="t" style="color:var(--bad)">UNDER INDICTMENT</span>
         <!-- the two numbers that decide your fate were inside a 12.5px dim paragraph -->
@@ -11739,7 +11885,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card"><span class="t">Grease the Beat Cop</span>
           <div class="d">${L.bribeCost != null ? `$${fmt(L.bribeCost)} knocks ${L.bribeClears} off the meter (wealth-scaled)` : 'a FILED case is past bribing'}</div>
           ${L.bribeCost != null ? '<button class="act" data-do="POST /v1/law/bribe">pay</button>' : ''}</div>
-        <div class="card"><span class="t">The Lawyer</span>
+        <div class="card"><span class="t" data-retro-dossier-target="law-counsel">The Lawyer</span>
           <div class="d">${L.retainer.active ? `on retainer — ${mins(L.retainer.seconds)} left (softer busts, smaller forfeits)` : `$${fmt(L.retainer.cost)} keeps counsel on call`}</div>
           ${L.retainer.active ? '' : '<button class="act" data-do="POST /v1/law/retainer">retain</button>'}</div>
         <div class="card"><span class="t">The Envelope</span>
@@ -11760,6 +11906,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${L.witpro.active ? `<span class="chip cold">WITPRO — untargetable ${mins(L.witpro.seconds)}</span>` : ''}
       </div>`;
     const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
+    if (currentTab === 'law') retroUX?.law?.(t,L);
     $('#flip-target').innerHTML = streets.filter((s) => s.name).map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('');
     $('#flip-go').onclick = async () => {
       if (!await ask('Give them a name?', 'Your case goes away and theirs begins. You are branded a RAT for good — omertà no longer protects you, and your own family can hunt you. It follows your bloodline.',
@@ -11964,6 +12111,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       sheetModal('THE SPYMASTER — busiest intel operators',
         rankRows((d.spies || []).map((x) => ({ name: x.name, note: x.rank, val: `${fmt(x.ops)} ops` })),
           'nobody\'s been listening yet')); };
+    if (currentTab === "wire") retroUX?.wire?.(t,W, SEC);
   }
 
   // ── THE STORE: ETH revenue packages (informational — purchases are made at the on-chain paywall) ──
@@ -11985,7 +12133,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div style="margin-top:6px;color:var(--dim);font-size:11px">The mission ladder pays a bit over a thousand $OMR across a career.
         You can also buy it, receive it from another player, or loot it from a kill, which takes 20% to 50%
         depending on how it is held. Regular street jobs do not issue $OMR.</div></div></div>
-      <h2 style="margin-top:12px">What You Hold</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="store-owned">What You Hold</h2>
       <div class="grid">
         <div class="card"><span class="t">${o.minted ? 'MINTED' : 'Not minted'}</span><div class="d">${o.minted ? 'identity minted; extraction still requires an active launch rail' : `${o.mintCredits} mint credit(s)${o.mintCredits ? ': use a credit to mint your identity' : ''}`}</div></div>
         <div class="card"><span class="t">Revives</span><div class="d">${o.respawnTokens} pre-paid revive token(s)</div></div>
@@ -11995,7 +12143,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card"><span class="t">Season Pass</span><div class="d">${o.pass.active ? `active — ${mins(o.pass.seconds)} left` : 'no active pass'}${o.pass.seasons ? ` · ${o.pass.prestigeName}` : ''}</div></div>
         <div class="card"><span class="t">Street Wire</span><div class="d">${o.wire.active ? `subscribed — ${mins(o.wire.seconds)} left` : 'not subscribed'}</div></div>
       </div>
-      <h2 style="margin-top:12px">The Shelf</h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="store-shelf">The Shelf</h2>
       <div class="grid">${S.packages.map((p) => `
         <div class="card"><span class="t">${esc(p.name)}</span> <span class="chip">${eth(p.priceEth)}</span>${p.plexOmr ? ` <span class="chip good">${fmt(Math.ceil(p.plexOmr))} $OMR</span>` : ''}
           <div class="d">${esc(p.blurb)}</div>
@@ -12003,8 +12151,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                paywall ships, but the $OMR rail is LIVE right now — showing only the dead one made the
                whole shelf read as unbuyable. A price with no way to pay it is the withheld-terms class. -->
           ${p.plexOmr ? `<button class="act" data-plex="${p.sku}" ${myOmr >= p.plexOmr ? '' : `disabled title="you hold ${fmt(Math.floor(myOmr))} $OMR"`}>${myOmr >= p.plexOmr ? `pay ${fmt(Math.ceil(p.plexOmr))} $OMR` : `needs ${fmt(Math.ceil(p.plexOmr - myOmr))} more $OMR`}</button>` : ''}
-          <button class="act" disabled title="the on-chain checkout is not live yet">ETH checkout opens at launch</button></div>`).join('')}</div>
-      <div class="card" style="margin-top:8px"><div class="d">${esc(S.note)} ${me.wallet ? '' : '<b>Link a wallet first</b> (Going Legit → Your Wallet) — a purchase made before linking is credited the moment you link.'}</div></div>
+          <button class="act" disabled title="the on-chain checkout is not live yet">${retroUX?.store ? "ETH checkout inactive" : "ETH checkout opens at launch"}</button></div>`).join('')}</div>
+      <div class="card" style="margin-top:8px"><div class="d">${retroUX?.store ? "ETH checkout is inactive. The shelf shows game-currency prices separately." : esc(S.note)} ${retroUX?.store || me.wallet ? '' : '<b>Link a wallet first</b> (Going Legit → Your Wallet) — a purchase made before linking is credited the moment you link.'}</div></div>
       <div class="d" style="font-size:11px;margin-top:6px">ETH package fees through the payment router: developer ${S.split.founder / 100}% · Vig prize funding ${S.split.buyback / 100}% · treasury ${S.split.rwa / 100}% · community ${S.split.community / 100}%. PLEX spends game $OMR.</div>
       <div id="pass-slot"></div>
       <h2 style="margin-top:14px">The Benefactors <span class="d" style="font-size:11px">(the family's biggest patrons — a status board, no power)</span> <a href="#" id="patron-lb" style="font-size:12px">🏛 the league →</a></h2>
@@ -12035,6 +12183,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       $('#patron-board').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
         <div style="flex:1;min-width:200px"><div class="d"><b>THE BENEFACTORS</b>${b.favor ? ` · 👑 ${esc(b.favor.steward)} holds the House's Favor` : ''}</div>${(b.patrons || []).slice(0, 10).map((p) => `<div class="d">${p.favor ? '' : `#${p.rank} `}${esc(p.steward)} — ${esc(p.tierName)} (Ξ${p.spentEth})${p.seasons ? ` · ${p.prestigeName}` : ''}</div>`).join('') || '<div class="d">none yet</div>'}</div>
         <div style="flex:1;min-width:200px"><div class="d"><b>PATRON FAMILIES</b></div>${(b.families || []).slice(0, 8).map((g) => `<div class="d">#${g.rank} ${esc(g.name)}${g.tag ? ` [${esc(g.tag)}]` : ''} — Ξ${g.spentEth} (${g.patrons})</div>`).join('') || '<div class="d">none yet</div>'}</div></div>`; }; }
+    if (currentTab === 'store') retroUX?.store?.(t,S,myOmr);
   }
 
   let nativeGarageView, nativeGarageSession, nativeGarageRevision = 0;
@@ -12212,7 +12361,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   async function renderEmpire() {
     const t = $('#tab-empire');
     await refresh();
-    const owned = (await api('GET', '/v1/business')).body?.businesses || [];
+    const frontsReply = await api('GET', '/v1/business');
+    const owned = frontsReply.body?.businesses || [];
     const cat = (await api('GET', '/v1/catalog')).body?.businesses || [];
     const ownedKinds = new Set(owned.map((b) => b.kind));
     const emp = rules?.empire || {};
@@ -12242,7 +12392,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">lifetime cash washed through your own fronts, back when the wash years ran — $${fmt(me.launderer.washed || 0)} <span style="color:var(--dim)">(a closed book: laundering is history, the title survives death)</span>
         ${(me.frontTitles || []).map((x) => `<span class="chip good">${x}</span>`).join(' ')}
         · <a href="#" id="launderer-board">the biggest money-men →</a></div><div id="launderer-lb"></div></div>` : ''}
-      <h2>Your Fronts (${owned.length})
+      <h2 data-retro-empire-target="fronts">Your Fronts (${owned.length})
         <button class="act" data-do="POST /v1/business/collect" style="margin-left:8px"${groundOff('The take')}>collect all</button>
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
       ${owned.length ? `<div class="grid">${owned.map((b) => `
@@ -12266,7 +12416,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">force a rival's front to sell to you ($${fmt(rules?.empire?.takeover?.fee || 0)} fee, burns win or lose; lvl ${rules?.empire?.takeover?.minLevel || 20}+, you can't already run that kind)</div>
         <input id="biz-takeover-id" placeholder="rival front id" size="24"> <button class="act" id="biz-takeover-go"${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : ' disabled'}>${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : `🔒 lvl ${rules?.empire?.takeover?.minLevel || 20}+ — `}muscle in</button></div>
 
-      <h2 style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
+      <h2 data-retro-empire-target="catalog" style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
       ${cat.length ? `<div class="card" style="border-color:var(--warn)"><span class="t" style="color:var(--warn)">THE TERMS, BEFORE YOU BUY</span>
         <div class="d">A front earns while you're away — but only the first <b>${cat[0].incomeCapHours}h</b> of it banks in the till,
         and the pad (protection, wages) is <b>${(cat[0].upkeepBps / 100).toFixed(0)}% of the take</b> and keeps running for <b>${cat[0].upkeepCapHours}h</b>
@@ -12313,13 +12463,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               <button class="act" data-rkout="${r.id}:${esc(r.name)}" style="border-color:var(--warn);color:var(--warn)">retire</button>`
             : locked ? '' : `<button class="act" data-rkbuy="${r.id}"${noSeat ? ' disabled' : ''}>${noSeat ? '🔒 no free seat' : 'buy'}</button>`}</div>`; }).join('')}</div>
 
-      <h2 style="margin-top:14px">Assets <span class="d" style="font-size:11px">— wheels (cargo/speed), property (energy cap) & legit fronts (income)</span></h2>
+      <h2 data-retro-empire-target="assets" style="margin-top:14px">Assets <span class="d" style="font-size:11px">— wheels (cargo/speed), property (energy cap) & legit fronts (income)</span></h2>
       <div class="grid">${(rules?.assets || []).map((a) => { const owned = (me.assets || []).includes(a.id);
         // Only the metered category takes a seat — so only those buttons can be gated by one.
         const seats = a.cat === (rules?.operations?.meteredCat || ''), noSeat = seats && !owned && (me.ops?.free || 0) <= 0;
         return `<div class="card"><span class="t">${esc(a.name)}</span>${owned ? '<span class="chip good">owned</span>' : `<span class="chip">${a.cat}</span>`}${seats ? '<span class="chip">takes a seat</span>' : ''}
           <div class="d">$${fmt(a.price)}${a.boost ? ` · +${a.boost} ${a.stat}` : ''}${a.cargo ? ` · +${a.cargo} cargo` : ''} · ${esc(a.desc)}</div>
           ${owned ? '' : `<button class="act" data-asbuy="${a.id}"${noSeat ? ' disabled' : ''}>${noSeat ? '🔒 no free seat' : 'buy'}</button>`}</div>`; }).join('')}</div>`;
+    if (currentTab === 'empire') retroUX?.empire?.(t, frontsReply.body?.businesses, toGround());
     t.querySelectorAll('[data-bizbuy]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/business/${b.dataset.bizbuy}/buy`, {}).then(() => renderEmpire()));
     t.querySelectorAll('[data-bizup]').forEach((b) => b.onclick = () =>
@@ -12437,6 +12588,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       sheetModal('THE NIGHTLIFE — top of the scene',
         rankRows((nl.board || []).map((x) => ({ name: x.name, note: x.rank, val: fmt(x.renown), you: x.you })),
           'nobody has been seen out yet')); };
+    if (currentTab === 'speakeasy') retroUX?.speakeasy?.(t,b,me,distName(me.loc));
   }
 
   // ── THE FIGHTS: sign a contender, train them, stake them in PvP bouts ──
@@ -12523,6 +12675,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         + rankRows((d.fighters || []).map((x) => ({ name: `${x.belt ? '🏆 ' : ''}${x.fighter}`, note: `${x.manager} · ${x.rank}`, val: x.record })), 'no fighters ranked yet')
         + `<h3 style="color:var(--dim);font-size:12px;letter-spacing:2px;margin:16px 0 4px">MANAGER LEGEND — lifetime wins</h3>`
         + rankRows((d.legend || []).map((x) => ({ name: x.manager, note: x.title, val: `${x.wins} wins` })), 'no manager has banked a win yet')); };
+    if (currentTab === 'boxing') retroUX?.venueRoster?.(t,'boxing',b,stable,ready,me.level);
   }
 
   // ── THE STABLE: own the dogs & the ponies (buy/train/list/circuit(PvE)/match(PvP) + the legend) ──
@@ -12591,6 +12744,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         + rankRows((d.racers || []).map((x) => ({ name: `${x.kind === 'horse' ? '🐎' : '🐕'} ${x.racer}`, note: `${x.owner} · ${x.rank}`, val: x.record })), 'no racers ranked yet')
         + `<h3 style="color:var(--dim);font-size:12px;letter-spacing:2px;margin:16px 0 4px">OWNER LEGEND — lifetime wins</h3>`
         + rankRows((d.legend || []).map((x) => ({ name: x.owner, note: x.title, val: `${x.wins} wins` })), 'no owner has banked a win yet')); };
+    if (currentTab === 'stable') retroUX?.venueRoster?.(t,'stable',b,stable,ready,me.level);
   }
 
   // ── STREET RACES: the car catalog as a competitive loop (PvE circuit + tuning + PvP wagers) ──
@@ -12612,12 +12766,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2>Street Races <span class="chip">🏁 ${b.legend?.rank || 'Sunday Driver'} · ${b.legend?.wins || 0} wins</span></h2>
       ${cd > 0 ? `<div class="card"><div class="d">Your ride is cooling down — next run in ${mins(cd)}.</div></div>` : ''}
       <div class="grid">
-        <div class="card"><span class="t">The Circuit (PvE)</span>
+        <div class="card"><span class="t" data-retro-dossier-target="race-circuit">The Circuit (PvE)</span>
           <div class="d">Pay the buy-in (burns win or lose), beat the NPC pack for the purse. A loss dings your car.</div>
           <div class="row" style="margin-top:6px"><select id="rc-car">${carOpts}</select><button class="act nosbtn" id="rc-nos-npc" data-armed="0" title="arm the bottle for this run">NOS +${b.nos?.power || 60}</button></div>
           ${tiers.map((ti) => { const ok = (me.level || 0) >= ti.minLvl; return `<div class="row" style="margin-top:4px"><span>${esc(ti.name)} <span class="chip"${ok ? '' : ' style="color:var(--dim)"'}>${ok ? `lvl ${ti.minLvl}` : `🔒 lvl ${ti.minLvl}+`}</span></span><span>fee $${fmt(ti.fee)} · purse $${fmt(ti.purse)} <button class="act" data-npc="${ti.id}"${cd > 0 || !cars.length || !ok ? ' disabled' : ''}>race</button></span></div>`; }).join('')}
         </div>
-        <div class="card"><span class="t">Your Garage</span>
+        <div class="card"><span class="t" data-retro-dossier-target="race-garage">Your Garage</span>
           ${cars.length ? cars.map((c) => `<div class="row" style="margin-top:4px"><span>${c.model} — <b>power ${c.power}</b>${c.rarity && c.rarity !== 'common' ? ` · <span class="chip good">${esc(c.rarity.toUpperCase())} utility</span>` : ''}${c.nos ? ` · <span class="chip good">💨 ${c.nos} NOS</span>` : ''}${c.dmg ? ` · <span style="color:var(--bad)">${c.dmg}% dmg</span>` : ''}${c.raceLimit ? ` · <span class="chip good">racing ≤ $${fmt(c.raceLimit)}</span>` : ''}${c.pinkSlip ? ' · <span class="chip" style="color:var(--bad)">🎀 up for pinks</span>' : ''}</span>
             <span><button class="act" data-tune="${c.id}"${c.tune >= (b.tune?.max || 5) ? ' disabled' : ''}>tune $${fmt(b.tune?.cost || 25000)} (${c.tune}/${b.tune?.max || 5})</button>
             <button class="act" data-nos="${c.id}"${(c.nos || 0) >= nosMax ? ' disabled' : ''}>NOS $${fmt(b.nos?.cost || 8000)} (${c.nos || 0}/${nosMax})</button>
@@ -12632,7 +12786,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${s.limit ? `<input id="rc-w-${s.carId}" type="number" placeholder="wager $" style="width:90px"><button class="act" data-race="${s.ownerId}" data-car="${s.carId}"${cd > 0 ? ' disabled' : ''}>race</button>` : ''}
           ${s.forPinks ? `<button class="act" data-pinkrace="${s.ownerId}" data-car="${s.carId}"${cd > 0 ? ' disabled' : ''} style="color:var(--bad)">🎀 for pinks</button>` : ''}</span></div>`).join('') : '<div class="d">Nobody\'s on the strip right now. List one of your own — for a wager or for pinks — to draw a challenger.</div>'}
       </div>
-      ${b.grandPrix ? `<div class="card"><span class="t">The Grand Prix <span class="chip">the big race</span></span>
+      ${b.grandPrix ? `<div class="card"><span class="t" data-retro-dossier-target="race-prix">The Grand Prix <span class="chip">the big race</span></span>
         <div class="d">A scheduled cash race — buy in with your best iron, the whole grid runs at once, the top 3 split the pot (minus a 5% cut). Pure skill + variance; no one takes your car.</div>
         ${b.grandPrix.open ? `<div class="row" style="margin-top:6px"><span>💰 pool $${fmt(b.grandPrix.pool)} · ${b.grandPrix.entrants} on the grid${b.grandPrix.closesSeconds ? ` · grid closes in ${mins(b.grandPrix.closesSeconds)}` : ' · about to run'}${b.grandPrix.entered ? ' · <span class="chip good">you\'re in</span>' : ''}</span>
           ${!b.grandPrix.entered ? `<span><select id="rc-gp-car">${carOpts}</select><button class="act" id="rc-gp"${!cars.length || !gpOk ? ' disabled' : ''}>${gpOk ? '' : `🔒 lvl ${b.grandPrix.minLevel}+ — `}enter — $${fmt(b.grandPrix.buyin)}</button></span>` : '<span class="chip">good luck out there</span>'}</div>`
@@ -12671,6 +12825,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       sheetModal('THE WHEEL — winningest drivers',
         rankRows(d.map((x) => ({ name: x.name, note: x.rank, val: `${x.wins} wins` })), 'nobody has taken a race yet'));
     };
+    if (currentTab === 'races') retroUX?.races?.(t,b);
   }
 
   // ── THE PORT: maritime smuggling — boats + the run + the Coast Guard ──
@@ -12697,12 +12852,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${b.legend ? `<div class="card" style="border-color:var(--gold)"><span class="t">The Smuggler's Legend</span><div class="d"><b style="color:var(--gold)">${b.legend.rank}</b> — $${fmt(b.legend.smuggled)} landed for life <span class="chip">survives death</span> · <a href="#" id="pt-lb">the leaderboard →</a></div></div>` : ''}
       <div class="card"><span class="t">The Supplier</span><div class="d">Contraband headroom today: <b>$${fmt(b.supplyLeft || 0)}</b> of $${fmt(b.supplyCap || 0)} — the offshore supplier only moves so much per day.
         ${(b.harbormaster && b.harbormaster.tolled) ? `<br><span class="chip" style="color:var(--bad)">${esc(art(b.harbormaster.holder.name))} [${esc(b.harbormaster.holder.tag)}] hold the docks — a ${(b.harbormaster.tollBps/100)}% toll on every clean landing</span>` : ''}</div></div>
-      ${routes.length ? `<div class="card"><span class="t">Sea Lanes <span class="chip">route notoriety</span></span><div class="d">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>
+      ${routes.length ? `<div class="card"><span class="t" data-retro-port-target="lanes">Sea Lanes <span class="chip">route notoriety</span></span><div class="d">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>
         ${routes.map((r) => `${esc(r.name)}: ~${r.interdictPct}% caught ${r.notoriety > 0 ? `<span class="chip ${r.hot ? 'bad' : ''}">heat ${r.notoriety}/${r.notorietyMax}${r.hot ? ' 🔥' : ''}</span>` : '<span class="chip good">cold</span>'}`).join(' · ')}<br>${repLine}</div></div>` : ''}
-      ${b.contraband ? `<div class="card"><span class="t">The Warehouse & Fence</span><div class="d">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class="chip">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class="chip bad">at risk — a killer loots half your stash, so don\'t sit on it marked</span>' : ''}
+      ${b.contraband ? `<div class="card"><span class="t" data-retro-port-target="warehouse">The Warehouse & Fence</span><div class="d">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class="chip">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class="chip bad">at risk — a killer loots half your stash, so don\'t sit on it marked</span>' : ''}
         ${b.contraband.book > 0 ? `<button class="act" data-fence="1"${b.atDocks ? '' : ' disabled'}>fence it all</button>` : ''}</div></div>` : ''}
       <div class="grid wide">
-        <div class="card"><span class="t">Your Fleet <span class="chip">${fleet.length}/${b.fleetMax || 5}</span></span>
+        <div class="card"><span class="t" data-retro-port-target="fleet">Your Fleet <span class="chip">${fleet.length}/${b.fleetMax || 5}</span></span>
           ${fleet.length ? fleet.map((f) => `<div class="row" style="margin-top:4px"><span><img class="ico row" alt="" src="/v1/art/boat/${f.kind || ''}">${esc(f.name)} — hold ${f.hold} · ${f.speed} kn ${f.utilityBps ? `<span class="chip good">${esc(f.rarity.toUpperCase())} +${f.utilityBps / 100}% base</span>` : ''} ${f.status === 'at_sea' ? `<span class="chip">at sea · ${mins(f.etaSeconds)}</span>` : f.status === 'arrived' ? '<span class="chip good">home — collect</span>' : '<span class="chip">docked</span>'}</span>
             <span>${f.status === 'arrived' ? `<label style="font-size:.8em"><input type="checkbox" class="pt-wh" data-for="${f.id}"> warehouse</label> <button class="act" data-collect="${f.id}"${b.atDocks ? groundOff('The captain\'s take') : ' disabled'}>collect</button>` : f.status === 'docked' ? `<button class="act" data-sell="${f.id}"${b.atDocks ? '' : ' disabled'}>sell</button>` : ''}</span></div>
             ${f.status === 'docked' ? `<div class="row" style="margin-top:2px"><select class="pt-route" data-for="${f.id}">${routeOpts}</select><label style="font-size:.8em"><input type="checkbox" class="pt-esc" data-for="${f.id}"> escort +$${fmt((b.escort || {}).cost || 0)}</label><button class="act" data-run="${f.id}"${b.atDocks && anyRoute ? '' : ' disabled'}>run it</button>${anyRoute ? '' : `<span class="chip">no lane open to you yet — the first runs at lvl ${routes[0] ? routes[0].minLvl : 6}</span>`}</div>
@@ -12711,7 +12866,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               <label style="font-size:.9em"><input type="checkbox" class="pt-rdv" data-for="${f.id}" ${f.rendezvous ? 'checked' : ''}> ready for a handoff</label></div>` : ''}
             ${f.status === 'at_sea' ? `<div class="row" style="margin-top:2px;font-size:.85em"><span class="d">hand off to a partner's boat:</span><input class="pt-to" data-for="${f.id}" placeholder="partner boat id" style="flex:1"><button class="act" data-rdv="${f.id}">rendezvous</button></div>` : ''}`).join('') : '<div class="d">No boats. Buy one below.</div>'}
         </div>
-        <div class="card"><span class="t">The Boatyard</span>
+        <div class="card"><span class="t" data-retro-port-target="yard">The Boatyard</span>
           ${cat.map((c) => `<div class="row" style="margin-top:4px"><span><img class="ico row" alt="" src="/v1/art/boat/${c.id}">${esc(c.name)} — hold ${c.hold} · ${c.speed} kn</span><span>$${fmt(c.cost)} <button class="act" data-buy="${c.id}"${b.atDocks && fleet.length < (b.fleetMax || 5) ? '' : ' disabled'}>buy</button></span></div>`).join('')}
           <div class="d" style="margin-top:4px">Boats resell at ${Math.round(((cat[0]||{}).resale||0)/((cat[0]||{}).cost||1)*100)}% and die with your street.</div>
           ${b.berth ? `<div class="row" style="margin-top:4px"><span>Harbor slips <span class="chip">${b.berth.count}/${b.berth.max}</span> — +1 fleet cap each</span>${b.berth.count < b.berth.max ? `<button class="act" data-berth="1"${b.atDocks ? '' : ' disabled'}>rent $${fmt(b.berth.cost)}</button>` : ''}</div>` : ''}
@@ -12721,6 +12876,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">Run down a rival's cargo with your own fast boat + guns (${(b.piracy||{}).ammo} rounds, ${(b.piracy||{}).energy} energy). A win takes a cut of the haul; a loss puts you in the water. ${b.atDocks ? '' : '<b>Travel to the docks to give chase.</b>'}</div>
         ${b.seas.map((s) => `<div class="row" style="margin-top:4px"><span><b>${s.runner}</b> — ${esc(s.routeName)} · <span class="chip">${s.band}</span> · in ${mins(s.etaSeconds)}</span><button class="act" data-pirate="${s.boatId}"${b.atDocks ? '' : ' disabled'}>run her down</button></div>`).join('')}
       </div>` : (me.level >= ((b.piracy||{}).minLevel||10) ? '<div class="card" style="margin-top:12px"><span class="t">The Seas</span><div class="d">No rival runs out there right now. Keep a fast boat docked and check back — a loaded run is worth chasing.</div></div>' : '')}`;
+    if (currentTab === 'port') retroUX?.port?.(t, b);
     t.querySelectorAll('[data-buy]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.buy}`, null).then(() => renderPort()));
     t.querySelectorAll('[data-sell]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.sell}/sell`, null).then(() => renderPort()));
     t.querySelectorAll('[data-collect]').forEach((x) => x.onclick = () => {
@@ -12755,11 +12911,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const cb = (await api('GET', '/v1/convoys')).body || {};
     const my = hb.mine, cv = cb.mine;
     t.innerHTML = `
-      <h2>The Solo Score</h2>
+      <h2 data-retro-scores-target="solo">The Solo Score</h2>
       <div class="card"><div class="d">a one-man job — quick cash, shared cooldown with crew work</div>
         ${me.heistSeconds > 0 ? `<span class="chip cold">cooling ${mins(me.heistSeconds)}</span>` : '<button class="act" data-do="POST /v1/heist">pull it</button>'}</div>
 
-      <h2 style="margin-top:12px">Crew Heists</h2>
+      <h2 data-retro-scores-target="heists" style="margin-top:12px">Crew Heists</h2>
       ${hb.you ? `<div class="card"><span class="t">YOUR JACKET</span>
         <span class="chip">${esc(hb.you.rank)}</span> <span class="d">${hb.you.pulled} score${hb.you.pulled === 1 ? '' : 's'} pulled</span>
         ${hb.you.hotLoot > 0 ? `<div style="margin-top:6px">🔥 <b>hot loot: $${fmt(hb.you.hotLoot)}</b> <span class="d">— fence it at today's rate (draws heat; a killer loots half if you're marked)</span>
@@ -12801,7 +12957,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               : `<select aria-label="Role for ${esc(o.name)}" data-joinrole="${o.id}">${o.rolesOpen.map((ro) => `<option value="${esc(ro)}"${ro===o.recommendedRole?' selected':''}>${esc(PX.roleLabel(ro,hb.roleStats || {}))}</option>`).join('')}</select>
           <button class="act" data-joinheist="${o.id}">crew up</button>`) : ''}</div>`; }).join('')}</div>` : ''}
 
-      <h2 style="margin-top:12px">Smuggling Convoys</h2>
+      <h2 data-retro-scores-target="convoys" style="margin-top:12px">Smuggling Convoys</h2>
       ${cb.legend ? `<div class="card" style="border-color:var(--gold,#c9a227)"><span class="t">🚚 ${cb.legend.hauler} · 🔫 ${cb.legend.bandit}</span>
         <div class="d">delivered clean $${fmt(cb.legend.delivered || 0)} · hijacked off the roads $${fmt(cb.legend.hijacked || 0)} <span style="color:var(--dim)">(survives death)</span> · <a href="#" id="cv-lb">🏆 the roads →</a></div>
         ${cb.roadBoss || cb.teamsterOfWeek ? `<div class="d">${cb.roadBoss ? `👑 ROAD BOSS this week: <b>${esc(cb.roadBoss.name)}</b> ($${fmt(cb.roadBoss.value)})` : ''}${cb.roadBoss && cb.teamsterOfWeek ? ' · ' : ''}${cb.teamsterOfWeek ? `🏅 TEAMSTER OF THE WEEK: <b>${esc(cb.teamsterOfWeek.name)}</b> ($${fmt(cb.teamsterOfWeek.value)})` : ''}</div>` : ''}
@@ -12836,6 +12992,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${c.from} → ${c.to} · value ${c.band} · arrives ${mins(c.arrivesSeconds)} · ${c.ambushesLeft} ambush${c.ambushesLeft === 1 ? '' : 'es'} left</div>
           <button class="act" data-ambush="${c.id}"${c.canAmbush !== false ? '' : ' disabled'}>AMBUSH (energy + ammo + heat)</button></div>`).join('')}</div>`
         : '<div class="d" style="color:var(--dim);font-size:12.5px;margin-top:4px">no freight on the roads</div>'}`;
+    if (currentTab === 'scores') retroUX?.scores?.(t,hb,cb,me);
     const jobSel = t.querySelector('#hj-job');
     if (jobSel) {
       const syncRoles = () => {
@@ -12917,7 +13074,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         : `<span class="t">${Math.round(b.house.rate * 100)}% for ${b.house.termHours}h · window: $${fmt(b.house.available)}</span>
            <div class="d">your line: $${fmt(b.house.min)}–$${fmt(b.house.cap)}${b.house.eligible ? '' : ' · <b>the window is closed to you</b> (level or the welsher mark)'}</div>
            ${b.house.eligible && b.house.available >= b.house.min ? `<div style="margin-top:4px"><input id="house-amt" type="number" placeholder="amount" style="width:110px"> <button class="act" id="house-take">take a marker</button></div>` : ''}`}</div>` : ''}
-      <h2 style="margin-top:12px">Open Offers <span class="d" style="font-size:11px">(vig ${(b.terms?.vigBps ?? 500) / 100}% of every settle → the pool)</span></h2>
+      <h2 data-retro-loan-target="offers" style="margin-top:12px">Open Offers <span class="d" style="font-size:11px">(vig ${(b.terms?.vigBps ?? 500) / 100}% of every settle → the pool)</span></h2>
       ${(b.offers || []).length ? `<div class="grid">${b.offers.map((o) => `
         <div class="card"><span class="t">$${fmt(o.principal)} at ${Math.round(o.rate * 100)}%</span>
           ${o.mine ? '<span class="chip">your paper</span>' : ''}${o.forMe ? '<span class="chip good">FOR YOU</span>' : ''}${o.directed && !o.forMe && !o.mine ? '<span class="chip cold">spoken for</span>' : ''}
@@ -12950,7 +13107,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <button class="act" id="ln-offer">escrow it</button>
       <div class="d" style="color:var(--dim);font-size:12.5px">the escrow leaves your pocket now — a defaulter gets leg-broken, branded a WELSHER, and goes WANTED</div>
 
-      <h2 style="margin-top:12px">Your Book</h2>
+      <h2 data-retro-loan-target="book" style="margin-top:12px">Your Book</h2>
       ${(b.active || []).length ? `<div class="grid">${b.active.map((l) => `
         <div class="card"><span class="t">${l.role === 'lender' ? 'they owe you' : 'YOU OWE'} $${fmt(l.owed)}</span>
           ${l.overdue ? '<span class="chip bad">OVERDUE</span>' : ''}${l.collateral ? '<span class="chip">secured</span>' : ''}${l.pledgedOmr > 0 ? `<span class="chip">${fmt(l.pledgedOmr)} $OMR pledged</span>` : ''}${l.forSale ? `<span class="chip cold">paper listed $${fmt(l.forSale)}</span>` : ''}
@@ -12961,7 +13118,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                 : `<input data-loanask="${l.id}" placeholder="ask $" size="8"> <button class="act" data-loansell="${l.id}">sell the paper</button>`}`}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no active debts either way</span>'}
 
-      <h2 style="margin-top:12px">The Paper Market <span class="d" style="font-size:11px">(buy a claim — the debt + collateral carry over)</span></h2>
+      <h2 data-retro-loan-target="paper" style="margin-top:12px">The Paper Market <span class="d" style="font-size:11px">(buy a claim — the debt + collateral carry over)</span></h2>
       ${(b.paper || []).length ? `<div class="grid">${b.paper.map((p) => `
         <div class="card"><span class="t">$${fmt(p.owed)} claim — ask $${fmt(p.price)}</span>
           ${p.borrowerWelsher ? '<span class="chip bad">WELSHER debtor</span>' : ''}${p.overdue ? '<span class="chip bad">overdue</span>' : ''}${p.collateral ? '<span class="chip">secured</span>' : ''}${p.pledgedOmr > 0 ? `<span class="chip">${fmt(p.pledgedOmr)} $OMR pledged</span>` : ''}${p.mine ? '<span class="chip">yours</span>' : ''}
@@ -12969,6 +13126,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${p.mine ? '' : `<button class="act" data-loando="buy:${p.id}">buy the claim</button>`}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">nobody’s selling their book</span>'}
 `;   // (the square-your-name control now leads the screen as a threat banner, above)
+    if (currentTab === 'loans') retroUX?.loans?.(t, b, me);
     t.querySelector('#ln-offer').onclick = () => {
       const body = { amount: Number(t.querySelector('#ln-amt').value), rate: Number(t.querySelector('#ln-rate').value), hours: Number(t.querySelector('#ln-hours').value) };
       const to = t.querySelector('#ln-to').value; if (to) body.to = to;
@@ -13450,6 +13608,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
     wireSects(t);
     t.setAttribute('aria-busy', 'false');
+    if (currentTab === 'portfolio') retroUX?.capital?.(t,me);
     { const panel = t.querySelector('#capital-eth-staking');
       if (panel && window.OmertaEthStaking) void window.OmertaEthStaking.mount(panel, { api, pickProvider, toast, linkWallet }); }
     { const retry = $('#capital-retry'); if (retry) retry.onclick = async () => {
@@ -13588,7 +13747,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const tr = e.trophies || {};
     t.innerHTML = `
       ${e.tier === 0 ? coachCard('Build your estate', 'Spend $OMR to buy and furnish an estate. Display your rare cars, financial record, and kills there. The estate belongs to your account, so your heir inherits it.') : ''}
-      <h2>${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}
+      <h2 data-retro-estate-target="property">${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}
         <span class="d" style="font-size:12.5px">${e.tierName ? `· ${esc(e.tierName)} · ${fmt(e.spent)} $OMR sunk` : ''}</span>
         ${auc.collector ? `<span class="chip">${auc.collector.rank} · ${fmt(auc.collector.sunk)} $OMR sunk into prestige</span>` : ''}</h2>
       <div class="card">${e.tier > 0 ? aart('estate', e.tier) : ''}<span class="t">The Deed</span>
@@ -13597,7 +13756,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${e.tier > 0 ? `<div style="margin-top:6px"><input id="est-name" placeholder="name the place" size="18"> <button class="act" id="est-name-go">name it (${fmt(rules?.estate?.nameOmr ?? 18)} $OMR)</button></div>` : ''}</div>
 
       ${(() => { const hh = e.household, ga = e.gala; if (!hh) return ''; return `
-      <h2 style="margin-top:12px">The Household <span class="d" style="font-size:11px">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>
+      <h2 data-retro-estate-target="household" style="margin-top:12px">The Household <span class="d" style="font-size:11px">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>
       <div class="card">
         ${hh.walked ? '<span class="chip bad">THE STAFF WALKED — back wages went unpaid. Rehire from scratch.</span>' : ''}
         ${hh.staff.length ? `<div class="d">on the payroll: ${hh.staff.map((s) => `${esc(s.name)} (${s.wageOmrDay}/day)`).join(' · ')}</div>
@@ -13627,14 +13786,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">bodies: ${tr.kills || 0} · ${tr.hitmanTitle || 'Associate'}${tr.crest ? ` · ${tr.crest}` : ''}</div>
       </div>
 
-      <h2 style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated)</span></h2>
+      <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated)</span></h2>
       <div class="grid">${(e.features || []).map((f) => `
         <div class="card"><span class="t">${esc(f.name)}</span>
           ${f.owned ? '<span class="chip good">built</span>' : f.locked ? `<span class="chip cold">needs tier ${f.minTier}</span>` : ''}
           <div class="d">${esc(f.blurb)}</div>
           ${f.owned ? '' : f.locked ? '' : `<button class="act" data-estfeat="${f.id}">build (${fmt(f.omr)} $OMR)</button>`}</div>`).join('')}</div>
 
-      <h2 style="margin-top:14px">The Auction Block <span class="d" style="font-size:11px">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>
+      <h2 data-retro-estate-target="auction" style="margin-top:14px">The Auction Block <span class="d" style="font-size:11px">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>
       <div class="grid">${(auc.lots || []).map((l) => `
         <div class="card" ${l.youLead ? 'style="border-color:var(--neon)"' : ''}><span class="t">${esc(l.name)} <span class="d">#${l.serial}</span></span>
           ${l.rarity === 'legendary' ? '<span class="chip good">LEGENDARY</span>' : ''}${l.youLead ? '<span class="chip good">you lead</span>' : ''}
@@ -13682,6 +13841,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${esc(f.blurb)}</div>
           ${f.taken && !f.mine ? `<div class="d" style="font-size:10.5px;color:var(--dim)">gone — ${esc(f.holder || 'somebody')} got there first${f.steward && f.steward !== f.holder ? `, carried now by ${esc(f.steward)}` : ''}</div>`
             : (f.taken ? '' : '<div class="d" style="font-size:10.5px;color:var(--dim)">nobody has done this yet</div>')}</div>`).join('')}</div>`;
+    if (currentTab === 'estate') retroUX?.estate?.(t, e);
     const up = $('#est-up');
     if (up) up.onclick = () => act('POST', '/v1/estate/upgrade', {}).then(() => renderEstate());
     const nb = $('#est-name-go');
@@ -13739,7 +13899,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(sr.recaps || []).length ? `<div class="card"><span class="t">YOUR SEASONS <span class="d" style="font-size:11px">(the seasons your bloodline has closed — survives death)</span></span>
         ${sr.recaps.map((s) => `<div class="d" style="margin-top:3px">Season ${s.season}: <b style="color:var(--gold)">${esc(s.title || '')}</b> — level ${s.level}${s.kills ? ` · ${s.kills} kill${s.kills === 1 ? '' : 's'}` : ''}${s.prestigeGained ? ` · +${s.prestigeGained} prestige` : ''}</div>`).join('')}</div>` : ''}
 
-      <h2>The Trades <span class="d" style="font-size:11px">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>
+      <h2 data-retro-dossier-target="life-trades">The Trades <span class="d" style="font-size:11px">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Working a trade also builds its stat — up to <b>${ms.statUse?.capDay ?? 3}/day</b> (${ms.statUse?.left ?? '—'} left today). The gym is still the fast lane.</div>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">The bloodline's lifetime schooling: <b>${(ms.legend?.total ?? 0).toLocaleString()}</b> XP — <b>${ms.legend?.rank || 'Dabbler'}</b> · <a href="#" id="trades-board">the deepest tradesmen →</a></div><div id="trades-lb"></div>
       <div class="grid">${(ms.tracks || []).map((k) => `
@@ -13754,7 +13914,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <button class="act" data-trait="${k.id}:dynast" data-confirm="Permanent. The Dynast hands your heir HALF this trade's schooling.">Dynast</button></div>` : ''}
           ${k.nextAt != null ? `<div class="bar" style="margin-top:4px"><div class="fill" style="width:${Math.min(100, Math.round(100 * (k.xp - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0)) / Math.max(1, k.nextAt - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0))))}%"></div></div>` : ''}</div>`).join('')}</div>
 
-      <h2>The Build <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
+      <h2 data-retro-dossier-target="life-skills">The Build <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
         <button class="act" data-do="POST /v1/skills/respec" style="margin-left:6px">respec (${sk.respecOmr || 60} $OMR)</button></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Bloodline (prestige ${sk.prestige ?? 0}):
         ${sk.points?.prestigeBonus ? `+${sk.points.prestigeBonus} bonus point${sk.points.prestigeBonus > 1 ? 's' : ''}` : `no bonus points yet (1 per ${sk.prestigePerPoint || 10} prestige)`}
@@ -13808,7 +13968,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${!c.active && !c.claimed && !c.locked && !c.completed ? `<button class="act" data-camstart="${c.id}">take the job</button>` : ''}
           ${c.completed && !c.claimed ? `<button class="act" data-camclaim="${c.id}">collect — $${fmt(c.reward.cash)}${c.reward.standing ? ` · +${c.reward.standing} ${c.npc}` : ''}${c.reward.title ? ` · "${esc(c.reward.title)}"` : ''}</button>` : ''}</div>`).join('')}</div>
 
-      <h2 style="margin-top:12px">The Bloodline <span class="d" style="font-size:11px">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)})</span></h2>
+      <h2 style="margin-top:12px" data-retro-dossier-target="life-bloodline">The Bloodline <span class="d" style="font-size:11px">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)})</span></h2>
       <div class="card">
         ${(bl.ancestors || []).length ? (bl.ancestors || []).slice().reverse().map((a) => `
           <div class="d" style="margin-top:4px">⚰ <b>${esc(a.title)}</b>${a.epithet ? `, ${esc(a.epithet)}` : ''} <span class="chip">${a.honorTier}</span>
@@ -13920,6 +14080,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const b = $('#van-title-go'); if (b) b.onclick = () => act('POST', '/v1/vanity/title', { title: $('#van-title').value.trim() }).then(() => renderLife()); }
     { const b = $('#van-plate-go'); if (b) b.onclick = () => act('POST', `/v1/vanity/plate/${$('#van-car').value}`, { plate: $('#van-plate').value.trim() }).then(() => renderLife()); }
     t.querySelectorAll('[data-guide-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.guideTab));
+    if (currentTab === 'life') retroUX?.life?.(t,me,sk,ms);
   }
 
   // ── THE PEN: dead time made a place (jailed only) ──
@@ -13929,10 +14090,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const r = await api('GET', '/v1/pen');
     const p = r.body || {};
     const bb = (await api('GET', '/v1/pen/breaks')).body || {};
+    const retroFocus = currentTab === 'pen' && retroUX?.pen && t.contains(document.activeElement)
+      ? document.activeElement.dataset.retroDossierTarget : null;
     if (!p.inside) {
       t.innerHTML = `<h2>The Pen</h2><div class="card"><div class="d">You're on the outside. The yard only opens from a cell —
         get busted (or don't) and this tab becomes your world: work the yard, buy contraband, pay the yard boss,
         bribe the guard… or shank somebody who thought lockup made them safe.</div></div>`;
+      if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);
       return;
     }
     t.innerHTML = `
@@ -13952,14 +14116,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         // ranked plainest-first, with the one-click full buy-out priced live. No guessing required.
         const buyout = Math.ceil(Number(p.sentenceSeconds || 0) * Number(p.bribePerSecond || 0));
         return `<div class="card" style="border-color:var(--neon);margin-top:6px">
-          <span class="t" style="color:var(--neon)">YOUR WAYS OUT</span>
+          <span class="t" data-retro-dossier-target="pen-exits" style="color:var(--neon)">YOUR WAYS OUT</span>
           <div class="d" style="line-height:1.55"><b>1. Wait.</b> The sentence runs down on its own — ${mins(p.sentenceSeconds)} to go.<br>
             <b>2. Work the yard</b> (below) — every shift pays cash AND shaves time off.<br>
             <b>3. Buy your way out</b> — the guard takes $${fmt(p.bribePerSecond)} a second. The whole rest of it: <b>$${fmt(buyout)}</b>
             ${buyout > 0 ? `<button class="act prime" id="pen-buyout" style="margin-left:6px">pay it all off</button>` : ''}<br>
             <b>4. Over the wall</b> — free but WANTED. Read the red card before you try it.</div></div>`; })()}
       <div class="grid" style="margin-top:6px">
-        <div class="card"><span class="t">Work the Yard</span><div class="d">energy → a little cash + time off the stretch</div>
+        <div class="card"><span class="t" data-retro-dossier-target="pen-work">Work the Yard</span><div class="d">energy → a little cash + time off the stretch</div>
           <button class="act" data-do="POST /v1/pen/work">work</button></div>
         <div class="card"><span class="t">Protection</span><div class="d">$${fmt(p.protectionCost)} buys the yard boss's word — no shanks (shield, not bunker)</div>
           <button class="act" data-do="POST /v1/pen/protection">pay</button></div>
@@ -13969,7 +14133,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${p.breakout?.blocked ? 'LOCKDOWN — no wall to go over today.' : p.breakout?.ready ? `you've got the kit. A win CLEARS the sentence but you walk out a WANTED fugitive (~${p.breakout?.fugitiveHours}h — no family cover, NPC bounty hunters). Caught = the hole + a long stretch + a beating.` : `buy a Hacksaw &amp; Rope ($${fmt(p.breakout?.cost || 0)}) at the commissary first. High risk — a win frees you but marks you WANTED.`}</div>
           ${p.breakout?.ready && !p.breakout?.blocked ? '<button class="act" data-do="POST /v1/pen/break" style="border-color:var(--blood)">GO over the wall</button>' : ''}</div>
       </div>
-      <h2 style="margin-top:10px">The Commissary</h2>
+      <h2 data-retro-dossier-target="pen-supply" style="margin-top:10px">The Commissary</h2>
       <div class="grid">${(p.commissary || []).map((it) => `
         <div class="card"><span class="t">${esc(it.name)}</span><div class="d">$${fmt(it.cost)} — ${esc(it.desc)}</div>
           <button class="act" data-penbuy="${it.id}">buy</button></div>`).join('')}</div>
@@ -14012,6 +14176,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelector('#pen-bribe').onclick = () =>
       act('POST', '/v1/pen/bribe', { seconds: Number(t.querySelector('#pen-secs').value) }).then(() => renderPen());
     // one-click full buy-out (WAYS OUT #3): the remaining sentence, priced live — no typing seconds
+    if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);
     { const bo = t.querySelector('#pen-buyout'); if (bo) bo.onclick = () =>
       act('POST', '/v1/pen/bribe', { seconds: Number(p.sentenceSeconds || 0) }).then(() => renderPen()); }
     t.querySelectorAll('[data-penbuy]').forEach((btn) => btn.onclick = () =>
@@ -14692,9 +14857,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   if (workspaceUX) uxModules.push(workspaceUX);
   for (const factory of [window.createOmertaFeedback, window.createOmertaProgression, window.createOmertaSocial, window.createOmertaNavigation,
     window.createOmertaInvestigation, window.createOmertaCoordination,
-    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere]) {
+    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {
     if (!factory) continue;
-    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; }
+    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; if (factory === window.createOmertaRetroConsole) retroUX = module; }
     catch (error) { console.warn('UI enhancement unavailable', error); }
   }
   // The shell reveals optional controls without replacing their original action handlers.

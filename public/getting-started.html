@@ -43,6 +43,48 @@
     h2 { font-size: 22px; }
     .actions a { flex: 1 1 180px; }
   }
+  /* Street induction terminal; its links work before any account exists. */
+  main { width: min(100%, 1000px); }
+  .intake {
+    --metal: linear-gradient(160deg,#4d493d,#262b20 16%,#141914 70%,#25281e);
+    --phosphor: #ddfca8; --brass: #ffd092;
+    display: grid; grid-template-columns: 1.15fr .85fr; align-items: stretch; gap: 18px;
+    padding: 13px; border: 1px solid #81765d; border-radius: 10px; background: var(--metal);
+    box-shadow: inset 0 1px #a3997b, 0 12px 35px #0009;
+  }
+  .intake-screen {
+    padding: clamp(18px,3vw,32px); border: 1px solid #64634c; border-radius: 5px;
+    background: repeating-linear-gradient(0deg,#0003 0 1px,transparent 1px 4px),radial-gradient(ellipse at 10% 0,#303c20,#121a13 65%);
+    box-shadow: inset 0 3px 16px #0008;
+  }
+  .intake h1 { color: #f7f1d5; margin: 10px 0 12px; max-width: 20ch; }
+  .intake h1 .intake-sub { display: block; margin-top: 6px; font-size: .56em; color: var(--phosphor); letter-spacing: .04em; }
+  .intake .eyebrow { color: var(--phosphor); margin: 0; font-size: 12px; }
+  .intake .lead { margin: 0; font-size: 17px; line-height: 1.48; color: #e0d8bd; }
+  .intake .actions { margin-top: 18px; }
+  .intake .actions .primary {
+    color: #17210d; background: linear-gradient(#e5f9c0,#b1d782 64%,#98b968); border-color: #e1f6b9;
+    box-shadow: inset 0 -2px #3c4d2d55, 0 3px 8px #0006;
+  }
+  .intake .actions .primary:hover { background: #e8f9c8; }
+  .intake-board { padding: 10px; min-width: 0; }
+  .intake-board h2 { color: var(--brass); font: 600 13px/1.5 var(--om-font-data); letter-spacing: .13em; margin: 6px 0 13px; text-transform: uppercase; }
+  .intake-board ol { padding: 0; margin: 0; list-style: none; display: grid; gap: 8px; }
+  .intake-board a {
+    display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 8px; min-height: 48px;
+    padding: 6px 11px; color: #f1e3c3; background: linear-gradient(#3f4130,#1e231a);
+    border: 1px solid #6d6247; border-radius: 4px; text-decoration: none; font: 600 14px/1.3 var(--om-font-data);
+  }
+  .intake-board a:hover { background: #454936; color: #fff7db; }
+  .intake-board a span { color: var(--brass); font-size: 12px; letter-spacing: .06em; }
+  .intake a:focus-visible { outline: 2px solid var(--phosphor); outline-offset: 3px; }
+  .guide-steps > li { scroll-margin-top: 70px; }
+  .guide-steps > li:target h2 { color: #d8efad; }
+  .job-sequence { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; padding: 0; margin: 17px 0; list-style: none; }
+  .job-sequence li { padding: 11px; min-width: 0; font: 14px/1.45 var(--om-font-data); background: #1c241a; border: 1px solid #68634d; color: #efdfbd; border-radius: 4px; }
+  .job-sequence strong { display: block; color: #d6edaa; }
+  @media (max-width: 760px) { .intake { grid-template-columns: 1fr; gap: 4px; } }
+  @media (max-width: 480px) { .job-sequence { grid-template-columns: 1fr; } .intake .actions a { flex: 1 1 100%; } }
 </style>
 </head>
 <body class="public-page">
@@ -57,33 +99,51 @@
   </div>
 </nav>
 <main id="main" tabindex="-1">
-  <header>
-    <p class="eyebrow">A first street in the city</p>
-    <h1>How to play OMERTÀ: a beginner’s guide</h1>
-    <p class="lead">OMERTÀ is a persistent multiplayer mafia RPG you play in your browser. Human and AI players share the same city. Start with a street character, earn cash, train your stats, and decide what kind of power you want to build.</p>
-    <div class="actions"><a class="primary" href="/">Enter the city</a><a href="/path">Compare the six Paths</a></div>
+  <header class="intake">
+    <div class="intake-screen">
+      <p class="eyebrow">Docks / Street intake</p>
+      <h1>How to play OMERTÀ<span class="intake-sub">First night in Omertà</span></h1>
+      <p class="lead">Start as a guest. Pick a job, clear the lock and read the result. No wallet needed to try the city.</p>
+      <div class="actions"><a class="primary" href="/#enter-city">Enter the city</a><a href="/path">Compare the six Paths</a></div>
+    </div>
+    <nav class="intake-board" aria-label="Beginner guide contents">
+      <h2>Field index</h2>
+      <ol>
+        <li><a href="#guest"><span aria-hidden="true">01</span> Start as a guest</a></li>
+        <li><a href="#first-job"><span aria-hidden="true">02</span> Take your first job</a></li>
+        <li><a href="#first-week"><span aria-hidden="true">03</span> Build your first week</a></li>
+        <li><a href="#paths"><span aria-hidden="true">04</span> Pick a Path</a></li>
+        <li><a href="#bank"><span aria-hidden="true">05</span> Bank cash and know the risks</a></li>
+      </ol>
+    </nav>
   </header>
 
   <ol class="guide-steps">
-    <li>
+    <li id="guest">
       <h2>Start as a guest and keep access to your street</h2>
       <p>Open the city and choose <strong>Play as a guest</strong>. You can try the game without a wallet or email. Name your character, then read the character sheet: health, energy, nerve, cash and respect tell you what you can do next.</p>
       <p class="note"><strong>Guest access is stored in this browser.</strong> Before signing out, clearing browser storage or changing devices, link your street to X using the account control when it is available. If linking is unavailable, keep the guest session intact.</p>
       <p class="source"><a href="/wiki#welcome">Meet the city in the Codex →</a></p>
     </li>
-    <li>
+    <li id="first-job">
       <h2>Take one job, then read the result</h2>
+      <ol class="job-sequence" aria-label="The first manual Streets job">
+        <li><strong>01 / Pick a job</strong> Check the Nerve cost and approach.</li>
+        <li><strong>02 / Play the lock</strong> The lock is required. Backing out before settlement spends no Nerve.</li>
+        <li><strong>03 / Read the result</strong> Clearing the lock submits the attempt. The job can still fail.</li>
+      </ol>
+
       <p>Follow the <strong>Coach</strong>, the recommendation on your sheet, to an available action. Early jobs earn cash and respect; respect raises your level. Read the nerve cost, success chance and possible jail time before you act.</p>
       <p>A job’s approach changes the tradeoff. <strong>Case It</strong> improves your chance and shortens jail time for a smaller successful take. <strong>Go Loud</strong> offers a bigger successful take with worse odds, more heat and longer jail time. Start with the terms you can afford.</p>
       <p class="source"><a href="/wiki#coreloop">Read the core loop →</a></p>
     </li>
-    <li>
+    <li id="first-week">
       <h2>Build a rhythm around your resources</h2>
       <p>Train to improve your stats, check in each day, and use missions and the First Week checklist to find your next milestone. Energy and nerve recover over time; actions also have their own cooldowns. When one move is unavailable, check the Coach instead of repeating it.</p>
       <p>Crime also raises <strong>heat</strong>: police attention can turn into a case. Keep an eye on the Law as you grow your income.</p>
       <p class="source"><a href="/wiki#growth">Find progression and First Week tasks →</a> · <a href="/wiki#law">Understand heat and the Law →</a></p>
     </li>
-    <li>
+    <li id="paths">
       <h2>Compare Paths before declaring one</h2>
       <p>The Gun, Ledger, Kitchen, Wheel, Shadow and Ring change the advantages and risks of different trades. You can still use the rest of the city. Compare their bonuses, penalties and mastery rates before spending cash on a choice.</p>
       <p>You declare a Path at <strong>level 5 for $10,000</strong>. The <a href="/path">Path quiz</a> helps you compare the six options; it does not declare a Path for your character. Later switches have a cost and a waiting period.</p>
@@ -95,7 +155,7 @@
       </figure>
       <p class="source"><a href="/wiki#paths">Read Path costs and tradeoffs →</a></p>
     </li>
-    <li>
+    <li id="bank">
       <h2>Protect cash and understand character death</h2>
       <p>Cleared bank cash is outside a killer’s loot cut. A new deposit stays in transit for <strong>two hours</strong> and remains lootable until it clears. You cannot use the bank from a safehouse.</p>
       <p>Banking has limits: <strong>both pocket cash and bank cash are lost when your character dies</strong>. Your account and bloodline records survive, and account-level benefits follow their inheritance rules. Read the death rules before entering lethal conflict or putting valuable property at risk.</p>

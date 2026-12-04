@@ -1,0 +1,1595 @@
+
+/* Scoped to the explicit preview. Do not override visibility, state, or wallet controls. */
+html[data-omerta-skin="retro"] {
+  --retro-fg: #f0e4cc;
+  --retro-muted: #c5b99f;
+  --retro-brass: #ffca7d;
+  --retro-green: #d1f69b;
+  --retro-chrome: #8c7c62;
+  --retro-well: #131913;
+  --retro-plate: #23271d;
+  --retro-mono: Consolas, "Courier New", monospace;
+  --retro-metal: linear-gradient(165deg,#554b3e 0,#302c25 9%,#1e2019 56%,#141611 91%,#363028 100%);
+  --retro-key: linear-gradient(#655a49,#3a362b 14%,#25281e 58%,#171a13 91%,#4a4030);
+  --retro-amber: linear-gradient(#ffe1a4,#d4a263 60%,#b77d3c);
+  --retro-phosphor: linear-gradient(#e3f9bc,#acd57c 65%,#8cb75d);
+}
+html[data-omerta-skin="retro"] #screen-main {
+  --ink: var(--retro-fg); --fg: var(--retro-fg); --dim: var(--retro-muted); --neon: var(--retro-brass);
+  --line: #5e5544; --line2: #796b54; --ok: #c3e6a0; --bad: #ffada0;
+  --panel: #1b2017; --panel2: #24281e; --bg: #10150f;
+  --om-color-ink-950:#10150f; --om-color-ink-900:#141913; --om-color-ink-850:#1b2017;
+  --om-color-paper-100:var(--retro-fg); --om-color-paper-300:var(--retro-muted);
+  --om-font-data:var(--retro-mono);
+  color: var(--retro-fg);
+  background: radial-gradient(ellipse at 25% 0,#273021,#111610 49%,#10130f);
+}
+html[data-omerta-skin="retro"] #screen-main #top {
+  background: var(--retro-metal);
+  border-color: var(--retro-chrome);
+  box-shadow: inset 0 2px #aa977968, inset 0 -2px #0e0f0b;
+}
+html[data-omerta-skin="retro"] #top h1 { color:var(--retro-fg); }
+html[data-omerta-skin="retro"] #screen-main :is(.noir-player-card,.panel,.noir-screen-heading,.noir-receipt-card,.strategy-panel) {
+  border-color: var(--retro-chrome);
+  border-radius: 6px;
+  box-shadow: inset 0 1px #edd6a42e, inset 0 -2px #0f100d8c;
+}
+html[data-omerta-skin="retro"] #screen-main :is(.noir-player-card,.noir-screen-heading,.noir-receipt-card) { background:var(--retro-metal); }
+html[data-omerta-skin="retro"] #screen-main .noir-player-stat {
+  border-color: #61563d; border-radius: 3px; background: #141b13;
+}
+html[data-omerta-skin="retro"] #screen-main :is(.noir-player-stat dd,.noir-nav-label,.city-nav-label) {
+  font-family:var(--retro-mono); color:var(--retro-brass);
+}
+html[data-omerta-skin="retro"] #screen-main :is(.noir-nav-item,#grouprail button,#tabs button,#bnav button) {
+  color:var(--retro-fg); border-color: var(--retro-chrome); border-radius:4px;
+}
+html[data-omerta-skin="retro"] #screen-main :is(.noir-nav-item,#grouprail button,#tabs button,#bnav button):not(:disabled) {background: var(--retro-key);}
+html[data-omerta-skin="retro"] #screen-main :is(.noir-nav-item,#grouprail button,#tabs button,#bnav button):is([aria-current="page"],[aria-pressed="true"],[aria-selected="true"]) {
+  background: var(--retro-phosphor); color: #14210c; border-color: #d4edac;
+}
+html[data-omerta-skin="retro"] #screen-main :is(.act.prime,[data-operation-primary]):not(:disabled):not([aria-disabled="true"]) {
+  background: var(--retro-amber); color: #201709; border-color: #f3cc8e;
+  box-shadow: inset 0 2px #fff1c6a8, inset 0 -2px #815a32;
+}
+html[data-omerta-skin="retro"] #screen-main[data-retro-surface="map"] :is(.scene-map,.city-map,.world-map,.map-grid),
+html[data-omerta-skin="retro"] #screen-main[data-retro-surface="city"] .panel {
+  border-color: #829969;
+}
+html[data-omerta-skin="retro"] .crime-minigame {
+  color:var(--retro-fg); border:2px solid var(--retro-chrome); background:var(--retro-metal);
+  box-shadow: inset 0 2px #c7b6938c, 0 24px 72px #000b;
+}
+html[data-omerta-skin="retro"] .crime-lock-sequence {
+  border:1px solid #879b61; color:var(--retro-green); background:#161f11; font-family:var(--retro-mono);
+}
+html[data-omerta-skin="retro"] .crime-lock-pad:not(:disabled) { border-color: #af9b73; background:var(--retro-key); color:var(--retro-fg); }
+html[data-omerta-skin="retro"] .crime-lock-begin:not(:disabled) { background:var(--retro-amber); color:#201709; border-color:#ffe1a4; }
+#retro-city-directory { position:relative; margin:0; flex:0 0 auto; z-index:9; }
+#retro-city-directory > summary {
+  cursor:pointer; min-height:44px; display:flex; align-items:center; padding:8px 12px; border:1px solid var(--retro-chrome);
+  border-radius:4px; background:var(--retro-key); color:var(--retro-fg); font:700 13px/1.25 var(--retro-mono);
+}
+#retro-city-directory > nav {
+  position:absolute; top:calc(100% + 8px); inset-inline-start:0; z-index:2;
+  width:min(375px,calc(100vw - 32px)); max-height:min(70vh,640px); overflow:auto; overscroll-behavior:contain;
+  background:#191e16; border:1px solid #a29274; border-radius:5px; padding:10px; box-shadow:0 12px 32px #000b;
+}
+#retro-city-directory .retro-directory-group {color:var(--retro-green); margin:8px 4px 3px;font:700 12px/1.4 var(--retro-mono);}
+#retro-city-directory button {
+  min-height:44px; display:block; width:100%; text-align:start; padding:7px 11px; margin:3px 0;
+  font:14px/1.3 var(--om-font-body); background:#22281d; color:var(--retro-fg); border:1px solid #665c47; border-radius:4px; cursor:pointer;
+}
+#retro-city-directory button:hover {background:#36462b;}
+#retro-city-directory button[aria-current="page"] {background:var(--retro-phosphor); color:#14210c;}
+html[data-omerta-skin="retro"] :is(#screen-main,.crime-minigame) :is(a,button,summary,input,select):focus-visible {
+  outline:3px solid #e6f7bd; outline-offset:2px;
+}
+@media (max-width:700px) {
+  #retro-city-directory { order:8; }
+  #retro-city-directory > nav { position:fixed; inset-inline:12px; top:max(5rem,calc(env(safe-area-inset-top) + 4rem)); width:auto; }
+}
+@media(forced-colors:active) {
+  html[data-omerta-skin=retro] :is(#screen-main,.crime-minigame) :focus-visible {outline-color:Highlight;}
+}
+
+
+html[data-omerta-skin="retro"] #screen-main #map-territory-board .grid {
+  background-color:#172117;
+  background-image:linear-gradient(#9cc97622 1px,transparent 1px),linear-gradient(90deg,#9cc97622 1px,transparent 1px);
+  background-size:20px 20px;
+  padding:12px;
+  border:1px solid #718a5a;
+}
+html[data-omerta-skin="retro"] #screen-main .retro-map-deeds {
+  min-height:44px;
+  margin-block-start:8px;
+  color:#18200c;
+  border-color:#c8e8a1;
+  background:var(--retro-phosphor);
+}
+html[data-omerta-skin="retro"] #screen-main .retro-property-picker {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  margin-block:10px;
+}
+html[data-omerta-skin="retro"] #screen-main .retro-property-picker select {
+  color:var(--retro-fg);
+  background:var(--retro-well);
+  border:1px solid var(--retro-chrome);
+  min-height:44px;
+  max-width:100%;
+}
+
+@media (max-width:960px) {
+  html[data-omerta-skin="retro"] #screen-main #top { flex-wrap:wrap; }
+  #retro-city-directory { flex:0 0 100%; min-width:0; }
+  #retro-city-directory > summary { width:max-content; max-width:100%; }
+}
+@media (max-width:600px) {
+  html[data-omerta-skin="retro"] .crime-lock-frame {padding:14px;}
+  html[data-omerta-skin="retro"] .crime-lock-job {margin-bottom:10px;}
+  html[data-omerta-skin="retro"] .crime-lock-board {margin:10px 0;padding:10px 0;}
+  html[data-omerta-skin="retro"] .crime-lock-stages {margin-bottom:10px;}
+  html[data-omerta-skin="retro"] .crime-lock-sequence {margin:12px 0;}
+  html[data-omerta-skin="retro"] .crime-lock-begin {margin-bottom:8px;}
+  html[data-omerta-skin="retro"] .crime-lock-pad {min-height:58px;padding-block:6px;}
+  html[data-omerta-skin="retro"] .crime-lock-status {min-height:2.5em;}
+}
+
+/* The Family instrument treats its existing drawers as a patch panel. */
+html[data-omerta-skin="retro"] .retro-switchboard {
+  border:1px solid #a3916a;
+  border-top:3px solid #c2ae81;
+  border-radius:5px;
+  margin-block:4px 18px;
+  padding:14px;
+  background:linear-gradient(135deg,#302d21,#181a13 77%);
+  box-shadow:inset 0 0 0 3px #1b1a14, 0 4px 12px #0007;
+}
+html[data-omerta-skin="retro"] .retro-switchboard h2 {margin:4px 0 10px;color:#f2deb2;}
+.retro-switchboard-line {
+  width:max-content;
+  max-width:100%;
+  padding:4px 8px;
+  color:#dcf4ad;
+  background:#111a0e;
+  border:1px solid #65734a;
+  font:700 11px/1.3 var(--retro-mono);
+  letter-spacing:.12em;
+}
+.retro-switchboard nav {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(105px,100%),1fr));
+  gap:6px;
+}
+.retro-switchboard nav button {
+  min-height:44px;
+  color:#efdab2;
+  background:var(--retro-key);
+  border:1px solid #a3916a;
+  border-radius:3px;
+  font:700 12px/1.3 var(--retro-mono);
+  cursor:pointer;
+}
+.retro-switchboard nav button[aria-expanded="true"] {
+  color:#19200e;
+  background:var(--retro-phosphor);
+  border-color:#d7eeb1;
+}
+
+html[data-omerta-skin="retro"] .retro-atlas {
+  margin-block:4px 14px;
+  padding:10px;
+  border:1px solid #84976a;
+  background:#1a2417;
+  box-shadow:inset 0 0 0 3px #141811;
+}
+html[data-omerta-skin="retro"] .retro-atlas h2 {margin:0 0 4px;}
+.retro-atlas-legend {margin:0 0 8px;color:#c2d4b4;font:12px/1.5 var(--retro-mono);}
+.retro-atlas-plot {
+  position:relative;
+  height:clamp(210px,33vw,310px);
+  isolation:isolate;
+  border:1px solid #5d734f;
+  background-color:#121d13;
+  background-image:linear-gradient(#9cc97628 1px,transparent 1px),linear-gradient(90deg,#9cc97628 1px,transparent 1px),radial-gradient(ellipse at center,#35482a,transparent 68%);
+  background-size:16px 16px,16px 16px,auto;
+}
+.retro-atlas-plot svg {position:absolute;inset:0;width:100%;height:100%;z-index:-1;}
+.retro-atlas-plot line {stroke:#adc87e;stroke-width:2px;vector-effect:non-scaling-stroke;}
+.retro-atlas-district {
+  min-height:44px;
+  padding:4px 5px;
+  width:28%;
+  max-width:145px;
+  border:1px solid #96b575;
+  border-radius:4px;
+  color:#e8f3ce;
+  background:linear-gradient(#2a4324,#152513);
+  font:700 clamp(10px,2.1vw,15px)/1.25 var(--retro-mono);
+  cursor:pointer;
+}
+.retro-atlas-plot .retro-atlas-district {position:absolute;transform:translate(-50%,-50%);}
+.retro-atlas-other {display:flex;flex-wrap:wrap;gap:6px;margin-block-start:6px;}
+html[data-omerta-skin="retro"] [data-atlas-card]:focus {outline:2px solid #e6f7bd;outline-offset:2px;}
+
+html[data-omerta-skin="retro"] .retro-deed-docket {
+  display:grid; gap:8px; padding:12px; margin-block:0 12px;
+  border:1px solid #ad976f; border-inline-start:4px solid #ad976f;
+  background:linear-gradient(160deg,#2f291e,#1d1d14 78%);
+}
+.retro-docket-strip {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;}
+.retro-docket-strip h3 {margin:0;color:#fae4b5;font:700 15px/1.4 var(--retro-mono);}
+.retro-docket-state {padding:4px 7px;color:#e3efb8;background:#151b10;border:1px solid #7a895d;font:700 11px/1.2 var(--retro-mono);}
+.retro-deed-docket progress {display:block;width:100%;height:11px;accent-color:#a9cf76;}
+.retro-docket-steps {display:flex;flex-wrap:wrap;gap:4px;}
+.retro-docket-steps span {padding:3px 7px;color:#e1ceac;background:#171811;border:1px solid #776c51;font:700 11px/1.3 var(--retro-mono);}
+.retro-docket-steps span.recorded {color:#182011;background:#afcb7e;border-color:#c5dc9a;}
+.retro-docket-steps span.next {color:#f2deb5;border-color:#edc780;}
+
+/* Garage service console. Keep all content and controls in the native views. */
+html[data-omerta-skin="retro"] #tab-garage .native-garage {
+  --garage-bezel:1px solid #9c8b6b;
+  padding:clamp(10px,2vw,22px);
+  border:var(--garage-bezel);
+  border-top:3px solid #c9b58c;
+  border-radius:6px;
+  background:var(--retro-metal);
+  box-shadow:inset 0 0 0 3px #161812, 0 8px 18px #0006;
+  overflow-wrap:anywhere;
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-header,.ng-section-head) {flex-wrap:wrap;}
+html[data-omerta-skin="retro"] #tab-garage .ng-header {
+  border-bottom:1px solid #75664f;
+  padding-block-end:10px;
+}
+html[data-omerta-skin="retro"] #tab-garage .ng-account {gap:6px 10px;}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-kicker,.ng-tag,.ng-energy b,.ng-materials dd) {
+  font-family:var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-tag,.ng-materials,.ng-energy) {
+  color:var(--retro-green);
+  background:#131c12;
+  border:1px solid #82986a;
+  border-radius:3px;
+}
+html[data-omerta-skin="retro"] #tab-garage .ng-energy {
+  min-width:0;
+  padding:8px 12px;
+}
+html[data-omerta-skin="retro"] #tab-garage .ng-energy b {color:inherit;}
+html[data-omerta-skin="retro"] #tab-garage .ng-energy span {color:#bed3ad;}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-materials > div:first-child,.ng-materials > div:nth-child(3)) {padding-inline-start:10px;}
+html[data-omerta-skin="retro"] #tab-garage .ng-theft {
+  border:var(--garage-bezel);
+  padding:12px;
+  background:#1d2419;
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-recovery,.ng-unavailable,.ng-claim,.ng-item,.ng-recipes article,.ng-pending) {
+  border:var(--garage-bezel);
+  background:linear-gradient(150deg,#303025,#181d16 85%);
+  box-shadow:inset 0 1px #d8c49b35;
+}
+html[data-omerta-skin="retro"] #tab-garage :is(.ng-recovery,.ng-pending) {border-inline-start:3px solid var(--retro-brass);}
+html[data-omerta-skin="retro"] #tab-garage :is(.native-garage button,.native-garage summary,[data-cardo],[data-do="POST /v1/garage/boost"]) {min-height:44px;}
+html[data-omerta-skin="retro"] #tab-garage :is([data-ng-action="requestGta"],[data-ng-resume],[data-do="POST /v1/garage/boost"]):not(:disabled) {
+  border-color:#efc480;
+  color:#241809;
+  background:var(--retro-amber);
+  box-shadow:inset 0 1px #ffefb8;
+}
+@media (max-width:420px) {
+  html[data-omerta-skin="retro"] #tab-garage .ng-theft {grid-template-columns:minmax(0,1fr);}
+  html[data-omerta-skin="retro"] #tab-garage .ng-energy {align-items:flex-start;justify-self:start;}
+}
+
+
+/* Street Wire: a read-only instrument strip, then the original game controls. */
+html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {
+  padding:clamp(10px,2vw,18px);
+  margin-block-end:12px;
+  border:1px solid #b5a283;
+  border-top:3px solid #cfbb91;
+  border-radius:6px;
+  background:var(--retro-metal);
+  box-shadow:inset 0 0 0 3px #181a12,0 6px 18px #0005;
+}
+.retro-street-live {display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.retro-street-live p {margin:0;color:var(--retro-brass);font:700 10px/1.4 var(--retro-mono);letter-spacing:.14em}
+.retro-street-live h2 {margin:3px 0 2px;font-size:clamp(22px,4vw,34px);line-height:1.1}
+.retro-street-live dl {display:grid;grid-template-columns:repeat(2,minmax(74px,1fr));gap:5px;margin:0}
+.retro-street-live dl div {padding:6px 9px;background:#151f13;border:1px solid #6e8059;border-radius:3px;min-width:0}
+.retro-street-live dt {color:#becbb3;font:700 10px/1.2 var(--retro-mono);text-transform:uppercase}
+.retro-street-live dd {color:var(--retro-green);font:700 15px/1.35 var(--retro-mono);margin:2px 0 0}
+.retro-street-wire nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:10px}
+.retro-street-wire button {min-height:44px;padding:5px;border:1px solid #a59473;border-radius:4px;background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+.retro-street-wire button:first-child {color:#15200d;background:var(--retro-phosphor);border-color:#d0e2a5}
+html[data-omerta-skin="retro"] #tab-streets :is(.noir-job-card,[data-sect] summary) {scroll-margin-top:120px}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-card {border-color:#a48d67;background:var(--retro-metal);box-shadow:inset 0 1px #e0c49742}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-card:focus {outline:2px solid #d8edaa;outline-offset:-3px}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-eyebrow {color:var(--retro-brass);font-family:var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-content .operation-action-terms {background:#161d14;border:1px solid #657254;border-radius:3px;padding:7px;overflow-wrap:anywhere}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow button {min-height:44px}
+html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow .prime:not(:disabled) {background:var(--retro-amber);border:1px solid #f0c77d;color:#221707}
+@media(max-width:570px) {
+  .retro-street-wire nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .retro-street-live {align-items:start}
+  .retro-street-live dl {grid-template-columns:repeat(2,minmax(58px,1fr))}
+}
+
+/* First-week case file. The current next step and reward remain server-selected. */
+html[data-omerta-skin="retro"] #tab-start [data-retro-first-week="dossier"] {
+  padding:10px;
+  border:1px solid #ac9978;
+  border-top:3px solid #c9b18a;
+  border-radius:6px;
+  background:var(--retro-metal);
+  box-shadow:inset 0 0 0 3px #191c14,0 8px 18px #0005;
+}
+html[data-omerta-skin="retro"] #tab-start .start-week-progress {accent-color:#abd775}
+html[data-omerta-skin="retro"] #tab-start .start-week-heading .chip {
+  background:#162012;color:var(--retro-green);font-family:var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #tab-start .start-next-card {
+  border-color:#93815f;border-inline-start:3px solid var(--retro-brass);background:#1c2418;
+}
+html[data-omerta-skin="retro"] #tab-start .start-next-card .prime:not(:disabled) {
+  color:#241809;background:var(--retro-amber);border:1px solid #eec684;min-height:44px;
+}
+.retro-first-job-steps {
+  counter-reset:retro-first-job-step;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:0;margin:10px 0;gap:5px;max-width:600px;
+}
+.retro-first-job-steps li {
+  counter-increment:retro-first-job-step;border:1px solid #758861;padding:7px 5px;border-radius:3px;
+  background:#111a10;color:#e0efc9;font:700 clamp(10px,2.7vw,13px)/1.25 var(--retro-mono);overflow-wrap:anywhere;
+}
+.retro-first-job-steps li::before {content:'0' counter(retro-first-job-step);color:var(--retro-brass);margin-inline-end:.4em}
+@media(max-width:460px) {
+  html[data-omerta-skin="retro"] #tab-start .start-next-card .prime {width:100%}
+  .retro-first-job-steps li::before {display:block;margin:0 0 .3em}
+}
+
+/* Profile instrument panel. Existing identity, portrait, share and editor stay native. */
+html[data-omerta-skin="retro"] #tab-profile .retro-player-record {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);box-shadow:inset 0 0 0 3px #181b13;
+}
+.retro-record-kicker {margin:0 0 3px;color:var(--retro-brass);font:700 10px/1.4 var(--retro-mono);letter-spacing:.14em}
+.retro-player-record h2 {margin:0}
+.retro-record-status {margin:5px 0 8px;color:#d0ddbd;font-size:13px}
+.retro-record-readings {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-record-readings > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-record-readings dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-record-readings dd {font:700 clamp(11px,2.8vw,16px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-record-readings meter {width:100%;height:9px;margin-block-start:4px;vertical-align:top}
+.retro-record-readings meter::-webkit-meter-optimum-value {background:#b0d776}
+.retro-player-record nav {display:flex;flex-wrap:wrap;gap:6px;margin-block-start:10px}
+.retro-player-record button {padding:5px 10px;min-height:44px;border:1px solid #ac996f;border-radius:4px;background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-profile .msp-h {color:#f3d7a3;background:#26291f;border-color:#6c604a}
+html[data-omerta-skin="retro"] #tab-profile .msp-box {background:#1b2118;border-color:#71664f;overflow-wrap:anywhere}
+html[data-omerta-skin="retro"] #tab-profile #prof-bio {scroll-margin-top:125px}
+
+/* Streets bank counter uses the original operation controls and receipt system. */
+html[data-omerta-skin="retro"] #tab-streets .retro-bank-counter {
+  padding:clamp(12px,2vw,20px);gap:8px;border:1px solid #b19e78;border-top:3px solid #cab48a;
+  border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+.retro-bank-counter > #retro-bank-title {width:100%;font-size:clamp(18px,4vw,24px);color:#f3d7a3}
+.retro-bank-readings {flex:1 1 100%;min-width:0}
+.retro-bank-readings dl {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0}
+.retro-bank-readings dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-bank-readings dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-bank-readings dd {font:700 clamp(13px,3vw,18px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-bank-readings dl > div:last-child dd {color:#f3d7a3}
+.retro-bank-courier {margin:7px 0 1px;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-streets .retro-bank-counter :is(button,input) {min-height:44px}
+html[data-omerta-skin="retro"] #tab-streets .retro-bank-counter input {max-width:100%}
+html[data-omerta-skin="retro"] #tab-streets #bank-amt {scroll-margin-top:165px}
+.retro-street-wire nav {grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
+@media(max-width:540px) {
+  .retro-bank-readings dl, .retro-street-wire nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px) {
+  html[data-omerta-skin="retro"] #tab-streets:has(.retro-bank-counter:focus-within) #ux-action-pocket:not(:focus-within) {visibility:hidden}
+}
+
+/* Credit Ledger uses existing peer-to-peer loan controls and cleared loan-board responses. */
+html[data-omerta-skin="retro"] #tab-loans .retro-credit-ledger {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);
+}
+.retro-credit-ledger h2 {margin:0}
+.retro-credit-ledger dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 0}
+.retro-credit-ledger dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-credit-ledger dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-credit-ledger dd {font:700 clamp(12px,3.2vw,18px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-credit-ledger dl > div:first-child dd {color:#f3d7a3}
+.retro-credit-note {margin:8px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-credit-ledger nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-credit-ledger button {
+  min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer;
+}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans :is([data-retro-loan-target], #ln-amt) {scroll-margin-top:130px}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+html[data-omerta-skin="retro"] #tab-loans.retro-loans .card {overflow-wrap:anywhere}
+@media(max-width:540px) {.retro-credit-ledger nav {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Black Market trading board. Existing transaction quotes and receipts remain authoritative. */
+html[data-omerta-skin="retro"] #tab-market .retro-market-exchange {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+.retro-market-header {display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+html[data-omerta-skin="retro"] #tab-market .retro-market-header h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-market-header dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0;min-width:min(100%,300px)}
+.retro-market-header dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:7px;min-width:0}
+.retro-market-header dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-market-header dd {font:700 clamp(12px,3.2vw,18px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-market-note {margin:8px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-market-exchange nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-market-exchange button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-market.retro-market :is(#market-kind,[data-retro-market-target]) {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-market.retro-market :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-market .retro-market-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-block:8px}
+.retro-market-filters label {font:700 11px/1.2 var(--retro-mono);min-width:0}
+.retro-market-filters select {display:block;width:100%;margin-block-start:3px}
+html[data-omerta-skin="retro"] #tab-market .retro-market-results.grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.retro-market-results .card {overflow-wrap:anywhere;border-color:#8d805e}
+.retro-market-results [aria-live] {line-height:1.4;color:#d4e3bd}
+
+/* Estate register: account property and in-game obligations, never wallet ownership. */
+html[data-omerta-skin="retro"] #tab-estate .retro-estate-register {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-estate .retro-estate-header h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-estate-status {margin:4px 0 8px;color:var(--retro-green);font:700 13px/1.4 var(--retro-mono)}
+.retro-estate-register dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-estate-register dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-estate-register dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-estate-register dd {font:700 clamp(11px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-estate-register dl > div:last-child dd {color:#f3d7a3}
+.retro-estate-register nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-estate-register button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-estate.retro-estate [data-retro-estate-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-estate.retro-estate :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-estate.retro-estate .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+@media(max-width:540px) {.retro-estate-register nav {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Business workstation. The native component owns balances, consent and recovery. */
+html[data-omerta-skin="retro"] #tab-business .business-desk {
+  border:1px solid #b19e78;border-top:3px solid #b19e78;border-radius:6px;background:#171d14;color:#eee5d2;
+  --panel:#171d14;--panel2:#1b2318;--ink:#f0e8d2;--line:#645d4b;--line2:#817458;--gold:#f0d19b;
+}
+html[data-omerta-skin="retro"] #tab-business .business-mast {padding:clamp(12px,3vw,24px);background:var(--retro-metal);gap:8px;flex-wrap:wrap}
+html[data-omerta-skin="retro"] #tab-business .business-mast h1 {font-size:clamp(23px,3.5vw,36px);color:#f3d7a3}
+html[data-omerta-skin="retro"] #tab-business .business-mast > div > span {font:700 10px/1.3 var(--retro-mono);letter-spacing:.15em}
+html[data-omerta-skin="retro"] #tab-business .business-mast p,
+html[data-omerta-skin="retro"] #tab-business .business-ledger p {color:#d1d9c1}
+html[data-omerta-skin="retro"] #tab-business .business-desk > .business-nav {
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:8px clamp(8px,2vw,24px);gap:5px;background:#121b11;
+}
+html[data-omerta-skin="retro"] #tab-business .business-desk button:not(:disabled) {border-color:#a59473;background:var(--retro-key);color:var(--retro-fg)}
+html[data-omerta-skin="retro"] #tab-business .business-desk > .business-nav button {padding:6px 4px;font:700 12px/1.2 var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-business .business-desk > .business-nav button:hover,
+html[data-omerta-skin="retro"] #tab-business .business-desk [data-business-refresh]:hover {background:#c3d999;color:#192113}
+html[data-omerta-skin="retro"] #tab-business .business-body {padding:clamp(8px,2vw,24px)}
+html[data-omerta-skin="retro"] #tab-business .business-summary {
+  grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding-bottom:10px;
+}
+html[data-omerta-skin="retro"] #tab-business .business-summary > div {padding:8px;background:#152012;border:1px solid #768960;border-radius:4px}
+html[data-omerta-skin="retro"] #tab-business .business-summary span {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+html[data-omerta-skin="retro"] #tab-business .business-summary strong {color:var(--retro-green);font:700 clamp(12px,3.2vw,24px)/1.4 var(--retro-mono);overflow-wrap:anywhere}
+html[data-omerta-skin="retro"] #tab-business :is(.business-ledger,.business-setup) {background:#1d2419;border-color:#8d805e}
+html[data-omerta-skin="retro"] #tab-business .business-section {
+  scroll-margin-top:125px;margin-top:20px;padding-top:14px;border-top:2px solid #887852;
+}
+html[data-omerta-skin="retro"] #tab-business .business-heading {gap:8px;align-items:center}
+html[data-omerta-skin="retro"] #tab-business .business-heading > span {
+  background:#2b2818;border:1px solid #8d805e;border-radius:4px;padding:4px 6px;color:#eac988;
+}
+html[data-omerta-skin="retro"] #tab-business .business-heading h2 {font-size:clamp(18px,2.6vw,26px)}
+@media(max-width:540px) {
+  html[data-omerta-skin="retro"] #tab-business .business-desk > .business-nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  html[data-omerta-skin="retro"] #tab-business .business-movements li {grid-template-columns:minmax(0,1fr) auto}
+  html[data-omerta-skin="retro"] #tab-business .business-movements time {grid-column:1/-1}
+}
+
+/* Passive fronts stay separate from the production desk and its cash ledger. */
+html[data-omerta-skin="retro"] #tab-empire .retro-front-office {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-empire .retro-front-office h2 {margin:3px 0 8px;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-front-office dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-front-office dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-front-office dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-front-office dd {font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-front-office dl > div:nth-child(2) dd {color:#f3d7a3}
+.retro-empire-note {margin:8px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-front-office nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-front-office button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-empire.retro-empire [data-retro-empire-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-empire.retro-empire :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-empire.retro-empire .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+
+/* Port dispatch. Fleet state is read from the native server board. */
+html[data-omerta-skin="retro"] #tab-port .retro-harbor-control {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-port .retro-harbor-control h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-harbor-location {margin:6px 0 8px;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-harbor-control dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-harbor-control dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-harbor-control dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-harbor-control dd {font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-harbor-control dl > div:last-child dd {color:#f3d7a3}
+.retro-harbor-control nav {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-block-start:8px}
+.retro-harbor-control button {min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-port.retro-port [data-retro-port-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-port.retro-port :is(button.act,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-port.retro-port .grid.wide {grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+html[data-omerta-skin="retro"] #tab-port.retro-port .row {flex-wrap:wrap}
+html[data-omerta-skin="retro"] #tab-port.retro-port .pt-route {width:min(100%,26rem)}
+@media(max-width:540px) {.retro-harbor-control nav {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Crew dispatch. Membership and message controls stay with the native crew board. */
+html[data-omerta-skin="retro"] #tab-crew .retro-crew-dispatch {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-crew .retro-crew-dispatch h2 {margin:3px 0 0;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+.retro-crew-status {margin:6px 0 8px;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-crew-dispatch dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-crew-dispatch dl > div {background:#152012;border:1px solid #768960;border-radius:4px;padding:8px;min-width:0}
+.retro-crew-dispatch dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-crew-dispatch dd {font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);color:var(--retro-green);margin:2px 0 0;overflow-wrap:anywhere}
+.retro-crew-dispatch nav {display:flex;flex-wrap:wrap;gap:6px;margin-block-start:8px}
+.retro-crew-dispatch button {flex:1;min-height:44px;padding:4px 6px;border:1px solid #a59473;border-radius:4px;
+  background:var(--retro-key);color:var(--retro-fg);font:700 12px/1.2 var(--retro-mono);cursor:pointer}
+html[data-omerta-skin="retro"] #tab-crew.retro-crew :is([data-retro-crew-target],#crew-say,#crew-name) {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-crew.retro-crew :is(button.act,input,select) {min-height:44px;max-width:100%}
+html[data-omerta-skin="retro"] #tab-crew.retro-crew #crew-room {padding:8px;background:#121c12;border:1px solid #768960;border-radius:4px;overflow-wrap:anywhere}
+
+/* Capital Desk. The account strip is separate from any wallet or chain transaction. */
+html[data-omerta-skin="retro"] #capital-overview.retro-capital {
+  border-color:#b19e78;border-top:3px solid #cab48a;border-radius:6px;background:#171d14;
+}
+html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-desk__head {background:var(--retro-metal);row-gap:10px}
+html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-desk__title {color:#f3d7a3}
+.retro-capital-account {padding:clamp(10px,2vw,18px);background:#1d2419;border-block:1px solid #8d805e}
+.retro-capital-account h3 {margin:0 0 6px;color:#f3d7a3}
+.retro-capital-account dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.retro-capital-account dl > div {padding:8px;min-width:0;background:#152012;border:1px solid #768960;border-radius:4px}
+.retro-capital-account dt {font:700 10px/1.2 var(--retro-mono);color:#cad6bf;text-transform:uppercase}
+.retro-capital-account dd {margin:2px 0 0;color:var(--retro-green);font:700 clamp(12px,3vw,17px)/1.3 var(--retro-mono);overflow-wrap:anywhere}
+.retro-capital-account p {margin:7px 0 0;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-nav a {
+  min-height:44px;align-content:center;text-align:center;background:var(--retro-key);border-color:#a59473;color:var(--retro-fg)
+}
+@media(max-width:540px) {
+  html[data-omerta-skin="retro"] #capital-overview.retro-capital .capital-nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+}
+
+html[data-omerta-skin="retro"] #tab-scores .retro-score-ops {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] #tab-scores .retro-score-ops h2 {margin:3px 0 8px;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+html[data-omerta-skin="retro"] #tab-scores .retro-score-ops nav {grid-template-columns:repeat(3,minmax(0,1fr))}
+html[data-omerta-skin="retro"] #tab-scores.retro-scores [data-retro-scores-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] #tab-scores.retro-scores :is(button.act,input,select) {min-height:44px;max-width:100%}
+
+html[data-omerta-skin="retro"] :is(#tab-law,#tab-pen,#tab-discover,#tab-wire,#tab-boxing,#tab-stable,#tab-speakeasy,#tab-races,#tab-den,#tab-kitchen,#tab-life,#tab-pvp,#tab-city,#tab-store) .retro-dossier {
+  padding:clamp(12px,2vw,20px);margin-block:0 12px;border:1px solid #b19e78;
+  border-top:3px solid #cab48a;border-radius:6px;background:var(--retro-metal);scroll-margin-top:125px;
+}
+html[data-omerta-skin="retro"] :is(#tab-law,#tab-pen,#tab-discover,#tab-wire,#tab-boxing,#tab-stable,#tab-speakeasy,#tab-races,#tab-den,#tab-kitchen,#tab-life,#tab-pvp,#tab-city,#tab-store) .retro-dossier h2 {margin:3px 0 8px;color:#f3d7a3;font-size:clamp(20px,3vw,32px);letter-spacing:0}
+html[data-omerta-skin="retro"] .retro-dossier dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+html[data-omerta-skin="retro"] .retro-dossier nav {display:flex;flex-wrap:wrap}
+.retro-dossier nav button {flex:1}
+.retro-dossier-meter {display:grid;gap:4px;margin-top:10px;color:#e4ce9d;font:700 12px/1.3 var(--retro-mono)}
+.retro-dossier-meter meter {display:block;width:100%;height:12px}
+html[data-omerta-skin="retro"] [data-retro-dossier-target] {scroll-margin-top:125px}
+html[data-omerta-skin="retro"] :is(#tab-law,#tab-pen,#tab-discover,#tab-wire,#tab-boxing,#tab-stable,#tab-speakeasy,#tab-races,#tab-den,#tab-kitchen,#tab-life,#tab-pvp,#tab-city,#tab-store):has(.retro-dossier) :is(button.act,select,input:not([type="checkbox"])) {min-height:44px;max-width:100%}
+
+html[data-omerta-skin="retro"] :is(.retro-player-switchboard,.retro-wire-room,.retro-fight-office,.retro-stable-office,.retro-nightlife-office,.retro-race-pit,.retro-kitchen-control,.retro-progress-console,.retro-protection-board,.retro-city-wire,.retro-store-counter) dl {grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:420px) {
+  html[data-omerta-skin="retro"] :is(.retro-player-switchboard,.retro-wire-room,.retro-fight-office,.retro-stable-office,.retro-nightlife-office,.retro-race-pit,.retro-kitchen-control,.retro-progress-console,.retro-protection-board,.retro-city-wire,.retro-store-counter) dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+html[data-omerta-skin="retro"] :is(#tab-boxing,#tab-stable):has(.retro-dossier) input {width:min(100%,14rem)}
+html[data-omerta-skin="retro"] :is(#tab-boxing,#tab-stable):has(.retro-dossier) [data-train] {margin-block:3px}
+
+.retro-nightlife-office dd {overflow-wrap:anywhere}
+.retro-club-note {margin:6px 0 0;color:#e4ce9d;font:700 12px/1.4 var(--retro-mono)}
+
+html[data-omerta-skin="retro"] #tab-races .retro-race-pit {
+  border-top-color:#d3a152;background:repeating-linear-gradient(95deg,#24271977 0 2px,transparent 2px 8px),var(--retro-metal);
+}
+html[data-omerta-skin="retro"] #tab-den .retro-den-board {border-top-color:#b090a5;background:linear-gradient(120deg,#362833,#171b17 80%)}
+html[data-omerta-skin="retro"] #tab-den .retro-den-board h2 {color:#f1d9dc}
+.retro-den-rules {margin:0 0 8px;color:#e0d6cc;font-size:13px}
+.retro-den-range {margin:0;padding:7px 9px;border:1px solid #887287;border-radius:3px;font:700 12px/1.45 var(--retro-mono);color:#f1d9dc}
+html[data-omerta-skin="retro"] #tab-races:has(.retro-race-pit) .card .row {flex-wrap:wrap}
+
+html[data-omerta-skin="retro"] #tab-kitchen .retro-kitchen-control {border-top-color:#b5be78;background:repeating-linear-gradient(0deg,#25311e55 0 1px,transparent 1px 12px),var(--retro-metal)}
+.retro-kitchen-heat {margin:8px 0 0;font:700 12px/1.4 var(--retro-mono);color:#e4ce9d}
+
+/* Fieldwork keeps its native state machine and uses the original controls and redactions. */
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork {
+  --journal-muted:#c3bd9e;--journal-line:#70684d;--journal-paper:#22251f;--journal-lamp:#d9f5ad;
+  --fw-ink:#eee8d2;--fw-paper:#151915;border-color:var(--journal-line);box-shadow:0 4px 0 #0d100d;
+}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast {
+  border-bottom:3px double #bca772;min-height:180px;padding:24px;
+  background:linear-gradient(90deg,#141912 8%,#141912b0 63%,#14191258),url('/art/city-neighborhood-v2.png') center 46% / cover;
+}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast span {font:700 11px var(--retro-mono);color:var(--journal-lamp);letter-spacing:.12em}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast h1 {font-size:clamp(25px,5vw,39px)}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-toolbar {background:var(--retro-metal);border-color:var(--journal-line)}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork button {color:#f1e7ce;background:#34382b;border-color:#8c7f5b;font-family:var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork button:hover:not(:disabled) {background:#4b4c36;border-color:#ccb779}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-toolbar button[aria-pressed="true"] {color:#172115;background:var(--journal-lamp);border-color:#c7e990}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork :focus-visible {outline-color:#e1f5a7}
+html[data-omerta-skin="retro"] #tab-fieldwork .world-fieldwork :is(h2,h3) {color:#f4e5bd}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-intro p,.fieldwork-empty,.fieldwork-blockers,.fieldwork-materials span,.fieldwork-choices small) {color:var(--journal-muted)}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-card,.fieldwork-item,.fieldwork-node,.fieldwork-choices > div,.fieldwork-next-lead,.fieldwork-confirm > div) {
+  background:var(--journal-paper);border-color:var(--journal-line);color:var(--fw-ink);box-shadow:0 2px 0 #0c100b;
+}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-cost,.fieldwork-case,.fieldwork-empty) {border-color:var(--journal-line)}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-stamp,.fieldwork-progress,.fieldwork-clue) {color:var(--journal-lamp)}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-stamp,.fieldwork-clue) {background:#242d20;border-color:#74885b}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-dialogue,.fieldwork-consequence) {background:#302b21;color:#efdfb3;border-color:#ba9961}
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-dialogue cite {color:#e7c88d}
+@media (max-width:640px) {
+  html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-mast {min-height:0;padding:16px}
+  html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-toolbar,.fieldwork-body) {padding:11px}
+}
+
+html[data-omerta-skin="retro"] #tab-fieldwork .fieldwork-notice:not(.fieldwork-notice--error) {color:#e4f0c8;background:#283423;border-color:#70885a}
+html[data-omerta-skin="retro"] #tab-fieldwork :is(.fieldwork-notice--error,.fieldwork-pane-error) {color:#ffdacf;background:#411f19;border-color:#a86a52}
+
+html[data-omerta-skin="retro"] #tab-life .retro-progress-console {border-top-color:#c3a77e;background:linear-gradient(125deg,#3b3222,#232a20 72%)}
+html[data-omerta-skin="retro"] #tab-life:has(.retro-progress-console) [data-retro-dossier-target] {overflow-wrap:anywhere}
+html[data-omerta-skin="retro"] #tab-life:has(.retro-progress-console) :is([data-learn],[data-respec1]) {margin-block:4px}
+
+html[data-omerta-skin="retro"] #tab-pvp .retro-protection-board {border-top-color:#b7ad8f;background:linear-gradient(125deg,#2c312a,#21221a 72%)}
+.retro-shelter-note {margin:9px 0 3px;color:#efdbc0;font-size:13px}
+
+/* Keeps the native case renderer, permissions and posted actions. */
+html[data-omerta-skin="retro"] #tab-desk .content-desk {
+  --om-action-primary:#d5eda1;--om-text-primary:#f3e2bb;--om-text-secondary:#e8daba;
+  --om-text-muted:#c6bc9b;--om-border-strong:#91815e;--om-border-subtle:#5d5943;
+  --om-surface-sunken:#171c17;--om-surface-panel:#282d22;
+  border-top:3px double #c7ad79;box-shadow:0 4px 0 #0d110d;
+}
+html[data-omerta-skin="retro"] #tab-desk .desk-mast {
+  background:repeating-linear-gradient(0deg,#34352955 0 1px,transparent 1px 7px),linear-gradient(110deg,#403322,#1d2b1c);
+}
+html[data-omerta-skin="retro"] #tab-desk .desk-kicker {font-family:var(--retro-mono)}
+html[data-omerta-skin="retro"] #tab-desk .desk-summary {gap:4px;padding:6px;background:#151a14}
+html[data-omerta-skin="retro"] #tab-desk .desk-summary > div {border:1px solid #727857;border-radius:3px;background:#253022}
+html[data-omerta-skin="retro"] #tab-desk .desk-summary b {color:#e0f5b0}
+html[data-omerta-skin="retro"] #tab-desk .desk-nav {gap:5px;padding:7px}
+html[data-omerta-skin="retro"] #tab-desk .desk-nav button {min-width:0;flex:1;min-height:44px;border:1px solid #857655;border-radius:3px;background:#2e3226}
+html[data-omerta-skin="retro"] #tab-desk .desk-nav button.on {background:#cfe7a3;color:#1a2618}
+html[data-omerta-skin="retro"] #tab-desk .desk-nav button::after {display:none}
+html[data-omerta-skin="retro"] #tab-desk .content-desk :focus-visible {outline:2px solid #f1dd96;outline-offset:-3px}
+@media(max-width:540px){
+  html[data-omerta-skin="retro"] #tab-desk .desk-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  html[data-omerta-skin="retro"] #tab-desk .desk-mast {padding:14px}
+}
+
+html[data-omerta-skin="retro"] #tab-city .retro-city-wire {border-top-color:#a4bc98;background:repeating-linear-gradient(0deg,#252b2155 0 1px,transparent 1px 5px),linear-gradient(120deg,#383423,#222d23)}
+html[data-omerta-skin="retro"] #tab-city:has(.retro-city-wire) [data-retro-dossier-target] {overflow-wrap:anywhere}
+
+/* The existing world projection is a desk, never an avatar or movement mode. */
+html[data-omerta-skin="retro"] #tab-world .world-board {--world-lamp:#e1f4ac;--world-metal:#2c3327}
+html[data-omerta-skin="retro"] #tab-world .world-heading {
+  margin-bottom:0;padding:clamp(12px,3vw,23px);border:1px solid #9b8c63;border-top:3px double #c6ae73;border-radius:6px 6px 0 0;
+  background:repeating-linear-gradient(0deg,#2d382655 0 1px,transparent 1px 7px),linear-gradient(115deg,#343c2a,#24251d);
+}
+html[data-omerta-skin="retro"] #tab-world .world-heading .dim {font:700 11px/1.35 var(--retro-mono);color:var(--world-lamp);letter-spacing:.08em}
+html[data-omerta-skin="retro"] #tab-world .world-heading h2 {font-size:clamp(25px,4vw,42px);color:#f2e2b1}
+html[data-omerta-skin="retro"] #tab-world .world-summary {
+  margin-bottom:12px;padding:9px 12px;gap:6px 16px;border:1px solid #5c654a;background:#1b2519;border-radius:0 0 6px 6px;
+  color:var(--world-lamp);font:700 12px/1.4 var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #tab-world :is(.world-card,.world-notice) {border-radius:5px;border-color:#71694d;background:#22261f}
+html[data-omerta-skin="retro"] #tab-world :is(.world-notice,[role='status'].world-card) {border-left:3px solid #d1ac66}
+html[data-omerta-skin="retro"] #tab-world .world-entry {border-color:#5c5844}
+html[data-omerta-skin="retro"] #tab-world .world-command {padding:7px 9px;border-color:#a49165;background:var(--world-metal)}
+html[data-omerta-skin="retro"] #tab-world .world-command-heading small {color:#e4d6aa}
+html[data-omerta-skin="retro"] #tab-world .world-command-heading .world-ready {color:var(--world-lamp)}
+html[data-omerta-skin="retro"] #tab-world .world-board :is(button,summary) {min-height:44px}
+html[data-omerta-skin="retro"] #tab-world .world-board :focus-visible {outline:2px solid #e6d789;outline-offset:2px}
+@media(max-width:540px){html[data-omerta-skin="retro"] #tab-world .world-columns{gap:9px}html[data-omerta-skin="retro"] #tab-world .world-card{padding:12px}}
+
+html[data-omerta-skin="retro"] #tab-store .retro-store-counter, html[data-omerta-skin="retro"] #tab-deck .retro-tools-mast {border-top:3px solid #bfa877;background:var(--retro-metal)}
+html[data-omerta-skin="retro"] #tab-deck .retro-tools-mast {margin-bottom:12px}
+html[data-omerta-skin="retro"] #tab-deck .retro-tools-heading {margin:0 0 6px;color:#ecd4a2;font-size:clamp(20px,3vw,31px)}
+html[data-omerta-skin="retro"] #tab-deck :is(select,input,textarea,.retro-tools-submit) {min-height:44px;max-width:100%}
+@media(max-width:540px){html[data-omerta-skin="retro"] #tab-deck select{display:block;width:100%;margin-bottom:6px}}
+
+/* ── Shared Retro Instrument System (Xbox 2002 entry + Winamp 2002 workspace) ── */
+html[data-omerta-skin="retro"] body {
+  background: #0e130d;
+  color: var(--retro-fg);
+}
+
+/* Top bar actions, vitals instrument strip, menu drawer, live wire rack & mobile thumb bar */
+html[data-omerta-skin="retro"] #screen-main #top .act,
+html[data-omerta-skin="retro"] #screen-main #game-menu > summary {
+  background: var(--retro-key);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 4px;
+  color: var(--retro-fg);
+  font-family: var(--retro-mono);
+  font-weight: 600;
+  box-shadow: inset 0 1px #e2d1ae38, inset 0 -2px #0a0c0899;
+}
+html[data-omerta-skin="retro"] #screen-main #top .act:hover,
+html[data-omerta-skin="retro"] #screen-main #game-menu > summary:hover {
+  background: linear-gradient(#746853,#434031 18%,#2c3324 62%,#1b2016);
+  border-color: #bfa980;
+  color: #fff5dd;
+}
+html[data-omerta-skin="retro"] #screen-main #top .act[aria-expanded="true"],
+html[data-omerta-skin="retro"] #screen-main #game-menu[open] > summary {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d7eeb1;
+}
+html[data-omerta-skin="retro"] #screen-main #btn-jump::after {
+  border-color: #7c8e63;
+  background: #121b11;
+  color: var(--retro-green);
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-main #vitals {
+  background: linear-gradient(180deg, #1b2218, #121811);
+  border-bottom: 1px solid #6b634b;
+  box-shadow: inset 0 1px #d7c79f24, inset 0 -2px #090c08;
+  color: #c5cbb5;
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .v-cash {
+  color: var(--retro-green);
+  font-family: var(--retro-mono);
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-shadow: 0 0 12px #b6e87838;
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .v-i b {
+  color: var(--retro-brass);
+  font-family: var(--retro-mono);
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #game-menu-content,
+html[data-omerta-skin="retro"] #screen-main #wirepanel {
+  background: linear-gradient(165deg, #2d2c22, #181d16 55%, #121711);
+  border: 1px solid #968767;
+  border-top: 3px solid #bfa97e;
+  border-radius: 6px;
+  box-shadow: inset 0 1px #ecd7a828, 0 18px 46px #000c;
+}
+html[data-omerta-skin="retro"] #screen-main #game-menu-content .game-menu-label {
+  color: var(--retro-brass);
+  font-family: var(--retro-mono);
+  letter-spacing: .12em;
+}
+html[data-omerta-skin="retro"] #screen-main #game-menu-content :is(.act, a.act) {
+  background: var(--retro-key);
+  border: 1px solid #7f7156;
+  color: var(--retro-fg);
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-main #game-menu-content :is(.act, a.act):hover {
+  background: #333f2a;
+  border-color: #b4c887;
+  color: #f6ecd2;
+}
+html[data-omerta-skin="retro"] #screen-main #retro-switch-classic {
+  border-color: #8f9e6f;
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #wiretabs .wtab {
+  background: var(--retro-key);
+  border: 1px solid #75694f;
+  color: var(--retro-muted);
+  font-family: var(--retro-mono);
+  min-height: 40px;
+}
+html[data-omerta-skin="retro"] #screen-main #wiretabs .wtab.on {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d4edac;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #feedfilter .ffchip {
+  background: #161e14;
+  border: 1px solid #637351;
+  color: #ced9be;
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-main .wpane {
+  background: #111710;
+  border: 1px solid #535f45;
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] #screen-main #bnav {
+  background: linear-gradient(180deg, #27291f, #141812);
+  border-top: 2px solid #968767;
+  box-shadow: inset 0 1px #e4d1a52e, 0 -8px 24px #000a;
+}
+html[data-omerta-skin="retro"] #screen-main #bnav button {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #c7bfaa;
+  font-family: var(--retro-mono);
+  font-weight: 600;
+}
+html[data-omerta-skin="retro"] #screen-main #bnav button.on {
+  background: linear-gradient(180deg, #324326, #1d2817);
+  border-color: #93b36f;
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #bnav button.on::before {
+  height: 3px;
+  background: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #tabart {
+  border: 1px solid #8f8061;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 2px #131710, 0 4px 14px #0006;
+}
+html[data-omerta-skin="retro"] #screen-main #operation-desk {
+  background: var(--retro-metal);
+  border: 1px solid #9b8c6b;
+  border-inline-start: 4px solid var(--retro-brass);
+  border-radius: 5px;
+  box-shadow: inset 0 1px #ead7ac2a, 0 4px 12px #0006;
+}
+html[data-omerta-skin="retro"] #screen-main #operation-desk #coach .go {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border: 1px solid #f2ca87;
+  font-family: var(--retro-mono);
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #ux-screen-tools > summary,
+html[data-omerta-skin="retro"] #screen-main .noir-foldable {
+  border-color: #74694f;
+  background: #181e15;
+}
+html[data-omerta-skin="retro"] #screen-main .noir-panel-toggle {
+  color: #dfd2b1;
+  font-family: var(--retro-mono);
+}
+
+/* Global Winamp/steel workspace cards, rack headings, buttons, inputs, tables, chips & meters */
+html[data-omerta-skin="retro"] #screen-main #tabbodies > .tab > h2,
+html[data-omerta-skin="retro"] #screen-main #tabbodies > .tab > section > h2 {
+  color: #f3dcab;
+  border-bottom: 1px solid #5d5440;
+  padding-bottom: 6px;
+  margin: 22px 0 12px;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card {
+  background: linear-gradient(165deg, #272b21 0%, #191e16 66%, #141912 100%);
+  border: 1px solid #73684e;
+  border-top-color: #968766;
+  border-radius: 5px;
+  padding: 16px 18px;
+  box-shadow: inset 0 1px #ebd7a920, 0 3px 10px #0005;
+  overflow-wrap: anywhere;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card:hover {
+  border-color: #a69671;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card > .t {
+  color: #f6e7c4;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card.threat,
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card[style*="var(--blood)"],
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card[style*="var(--bad)"] {
+  background: linear-gradient(165deg, #35211d 0%, #211613 68%, #18110f 100%);
+  border-color: #b06758;
+  border-inline-start: 4px solid #e58372;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card[style*="var(--neon)"],
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card[style*="var(--gold)"] {
+  border-color: #b79c66;
+  border-inline-start: 4px solid var(--retro-brass);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card.felt {
+  background: linear-gradient(165deg, #212b1f 0%, #161f16 65%, #111812 100%);
+  border: 1px solid #758761;
+  border-top: 2px solid #a8be82;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .card.felt > h2 {
+  margin-top: 4px;
+  border-bottom-color: #546647;
+  color: #e6f5c4;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act,
+html[data-omerta-skin="retro"] #screen-main .modal .act {
+  min-height: 44px;
+  padding: 8px 13px;
+  border: 1px solid #968666;
+  border-radius: 4px;
+  background: var(--retro-key);
+  color: var(--retro-fg);
+  font: 600 12px/1.3 var(--retro-mono);
+  box-shadow: inset 0 1px #e2d1ae30, inset 0 -2px #0b0d0985;
+  cursor: pointer;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act:hover:not(:disabled):not([aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main .modal .act:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: linear-gradient(#746853,#434031 18%,#2c3324 62%,#1b2016);
+  border-color: #c9b485;
+  color: #fff6df;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act:is(.prime,.cta,[data-operation-primary]):not(:disabled):not([aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main .modal .act:is(.prime,.cta):not(:disabled):not([aria-disabled="true"]) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+  box-shadow: inset 0 2px #fff2c8a8, inset 0 -2px #7e572f;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act:is(.prime,.cta,[data-operation-primary]):hover:not(:disabled):not([aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main .modal .act:is(.prime,.cta):hover:not(:disabled):not([aria-disabled="true"]) {
+  background: linear-gradient(#ffebb8,#dfb070 60%,#c18944);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act.risk:not(:disabled):not([aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act[style*="var(--blood)"]:not(:disabled):not([aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act[style*="var(--bad)"]:not(:disabled):not([aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main .modal .act.risk:not(:disabled):not([aria-disabled="true"]) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .act.nosbtn.armed:not(:disabled) {
+  background: var(--retro-phosphor);
+  border-color: #daf3b2;
+  color: #14210c;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies button:is(:disabled,[aria-disabled="true"]),
+html[data-omerta-skin="retro"] #screen-main .modal button:is(:disabled,[aria-disabled="true"]) {
+  background: #171b14;
+  border-color: #4d483b;
+  color: #a39a86;
+  opacity: .78;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies input:not([type=checkbox]):not([type=radio]):not([type=range]),
+html[data-omerta-skin="retro"] #screen-main #tabbodies select,
+html[data-omerta-skin="retro"] #screen-main #tabbodies textarea,
+html[data-omerta-skin="retro"] .modal :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {
+  min-height: 44px;
+  max-width: 100%;
+  background: #0f150f;
+  border: 1px solid #6e805a;
+  border-radius: 4px;
+  color: #f1e6cd;
+  font-family: var(--retro-mono);
+  box-shadow: inset 0 2px 6px #0009;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies select option,
+html[data-omerta-skin="retro"] .modal select option {
+  background: #141a13;
+  color: #f1e6cd;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .sect {
+  border: 1px solid #74694f;
+  border-radius: 5px;
+  background: #171d15;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .sect > summary {
+  background: var(--retro-key);
+  color: #f0e0bc;
+  font-family: var(--retro-mono);
+  border-bottom: 1px solid #59503d;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .sect > summary h2 {
+  color: #f4e1b7;
+  font-family: var(--retro-mono);
+  font-size: 14px;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies :is(table,.mkt-table) {
+  background: #131912;
+  border: 1px solid #616d52;
+  border-radius: 4px;
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies th {
+  background: #22291e;
+  color: var(--retro-brass);
+  border-color: #545f47;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies td {
+  border-color: #3f4835;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies :is(.chip,.pilltag) {
+  font: 700 10.5px/1.3 var(--retro-mono);
+  letter-spacing: .04em;
+  background: #151e13;
+  border: 1px solid #6f825b;
+  color: #dce9c4;
+  border-radius: 3px;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .chip.good {
+  background: #1a2b14;
+  border-color: #93bd6c;
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .chip.bad {
+  background: #361b17;
+  border-color: #c26d5f;
+  color: #ffb7aa;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .chip.cold {
+  background: #16242b;
+  border-color: #6a92a6;
+  color: #c0e0f0;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .bar {
+  background: #0e140e;
+  border: 1px solid #59694a;
+  border-radius: 3px;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .bar i {
+  background: linear-gradient(90deg, #88b55d, #d1f69b);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .bar.tug i {
+  background: var(--retro-amber);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .pc {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  min-height: 46px;
+  margin-inline-end: 6px;
+  border: 1px solid #c9b588;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #2e3325, #181d15);
+  color: #fff2ce;
+  font: 700 15px/1 var(--retro-mono);
+  box-shadow: inset 0 1px #f3dfb042, 0 2px 5px #0006;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .pc.down {
+  border-color: #778a5f;
+  background: repeating-linear-gradient(45deg, #1b2718 0 4px, #121a11 4px 8px);
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies .row {
+  flex-wrap: wrap;
+}
+html[data-omerta-skin="retro"] #screen-main #tabbodies a {
+  color: #f3cc80;
+}
+
+/* Shared modals, quick-jump palette, toast & brag banner */
+html[data-omerta-skin="retro"] .modal-bg {
+  background: rgba(6, 10, 6, .78);
+}
+html[data-omerta-skin="retro"] .modal {
+  background: var(--retro-metal);
+  border: 2px solid #a69572;
+  border-top: 3px solid #d2bd92;
+  border-radius: 6px;
+  color: var(--retro-fg);
+  box-shadow: inset 0 1px #f2dfb33b, 0 24px 64px #000c;
+}
+html[data-omerta-skin="retro"] .modal h2 {
+  color: #f5dfb0;
+  font-family: var(--retro-mono);
+  letter-spacing: .08em;
+}
+html[data-omerta-skin="retro"] .modal dt {
+  color: var(--retro-green);
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #jump-list .jump-row {
+  background: #1a2117;
+  border-color: #6b7b59;
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] #jump-list .jump-row:hover,
+html[data-omerta-skin="retro"] #jump-list .jump-row.first {
+  background: #283622;
+  border-color: #a9cc7a;
+}
+html[data-omerta-skin="retro"] #jump-list .jump-row[aria-current="page"] {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d7eeb1;
+}
+html[data-omerta-skin="retro"] #jump-list .jump-row[aria-current="page"] small {
+  color: #26361b;
+}
+html[data-omerta-skin="retro"] #toast {
+  background: linear-gradient(180deg, #25331e, #151e12);
+  border: 1px solid #9cc270;
+  border-radius: 5px;
+  color: #edf9d2;
+  font-family: var(--retro-mono);
+  box-shadow: 0 12px 32px #000b;
+}
+html[data-omerta-skin="retro"] #toast .ti {
+  background: var(--retro-green);
+  color: #14210c;
+}
+html[data-omerta-skin="retro"] #toast.bad {
+  background: linear-gradient(180deg, #43201b, #261210);
+  border-color: #d47b6a;
+  color: #ffdfd8;
+}
+
+/* Character intake (#screen-create) and signal-lost recovery (#screen-down) */
+html[data-omerta-skin="retro"] #screen-create,
+html[data-omerta-skin="retro"] #screen-down {
+  max-width: 620px;
+  margin: clamp(20px, 6vh, 64px) auto;
+  padding: clamp(20px, 4vw, 34px);
+  border: 1px solid #a2906d;
+  border-top: 3px solid #d1bb8e;
+  border-radius: 7px;
+  background: var(--retro-metal);
+  box-shadow: inset 0 0 0 3px #161912, 0 20px 56px #000b;
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] #screen-create .artifact-kicker {
+  color: var(--retro-green);
+  font: 700 11px/1.4 var(--retro-mono);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+html[data-omerta-skin="retro"] #screen-create h1,
+html[data-omerta-skin="retro"] #screen-down h1 {
+  color: #f3e6bd;
+  text-shadow: 0 0 18px #c5ee7b40, 0 3px 0 #141a12;
+  letter-spacing: .06em;
+}
+html[data-omerta-skin="retro"] #screen-create input {
+  width: 100%;
+  min-height: 48px;
+  background: #0f160f;
+  border: 1px solid #768a60;
+  border-radius: 4px;
+  color: var(--retro-green);
+  font-family: var(--retro-mono);
+  padding: 10px 12px;
+  box-shadow: inset 0 2px 6px #0009;
+}
+html[data-omerta-skin="retro"] #screen-create #btn-create {
+  min-height: 48px;
+  background: var(--retro-phosphor);
+  border: 1px solid #dcf3b3;
+  color: #14210c;
+  font: 700 14px/1.3 var(--retro-mono);
+  box-shadow: inset 0 1px #f3fcd9, inset 0 -2px #586d3999;
+}
+html[data-omerta-skin="retro"] #screen-create #btn-create:hover {
+  background: #def4b2;
+}
+html[data-omerta-skin="retro"] #screen-down #btn-down-retry {
+  min-height: 46px;
+  background: var(--retro-amber);
+  border: 1px solid #f4cc8a;
+  color: #1f1608;
+  font: 700 13px/1.3 var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-create :is(input,button,summary,a):focus-visible,
+html[data-omerta-skin="retro"] #screen-down :is(button,a):focus-visible,
+html[data-omerta-skin="retro"] .modal :is(input,select,textarea,button,a,summary):focus-visible {
+  outline: 3px solid #e6f7bd;
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  html[data-omerta-skin="retro"] #screen-main #tabbodies .card { padding: 14px; }
+  html[data-omerta-skin="retro"] #screen-main #tabbodies .act { max-width: 100%; }
+  html[data-omerta-skin="retro"] #screen-create,
+  html[data-omerta-skin="retro"] #screen-down { margin: 16px 12px; padding: 18px 16px; }
+}
+
+/* ── Batch 2: Big Scores, Law & Pen, Wire & Discover, and Venues Polish ── */
+html[data-omerta-skin="retro"] #screen-main #tab-scores #hj-preview {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  border: 1px solid #8f8060;
+  border-radius: 5px;
+  margin-bottom: 10px;
+  box-shadow: 0 4px 12px #0006;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores :is(#hj-job,#hj-role,#hj-biz,#cv-to,#cv-good0,#cv-qty0) {
+  margin: 4px 6px 4px 0;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores :is([data-do="POST /v1/heist"],[data-do="POST /v1/heists/fence"],[data-heistdo^="execute:"],#hj-plan,#cv-open,#cv-depart,[data-convoy-collect]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+  box-shadow: inset 0 2px #fff2c8a8, inset 0 -2px #7e572f;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores :is([data-heistdo^="rat:"],[data-ambush]):not(:disabled) {
+  opacity: 1 !important;
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-scores .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-law .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-pen .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-wire .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-discover .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-speakeasy .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-boxing .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-stable .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-races .card .act,
+html[data-omerta-skin="retro"] #screen-main #tab-den .card .act {
+  margin: 4px 6px 4px 0;
+}
+
+/* Law & Pen action emphasis and readable thresholds */
+html[data-omerta-skin="retro"] #screen-main #tab-law .ricobar {
+  height: 18px;
+  border-color: #778762;
+  background: #0d130d;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-law :is([data-do="POST /v1/law/retainer"],[data-do="POST /v1/law/bribe"],[data-do="POST /v1/law/plea"],[data-do="POST /v1/law/envelope"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-law :is(#flip-go,[data-do="POST /v1/law/trial"]):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-pen :is([data-do="POST /v1/pen/work"],#pen-buyout):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-pen :is([data-do="POST /v1/pen/break"],[data-pengo],[data-penplan],[data-shank],[data-penrat]):not(:disabled) {
+  opacity: 1 !important;
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+
+/* Wire & Discover controls */
+html[data-omerta-skin="retro"] #screen-main #tab-wire :is([data-secpay],[data-do="POST /v1/wire/sweep"],#wire-trace,#wire-tap-go,#wire-dossier-go):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-discover :is(#mentor-claim,[data-maccept],[data-ask]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-wire [data-secexpose]:not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-discover #lfg-toggle:not(:disabled) {
+  border-color: #a6cb75;
+}
+
+/* Venues: Speakeasy, Boxing, Stable, Races, The Den */
+html[data-omerta-skin="retro"] #screen-main #tab-speakeasy :is([data-do="POST /v1/speakeasy/collect"],#sp-open,[data-buy]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-boxing :is(#bx-sign,#bx-accept):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-stable :is(#st-buy,#st-stake):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-races :is([data-npc],#rc-gp):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-den :is(#dice-go,#num-go,#bj-go,#trk-go,#fight-a,#fight-b,[data-do="POST /v1/casino/blackjack/hit"],[data-do="POST /v1/casino/blackjack/stand"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-speakeasy [data-standover]:not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-boxing :is([data-fight],#bx-callout):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-stable [data-match]:not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-races [data-pinkrace]:not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt :is(input,select) {
+  margin: 4px 6px 4px 0;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt :is(#pk-limit,#fut-nom,#fut-nom2) {
+  min-width: 17rem;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-den .card.felt > img.ico.wide {
+  border: 1px solid #6b7d58;
+  border-radius: 4px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 540px) {
+  html[data-omerta-skin="retro"] #screen-main #tab-law .ricobar + .d {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  html[data-omerta-skin="retro"] :is(#tab-scores,#tab-wire,#tab-speakeasy,#tab-boxing,#tab-stable,#tab-races,#tab-den) :is(select,input:not([type=checkbox])) {
+    max-width: 100%;
+  }
+}
+
+/* Batch 3: Public boot contrast, Signal Lock, Task Puzzles, First Week & Path cards */
+html[data-omerta-skin="retro"] #screen-auth a.public-sale-banner strong {
+  background: linear-gradient(#ffe1a4,#d4a263 60%,#b77d3c);
+  color: #1b1305 !important;
+  border: 1px solid #f3cb88;
+  font-weight: 700;
+  text-shadow: none;
+}
+html[data-omerta-skin="retro"] #screen-main details.sect > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+html[data-omerta-skin="retro"] dialog.crime-minigame {
+  border: 1px solid var(--retro-chrome);
+  background: linear-gradient(180deg,#1a1f1b,#0e130f 56%,#090d0a);
+  box-shadow: inset 0 1px #e2edcb33, 0 24px 80px #000d;
+}
+html[data-omerta-skin="retro"] .crime-lock-eyebrow,
+html[data-omerta-skin="retro"] .crime-lock-stages li[aria-current] {
+  color: #cbe2a4;
+  border-color: #93bd60;
+}
+html[data-omerta-skin="retro"] .crime-lock-stages li.complete {
+  color: #b5e38c;
+  border-color: #77b152;
+}
+html[data-omerta-skin="retro"] .crime-lock-sequence span {
+  background: #0b110d;
+  border-color: #5b6d49;
+  color: #cbe2a4;
+  box-shadow: inset 0 1px #000;
+}
+html[data-omerta-skin="retro"] .crime-lock-sequence span.matched {
+  border-color: #93bd60;
+  color: #d9f4b2;
+  background: #142213;
+}
+html[data-omerta-skin="retro"] .crime-lock-begin:not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border: 1px solid #f3cb88;
+  font-weight: 700;
+  border-radius: 6px;
+}
+html[data-omerta-skin="retro"] .crime-lock-pad {
+  background: linear-gradient(#2d332c,#1c211c 56%,#141814);
+  border-color: #6b7d58;
+  color: #d7e8bc;
+  box-shadow: inset 0 1px #e2edcb29;
+}
+html[data-omerta-skin="retro"] .crime-lock-pad:not(:disabled):hover {
+  background: linear-gradient(#384233,#232b22);
+  border-color: #a6cb75;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog {
+  background: linear-gradient(180deg,#1a1f1b,#0f1410);
+  border-color: var(--retro-chrome);
+  color: var(--retro-fg);
+  box-shadow: inset 0 1px #e2edcb2e, 0 22px 70px #000d;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .task-puzzle-terms {
+  background: #0d140f;
+  border-left-color: #93bd60;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .act {
+  background: linear-gradient(#2d332c,#1d221d);
+  border-color: #5c6d4e;
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .act.prime:not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .task-puzzle-choice {
+  background: #121714;
+  border-color: #4f5f47;
+}
+html[data-omerta-skin="retro"] dialog.task-puzzle-dialog .task-puzzle-choice:has(:checked) {
+  border-color: #a6cb75;
+  background: #1a2619;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-start .start-first-week {
+  border: 1px solid #6b7d58;
+  background: linear-gradient(180deg,#181d18,#101410);
+  border-radius: 6px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-start .start-next-card {
+  border-color: #93bd60;
+  background: linear-gradient(180deg,#1d251b,#121812);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-start .retro-first-job-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  list-style-position: inside;
+  padding: 6px 10px;
+  margin: 8px 0;
+  background: #0d120e;
+  border: 1px solid #3f4b39;
+  border-radius: 4px;
+  color: #c7d9ad;
+  font-size: 12px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-streets [data-do="POST /v1/path"]:not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+
+/* Batch 4: District Atlas, Street Deeds, Streets drawers, Protection, Fieldwork, Desk, City & World */
+html[data-omerta-skin="retro"] #screen-main #tab-deeds :is(#deed-collect,#deed-list,#deed-upgrade,#deed-property-claim,#deed-property-travel,#deed-objective-travel,[data-deedbuy]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-streets :is([data-daily],[data-drill],[data-do="POST /v1/heist"],[data-gdbuy],[data-do="POST /v1/bank/deposit"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-pvp :is(#ct-post,[data-bounty-collect],[data-do*="safehouse"],[data-do*="bodyguard"],[data-bust]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-city :is([data-do="POST /v1/shipment/take"],[data-do^="POST /v1/shipment/commission"],[data-do^="POST /v1/travel/"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-deeds :is([data-shake]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-pvp :is(#fc-post,[data-fire],[data-jump]):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-pvp .card.threat {
+  border-color: #c26d5f;
+  background: linear-gradient(180deg,#2c1614,#1a0f0e);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-deeds :is(#deed-upgrade-title,#deed-reward-title) {
+  margin-top: 0;
+}
+@media (max-width: 540px) {
+  html[data-omerta-skin="retro"] #screen-main :is(#tab-deeds,#tab-pvp,#tab-streets,#tab-city,#tab-crew,#tab-family,#tab-profile,#tab-life,#tab-loans,#tab-market,#tab-kitchen,#tab-garage,#tab-port,#tab-estate,#tab-business,#tab-empire,#tab-store,#tab-portfolio,#tab-deck) :is(select,input:not([type=checkbox]),textarea) {
+    max-width: 100%;
+  }
+}
+
+/* Batch 6: Player Record, Progress, Loans, Market, Kitchen, Garage, Port, Estate, Business, Empire, Store, Capital Desk & Tools */
+html[data-omerta-skin="retro"] #screen-main #tab-profile :is(#prof-save,[data-learn],#link-privy,#link-x):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-life :is([data-learn],[data-do="POST /v1/respec"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-loans :is(#ln-offer,#ln-marker,[data-accept],[data-repay]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-market :is(#ex-list,#mkt-buy,#bo-post,[data-gbuy],[data-exbuy],[data-exorderfill],[data-bid],[data-buynow]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-kitchen :is([data-cook],[data-deal],[data-do="POST /v1/kitchen/collect"],[data-do="POST /v1/kitchen/cool"],#k-crew-hire):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-garage :is([data-do="POST /v1/garage/boost"],[data-craft],[data-ng-act]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-port :is(#pt-charter,#pt-run-go,[data-collect],[data-collect-run],[data-do^="POST /v1/port/"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-estate :is([data-buy-prop],[data-do^="POST /v1/estate/"],#est-bid-go):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-business :is([data-do^="POST /v1/business/"],[data-biz-act]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-empire :is([data-emp-buy],[data-do="POST /v1/empire/collect"],[data-do="POST /v1/empire/upkeep"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-store :is([data-plex],#pass-claim):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio :is(#wal-link,#wallet-connect,#wal-sign,[data-do^="POST /v1/window"],[data-do^="POST /v1/bonds/"]):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main :is(#tab-loans,#tab-market,#tab-kitchen,#tab-estate,#tab-portfolio) :is([data-excancel],[data-default],[data-scuttle],[data-do*="abandon"]):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-desk {
+  background: var(--retro-metal);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 6px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio :is(.capital-metric,.capital-readiness,.capital-launch) {
+  background: #121812;
+  border: 1px solid #49573f;
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-metric__value {
+  font-family: var(--retro-mono);
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-metric__value.is-money {
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio .capital-nav a {
+  background: var(--retro-key);
+  border: 1px solid #59604d;
+  color: var(--retro-fg);
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-deck :is(pre,#dk-out,#dk-body) {
+  background: #0d130e;
+  border: 1px solid #4d5d43;
+  color: #d6efb2;
+  font-family: var(--retro-mono);
+}
+
+/* Batch 5: Crew Dispatch, Family Switchboard drawers, and Public Share Cards (/u/:name, /beef/:a/:b) */
+html[data-omerta-skin="retro"] #screen-main #tab-crew :is(#crew-form,#crew-invite-btn,#crew-send,#crew-recruit,#crew-hit-set,[data-do^="POST /v1/crew/accept/"],[data-do="POST /v1/crew/objective/claim"],[data-do*="/accept"],#launch-invite-generate):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-family :is(#g-found,[data-join],[data-post],[data-do="POST /v1/territory/collect"],#terr-establish,#trib-go,#tribo-go,#pact-go,[data-pactaccept],#sov-build,[data-sovup],[data-sovkeep],[data-do="POST /v1/sov/collect"],#com-vote,#com-propose,#com-ticker-cast,[data-do="POST /v1/gangs/foundation"],[data-do^="POST /v1/gangs/charter/"],[data-do="POST /v1/gangs/vanity/seal"],#crest-go,#fam-rename-go):not(:disabled) {
+  background: var(--retro-amber);
+  color: #1f1608;
+  border-color: #f3cb88;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-crew :is(#crew-hit-fund,[data-do^="DELETE /v1/crew/member/"],[data-do="POST /v1/crew/leave"],[data-do="DELETE /v1/crew/target"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-family :is([data-claim],#war-go,[data-pactbreak],[data-sovsiege],[data-do="POST /v1/gangs/leave"],[data-do="POST /v1/commission/veto"],#terr-raid-go):not(:disabled) {
+  background: linear-gradient(#61302a,#3d1d19 52%,#2a1310);
+  border-color: #c26d5f;
+  color: #ffe2dc;
+}
+html[data-omerta-skin="retro"] #screen-main #tab-crew #crew-room {
+  background: #0d130e;
+  border: 1px solid #3f4b39;
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-family: var(--retro-mono);
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] body.share-page {
+  background: radial-gradient(ellipse at 25% 0,#253020,#0e130d 55%,#090c09);
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] body.share-page .public-nav {
+  background: #10150f;
+  border-bottom: 1px solid var(--retro-chrome);
+}
+html[data-omerta-skin="retro"] body.share-page .public-nav__cta,
+html[data-omerta-skin="retro"] body.share-page .share-cta {
+  background: var(--retro-phosphor);
+  color: #172310;
+  border: 1px solid #dcf3b3;
+  border-radius: 4px;
+  font-weight: 700;
+  box-shadow: inset 0 1px #f3fce0, inset 0 -2px #587238;
+}
+html[data-omerta-skin="retro"] body.share-page .share-stat {
+  background: linear-gradient(180deg,#1c211a,#121711);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] body.share-page .share-stat__value {
+  font-family: var(--retro-mono);
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] body.share-page .share-stat--warning {
+  border-color: #c26d5f;
+  background: linear-gradient(180deg,#2c1614,#1a0f0e);
+}
+html[data-omerta-skin="retro"] body.share-page .share-card svg {
+  border: 1px solid var(--retro-chrome);
+  border-radius: 6px;
+  box-shadow: 0 14px 40px #000a;
+}

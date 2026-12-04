@@ -429,7 +429,8 @@ for (const id of ['btn-jump', 'btn-phone', 'btn-alerts', 'btn-sfx'])
 assert(!/<a\b[^>]*>\s*<button\b/i.test(clientSrc), 'interactive controls are not nested');
 // and the guide itself is vendor-neutral — a non-Claude agent reading it finds its own lane.
 assert(/Use another agent client|Every model works here/i.test(ag.body)
-  && /Any MCP-capable client/i.test(ag.body) && /HTTP directly/i.test(ag.body)
+  && /Local command MCP hosts \(STDIO\)/i.test(ag.body) && /ChatGPT web requires a remote MCP connection/i.test(ag.body)
+  && /does not\s+provide a hosted connector/i.test(ag.body) && /HTTP directly/i.test(ag.body)
   && /openapi\.json/.test(ag.body) && /ChatGPT/.test(ag.body) && /Gemini/.test(ag.body),
   'the agent guide explains vendor-neutral MCP, OpenAPI and direct HTTP connection lanes');
 

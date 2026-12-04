@@ -218,15 +218,16 @@ export function profilePage(d, baseUrl, ref) {
     ? `${d.hitmanRank} · Level ${d.level} · ${d.kills} ${d.kills === 1 ? 'kill' : 'kills'} · ${d.gang ? d.gang : (d.crew ? d.crew : 'a lone wolf')}${d.dynasty ? ` · the ${d.dynasty} dynasty` : ''}${d.wanted ? ' · WANTED' : ''}. View their record in OMERTÀ.`
     : 'A noir mafia RPG where you run rackets and fight for turf with your family.';
   const inline = d.found ? card('legend', d, ref || d.name) : card('join', { name: 'The City', gang: null }, ref);
-  return `<!doctype html><html lang="en"><head>
+  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#0a0909">
+<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
 <meta property="og:image" content="${esc(cardUrl)}"><meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--profile">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -262,15 +263,16 @@ export function beefPage(d, baseUrl, ref) {
     ? `${d.total} ${d.total === 1 ? 'body' : 'bodies'} between them${d.leader === 'even' ? ' · dead even' : ` · ${(d.leader === 'a' ? d.a : d.b).name} is ahead`}. Pick a side.`
     : `${A} and ${B} have yet to spill blood. Pick a side.`;
   const inline = beefCard(d, ref || A);
-  return `<!doctype html><html lang="en"><head>
+  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#0a0909">
+<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
 <meta property="og:image" content="${esc(cardUrl)}"><meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--beef">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">

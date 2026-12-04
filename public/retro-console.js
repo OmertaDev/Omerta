@@ -1,0 +1,1022 @@
+
+/* Presentation only. Reads the existing screen list and uses the existing navigation callback. */
+(function () {
+  'use strict';
+  window.createOmertaRetroConsole = function ({ getState, navigate }) {
+    if (new URLSearchParams(location.search).get('ui') !== 'retro') return { render() {} };
+    const root = document.documentElement;
+    root.dataset.omertaSkin = 'retro';
+    const groups = {
+      start: 'Character', profile: 'Character', life: 'Character', estate: 'Character',
+      streets: 'Streets', pvp: 'Streets', law: 'Streets', pen: 'Streets', wire: 'Streets',
+      map: 'City', city: 'City', world: 'City', deeds: 'City', discover: 'City', desk: 'City', fieldwork: 'City',
+      family: 'Family', crew: 'Family', scores: 'Family',
+      kitchen: 'Enterprise', empire: 'Enterprise', business: 'Enterprise', market: 'Enterprise', garage: 'Enterprise',
+      port: 'Enterprise', loans: 'Enterprise', portfolio: 'Enterprise', store: 'Enterprise',
+      speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues', den: 'Venues',
+      deck: 'Tools',
+    };
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '', lastFocus = { tab: '', id: '', at: 0 };
+    function rememberFocus(tabEl, target) {
+      if (target?.id && tabEl?.id?.startsWith('tab-')) {
+        lastFocus = { tab: tabEl.id.slice(4), id: target.id, at: Date.now() };
+      }
+    }
+    function restoreFocus(tabEl) {
+      if (!lastFocus.id || !tabEl || tabEl.id !== 'tab-' + lastFocus.tab) return;
+      if (Date.now() - lastFocus.at >= 2500 || document.activeElement !== document.body) return;
+      const el = document.getElementById(lastFocus.id);
+      if (el && tabEl.contains(el)) el.focus({ preventScroll: true });
+    }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('focusin', event => {
+        if (lastFocus.id && event?.target?.id !== lastFocus.id) lastFocus = { tab: '', id: '', at: 0 };
+      });
+    }
+    function openScreen(id) {
+      directory.open = false;
+      navigate(id);
+      directory.querySelector('summary')?.focus?.();
+    }
+    function readDeepTab(tabs) {
+      if (!tabs) return null;
+      const hash = String(location.hash || '').replace(/^#/, '');
+      const hashParams = new URLSearchParams(hash);
+      const fromHash = hashParams.get('tab') || (tabs[hash] ? hash : null);
+      const fromQuery = new URLSearchParams(location.search || '').get('tab');
+      const candidate = fromHash || fromQuery;
+      return candidate && tabs[candidate] ? candidate : null;
+    }
+    function syncHistory(id) {
+      if (typeof history === 'undefined' || typeof history.pushState !== 'function' || !id) return;
+      if (restoring || lastHistoryTab === id) return;
+      const nextHash = '#tab=' + encodeURIComponent(id);
+      const targetUrl = (location.pathname || '/') + (location.search || '') + nextHash;
+      try {
+        if (!lastHistoryTab) history.replaceState({ retroTab: id }, '', targetUrl);
+        else if (location.hash !== nextHash) history.pushState({ retroTab: id }, '', targetUrl);
+        lastHistoryTab = id;
+      } catch { /* History updates are optional in restricted contexts. */ }
+    }
+    function wireHistory() {
+      if (historyWired || typeof window.addEventListener !== 'function') return;
+      historyWired = true;
+      const restore = event => {
+        const state = getState() || {};
+        if (!state.me || !state.tabs) return;
+        const target = event?.state?.retroTab || readDeepTab(state.tabs);
+        if (!target || !state.tabs[target] || target === state.currentTab) return;
+        restoring = true;
+        lastHistoryTab = target;
+        try { navigate(target); } finally { restoring = false; }
+      };
+      window.addEventListener('popstate', restore);
+      window.addEventListener('hashchange', restore);
+    }
+    function mountClassicSwitcher() {
+      if (classicToggle) return;
+      const menu = document.getElementById('game-menu-content');
+      if (!menu) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'retro-switch-classic';
+      btn.className = 'act';
+      btn.textContent = 'Classic UI fallback';
+      btn.addEventListener('click', () => {
+        const state = getState() || {};
+        const params = new URLSearchParams(location.search || '');
+        params.set('ui', 'classic');
+        params.delete('tab');
+        const hash = state.currentTab ? '#tab=' + encodeURIComponent(state.currentTab) : '';
+        location.assign((location.pathname || '/') + '?' + params.toString() + hash);
+      });
+      const logout = document.getElementById('btn-logout');
+      if (logout && logout.parentElement === menu && typeof logout.before === 'function') logout.before(btn);
+      else menu.append(btn);
+      classicToggle = btn;
+    }
+    function atlas(tab, districts) {
+      const positions = new Map([
+        ['docks',[15,22]], ['canal',[50,16]], ['neon',[85,22]],
+        ['brick',[17,76]], ['foundry',[50,65]], ['cathedral',[84,76]],
+      ]);
+      if (!tab || !districts.length) return;
+      const board = document.createElement('nav');
+      board.className = 'retro-atlas';
+      board.setAttribute('aria-label', 'District Atlas');
+      const caption = document.createElement('h2');
+      caption.textContent = 'District Atlas';
+      const legend = document.createElement('p');
+      legend.className = 'retro-atlas-legend';
+      legend.textContent = 'Borders only. Select a district to inspect its turf and properties.';
+      const graph = document.createElement('div');
+      graph.className = 'retro-atlas-plot';
+      const svg = name => document.createElementNS('http://www.w3.org/2000/svg',name);
+      const wires = svg('svg');
+      wires.setAttribute('viewBox','0 0 100 100');
+      wires.setAttribute('preserveAspectRatio','none');
+      wires.setAttribute('aria-hidden','true');
+      graph.append(wires);
+      const seen = new Set();
+      const placed = new Set(districts.filter(d => positions.has(d.id)).map(d => d.id));
+      for (const d of districts) {
+        const p = positions.get(d.id);
+        if (!placed.has(d.id)) continue;
+        for (const neighbour of Array.isArray(d.neighbours) ? d.neighbours : []) {
+          if (!placed.has(neighbour) || neighbour === d.id) continue;
+          const edge = [d.id,neighbour].sort().join(':');
+          if (seen.has(edge)) continue;
+          seen.add(edge);
+          const line = svg('line'), q = positions.get(neighbour);
+          for (const [k,v] of Object.entries({x1:p[0],y1:p[1],x2:q[0],y2:q[1]})) line.setAttribute(k,v);
+          line.setAttribute('data-atlas-edge',edge);
+          wires.append(line);
+        }
+      }
+      const other = document.createElement('div');
+      other.className = 'retro-atlas-other';
+      for (const d of districts) {
+        const target = [...tab.querySelectorAll('[data-atlas-card]')].find(c => c.dataset.atlasCard === d.id);
+        if (!target) continue;
+        const key = document.createElement('button');
+        key.type = 'button';
+        key.className = 'retro-atlas-district';
+        key.textContent = d.name;
+        key.dataset.atlasDistrict = d.id;
+        key.addEventListener('click', () => {
+          target.focus();
+          target.scrollIntoView({block:'nearest'});
+        });
+        const p = positions.get(d.id);
+        if (p) {
+          key.style.insetInlineStart = p[0] + '%';
+          key.style.insetBlockStart = p[1] + '%';
+          graph.append(key);
+        } else other.append(key);
+      }
+      board.append(caption,legend,graph);
+      if (other.childElementCount) board.append(other);
+      tab.prepend(board);
+    }
+    function family(tab, state) {
+      if (!tab || tab.querySelector('.retro-switchboard')) return;
+      const panel = document.createElement('section');
+      panel.className = 'retro-switchboard';
+      panel.setAttribute('aria-labelledby', 'retro-family-title');
+      const line = document.createElement('div');
+      line.className = 'retro-switchboard-line';
+      line.textContent = state === 'member' ? 'MEMBER LINE' : state === 'recruit' ? 'RECRUITMENT LINE' : 'RECORD UNAVAILABLE';
+      const title = document.createElement('h2');
+      title.id = 'retro-family-title';
+      title.textContent = 'Family Switchboard';
+      panel.append(line, title);
+      const channels = [
+        ['fam-members', 'Roster'], ['fam-roster', 'Posts'],
+        ['fam-war', 'Turf'], ['fam-diplomacy', 'Diplomacy'],
+        ['fam-sov', 'Strongholds'], ['fam-commission', 'Commission'],
+        ['fam-foundation', 'Foundation'], ['fam-charter', 'Charter'],
+        ['fam-regalia', 'Regalia'],
+      ];
+      const panelNav = document.createElement('nav');
+      panelNav.setAttribute('aria-label', 'Family channels');
+      for (const [id, label] of channels) {
+        const drawer = tab.querySelector('[data-sect="' + id + '"]');
+        const summary = drawer?.querySelector('summary');
+        if (!summary) continue;
+        drawer.id = 'retro-' + id;
+        const key = document.createElement('button');
+        key.type = 'button';
+        key.dataset.retroFamilyChannel = id;
+        key.textContent = label;
+        key.setAttribute('aria-controls', drawer.id);
+        const sync = () => key.setAttribute('aria-expanded', String(drawer.open));
+        sync();
+        drawer.addEventListener('toggle', sync);
+        key.addEventListener('click', () => {
+          drawer.open = true;
+          sync();
+          summary.focus();
+          summary.scrollIntoView({ block: 'nearest' });
+        });
+        panelNav.append(key);
+      }
+      if (panelNav.childElementCount) panel.append(panelNav);
+      tab.prepend(panel);
+    }
+
+    const bankOwner = new WeakMap();
+    function bankDraft(tab, me) {
+      const input = tab?.querySelector('#bank-amt');
+      return me?.id && input && document.activeElement === input && bankOwner.get(input) === me.id ? input.value : null;
+    }
+
+    function bankCounter(tab, me) {
+      const amount = tab?.querySelector('#bank-amt'), panel = amount?.parentElement;
+      if (!panel || !me) return;
+      bankOwner.set(amount, me.id);
+      let detail = panel.querySelector('.retro-bank-readings');
+      if (!detail) {
+        panel.classList.add('retro-bank-counter');
+        const title = panel.querySelector('.t');
+        if (title) {
+          title.id = 'retro-bank-title';
+          panel.setAttribute('role', 'region');
+          panel.setAttribute('aria-labelledby', title.id);
+        }
+        detail = document.createElement('div');
+        detail.className = 'retro-bank-readings';
+        detail.innerHTML = '<dl>'
+          + '<div><dt>Pocket cash</dt><dd data-retro-bank-cash></dd></div>'
+          + '<div><dt>Total banked</dt><dd data-retro-bank-bank></dd></div>'
+          + '<div><dt>Cleared</dt><dd data-retro-bank-cleared></dd></div>'
+          + '<div><dt>In transit</dt><dd data-retro-bank-transit></dd></div>'
+          + '</dl><p class="retro-bank-courier"></p>';
+        title?.after(detail);
+      }
+      const { cash, bank, bankInTransit: transit } = me;
+      for (const [key, value] of [['cash',cash], ['bank',bank], ['cleared',Number.isFinite(bank) && Number.isFinite(transit) ? Math.max(0,bank-transit) : null], ['transit',transit]]) {
+        detail.querySelector('[data-retro-bank-' + key + ']').textContent =
+          Number.isFinite(value) ? '$' + value.toLocaleString('en-US') : 'Unavailable';
+      }
+      detail.querySelector('.retro-bank-courier').textContent = !Number.isFinite(transit) ? 'Courier status unavailable.'
+        : transit > 0 ? 'Courier out. Lootable until it clears.' : 'No cash in transit.';
+      restoreFocus(tab);
+    }
+
+    function streets(tab, me) {
+      const jobs = tab?.querySelector('.noir-job-card');
+      if (!jobs || !me) return;
+      bankCounter(tab, me);
+      let panel = tab.querySelector('.retro-street-wire');
+      if (!panel) {
+        panel = document.createElement('section');
+        panel.className = 'retro-street-wire';
+        panel.setAttribute('aria-labelledby', 'retro-street-wire-title');
+        panel.innerHTML = '<div class="retro-street-live"><div><p>THE STREETS / JOB DESK</p><h2 id="retro-street-wire-title">Street Wire</h2></div>'
+          + '<dl><div><dt>Nerve</dt><dd data-retro-street-nerve></dd></div><div><dt>Heat</dt><dd data-retro-street-heat></dd></div></dl></div>';
+        const controls = document.createElement('nav');
+        controls.setAttribute('aria-label', 'Street boards');
+        for (const [label, id] of [['Street Jobs', null], ['Daily Work', 'streets-daily'], ['Training', 'streets-train'], ['Freight', 'streets-goods']]) {
+          const target = id ? tab.querySelector('[data-sect="' + id + '"]') : jobs;
+          const focus = id ? target?.querySelector('summary') : target;
+          if (!target || !focus) continue;
+          if (!id) focus.tabIndex = -1;
+          const key = document.createElement('button');
+          key.type = 'button';
+          key.textContent = label;
+          key.addEventListener('click', () => {
+            if (!focus.isConnected) return;
+            if (id) target.open = true;
+            rememberFocus(tab, focus);
+            focus.focus({ preventScroll: true });
+            focus.scrollIntoView({ block: 'start' });
+          });
+          controls.append(key);
+        }
+        if (tab.querySelector('#bank-amt')) {
+          const bank = document.createElement('button');
+          bank.type = 'button';
+          bank.textContent = 'Bank Counter';
+          bank.addEventListener('click', () => {
+            const input = tab.querySelector('#bank-amt');
+            if (!input) return;
+            rememberFocus(tab, input);
+            input.focus({ preventScroll: true });
+            input.closest('.retro-bank-counter')?.scrollIntoView({ block: 'center' });
+          });
+          controls.append(bank);
+        }
+        panel.append(controls);
+        tab.prepend(panel);
+      }
+      const value = number => Number.isFinite(number) ? String(number) : '—';
+      panel.querySelector('[data-retro-street-nerve]').textContent = value(me.nerve) + ' / ' + value(me.maxNerve);
+      panel.querySelector('[data-retro-street-heat]').textContent = value(me.heat);
+    }
+
+
+    function firstWeek(tab) {
+      const dossier = tab?.querySelector('.start-first-week');
+      if (!dossier || dossier.dataset.retroFirstWeek) return;
+      dossier.dataset.retroFirstWeek = 'dossier';
+      const entry = dossier.querySelector('.start-next-card [data-obgo="ob_crime"]');
+      if (!entry) return;
+      const strip = document.createElement('ol');
+      strip.className = 'retro-first-job-steps';
+      strip.setAttribute('aria-label', 'Your first street job');
+      for (const label of ['Pick a job', 'Play the lock', 'Check the result']) {
+        const step = document.createElement('li');
+        step.textContent = label;
+        strip.append(step);
+      }
+      entry.before(strip);
+      entry.textContent = 'Choose a street job';
+    }
+
+
+    function profile(tab, me) {
+      if (!tab?.querySelector('.msp-banner') || !me?.id) return;
+      let panel = tab.querySelector('.retro-player-record');
+      if (!panel) {
+        panel = document.createElement('section');
+        panel.className = 'retro-player-record';
+        panel.setAttribute('aria-labelledby', 'retro-player-record-title');
+        panel.innerHTML = '<p class="retro-record-kicker">PERSONAL FILE / CURRENT STATUS</p><h2 id="retro-player-record-title">Player Record</h2>'
+          + '<p class="retro-record-status"></p><dl class="retro-record-readings"></dl><nav aria-label="Profile tools"></nav>';
+        const readings = panel.querySelector('dl');
+        for (const [id, label] of [['health','Health'], ['energy','Energy'], ['nerve','Nerve']]) {
+          const group = document.createElement('div'), name = document.createElement('dt'), data = document.createElement('dd');
+          const value = document.createElement('span'), bar = document.createElement('meter');
+          name.textContent = label;
+          bar.dataset.retroPlayerStat = id;
+          bar.setAttribute('aria-label', label);
+          data.append(value, bar);
+          group.append(name, data);
+          readings.append(group);
+        }
+        const controls = panel.querySelector('nav');
+        for (const [label, action] of [
+          ['Edit my story', () => { const bio = tab.querySelector('#prof-bio'); bio?.focus(); }],
+          ['View estate', () => navigate('estate')],
+        ]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.addEventListener('click', action);
+          controls.append(button);
+        }
+        tab.prepend(panel);
+      }
+      const identity = Number(me.jailSeconds) > 0 ? 'In lockup' : Number(me.hospSeconds) > 0 ? 'Recovering in hospital' : '';
+      const wallet = me.wallet ? 'Wallet linked' : 'Wallet not linked';
+      panel.querySelector('.retro-record-status').textContent = [identity,wallet].filter(Boolean).join(' · ');
+      for (const [id, cap] of [['health',null],['energy','maxEnergy'],['nerve','maxNerve']]) {
+        const meter = panel.querySelector('[data-retro-player-stat="' + id + '"]');
+        const amount = me[id], limit = cap ? me[cap] : 100, known = Number.isFinite(amount) && Number.isFinite(limit) && limit > 0;
+        meter.hidden = !known;
+        meter.previousElementSibling.textContent = known ? amount + ' / ' + limit : 'Unavailable';
+        if (known) { meter.max = limit; meter.value = amount; meter.setAttribute('aria-valuetext', amount + ' of ' + limit); }
+        else { meter.removeAttribute('value'); meter.removeAttribute('max'); meter.removeAttribute('aria-valuetext'); }
+      }
+    }
+
+    function loans(tab, board, me) {
+      const offerTitle = tab.querySelector('[data-retro-loan-target="offers"]');
+      const bookTitle = tab.querySelector('[data-retro-loan-target="book"]');
+      const amount = tab.querySelector('#ln-amt');
+      if (!offerTitle || !bookTitle || !amount || !me || tab.querySelector('.retro-credit-ledger')) return;
+      const section = document.createElement('section');
+      section.className = 'retro-credit-ledger';
+      section.setAttribute('aria-labelledby','retro-credit-ledger-title');
+      section.innerHTML = '<p class="retro-record-kicker">LENDING DESK / IN-GAME CASH</p>'
+        + '<h2 id="retro-credit-ledger-title">Credit Ledger</h2><dl>'
+        + '<div><dt>You owe</dt><dd data-retro-loan-debt></dd></div>'
+        + '<div><dt>Owed to you</dt><dd data-retro-loan-receivable></dd></div>'
+        + '<div><dt>Listed offers</dt><dd data-retro-loan-offers></dd></div>'
+        + '</dl><p class="retro-credit-note"></p><nav aria-label="Lending desk shortcuts"></nav>';
+      const active = Array.isArray(board?.active) ? board.active : null;
+      const sum = role => active?.filter(loan=>loan.role===role).reduce(
+        (total, loan) => total+Number(loan.owed),0);
+      const cash = value => Number.isFinite(value) ? '$'+value.toLocaleString('en-US') : 'Unavailable';
+      section.querySelector('[data-retro-loan-debt]').textContent = cash(sum('borrower'));
+      section.querySelector('[data-retro-loan-receivable]').textContent = cash(sum('lender'));
+      section.querySelector('[data-retro-loan-offers]').textContent = Array.isArray(board?.offers)
+        ? String(board.offers.length) : 'Unavailable';
+      const overdue = active?.filter(loan=>loan.role==='borrower' && loan.overdue).length;
+      section.querySelector('.retro-credit-note').textContent = overdue
+        ? 'Overdue player debt: '+overdue+'. Check Your Book.'
+        : 'Player loans only. House markers are shown separately.';
+      offerTitle.id = 'retro-loan-offers';
+      bookTitle.id = 'retro-loan-book';
+      const paper = tab.querySelector('[data-retro-loan-target="paper"]');
+      for (const [label,target] of [['Browse offers',offerTitle],['Post an offer',amount],['View your book',bookTitle],['Paper market',paper]]) {
+        if (!target) continue;
+        if (target.tagName === 'H2') target.tabIndex = -1;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click',()=>{
+          if (!target.isConnected) return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        section.querySelector('nav').append(button);
+      }
+      for (const [id,label] of [['ln-amt','Loan principal'],['ln-rate','Interest rate as a decimal'],['ln-hours','Term in hours'],['ln-to','Offer recipient'],['ln-coll','Minimum car value'],['ln-collomr','OMR collateral'],['house-amt','House marker amount']]) {
+        tab.querySelector('#'+id)?.setAttribute('aria-label',label);
+      }
+      tab.classList.add('retro-loans');
+      if ((me.wanted || me.welsher) && tab.firstElementChild) tab.firstElementChild.after(section);
+      else tab.prepend(section);
+    }
+
+    function market(tab, board, listings, me) {
+      const filter = tab.querySelector('#market-kind'), header = tab.querySelector('[data-retro-market-target="listings"]');
+      if (!filter || !header || !me || tab.querySelector('.retro-market-exchange')) return;
+      const panel = document.createElement('section');
+      panel.className = 'retro-market-exchange';
+      panel.setAttribute('aria-labelledby','retro-market-title');
+      panel.innerHTML = '<div class="retro-market-header"><div><p class="retro-record-kicker">DISTRICT TRADE / IN-GAME CASH</p>'
+        + '<h2 id="retro-market-title">Black Market Exchange</h2></div>'
+        + '<dl><div><dt>Your district</dt><dd data-retro-market-district></dd></div>'
+        + '<div><dt>Matching listings</dt><dd data-retro-market-shown></dd></div>'
+        + '<div><dt>Local goods &amp; orders</dt><dd data-retro-market-local></dd></div></dl></div>'
+        + '<p class="retro-market-note">Trade goods at the listed district. Set a quantity for the total before you buy or sell.</p>'
+        + '<nav aria-label="Market shortcuts"></nav>';
+      const loc = typeof me.loc === 'string' ? me.loc : '';
+      panel.querySelector('[data-retro-market-district]').textContent =
+        loc ? loc.replace(/(^|[-_ ])([a-z])/g,(_,sp,ch)=>(sp?' ':'')+ch.toUpperCase()) : 'Unavailable';
+      const available = Array.isArray(board?.listings);
+      panel.querySelector('[data-retro-market-shown]').textContent = available ? String(listings.length) : 'Unavailable';
+      panel.querySelector('[data-retro-market-local]').textContent = available && loc
+        ? String(listings.filter(item=>item.district===loc && (item.kind==='good' || item.kind==='order')).length) : 'Unavailable';
+      for (const [label,target] of [['Browse listings',filter],['List goods',tab.querySelector('[data-retro-market-target="goods"]')],['Post a buy order',tab.querySelector('[data-retro-market-target="order"]')]]) {
+        if (!target) continue;
+        if(target.tagName==='H2')target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-market');
+      filter.parentElement?.parentElement?.classList.add('retro-market-filters');
+      header.nextElementSibling?.classList.add('retro-market-results');
+      tab.prepend(panel);
+    }
+
+    function estate(tab, ledger) {
+      const property = tab.querySelector('[data-retro-estate-target="property"]');
+      if (!property || tab.querySelector('.retro-estate-register')) return;
+      const panel = document.createElement('section');
+      panel.className = 'retro-estate-register';
+      panel.setAttribute('aria-labelledby','retro-estate-title');
+      panel.innerHTML = '<div class="retro-estate-header"><p class="retro-record-kicker">ACCOUNT PROPERTY / IN-GAME OMR</p>'
+        + '<h2 id="retro-estate-title">Estate Register</h2><p class="retro-estate-status"></p></div><dl>'
+        + '<div><dt>Estate spend</dt><dd data-retro-estate-spent></dd></div>'
+        + '<div><dt>Next tier cost</dt><dd data-retro-estate-next></dd></div>'
+        + '<div><dt>Wages owed</dt><dd data-retro-estate-wages></dd></div>'
+        + '</dl><nav aria-label="Estate sections"></nav>';
+      const known = Number.isInteger(ledger?.tier), tier = known ? ledger.tier : null;
+      const amount = value => Number.isFinite(value)
+        ? Math.floor(value).toLocaleString('en-US') + ' OMR' : 'Unavailable';
+      panel.querySelector('.retro-estate-status').textContent = !known ? 'Estate record unavailable'
+        : tier === 0 ? 'No estate yet' : ledger.tierName || 'Tier '+tier;
+      panel.querySelector('[data-retro-estate-spent]').textContent = known ? amount(ledger.spent) : 'Unavailable';
+      panel.querySelector('[data-retro-estate-next]').textContent = !known ? 'Unavailable'
+        : ledger.nextTier ? amount(ledger.nextTier.omr) : 'Top tier';
+      panel.querySelector('[data-retro-estate-wages]').textContent = known && !tier ? 'No household' : amount(ledger?.household?.owed);
+      for (const [id,label] of [['property','View property'],['household','View household'],['wings','View wings'],['auction','View auction']]) {
+        const target = tab.querySelector('[data-retro-estate-target="'+id+'"]');
+        if (!target) continue;
+        target.id='retro-estate-'+id;
+        target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if (!target.isConnected) return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-estate');
+      tab.prepend(panel);
+    }
+
+    function empire(tab, owned, grounded) {
+      const fronts=tab.querySelector('[data-retro-empire-target="fronts"]');
+      if(!fronts || tab.querySelector('.retro-front-office'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-front-office';
+      panel.setAttribute('aria-labelledby','retro-empire-title');
+      panel.innerHTML='<p class="retro-record-kicker">OPERATING FRONTS / IN-GAME CASH</p>'
+        + '<h2 id="retro-empire-title">Front Office</h2><dl>'
+        + '<div><dt>Cash in tills</dt><dd data-retro-empire-pending></dd></div>'
+        + '<div><dt>Upkeep owed</dt><dd data-retro-empire-upkeep></dd></div>'
+        + '<div><dt>Posted hourly rate</dt><dd data-retro-empire-rate></dd></div>'
+        + '</dl><p class="retro-empire-note"></p><nav aria-label="Empire sections"></nav>';
+      const rows=Array.isArray(owned)?owned:null;
+      const total=field=>rows?.reduce((sum,front)=>sum+(Number.isFinite(front[field])?front[field]:NaN),0);
+      for(const [label,field] of [['pending','pending'],['upkeep','upkeepOwed'],['rate','incomePerHr']]){
+        const amount=total(field);
+        panel.querySelector('[data-retro-empire-'+label+']').textContent=Number.isFinite(amount)
+          ? '$'+Math.floor(amount).toLocaleString('en-US'):'Unavailable';
+      }
+      panel.querySelector('.retro-empire-note').textContent=!rows?'Front records could not be read.'
+        : !rows.length?'No fronts owned. Browse the catalog for level and upkeep requirements.'
+        : grounded?'Collection is locked while you’re in a safehouse. Cash in tills is not pocket cash.'
+        : 'Cash in tills is not pocket cash. Upkeep can reduce what you collect.';
+      for(const [key,label] of [['fronts','View fronts'],['catalog','Browse catalog'],['assets','View assets']]){
+        const target=tab.querySelector('[data-retro-empire-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-empire-'+key;
+        target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.querySelector(':scope > .hband')?.remove();
+      tab.classList.add('retro-empire');
+      tab.prepend(panel);
+    }
+
+    function port(tab, board) {
+      const fleetTitle=tab.querySelector('[data-retro-port-target="fleet"]');
+      if(!fleetTitle || tab.querySelector('.retro-harbor-control'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-harbor-control';
+      panel.setAttribute('aria-labelledby','retro-harbor-title');
+      panel.innerHTML='<p class="retro-record-kicker">PORT DISPATCH / IN-GAME CASH</p>'
+        + '<h2 id="retro-harbor-title">Harbor Control</h2><p class="retro-harbor-location"></p><dl>'
+        + '<div><dt>Docked</dt><dd data-retro-port-docked></dd></div>'
+        + '<div><dt>At sea</dt><dd data-retro-port-at_sea></dd></div>'
+        + '<div><dt>Back to collect</dt><dd data-retro-port-arrived></dd></div>'
+        + '</dl><nav aria-label="Harbor sections"></nav>';
+      const fleet=Array.isArray(board?.fleet)?board.fleet:null;
+      panel.querySelector('.retro-harbor-location').textContent=board?.atDocks===true?'At the docks'
+        : board?.atDocks===false?'Away from the docks':'Port location unavailable';
+      for(const status of ['docked','at_sea','arrived']){
+        panel.querySelector('[data-retro-port-'+status+']').textContent=fleet
+          ? String(fleet.filter(boat=>boat.status===status).length):'Unavailable';
+      }
+      for(const [key,label] of [['fleet','View fleet'],['lanes','View sea lanes'],['yard','View boatyard'],['warehouse','View warehouse']]){
+        const target=tab.querySelector('[data-retro-port-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-port-'+key;
+        target.tabIndex=-1;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-port');
+      tab.prepend(panel);
+    }
+
+    function crewDispatch(tab, board) {
+      if(tab.querySelector('.retro-crew-dispatch'))return;
+      const crew=board?.crew, invites=board?.invites;
+      const members=Array.isArray(crew?.members)?crew.members:null;
+      const panel=document.createElement('section');
+      panel.className='retro-crew-dispatch';
+      panel.setAttribute('aria-labelledby','retro-crew-title');
+      panel.innerHTML='<p class="retro-record-kicker">CREW FREQUENCY / MEMBER BOARD</p>'
+        + '<h2 id="retro-crew-title">Crew Dispatch</h2><p class="retro-crew-status"></p><dl>'
+        + '<div><dt>Members</dt><dd data-retro-crew-roster></dd></div>'
+        + '<div><dt>Pending invites to you</dt><dd data-retro-crew-invites></dd></div>'
+        + '<div><dt>Weekly job</dt><dd data-retro-crew-job></dd></div>'
+        + '</dl><nav aria-label="Crew sections"></nav>';
+      const known=Object.hasOwn(board,'crew');
+      panel.querySelector('.retro-crew-status').textContent=!known?'Crew records unavailable'
+        :crew?crew.leader?'Crew leader':'Crew member':'No crew yet';
+      panel.querySelector('[data-retro-crew-roster]').textContent=members && Number.isInteger(board.maxMembers)
+        ? members.length+' / '+board.maxMembers:known&&!crew?'Not in crew':'Unavailable';
+      panel.querySelector('[data-retro-crew-invites]').textContent=Array.isArray(invites)?String(invites.length):'Unavailable';
+      const job=crew?.objective;
+      panel.querySelector('[data-retro-crew-job]').textContent=job?.done?'Complete'
+        :Number.isFinite(job?.pct)?job.pct+'%':known?'No job shown':'Unavailable';
+      const records=[['invites','View invites',tab.querySelector('[data-retro-crew-target="invites"]')],
+        ['roster','View roster',tab.querySelector('[data-retro-crew-target="roster"]')],
+        ['room','Open crew room',tab.querySelector('#crew-say')],
+        ['start','Start a crew',tab.querySelector('#crew-name')]];
+      for(const [key,label,target] of records){
+        if(!target)continue;
+        if(target.tagName!=='INPUT'){target.id='retro-crew-'+key;target.tabIndex=-1;}
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.querySelector('#crew-say')?.setAttribute('aria-label','Message to the crew');
+      tab.querySelector('#crew-name')?.setAttribute('aria-label','Crew name');
+      tab.classList.add('retro-crew');
+      tab.prepend(panel);
+    }
+
+    function capital(tab, me) {
+      const overview=tab.querySelector('#capital-overview'), nav=overview?.querySelector('.capital-nav');
+      if(!nav || !me || overview.querySelector('.retro-capital-account'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-capital-account';
+      panel.setAttribute('aria-labelledby','retro-capital-account-title');
+      panel.innerHTML='<h3 id="retro-capital-account-title">Game OMR and wallet status</h3><dl>'
+        + '<div><dt>In-game OMR</dt><dd data-retro-capital-omr></dd></div>'
+        + '<div><dt>Wallet</dt><dd data-retro-capital-wallet></dd></div>'
+        + '<div><dt>Character NFT</dt><dd data-retro-capital-character></dd></div>'
+        + '</dl><p>A game balance is not a wallet balance. Wallet linking or minting alone does not open extraction.</p>';
+      const omr=Number(me.omr);
+      panel.querySelector('[data-retro-capital-omr]').textContent=me.omr!=null && Number.isFinite(omr)
+        ? Math.floor(omr).toLocaleString('en-US')+' OMR':'Unavailable';
+      panel.querySelector('[data-retro-capital-wallet]').textContent=me.wallet?'Linked':'Not linked';
+      panel.querySelector('[data-retro-capital-character]').textContent=me.minted?'Mint recorded':'Not minted';
+      const labels=[['a[href="#capital-wallet"]','Character status'],['[data-capital-tab="deeds"]','Deed status'],
+        ['a[href="#capital-chain"]','Extraction status'],['a[href="#capital-eth-staking"]','ETH staking status']];
+      for(const [selector,label] of labels){
+        const link=nav.querySelector(selector);
+        if(link)link.textContent=label;
+      }
+      overview.classList.add('retro-capital');
+      nav.before(panel);
+    }
+
+    function scores(tab, heists, convoys, me) {
+      const solo=tab.querySelector('[data-retro-scores-target="solo"]');
+      if(!solo || tab.querySelector('.retro-score-ops'))return;
+      const panel=document.createElement('section');
+      panel.className='retro-harbor-control retro-score-ops';
+      panel.setAttribute('aria-labelledby','retro-scores-title');
+      panel.innerHTML='<p class="retro-record-kicker">ACTIVE JOBS / CITY OPERATIONS</p>'
+        + '<h2 id="retro-scores-title">Score Operations</h2><dl>'
+        + '<div><dt>Solo score</dt><dd data-score-solo></dd></div>'
+        + '<div><dt>Crew heist</dt><dd data-score-crew></dd></div>'
+        + '<div><dt>Your convoy</dt><dd data-score-convoy></dd></div>'
+        + '</dl><nav aria-label="Score sections"></nav>';
+      const job=heists?.mine, cargo=convoys?.mine;
+      panel.querySelector('[data-score-solo]').textContent=Number.isFinite(me?.heistSeconds)
+        ?me.heistSeconds>0?'On cooldown':'No cooldown':'Unavailable';
+      panel.querySelector('[data-score-crew]').textContent=job
+        ?job.expired?'Plan expired':job.crewReady?'Crew ready':job.crewNeeded>0
+          ?job.crewNeeded+' crew seat'+(job.crewNeeded===1?'':'s')+' open':'Crew not ready'
+        :Object.hasOwn(heists,'mine')?'No crew heist':'Unavailable';
+      const statuses={loading:'Loading cargo',in_transit:'On the road',transit:'On the road',arrived:'Ready to collect'};
+      panel.querySelector('[data-score-convoy]').textContent=cargo
+        ?statuses[cargo.status]||'Check shipment':Object.hasOwn(convoys,'mine')?'No active shipment':'Unavailable';
+      for(const [key,label] of [['solo','View solo score'],['heists','View crew heists'],['convoys','View convoys']]){
+        const target=tab.querySelector('[data-retro-scores-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-scores-'+key;target.tabIndex=-1;
+        const button=document.createElement('button');button.type='button';button.textContent=label;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+        });
+        panel.querySelector('nav').append(button);
+      }
+      tab.classList.add('retro-scores');
+      tab.prepend(panel);
+    }
+
+    function dossier(tab, kind, title, kicker, body, shortcuts) {
+      if (typeof tab.querySelectorAll === 'function') {
+        for (const existing of tab.querySelectorAll('.retro-' + kind)) existing.remove();
+      }
+      const panel=document.createElement('section');
+      panel.className='retro-harbor-control retro-dossier retro-'+kind;
+      panel.setAttribute('aria-labelledby','retro-'+kind+'-title');
+      const label=document.createElement('p'),heading=document.createElement('h2'),nav=document.createElement('nav');
+      label.className='retro-record-kicker';label.textContent=kicker;
+      heading.id='retro-'+kind+'-title';heading.textContent=title;
+      nav.setAttribute('aria-label',title+' sections');
+      for(const [key,name] of shortcuts){
+        const target=tab.querySelector('[data-retro-dossier-target="'+key+'"]');
+        if(!target)continue;
+        target.id='retro-'+key;target.tabIndex=-1;
+        const button=document.createElement('button');button.type='button';button.textContent=name;
+        button.addEventListener('click',()=>{
+          if(!target.isConnected)return;
+          rememberFocus(tab,target);
+          target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+        });
+        nav.append(button);
+      }
+      panel.append(label,heading,body);
+      if(nav.childElementCount)panel.append(nav);
+      tab.prepend(panel);
+      restoreFocus(tab);
+    }
+    function law(tab, record) {
+      const body=document.createElement('div');
+      body.innerHTML='<dl><div><dt>Case stage</dt><dd data-retro-law-stage></dd></div>'
+        +'<div><dt>Counsel</dt><dd data-retro-law-counsel></dd></div></dl>'
+        +'<div class="retro-dossier-meter"><label for="retro-law-exposure">Case exposure</label>'
+        +'<meter id="retro-law-exposure" min="0"></meter><span></span></div>';
+      const meter=body.querySelector('meter'),limit=record.thresholds.indict,exposure=record.exposure;
+      body.querySelector('[data-retro-law-stage]').textContent=record.stage;
+      body.querySelector('[data-retro-law-counsel]').textContent=record.retainer.active?'On retainer':'Not on retainer';
+      meter.max=Math.max(1,limit,exposure);
+      meter.low=record.thresholds.watched;
+      meter.high=record.thresholds.investigation;
+      meter.optimum=0;meter.value=exposure;
+      meter.setAttribute('aria-valuetext',exposure+' exposure; indictment threshold '+limit);
+      body.querySelector('.retro-dossier-meter span').textContent=exposure+' exposure · indictment at '+limit;
+      dossier(tab,'case-docket','Case Docket','BUREAU RECORD / CITY LAW',body,[['law-counsel','View counsel'],['law-case','View filed case']]);
+    }
+    function pen(tab, record, focused) {
+      if (focused) lastFocus = { tab: '', id: '', at: 0 };
+      const body=document.createElement('div');
+      body.innerHTML='<dl><div><dt>Custody</dt><dd data-retro-pen-custody></dd></div>'
+        +'<div><dt>Sentence remaining</dt><dd data-retro-pen-sentence></dd></div></dl>';
+      const inside=record?.inside;
+      body.querySelector('[data-retro-pen-custody]').textContent=inside===true?'In custody':inside===false?'Outside custody':'Custody unknown';
+      const duration=body.querySelector('[data-retro-pen-sentence]');
+      const seconds=record.sentenceSeconds;
+      if(inside && Number.isFinite(seconds)){
+        const time=document.createElement('time');
+        time.dateTime='PT'+seconds+'S';time.dataset.sentenceSeconds=String(seconds);
+        time.className='cdt';time.dataset.until=String(Date.now()+seconds*1000);
+        time.textContent=Math.ceil(seconds/60)+' min';
+        duration.append(time);
+      }else duration.textContent=inside===false?'None':'Unavailable';
+      dossier(tab,'pen-intake','Pen Intake','CUSTODY RECORD / THE YARD',body,
+        [['pen-exits','View release options'],['pen-work','View yard work'],['pen-supply','View commissary']]);
+      if (focused && document.activeElement === document.body) {
+        const target = document.getElementById('retro-'+focused);
+        if (target && tab.contains(target)) target.focus({preventScroll:true});
+      }
+    }
+
+    function switchboard(tab, key, title, kicker, rows, targets) {
+      const body=document.createElement('dl');
+      for(const [name,value] of rows){
+        const tile=document.createElement('div'),term=document.createElement('dt'),detail=document.createElement('dd');
+        term.textContent=name;detail.textContent=value;tile.append(term,detail);body.append(tile);
+      }
+      for(const [name, selector] of targets) {
+        const control=tab.querySelector(selector);
+        const target=control?.closest('.card') || (control?.parentElement===tab ? null : control?.parentElement);
+        if(target) target.dataset.retroDossierTarget=name;
+      }
+      dossier(tab,key,title,kicker,body,targets.map(([name,,label])=>[name,label]));
+    }
+    function discover(tab, account, looking, crews, restore) {
+      if (restore) lastFocus = { tab: '', id: '', at: 0 };
+      switchboard(tab,'player-switchboard','Player Switchboard','DISCOVERY / PEOPLE AND CREWS',[
+        ['Your crew signal',account.lfg ? 'Looking for a crew' : 'Off'],
+        ['Players looking',String(looking.length)],
+        ['Crews recruiting',account.inCrew ? 'Already in a crew' : String(crews.length)]
+      ],[['discover-signal','#lfg-toggle','Crew signal'],['discover-filter','#disc-district','District filter'],['discover-mentor','#seek-toggle, #mentor-claim, [data-maccept]','Mentor offers']]);
+      const filter=tab.querySelector('#disc-district');
+      if(filter) filter.setAttribute('aria-label','Filter players by district');
+      if(restore && document.activeElement === document.body) tab.querySelector('#'+restore)?.focus({preventScroll:true});
+    }
+    function wire(tab, feed, secrets) {
+      const known=Number.isInteger(feed.bugsOnYou),bugs=feed.bugsOnYou;
+      switchboard(tab,'wire-room','Wire Room','INTELLIGENCE / STREET WIRE',[
+        ['Your taps',(feed.taps || []).length+' / '+(feed.tapMax ?? '?')],
+        ['Taps on you',known ? (bugs ? String(bugs) : 'Lines clear') : 'Unknown'],
+        ['Pressure notices',Array.isArray(secrets.onMe) ? String(secrets.onMe.length) : 'Unavailable']
+      ],[['wire-sources','#wire-target','Run a wire'],['wire-defense','#wire-trace','Sweep and trace'],['wire-premium','[data-do="POST /v1/wire/subscribe"]','Premium passes']]);
+      const urgent=tab.querySelector('[data-secpay]')?.closest('.grid');
+      if(urgent?.parentElement===tab) urgent.after(tab.querySelector('.retro-wire-room'));
+    }
+
+    function venueRoster(tab, kind, board, roster, fit, level) {
+      const boxing=kind==='boxing', limit=board.stableMax, entry=board.minLevel;
+      const title=boxing?'Fight Office':'Stable Office';
+      const intake=boxing?'#bx-sign':'#st-buy', table=boxing?'[data-fid][data-train]':'[data-rid][data-train]';
+      switchboard(tab,boxing?'fight-office':'stable-office',title,boxing?'VENUES / FIGHT CIRCUIT':'VENUES / ANIMAL CIRCUIT',[
+        [boxing?'Fighters signed':'Racers owned',roster.length+' / '+(limit ?? '?')],
+        ['Not injured',String(fit.length)],
+        ['Signing gate',Number.isFinite(entry)?(level>=entry?'Level '+entry+' met':'Requires level '+entry):'Unavailable']
+      ],[[kind+'-intake',intake,boxing?'Sign a contender':'Buy a racer'],[kind+'-training',table,'View training'],[kind+'-standings',boxing?'#bx-lb':'#st-lb','Find standings']]);
+      tab.querySelector(boxing?'#bx-name':'#st-name')?.setAttribute('aria-label',boxing?'Fighter name':'Racer name');
+      tab.querySelector('#st-kind')?.setAttribute('aria-label','Racer type and price');
+    }
+
+    function speakeasy(tab, feed, account, district) {
+      const local=feed.clubs?.find(club=>club.district===account.loc), owned=account.speakeasy;
+      const vacant=feed.open?.includes(account.loc), min=feed.minLevel;
+      const eligible=Number.isFinite(min) && account.level>=min;
+      const intake=tab.querySelector('#sp-open');
+      const reason=!eligible&&Number.isFinite(min)?'Requires level '+min:account.made===false?'Made status required':null;
+      const cash=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      switchboard(tab,'nightlife-office','Nightlife Office','VENUES / THE SPEAKEASY',[
+        ['Your district',district || 'Unknown'],
+        ['Local room',local?(local.shut?'Shuttered':(local.name || local.tierName || 'Open')):(vacant?'No club yet':'Unavailable')],
+        [owned?'Uncollected bar take':'Open a club',owned?(Number.isFinite(owned.pending)?cash.format(owned.pending)+' game cash':'Unavailable')
+          :(vacant?(reason || (Number.isFinite(feed.openCost)?cash.format(feed.openCost)+' game cash':'Unavailable')):'District occupied')]
+      ],[['club-work','[data-do="POST /v1/speakeasy/collect"], #sp-open',owned?'View your house':'View opening terms'],['club-reputation','#sp-nl','Find nightlife board']]);
+      if(intake && reason){
+        intake.disabled=true;
+        const note=document.createElement('p');
+        note.className='retro-club-note';note.id='retro-club-requirement';
+        note.textContent=reason+'.';intake.setAttribute('aria-describedby',note.id);intake.after(note);
+      }
+    }
+
+    function races(tab, board) {
+      const content=document.createElement('dl');
+      const fill=(title,value)=>{const tile=document.createElement('div'),name=document.createElement('dt'),label=document.createElement('dd');
+        name.textContent=title;label.textContent=value;tile.append(name,label);content.append(tile);};
+      fill('Garage',Array.isArray(board.cars)?String(board.cars.length):'Unavailable');
+      fill('Circuit',Number.isFinite(board.cooldownSeconds)?(board.cooldownSeconds>0?'Cooling down':'No cooldown'):'Unavailable');
+      fill('Driver record',Number.isFinite(board.legend?.wins)?String(board.legend.wins)+' wins':'Unavailable');
+      dossier(tab,'race-pit','Pit Console','VENUES / STREET RACES',content,[['race-garage','View garage'],['race-circuit','View circuit'],['race-prix','View Grand Prix']]);
+      tab.querySelector('#rc-car')?.setAttribute('aria-label','Choose a circuit car');
+    }
+    function den(tab, board) {
+      const bounds=board.dice, values=document.createElement('div');
+      const rules=document.createElement('p');rules.className='retro-den-rules';rules.textContent='Game cash only. These shortcuts open the game rules and controls; they do not place a bet.';
+      const price=document.createElement('p');price.className='retro-den-range';
+      const fmt=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      price.textContent=Number.isFinite(bounds?.minBet)&&Number.isFinite(bounds?.maxBet)
+        ? 'Street Craps · '+fmt.format(bounds.minBet)+' to '+fmt.format(bounds.maxBet)+' · Neon only'
+        : 'Street Craps limits unavailable';
+      values.append(rules,price);
+      dossier(tab,'den-board','The Den','VENUES / GAME TABLES',values,[['den-craps','Street Craps'],['den-numbers','The Numbers'],['den-blackjack','Blackjack']]);
+      for(const [selector,name] of [['#dice-amt','Street Craps stake'],['#num-pick','Numbers pick'],['#num-amt','Numbers stake'],['#bj-amt','Blackjack stake']])
+        tab.querySelector(selector)?.setAttribute('aria-label',name);
+    }
+
+    function kitchen(tab, player, lab) {
+      const body=document.createElement('dl');
+      const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      for(const [label,value] of [
+        ['Lab',player.lab ? (lab?.name || 'Tier unavailable'):'No lab'],
+        ['Batch',player.batch ? (player.batch.readySeconds>0?'In progress':'Ready to collect'):'None running'],
+        ['Crew wages due',Number.isFinite(player.crewWageOwed)?money.format(player.crewWageOwed)+' game cash':'Unavailable']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      const heat=document.createElement('p');heat.className='retro-kitchen-heat';
+      heat.textContent=Number.isFinite(player.heat)?'Street heat: '+player.heat+' / 100':'Street heat unavailable';
+      const content=document.createElement('div');content.append(body,heat);
+      const wage=tab.querySelector('[data-do="POST /v1/kitchen/crew/wages"]')?.closest('details');
+      const crest=wage?.querySelector('summary');if(crest)crest.dataset.retroDossierTarget='kitchen-wages';
+      dossier(tab,'kitchen-control','Kitchen Control','ENTERPRISE / WORKSPACE',content,[['kitchen-lab','View lab'],['kitchen-batch','View batch'],['kitchen-wages','View wages']]);
+      const form=tab.querySelector('#cook-qty');
+      if(form)form.setAttribute('aria-label','Batch size; leave blank for maximum');
+    }
+
+    function life(tab, player, skills, mastery) {
+      const content=document.createElement('dl');
+      for(const [label,value] of [
+        ['Available skill points',Number.isFinite(skills.points?.available)?String(skills.points.available):'Unavailable'],
+        ['Bloodline schooling',Number.isFinite(mastery.legend?.total)?mastery.legend.total.toLocaleString('en-US')+' XP':'Unavailable'],
+        ['Street standing',player.honor?.tier || 'Unavailable']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);content.append(tile);
+      }
+      dossier(tab,'progress-console','Progress Console','CHARACTER / SKILLS AND LEGACY',content,[['life-skills','View skill tree'],['life-trades','View trades'],['life-bloodline','View bloodline']]);
+      const learning=new Map((skills.tree || []).map(skill=>[skill.id,skill.name]));
+      for(const button of tab.querySelectorAll('[data-learn], [data-respec1]')){
+        const name=learning.get(button.dataset.learn || button.dataset.respec1);
+        if(name)button.setAttribute('aria-label',button.dataset.learn?'Learn '+name:'Unlearn '+name+' ('+button.textContent.trim()+')');
+      }
+    }
+
+    function pvp(tab, player, contracts, hunt) {
+      const content=document.createElement('div'), body=document.createElement('dl');
+      const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+      const sheltered=player.safeSeconds>0;
+      for(const [label,value] of [
+        ['Safehouse',sheltered?'In shelter':Number.isFinite(player.safehouseCost)?money.format(player.safehouseCost)+' game cash':'Unavailable'],
+        ['Contracts on you',String(contracts)],
+        ['Your search',hunt?'Active':'None']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      const note=document.createElement('p');note.className='retro-shelter-note';
+      note.textContent=sheltered?'Income keeps accruing. Collection waits until you leave shelter.':'Review what shelter blocks before you spend.';
+      content.append(body,note);
+      dossier(tab,'protection-board','Protection Board','STREETS / DEFENSE',content,[['pvp-defense','View defenses'],['pvp-hunt','View your search']]);
+      const urgent=tab.querySelector('.card.threat');
+      if(contracts&&urgent?.parentElement===tab)urgent.after(tab.querySelector('.retro-protection-board'));
+    }
+
+    function city(tab, board, shipment, raids) {
+      const body=document.createElement('dl');
+      const forecast=Array.isArray(board.forecast)?board.forecast.length:null;
+      for(const [label,value] of [
+        ['Forecast',forecast==null?'Unavailable':forecast+' bulletins'],
+        ['Shipment shared stock',shipment?.material && Number.isFinite(shipment.cityLeft)?shipment.cityLeft+' crates left':shipment && !shipment.material?'No shipment listed':'Unavailable'],
+        ['Crew raids',Array.isArray(raids?.raids)?raids.raids.length+' on board':'Unavailable']
+      ]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      dossier(tab,'city-wire','City Wire','CITY / PRICE AND CIVIC BULLETINS',body,[['city-prices','View district prices'],['city-forecast','View forecast'],['city-raids','View crew raids']]);
+    }
+
+    function store(tab, data, inGame) {
+      const body=document.createElement('dl');
+      for(const [label,value] of [['Game OMR',Number.isFinite(inGame)?new Intl.NumberFormat('en-US',{maximumFractionDigits:6}).format(inGame):'Unavailable'],
+        ['ETH checkout','Inactive'],['Recorded mint credits',Number.isFinite(data.owned?.mintCredits)?String(data.owned.mintCredits):'Unavailable']]){
+        const tile=document.createElement('div'),name=document.createElement('dt'),detail=document.createElement('dd');
+        name.textContent=label;detail.textContent=value;tile.append(name,detail);body.append(tile);
+      }
+      dossier(tab,'store-counter','Store Counter','ENTERPRISE / ENTITLEMENTS',body,[['store-owned','View entitlements'],['store-shelf','View shelf']]);
+    }
+    function toolShelf(tab,group,route,body,button) {
+      const header=tab.firstElementChild;
+      if(!header)return;
+      const title=document.createElement('h2');title.textContent='Tools Console';title.className='retro-tools-heading';
+      header.prepend(title);header.classList.add('retro-tools-mast');
+      const note=document.createElement('p');note.textContent='Reads inspect game data. Commands can change the signed-in account. Use the regular game screens when possible.';
+      header.append(note);
+      group.setAttribute('aria-label','Tool category');route.setAttribute('aria-label','Game API route');
+      body.setAttribute('aria-label','Command request body');button.classList.add('retro-tools-submit');
+    }
+
+    function syncCountdowns(rootNode) {
+      if (!rootNode || typeof rootNode.querySelectorAll !== 'function') return;
+      const now = Date.now();
+      for (const node of rootNode.querySelectorAll('.cdt[data-until]')) {
+        if (node.textContent && node.textContent.trim()) continue;
+        const left = Math.max(0, Math.floor((Number(node.dataset.until) - now) / 1000));
+        if (left <= 0) {
+          node.textContent = node.dataset.ready || 'READY';
+          node.classList?.add?.('cd-ready');
+        } else {
+          const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+          node.textContent = h > 0 ? h + 'h ' + m + 'm' : m > 0 ? m + ':' + String(s).padStart(2, '0') : s + 's';
+        }
+      }
+    }
+
+    function render() {
+      const { me, currentTab, tabs } = getState() || {};
+      const screen = document.getElementById('screen-main');
+      const top = document.getElementById('top');
+      if (!top || !screen) return;
+      if (!me || !tabs) {
+        delete screen.dataset.retroSurface;
+        if (directory) { directory.open = false; directory.hidden = true; }
+        return;
+      }
+      screen.dataset.retroSurface = currentTab || 'start';
+      wireHistory();
+      mountClassicSwitcher();
+      const currentPanel = document.getElementById('tab-' + currentTab);
+      if (currentTab && (currentPanel || !document.getElementById('tabbodies'))) syncHistory(currentTab);
+      syncCountdowns(currentPanel);
+      if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
+      if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
+      if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);
+      restoreFocus(currentPanel);
+      if (!directory) {
+        directory = document.createElement('details');
+        directory.id = 'retro-city-directory';
+        const summary = document.createElement('summary');
+        summary.textContent = 'City directory';
+        nav = document.createElement('nav');
+        nav.setAttribute('aria-label', 'Retro game screens');
+        directory.addEventListener('keydown', event => {
+          if (event.key !== 'Escape' || !directory.open) return;
+          event.preventDefault(); event.stopPropagation();
+          directory.open = false; summary.focus();
+        });
+        directory.append(summary, nav);
+        top.prepend(directory);
+      }
+      directory.hidden = false;
+      const next = JSON.stringify(Object.entries(tabs));
+      if (next !== signature) {
+        signature = next;
+        nav.textContent = '';
+        buttons = new Map();
+        let previous, section;
+        // Keep the canonical screen order as a fallback for any newly added or translated screen.
+        for (const [id, label] of Object.entries(tabs)) {
+          const group = groups[id] || 'Other';
+          if (group !== previous) {
+            previous = group;
+            section = document.createElement('div');
+            const heading = document.createElement('div');
+            heading.className = 'retro-directory-group';
+            heading.textContent = group;
+            section.append(heading);
+            nav.append(section);
+          }
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.retroTab = id;
+          button.textContent = label;
+          button.addEventListener('click', () => openScreen(id));
+          buttons.set(id, button);
+          section.append(button);
+        }
+      }
+      for (const [id, button] of buttons) {
+        if (id === currentTab) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      }
+    }
+    return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp, city, store, toolShelf };
+  };
+}());

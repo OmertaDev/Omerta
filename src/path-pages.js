@@ -114,6 +114,37 @@ const styles = `<style>
 @media(max-width:480px){.public-nav{padding-inline:14px}.public-nav__brand{font-size:17px}.path-nav-links a{padding-inline:8px;font-size:9px}.quiz-card{padding:20px}.quiz-prompt{font-size:30px}.quiz-option{font-size:15px}.path-index__links{grid-template-columns:1fr}.effect-card{min-height:150px}.path-actions{display:grid}.path-button{width:100%}.social-card figcaption{align-items:stretch;flex-direction:column}.social-download{width:100%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.path-button,.quiz-progress__fill{transition:none}}
 @media(forced-colors:active){.path-display mark{color:Canvas;background:Highlight}.quiz-card,.result-brief,.effect-card,.mastery-lane,.operations-panel,.social-card,.result-footer,.path-index__links a{border-color:CanvasText}.path-button,.quiz-option{forced-color-adjust:auto}.result-stamp::before{box-shadow:none}}
+/* Path terminal: shared retro palette with a dossier-specific accent at result. */
+body[data-page^="path-"]{color:#e7efda;background:radial-gradient(ellipse at 40% 2%,#20291c 0,transparent 52%),repeating-linear-gradient(0deg,#0b0d0a 0 3px,#0c100c 3px 4px);min-height:100vh}
+body[data-page="path-quiz"]{--path-accent:#c5ed79}
+body[data-page^="path-"] .public-nav{background:linear-gradient(#292e27,#111711);border-bottom:1px solid #616949}
+.path-intro,.result-hero{padding:clamp(20px,5vw,45px);border:1px solid #62714a;border-top:3px solid #9ba86c;box-shadow:inset 0 0 0 3px #252e20,0 8px 28px #0006;background:repeating-linear-gradient(0deg,#111b12 0 3px,#152015 3px 4px)}
+.path-shell{padding-top:clamp(23px,5vw,58px);color:#e7efda}
+.path-display{font-size:clamp(42px,6.4vw,85px);line-height:1.02}.path-display mark{display:inline-block;line-height:.94;padding:.08em .08em .09em;margin-top:.04em}
+.path-deck{color:#c7d2bb;margin-top:16px;font-size:clamp(17px,2vw,23px)}
+.path-kicker,.section-label,.effect-card[data-impact=edge] .effect-kind span:last-child,.mastery-rate{color:#bde18b}
+.quiz-frame{margin-top:24px;gap:24px}
+.quiz-card,.result-brief{min-height:0;border-color:#606953;padding:clamp(16px,3vw,29px);box-shadow:inset 0 0 0 2px #282e23,0 5px 18px #0005;background:linear-gradient(145deg,#232a23,#101710)}
+.quiz-aside{top:85px;background:#111710;border:1px solid #4b5840;border-top:2px solid #b0a473;padding:17px}
+.quiz-progress{color:#e9cc82;margin-bottom:20px;gap:12px}
+.quiz-progress__track{height:7px;padding:1px;border:1px solid #526144;background:#141b12}
+.quiz-progress__fill{background:repeating-linear-gradient(90deg,#bde18b 0 9px,#354926 9px 12px)}
+.quiz-prompt{font-size:clamp(26px,3vw,40px);margin-bottom:17px}
+.quiz-options{gap:6px}
+.quiz-option{min-height:50px;border-radius:2px;border-color:#4a5842;border-top-color:#778471;background:linear-gradient(#2a3327,#171e17);color:#e7efda;padding:9px 36px 9px 13px;box-shadow:inset 0 0 0 1px #121913}
+.quiz-option[aria-pressed="true"]{border-color:#bde18b;background:#293e23;color:#f0fadb}
+.quiz-option[aria-pressed="true"]::after{content:'+'}
+.quiz-error{color:#ffc8ad}
+body[data-page^="path-"] :is(a,button,[tabindex]):focus-visible{outline:2px solid #f0d696;outline-offset:3px}
+.path-index__links{grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:6px;border:0}
+.path-index__links a{min-height:58px;border:1px solid #58664a;background:linear-gradient(#263027,#171d16)}
+.path-index__links a:hover{background:#293827}
+.path-index__links a span,.quiz-aside p,.quiz-term dt,.quiz-back{color:#bdc9b5}
+body[data-page="path-result"] .path-display mark{color:#0b110a;background:#c5ed79}
+.result-stamp{color:#c5ed79;border-color:#9dbd70}
+.effect-card,.mastery-lane,.operations-panel,.social-card,.result-footer{border-color:#58664a;background:#181f17}
+@media(max-width:480px){.path-display{font-size:clamp(39px,12vw,52px)}.quiz-prompt{font-size:27px}.quiz-frame{gap:16px}.path-index__links{grid-template-columns:1fr 1fr}.result-stamp{margin-bottom:17px}}
+@media(forced-colors:active){.path-intro,.result-hero,.quiz-aside,.quiz-option,.path-index__links a{border-color:CanvasText;box-shadow:none}}
 </style>`;
 
 function sessionScript() {
@@ -140,16 +171,16 @@ ${styles}
 </head><body class="public-page" data-page="path-quiz">
 ${nav({ quiz: true })}
 <main id="main" class="path-shell">
-  <header>
-    <p class="path-kicker">OMERTÀ // FIND YOUR PATH</p>
-    <h1 class="path-display">Which <mark>Path</mark> suits you?</h1>
-    <p class="path-deck">Answer seven questions to find which of the six Paths suits the way you play. Your result includes its bonuses and costs.</p>
+  <header class="path-intro">
+    <p class="path-kicker">FIELD TERMINAL / OMERTA</p>
+    <h1 class="path-display">Find your <mark>Path</mark></h1>
+    <p class="path-deck">Seven calls. Six ways to make a name. Find the bonuses and tradeoffs that fit how you play.</p>
   </header>
   <div class="quiz-frame">
-    <form id="path-quiz" class="quiz-card" novalidate>
+    <form id="path-quiz" class="quiz-card" novalidate hidden>
       <div class="quiz-progress" aria-hidden="true"><span data-progress-label>Decision 1 of ${questions.length}</span><span class="quiz-progress__track"><span class="quiz-progress__fill" data-progress-fill style="--quiz-progress:${1 / questions.length}"></span></span></div>
-      <div data-question-host aria-live="polite"></div>
-      <button class="quiz-back" type="button" data-quiz-back hidden>← Previous decision</button>
+      <div data-question-host></div>
+      <button class="quiz-back" type="button" data-quiz-back hidden>Previous decision</button>
       <p class="quiz-error" data-quiz-error role="alert" hidden></p>
     </form>
     <aside class="quiz-aside" aria-label="Path selection rules">
@@ -165,7 +196,8 @@ ${nav({ quiz: true })}
       <p class="path-fine"><a href="/wiki#paths">Read the rules for all six Paths in the Codex.</a></p>
     </aside>
   </div>
-  <noscript><div class="path-index"><h2>JavaScript is off. Read about each Path below.</h2><div class="path-index__links">${PATH_MANIFEST.map((path) => `<a href="${path.resultUrl}"><span>${esc(path.archetype)}</span><strong>${esc(path.name)}</strong></a>`).join('')}</div></div></noscript>
+  <noscript><p class="path-fine">The quiz needs JavaScript. All six dossiers are available below.</p></noscript>
+  <nav class="path-index" aria-label="Compare all six Paths"><h2>Compare all six Paths</h2><div class="path-index__links">${PATH_MANIFEST.map((path) => `<a href="${path.resultUrl}"><span>${esc(path.archetype)}</span><strong>${esc(path.name)}</strong></a>`).join('')}</div></nav>
 </main>
 <script type="application/json" id="path-questions">${safeJson(questions)}</script>
 <script>
@@ -178,19 +210,19 @@ ${sessionScript()}
   if(!requestedSource&&document.referrer){try{if(new URL(document.referrer).origin===location.origin)source='site'}catch(_){}}
   pathTrack({event:'start',source:source}).catch(function(){});
   function node(tag,className,text){var element=document.createElement(tag);if(className)element.className=className;if(text)element.textContent=text;return element}
-  function render(){
+  function render(moveFocus){
     var question=questions[index];host.replaceChildren();label.textContent='Decision '+(index+1)+' of '+questions.length;fill.style.setProperty('--quiz-progress',(index+1)/questions.length);back.hidden=index===0||busy;
-    var eyebrow=node('p','quiz-eyebrow',question.eyebrow),heading=node('h2','quiz-prompt',question.prompt);heading.id='quiz-question';host.append(eyebrow,heading);
+    var eyebrow=node('p','quiz-eyebrow',question.eyebrow),heading=node('h2','quiz-prompt',question.prompt);heading.id='quiz-question';heading.tabIndex=-1;host.append(eyebrow,heading);
     var choices=node('div','quiz-options');choices.setAttribute('role','group');choices.setAttribute('aria-labelledby',heading.id);
-    question.options.forEach(function(option){var button=node('button','quiz-option',option.label);button.type='button';button.dataset.option=option.id;button.addEventListener('click',function(){choose(question,option,button)});choices.append(button)});host.append(choices);
+    question.options.forEach(function(option){var button=node('button','quiz-option',option.label);button.type='button';button.dataset.option=option.id;button.setAttribute('aria-pressed',String(answers[question.id]===option.id));button.addEventListener('click',function(){choose(question,option,button)});choices.append(button)});host.append(choices);if(moveFocus)heading.focus();
   }
   function choose(question,option,button){
     if(busy)return;answers[question.id]=option.id;pathTrack({event:'answer',question:question.id,option:option.id,step:index+1}).catch(function(){});
-    if(index<questions.length-1){index++;render();return}
+    if(index<questions.length-1){index++;error.hidden=true;render(true);return}
     busy=true;form.setAttribute('aria-busy','true');button.textContent='Finding your Path…';Array.from(form.querySelectorAll('button')).forEach(function(item){item.disabled=true});error.hidden=true;
-    pathTrack({event:'complete',answers:answers,source:source}).then(function(result){if(!result.url)throw new Error('missing result');location.assign(result.url)}).catch(function(){busy=false;form.removeAttribute('aria-busy');error.textContent='Your result could not load. Your answers are saved here. Select your final answer to try again.';error.hidden=false;render()});
+    pathTrack({event:'complete',answers:answers,source:source}).then(function(result){if(!result.url)throw new Error('missing result');location.assign(result.url)}).catch(function(){busy=false;form.removeAttribute('aria-busy');error.textContent='Your result could not load. Your answers are still selected. Choose your final answer again to retry.';error.hidden=false;render(false);host.querySelector('[aria-pressed=true]').focus()});
   }
-  back.addEventListener('click',function(){if(index>0){index--;render()}});form.addEventListener('submit',function(event){event.preventDefault()});render();
+  back.addEventListener('click',function(){if(index>0){index--;error.hidden=true;render(true)}});form.addEventListener('submit',function(event){event.preventDefault()});form.hidden=false;render(false);
 })();
 </script>
 </body></html>`;
@@ -315,7 +347,8 @@ ${nav()}
 ${sessionScript()}
 (function(){
   var data=JSON.parse(document.getElementById('path-result-data').textContent);var secondary=new URLSearchParams(location.search).get('secondary');var box=document.querySelector('[data-secondary]');
-  if(secondary&&secondary!==data.id&&data.pathNames[secondary]){box.querySelector('[data-secondary-name]').textContent=data.pathNames[secondary];box.dataset.visible='true'}
+  if(!Object.hasOwn(data.pathNames,secondary)||secondary===data.id)secondary=null;
+  if(secondary){box.querySelector('[data-secondary-name]').textContent=data.pathNames[secondary];box.dataset.visible='true'}
   pathTrack({event:'result_view',path:data.id,secondary:secondary&&data.pathNames[secondary]?secondary:null,source:'result'}).catch(function(){});
   document.querySelectorAll('[data-path-cta]').forEach(function(link){link.addEventListener('click',function(){
     if(link.dataset.pathCta==='play'){try{sessionStorage.setItem('omerta_path_interest',JSON.stringify({path:data.id,at:Date.now()}))}catch(_){}}

@@ -1,0 +1,62 @@
+name: Retro UI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retro-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  retro_source:
+    name: Retro UI unit suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run retro UI unit suite
+        run: npm run test:retro
+
+  retro_browser:
+    name: Retro UI desktop and mobile browser checks
+    needs: retro_source
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: ''
+      LEGAL_OPERATOR_NAME: CI Test Operator
+      LEGAL_POSTAL_ADDRESS: 123 Fixture Street, Test City
+      PRIVACY_CONTACT_EMAIL: privacy@example.test
+      DMCA_AGENT_NAME: CI Test Agent
+      DMCA_AGENT_EMAIL: copyright@example.test
+      DMCA_AGENT_ADDRESS: 123 Fixture Street, Test City
+      DMCA_AGENT_PHONE: '+1 202 555 0100'
+      DMCA_AGENT_REGISTERED: 'true'
+      PAYMENT_REFUND_POLICY: Test fixture policy; not a production policy.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - name: Full 390px and 1440px Retro UI browser suite
+        run: |
+          export CHROMIUM_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath());')"
+          npm run test:retro:browser

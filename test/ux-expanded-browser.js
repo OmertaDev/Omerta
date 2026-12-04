@@ -123,9 +123,15 @@ try {
   await page.locator('#tab-life [data-uwgift="doc"]').click(); assert.equal((await giftResponse).status(), 200); await giftBoardSettled;
   assert.ok((await api('GET', '/v1/underworld', player.token)).npcs.find(npc => npc.id === 'doc').standing > oldStanding, 'The actual NPC interaction still works');
   assert.equal(await page.locator('#ux-session-endpoint').count(), 0, 'Actions do not restore session coaching');
-  await jump(page, 'city'); await revealOptional(page.locator('#tab-city .ux-world-panel'));
+  await page.locator('#tab-city .ux-world-panel').evaluate(node => { node.dataset.beforeSecondCity = '1'; });
+  const citySettled = page.waitForResponse(reply => reply.url().endsWith('/v1/citywide') && reply.status() === 200);
+  await jump(page, 'city'); await citySettled;
+  await page.waitForFunction(() => { const p = document.querySelector('#tab-city .ux-world-panel'); return Boolean(p && !p.dataset.beforeSecondCity); });
+  await revealOptional(page.locator('#tab-city .ux-world-panel'));
+  await page.locator('#tab-city .ux-world-panel p').first().waitFor({ state: 'visible' });
   const comfortableSize = await page.locator('#tab-city .ux-world-panel p').first().evaluate(node => parseFloat(getComputedStyle(node).fontSize));
   await page.locator('select[data-ux-density]').selectOption('large');
+  await page.waitForFunction(() => document.body.dataset.uxDensity === 'large');
   const largeSize = await page.locator('#tab-city .ux-world-panel p').first().evaluate(node => parseFloat(getComputedStyle(node).fontSize)); assert.ok(largeSize > comfortableSize, 'large reading mode changes visible typography');
   await disclosure(page.locator('#city-directory'));
   await page.locator('[data-ux-focus]').click(); assert.equal(await page.locator('#leftcol').isVisible(), false, 'focus mode removes the side column');

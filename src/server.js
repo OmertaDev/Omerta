@@ -698,7 +698,7 @@ export async function buildServer({ nativeGarageService } = {}) {
     .header('cache-control', 'no-cache').send(uiCss));
   // City scenes are optional local assets; gameplay remains authoritative through the API.
   for (const [file, type] of [
-    ['noir-ui.css', 'text/css'], ['noir-landing.css', 'text/css'], ['noir-shell.js', 'application/javascript'],
+    ['retro-console.css', 'text/css'], ['retro-console.js', 'application/javascript'], ['noir-ui.css', 'text/css'], ['noir-landing.css', 'text/css'], ['noir-shell.js', 'application/javascript'],
     ['strategy-command.css', 'text/css'], ['strategy-command.js', 'application/javascript'],
     ['strategy-atmosphere.css', 'text/css'], ['strategy-atmosphere.js', 'application/javascript'],
     ['vendor/strategy-city-renderer.js', 'application/javascript'], ['vendor/strategy-city-renderer.js.LEGAL.txt', 'text/plain'],

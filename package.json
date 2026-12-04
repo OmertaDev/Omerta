@@ -324,7 +324,9 @@
     "test:foundry-release-api": "node test/foundry-release-api.js",
     "test:agent-onboarding:postgres": "node test/agent-onboarding-postgres.js",
     "test:casino-rakeback:postgres": "node test/casino-rakeback-postgres.js",
-    "test:task-puzzles:browser": "node test/task-puzzles-browser.js && npm run test:crime-minigame:browser"
+    "test:task-puzzles:browser": "node test/task-puzzles-browser.js && npm run test:crime-minigame:browser",
+    "test:retro": "node test/retro-console.test.js",
+    "test:retro:browser": "node test/retro-bank-browser.js && node test/retro-business-browser.js && node test/retro-capital-browser.js && node test/retro-city-wire-browser.js && node test/retro-command-center-browser.js && node test/retro-console-browser.js && node test/retro-content-desk-browser.js && node test/retro-crew-browser.js && node test/retro-docket-browser.js && node test/retro-empire-browser.js && node test/retro-estate-browser.js && node test/retro-field-journal-browser.js && node test/retro-first-week-browser.js && node test/retro-kitchen-browser.js && node test/retro-loans-browser.js && node test/retro-market-browser.js && node test/retro-nightlife-browser.js && node test/retro-pit-den-browser.js && node test/retro-player-record-browser.js && node test/retro-port-browser.js && node test/retro-progress-browser.js && node test/retro-protection-browser.js && node test/retro-public-agent-setup-browser.js && node test/retro-public-arena-browser.js && node test/retro-public-boot-browser.js && node test/retro-public-codex-browser.js && node test/retro-public-deed-browser.js && node test/retro-public-defi-browser.js && node test/retro-public-fees-browser.js && node test/retro-public-first-night-browser.js && node test/retro-public-parity-browser.js && node test/retro-public-path-browser.js && node test/retro-scores-browser.js && node test/retro-social-roles-browser.js && node test/retro-store-tools-browser.js && node test/retro-switchboard-browser.js && node test/retro-venue-roster-browser.js"
   },
   "dependencies": {
     "@fastify/jwt": "^10.2.0",
