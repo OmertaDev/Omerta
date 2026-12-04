@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `fa89cdd8fee4`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `5c10fae33175`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6079 |
+| Commits in clone | 6081 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — feat(ui): make Retro redesign the default on root with ?ui=classic fallback |
+| Latest commit | 2026-12-04 — Merge pull request #347 from OmertaDev/retro-ui/default-on-root |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4888 |
+| OmertaDev | 4890 |
 | crvydev | 647 |
 | github-actions[bot] | 160 |
 | Claude | 156 |
@@ -34,10 +34,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1024 | historical |
-| knowledge/generated/graph-summary.md | 1024 | historical |
-| knowledge/generated/graph.json | 1024 | historical |
-| knowledge/generated/inventory.md | 1024 | historical |
+| knowledge/generated/github-history.md | 1025 | historical |
+| knowledge/generated/graph-summary.md | 1025 | historical |
+| knowledge/generated/graph.json | 1025 | historical |
+| knowledge/generated/inventory.md | 1025 | historical |
 | [SPEC.md](../../SPEC.md) | 678 | yes |
 | [public/index.html](../../public/index.html) | 559 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
