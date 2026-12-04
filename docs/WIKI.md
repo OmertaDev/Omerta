@@ -15,24 +15,24 @@ version is at **`/wiki`**, opened by the CODEX button in the top bar.
 ## Table of contents
 1. [The core loop](#1-the-core-loop) · 2. [Your character, death & the heir](#2-your-character-death--the-heir) ·
 3. [Cars, guns & gear](#3-cars-guns--gear) · 4. [The city & the living world](#4-the-city--the-living-world) ·
-5. [The economy; $OMR, cash, the window](#5-the-economy) · 6. [The Kitchen](#6-the-kitchen) ·
+5. [The economy: $OMR, cash, the window](#5-the-economy) · 6. [The Kitchen](#6-the-kitchen) ·
 7. [Businesses & fronts](#7-businesses--fronts) · 8. [Territory rackets](#8-territory-rackets) ·
 9. [Families](#9-families) · 10. [The Commission](#10-the-commission) · 11. [The Den (casino)](#11-the-den) ·
 12. [The Speakeasy](#12-the-speakeasy) · 13. [The Fights (boxing)](#13-the-fights) ·
-14. [PvP; jumps, hits & contracts](#14-pvp) · 15. [Make risk pay; loot, safehouse, revive](#15-make-risk-pay) ·
+14. [PvP: jumps, hits & contracts](#14-pvp) · 15. [Make risk pay: loot, safehouse, revive](#15-make-risk-pay) ·
 16. [The Law & RICO](#16-the-law--rico) · 17. [The Pen (prison)](#17-the-pen) ·
 18. [Loan sharking](#18-loan-sharking) · 19. [Convoys](#19-convoys) · 20. [Crew heists](#20-crew-heists) ·
 21. [The Black Market](#21-the-black-market) · 22. [Vendettas](#22-vendettas) · 23. [Skills](#23-skills) ·
 24. [The Underworld (fixers)](#24-the-underworld) · 25. [The Wire](#25-the-wire) ·
-26. [The Store & the Season Pass](#26-the-store--the-ledger) · 27. [Going Legit; what your $OMR does](#27-going-legit) ·
-28. [The Estate & Auction House](#28-the-estate--auction-house) · 29. [The chain; withdrawal & bonds](#29-the-chain) ·
-30. [Growth; paths, missions, first week](#30-growth) ·
+26. [The Store & the Season Pass](#26-the-store--the-ledger) · 27. [Going Legit: what your $OMR does](#27-going-legit) ·
+28. [The Estate & Auction House](#28-the-estate--auction-house) · 29. [The chain: withdrawal & bonds](#29-the-chain) ·
+30. [Growth: paths, missions, first week](#30-growth) ·
 30a. [The Megaproject](#30a-the-megaproject-the-city-builds-a-monument) ·
 30a2. [Duels, Clue Scrolls & the Season](#30a2-the-dueling-circuit-clue-scrolls--the-season) ·
 30a3. [The deferred four](#30a3-the-deferred-four-the-household-the-motion-the-house-window--ring-poker) ·
 30b. [The Cellphone & the Troll Box](#30b-the-cellphone--the-troll-box-talking) ·
-30c. [Street Life; the corner, the black book, the call](#30c-street-life--the-corner-the-black-book-the-call) ·
-31. [Reference; districts, gotchas, glossary](#31-reference)
+30c. [Street Life: the corner, the black book, the call](#30c-street-life--the-corner-the-black-book-the-call) ·
+31. [Reference: districts, gotchas, glossary](#31-reference)
 
 ---
 
@@ -42,23 +42,31 @@ You start as a new player in the Docks district. You have $500 and no reputation
 to earn cash. Train your stats. Put your cash in the bank. Set up income sources that pay you while you are
 away. Increase your level.**
 
-**Crimes** (`POST /v1/crimes/:id`): there are 43 jobs. The first job is Pickpocket (L1, 2 nerve, $40-120). The
-last job is Empty the Federal Depository (L110, 35 nerve, $160k-400k). Each job has a level requirement, a
-nerve cost, a cash range, and a chance of jail if you fail. Your success rate increases with your **cunning**
-and **speed**, your family level, some districts, and your rank. A job can also give you **contraband crates**
-(you use these to buy guns and to make gear) and **makings** (ingredients for the Kitchen).
+**Crimes** (`GET /v1/crimes/:id/challenge`, `POST /v1/crimes/:id`): there are 43 jobs. The first job is Pickpocket
+(L1, 2 nerve, $40–120). The last job is Empty the Federal Depository (L110, 35 nerve, $160k–400k). Each job has a
+level requirement, a nerve cost, a cash range, and a chance of jail if you fail (failed jail-bearing crimes floor at
+a **45-second** base stint). Crimes share a **30-second street cooldown** with Kitchen dealing, and every crime
+requires completing the signal-lock challenge (clean play keeps full odds; each mistake reduces odds by 15% of
+baseline; 3 mistakes fail the job). Choose an approach: **Case It** improves success odds and shortens jail for a
+smaller take and fewer drops; **Standard** is baseline; **Go Loud** trades lower success odds and +6 heat / longer
+jail for a larger payout, more drops, and extra respect. Your success rate increases with your **cunning** and
+**speed**, your family level, some districts, and your rank. A job can also drop **contraband crates** (used to buy
+guns and make gear) and **makings** (ingredients for the Kitchen), scaled to the job's nerve cost.
 
 **Each job names an NPC mark in your district.** **THE TAKE** transfers up to 25% of the mark's pocket cash to you. The game creates only the shortfall, so a job pays the same on a busy street or an empty one. Crime rolls never take money from real players without warning. To rob a player's front, steal their car, or mug their trunk, use the PvP asset crimes; these always identify you to the victim.
 
-**Energy and nerve** power your actions. They increase again with time. The game does not use a global clock;
-your resources increase when you do an action. Energy powers crimes and training. Nerve powers the more
-dangerous actions. **Heat** is the police attention that crime causes. Too much heat starts a police case (see
-section 16).
+**Energy and nerve** power your actions and regenerate lazily over time (the game does not tick a global clock;
+resources accrue when you act). **Energy** regenerates at **3/min** (+1/min from L22 Runner, 4/min total) and powers
+training, travel, garage boosts, dealing, raids, and jumps. **Nerve** regenerates at **3/min** (+0.5/min from L80
+Capo, 3.5/min total; +35% on Cathedral Hill) and powers street crimes, dealing, and high-risk work. **Heat** is the
+police attention that crime causes. Too much heat starts a police case (see section 16).
 
-**Train** (`POST /v1/train/:stat`): one training session costs 10 energy. You can train muscle, cunning, or
-speed. The increase becomes smaller as the stat becomes higher. **Heal** (`POST /v1/heal`): you pay cash to
-return to full health. The cost increases with your injury. **Check in** (`POST /v1/checkin`): do this one
-time each day. A daily streak pays `250×lvl + 100×lvl×min(streak,7)` plus 20 energy.
+**Train** (`POST /v1/train/:stat`): one training session costs 10 energy with a shared **3-minute gym cooldown**.
+You can train muscle, cunning, or speed (the gain tapers as a stat rises). **Level-up refills** draw from a rolling
+**4-refill-per-24h** allowance: full tank refills apply through **level 15**, and **level 16+** crossings grant a
+flat **+25 energy** and **+10 nerve** (capped at max). **Heal** (`POST /v1/heal`): pay cash to return to full
+health (cost scales with injury). **Check in** (`POST /v1/checkin`): once each day for
+`250×lvl + 100×lvl×min(streak,7)` cash plus 20 energy (missing a day halves your streak instead of zeroing it).
 
 **The Bank** (`POST /v1/bank/deposit|withdraw`): **another player who kills you can steal the cash in your
 pocket. They cannot touch your bank.** (The bank stops your *killer*; it does not survive your death; see
@@ -67,8 +75,8 @@ Another player can steal it during this time. A new deposit resets the 2-hour cl
 interest each 12 hours. The interest has a limit (12 hours of interest each day). The interest is smaller
 above $10M. **You cannot use the bank from a safehouse.**
 
-**Travel** (`POST /v1/travel/:district`): travel between the 6 districts costs $250. You cannot travel from
-jail.
+**Travel** (`POST /v1/travel/:district`): travel between the 6 districts costs **$250 and 3 energy**. You cannot
+travel from jail.
 
 **Important limits:** jail stops almost all actions. Energy and nerve limit crimes and training. A safehouse
 stops your own attacks and your money movements. Inside a safehouse, you cannot attack or move money.
@@ -82,20 +90,28 @@ health, and $500. Your muscle, cunning, and speed are a server-rolled 15-point s
 start in the Docks district.
 
 **Respect, level, and rank.** Respect is your experience. Your level comes from your respect. The **RANKS**
-ladder gives you benefits at each level: L10 Hustler (+5% crime pay), L22 Runner (+1 energy increase), L35
-Enforcer (+5 attack), L50 Associate (10% cheaper healing), L65 Soldier (a made man, −20% jail), L80 Capo (+1
-nerve increase), L95 Underboss (+10% racket and business income), L110 Mob Boss, L125 Don of the City.
+ladder gives you benefits at each level: L10 Hustler (+5% crime pay), L22 Runner (+1 energy/min), L35
+Enforcer (+5 attack), L50 Associate (10% cheaper healing), L65 Soldier (a made man, −20% jail), L80 Capo (+0.5
+nerve/min), L95 Underboss (+10% racket and business income), L110 Mob Boss (+10% crime pay), L125 Don of the City
+(+2% crime success).
 
 **Effective stats** = your trained stats + gear increases + asset increases. **Firepower (fp)** comes from
 the gun you carry. You need 50 fp or more to make a lethal attack.
 
 **Death and the estate (section 7.9).** A lethal attack starts the **estate** process in one step. **The
 character dies, but your account does not die.** An heir is born. The heir is a new character (generation
-+1). **These are lost when the character dies:** pocket and bank cash, stats, skills, businesses, the
-speakeasy, the Kitchen crew, the boxing fighter, control of territory operations, and this season's kills.
-**These pass to the heir:** the remaining $OMR after the game's loot and death rules, prestige, the
-**Estate**, deeds, the Store **patron/pass** benefit, minted status, revive tokens, account-level legends,
-and 25% of your **Underworld** standings.
++1). **These are lost when the character dies:** pocket and bank cash, stats, skills (apart from prestige-based
+muscle memory), businesses, the speakeasy, the Kitchen crew, the boxing fighter, control of territory operations,
+and this season's kills. **These pass to the heir:** remaining $OMR after loot cuts and the 25% estate burn on
+inherited liquid $OMR, prestige, the **Estate**, deeds, the Store **patron/pass** benefit, minted status, revive
+tokens, account-level legends, and 25% of your **Underworld** standings.
+
+**The Regimen & Trainer Drills** (`GET /v1/regimen`, `POST /v1/regimen/:id`, `/regimen/drill/:npc`): train eight
+disciplines alongside muscle, cunning, and speed: **Roadwork** (+max energy), **Steady Hands** (+max nerve),
+**Iron Chin** (cheaper healing), **The Range** (duel scores), **Work the Room** (daily Underworld standing budget),
+**White Knuckle** (street-race scores), **Cool Head** (cheaper laying low), and **Night Eyes** (convoy guard
+defense). Each discipline caps at level 25; a session costs 10 energy, awards 8–12 XP, and shares the 3-minute gym
+cooldown. Daily trainer drills award 25 XP for completing the displayed task.
 
 **Prestige and seasons.** A season is 28 days. At the end of a season, your level converts to **prestige**
 (`floor(level/2)`). Your respect returns to 0.
@@ -154,9 +170,21 @@ rail can represent extracted gear as a tradeable NFT (the GearVault system, sect
 you with a fire attack, they have a **15% chance to take one piece of your in-game gear.** Extracted gear is
 safe but inert. **Production extraction is dormant**, so gear cannot move on-chain yet.
 
-**Consumables** (bought with crates): espresso (+energy), medkit (+health), Getaway Kit (leave jail), Priest's
-Alibi (−heat), and more. Route: `POST /v1/items/:id/use`. The **Workshop** (`POST /v1/workshop/craft/:id`,
-`/workshop/ammo`) makes gear and ammo from crates and cash. It is cheaper in the Old Foundry district.
+**Consumables** (bought with crates and cash): espresso (+energy), hip flask (+nerve), medkit (+health), Getaway Kit
+(leave jail), Priest's Alibi (−heat), and more. Energy and nerve consumables ("stimulants") share a rolling cap of
+**5 uses per 24 hours** (replenishing continuously). Health, heat, and jail consumables are not capped. Route:
+`POST /v1/items/:id/use`. The **Workshop** (`POST /v1/workshop/craft/:id`, `/workshop/ammo`) makes gear and ammo from
+crates and cash. It is cheaper in the Old Foundry district.
+
+### Street Racing
+
+Your garage is a racing stable (`GET /v1/races`). Enter the **NPC circuit** (`/races/npc`) for a cash entry fee and
+winning purse, or list a car for **player wagers** (`/list/:carId`, `/challenge/:ownerId`): the winner takes the pot
+minus a 5% rake and the losing car takes damage. Car value, tuning, speed, and damage determine race power. **Tune**
+(`/tune/:carId`) and buy consumable **nitrous** (`/nos/:carId`) for an edge. **Pink slips** (`/pinkslip/:carId`,
+`/pinks/:ownerId`) require an explicitly listed car and put ownership of the car at stake. The scheduled **Grand
+Prix** (`/gp`) pools entry fees and pays the top places after rake. Lifetime racing wins build **The Wheel** legend
+and survive death.
 
 ---
 
@@ -175,8 +203,7 @@ raids are easier.
 
 **The 6 districts:** **Docks** (+50% contraband, the harbor), **Neon Mile** (+15% racket and
 business income; the vice district; casino, speakeasy), **Old Foundry** (workshop −25%), **Brick Yards** (+2%
-crime success), **Canal Row** (+10% crime pay), **Cathedral Hill** (nerve increases two
-times faster).
+crime success), **Canal Row** (+10% crime pay), **Cathedral Hill** (+35% nerve regeneration).
 
 **NPC rival families** (`GET /v1/world`, `POST /v1/world/:npcId/raid`): these are shared cash reserves for the
 whole server. All players attack them together. This is a cooperative task. The outfits are: Dock Rats (L4), Zappa Crew (L8),
@@ -268,8 +295,12 @@ conversion path, public or private.
   48 hours, newest tokens priced first so old savings cannot shield a fresh dump. Hold a token for
   two days and the surcharge reaches zero; the 2% base withdrawal toll still applies.
 
-The Desk also buys from the open market when the price falls far enough below the 30-day average. Trading fees earned by the game's liquidity fund these purchases. Between its buy and sell thresholds it does nothing, avoiding simultaneous purchases and sales to itself. The board publishes inventory, the auction clock, price, and the spending categories that supply it. **Desk purchases start a new 48-hour early-exit window** with the full initial toll.
-Route: `GET /v1/desk`.
+**The Desk** (`GET /v1/desk`) — where you buy $OMR, and where spent sink $OMR returns. Every $OMR a sink collects
+(vanity, estate tiers, jury, Window redemptions, Made dues) is **not destroyed** — it lands on the Desk's shelf and
+goes back up for sale. Once a day the Desk runs a **six-hour descending auction** toward a reserve; unsold stock
+rolls to the next day. The daily lot depends on returned inventory and available shelf, bounded by a daily float cap
+starting at 1% (rising to 3% during a surge, minimum 6,000 OMR). The Desk sells only what is on its shelf and never
+mints new supply. The Desk also buys from the open market when the price falls far enough below the 30-day average. Trading fees earned by the game's liquidity fund these purchases. Between its buy and sell thresholds it does nothing, avoiding simultaneous purchases and sales to itself. The board publishes inventory, the auction clock, price, and the spending categories that supply it. **Desk purchases start a new 48-hour early-exit window** with the full initial toll.
 
 **Dues buy standing, access and a rung on the Made Ladder.** That rung increases capped
 economic capacity such as carrying limits; it does not increase combat stats or the combat ceiling.
@@ -494,9 +525,13 @@ starts at 50% and decays over 48 hours.
 (`/v1/assets/:id/buy`, `/sell` for 80%; vehicles, property, and legal businesses that increase your cargo,
 energy limit, or income).
 
-**Trade goods** (10 goods, with a set price in each district): buy at a low price, carry the goods in your
-trunk, and sell at a high price. This is the start of the Black Market and convoys. Routes: `POST
-/v1/goods/buy`, `/goods/sell`. The **Exchange** (M3) is a separate market for crates and ammo, with escrow.
+**Trade goods** (10 goods on deterministic 4-hour price blocks per district): buy low, carry goods in your trunk,
+and sell high across districts through local shops, the Black Market, or convoys. Each district shop shares a
+citywide **250-unit stock** and **250-unit buying demand** per good per 4-hour block (selling never refills stock,
+and buying never refills demand; check `GET /v1/market/prices` → `liquidity`). Higher-margin goods unlock by
+character level: Gin, Coffee, Cigars, and Nylons at L1; Mountain Shine at L5; Clinic Penicillin at L10; Counterfeit
+Silk at L15; Swiss Movement Watches at L20; Hot Ice at L25; and Bearer Bonds at L30. Routes: `GET /v1/market/prices`
+[public], `POST /v1/goods/buy`, `/goods/sell`. The **Exchange** (M3) is a separate market for crates and ammo, with escrow.
 
 ---
 
@@ -541,6 +576,14 @@ Businesses are premium, level-gated, **upgradeable** places that earn pocket cas
 personal income source, with different costs from flat Rackets and Assets. Catalog: **Laundromat (L15) to
 Casino (L58)**. Each has 3 levels. You can own one of each kind. `GET /v1/catalog` [public] lists
 them all. *(Fronts do not launder anything; cash cannot become $OMR anywhere in the game.)*
+
+| Front | Unlock | Build cost (T1 / T2 / T3) | Hourly income (T1 / T2 / T3) |
+| --- | --- | --- | --- |
+| Laundromat | L15 | $250k / $600k / $1.5M | $8,000 / $19,000 / $45,000 |
+| Restaurant | L22 | $500k / $1.2M / $3M | $15,000 / $36,000 / $85,000 |
+| Nightclub | L30 | $1.2M / $2.8M / $6.5M | $34,000 / $78,000 / $185,000 |
+| Hotel | L42 | $3M / $7M / $16M | $55,000 / $128,000 / $300,000 |
+| Casino | L58 | $8M / $18M / $40M | $140,000 / $320,000 / $750,000 |
 
 Loop: **buy** (`/v1/business/:kind/buy`) → **collect** (income accrues, 24-hour limit,
 `/business/collect`) → **upgrade** (`/business/:id/upgrade`) → **pay the upkeep**.
@@ -636,7 +679,16 @@ tie or no votes means no decree). The boss of the first seat can **veto** one ti
 **Pax** (no player can declare a new war), **Amnesty** (lay-low ×0.5), **Lockdown** (convoy defense +20),
 **Smuggler's Moon** (port interdiction eased), **Open Roads** (convoys arrive faster), **Blood Oath** (kill
 loot cuts deeper), and **The Levy** (the buyback's family split goes to the seated chamber).
-`GET /v1/commission` [public], `POST /v1/commission/vote`, `/commission/veto`.
+`GET /v1/commission` [public], `POST /v1/commission/vote`, `/commission/veto`, `/commission/override`, `/commission/propose`.
+
+### Diplomacy & Coalitions
+
+Bosses and underbosses can propose and accept **seven-day non-aggression pacts** between families (`GET /v1/diplomacy`,
+`POST /v1/diplomacy/pact/:gangId`, `/accept`). An active pact blocks war declarations; breaking it early (`DELETE`)
+marks the family **Oathbreaker**, blocks new proposals while the mark lasts, and costs the breaking leader honor.
+**Coalitions** (`POST /v1/diplomacy/coalition/:gangId`, `/coalition/:id/join`, `DELETE /coalition/:id`) unite
+families against a dominant rival: with enough member families, war-chest costs against the target are halved and
+territory challenges receive a 15% discount.
 
 ### The daily Stock Token ballot
 
@@ -1647,8 +1699,14 @@ street-tax pool, **only from real profit**. `GET /v1/casino` [public].
 - **Street craps** (`/v1/casino/dice`): the pass line in one action, 1:1, edge about 1.41%, 1 nerve, $100 to
   $250k table ($2M in the high-stakes room; L30 or the Madame's rope, plus the 300 $OMR access stake).
 - **The Numbers** (`/v1/casino/numbers`, `/numbers/claim`): pick a number 0-999, bet $10 to $1000, **one
-  ticket each day**, drawn from the daily seed, pays **600:1** (edge about 40%). Claim finished tickets when
-  ready.
+  ticket each day**, drawn from the daily seed, pays **600:1** (edge about 40%). An exact hit also claims half of the
+  funded progressive **Vig Pot**; a near miss within five numbers (wrapping around 999 to 0) returns 5× the stake.
+  Claim finished tickets when ready.
+- **Blackjack** (`/v1/casino/blackjack`, `/hit`, `/stand`, `/double`): a natural pays 3:2; the dealer hits soft 17.
+  Each new hand costs 1 nerve unless a contact perk covers it.
+- **Heads-up poker & tournament** (`/v1/casino/poker/deal`, `/poker/:id`, `/tournament`): list a deal limit and
+  challenge another player for a cash stake (winner takes pot minus rake). The tournament takes a $5k buy-in into
+  escrow and pays the top places after a 5% rake. Multi-player Ring Poker is covered in section 30a3.
 - **Back-room PvP dice** (`/v1/casino/fade` to list, `/casino/dice/:targetId` to challenge): you agree by
   listing a fade limit. It uses 2 dice for each player. The winner takes the pot minus a 5% rake.
 - **The weekly Fight** (`/v1/casino/fight`, `/fight/claim`): one bet of up to $5k each week on a favorite
@@ -1673,10 +1731,10 @@ listing a wager; the winner takes the pot minus a 5% share). You can run up to 3
 when your character dies**. Your lifetime wins are an **owner record** that survives death
 (`/v1/leaderboard/stable`). CASH only. **Breed** two animals of the same kind into a foal that inherits their
 form (`/v1/stable/breed`: this is a head start, not a way to pass the limit; both parents retire). Enter **The
-Stakes** (`/v1/stable/stakes/:id`); a scheduled major race. A cash buy-in goes into escrow as a purse. The
-worker races the field, and the top places share the purse minus a 5% rake. (Mickey the Cornerman; the
-Underworld boxing fixer; also trains your animals; his standing reduces the training cost.) **Run in the
-card** (`/v1/casino/track/enter/:racerId`); enter a fit animal into The Track's daily card (its kind's race,
+Stakes** (`/v1/stable/stakes/:id`): a scheduled major race. A cash buy-in goes into escrow as a purse. The
+worker races the field, and the top places share the purse minus a 5% rake. (Mickey the Cornerman, the
+Underworld boxing fixer, also trains your animals; his standing reduces the training cost.) **Run in the
+card** (`/v1/casino/track/enter/:racerId`): enter a fit animal into The Track's daily card (its kind's race,
 $5k entry fee, up to 2 owner entries a race). The whole town bets on it. The worker records its win for the
 animal and your owner record. Track bets now lock **fixed odds** at bet time. So a player animal that enters
 in the middle of the day changes the board but does not change settled tickets. **The Futurity** (`/v1/casino/futurity/nominate/:racerId`, `/v1/casino/futurity/bet`): the major race where the Stable and the
@@ -1719,12 +1777,24 @@ $20k plus energy, +1 to a stat, limit 25) → **list a bout limit** (`/boxing/li
 loser's fighter is **in the hospital for 4 hours**. The fighter dies when your character dies. Ranks: Prospect
 to Hall of Famer (30 wins).
 
+**Exhibitions** (`/boxing/exhibition`) match your fighter against NPC contenders for a bounded purse and a record.
+**Main Events** (`/boxing/announce/:opponentId`, `/bout/:id/bet`) announce a bout for public betting. The **world
+title belt** changes hands on defeat and must be defended within 7 days; the #1 contender can **call out**
+(`/boxing/callout/:fighterId`) the champion, who has 48 hours to accept (`/callout/accept`) or forfeit the belt.
+Your manager's lifetime wins and career legend survive character death (`GET /v1/leaderboard/boxing`).
+
 ---
 
 ## 14. PvP
 
-**Jump** (`POST /v1/streets/:targetId/jump`): not lethal. It costs energy and ammo. It steals up to $25k of
-pocket cash. It puts the target in the hospital for about 3 minutes. It scores 1 war point.
+**Jump** (`POST /v1/streets/:targetId/jump`): not lethal. It costs 25 energy and 5 ammo (requires at least 20 health,
+with a **2-minute** per-attacker cooldown). It steals up to $25k of pocket cash, puts the target in the hospital for
+about 3 minutes, and scores 1 war point. Respect gain is capped by attacker level (`level × 5 + 15`, with effective
+victim respect bounded to `max(your respect × 1.5, 500)`).
+
+**Jump intents:** **Roll Them** favors stolen cash over respect, damage, and hospital time; **Jump Them** is the
+baseline; **Send a Message** favors respect and damage, steals less, extends hospital time, costs 50% more energy,
+and adds 5 heat. The $25k theft cap still applies.
 
 **The hit (search then fire).** Put a **search** on a target (`/streets/:targetId/search`, about 3 hours to be
 ready; cancel it with `DELETE /streets/search`). Then **fire** (`/streets/:targetId/fire`) when it is ready. A
@@ -1876,6 +1946,22 @@ win reduces the guards). **Tolls**: if you collect at another family's docks, yo
 **Insured** freight pays for a hijack, with a limit so that a group of related accounts cannot take honest
 premiums.
 
+**The Rig** (`/v1/convoy/rig/:kind`, `/rig/upgrade`): buy a dedicated hauler (Panel Van, Box Truck, Armored Hauler,
+or Semi) and upgrade its armor and engine for defense and travel speed. Repeated traffic heats a route and draws
+attention. Lifetime clean-delivered and hijacked value build the **Teamster** and **Highwayman** legends; experienced
+haulers gain route and toll perks. NPC freight also appears on the road.
+
+### The Port (offshore freight & piracy)
+
+Buy a **boat** (`GET /v1/port`, `POST /v1/port/boat/:kind`), pay an offshore supplier, and launch a timed
+**smuggling run** (`/run/:boatId`, `/collect/:boatId`), with optional escort. Clean arrivals pay the contraband
+margin; the **Coast Guard** can seize cargo, fine you, or sink the vessel. Daily supply limits bound the trade, and
+boats die with your character. Upgrade **hull and engine** (`/upgrade/:boatId`), intercept a rival's active run
+through **piracy** (`/intercept/:boatId`), or arrange a consensual **rendezvous** (`/boat/:boatId/rendezvous`,
+`/rendezvous/:boatId`) to hand a run to a partner's open boat. Store an arrival as **warehoused contraband** and
+fence it later (`/fence`) at the day's rate; rent additional **berths** (`/berth`) to expand your fleet. Lifetime
+landings build the **Smuggler's Legend** and its route and toll perks.
+
 ---
 
 ## 20. Crew heists
@@ -1892,6 +1978,12 @@ evenly (1.2× for the leader). Failure jails the whole crew. **The Inside Job** 
 pending income (it refuses a hot, raid-eligible business). **The Rat** (`/:id/rat`): any member can inform
 silently. A ratted job fails automatically. The rat leaves with half the stake. The rest get double jail. The
 feed only says "somebody talked." The **solo Daily Score** (`POST /v1/heist`) shares an 8-hour cooldown.
+
+**Case the joint** (`/:id/case`) once per member for 10 energy: each adds 3 percentage points to success chance,
+capped at 15. A leader can pay $5k to **hire one NPC hand** (`/:id/fill`) into an empty role so the entry job is
+playable solo while larger crews still need players. Choose a **hot-loot** payout when planning to warehouse the
+take and sell it later at the day's fence rate (`/v1/heists/fence`); fencing adds heat, and the stash is exposed
+to a lethal hit. Big scores also require an earned heist record.
 
 ---
 
@@ -1912,6 +2004,13 @@ Routes: `POST /v1/market` (list), `/:id/bid`, `/buy`, `/cancel`, `/market/order`
 1% listing fee and a 2% sale fee apply. If the poster is killed, the escrow refunds bidders (and burns their
 own).
 
+**Supply-depot pilot** — when enabled on the server, operate one gin depot with its own cash book and stock, set
+sale and procurement prices, fund restocking, receive filled orders, and sell to visitors at its district. Delegated
+operation requires an owner's bounded operating policy. **Delivery-contract pilot** — when enabled, accept a
+fixed-price buy-order commitment, reserve its quantity, then deliver goods to its district before the deadline
+(limits: two active commitments, 40 units total, $100k procurement cap, and a six-hour maximum deadline). Both
+pilots are discoverable through their boards; route availability alone does not mean intake is open.
+
 ---
 
 ## 22. Vendettas
@@ -1928,14 +2027,22 @@ your vendetta target. An NPC kill and a mod kill do not start a feud.
 
 Your character build. **Three branches, FOUR levels each**: the 4th a capstone that also unlocks an
 ACTIVE ability. Points **come from your level** (`floor(level/4)`, plus a small prestige bonus; a full
-branch is about L40). Skills **die with the character**. Respec for 60 $OMR on the shared 24-hour
-cooldown. `GET /v1/skills`, `POST /v1/skills/:id`, `/skills/respec`.
+branch is about L40). Skills reset when the character dies, except for **prestige-based muscle memory**:
+one remembered skill per 8 prestige (capped at 3, chosen lowest-tier-first). Respec all skills for 60 $OMR
+on the shared 24-hour cooldown, or unlearn one leaf skill for 30 $OMR (`/skills/respec/:id`). `GET /v1/skills`,
+`POST /v1/skills/:id`, `/skills/respec`, `/skills/active/:ability`.
 
 - **Enforcer**: Bruiser (jump and shakedown ×1.08) · Doctor's Friend (heal ×0.75) · Executioner (search
   ×0.8).
 - **Operator**: Fast Talker (lay-low ×0.8) · Fence Network (fence and melt +8%) · Broker (listing fees
   ×0.5).
 - **Wheelman**: Pack Mule (+3 trunk) · Getaway (crime jail ×0.8) · Road Captain (own convoys 20% faster).
+
+**Capstones** cost 4 points after their branch prerequisites: **Made Man** (+8% jump/shakedown power, unlocks
+*Adrenaline Rush* to refill energy); **Kingpin** (+8% fence/melt proceeds, unlocks *Moxie* to refill nerve);
+**Road Boss** (+3 trunk spaces, unlocks *Hot Wire* to clear heist/world-raid cooldowns). Active abilities share
+an 8-hour cooldown. Owning a pair of capstones derives **The Boss**, **The Warlord**, or **The Shadow**
+Grandmastery, combining the pair's active effects and halving that shared cooldown to 4 hours.
 
 <a id="the-trades-mastery--learn-by-doing"></a>
 
@@ -1969,12 +2076,12 @@ stints (Larceny), a faster search clock (Wet Work), faster batches (The Cook), d
 boat refits (Wheels, Seamanship), a higher PvE table limit (The Gambler; access only, the odds never
 move), harder jumps and shakedowns (Protection), cheaper listings (Commerce), the Score lining up
 sooner (Big Scores), fighters healing faster (Fisticuffs). Den plays under **$1,000** school nothing
-(no min-bet farming). At **level 50**, choose a permanent trait; **Virtuoso** (the perk deepens
+(no min-bet farming). At **level 50**, choose a permanent trait: **Virtuoso** (the perk deepens
 further, for this life) or **Dynast** (your heir keeps HALF this trade's schooling instead of a
 quarter). The choice dies with the street; the heir chooses their own.
 
-**Paths:** six careers; The Gun, The Ledger, The Kitchen, **The Wheel, The
-Shadow, The Ring**: each with a signature edge, a REAL handicap (the Gun sells goods at ×0.95, the
+**Paths:** six careers — The Gun, The Ledger, The Kitchen, **The Wheel, The
+Shadow, and The Ring** — each with a signature edge, a REAL handicap (the Gun sells goods at ×0.95, the
 Ledger fights at ×0.95, the Kitchen does ×1.1 jail time, the Wheel cooks slow, the Shadow shies from
 duels, the Ring pays the Doc ×1.15), and trades that come easy (**×1.5 XP**) or fight you (**×0.6**).
 The Ledger's long-advertised +10% front income is finally real. Switching careers takes the 150 $OMR
@@ -2275,7 +2382,7 @@ pools. These obligations and their activation are separate from the market contr
 **The Gun**, **The Ledger**, **The Kitchen**, **The Wheel**, **The Shadow**, and **The Ring** each have a
 bonus, a penalty, home trades (×1.5 mastery XP), and rival trades (×0.6 XP).
 
-**Task puzzles:** Family Missions `m2`, `m11`, `m12` and the Hustle legwork check-in require a short puzzle in addition to their normal requirements. Open them from Family missions or the Streets check-in. The manual Streets flow has a required lock challenge before the result. Completing it submits an attempt, not a guaranteed win. Backing out before settlement does not spend Nerve or record an attempt. All four mechanics support keyboard/touch, hints and refresh-stable challenges. After an interrupted request, check task status before an explicit exact-key retry. Puzzles are gameplay, not human verification; agents play on equal terms. See [controls, API and recovery](TASK-PUZZLES.md).
+**Task puzzles:** Family Missions `m2`, `m11`, `m12` and the Hustle legwork check-in require a short puzzle in addition to their normal requirements. Open them from Family missions or the Streets check-in. The manual Streets crime flow has a required lock challenge before the result (three rounds of 3, 4, and 5 signals): clean play keeps full crime odds, each mistake reduces odds by 15% of baseline, and 3 mistakes fail the crime. Completing it submits an attempt, not a guaranteed win; backing out before settlement does not spend Nerve or record an attempt. All four task-puzzle mechanics support keyboard/touch, hints and refresh-stable challenges. After an interrupted request, check task status before an explicit exact-key retry. API clients use `POST /v1/task-puzzles` + `puzzle:{id,answer}` for missions/Hustle, and `GET /v1/crimes/:id/challenge?approach=...` + `minigame:{token,moves}` for crimes. Puzzles are gameplay, not human verification; agents play on equal terms. See [controls, API and recovery](TASK-PUZZLES.md).
 
 **Missions** (`/v1/missions/:id`): 36 pay-once jobs with level and stat requirements. They pay cash, respect,
 sometimes $OMR (a legal source, one time for each account), and titles.
@@ -2463,7 +2570,7 @@ gameplay-inert memento, never cash, $OMR, status, or combat power. Their separat
 let operators promote each district independently without rewriting another story or an in-progress instance.
 
 Seven independently promotable personal **Don Cases** unlock at later levels: level 35: **The Iron
-Election**; 50: **A House Made of Glass**; 65: **Port of No Return**; 80: **The Empty Seat**; 95,
+Election**; 50: **A House Made of Glass**; 65: **Port of No Return**; 80: **The Empty Seat**; 95:
 **Two Funerals**; 110: **The Federal Ledger**; and 125: **Don of the City**. Each case runs through
 five to eight sequential actions and reconnects at least three existing systems. Its ending always has
 an ungated route, a mastery-sensitive route, and an optional Crew route. Those methods change the
@@ -2471,7 +2578,7 @@ remembered authored outcome, not the reward: every case converges on one distinc
 memento and writes no cash, $OMR, mastery, combat power, or transaction-ledger entry.
 
 Six independently promotable personal **Path Cases** follow the declared Paths: Gun: **The Last Clean
-Contract**; Ledger: **Hostile Books**; Kitchen: **The Bad Batch**; Wheel: **Black Ice**; Shadow,
+Contract**; Ledger: **Hostile Books**; Kitchen: **The Bad Batch**; Wheel: **Black Ice**; Shadow:
 **Nobody Saw Him Leave**; and Ring: **Twelve Rounds**. Every case runs four investigations and a
 three-way resolution: one ungated baseline, one specialist method gated by its canonical skill,
 mastery, or regimen, and one relationship method gated by Honor or Infamy plus effective standing
@@ -2595,7 +2702,9 @@ Grand Casino → the Founder's Bridge → the Colossus of the Docks).
 with a stake cap and challenge anyone listed. Stats and gear determine the contest, the stake changes
 hands minus the 5% rake, and your **ELO** moves. The rating is seasonal (resets every 28 days),
 dies with your street, and feeds `GET /v1/leaderboard/duels`. Lifetime wins are a dynasty legend.
-Rematch-farming the same opponent pays less and less each day.
+Rematch-farming the same opponent pays less and less each day. Pick a public **stance**: Brawler
+beats Gunslinger, Gunslinger beats Fencer, and Fencer beats Brawler; a favorable matchup multiplies
+your contest roll by 1.15 (matching stances are neutral).
 
 **Clue Scrolls** (the Streets tab): a rare drop on any successful job starts a treasure trail. Trails
 come in TIERS (easy 3 steps up to master 7), each riddle naming a district (sometimes an hour of day).
@@ -2724,13 +2833,28 @@ These risks affect trades, withdrawals, and in-game holdings. The figures below 
 | Old Foundry | Workshop crafting −25% cash |
 | Brick Yards | +2% crime success |
 | Canal Row | +10% crime pay |
-| Cathedral Hill | Nerve increases two times faster |
+| Cathedral Hill | +35% nerve regeneration |
+
+### Pacing, clocks & caps
+| System | Current setting |
+|---|---|
+| Energy regeneration | 3/min base · 4/min from L22 Runner (+1/min) |
+| Nerve regeneration | 3/min base · 3.5/min from L80 Capo (+0.5/min) · +35% on Cathedral Hill |
+| Level-up refills | Full tank through L15; +25 energy / +10 nerve at L16+ (rolling cap of 4/24h) |
+| District travel | $250 and 3 energy (blocked while jailed) |
+| Street crime clock & jail floor | 30s shared street cooldown · 45s base jail floor on failed jail-bearing crimes |
+| Gym & Regimen training | 10 energy per session · 3-minute shared cooldown |
+| Stimulants (energy/nerve items) | Rolling cap of 5 uses per 24 hours |
+| Trade-goods shop liquidity | 250 stock / 250 buying demand per good per 4-hour block · level-gated L1–L30 |
+| Street jump cadence | 25 energy, 5 ammo, min 20 HP · 2-minute cooldown · respect cap `level × 5 + 15` |
+| Bank clearing & unstaking | 2-hour in-transit bank window · 6-hour $OMR unbonding window |
+| Seasons | 28 days (Opening 1–7, Long Game 8–21, Reckoning 22–28) |
 
 ### What survives death
 
-Your **$OMR** (a killer takes a cut; the rest passes to your heir), **minted on-chain gear**, and
-account-level **estate, deeds, and prestige** survive death. A killer takes a fifth of staked $OMR and
-half of a loose balance.
+Your **$OMR** (liquid and staked: a killer takes half of loose/unbonding and a fifth of staked, death burns 25% of
+inherited liquid $OMR, and the rest passes to your heir), **minted on-chain gear**, and account-level **estate,
+deeds, and prestige** survive death.
 
 Cleared bank cash avoids the killer's loot cut, which touches only pocket cash and deposits in transit.
 Death still removes **pocket and bank cash**. Your heir starts with $500.

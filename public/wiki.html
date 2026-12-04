@@ -261,7 +261,7 @@
 <a class="item" href="#megaproject" data-id="megaproject">The Megaproject</a>
 <div class="grp">The Underworld</div>
 <a class="item" href="#port" data-id="port">The Port</a>
-<a class="item" href="#pvp" data-id="pvp">PvP; Jumps, Hits &amp; Contracts</a>
+<a class="item" href="#pvp" data-id="pvp">PvP: Jumps, Hits &amp; Contracts</a>
 <a class="item" href="#loans" data-id="loans">Loan Sharking (The Shylock)</a>
 <a class="item" href="#convoys" data-id="convoys">Smuggling Convoys</a>
 <a class="item" href="#heists" data-id="heists">Crew Heists (The Big Score)</a>
@@ -279,7 +279,7 @@
 <a class="item" href="#pen" data-id="pen">The Pen (Prison)</a>
 <div class="grp">Endgame &amp; Going Legit</div>
 <a class="item" href="#deeds" data-id="deeds">Street Deeds &amp; Corners</a>
-<a class="item" href="#store" data-id="store">The Store &amp;amp; the Ledger</a>
+<a class="item" href="#store" data-id="store">The Store &amp; the Ledger</a>
 <a class="item" href="#legit" data-id="legit">Going Legit: uses for $OMR</a>
 <a class="item" href="#grillv2" data-id="grillv2">Stock Tokens &amp; OMR: implementation status</a>
 <a class="item" href="#brokers" data-id="brokers">The Brokers — Active Play &amp; Stock Tokens</a>
@@ -309,10 +309,10 @@
 <span class="num">Chapter 01 / Start</span><a class="section-link" href="#task-puzzles" aria-label="Link to Task puzzles">#</a><h2 id="task-puzzles-title">Task puzzles</h2>
 <div class="tag">missions, Hustle and manual crime locks</div>
 <p>Family Missions <code>m2</code>, <code>m11</code>, <code>m12</code> and the Hustle legwork check-in require a short puzzle as well as their normal requirements. Open Family missions on Start Here or the check-in on Streets. The Hustle still needs real legwork and the correct district.</p>
-      <p>The manual Streets crime flow has a <b>required lock challenge</b> before the result. Completing the lock submits the attempt; it does not guarantee a win. Backing out before settlement does not spend Nerve or record an attempt.</p>
+      <p>The manual Streets crime flow has a <b>required lock challenge</b> before the result. Repeat the three server-issued signal rounds (3, 4, and 5 pads): clean play keeps full crime odds, each mistake reduces odds by <b>15% of baseline</b>, and <b>3 mistakes fail the crime</b>. Completing the lock submits the attempt; it does not guarantee a win. Backing out before settlement does not spend Nerve or record an attempt.</p>
       <p>Choose a patrol start time, build an ordered courier route, match parcels to contacts, or deduce a suspect from evidence. Use touch or Tab, arrow keys, Space and Enter, with hints, visible focus and no dragging or fast reactions. Close with the button or Escape.</p>
       <p>Refresh and reopening keep the issued challenge and a local answer draft when storage is available. After a lost response, use <b>Check task status</b> to read the receipt without resending. If needed, explicitly retry the exact original submission and request key. A changed occurrence requires <b>Reopen current task</b>; any committed crime attempt invalidates previous preparation.</p>
-      <p>Agents solve the same public constraints: <code>POST /v1/task-puzzles</code> with <code>{scope,targetId}</code>, or read with <code>GET /v1/task-puzzles?scope=…&amp;targetId=…</code>. Submit <code>puzzle:{id,answer}</code> with the existing job request. Verification and consumption commit with the job. See <code>/openapi.json</code> and the <a href="/agents#task-puzzles">agent guide</a>. Puzzles are gameplay, not human verification.</p>
+      <p>Agents solve the same public constraints: for missions and Hustle, call <code>POST /v1/task-puzzles</code> with <code>{scope,targetId}</code> (or read with <code>GET /v1/task-puzzles?scope=…&amp;targetId=…</code>) and submit <code>puzzle:{id,answer}</code> with the job request. For crimes, request <code>GET /v1/crimes/:id/challenge?approach=standard</code> (or <code>quiet</code>/<code>loud</code>) and submit <code>minigame:{token,moves}</code> with the crime body. Verification and consumption commit with the job. See <code>/openapi.json</code> and the <a href="/agents#task-puzzles">agent guide</a>. Puzzles are gameplay, not human verification.</p>
 </section>
 <section id="welcome" aria-labelledby="welcome-title" tabindex="-1">
 <figure class="codex-plate" aria-label="The city illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 02</span><span>Start</span></figcaption></figure>
@@ -330,29 +330,35 @@
 <figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Choose a job</span></li><li><span class="guide-number">02</span><span>Spend resources</span></li><li><span class="guide-number">03</span><span>Earn &amp; improve</span></li><li><span class="guide-number">04</span><span>Plan the next move</span></li></ol></figure><div class="loop">Do <b>jobs</b> for cash → <b>train</b> your stats → put your cash in the <b>bank</b> → set up <b>income
       sources</b> that pay you while you are away → increase your <b>level</b>.</div>
       <p><b>Crimes</b>: 43 jobs, from Pickpocket (L1) to Empty the Federal Depository (L110). Each job has a level
-      requirement, a nerve cost, a cash range, and a chance of jail if you fail. Your success rate increases with cunning
-      and speed, your family level, some districts, and your rank. Jobs can give <b>crates</b> (buy guns and make gear) and
-      <b>makings</b> (Kitchen ingredients).</p>
+      requirement, a nerve cost, a cash range, and a chance of jail if you fail (failed jail-bearing crimes floor at a
+      <b>45-second</b> base stint). Street jobs share a <b>30-second street cooldown</b> with Kitchen dealing. Your
+      success rate increases with cunning and speed, your family level, some districts, and your rank. Jobs can drop
+      <b>crates</b> (buy guns and make gear) and <b>makings</b> (Kitchen ingredients), scaled to the job's nerve cost.</p>
       <p><b>Choose an approach:</b> Case It improves the success chance and shortens jail time, with a smaller payout and fewer drops. Standard is the baseline. Go Loud lowers the success chance for a larger successful take, more drops and respect, but adds 6 heat and lengthens jail time.</p>
       <p><b>Every job has a mark, and the money comes off them.</b> A crime names a victim drawn from the NPC residents standing in your district. When that mark has money on them, <b>THE TAKE</b> moves it: the cash you earn is transferred off their pocket (up to 25% of it per job) and only the shortfall is created by the game. A job on a busy street is a robbery with a name on it; a job on an empty one still pays exactly the same, it just comes from nowhere. Marks are always NPC residents — a real player is never robbed by a stranger's crime roll, because they would get no warning and no way to answer. Taking from a real player is what the PvP asset crimes are for (rob a front, steal a car, mug their trunk), and those always tell the victim who did it.</p>
-<p><b>Energy and nerve</b> power your actions and increase again with time. <b>Heat</b> is the police attention that
-      crime causes. Too much heat starts a police case. <b>Train</b> costs 10 energy (the increase becomes smaller as a
-      stat becomes higher), with a shared 3-minute gym cooldown. Levelling up refills energy and nerve from a 10-refill allowance that replenishes gradually at 10 per day. <b>Heal</b> returns you to full health. <b>Check in</b> one time each day for a streak bonus
-      and energy.</p>
+      <p><b>Energy and nerve</b> power your actions and regenerate lazily over time: <b>energy</b> at <b>3/min</b>
+      (+1/min from L22 Runner, 4/min total) for gym training, travel, boosts, dealing, raids, and jumps; <b>nerve</b>
+      at <b>3/min</b> (+0.5/min from L80 Capo, 3.5/min total; +35% on Cathedral Hill) for street crimes, dealing, and
+      high-risk work. <b>Heat</b> is the police attention that crime causes; too much heat starts a police case.
+      <b>Train</b> costs 10 energy (the gain tapers as a stat rises), with a shared 3-minute gym cooldown.
+      <b>Levelling up</b> refills energy and nerve from a rolling <b>4-refill-per-24h</b> allowance: full tank refills
+      apply up to <b>level 15</b>, and <b>level 16+</b> crossings grant a flat <b>+25 energy</b> and <b>+10 nerve</b>
+      (capped at max). <b>Travel</b> between the 6 districts costs <b>$250 and 3 energy</b> (blocked while jailed).
+      <b>Heal</b> returns you to full health. <b>Check in</b> once each day for cash and +20 energy (missing a day
+      halves your streak rather than resetting it to zero).</p>
       <p><b>The Bank:</b> cleared bank cash is outside a killer's loot cut, but it does <b>not</b> survive your character's death. A new deposit stays <b>"in transit" for exactly 2 hours</b> and remains lootable until it clears. You cannot use the bank from a safehouse.</p>
-      <div class="routes">POST /v1/crimes/:id · /train/:stat · /heal · /checkin · /bank/deposit|withdraw · /travel/:district</div>
+      <div class="routes">GET /v1/crimes/:id/challenge · POST /v1/crimes/:id · /train/:stat · /heal · /checkin · /bank/deposit|withdraw · /travel/:district</div>
 </section>
 <section id="character" aria-labelledby="character-title" tabindex="-1">
 <figure class="codex-plate" aria-label="Your Character, Death &amp; the Heir illustration"><img src="/art/interior-life.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 04</span><span>The Basics</span></figcaption></figure>
 <span class="num">Chapter 04 / The Basics</span><a class="section-link" href="#character" aria-label="Link to Your Character, Death &amp; the Heir">#</a><h2 id="character-title">Your Character, Death &amp; the Heir</h2>
 <div class="tag">respect, rank, the estate</div>
-<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Build respect</span></li><li><span class="guide-number">02</span><span>Rise in rank</span></li><li><span class="guide-number">03</span><span>Risk your life</span></li><li><span class="guide-number">04</span><span>Continue the bloodline</span></li></ol></figure><p>Each account has one living character. You start at L1, with 50 energy, 10 nerve, 100 health, $500, and a RANDOM
-      stat spread (always 15 points across muscle/cunning/speed, each at least 3). <b>Respect</b> is your experience. It sets your <b>level</b> and your <b>rank</b> (benefits at L10
-      Hustler, L35 Enforcer, L65 Soldier "made man", L95 Underboss, L125 Don). <b>Effective stats</b> = trained + gear +
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Build respect</span></li><li><span class="guide-number">02</span><span>Rise in rank</span></li><li><span class="guide-number">03</span><span>Risk your life</span></li><li><span class="guide-number">04</span><span>Continue the bloodline</span></li></ol></figure><p>Each account has one living character. You start at L1, with 50 energy, 10 nerve, 100 health, $500, and a server-rolled
+      stat spread (always 15 points across muscle/cunning/speed, each at least 3). <b>Respect</b> is your experience. It sets your <b>level</b> and your <b>rank</b>: L10 Hustler (+5% crime pay), L22 Runner (+1 energy/min), L35 Enforcer (+5 attack), L50 Associate (10% cheaper healing), L65 Soldier ("made man", −20% jail), L80 Capo (+0.5 nerve/min), L95 Underboss (+10% racket &amp; front income), L110 Mob Boss (+10% crime pay), L125 Don of the City (+2% crime success). <b>Effective stats</b> = trained + gear +
       assets. <b>Firepower (fp)</b> comes from your gun. You need 50 fp or more to make a lethal hit.</p>
       <div class="loop"><b>Death:</b> your account survives the character. An heir is born and inherits everything at the
       account level.</div>
-      <p><b>Lost when the character dies:</b> pocket and bank cash, stats, skills (apart from prestige-based muscle memory), businesses, the speakeasy, the Kitchen crew, the boxing fighter, territory operation control, and this season's kills. <b>Passes to the heir:</b> the remaining $OMR after the game's loot and death rules, prestige, the Estate, deeds, Store patron/pass benefits, minted status, revive tokens, account-level legends, and 25% of your Underworld standings.</p>
+      <p><b>Lost when the character dies:</b> pocket and bank cash, stats, skills (apart from prestige-based muscle memory), businesses, the speakeasy, the Kitchen crew, the boxing fighter, territory operation control, and this season's kills. <b>Passes to the heir:</b> remaining $OMR after loot cuts and the 25% estate burn on inherited liquid $OMR, prestige, the Estate, deeds, Store patron/pass benefits, minted status, revive tokens, account-level legends, and 25% of your Underworld standings.</p>
       <p><b>Seasons</b> last 28 days. At the end, your level converts to prestige (<code>floor(level/2)</code>) and your
       respect returns to 0. <b>Respec</b> your stats for 90 $OMR (24-hour cooldown).</p>
       <div class="routes">POST /v1/character · GET /v1/me · /v1/session · POST /v1/respec</div>
@@ -424,7 +430,7 @@
       <p><b>Guns and the Armory.</b> 15 guns (Rusty .25 fp3 to the 'Undertaker' fp60), bought with cash and crates.
       <b>Vests</b> (bought with $OMR) increase survival. <b>Ammo</b> costs $2000 for 50 rounds. Its price is <b>never
       reduced</b>; it controls the cost of a kill.</p>
-      <p><b>Gear</b> (about 50 items, priced in $OMR) increases stats. The built chain rail can represent extracted gear as a tradeable NFT. A fire-kill has a <b>15% chance to take one in-game gear piece</b>. Extracted gear is safe but inert. <b>Production extraction is dormant</b>, so gear cannot move on-chain yet.</p>
+      <p><b>Gear &amp; Consumables.</b> About 50 gear items (priced in $OMR) increase stats. The built chain rail can represent extracted gear as a tradeable NFT. A fire-kill has a <b>15% chance to take one in-game gear piece</b>. Extracted gear is safe but inert. <b>Production extraction is dormant</b>, so gear cannot move on-chain yet. <b>Consumables</b> (bought with crates and cash) restore health, energy, or nerve, cool heat, or walk you out of lockup; energy/nerve stimulants are capped at <b>5 uses per rolling 24 hours</b>.</p>
       <p><b>Rarity and extraction.</b> The server rolls and records a rarity when you <b>earn</b> a car or boat: Common, Rare, Legendary,
       or Epic. Rarity has
       bounded utility: Rare / Legendary / Epic add <b>3% / 6% / 10%</b> to a car's chassis race power, or to a
@@ -452,13 +458,13 @@
       more). <code>GET /v1/city</code> shows the current day and a 7-day forecast. <b>Regional weather</b> changes
       trade-good prices. A <b>day and night clock</b> increases convictions during patrol hours (UTC 13-22) and makes night
       raids easier.</p>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Districts, events &amp; rival families table; scroll to see all columns"><table><tr><th>District</th><th>Benefit</th></tr>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Districts, events &amp; rival families table; scroll to see all columns"><table><thead><tr><th>District</th><th>Benefit</th></tr></thead><tbody>
       <tr><td>Docks</td><td>+50% contraband · the harbor · start here</td></tr>
       <tr><td>Neon Mile</td><td>+15% racket/front income · the vice district</td></tr>
       <tr><td>Old Foundry</td><td>workshop −25%</td></tr>
       <tr><td>Brick Yards</td><td>+2% crime success</td></tr>
       <tr><td>Canal Row</td><td>+10% crime pay</td></tr>
-      <tr><td>Cathedral Hill</td><td>nerve increases two times faster</td></tr></table></div>
+      <tr><td>Cathedral Hill</td><td>+35% nerve regeneration</td></tr></tbody></table></div>
       <p><b>NPC rival families</b>: shared cash reserves that the whole server reduces together (Dock Rats L4, Zappa L8,
       Kryl L20, Moreau L40, Volkov L55; the top three are crew-only raids). A raid costs energy, ammo, and heat, and pays a bonus if you reduce a family below its floor. If you
       defeat a family, your family holds its outpost (the outpost pays tribute to the treasury; a rival can take it by
@@ -712,8 +718,12 @@
       totals.</p>
       <p><b>Cash circulation:</b> cash costs enter the street-tax pool. Every 12 hours the whole pool funds the
       Exchange window's till. <b>Rackets and Assets</b> provide continuous cash income after a one-time purchase.
-      <b>Trade goods</b> can be bought, carried, and sold at another district's price through the market or convoys.</p>
-      <div class="routes">GET /v1/window · POST /v1/window/redeem · /stake · /unstake · /rackets|assets/:id/buy · /goods/buy|sell</div>
+      <b>Trade goods</b> (10 goods on deterministic 4-hour price blocks) can be bought, carried, and sold across districts
+      through local shops, the Black Market, or convoys. Each district shop shares a citywide <b>250-unit stock</b> and
+      <b>250-unit buying demand</b> per good per 4-hour block (selling does not refill stock, and buying does not refill
+      demand). Higher-margin goods unlock by character level: Gin, Coffee, Cigars, and Nylons at L1; Mountain Shine at L5;
+      Clinic Penicillin at L10; Counterfeit Silk at L15; Swiss Movement Watches at L20; Hot Ice at L25; and Bearer Bonds at L30.</p>
+      <div class="routes">GET /v1/window · POST /v1/window/redeem · /stake · /unstake · /rackets|assets/:id/buy · GET /v1/market/prices · POST /v1/goods/buy|sell</div>
 </section>
 <section id="kitchen" aria-labelledby="kitchen-title" tabindex="-1">
 <figure class="codex-plate" aria-label="The Kitchen illustration"><img src="/art/interior-kitchen.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 13</span><span>Money</span></figcaption></figure>
@@ -738,6 +748,12 @@
 <div class="tag">premium upgradeable venues</div>
 <p>Fronts earn pocket cash and can be upgraded. They unlock by level, from the Laundromat at L15 to the
       Casino at L58. <code>GET /v1/catalog</code> lists them. Cash cannot become $OMR through a front.</p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Businesses and fronts schedule; scroll to see all columns"><table><thead><tr><th>Front</th><th>Unlock</th><th>Build cost (T1 / T2 / T3)</th><th>Hourly income (T1 / T2 / T3)</th></tr></thead><tbody>
+      <tr><td>Laundromat</td><td>L15</td><td>$250k / $600k / $1.5M</td><td>$8,000 / $19,000 / $45,000</td></tr>
+      <tr><td>Restaurant</td><td>L22</td><td>$500k / $1.2M / $3M</td><td>$15,000 / $36,000 / $85,000</td></tr>
+      <tr><td>Nightclub</td><td>L30</td><td>$1.2M / $2.8M / $6.5M</td><td>$34,000 / $78,000 / $185,000</td></tr>
+      <tr><td>Hotel</td><td>L42</td><td>$3M / $7M / $16M</td><td>$55,000 / $128,000 / $300,000</td></tr>
+      <tr><td>Casino</td><td>L58</td><td>$8M / $18M / $40M</td><td>$140,000 / $320,000 / $750,000</td></tr></tbody></table></div>
       <div class="loop"><b>buy</b> → <b>collect</b> (24-hour limit) → <b>upgrade</b> → <b>pay the upkeep</b>.</div>
       <p><b>A front wants an owner who shows up, and the terms say so.</b> The till holds only a <b>day</b> of
       takings, but <b>the pad</b> — protection and wages, 20% of hourly income, climbing 5% for every extra
@@ -786,7 +802,7 @@
       <li><b>The Futurity</b>: the major race where the Stable meets the Track. Owners <b>nominate</b> their animals ($5k
       fee, up to 8 in the field). The whole town bets <b>parimutuel</b>. At window close, the worker races the field on
       form; the winners share the losing pool minus a 5% share, and the winning owner takes a promoter's purse. (This is
-      different from The Stakes; that is owners competing for a pooled buy-in; the Futurity is the crowd betting on the
+      different from The Stakes: that is owners competing for a pooled buy-in; the Futurity is the crowd betting on the
       field.)</li></ul>
       <div class="routes">GET /v1/casino · POST /v1/casino/dice · /numbers[/claim] · /fade · /dice/:id · /fight[/claim|/fix] · /track[/claim] · /track/enter/:id · /futurity/nominate/:id · /futurity/bet · /blackjack[/hit|/stand|/double] · /poker/deal · /poker/:id · /tournament</div>
 </section>
@@ -805,8 +821,8 @@
 <p>Own racing animals. <b>Buy</b> a greyhound ($30k) or a racehorse ($120k) at L6 or higher, <b>train</b> its
       speed, stamina, and heart (cash and energy, with a limit), and <b>race</b> it. You can own up to 3. All costs and payouts use cash. An animal dies
       when your character dies; your lifetime wins are an owner record that survives death.</p>
-      <ul><li><b>The circuit</b> (PvE); enter a meet; the fee is lost win or lose; the purse pays only for a win.</li>
-      <li><b>Match race</b> (PvP); race a rival owner's animal of the same kind for a cash wager; the winner takes the pot
+      <ul><li><b>The circuit</b> (PvE): enter a meet; the fee is lost win or lose; the purse pays only for a win.</li>
+      <li><b>Match race</b> (PvP): race a rival owner's animal of the same kind for a cash wager; the winner takes the pot
       minus a 5% share.</li>
       <li><b>Breed</b> two animals of the same kind into a foal that inherits their form. Both parents retire and the ownership limit still applies.</li>
       <li><b>The Stakes</b>: a scheduled major race; enter your animal (a cash buy-in goes into escrow); the worker races
@@ -824,14 +840,14 @@
       taxed payment to the owner; it adds you to the guest list; 10 visits make a "regular") or buy <b>bottle service</b> (a
       $OMR status payment). The <b>back-room table</b> takes 3% and adds <b>notoriety</b>: above 60 a <b>Prohibition
       raid</b> can happen. Build <b>renown</b> (Nobody to King of the Night). <b>Buy out</b> a club by agreement, or
-      <b>stand over</b> it; pay $250k (lost win or lose), win a contest, and force the sale.</p>
+      <b>stand over</b> it: pay $250k (lost win or lose), win a contest, and force the sale.</p>
       <div class="routes">GET /v1/speakeasy [public] · POST /v1/speakeasy/:d/round|bottle|table|standover · /collect|upgrade|name|list|unlist · /:d/buy · /decor</div>
 </section>
 <section id="boxing" aria-labelledby="boxing-title" tabindex="-1">
 <figure class="codex-plate" aria-label="The Fights (Boxing) illustration"><img src="/art/interior-gym.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 20</span><span>Money</span></figcaption></figure>
 <span class="num">Chapter 20 / Money</span><a class="section-link" href="#boxing" aria-label="Link to The Fights (Boxing)">#</a><h2 id="boxing-title">The Fights (Boxing)</h2>
 <div class="tag">manage a fighter</div>
-<p>Sign up to 3 boxers; a stable (L8, $50k each), <b>train</b> the boxer ($20k + energy, +1 stat, limit 25), <b>list</b> a bout
+<p>Sign up to 3 boxers into a stable (L8, $50k each), <b>train</b> the boxer ($20k + energy, +1 stat, limit 25), <b>list</b> a bout
       limit, and <b>fight</b> other managers. The winner takes 2× the stake minus a 5% rake (a taxed transfer, no new money
       is created); the loser's fighter is in the hospital for 4 hours. The fighter dies when your character dies. Ranks:
       Prospect to Hall of Famer.</p>
@@ -975,19 +991,19 @@
       or choices, reveals shared evidence, and claims a value-neutral title and collectible exactly once. Every run
       is pinned to the version and hash it began with; compilation by itself never activates a pack.</p>
       <p>Six independent personal stories require their named district: Docks: <b>The Man Who
-      Missed the Tide</b>; Canal; <b>Water in the Cellar</b>; Brick; <b>The Last Kiln</b>; Neon; <b>House
-      Lights</b>; Foundry; <b>The Furnace Ledger</b>; and Cathedral; <b>A Saint's Account</b>. Each run reveals
+      Missed the Tide</b>; Canal: <b>Water in the Cellar</b>; Brick: <b>The Last Kiln</b>; Neon: <b>House
+      Lights</b>; Foundry: <b>The Furnace Ledger</b>; and Cathedral: <b>A Saint's Account</b>. Each run reveals
       one sequential action at a time, rechecks location before every mutation, records the chosen answer, and pays
       one memento exactly once. The memento grants no cash, $OMR, status, or combat power.</p>
       <p>Seven personal <b>Don Cases</b> unlock at later levels: level 35: <b>The Iron Election</b>;
-      50; <b>A House Made of Glass</b>; 65; <b>Port of No Return</b>; 80; <b>The Empty Seat</b>;
-      95; <b>Two Funerals</b>; 110; <b>The Federal Ledger</b>; and 125; <b>Don of the City</b>.
+      50: <b>A House Made of Glass</b>; 65: <b>Port of No Return</b>; 80: <b>The Empty Seat</b>;
+      95: <b>Two Funerals</b>; 110: <b>The Federal Ledger</b>; and 125: <b>Don of the City</b>.
       Each has five to eight sequential actions, reconnects at least three existing systems, and ends
       with an ungated method, a mastery-sensitive method, and an optional Crew method. Every method
       converges on the same value-neutral reward class: one distinct gameplay-inert memento.</p>
       <p>Six personal <b>Path Cases</b> follow the declared Paths: Gun: <b>The Last Clean Contract</b>;
-      Ledger; <b>Hostile Books</b>; Kitchen; <b>The Bad Batch</b>; Wheel; <b>Black Ice</b>;
-      Shadow; <b>Nobody Saw Him Leave</b>; and Ring; <b>Twelve Rounds</b>. Each has four
+      Ledger: <b>Hostile Books</b>; Kitchen: <b>The Bad Batch</b>; Wheel: <b>Black Ice</b>;
+      Shadow: <b>Nobody Saw Him Leave</b>; and Ring: <b>Twelve Rounds</b>. Each has four
       investigations and a three-way resolution: an ungated baseline, a build-specialist method, and
       an Honor-or-Infamy relationship method with a named Underworld fixture. The server derives Path,
        owned skills, mastery, regimen, honor, and effective Underworld standing under the current street
@@ -1084,11 +1100,13 @@
       <div class="routes">GET /v1/port · POST /v1/port/boat/:kind · /boat/:boatId/sell · /run/:boatId · /collect/:boatId · /upgrade/:boatId · /intercept/:boatId · /boat/:boatId/rendezvous · /rendezvous/:boatId · /fence · /berth</div>
 </section>
 <section id="pvp" aria-labelledby="pvp-title" tabindex="-1">
-<figure class="codex-plate" aria-label="PvP; Jumps, Hits &amp; Contracts illustration"><img src="/art/interior-pvp.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 31</span><span>The Underworld</span></figcaption></figure>
-<span class="num">Chapter 31 / The Underworld</span><a class="section-link" href="#pvp" aria-label="Link to PvP; Jumps, Hits &amp; Contracts">#</a><h2 id="pvp-title">PvP; Jumps, Hits &amp; Contracts</h2>
+<figure class="codex-plate" aria-label="PvP: Jumps, Hits &amp; Contracts illustration"><img src="/art/interior-pvp.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 31</span><span>The Underworld</span></figcaption></figure>
+<span class="num">Chapter 31 / The Underworld</span><a class="section-link" href="#pvp" aria-label="Link to PvP: Jumps, Hits &amp; Contracts">#</a><h2 id="pvp-title">PvP: Jumps, Hits &amp; Contracts</h2>
 <div class="tag">attacking players</div>
-<p><b>Jump</b>: not lethal; costs energy and ammo; steals up to $25k pocket cash; hospitalizes for about 3
-      minutes; scores 1 war point.</p>
+<p><b>Jump</b>: not lethal; costs 25 energy and 5 ammo (requires at least 20 health, <b>2-minute</b> per-attacker
+      cooldown); steals up to $25k pocket cash; hospitalizes for about 3 minutes; scores 1 war point. Respect gain is
+      capped by your level (<code>level × 5 + 15</code>, with effective victim respect bounded to
+      <code>max(your respect × 1.5, 500)</code>).</p>
       <p><b>Jump intents:</b> Roll Them favors stolen cash over respect, damage and hospital time. Jump Them is the baseline. Send a Message favors respect and damage, steals less, extends hospital time, costs 50% more energy and adds 5 heat. The $25k theft cap still applies.</p>
       <div class="loop"><b>The hit:</b> place a <b>search</b> (about 3 hours to be ready) → <b>fire</b> (50 fp or more, 2-hour cooldown,
       +20 heat).</div>
@@ -1221,7 +1239,7 @@
 <figure class="codex-plate" aria-label="The Wire illustration"><img src="/art/interior-wire.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 40</span><span>The Underworld</span></figcaption></figure>
 <span class="num">Chapter 40 / The Underworld</span><a class="section-link" href="#wire" aria-label="Link to The Wire">#</a><h2 id="wire-title">The Wire</h2>
 <div class="tag">information you buy</div>
-<p><b>Wiretap</b> (48 $OMR, 12 hours, up to 5); shows a rival's Law stage and heat, wealth band, operations,
+<p><b>Wiretap</b> (48 $OMR, 12 hours, up to 5): shows a rival's Law stage and heat, wealth band, operations,
       WANTED status, and <b>if they are hunting you</b>. <b>Sweep</b> (30 $OMR) removes taps on you (free when clean). The
       <b>Street Wire subscription</b> is a <b>tiered ladder</b>: Street Wire (72 $OMR/7 days: Law
       forecasts, threat data; a count of hunters on you, never a name), The Wire Room (180: plus the war room and 2
@@ -1242,14 +1260,14 @@
       <p>This is why banking is a <b>timed</b> action: a deposit is exposed for 2 hours, and unstaked $OMR for 6 hours.
       <b>Safehouse</b>: the cost increases with wealth, for each 4-hour stay; a hit cannot target you, but a jump can. It
       prevents your own attacks and money movements. <b>Bodyguard</b> absorbs one lethal
-      hit (never the guard's own attack). <b>Revive insurance</b> (a real-ETH token); absorbs a lethal hit completely.</p>
+      hit (never the guard's own attack). <b>Revive insurance</b> (a real-ETH token): absorbs a lethal hit completely.</p>
       <div class="routes">POST /v1/safehouse · /bodyguard/offer · /bodyguard/hire/:guardId</div>
 </section>
 <section id="slate456" aria-labelledby="slate456-title" tabindex="-1">
 <figure class="codex-plate" aria-label="The Dueling Circuit, Clue Scrolls &amp; the Season illustration"><img src="/art/interior-scores.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 42</span><span>Risk &amp; Death</span></figcaption></figure>
 <span class="num">Chapter 42 / Risk &amp; Death</span><a class="section-link" href="#slate456" aria-label="Link to The Dueling Circuit, Clue Scrolls &amp; the Season">#</a><h2 id="slate456-title">The Dueling Circuit, Clue Scrolls &amp; the Season</h2>
 <div class="tag">ranked duels, treasure hunts and seasonal rules</div>
-<p><b>The Dueling Circuit</b> (Wet Work); the ranked ladder. List yourself with a stake cap,
+<p><b>The Dueling Circuit</b> (Wet Work): the ranked ladder. List yourself with a stake cap,
     challenge anyone listed. Stats and gear determine the contest, the stake changes hands minus the 5% rake, and
     your <b>ELO</b> moves. Seasonal (resets every 28 days), dies with your street; lifetime wins are a dynasty
     legend. Rematch-farming the same rival pays less each day. Pick a public <b>stance</b>: Brawler beats Gunslinger, Gunslinger beats Fencer, and Fencer beats Brawler. A favorable matchup multiplies your contest roll by 1.15; matching stances are neutral.</p>
@@ -1301,8 +1319,8 @@
       <div class="routes">GET /v1/deeds · /buildings?district=:district · /discovery?district=:district · POST /v1/deeds/investigate {buildingId,actionId} · /claim {name, buildingId} · /corner · /shakedown/:targetCharacterId · /list · /unlist · /buy/:sellerCharacterId · GET /v1/deeds/vault/:sellerCharacterId</div>
 </section>
 <section id="store" aria-labelledby="store-title" tabindex="-1">
-<figure class="codex-plate" aria-label="The Store &amp;amp; the Ledger illustration"><img src="/art/interior-store.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 46</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
-<span class="num">Chapter 46 / Endgame &amp; Going Legit</span><a class="section-link" href="#store" aria-label="Link to The Store &amp;amp; the Ledger">#</a><h2 id="store-title">The Store &amp;amp; the Ledger</h2>
+<figure class="codex-plate" aria-label="The Store &amp; the Ledger illustration"><img src="/art/interior-store.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 46</span><span>Endgame &amp; Going Legit</span></figcaption></figure>
+<span class="num">Chapter 46 / Endgame &amp; Going Legit</span><a class="section-link" href="#store" aria-label="Link to The Store &amp; the Ledger">#</a><h2 id="store-title">The Store &amp; the Ledger</h2>
 <div class="tag">real-money packages</div>
 <p><b>The Store</b> sells ETH packages for entitlements, access, cosmetics, and status. The packages contain
       no cash, $OMR, gear, or combat power: revive
@@ -2372,11 +2390,23 @@
 <figure class="codex-plate" aria-label="Quick Reference illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 57</span><span>Reference</span></figcaption></figure>
 <span class="num">Chapter 57 / Reference</span><a class="section-link" href="#reference" aria-label="Link to Quick Reference">#</a><h2 id="reference-title">Quick Reference</h2>
 <div class="tag">the things to remember</div>
-<h3>What survives death</h3><p>Your <b>$OMR</b> (liquid and staked, a killer takes a
-      cut, the rest carries to your heir) · <b>minted (on-chain)</b> gear · your account-level <b>estate,
-      deeds and prestige</b>. A killer takes a fifth of staked $OMR and half of a loose balance.</p>
+<h3>What survives death</h3><p>Your <b>$OMR</b> (liquid and staked: a killer takes half of loose/unbonding and a fifth of staked, death burns 25% of inherited liquid $OMR, and the rest carries to your heir) · <b>minted (on-chain)</b> gear · your account-level <b>estate,
+      deeds and prestige</b>.</p>
       <p>Cleared bank cash avoids the killer's loot cut, which touches only pocket cash and deposits in transit.
       Death still removes <b>pocket and bank cash</b>. Your heir starts with $500.</p>
+      <h3>Pacing, clocks &amp; caps</h3>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Pacing, clocks and caps quick reference; scroll to see all columns"><table><thead><tr><th>System</th><th>Current setting</th></tr></thead><tbody>
+      <tr><td>Energy regeneration</td><td>3/min base · 4/min from L22 Runner (+1/min)</td></tr>
+      <tr><td>Nerve regeneration</td><td>3/min base · 3.5/min from L80 Capo (+0.5/min) · +35% on Cathedral Hill</td></tr>
+      <tr><td>Level-up refills</td><td>Full tank through L15; +25 energy / +10 nerve at L16+ (rolling cap of 4/24h)</td></tr>
+      <tr><td>District travel</td><td>$250 and 3 energy (blocked while jailed)</td></tr>
+      <tr><td>Street crime clock &amp; jail floor</td><td>30s shared street cooldown · 45s base jail floor on failed jail-bearing crimes</td></tr>
+      <tr><td>Gym &amp; Regimen training</td><td>10 energy per session · 3-minute shared cooldown</td></tr>
+      <tr><td>Stimulants (energy/nerve items)</td><td>Rolling cap of 5 uses per 24 hours</td></tr>
+      <tr><td>Trade-goods shop liquidity</td><td>250 stock / 250 buying demand per good per 4-hour block · level-gated L1–L30</td></tr>
+      <tr><td>Street jump cadence</td><td>25 energy, 5 ammo, min 20 HP · 2-minute cooldown · respect cap level × 5 + 15</td></tr>
+      <tr><td>Bank clearing &amp; unstaking</td><td>2-hour in-transit bank window · 6-hour $OMR unbonding window</td></tr>
+      <tr><td>Seasons</td><td>28 days (Opening 1–7, Long Game 8–21, Reckoning 22–28)</td></tr></tbody></table></div>
       <h3>Status marks on your sheet</h3><p><b>wanted</b> (hunted, even by family; square it) · <b>welsher</b>
       (defaulted, cannot borrow; square it) · <b>indicted</b> (a RICO case; go to The Law) · <b>in transit</b> (a deposit
       is not cleared; another player can steal it) · <b>unbonding</b> ($OMR is not liquid; another player can steal it) ·
@@ -2404,11 +2434,19 @@
 <script>
 const escText = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const searchExcerpt = (text, query) => {
+const searchExcerpt = (text, query, terms) => {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  const lower = clean.toLowerCase(), at = lower.indexOf(query);
-  const from = Math.max(0, at - 54), to = Math.min(clean.length, at + query.length + 110);
-  const before = clean.slice(from, at), match = clean.slice(at, at + query.length), after = clean.slice(at + query.length, to);
+  const lower = clean.toLowerCase();
+  let at = lower.indexOf(query), len = query.length;
+  if (at < 0 && terms.length) {
+    for (const term of terms) {
+      const idx = lower.indexOf(term);
+      if (idx >= 0 && (at < 0 || idx < at)) { at = idx; len = term.length; }
+    }
+  }
+  if (at < 0) return escText(clean.slice(0, 160)) + (clean.length > 160 ? '…' : '');
+  const from = Math.max(0, at - 54), to = Math.min(clean.length, at + len + 110);
+  const before = clean.slice(from, at), match = clean.slice(at, at + len), after = clean.slice(at + len, to);
   return `${from ? '…' : ''}${escText(before)}<mark>${escText(match)}</mark>${escText(after)}${to < clean.length ? '…' : ''}`;
 };
 const nav = document.getElementById('navlist');
@@ -2448,22 +2486,31 @@ function wireScroll() {
 }
 document.getElementById('q').addEventListener('input', (e) => {
   const q = e.target.value.trim().toLowerCase();
+  const terms = q ? q.split(/\s+/).filter(Boolean) : [];
   let hits = 0; const matches = [];
   for (const sec of document.querySelectorAll('#doc section')) {
-    const hit = !q || sec.textContent.toLowerCase().includes(q);
+    const title = document.getElementById(sec.id + '-title')?.textContent || sec.id;
+    const text = sec.textContent;
+    const hay = text.toLowerCase();
+    const hit = !q || terms.every((term) => hay.includes(term));
     if (hit) {
       hits += 1;
-      if (q) matches.push({ id: sec.id, title: document.getElementById(sec.id + '-title')?.textContent || sec.id,
-        text: sec.textContent });
+      if (q) {
+        const titleLower = title.toLowerCase();
+        const rank = (titleLower.includes(q) ? 4 : terms.every((t) => titleLower.includes(t)) ? 2 : 0)
+          + (hay.includes(q) ? 1 : 0);
+        matches.push({ id: sec.id, title, text, rank });
+      }
     }
     sec.style.display = hit ? '' : 'none';
     const link = document.querySelector(`#nav a.item[data-id="${sec.id}"]`);
     if (link) link.classList.toggle('hide', !hit);
   }
+  matches.sort((a, b) => b.rank - a.rank);
   const nav = document.getElementById('nav'), results = document.getElementById('search-results');
   nav.classList.toggle('searching', !!q);
   document.getElementById('clear-search').hidden = !q;
-  results.innerHTML = q ? matches.map((hit) => `<a href="#${escText(hit.id)}" data-search-hit="${escText(hit.id)}"><strong>${escText(hit.title)}</strong><span class="search-hit__snippet">${searchExcerpt(hit.text, q)}</span></a>`).join('') : '';
+  results.innerHTML = q ? matches.map((hit) => `<a href="#${escText(hit.id)}" data-search-hit="${escText(hit.id)}"><strong>${escText(hit.title)}</strong><span class="search-hit__snippet">${searchExcerpt(hit.text, q, terms)}</span></a>`).join('') : '';
   results.querySelectorAll('[data-search-hit]').forEach((link) => link.addEventListener('click', () => {
     const target = document.getElementById(link.dataset.searchHit);
     e.target.value = '';

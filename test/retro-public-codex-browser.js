@@ -46,6 +46,8 @@ try {
       const search=page.getByRole('searchbox');
       await search.fill('required lock challenge');
       await page.locator('#search-results a[href="#task-puzzles"]').waitFor();
+      await search.fill('cathedral nerve');
+      await page.locator('#search-results a[href="#city"]').waitFor();
       await search.fill('zznoresult112233');
       await page.getByRole('heading',{name:'Nothing matches'}).waitFor();
       await search.press('Escape');

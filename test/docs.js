@@ -4317,3 +4317,41 @@ console.log(`✅ docs test passed — every number in SPEC.md's size table check
     + `${checks.length} invariants, ${reports} reports, ${suites} suites) and the MCP receipt matches `
     + `omerta-mcp@${mcpPkg.version}'s ${tools.length} tools`);
 }
+
+// ── Both Codices must track live pacing, travel, market-liquidity, jump, and front levers ─────────
+{
+  const R = await import('../src/rules.js');
+  const { GOODS_MARKET } = await import('../src/goodsmarket.js');
+  const wikiMd = read('docs/WIKI.md');
+  const wikiWeb = read('public/wiki.html');
+  assert(!/&amp;(?:amp|lt|gt|quot|apos);/.test(wikiWeb), 'public/wiki.html must not contain double-escaped HTML entities');
+  const expected = [
+    ['energy regen', `${R.PACING.ENERGY_REGEN_PER_MIN}/min`],
+    ['nerve regen', `${R.PACING.NERVE_REGEN_PER_MIN}/min`],
+    ['Capo nerve bonus', `+${R.PACING.NERVE_REGEN_RANK_BONUS} nerve/min`],
+    ['Cathedral Hill nerve bonus', `+${Math.round(R.PACING.CATHEDRAL_NERVE_BONUS * 100)}% nerve regeneration`],
+    ['level-up refill full cap', `level ${R.PACING.LEVEL_UP_REFILL_FULL_MAX_LVL}`],
+    ['level-up flat energy', `+${R.PACING.LEVEL_UP_REFILL_FLAT_ENERGY} energy`],
+    ['level-up flat nerve', `+${R.PACING.LEVEL_UP_REFILL_FLAT_NERVE} nerve`],
+    ['level-up daily cap', `${R.PACING.LEVEL_UP_REFILL_MAX_DAY}-refill-per-24h`],
+    ['travel cost and energy', `$${R.CONSTANTS.TRAVEL_COST} and ${R.CONSTANTS.TRAVEL_ENERGY} energy`],
+    ['stimulant daily cap', `${R.PACING.STIM_MAX_DAY} uses per`],
+    ['crime jail floor', `${R.PACING.CRIME_JAIL_FLOOR_S}-second`],
+    ['street action cooldown', `${Math.round(R.PACING.STREET_ACTION_CD_MS / 1000)}-second street cooldown`],
+    ['goods block stock', `${GOODS_MARKET.STOCK_PER_BLOCK}-unit stock`],
+    ['goods block demand', `${GOODS_MARKET.DEMAND_PER_BLOCK}-unit buying demand`],
+    ['jump cooldown', `${Math.round(R.M3.JUMP_CD_MS / 60000)}-minute`],
+    ['Laundromat T1 income', `$${R.BUSINESSES.find((b) => b.kind === 'laundromat').tiers[0].incomePerHr.toLocaleString('en-US')}`],
+    ['Restaurant T1 income', `$${R.BUSINESSES.find((b) => b.kind === 'restaurant').tiers[0].incomePerHr.toLocaleString('en-US')}`],
+    ['Nightclub T1 income', `$${R.BUSINESSES.find((b) => b.kind === 'nightclub').tiers[0].incomePerHr.toLocaleString('en-US')}`],
+  ];
+  for (const [name, src] of [['docs/WIKI.md', wikiMd], ['public/wiki.html', wikiWeb]]) {
+    const plain = (name.endsWith('.html') ? src.replace(/<[^>]+>/g, ' ') : src).replace(/\s+/g, ' ');
+    assert(!/nerve increases two times faster/i.test(plain), `${name} still quotes retired 2x Cathedral Hill nerve regen`);
+    assert(!/10-refill allowance/i.test(plain), `${name} still quotes retired 10-refill level-up allowance`);
+    for (const [label, phrase] of expected) {
+      assert(plain.includes(phrase), `${name} missing live ${label} figure ("${phrase}")`);
+    }
+  }
+  console.log(`✓ both Codices match all ${expected.length} live pacing, travel, market, jump, and front levers with zero entity bugs`);
+}
