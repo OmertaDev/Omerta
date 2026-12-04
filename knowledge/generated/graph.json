@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "cdb11e8f50a5f5068c49284b754daacb6a25f94c",
+  "sourceRevision": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19403,
-    "edges": 74624,
+    "nodes": 19405,
+    "edges": 74632,
     "byNodeType": {
       "Artifact": 7024,
       "Command": 319,
-      "Commit": 5980,
+      "Commit": 5982,
       "Contract": 156,
       "Document": 980,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5230,
-      "CHANGED": 31460,
+      "CHANGED": 31466,
       "CONTAINS": 7045,
       "DECLARES": 319,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1202,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 5980,
+      "HAS_COMMIT": 5982,
       "IMPLEMENTS": 124,
       "IMPORTS": 7690,
       "INHERITS": 47,
@@ -161399,20 +161399,20 @@
       "path": "tools/task-puzzle-native-catalog.js",
       "kind": "engineering-harness",
       "extension": ".js",
-      "bytes": 27675,
-      "lines": 257,
-      "version": "4d3bbfe78ed005e2",
+      "bytes": 27747,
+      "lines": 258,
+      "version": "debfd7bdb4ac5bcf",
       "text": true,
       "provenance": [
         {
           "file": "tools/task-puzzle-native-catalog.js",
           "line": 1,
-          "version": "4d3bbfe78ed005e2"
+          "version": "debfd7bdb4ac5bcf"
         }
       ],
-      "lastChangedAt": "2026-12-04T08:43:24.000Z",
+      "lastChangedAt": "2026-12-04T08:56:07.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "cdb11e8f50a5f5068c49284b754daacb6a25f94c"
+      "lastChangedCommit": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc"
     },
     {
       "key": "Artifact:tools/tokenomics-pilot.js",
@@ -188885,6 +188885,22 @@
         {
           "commit": "3e05ef9128cac634d41cbc12bec33d280e313469",
           "url": "https://github.com/OmertaDev/Omerta/commit/3e05ef9128cac634d41cbc12bec33d280e313469"
+        }
+      ]
+    },
+    {
+      "key": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "type": "Commit",
+      "id": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "label": "chore(knowledge): refresh generated artifacts for cdb11e8f",
+      "title": "chore(knowledge): refresh generated artifacts for cdb11e8f",
+      "date": "2026-12-04T08:43:48.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "provenance": [
+        {
+          "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+          "url": "https://github.com/OmertaDev/Omerta/commit/3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
         }
       ]
     },
@@ -261209,6 +261225,22 @@
       ]
     },
     {
+      "key": "Commit:ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+      "type": "Commit",
+      "id": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+      "label": "fix(catalog): align legacy character column ordinals in task-puzzle native catalog",
+      "title": "fix(catalog): align legacy character column ordinals in task-puzzle native catalog",
+      "date": "2026-12-04T08:56:07.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+      "provenance": [
+        {
+          "commit": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+          "url": "https://github.com/OmertaDev/Omerta/commit/ff510b9de9dace9697d159c8ff25bc3c32dd32cc"
+        }
+      ]
+    },
+    {
       "key": "Commit:ff52b7e7af7d974389a6b0f7a8a1f5282de6f1f6",
       "type": "Commit",
       "id": "ff52b7e7af7d974389a6b0f7a8a1f5282de6f1f6",
@@ -282025,7 +282057,7 @@
         },
         {
           "file": "tools/task-puzzle-native-catalog.js",
-          "line": 144
+          "line": 145
         }
       ]
     },
@@ -290492,6 +290524,9 @@
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
         },
         {
+          "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+        },
+        {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
         },
         {
@@ -293522,6 +293557,9 @@
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
         },
         {
+          "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+        },
+        {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
         },
         {
@@ -296550,6 +296588,9 @@
         },
         {
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
+        },
+        {
+          "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
         },
         {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
@@ -300381,6 +300422,9 @@
         },
         {
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
+        },
+        {
+          "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
         },
         {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
@@ -304317,6 +304361,9 @@
         },
         {
           "commit": "3d4652f56bba471298253c1b3fa76a9873d22905"
+        },
+        {
+          "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
         },
         {
           "commit": "444a7457209290ace2cb13fceac0fa8729d498bf"
@@ -337730,7 +337777,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "cdb11e8f50a5f5068c49284b754daacb6a25f94c",
+      "revision": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
       "currentBranch": "feat/anti-speedrun-balance",
       "defaultBranch": "main",
       "visibility": "public",
@@ -489365,6 +489412,46 @@
       "to": "Artifact:test/heists.js",
       "provenance": {
         "commit": "3e05ef9128cac634d41cbc12bec33d280e313469"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "to": "HistoricalArtifact:knowledge/generated/schema.md",
+      "provenance": {
+        "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
       }
     },
     {
@@ -689057,6 +689144,14 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+      "to": "Artifact:tools/task-puzzle-native-catalog.js",
+      "provenance": {
+        "commit": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:ff52b7e7af7d974389a6b0f7a8a1f5282de6f1f6",
       "to": "Artifact:test/lib/ux-journeys.js",
       "provenance": {
@@ -804545,6 +804640,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36",
+      "provenance": {
+        "commit": "3e0fdcc55d4a5672bc77f1ad617b04fa1941ee36"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:3e1f00a60c7ffc333ae304713c2a283350048afd",
       "provenance": {
         "commit": "3e1f00a60c7ffc333ae304713c2a283350048afd"
@@ -840700,6 +840803,14 @@
       "to": "Commit:ff406c78627bca5b74acfaafbf2c07aa8241cfa3",
       "provenance": {
         "commit": "ff406c78627bca5b74acfaafbf2c07aa8241cfa3"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:ff510b9de9dace9697d159c8ff25bc3c32dd32cc",
+      "provenance": {
+        "commit": "ff510b9de9dace9697d159c8ff25bc3c32dd32cc"
       }
     },
     {
@@ -910526,7 +910637,7 @@
       "to": "Artifact:tools/commerce-deed-release-phase2-native-catalog.js",
       "provenance": {
         "file": "tools/task-puzzle-native-catalog.js",
-        "line": 145
+        "line": 146
       }
     },
     {
@@ -910535,7 +910646,7 @@
       "to": "Artifact:tools/questing-enterprise-catalog.js",
       "provenance": {
         "file": "tools/task-puzzle-native-catalog.js",
-        "line": 146
+        "line": 147
       }
     },
     {
@@ -910553,7 +910664,7 @@
       "to": "ExternalDependency:pg",
       "provenance": {
         "file": "tools/task-puzzle-native-catalog.js",
-        "line": 144
+        "line": 145
       }
     },
     {

@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `cdb11e8f50a5`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `ff510b9de9da`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 5980 |
+| Commits in clone | 5982 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — fix(schema): append pacing columns via idempotent ALTER TABLE and update native catalog |
+| Latest commit | 2026-12-04 — fix(catalog): align legacy character column ordinals in task-puzzle native catalog |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4839 |
+| OmertaDev | 4841 |
 | crvydev | 647 |
 | github-actions[bot] | 158 |
 | Claude | 156 |
@@ -31,10 +31,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1007 | historical |
-| knowledge/generated/graph-summary.md | 1007 | historical |
-| knowledge/generated/graph.json | 1007 | historical |
-| knowledge/generated/inventory.md | 1007 | historical |
+| knowledge/generated/github-history.md | 1008 | historical |
+| knowledge/generated/graph-summary.md | 1008 | historical |
+| knowledge/generated/graph.json | 1008 | historical |
+| knowledge/generated/inventory.md | 1008 | historical |
 | [SPEC.md](../../SPEC.md) | 669 | yes |
 | [public/index.html](../../public/index.html) | 521 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
@@ -48,7 +48,7 @@
 | [test/gates.js](../../test/gates.js) | 232 | yes |
 | [src/game.js](../../src/game.js) | 203 | yes |
 | [src/rules.js](../../src/rules.js) | 189 | yes |
-| knowledge/generated/schema.md | 182 | historical |
+| knowledge/generated/schema.md | 183 | historical |
 | knowledge/generated/routes.md | 171 | historical |
 | [src/invariants.js](../../src/invariants.js) | 171 | yes |
 | [test/client.js](../../test/client.js) | 150 | yes |
