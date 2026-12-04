@@ -2,6 +2,7 @@ import { injectWithCrimeMinigame } from './crime-fixture.js';
 // M1 smoke test: full player journey + ledger invariant. Runs on pg-mem — zero infra.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
+import { PACING, CONSTANTS } from '../src/rules.js';
 
 const app = await buildServer();
 const call = async (method, url, { token, body } = {}) => {
@@ -57,7 +58,9 @@ me = (await call('GET', '/v1/me', { token })).body.character;
 assert.equal((await call('POST', '/v1/train/muscle', { token })).code, 200);
 assert.equal((await call('POST', '/v1/bank/deposit', { token, body: { amount: 200 } })).code, 200);
 assert.equal((await call('POST', '/v1/bank/withdraw', { token, body: { amount: 100 } })).code, 200);
+const preTravelEnergy = (await call('GET', '/v1/me', { token })).body.character.energy;
 assert.equal((await call('POST', '/v1/travel/neon', { token })).code, 200);
+assert((await call('GET', '/v1/me', { token })).body.character.energy <= preTravelEnergy - CONSTANTS.TRAVEL_ENERGY + 1, 'travel spent energy');
 const ck = await call('POST', '/v1/checkin', { token });
 assert.equal(ck.code, 200); assert.equal(ck.body.streak, 1);
 assert.equal((await call('POST', '/v1/checkin', { token })).code, 400, 'double check-in rejected');
@@ -76,7 +79,7 @@ assert(drift <= 1, `ledger drift ${drift}`);
 // accrual: backdate last_accrued_at 10 min → energy/nerve regenerate
 await app.pool.query("UPDATE characters SET last_accrued_at = now() - interval '10 minutes', energy = 0, nerve = 0");
 me = (await call('GET', '/v1/me', { token })).body.character;
-assert(me.energy >= 50 || me.energy === me.maxEnergy, 'energy regenerated');
+assert(me.energy >= PACING.ENERGY_REGEN_PER_MIN * 10 - 1 || me.energy === me.maxEnergy, 'energy regenerated');
 assert(me.nerve > 0, 'nerve regenerated');
 
 console.log('✅ M1 smoke test passed — auth, character, crimes (both outcomes), train, bank, travel, check-in, gates, ledger invariant, lazy accrual');

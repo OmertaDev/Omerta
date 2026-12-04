@@ -36,7 +36,7 @@ const create = async (name) => {
   const { token } = await ok('POST', '/v1/auth/guest');
   await ok('POST', '/v1/character', token, { name });
   const me = (await ok('GET', '/v1/me', token)).character;
-  await pool.query('UPDATE characters SET cash=5000000, loc=$2 WHERE id=$1', [me.id, source]);
+  await pool.query('UPDATE characters SET cash=5000000, respect=10000, energy=200, loc=$2 WHERE id=$1', [me.id, source]);
   for (const asset of wheels) {
     await pool.query('INSERT INTO character_assets (character_id, asset_id) VALUES ($1,$2)', [me.id, asset]);
   }
@@ -80,11 +80,11 @@ try {
   const second = await create('Shared Freight');
   const priceBoard = await ok('GET', '/v1/market/prices');
   const board = priceBoard.liquidity;
-  assert.equal(board.stockPerBlock, 500);
-  assert.equal(board.demandPerBlock, 500);
+  assert.equal(board.stockPerBlock, 250);
+  assert.equal(board.demandPerBlock, 250);
   assert.equal(board.dailyLotUnits, 10, 'the public board defines one meaningful freight lot');
   assert.equal(board.refreshAt, new Date((block + 1) * 4 * 3600 * 1000).toISOString());
-  assert.deepEqual(board.districts[source][good], { stock: 500, buying: 500 });
+  assert.deepEqual(board.districts[source][good], { stock: 250, buying: 250 });
   assert.equal(priceBoard.goodsBuy[source][good], goodsBuyQuote(good, source, 1, {}, block).unit,
     'the public ask uses settlement quote semantics');
   assert.equal(priceBoard.goodsSell[source][good], goodsSellQuote(good, source, 1, {}, {}, block).unit,
@@ -100,13 +100,13 @@ try {
     goodsSellQuote(quotedEdge.good, quotedEdge.sellIn, 1, {}, {}, block).unit,
     'opportunity sell units use the settlement quote');
 
-  // The 430-unit run still earns a real geographic spread once after the NPC
+  // The 200-unit run still earns a real geographic spread once after the NPC
   // resale basis closes local round trips. Its second full load fails against
   // the shared source inventory instead of minting cash again.
   const before = await stateOf(first);
-  const bought = await ok('POST', '/v1/goods/buy', first.token, { goodId: good, qty: 430 });
+  const bought = await ok('POST', '/v1/goods/buy', first.token, { goodId: good, qty: 200 });
   await ok('POST', `/v1/travel/${destination}`, first.token);
-  const sold = await ok('POST', '/v1/goods/sell', first.token, { goodId: good, qty: 430 });
+  const sold = await ok('POST', '/v1/goods/sell', first.token, { goodId: good, qty: 200 });
   await ok('POST', `/v1/travel/${source}`, first.token);
   const profit = sold.earned - bought.spent - 2 * CONSTANTS.TRAVEL_COST;
   assert(profit > 0, 'fixture retains a profitable geographic freight route');
@@ -114,14 +114,14 @@ try {
   assert.equal((await stateOf(first)).cash, before.cash + profit);
   assert.deepEqual((await stateOf(first)).cargo, []);
   assert.equal(Number((await pool.query(
-    "SELECT xp FROM masteries WHERE character_id=$1 AND track_id='commerce'", [first.id])).rows[0].xp), 86,
-  'a 430-unit NPC sale awards 43 ten-unit lots, rather than one request');
+    "SELECT xp FROM masteries WHERE character_id=$1 AND track_id='commerce'", [first.id])).rows[0].xp), 40,
+  'a 200-unit NPC sale awards 20 ten-unit lots, rather than one request');
   assert.equal(JSON.parse((await pool.query(
-    'SELECT counters FROM daily_progress WHERE character_id=$1', [first.id])).rows[0].counters).goods, 86,
-  'daily progress follows the 86 ten-unit lots actually moved, rather than two requests');
-  assert.deepEqual(await liquidity(source), { stock: 70, buying: 500 });
-  assert.deepEqual(await liquidity(destination), { stock: 500, buying: 70 });
-  await rejectedTrade(first, 'buy', 430, 'goods_stock', 70);
+    'SELECT counters FROM daily_progress WHERE character_id=$1', [first.id])).rows[0].counters).goods, 40,
+  'daily progress follows the 40 ten-unit lots actually moved, rather than two requests');
+  assert.deepEqual(await liquidity(source), { stock: 50, buying: 250 });
+  assert.deepEqual(await liquidity(destination), { stock: 250, buying: 50 });
+  await rejectedTrade(first, 'buy', 200, 'goods_stock', 50);
   await pool.query("UPDATE characters SET path='gun' WHERE id=$1", [first.id]);
   const personalizedBoard = await ok('GET', '/v1/opportunities', first.token);
   for (const edge of personalizedBoard.niches.arbitrage) {
@@ -137,8 +137,8 @@ try {
   'the fixture proves the personalized board differs from a neutral quote');
   const limitedTurn = await ok('GET', '/v1/agent/turn', first.token);
   const limitedPlan = sizedPlans(limitedTurn).find((p) => p.id === `arbitrage:${good}:${source}:${destination}`);
-  assert.equal(limitedPlan?.quantity, 70, 'agent sizes the next load to the final 70 stock and demand');
-  assert.deepEqual(limitedTurn.opportunities.niches.arbitrage.find((e) => e.good === good)?.stock, 70);
+  assert.equal(limitedPlan?.quantity, 50, 'agent sizes the next load to the final 50 stock and demand');
+  assert.deepEqual(limitedTurn.opportunities.niches.arbitrage.find((e) => e.good === good)?.stock, 50);
   for (const plan of limitedTurn.plans.filter((candidate) => candidate.kind === 'arbitrage')) {
     const edge = limitedTurn.opportunities.niches.arbitrage.find((candidate) =>
       plan.id === `arbitrage:${candidate.good}:${candidate.buyIn}:${candidate.sellIn}`);
@@ -156,41 +156,41 @@ try {
 
   // A second account sees the same remaining stock. Smaller purchases may consume
   // exactly what is left; neither a refused purchase nor an opposite sale refills it.
-  await rejectedTrade(second, 'buy', 71, 'goods_stock', 70);
+  await rejectedTrade(second, 'buy', 51, 'goods_stock', 50);
+  await ok('POST', '/v1/goods/buy', second.token, { goodId: good, qty: 20 });
+  assert.deepEqual(await liquidity(source), { stock: 30, buying: 250 });
   await ok('POST', '/v1/goods/buy', second.token, { goodId: good, qty: 30 });
-  assert.deepEqual(await liquidity(source), { stock: 40, buying: 500 });
-  await ok('POST', '/v1/goods/buy', second.token, { goodId: good, qty: 40 });
   await rejectedTrade(first, 'buy', 1, 'goods_stock', 0);
   const rerouted = await ok('GET', '/v1/opportunities', first.token);
   const newSource = rerouted.niches.arbitrage.find((e) => e.good === good);
   assert(newSource, 'other suppliers keep the good available after one district sells out');
   assert.notEqual(newSource.buyIn, source, 'opportunities reroute away from exhausted source stock');
-  assert.equal(newSource.stock, 500);
-  assert.equal(newSource.buying, 70);
+  assert.equal(newSource.stock, 250);
+  assert.equal(newSource.buying, 50);
   const reroutedTurn = await ok('GET', '/v1/agent/turn', first.token);
   const reroutedPlan = sizedPlans(reroutedTurn).find((p) => p.id.startsWith(`arbitrage:${good}:`));
-  assert(reroutedPlan && reroutedPlan.buyIn !== source && reroutedPlan.quantity <= 70,
+  assert(reroutedPlan && reroutedPlan.buyIn !== source && reroutedPlan.quantity <= 50,
     'agent follows available suppliers and retains the destination demand limit');
   const staleBefore = await stateOf(first);
   const staleAction = await call('POST', '/v1/agent/act', first.token,
     { turnId: limitedTurn.turnId, actionId: limitedPlan.nextActionId });
   assert.equal(staleAction.body.error, 'stale_turn', 'shared depletion invalidates previously issued procurement authority');
   assert.deepEqual(await stateOf(first), staleBefore, 'obsolete agent action spends no cash and adds no cargo');
-  await ok('POST', '/v1/goods/sell', second.token, { goodId: good, qty: 70 });
-  assert.deepEqual(await liquidity(source), { stock: 0, buying: 430 }, 'selling does not refill NPC stock');
+  await ok('POST', '/v1/goods/sell', second.token, { goodId: good, qty: 50 });
+  assert.deepEqual(await liquidity(source), { stock: 0, buying: 200 }, 'selling does not refill NPC stock');
   await rejectedTrade(first, 'buy', 1, 'goods_stock', 0);
 
   // Demand is an independent shared allowance. Buying at the destination does not
-  // reopen its consumed demand; partial sales drain its exact final 70 units.
+  // reopen its consumed demand; partial sales drain its exact final 50 units.
   await ok('POST', `/v1/travel/${destination}`, second.token);
-  await ok('POST', '/v1/goods/buy', second.token, { goodId: good, qty: 71 });
-  assert.deepEqual(await liquidity(destination), { stock: 429, buying: 70 });
-  await rejectedTrade(second, 'sell', 71, 'goods_demand', 70);
+  await ok('POST', '/v1/goods/buy', second.token, { goodId: good, qty: 51 });
+  assert.deepEqual(await liquidity(destination), { stock: 199, buying: 50 });
+  await rejectedTrade(second, 'sell', 51, 'goods_demand', 50);
+  await ok('POST', '/v1/goods/sell', second.token, { goodId: good, qty: 20 });
+  assert.deepEqual(await liquidity(destination), { stock: 199, buying: 30 });
   await ok('POST', '/v1/goods/sell', second.token, { goodId: good, qty: 30 });
-  assert.deepEqual(await liquidity(destination), { stock: 429, buying: 40 });
-  await ok('POST', '/v1/goods/sell', second.token, { goodId: good, qty: 40 });
   await rejectedTrade(second, 'sell', 1, 'goods_demand', 0);
-  assert.deepEqual(await liquidity(destination), { stock: 429, buying: 0 });
+  assert.deepEqual(await liquidity(destination), { stock: 199, buying: 0 });
   const newBuyer = (await ok('GET', '/v1/opportunities', first.token)).niches.arbitrage.find((e) => e.good === good);
   assert(newBuyer && newBuyer.sellIn !== destination && newBuyer.buying > 0,
     'opportunities reroute away from exhausted buyer demand');
@@ -198,8 +198,8 @@ try {
 
   // Catalog entries and districts are isolated, while every public read agrees on
   // depletion. A new module instance and DB connection cannot reset durable counters.
-  assert.deepEqual(await liquidity(source, 'gin'), { stock: 500, buying: 500 });
-  assert.deepEqual(await liquidity('canal'), { stock: 500, buying: 500 });
+  assert.deepEqual(await liquidity(source, 'gin'), { stock: 250, buying: 250 });
+  assert.deepEqual(await liquidity('canal'), { stock: 250, buying: 250 });
   const prices = await ok('GET', '/v1/market/prices');
   const street = await ok('GET', '/v1/block', first.token);
   assert.deepEqual(street.prices.liquidity, prices.liquidity, 'aggregate and price API publish identical liquidity');
@@ -211,38 +211,38 @@ try {
   } finally {
     freshClient.release();
   }
-  assert.deepEqual((await goodsLiquidityBoard(pool, block)).districts[source][good], { stock: 0, buying: 430 });
+  assert.deepEqual((await goodsLiquidityBoard(pool, block)).districts[source][good], { stock: 0, buying: 200 });
 
   // A real four-hour rollover restores both quotas. Old quotes cannot consume the
   // new block, and quotes from a future block cannot prematurely reopen inventory.
   await assert.rejects(
     consumeGoodsLiquidity(pool, good, source, 'buy', 1, block + 1),
     (err) => err.code === 'price_changed');
-  assert.deepEqual(await liquidity(source), { stock: 0, buying: 430 });
+  assert.deepEqual(await liquidity(source), { stock: 0, buying: 200 });
   now = (block + 1) * 4 * 3600 * 1000 + 1000;
   const next = await goodsLiquidityBoard(pool, block + 1);
-  assert.deepEqual(next.districts[source][good], { stock: 500, buying: 500 });
-  assert.deepEqual(next.districts[destination][good], { stock: 500, buying: 500 });
+  assert.deepEqual(next.districts[source][good], { stock: 250, buying: 250 });
+  assert.deepEqual(next.districts[destination][good], { stock: 250, buying: 250 });
   await assert.rejects(
     consumeGoodsLiquidity(pool, good, source, 'buy', 1, block),
     (err) => err.code === 'price_changed');
   await consumeGoodsLiquidity(pool, good, source, 'buy', 10, block + 1);
   await consumeGoodsLiquidity(pool, good, source, 'sell', 20, block + 1);
-  assert.deepEqual((await goodsLiquidityBoard(pool, block + 1)).districts[source][good], { stock: 490, buying: 480 });
+  assert.deepEqual((await goodsLiquidityBoard(pool, block + 1)).districts[source][good], { stock: 240, buying: 230 });
 
   // Different accounts use different character locks, so the market's own guarded
-  // write must prevent two competing 300-unit fills from spending a 500-unit quota.
+  // write must prevent two competing 150-unit fills from spending a 250-unit quota.
   for (const [side, error] of [['buy', 'goods_stock'], ['sell', 'goods_demand']]) {
     const fills = await Promise.allSettled([
-      consumeGoodsLiquidity(pool, 'gin', 'cathedral', side, 300, block + 1),
-      consumeGoodsLiquidity(pool, 'gin', 'cathedral', side, 300, block + 1),
+      consumeGoodsLiquidity(pool, 'gin', 'cathedral', side, 150, block + 1),
+      consumeGoodsLiquidity(pool, 'gin', 'cathedral', side, 150, block + 1),
     ]);
     assert.equal(fills.filter((r) => r.status === 'fulfilled').length, 1);
     const failed = fills.find((r) => r.status === 'rejected');
     assert.equal(failed.reason.code, error);
-    assert.equal(failed.reason.data.available, 200);
+    assert.equal(failed.reason.data.available, 100);
   }
-  assert.deepEqual((await goodsLiquidityBoard(pool, block + 1)).districts.cathedral.gin, { stock: 200, buying: 200 });
+  assert.deepEqual((await goodsLiquidityBoard(pool, block + 1)).districts.cathedral.gin, { stock: 100, buying: 100 });
 
   // One-unit request spam moves real goods and pays the spread. Daily and mastery progress follow
   // the volume itself, so splitting the same freight cannot manufacture extra progress.
@@ -330,6 +330,19 @@ try {
   assert(turfBoard.niches.arbitrage.some((edge) => edge.buyPrice !==
     goodsBuyQuote(edge.good, edge.buyIn, 1, {}, edge.priceBlock).unit),
   'the fixture proves the actor turf discount changes the published opportunity');
+
+  // Level-gating on high-tier goods and energy cost on travel
+  const rookieGuest = await ok('POST', '/v1/auth/guest');
+  await ok('POST', '/v1/character', rookieGuest.token, { name: 'Rookie Trader' });
+  await pool.query('UPDATE characters SET cash=100000 WHERE account_id=(SELECT id FROM accounts WHERE auth_subject=(SELECT auth_subject FROM accounts a JOIN characters c ON c.account_id=a.id WHERE c.name=\'Rookie Trader\' LIMIT 1))');
+  const rookieBlocked = await call('POST', '/v1/goods/buy', rookieGuest.token, { goodId: 'bearer', qty: 1 });
+  assert.equal(rookieBlocked.code, 400);
+  assert.equal(rookieBlocked.body.error, 'level', 'high-tier goods require minimum level');
+  await pool.query("UPDATE characters SET energy=0, cash=5000 WHERE name='Rookie Trader'");
+  const dryTravel = await call('POST', '/v1/travel/neon', rookieGuest.token);
+  assert.equal(dryTravel.code, 400);
+  assert.equal(dryTravel.body.error, 'energy', 'travel requires CONSTANTS.TRAVEL_ENERGY');
+
   console.log('goods-market: finite shared freight stock/demand, atomic failures, concurrent fills, durable reads, block refresh and exhausted-supply liquidation passed');
 } finally {
   Date.now = realNow;

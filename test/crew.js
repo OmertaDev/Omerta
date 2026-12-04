@@ -7,6 +7,7 @@
 // rat/leave exceptions, and that the whole flow moves no value.
 process.env.SEARCH_MS = '0';
 process.env.SHOOT_CD_MS = '0';
+process.env.JUMP_CD_MS = '0';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.js';

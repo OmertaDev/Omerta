@@ -59,7 +59,7 @@ try {
   assert(!JSON.stringify(crossing).includes('secret'));
   assert(!JSON.stringify(crossing).includes('private'));
   const after = await publicMarketFeed(readOnly, query, { now: () => rollover });
-  assert.equal(after.priceBlock, block + 1); assert.equal(after.data.availableStock, 500);
+  assert.equal(after.priceBlock, block + 1); assert.equal(after.data.availableStock, GOODS_MARKET.STOCK_PER_BLOCK);
   assert.notEqual(after.sourceHash, crossing.sourceHash);
   for (const now of [() => NaN, () => -1, () => Infinity, () => 1.5])
     await assert.rejects(publicMarketFeed(readOnly, query, { now }), { code: 'market_feed' });
@@ -67,7 +67,7 @@ try {
   for (const changed of [{ ...canonical, block: block + 1 },
     { ...canonical, goods: { docks: { gin: Infinity } } },
     { ...canonical, liquidity: { ...canonical.liquidity, refreshAt: new Date(rollover + 1).toISOString() } },
-    { ...canonical, liquidity: { ...canonical.liquidity, districts: { docks: { gin: { stock: 501, buying: 500 } } } } }])
+    { ...canonical, liquidity: { ...canonical.liquidity, districts: { docks: { gin: { stock: GOODS_MARKET.STOCK_PER_BLOCK + 1, buying: GOODS_MARKET.DEMAND_PER_BLOCK } } } } }])
     await assert.rejects(publicMarketFeed(readOnly, query, { now: () => start, snapshot: async () => changed }), { code: 'market_feed' });
   assert.deepEqual((await pool.query('SELECT bought,sold FROM goods_market_liquidity')).rows, [{ bought: 17, sold: 9 }]);
   console.log('public market feed tests passed: canonical parity, bounded privacy, digest and captured-block rollover');

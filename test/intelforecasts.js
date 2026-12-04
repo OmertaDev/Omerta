@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { DISTRICTS, GOODS, priceBlock } from '../src/rules.js';
+import { GOODS_MARKET } from '../src/goodsmarket.js';
 import { marketPrices } from '../src/streets.js';
 import { INTEL_FORECAST as F, intelForecastTerms, intelForecastSnapshot,
   validateIntelForecastReport, intelForecastOutcome } from '../src/intelforecasts.js';
@@ -125,6 +126,6 @@ const source = await marketPrices({ query: async (sql, args) => {
 } }, priceBlock(now));
 assert.equal(calls.length, 1); assert.deepEqual(calls[0].args, [priceBlock(now)]);
 assert.match(calls[0].sql, /^SELECT good_id, district, bought, sold FROM goods_market_liquidity/);
-assert.equal(intelForecastSnapshot(source, place.id, now).stock, 377);
+assert.equal(intelForecastSnapshot(source, place.id, now).stock, GOODS_MARKET.STOCK_PER_BLOCK - 123);
 console.log(JSON.stringify({ status: 'PASS', cases, seededTrials: 1000, canonicalPublicSourceReads: calls.length,
   scope: 'Pure terms, public projection and prediction scoring only; no fee execution, native persistence, model reasoning or financial activation' }));

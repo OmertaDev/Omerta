@@ -11,7 +11,7 @@ const blob=value=>crypto.createHash('sha1').update(`blob ${Buffer.byteLength(val
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 const fields=['relations','columns','constraints','indexes'];
 const shape=(value,keys)=>assert.deepEqual(Object.keys(value).sort(),[...keys].sort(),'Closed complete catalog shape');
-export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'511950e2a68d50cebebe6139098a5dbb609117c9',sha256:'b5c66d128de9b730bac19b135a8d13791f3bc70ba4a27818abec7de5141564de'});
+export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'409cbe550d418afacc66e93a0ef8d26ca1fe6e33',sha256:'e6dd96bf9c2a6f8f32bbe4372cac34b7897c91b0de9539089066c2cafc14d6b4'});
 const counterDdl=`-- A durable crime occurrence, including failed attempts. Direct SQL prevents a
 -- stale character snapshot from clobbering it; prepared answers never bind to clocks.
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS crime_puzzle_revision BIGINT NOT NULL DEFAULT 0;
@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS task_puzzles (
 );
 CREATE INDEX IF NOT EXISTS ix_task_puzzles_recent ON task_puzzles(character_id, issue_order DESC);
 `;
+const pacingDdl=`
+-- Anti-speedrun pacing: rolling-24h stimulant cap and per-attacker jump cooldown
+-- (direct-SQL columns outside persistCharacter's positional UPDATE).
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS stim_used NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS stim_at TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS jump_at TIMESTAMPTZ;
+`;
 export function taskPuzzleCatalogSource(input){
   assert.equal(arguments.length,1);assert.equal(typeof input,'string');const current=input.replaceAll('\r\n','\n');
   assert(!current.includes('\r')&&(input===current||input===current.replaceAll('\n','\r\n')),'Whole uniform LF/CRLF only');
@@ -45,15 +52,16 @@ export function taskPuzzleCatalogSource(input){
   const predecessor=execFileSync('git',['--no-replace-objects','cat-file','blob',QUESTING_CATALOG_SOURCE.blob],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:32e6});
   const quest=questingCatalogSource(predecessor);
   const anchor='-- ── Indexes & integrity (audit hardening) — after all tables exist ──\n';assert.equal(predecessor.split(anchor).length,2);
-  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl,'Only the two reviewed complete source hunks');
+  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl,'Only the reviewed complete source hunks');
   assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,586);
   return freeze({current,predecessor,quest,actualTables:586,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
 }
 const initial='id account_id name generation alive respect energy nerve health cash bank muscle cunning speed jail_until hosp_until loc path title streak checkin_day lc_crime ammo cb heat trade_rep gta_at gun vest shoot_cd_until busts lab crew crew_paid_at heist_at season minted season_kills honor npchit_at safe_until guard_price fade_limit poker_limit wash_used wash_at safehouse_used safehouse_at bust_used bust_at refill_used refill_at rwa_used rwa_at respec_at guarded_by guarded_until racket_credit_ms bank_credit_ms bank_intransit bank_intransit_at heat_exposure indicted_at retainer_until jury_bought witpro_until world_raid_at pen_safe_until hole_until pen_faction shank_at train_at mission_at street_action_at crew_sale_credit_ms welsher wanted_until envelope_until wire_until wire_tier disinfo_until active_at race_at port_used port_at contraband berths is_npc npc_seed last_accrued_at created_at'.split(' ');
 const trailing='shipment duel_elo duel_limit duel_at clue_at duel_style family_raid_at heist_loot lab_purity lab_yield lab_stealth path_at statuse_used statuse_at car_stolen_at trunk_robbed_at sabotaged_at paper_at lfg lfg_at seeking_mentor seeking_mentor_at bio aha_stage aha_rival aha_rival_name forged'.split(' ');
 const legacyInitial=initial.filter(name=>!['street_action_at','crew_sale_credit_ms'].includes(name));
-const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision','street_action_at','crew_sale_credit_ms'];
-export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing],upgrade585:[...initial,...trailing,'crime_puzzle_revision'],phase2:[...legacy],director:[...legacy]});
+const pacingCols=['stim_used','stim_at','jump_at'];
+const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision',...pacingCols,'street_action_at','crew_sale_credit_ms'];
+export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols],phase2:[...legacy],director:[...legacy]});
 const specs=freeze([
   ['id','text',true,null],['issue_order','bigint',true,"nextval('task_puzzles_issue_order_seq'::regclass)"],
   ['character_id','text',true,null],['scope','text',true,null],['target_id','text',true,null],['context_key','text',true,null],
@@ -63,11 +71,19 @@ const specs=freeze([
 const column=(table_name,column_name,ordinal,type,not_null,default_expression)=>({table_name,column_name,ordinal,type,typmod:-1,default_expression,not_null,identity:'',generated:'',collation_schema:type==='text'?'pg_catalog':null,collation_name:type==='text'?'default':null});
 const constraint=(table_name,name,type,definition,columns,flags)=>({table_name,name,type,validated:true,deferrable:false,deferred:false,definition,match_type:' ',update_action:' ',delete_action:' ',referenced_schema:null,referenced_table:null,columns,referenced_columns:[],...(flags?{no_inherit:['p','u','f'].includes(type),is_local:true,inheritance_count:0}:{})});
 const order=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.name<b.name?-1:a.name>b.name?1:0;
-const isCounter=row=>row.table_name==='characters'&&(row.column_name==='crime_puzzle_revision'||row.name==='characters_crime_puzzle_revision_not_null'||row.columns?.includes('crime_puzzle_revision'));
+const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at']);
+const isCounter=row=>row.table_name==='characters'&&(extraCharCols.has(row.column_name)||['characters_crime_puzzle_revision_not_null','characters_stim_used_not_null'].includes(row.name)||row.columns?.some(col=>extraCharCols.has(col)));
 const isPuzzle=(field,row)=>field==='relations'?['task_puzzles','task_puzzles_issue_order_seq'].includes(row.name):['task_puzzles','task_puzzles_issue_order_seq'].includes(row.table_name)||isCounter(row);
 function expected(version,profile,flags){
   assert(version===16||version===18);assert(Object.hasOwn(TASK_PUZZLE_CHARACTER_PROFILES,profile));assert.equal(typeof flags,'boolean');
-  const columns=[column('characters','crime_puzzle_revision',TASK_PUZZLE_CHARACTER_PROFILES[profile].indexOf('crime_puzzle_revision')+1,'bigint',true,'0'),...specs.map(([name,type,required,value],i)=>column('task_puzzles',name,i+1,type,required,value))];
+  const colAt=name=>TASK_PUZZLE_CHARACTER_PROFILES[profile].indexOf(name)+1;
+  const columns=[
+    column('characters','crime_puzzle_revision',colAt('crime_puzzle_revision'),'bigint',true,'0'),
+    column('characters','stim_used',colAt('stim_used'),'numeric',true,'0'),
+    column('characters','stim_at',colAt('stim_at'),'timestamp with time zone',false,null),
+    column('characters','jump_at',colAt('jump_at'),'timestamp with time zone',false,null),
+    ...specs.map(([name,type,required,value],i)=>column('task_puzzles',name,i+1,type,required,value)),
+  ];
   const constraints=[constraint('task_puzzles','task_puzzles_pkey','p','PRIMARY KEY (id)',['id'],flags),
     {...constraint('task_puzzles','task_puzzles_character_id_fkey','f','FOREIGN KEY (character_id) REFERENCES characters(id)',['character_id'],flags),match_type:'s',update_action:'a',delete_action:'a',referenced_schema:'$self',referenced_table:'characters',referenced_columns:['id']},
     constraint('task_puzzles','task_puzzles_version_check','c','CHECK (version >= 1)',['version'],flags),
@@ -89,8 +105,9 @@ export function verifyTaskPuzzleCatalogDelta(metadata,version,profile,flags){
 }
 export function taskPuzzleComparisonMetadata(metadata,version,profile,flags){
   verifyTaskPuzzleCatalogDelta(metadata,version,profile,flags);
-  const ordinal=TASK_PUZZLE_CHARACTER_PROFILES[profile].indexOf('crime_puzzle_revision')+1;
-  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'&&row.ordinal>ordinal?{...row,ordinal:row.ordinal-1}:row)]));
+  const extraOrdinals=TASK_PUZZLE_CHARACTER_PROFILES[profile].map((name,i)=>extraCharCols.has(name)?i+1:0).filter(Boolean);
+  const shiftOrdinal=o=>o-extraOrdinals.filter(e=>e<o).length;
+  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'?{...row,ordinal:shiftOrdinal(row.ordinal)}:row)]));
 }
 export function taskPuzzleComparisonConstraints(rows,version,includeNotNull,profile){
   assert(Array.isArray(rows));assert.equal(typeof includeNotNull,'boolean');

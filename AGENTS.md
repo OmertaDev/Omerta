@@ -84,7 +84,7 @@ players' offers, including while it runs 24/7:
 
 - **Deterministic markets** — trade-goods prices are a published hash of the
   four-hour price block + district (`GET /v1/market/prices`). Each shop has shared
-  stock and buying demand of 500 units per good per block; trading never refills
+  stock and buying demand of 250 units per good per block; trading never refills
   those budgets. Read `liquidity` before sizing an order. Exhausted shops return
   `goods_stock` or `goods_demand` with `available` and `cooldownSeconds`; route to
   another shop or wait for `liquidity.refreshAt`.
@@ -336,7 +336,7 @@ demand. Compare costs and risks before choosing an action.
 
 - **Arbitrage:** `niches.arbitrage` lists the widest buy-district→sell-district
   spread per good in the current four-hour price block. Each district shop supplies
-  at most 500 units and buys at most 500 units of each good per block, shared across
+  at most 250 units and buys at most 250 units of each good per block, shared across
   all players. Selling does not restore stock; buying does not restore demand.
   Read `GET /v1/market/prices` → `liquidity` for remaining stock, buying demand and
   refresh time. Prices follow a published hash.

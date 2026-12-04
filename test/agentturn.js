@@ -13,7 +13,7 @@ if (process.argv.includes('--postgres')) {
 }
 
 import assert from 'node:assert/strict';
-import { goodPriceOf, energyCapOf, nerveCapOf, levelOf } from '../src/rules.js';
+import { goodPriceOf, energyCapOf, nerveCapOf, levelOf, businessTierOf, PACING } from '../src/rules.js';
 import { buildServer } from './server-fixture.js';
 import { agentActionLockHooks, CREW_FIRST_CHARACTER_LOCKS } from '../src/crew.js';
 import { withCharacter } from '../src/game.js';
@@ -233,7 +233,7 @@ try {
     [turn.body.state.identity.id, JSON.stringify({ ob_crime: true, ob_boost: true, ob_bank: true,
       ob_path: true, ob_family: true, ob_wallet: true })]);
 
-  await app.pool.query('UPDATE characters SET cash=5000 WHERE id=$1', [turn.body.state.identity.id]);
+  await app.pool.query('UPDATE characters SET cash=5000, respect=4000 WHERE id=$1', [turn.body.state.identity.id]);
   const fundedTurn = (await call('GET', '/v1/agent/turn', { token })).body;
   assert.ok(fundedTurn.plans.every((plan, index, plans) => index === 0 || plans[index - 1].score >= plan.score),
     'multi-step plans are EV-ranked independently of the immediate action queue');
@@ -262,7 +262,7 @@ try {
     status: 'travel_to_sell', quantity: 2, path: `/v1/travel/${arbitragePlan.sellIn}`,
   }, 'after acquisition, a fresh turn advances the same plan toward its sale district');
   await app.pool.query('DELETE FROM character_cargo WHERE character_id=$1', [turn.body.state.identity.id]);
-  await app.pool.query("UPDATE characters SET loc='docks' WHERE id=$1", [turn.body.state.identity.id]);
+  await app.pool.query("UPDATE characters SET loc='docks', respect=0 WHERE id=$1", [turn.body.state.identity.id]);
 
   await app.pool.query(
     "INSERT INTO businesses (id,character_id,kind,tier,last_collect_at,upkeep_at) VALUES ('agent-front',$1,'laundromat',1,now()-interval '1 hour',now())",
@@ -272,7 +272,7 @@ try {
   assert.deepEqual({ method: collectFronts?.method, path: collectFronts?.path, body: collectFronts?.body }, {
     method: 'POST', path: '/v1/business/collect', body: {},
   }, 'banked front income becomes a directly executable passive-collection action');
-  assert(collectFronts.ev.cash >= 11_900,
+  assert(collectFronts.ev.cash >= Math.floor(businessTierOf('laundromat', 1).incomePerHr * 0.99),
     `the front collection score uses the live server-computed pending take (${collectFronts?.ev?.cash})`);
   assert.equal(frontTurn.recommendedActionId, collectFronts.id,
     'a large deterministic passive take outranks the starter crime');
@@ -613,7 +613,8 @@ try {
   const blockedCrime = exhausted.blockedActions.find((a) => a.kind === 'crime');
   assert.equal(blockedCrime.blockedBy[0].code, 'nerve', 'the turn names the resource blocking the action');
   const waitMs = new Date(exhausted.nextWakeAt).getTime() - Date.now();
-  assert(waitMs >= 15_000 && waitMs <= 22_000,
+  const expectedCrimeWaitMs = Math.ceil(2 / PACING.NERVE_REGEN_PER_MIN * 60_000);
+  assert(waitMs >= expectedCrimeWaitMs - 5_000 && waitMs <= expectedCrimeWaitMs + 2_000,
     `the turn schedules the earliest crime refill instead of inviting blind polling (${waitMs}ms)`);
 
   const openapi = (await call('GET', '/openapi.json')).body;

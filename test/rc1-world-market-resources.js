@@ -3,6 +3,7 @@ import { reconcileMarketResources, reconcileMarketResourceChanges } from '../too
 import { actorValueHash } from '../tools/rc1-native-actor-replay.js';
 import { sha256 } from '../tools/rc1-resource-journal.js';
 import { priceBlock } from '../src/rules.js';
+import { GOODS_MARKET } from '../src/goodsmarket.js';
 
 const at = '2026-09-23T23:00:00.000Z', logicalAt = Date.parse(at), block = priceBlock(logicalAt), clone = structuredClone;
 const person = id => ({ id, account_id: 'account-' + id, alive: true, loc: 'docks', cash: '1000', bank: '0', bank_intransit: '0' });
@@ -27,11 +28,11 @@ function corrupt(item, name, edit) {
 }
 const purchaseBefore = state(), purchaseAfter = clone(purchaseBefore);
 purchaseBefore.tables.goods_market_liquidity = [
-  { good_id: 'gin', district: 'docks', price_block: block, bought: 498, sold: 11 },
+  { good_id: 'gin', district: 'docks', price_block: block, bought: GOODS_MARKET.STOCK_PER_BLOCK - 2, sold: 11 },
   { good_id: 'silk', district: 'foundry', price_block: block, bought: 3, sold: 4 },
 ];
 purchaseAfter.tables.goods_market_liquidity = clone(purchaseBefore.tables.goods_market_liquidity);
-purchaseAfter.tables.goods_market_liquidity[0].bought = 500;
+purchaseAfter.tables.goods_market_liquidity[0].bought = GOODS_MARKET.STOCK_PER_BLOCK;
 purchaseAfter.tables.character_cargo = [cargo('a', 2)]; purchaseAfter.tables.characters[0].cash = '796'; purchaseAfter.tables.street_tax[0].pool = '2';
 purchaseAfter.tables.transactions = [receipt('purchase', 'a', -204, 'goods:buy:gin')];
 const purchase = run('purchase', purchaseBefore, purchaseAfter, identity('a', '/v1/goods/buy', { goodId: 'gin', qty: 2 }), 'goods-purchase');
@@ -41,8 +42,8 @@ assert.equal(reconcileMarketResources(purchaseBefore, purchaseAfter,
 corrupt(purchase, 'purchase-extra-goods', (_, b) => { b.tables.character_cargo[0].qty = 3; });
 corrupt(purchase, 'purchase-diverted-tax', (_, b) => { b.tables.street_tax[0].pool = '1'; });
 corrupt(purchase, 'purchase-wrong-cash', (_, b) => { b.tables.characters[0].cash = '797'; });
-corrupt(purchase, 'purchase-liquidity-under-count', (_, b) => { b.tables.goods_market_liquidity[0].bought = 499; });
-corrupt(purchase, 'purchase-liquidity-over-cap', (_, b) => { b.tables.goods_market_liquidity[0].bought = 501; });
+corrupt(purchase, 'purchase-liquidity-under-count', (_, b) => { b.tables.goods_market_liquidity[0].bought = GOODS_MARKET.STOCK_PER_BLOCK - 1; });
+corrupt(purchase, 'purchase-liquidity-over-cap', (_, b) => { b.tables.goods_market_liquidity[0].bought = GOODS_MARKET.STOCK_PER_BLOCK + 1; });
 corrupt(purchase, 'purchase-liquidity-sold-drift', (_, b) => { b.tables.goods_market_liquidity[0].sold++; });
 corrupt(purchase, 'purchase-liquidity-block-drift', (_, b) => { b.tables.goods_market_liquidity[0].price_block++; });
 corrupt(purchase, 'purchase-liquidity-wrong-district', (_, b) => { b.tables.goods_market_liquidity[0].district = 'foundry'; });
@@ -115,11 +116,11 @@ assert.throws(() => reconcileMarketResources(aggregateBefore, aggregateAfter, { 
 // internal commit order or accepting a looser per-request capacity check.
 const aggregateBuyBefore = state(), aggregateBuyAfter = clone(aggregateBuyBefore);
 aggregateBuyBefore.tables.goods_market_liquidity = [
-  { good_id: 'gin', district: 'docks', price_block: block, bought: 496, sold: 9 },
+  { good_id: 'gin', district: 'docks', price_block: block, bought: GOODS_MARKET.STOCK_PER_BLOCK - 4, sold: 9 },
   { good_id: 'silk', district: 'foundry', price_block: block, bought: 3, sold: 4 },
 ];
 aggregateBuyAfter.tables.goods_market_liquidity = clone(aggregateBuyBefore.tables.goods_market_liquidity);
-aggregateBuyAfter.tables.goods_market_liquidity[0].bought = 500;
+aggregateBuyAfter.tables.goods_market_liquidity[0].bought = GOODS_MARKET.STOCK_PER_BLOCK;
 aggregateBuyAfter.tables.character_cargo = [cargo('a', 2), cargo('b', 2)];
 aggregateBuyAfter.tables.characters[0].cash = '796'; aggregateBuyAfter.tables.characters[1].cash = '796';
 aggregateBuyAfter.tables.street_tax[0].pool = '4';

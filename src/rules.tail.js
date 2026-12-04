@@ -71,7 +71,7 @@ export const CONSTANTS = {
   SEARCH_MS: 3*3600*1000, SHOOT_CD_MS: 2*3600*1000, MIN_FIRE: 50,   // PRODUCTION timers
   COOK_MULT: 12, APY: 0.14, SWAP_MIN: 500, PATH_FIRST_COST: 10000, PATH_SWITCH_OMR: 150,
   ONBOARD_CAPSTONE: { cash: 5000, cb: 3, en: 25 },
-  TRAVEL_COST: 250, BANK_RATE: 0.02, BANK_PERIOD_MS: 12*3600*1000, OFFLINE_CAP_MS: 8*3600*1000,
+  TRAVEL_COST: 250, TRAVEL_ENERGY: 3, BANK_RATE: 0.02, BANK_PERIOD_MS: 12*3600*1000, OFFLINE_CAP_MS: 8*3600*1000,
   // COACH_BANK_NUDGE (progression harness) — the coach's "you're carrying too much" floor. The old $25k
   // was a level-1-era number: the harness measured a mid-game session netting ~$360k, so it fired on
   // every read and, from its old position above the milestone rungs, masked them. It now lives in the
@@ -444,6 +444,11 @@ export const priceBlock=(t=Date.now())=>Math.floor(t/(4*3600*1000));
 // the tail) folds into the deterministic price so every reader (the prices board, buy/sell, convoy
 // value) sees ONE consistent shocked surface. Keyed on the block's day (6 four-hour blocks/day).
 export const goodPriceOf=(goodId,districtId,blk=priceBlock())=>{const g=GOODS.find(x=>x.id===goodId);if(!g)return 0;const shock=regionShockOf(districtId,Math.floor(blk/6));return Math.max(10,Math.round(g.base*(0.6+hash01(goodId+':'+districtId+':'+blk+':'+MARKET_SEED))*shock));};
+export const GOODS_MIN_LVL = {
+  gin: 1, coffee: 1, cigars: 1, nylons: 1,
+  shine: 5, penicillin: 10, silk: 15, watches: 20, ice: 25, bearer: 30,
+};
+export const goodMinLevelOf = (id) => GOODS_MIN_LVL[id] || 1;
 export const demandOf=(drugId,districtId,blk=priceBlock())=>0.7+hash01(drugId+'@'+districtId+':'+blk+':'+MARKET_SEED)*0.8;
 export const makingsPriceOf=(drugId,blk=priceBlock())=>Math.max(5,Math.round((drugOf(drugId)?.mk||0)*(0.75+hash01('mk:'+drugId+':'+blk+':'+MARKET_SEED)*0.5)));
 
@@ -911,6 +916,7 @@ export const M3 = {
   WAR_COST_BPS: 200,                                          // 2% of the target family's treasury, floored at WAR_COST
   SEIZE_BASE: 30000, SEIZE_OUTBID: 1.5,
   JUMP_ENERGY: 25, JUMP_AMMO: 5, JUMP_MIN_HEALTH: 20, JUMP_HOSP_MS: 3*60*1000, JUMP_STEAL_CAP: 25000,
+  JUMP_CD_MS: 2*60*1000, JUMP_REP_MAX_PER_LVL: 5, JUMP_REP_MAX_BASE: 15,
   FIRE_ENERGY: 40, KILL_HOSP_MS: 5*60*1000, CHOP_RATE: 0.40,
   BOUNTY_MIN: 500, BUST_FAIL_JAIL_S: 180,
   // D15 (SIGNED 2026-08-05, founder: "implement your recommendation"): the jailhouse only tolerates
@@ -1207,9 +1213,13 @@ export const PACING = {
   // 50-point tank refilled in ~75 seconds, so energy never actually paced anything. Cutting energy
   // to 12/min and nerve to 6/min makes a tank a ~15-20 minute affair — you play in bursts and come
   // back, which is the genre's whole rhythm. Health is untouched (the Doc is a cash sink, not a gate).
-  ENERGY_REGEN_PER_MIN: 12,
-  ENERGY_REGEN_RANK_BONUS: 4,   // Runner+ bump (was +20 on top of 40)
-  NERVE_REGEN_PER_MIN: 6,
+  ENERGY_REGEN_PER_MIN: 3,
+  ENERGY_REGEN_RANK_BONUS: 1,   // Runner+ bump
+  NERVE_REGEN_PER_MIN: 3,
+  NERVE_REGEN_RANK_BONUS: 0.5,  // Capo (L80) rank perk
+  CATHEDRAL_NERVE_BONUS: 0.35,  // +35% nerve regen for Cathedral Hill turf (was 2x)
+  CRIME_JAIL_FLOOR_S: 45,       // minimum stint for crimes with c.jail > 0 so busts outlast 30s street CD
+  STIM_MAX_DAY: 5,              // rolling-24h cap on energy/nerve consumables
   // Burst protection survives refills and applies across crime/deal variants.
   STREET_ACTION_CD_MS: 30 * 1000,
 
@@ -1223,31 +1233,15 @@ export const PACING = {
 
   // (5) THE LEVEL-UP MOMENT (omerta-early-game-design.md F4). Levelling up was a number changing on
   // a bar: the one event the whole progression is built around handed you nothing. Crossing a level
-  // now refills ENERGY and NERVE to their (newly raised) caps — so the moment you level you can keep
-  // playing, which is the hook. Deliberately the §10.4-FREE version: energy and nerve are pure regen
-  // resources (the skills `adrenaline` active is the precedent), so this moves no currency and needs
-  // no faucet. It IS a pacing lever, and an honest one: levels come fast early and quadratically
-  // slower later, so the refill is frequent in the 1-16 band this is meant to smooth and rare by 30.
-  // Measured with `npm run playthrough` before and after. Set false to revert to the bare number.
+  // refills ENERGY and NERVE to cap up to LEVEL_UP_REFILL_FULL_MAX_LVL, and grants a flat top-up
+  // beyond that so the late-game nerve wall holds while keeping the early-game flow smooth.
   LEVEL_UP_REFILL: true,
+  LEVEL_UP_REFILL_FULL_MAX_LVL: 15,
+  LEVEL_UP_REFILL_FLAT_ENERGY: 25,
+  LEVEL_UP_REFILL_FLAT_NERVE: 10,
 
-  // (6) …AND ITS CEILING. The refill is a NERVE FAUCET whose size is the cap and whose rate is how
-  // often you level — and nerve is the wall this whole block exists to build. Measured: from level
-  // ~90 a crossing hands back MORE nerve than the next level costs (at 110, "depository" pays 950
-  // respect for 35 nerve = 27:1, so the next level wants ~81 nerve and the crossing returns 120).
-  // Past that point the wall is gone. PROVEN live: at level 115 with the clock FROZEN so regen is
-  // exactly zero, a pool funding 3 jobs funded 3000 and reached level 656 in one sitting; thirty
-  // simulated days reached level 1636 and $7.5B. That is the alpha's level-240 speedrun reborn.
-  //
-  // The honest part: the refill's benefit and the runaway are the SAME mechanism at different
-  // scales, so no dial keeps all of one and none of the other. A rolling daily bucket (the wash-cap
-  // / stat-use / safehouse pattern) is the shape that keeps what the feature is FOR — you level
-  // several times in an early sitting and get every one of them — while bounding the late game by
-  // construction: refills contribute at most MAX_DAY × cap nerve a day, which at the top crime's
-  // respect-per-nerve is ~1.35 levels per refill AT ANY LEVEL. Bounded and level-independent,
-  // instead of "as fast as you can click". 10/day is above what a real early sitting uses.
-  // `tools/playthrough.js` prints THE REFILL CEILING every run, so a change here re-measures it.
-  LEVEL_UP_REFILL_MAX_DAY: 10,
+  // (6) …AND ITS CEILING. A rolling daily bucket bounds level-up refills per 24h day.
+  LEVEL_UP_REFILL_MAX_DAY: 4,
 
   // (4) THE GYM. A per-session cooldown on top of the energy cost, so stat gates take days rather
   // than an afternoon. 3 min → ~20 sessions/hr; the ~500 sessions the top mission tier demands is
@@ -1803,30 +1797,47 @@ export const jailed = (ch, now = Date.now()) => !!ch?.jail_until && new Date(ch.
 export const hospitalized = (ch, now = Date.now()) => !!ch?.hosp_until && new Date(ch.hosp_until).getTime() > now;
 export const safeHoused = (ch, now = Date.now()) => !!ch?.safe_until && new Date(ch.safe_until).getTime() > now;
 
+function rollingSpentToday(used, at, cap, now = Date.now()) {
+  if (!cap) return 0;
+  const refill = at ? Math.max(0, now - new Date(at).getTime()) / 86400000 * cap : cap;
+  return Math.max(0, Number(used || 0) - refill);
+}
+function rollingRefillSeconds(spent, cap, needAmount = 1) {
+  if (!cap) return 0;
+  const need = needAmount - (cap - spent);
+  if (need <= 0) return 0;
+  return Math.max(1, Math.ceil(need / cap * 86400));
+}
+
 // THE JAILHOUSE BUCKET (D15) — ONE implementation, read by the till (`bustOut`) and by the sheet's
 // `bustAttemptsLeft`. It lived as two copies of the same expression, and the refusal named the BOUND:
 // "come back tomorrow" is false for a bucket that refills continuously — at 5 a day one attempt comes
 // back every ~4.8h, so the line overstated the wait by up to a day. A wait a player is told must be
 // derived from the thing that refuses them.
-export function bustSpentToday(ch, now = Date.now()) {
-  const cap = M3.BUST_ATTEMPTS_DAY || 0;
-  if (!cap) return 0;
-  const refill = ch?.bust_at ? Math.max(0, now - new Date(ch.bust_at).getTime()) / 86400000 * cap : cap;
-  return Math.max(0, Number(ch?.bust_used || 0) - refill);
-}
+export const bustSpentToday = (ch, now = Date.now()) =>
+  rollingSpentToday(ch?.bust_used, ch?.bust_at, M3.BUST_ATTEMPTS_DAY || 0, now);
 export const bustAttemptsLeft = (ch, now = Date.now()) => {
   const cap = M3.BUST_ATTEMPTS_DAY || 0;
   return cap ? Math.max(0, Math.floor(cap - bustSpentToday(ch, now))) : null;
 };
 // Seconds until the NEXT attempt refills — the figure a capped-out player needs, and the one the
 // wall-clock bucket makes knowable. Zero when an attempt is already available.
-export function bustRefillSeconds(ch, now = Date.now()) {
+export const bustRefillSeconds = (ch, now = Date.now()) => {
   const cap = M3.BUST_ATTEMPTS_DAY || 0;
-  if (!cap) return 0;
-  const need = 1 - (cap - bustSpentToday(ch, now));
-  if (need <= 0) return 0;
-  return Math.max(1, Math.ceil(need / cap * 86400));
-}
+  return rollingRefillSeconds(bustSpentToday(ch, now), cap, 1);
+};
+
+// THE STIMULANT BUCKET — rolling-24h cap on energy/nerve consumables (the bust/safehouse twin).
+export const stimSpentToday = (ch, now = Date.now()) =>
+  rollingSpentToday(ch?.stim_used, ch?.stim_at, PACING.STIM_MAX_DAY || 0, now);
+export const stimLeft = (ch, now = Date.now()) => {
+  const cap = PACING.STIM_MAX_DAY || 0;
+  return cap ? Math.max(0, Math.floor(cap - stimSpentToday(ch, now))) : null;
+};
+export const stimRefillSeconds = (ch, now = Date.now()) => {
+  const cap = PACING.STIM_MAX_DAY || 0;
+  return rollingRefillSeconds(stimSpentToday(ch, now), cap, 1);
+};
 
 // THE SAFEHOUSE BUCKET (L3b) — the same collapse, for the same reason: the till and the sheet each
 // carried this expression. The till already named the REMAINDER (it was the pattern the others should
@@ -2374,19 +2385,19 @@ export const territoryFortCost = (level, tier = 1) =>
 // before production (ground rule #1). Step-two scrutiny/raid/extortion risk is deferred by design.
 export const BUSINESSES = [
   { kind: 'laundromat', name: 'Laundromat', lvl: 15, tiers: [
-    { tier: 1, cost: 250000,   incomePerHr: 12000,  launderCapDay: 20000 },
-    { tier: 2, cost: 600000,   incomePerHr: 28000,  launderCapDay: 50000 },
-    { tier: 3, cost: 1500000,  incomePerHr: 65000,  launderCapDay: 120000 },
+    { tier: 1, cost: 250000,   incomePerHr: 8000,   launderCapDay: 20000 },
+    { tier: 2, cost: 600000,   incomePerHr: 19000,  launderCapDay: 50000 },
+    { tier: 3, cost: 1500000,  incomePerHr: 45000,  launderCapDay: 120000 },
   ] },
   { kind: 'restaurant', name: 'Restaurant', lvl: 22, tiers: [
-    { tier: 1, cost: 500000,   incomePerHr: 22000,  launderCapDay: 40000 },
-    { tier: 2, cost: 1200000,  incomePerHr: 52000,  launderCapDay: 95000 },
-    { tier: 3, cost: 3000000,  incomePerHr: 125000, launderCapDay: 230000 },
+    { tier: 1, cost: 500000,   incomePerHr: 15000,  launderCapDay: 40000 },
+    { tier: 2, cost: 1200000,  incomePerHr: 36000,  launderCapDay: 95000 },
+    { tier: 3, cost: 3000000,  incomePerHr: 85000,  launderCapDay: 230000 },
   ] },
   { kind: 'nightclub', name: 'Nightclub', lvl: 30, tiers: [
-    { tier: 1, cost: 1200000,  incomePerHr: 48000,  launderCapDay: 90000 },
-    { tier: 2, cost: 2800000,  incomePerHr: 110000, launderCapDay: 210000 },
-    { tier: 3, cost: 6500000,  incomePerHr: 260000, launderCapDay: 480000 },
+    { tier: 1, cost: 1200000,  incomePerHr: 34000,  launderCapDay: 90000 },
+    { tier: 2, cost: 2800000,  incomePerHr: 78000,  launderCapDay: 210000 },
+    { tier: 3, cost: 6500000,  incomePerHr: 185000, launderCapDay: 480000 },
   ] },
   // L1a — FLATTEN THE TOP FRONT CURVE (stakes/spine review #1, founder-directed): the two apex fronts
   // (hotel lvl42 / casino lvl58) had incomePerHr ×0.5'd at EVERY tier — they dominated the measured

@@ -10,7 +10,7 @@ import { planCommittedCargo } from './courierjobs.js';
 import { chooseStorefrontPurchase } from './storefrontfulfillment.js';
 import { depotState, depotPilotEnabled, DEPOT } from './depot.js';
 import { deliveryBoard, deliveryIntakeEnabled, DELIVERY } from './delivery.js';
-import { BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, M3, PACING, drugOf, goodPriceOf, kitchenOf, levelOf, jailed, safeHoused, coolLeft, priceBlock } from './rules.js';
+import { BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, M3, PACING, drugOf, goodPriceOf, goodMinLevelOf, kitchenOf, levelOf, rankIdxOf, jailed, safeHoused, coolLeft, priceBlock } from './rules.js';
 import { view } from './game.js';
 import { opportunityBoard } from './opportunities.js';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
@@ -81,6 +81,7 @@ function extractionState(acct) {
 function crimeDescriptor(crime, { executable, blockedBy } = {}) {
   const standard = M3.CRIME_APPROACHES.standard;
   const success = crime.base * standard.successMult;
+  const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
   return valued({
     id: `crime:${crime.id}:standard`, kind: 'crime', label: crime.name,
     method: 'POST', path: `/v1/crimes/${crime.id}`, body: { approach: 'standard' }, executable,
@@ -88,9 +89,9 @@ function crimeDescriptor(crime, { executable, blockedBy } = {}) {
       kind: 'signal-lock', note: 'Fetch and play the challenge, then include {token,moves} as minigame when executing this action. Three mistakes fail the job.' },
     cost: { nerve: crime.nerve },
     reward: { cash: { min: crime.cash[0], max: crime.cash[1] }, respect: crime.respect },
-    // The catalog stint is seconds, before character/season/approach modifiers. Keep the legacy
-    // minutes field dimensionally correct while giving clients the explicit base duration.
-    risk: { baseSuccessPct: Math.round(success * 1000) / 10, baseJailSeconds: crime.jail, jailMinutes: crime.jail / 60 },
+    // The catalog stint is seconds (floored by PACING.CRIME_JAIL_FLOOR_S), before modifiers.
+    // Keep the legacy minutes field dimensionally correct while giving clients the explicit base duration.
+    risk: { baseSuccessPct: Math.round(success * 1000) / 10, baseJailSeconds: baseJail, jailMinutes: baseJail / 60 },
     ...(blockedBy ? { blockedBy } : {}),
   }, {
     cash: ((crime.cash[0] + crime.cash[1]) / 2) * success,
@@ -119,7 +120,9 @@ function crimePlan(ch, owned) {
   if (best) return crimeDescriptor(best, { executable: !streetBlocked.length,
     ...(streetBlocked.length ? { blockedBy: streetBlocked } : {}) });
   const earliest = unlocked.sort((a, b) => a.nerve - b.nerve)[0];
-  const regenPerMinute = PACING.NERVE_REGEN_PER_MIN * ((owned.held || []).includes('cathedral') ? 2 : 1);
+  const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
+  const nerveRate = PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0);
+  const regenPerMinute = nerveRate * ((owned.held || []).includes('cathedral') ? 1 + PACING.CATHEDRAL_NERVE_BONUS : 1);
   const waitMs = Math.ceil(Math.max(0, earliest.nerve - Number(ch.nerve)) / regenPerMinute * 60000);
   return crimeDescriptor(earliest, { executable: false,
     blockedBy: [...streetBlocked, { code: 'nerve', current: Number(ch.nerve), required: earliest.nerve,
@@ -171,19 +174,20 @@ function arbitragePlans(ch, sheet, owned, niches) {
           { kind: 'travel', district: edge.sellIn }, { kind: 'sell', good: edge.good, quantity: held },
         ],
       });
-      if (atSeller || Number(ch.cash) >= CONSTANTS.TRAVEL_COST) {
+      if (atSeller || (Number(ch.cash) >= CONSTANTS.TRAVEL_COST && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)) {
         actions.push(valued({
           id: nextActionId, planId: id, kind: atSeller ? 'arbitrage_sell' : 'arbitrage_travel',
           label: atSeller ? `Sell ${held} ${edge.name}` : `Travel to ${edge.sellIn} to sell ${edge.name}`,
           method: 'POST', path: atSeller ? '/v1/goods/sell' : `/v1/travel/${edge.sellIn}`,
           body: atSeller ? { goodId: edge.good, qty: held } : {}, executable: true,
-          cost: atSeller ? { goods: { [edge.good]: held } } : { cash: CONSTANTS.TRAVEL_COST },
+          cost: atSeller ? { goods: { [edge.good]: held } } : { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY },
           reward: { cash: { net: proceeds } }, risk: { level: 'low', priceBlock: 'current' },
         }, estimate.ev));
       }
       continue;
     }
     if (capacity <= 0) continue;
+    if (levelOf(Number(ch.respect)) < goodMinLevelOf(edge.good)) continue;
     const preBuyTravel = ch.loc === edge.buyIn ? 0 : CONSTANTS.TRAVEL_COST;
     const sellTravel = edge.buyIn === edge.sellIn ? 0 : CONSTANTS.TRAVEL_COST;
     const spendable = Number(ch.cash) - POLICY.cashReserve - preBuyTravel - sellTravel;
@@ -211,14 +215,16 @@ function arbitragePlans(ch, sheet, owned, niches) {
         { kind: 'travel', district: edge.sellIn }, { kind: 'sell', good: edge.good, quantity },
       ],
     });
-    actions.push(valued({
-      id: nextActionId, planId: id, kind: atSupplier ? 'arbitrage_buy' : 'arbitrage_travel',
-      label: atSupplier ? `Buy ${quantity} ${edge.name}` : `Travel to ${edge.buyIn} for ${edge.name}`,
-      method: 'POST', path: atSupplier ? '/v1/goods/buy' : `/v1/travel/${edge.buyIn}`,
-      body: atSupplier ? { goodId: edge.good, qty: quantity } : {}, executable: true,
-      cost: atSupplier ? { cash: acquisition } : { cash: CONSTANTS.TRAVEL_COST },
-      reward: { planCash: profit }, risk: { level: 'low', priceBlock: 'current' },
-    }, estimate.ev));
+    if (atSupplier || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
+      actions.push(valued({
+        id: nextActionId, planId: id, kind: atSupplier ? 'arbitrage_buy' : 'arbitrage_travel',
+        label: atSupplier ? `Buy ${quantity} ${edge.name}` : `Travel to ${edge.buyIn} for ${edge.name}`,
+        method: 'POST', path: atSupplier ? '/v1/goods/buy' : `/v1/travel/${edge.buyIn}`,
+        body: atSupplier ? { goodId: edge.good, qty: quantity } : {}, executable: true,
+        cost: atSupplier ? { cash: acquisition } : { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY },
+        reward: { planCash: profit }, risk: { level: 'low', priceBlock: 'current' },
+      }, estimate.ev));
+    }
   }
   return { plans, actions };
 }
@@ -312,17 +318,17 @@ function convoyPlans(ch, sheet, owned, board) {
     refreshAfterStep: true,
     route: [{ kind: 'travel', district: convoy.to }, { kind: 'collect', path: `/v1/convoy/${convoy.id}/collect` }],
   };
-  const action = valued({
+  const action = (atDestination || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) ? valued({
     id: actionId, planId: id, kind: atDestination ? 'convoy_collect' : 'convoy_travel',
     label: atDestination ? 'Collect arrived convoy' : `Travel to ${convoy.to} for arrived convoy`,
     method: 'POST', path: atDestination ? `/v1/convoy/${convoy.id}/collect` : `/v1/travel/${convoy.to}`,
     body: {}, executable: true,
-    cost: atDestination ? {} : { cash: destinationTravel },
+    cost: atDestination ? {} : { cash: destinationTravel, energy: CONSTANTS.TRAVEL_ENERGY },
     reward: { inventory: { units: recoverable, estimatedValue: rounded(inventoryValue) },
       insuranceCash: Number(convoy.insuranceDue || 0) },
     risk: { level: 'low', destinationTollExcluded: true },
-  }, estimate.ev);
-  return { plans: [plan], actions: [action], blockedActions: [] };
+  }, estimate.ev) : null;
+  return { plans: [plan], actions: action ? [action] : [], blockedActions: [] };
 }
 
 async function businessActions(db, ch) {
@@ -394,10 +400,10 @@ function depotActions(ch, depot) {
   const replenish = depotPilotEnabled() && policy.allowRestock && depot.automatedRestockQuote;
   if (!delivery && !replenish) return [];
   if (ch.loc !== depot.district) {
-    if (Number(ch.cash) < POLICY.cashReserve + CONSTANTS.TRAVEL_COST) return [];
+    if (Number(ch.cash) < POLICY.cashReserve + CONSTANTS.TRAVEL_COST || Number(ch.energy) < CONSTANTS.TRAVEL_ENERGY) return [];
     return [valued({ id: `depot:${depot.id}:travel`, kind: 'depot_travel', label: 'Visit your supply depot',
       method: 'POST', path: `/v1/travel/${depot.district}`, body: { policyId: policy.id }, executable: true,
-      cost: { cash: CONSTANTS.TRAVEL_COST }, reward: { businessInventoryPending: delivery?.delivered || 0 },
+      cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY }, reward: { businessInventoryPending: delivery?.delivered || 0 },
       risk: { level: 'low' } }, { cash: -CONSTANTS.TRAVEL_COST, basis: 'Actual fare to receive paid inventory or manage a funded procurement budget.' })];
   }
   if (delivery) return [valued({ id: `depot:${depot.id}:receive:${delivery.id}`, kind: 'depot_receive',
@@ -603,11 +609,11 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
       const action = valued({ id: `delivery:${contract.id}:${status}`, planId: `delivery:${contract.id}`, kind: continuation.kind,
         label: traveling ? 'Travel to fulfill committed delivery' : 'Deliver reserved goods', method: 'POST', path,
         body: continuation.body, executable: true,
-        cost: traveling ? { cash: continuation.travelCash } : { goods: { [contract.good]: continuation.quantity } },
+        cost: traveling ? { cash: continuation.travelCash, energy: CONSTANTS.TRAVEL_ENERGY } : { goods: { [contract.good]: continuation.quantity } },
         reward: traveling ? { planCash: continuation.incrementalCash } : { cash: { gross: continuation.gross, net: continuation.net } },
         risk: { level: traveling ? 'medium' : 'low', orderReserved: true, deathMayTerminate: true } },
       { cash: continuation.incrementalCash, inventory: -continuation.quantity * goodPriceOf(contract.good, ch.loc), basis: continuation.basis });
-      deliveryActions.push(action);
+      if (!traveling || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) deliveryActions.push(action);
       deliveryPlans.push({ id: action.planId, kind: 'delivery', commitmentId: contract.id, deadline: contract.deadline,
         label: 'Settle committed delivery', quantity: continuation.quantity, status, nextActionId: action.id,
         refreshAfterStep: true, score: action.score, ev: action.ev,
@@ -666,7 +672,11 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
   const loans = loanPlans(ch, loanBoardState);
   const organization = organizationPlans(crewBoardState);
   const actions = rankActions([...rewards, ...passive, ...marketActions(ch, owned, opportunities.opportunities),
-    ...arbitrage.actions, ...restock.map((c) => valued(c.action, c.estimate)), ...deliveryActions, ...depotActions(ch, depot), ...kitchen.actions, ...convoy.actions, ...loans.actions,
+    ...arbitrage.actions,
+    ...restock
+      .filter((c) => c.action.kind !== 'restock_travel' || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)
+      .map((c) => valued(c.action, c.estimate)),
+    ...deliveryActions, ...depotActions(ch, depot), ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, crime]
     .filter((action) => action?.executable));
   const blockedActions = [...kitchen.blockedActions, ...convoy.blockedActions, ...loans.blockedActions,

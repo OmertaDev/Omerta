@@ -103,7 +103,7 @@ r = await call('POST', '/v1/convoy/depart', { token: wil.token, body: { guards: 
 assert.equal(r.code, 200, 'on the road');
 assert.equal(r.body.arrivesSeconds, Math.ceil(600000 * SKILLS.FX.CONVOY_MULT / 1000), 'the wheelman rides 20% faster');
 // GETAWAY: bust until jailed — the stint lands at EXACTLY the book number × every multiplier
-const { CRIMES, cityEventOf, dayOf, rankIdxOf, levelOf } = await import('../src/rules.js');
+const { CRIMES, cityEventOf, dayOf, rankIdxOf, levelOf, PACING } = await import('../src/rules.js');
 const c0 = CRIMES.find((c) => c.id === 'torch'); // base 0.4 — fails often; jail 22s
 let jailedS = 0, tries = 0;
 while (!jailedS && tries++ < 200) {
@@ -113,7 +113,8 @@ while (!jailedS && tries++ < 200) {
 }
 assert(jailedS > 0, 'eventually busted');
 const rIdxW = rankIdxOf(levelOf(2304));
-const expectStint = Math.round(c0.jail * (cityEventOf(dayOf()).jailMult || 1) * (rIdxW >= 5 ? 0.8 : 1) * SKILLS.FX.JAIL_MULT);
+const baseJail = c0.jail > 0 ? Math.max(c0.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+const expectStint = Math.round(baseJail * (cityEventOf(dayOf()).jailMult || 1) * (rIdxW >= 5 ? 0.8 : 1) * SKILLS.FX.JAIL_MULT);
 assert.equal(jailedS, expectStint, `the getaway stint is exactly the book × multipliers × 0.8 (${jailedS}s = ${expectStint}s)`);
 
 // ── EXECUTIONER: the hunter's search clock runs at ×0.8 (both sites agree via placedAt) ──

@@ -46,6 +46,7 @@ export async function campaignNetworkFixture(tag = 'network', options = {}) {
       const rows = (await f.pool.query("SELECT template_id,quantity FROM item_stacks WHERE owner_scope='account' AND owner_id=$1 AND quality='standard'", [account])).rows;
       const stock = (templateId) => Number(rows.find((row) => row.template_id === templateId)?.quantity || 0);
       if (stock('mat:wire') >= minimumWire && stock('mat:scrap_steel') >= 2 && stock('mat:salvage_parts') >= 1) return;
+      await f.pool.query("UPDATE characters SET last_accrued_at = now() - interval '1 hour' WHERE account_id=$1 AND alive", [account]);
       const random = Math.random, now = Date.now;
       let acquisition;
       try {

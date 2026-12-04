@@ -9846,3 +9846,9 @@ CREATE TABLE IF NOT EXISTS task_puzzles (
   UNIQUE (character_id, scope, target_id, context_key)
 );
 CREATE INDEX IF NOT EXISTS ix_task_puzzles_recent ON task_puzzles(character_id, issue_order DESC);
+
+-- Anti-speedrun pacing: rolling-24h stimulant cap and per-attacker jump cooldown
+-- (direct-SQL columns outside persistCharacter's positional UPDATE).
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS stim_used NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS stim_at TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS jump_at TIMESTAMPTZ;

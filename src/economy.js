@@ -10,7 +10,7 @@ import { registerItemTransactionUndo } from './items.js';
 // (tokenomics v2 step 2) the early-exit surcharge + toll split now live only on the WITHDRAWAL
 // boundary in chain.js — the AMM sell that used to carry them here is retired with the pool.
 import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify } from './game.js';
-import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait } from './rules.js';
+import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.js';
 
 const uid = () => crypto.randomUUID();
 const cargoCount = (cargo) => Object.values(cargo).reduce((a, n) => a + (n || 0), 0);
@@ -349,13 +349,13 @@ export async function craftAmmo(ch, client, h) {
   return { ok: true, op: 'ammo', rolled: 30, ammo: Number(ch.ammo), cost: 400, crates: 1 };
 }
 
-export function itemEffectPreview(ch, itemId, owned) {
+export function itemEffectPreview(ch, itemId, owned, acct = null) {
   const c = CONSUMABLES.find((x) => x.id === itemId);
   if (!c) throw new GameError('bad_item', 'No such item.');
   if ((owned.items[itemId] || 0) <= 0) throw new GameError('none', "You don't have that.");
   const lvl = levelOf(Number(ch.respect));
-  const maxEnergy = 50 + 2 * lvl + owned.assets.reduce((a, id) => a + (ASSETS.find((x) => x.id === id)?.energyCap || 0), 0);
-  const maxNerve = 10 + lvl;
+  const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy'));
+  const maxNerve = nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve'));
   const fx = c.fx || {};
   const next = { health: ch.health, energy: ch.energy, nerve: ch.nerve, heat: ch.heat, jail_until: ch.jail_until };
   if (fx.hp) next.health = Math.min(100, Number(ch.health) + fx.hp);
@@ -368,21 +368,37 @@ export function itemEffectPreview(ch, itemId, owned) {
     clearsLockup: !!fx.jail0 && !!ch.jail_until, caps: { energy: maxEnergy, nerve: maxNerve, health: 100 } };
 }
 
-export function useItem(ch, itemId, client, h) {
-  const preview = itemEffectPreview(ch, itemId, h.owned);
+export async function useItem(ch, itemId, client, h) {
+  const c = CONSUMABLES.find((x) => x.id === itemId);
+  const preview = itemEffectPreview(ch, itemId, h.owned, h.acct);
+  const isStim = !!(c?.fx?.en || c?.fx?.nv);
+  const stimCap = PACING.STIM_MAX_DAY || 0;
+  if (isStim && stimCap > 0) {
+    const used = stimSpentToday(ch);
+    if (used + 1 > stimCap) {
+      const wait = stimRefillSeconds(ch);
+      throw new GameError('stim_cap',
+        `Easy on the stimulants — ${stimCap} a day, and the next slot refills in ${coolWait(wait)}.`,
+        { refillSeconds: wait, maxDay: stimCap, left: 0 });
+    }
+    await client.query('UPDATE characters SET stim_used=$2, stim_at=now() WHERE id=$1', [ch.id, used + 1]);
+    ch.stim_used = used + 1; ch.stim_at = new Date();
+  }
   Object.assign(ch, preview.next);
   const have = h.owned.items[itemId] - 1;
   h.owned.items[itemId] = have;
-  return (async () => {
-    await setItem(client, ch.id, itemId, have);
-    return { ok: true, used: itemId, effect: preview.effect };
-  })();
+  await setItem(client, ch.id, itemId, have);
+  return { ok: true, used: itemId, effect: preview.effect,
+    ...(isStim && stimCap > 0 ? { stimLeft: stimLeft(ch) } : {}) };
 }
 
 // ═══════════════════ TRADE GOODS (§7.11) ═══════════════════
 export async function buyGood(ch, goodId, qty, client, h) {
   const g = GOODS.find((x) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
+  const minLvl = goodMinLevelOf(goodId);
+  if (levelOf(Number(ch.respect)) < minLvl)
+    throw new GameError('level', `Need level ${minLvl} to source ${g.name}.`);
   const n = Math.max(1, Math.floor(Number(qty) || 0));
   const cap = trunkCap(h);
   if (cargoCount(h.owned.cargo) + n > cap) throw new GameError('cargo', `The trunk holds ${cap} units. Better Wheels carry more.`);

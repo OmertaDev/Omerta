@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `42fcdf85cc75`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `a461cf8db4d8`.
 
 ## Repository
 
@@ -9,19 +9,19 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6061 |
+| Commits in clone | 6075 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — Merge pull request #344 from OmertaDev/retro-ui/complete-redesign |
+| Latest commit | 2026-12-04 — test(rc1): derive market buy cap from GOODS_MARKET.STOCK_PER_BLOCK |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4872 |
+| OmertaDev | 4885 |
 | crvydev | 647 |
-| github-actions[bot] | 158 |
+| github-actions[bot] | 159 |
 | Claude | 156 |
 | Codex | 138 |
 | CRVYDEV | 41 |
@@ -34,46 +34,46 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1015 | historical |
-| knowledge/generated/graph-summary.md | 1015 | historical |
-| knowledge/generated/graph.json | 1015 | historical |
-| knowledge/generated/inventory.md | 1015 | historical |
+| knowledge/generated/github-history.md | 1022 | historical |
+| knowledge/generated/graph-summary.md | 1022 | historical |
+| knowledge/generated/graph.json | 1022 | historical |
+| knowledge/generated/inventory.md | 1022 | historical |
 | [SPEC.md](../../SPEC.md) | 678 | yes |
 | [public/index.html](../../public/index.html) | 558 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
-| [src/server.js](../../src/server.js) | 472 | yes |
-| knowledge/generated/documents.md | 431 | historical |
-| [schema.sql](../../schema.sql) | 388 | yes |
+| [src/server.js](../../src/server.js) | 473 | yes |
+| knowledge/generated/documents.md | 433 | historical |
+| [schema.sql](../../schema.sql) | 390 | yes |
 | [package.json](../../package.json) | 384 | yes |
-| knowledge/generated/modules.md | 336 | historical |
-| knowledge/generated/graph.mmd | 265 | historical |
-| [BALANCE.md](../../BALANCE.md) | 258 | yes |
-| [test/gates.js](../../test/gates.js) | 231 | yes |
-| [src/game.js](../../src/game.js) | 202 | yes |
+| knowledge/generated/modules.md | 338 | historical |
+| knowledge/generated/graph.mmd | 267 | historical |
+| [BALANCE.md](../../BALANCE.md) | 259 | yes |
+| [test/gates.js](../../test/gates.js) | 232 | yes |
+| [src/game.js](../../src/game.js) | 203 | yes |
 | [src/rules.js](../../src/rules.js) | 189 | yes |
-| knowledge/generated/schema.md | 181 | historical |
+| knowledge/generated/schema.md | 183 | historical |
+| knowledge/generated/routes.md | 171 | historical |
 | [src/invariants.js](../../src/invariants.js) | 171 | yes |
-| knowledge/generated/routes.md | 170 | historical |
 | [test/client.js](../../test/client.js) | 150 | yes |
 | [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | 149 | yes |
 | [src/worker.js](../../src/worker.js) | 145 | yes |
 | [MARKETING-POSTS.md](../../MARKETING-POSTS.md) | 131 | yes |
 | tools/rc1-source-pair.js | 131 | historical |
+| [src/rules.tail.js](../../src/rules.tail.js) | 128 | yes |
 | [docs/rc1-source-pair-additive-review.md](../../docs/rc1-source-pair-additive-review.md) | 128 | yes |
-| [src/rules.tail.js](../../src/rules.tail.js) | 127 | yes |
 | [src/social.js](../../src/social.js) | 125 | yes |
 | tools/enterprise-native-questing-inputs.js | 116 | historical |
 | [public/wiki.html](../../public/wiki.html) | 106 | yes |
 | [src/agentgateway.js](../../src/agentgateway.js) | 106 | yes |
-| [test/growth.js](../../test/growth.js) | 98 | yes |
-| [test/levers.js](../../test/levers.js) | 98 | yes |
+| [test/growth.js](../../test/growth.js) | 99 | yes |
+| [test/levers.js](../../test/levers.js) | 99 | yes |
 | [test/migrate.js](../../test/migrate.js) | 95 | yes |
 | [docs/WIKI.md](../../docs/WIKI.md) | 94 | yes |
-| [test/social.js](../../test/social.js) | 88 | yes |
+| [test/social.js](../../test/social.js) | 89 | yes |
 | [test/hardening.js](../../test/hardening.js) | 75 | yes |
 | tools/enterprise-native-inputs.js | 73 | historical |
+| [src/preflight.js](../../src/preflight.js) | 72 | yes |
 | [test/director-migration.js](../../test/director-migration.js) | 71 | yes |
-| [src/preflight.js](../../src/preflight.js) | 71 | yes |
 
 ## Pull requests
 

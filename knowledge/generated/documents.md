@@ -213,7 +213,7 @@
 | [.agents/skills/viem-integration/references/wagmi-react.md](../../.agents/skills/viem-integration/references/wagmi-react.md) | documentation | 624 | 2026-08-27 |
 | [.agents/skills/viem-integration/references/writing-transactions.md](../../.agents/skills/viem-integration/references/writing-transactions.md) | documentation | 467 | 2026-08-27 |
 | [.agents/skills/viem-integration/SKILL.md](../../.agents/skills/viem-integration/SKILL.md) | documentation | 271 | 2026-08-27 |
-| [AGENTS.md](../../AGENTS.md) | documentation | 803 | 2026-11-30 |
+| [AGENTS.md](../../AGENTS.md) | documentation | 803 | 2026-12-04 |
 | [AGENTS.override.md](../../AGENTS.override.md) | documentation | 32 | 2026-09-25 |
 | [AUDIT-bank-city-leg.md](../../AUDIT-bank-city-leg.md) | audit | 119 | 2026-08-12 |
 | [AUDIT-blood-war.md](../../AUDIT-blood-war.md) | audit | 95 | 2026-08-05 |
@@ -316,7 +316,7 @@
 | [auditcontext/DOSSIER-periphery.md](../../auditcontext/DOSSIER-periphery.md) | audit | 78 | 2026-11-05 |
 | [auditcontext/INDEPENDENT-ETH-PERIPHERY-REVIEW.md](../../auditcontext/INDEPENDENT-ETH-PERIPHERY-REVIEW.md) | audit | 139 | 2026-11-05 |
 | [auditcontext/INDEPENDENT-ETH-REVIEW.md](../../auditcontext/INDEPENDENT-ETH-REVIEW.md) | audit | 190 | 2026-11-05 |
-| [BALANCE.md](../../BALANCE.md) | documentation | 6869 | 2026-10-27 |
+| [BALANCE.md](../../BALANCE.md) | documentation | 6921 | 2026-12-04 |
 | [CHAIN-AUDIT-PACKET-O1.md](../../CHAIN-AUDIT-PACKET-O1.md) | documentation | 455 | 2026-11-05 |
 | [CHAIN-AUDIT-PACKET.md](../../CHAIN-AUDIT-PACKET.md) | documentation | 322 | 2026-09-25 |
 | [CHAIN-DEPLOY.md](../../CHAIN-DEPLOY.md) | operations | 2030 | 2026-10-31 |

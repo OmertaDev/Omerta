@@ -91,70 +91,77 @@ try {
   log('production table schema reapplies without changing existing counters');
 
   for (const side of ['buy', 'sell']) {
+    const cap = side === 'buy' ? GOODS_MARKET.STOCK_PER_BLOCK : GOODS_MARKET.DEMAND_PER_BLOCK;
+    const big = cap - 35, rem = cap - big;
     for (const initialize of [false, true]) {
-      const { a, b, row } = await race(side, [430, 430], initialize);
-      assert.equal(a[side === 'buy' ? 'stock' : 'buying'], 70);
+      const { a, b, row } = await race(side, [big, big], initialize);
+      assert.equal(a[side === 'buy' ? 'stock' : 'buying'], rem);
       assert.equal(b.error?.code, side === 'buy' ? 'goods_stock' : 'goods_demand');
-      assert.equal(b.error.data.available, 70);
-      assert.equal(b.error.data.requested, 430);
-      assert.deepEqual(row, { price_block: block, bought: side === 'buy' ? 430 : 0, sold: side === 'sell' ? 430 : 0 });
-      log(`${side}: exactly one of two concurrent 430-unit settlements; ${initialize ? 'existing row' : 'first-touch insertion race'}`);
+      assert.equal(b.error.data.available, rem);
+      assert.equal(b.error.data.requested, big);
+      assert.deepEqual(row, { price_block: block, bought: side === 'buy' ? big : 0, sold: side === 'sell' ? big : 0 });
+      log(`${side}: exactly one of two concurrent ${big}-unit settlements; ${initialize ? 'existing row' : 'first-touch insertion race'}`);
     }
-    const { a, b, row } = await race(side, [230, 270], true);
-    assert.equal(a[side === 'buy' ? 'stock' : 'buying'], 270);
+    const partA = Math.floor(cap * 0.46), partB = cap - partA;
+    const { a, b, row } = await race(side, [partA, partB], true);
+    assert.equal(a[side === 'buy' ? 'stock' : 'buying'], partB);
     assert.equal(b.error, undefined);
     assert.equal(b.value[side === 'buy' ? 'stock' : 'buying'], 0);
-    assert.equal(row[side === 'buy' ? 'bought' : 'sold'], 500);
+    assert.equal(row[side === 'buy' ? 'bought' : 'sold'], cap);
     await rejectCode(transact(side, 1), side === 'buy' ? 'goods_stock' : 'goods_demand');
-    log(`${side}: concurrent partial orders total exactly 500; unit 501 rejected`);
+    log(`${side}: concurrent partial orders total exactly ${cap}; unit ${cap + 1} rejected`);
   }
 
   await clear();
-  await transact('buy', 500);
-  await transact('sell', 500);
-  assert.deepEqual(await snapshot(), { price_block: block, bought: 500, sold: 500 });
+  await transact('buy', GOODS_MARKET.STOCK_PER_BLOCK);
+  await transact('sell', GOODS_MARKET.DEMAND_PER_BLOCK);
+  assert.deepEqual(await snapshot(), { price_block: block, bought: GOODS_MARKET.STOCK_PER_BLOCK, sold: GOODS_MARKET.DEMAND_PER_BLOCK });
   await rejectCode(transact('buy', 1), 'goods_stock');
   await rejectCode(transact('sell', 1), 'goods_demand');
-  await transact('buy', 500, block, 'neon');
+  await transact('buy', GOODS_MARKET.STOCK_PER_BLOCK, block, 'neon');
   const board = await goodsLiquidityBoard(pool, block);
   assert.deepEqual(board.districts.docks.gin, { stock: 0, buying: 0 });
-  assert.deepEqual(board.districts.neon.gin, { stock: 0, buying: 500 });
+  assert.deepEqual(board.districts.neon.gin, { stock: 0, buying: GOODS_MARKET.DEMAND_PER_BLOCK });
   log('buy and sell budgets are independent; resale cannot refill stock; districts are separate');
 
   for (const side of ['buy', 'sell']) {
+    const cap = side === 'buy' ? GOODS_MARKET.STOCK_PER_BLOCK : GOODS_MARKET.DEMAND_PER_BLOCK;
+    const big = cap - 35, part = Math.floor(cap / 4), chunk = Math.floor(cap / 5), rest = cap - part;
     await clear();
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await consumeGoodsLiquidity(client, 'gin', 'docks', side, 430, block);
+      await consumeGoodsLiquidity(client, 'gin', 'docks', side, big, block);
       await assert.rejects(client.query('SELECT 1/0'), (error) => error.code === '22012');
       await client.query('ROLLBACK');
       assert.equal(await snapshot(), undefined, 'failed first-touch settlement leaves no quota row');
-      await transact(side, 125);
+      await transact(side, part);
       const before = await snapshot();
       await client.query('BEGIN');
-      await consumeGoodsLiquidity(client, 'gin', 'docks', side, 100, block);
+      await consumeGoodsLiquidity(client, 'gin', 'docks', side, chunk, block);
       await assert.rejects(client.query('SELECT 1/0'), (error) => error.code === '22012');
       await client.query('ROLLBACK');
       assert.deepEqual(await snapshot(), before, 'failed settlement restores existing quota');
-      await transact(side, 375);
-      assert.equal((await snapshot())[side === 'buy' ? 'bought' : 'sold'], 500);
+      await transact(side, rest);
+      assert.equal((await snapshot())[side === 'buy' ? 'bought' : 'sold'], cap);
       log(`${side}: downstream SQL failure rolls back quota creation and quota consumption`);
     } finally { await client.query('ROLLBACK'); client.release(); }
   }
 
   await clear();
-  await seed(500, 500);
+  await seed(GOODS_MARKET.STOCK_PER_BLOCK, GOODS_MARKET.DEMAND_PER_BLOCK);
+  const buyBig = GOODS_MARKET.STOCK_PER_BLOCK - 35, buyRem = GOODS_MARKET.STOCK_PER_BLOCK - buyBig;
+  const sellBig = GOODS_MARKET.DEMAND_PER_BLOCK - 35;
   block += 1; clock = block * GOODS_MARKET.BLOCK_MS + 60_000;
   const rollover = await Promise.allSettled([
-    transact('buy', 430), transact('buy', 430), transact('sell', 430), transact('sell', 430),
+    transact('buy', buyBig), transact('buy', buyBig), transact('sell', sellBig), transact('sell', sellBig),
   ]);
   assert.equal(rollover.filter((result) => result.status === 'fulfilled').length, 2);
   assert.equal(rollover.filter((result) => result.status === 'rejected' && result.reason.code === 'goods_stock').length, 1);
   assert.equal(rollover.filter((result) => result.status === 'rejected' && result.reason.code === 'goods_demand').length, 1);
-  assert.deepEqual(await snapshot(), { price_block: block, bought: 430, sold: 430 });
+  assert.deepEqual(await snapshot(), { price_block: block, bought: buyBig, sold: sellBig });
   const beforeStale = await snapshot();
-  await rejectCode(transact('buy', 70, block - 1), 'price_changed');
+  await rejectCode(transact('buy', buyRem, block - 1), 'price_changed');
   assert.deepEqual(await snapshot(), beforeStale);
   log('concurrent four-order block rollover resets once; stale block cannot rewind counters');
 
@@ -165,7 +172,7 @@ try {
     await waiter.query('BEGIN');
     await holder.query("SELECT * FROM goods_market_liquidity WHERE good_id='gin' AND district='docks' FOR UPDATE");
     const pid = (await waiter.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
-    const pending = consumeGoodsLiquidity(waiter, 'gin', 'docks', 'buy', 70, block)
+    const pending = consumeGoodsLiquidity(waiter, 'gin', 'docks', 'buy', buyRem, block)
       .then((value) => ({ value }), (error) => ({ error }));
     await waitForLock(pid);
     block += 1; clock = block * GOODS_MARKET.BLOCK_MS + 60_000;
@@ -174,8 +181,8 @@ try {
     assert.equal(outcome.error?.code, 'price_changed');
     await waiter.query('ROLLBACK');
     assert.deepEqual(await snapshot(), beforeStale, 'expired waiter did not consume old-block quota');
-    await transact('buy', 500);
-    assert.deepEqual(await snapshot(), { price_block: block, bought: 500, sold: 0 });
+    await transact('buy', GOODS_MARKET.STOCK_PER_BLOCK);
+    assert.deepEqual(await snapshot(), { price_block: block, bought: GOODS_MARKET.STOCK_PER_BLOCK, sold: 0 });
     log('request crossing the price boundary during a PostgreSQL lock wait is rejected');
   } finally {
     await holder.query('ROLLBACK'); await waiter.query('ROLLBACK');
@@ -187,9 +194,9 @@ try {
   try {
     await inserter.query('BEGIN');
     await firstTouchWaiter.query('BEGIN');
-    await consumeGoodsLiquidity(inserter, 'gin', 'docks', 'buy', 430, block);
+    await consumeGoodsLiquidity(inserter, 'gin', 'docks', 'buy', buyBig, block);
     const pid = (await firstTouchWaiter.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
-    const pending = consumeGoodsLiquidity(firstTouchWaiter, 'gin', 'docks', 'buy', 70, block)
+    const pending = consumeGoodsLiquidity(firstTouchWaiter, 'gin', 'docks', 'buy', buyRem, block)
       .then((value) => ({ value }), (error) => ({ error }));
     await waitForLock(pid);
     const oldBlock = block;
@@ -198,9 +205,9 @@ try {
     const outcome = await pending;
     assert.equal(outcome.error?.code, 'price_changed');
     await firstTouchWaiter.query('ROLLBACK');
-    assert.deepEqual(await snapshot(), { price_block: oldBlock, bought: 430, sold: 0 });
-    await transact('buy', 500);
-    assert.deepEqual(await snapshot(), { price_block: block, bought: 500, sold: 0 });
+    assert.deepEqual(await snapshot(), { price_block: oldBlock, bought: buyBig, sold: 0 });
+    await transact('buy', GOODS_MARKET.STOCK_PER_BLOCK);
+    assert.deepEqual(await snapshot(), { price_block: block, bought: GOODS_MARKET.STOCK_PER_BLOCK, sold: 0 });
     log('first-touch request crossing the price boundary while awaiting insertion is rejected');
   } finally {
     await inserter.query('ROLLBACK'); await firstTouchWaiter.query('ROLLBACK');

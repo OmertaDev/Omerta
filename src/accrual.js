@@ -75,7 +75,8 @@ export function accrue(ch, acct = null, ctx = {}, now = new Date()) {
   // 40/min a full tank refilled in ~75 seconds, so it paced nothing and the whole progression ran
   // as fast as a player could click. Both rates now live in PACING.
   ch.energy = Math.min(maxEnergy, Number(ch.energy) + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * dtMin); // Runner+ regen bump
-  ch.nerve = Math.min(maxNerve, Number(ch.nerve) + PACING.NERVE_REGEN_PER_MIN * ((dtMs + cathedralBonusMs) / 60000));
+  const nerveRate = PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0); // Capo (L80) regen bump
+  ch.nerve = Math.min(maxNerve, Number(ch.nerve) + nerveRate * ((dtMs + cathedralBonusMs * PACING.CATHEDRAL_NERVE_BONUS) / 60000));
   ch.health = Math.min(100, Number(ch.health) + 20 * dtMin);
 
   // bank interest: 2% per 12h, continuous approximation, income window cap.

@@ -24,7 +24,7 @@ import { cityStanding } from '../src/standing.js';
 import { funnelStats } from '../src/growth.js';
 import { joinGang, removeMember } from '../src/social/gangs.js';
 import { opsOverview } from '../src/ops.js';
-import { POPULATION, levelOf, npcBandOf, M3, DUELS, CASINO, BOXING, STABLE, RACES } from '../src/rules.js';
+import { POPULATION, levelOf, npcBandOf, M3, DUELS, CASINO, BOXING, STABLE, RACES, BUSINESSES } from '../src/rules.js';
 import { recordPlayerIntel } from '../src/playerintel.js';
 
 // The City Standing / recruiters boards are CACHED in production (standing.js — they were the most
@@ -643,7 +643,8 @@ assert.equal(npcBandOf(0.999).id, 'boss', 'the high roll is the boss band');
   {
     // expected = 15% of (FRONT_INCOME_BPS of the 10h catalog pending) — derived from the levers so
     // a founder retune moves the expectation with it (the stale-figure class)
-    const expect = Math.floor(22000 * 10 * POPULATION.MARKS.FRONT_INCOME_BPS / 10000 * 0.15);
+    const restRate = BUSINESSES.find((b) => b.kind === 'restaurant').tiers[0].incomePerHr;
+    const expect = Math.floor(restRate * 10 * POPULATION.MARKS.FRONT_INCOME_BPS / 10000 * 0.15);
     assert(Math.abs(robWin.cut - expect) <= Math.max(200, expect * 0.15),
       `the cut prices at the SLEEPY-JOINT scale (~$${expect}; got $${robWin.cut})`);
     assert(robWin.cut < 33000 * 0.5, 'and is nowhere near the unscaled catalog cut (the mutation band)');

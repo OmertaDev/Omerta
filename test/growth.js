@@ -2795,6 +2795,30 @@ assert.equal((await call('POST', '/v1/respec', { token: chef.token, body: { musc
   assert.equal(dry.level, 4, 'the job still crossed into level 4 — the bucket meters the gift, not the level');
   assert(dry.nerve < dry.maxNerve, 'a spent bucket hands back NO nerve on the crossing');
   assert(dry.nerve < 9, 'and the job still spent what it cost — regen is untouched, only the top-up is metered');
+
+  // Tapered refill above LEVEL_UP_REFILL_FULL_MAX_LVL (flat top-up, not full tank)
+  const at21 = PACING.LEVEL_DIVISOR * 20 * 20;
+  await seedCh(up.id, `respect=${at21 - 1}, energy=5, nerve=5, jail_until=NULL, refill_used=0, refill_at=NULL`);
+  let crossed21 = null;
+  for (let i = 0; i < 60; i++) {
+    const c = await call('POST', '/v1/crimes/pick', { token: up.token });
+    if (c.body.success) { crossed21 = c.body; break; }
+    await seedCh(up.id, `respect=${at21 - 1}, energy=5, nerve=5, jail_until=NULL, refill_used=0, refill_at=NULL`);
+  }
+  assert(crossed21, 'crossed into level 21');
+  const after21 = await meOf(up.token);
+  assert.equal(after21.level, 21);
+  assert(after21.nerve <= 5 - 2 + PACING.LEVEL_UP_REFILL_FLAT_NERVE + 1 && after21.nerve < after21.maxNerve,
+    `above L${PACING.LEVEL_UP_REFILL_FULL_MAX_LVL}, refill is flat (+${PACING.LEVEL_UP_REFILL_FLAT_NERVE} nerve), not full tank (${after21.nerve}/${after21.maxNerve})`);
+
+  // Crime crate drop uses c.nerve (crime cost), never ch.nerve (remaining pool)
+  for (let i = 0; i < 15; i++) {
+    await seedCh(up.id, 'nerve=80, jail_until=NULL');
+    const c = await call('POST', '/v1/crimes/pick', { token: up.token });
+    if (c.body.success && c.body.crates > 0) {
+      assert(c.body.crates <= 1, `pickpocket crate drop is bounded (got ${c.body.crates}), independent of pool ch.nerve=80`);
+    }
+  }
 }
 
 

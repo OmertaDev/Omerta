@@ -274,7 +274,7 @@ import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          TAX, withdrawTaxBps,
          HONOR, DIPLOMACY, SOV, CAMPAIGNS, CAMPAIGN_MIN_STANDING, MARRIAGE, SOLDIERS, SECRETS, KITCHEN, RACKET_EMPIRE, OPERATIONS, BUSINESS_EMPIRE, PACING, MASTERY,
          PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, REGIMEN, HUSTLE, CAREER, RIVALS,
-         CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, jailed, hospitalized } from './rules.js';
+         CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, jailed, hospitalized, GOODS_MIN_LVL } from './rules.js';
 import { readFileSync, readdirSync, createReadStream, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -2100,7 +2100,12 @@ export async function buildServer({ nativeGarageService } = {}) {
     // PACING — published so a player can see the clock they're playing against (and so the console
     // can render live cooldown timers instead of a bare error).
     pacing: { levelDivisor: PACING.LEVEL_DIVISOR,
-      energyRegenPerMin: PACING.ENERGY_REGEN_PER_MIN, nerveRegenPerMin: PACING.NERVE_REGEN_PER_MIN,
+      energyRegenPerMin: PACING.ENERGY_REGEN_PER_MIN, energyRegenRankBonus: PACING.ENERGY_REGEN_RANK_BONUS,
+      nerveRegenPerMin: PACING.NERVE_REGEN_PER_MIN, nerveRegenRankBonus: PACING.NERVE_REGEN_RANK_BONUS,
+      cathedralNerveBonus: PACING.CATHEDRAL_NERVE_BONUS,
+      travelEnergy: CONSTANTS.TRAVEL_ENERGY, stimMaxDay: PACING.STIM_MAX_DAY,
+      jumpCooldownSeconds: Math.round(M3.JUMP_CD_MS / 1000),
+      goodsMinLevel: GOODS_MIN_LVL,
       trainEnergy: PACING.TRAIN_ENERGY,
       trainCooldownSeconds: Math.round(PACING.TRAIN_CD_MS / 1000),
       streetActionCooldownSeconds: Math.round(PACING.STREET_ACTION_CD_MS / 1000),
