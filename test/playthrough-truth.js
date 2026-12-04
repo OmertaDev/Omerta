@@ -35,9 +35,15 @@ const childCode = `
   import { syncBuiltinESMExports } from 'node:module';
   import { mock } from 'node:test';
   // Resident queries order by UUID; calendar time also selects their behavior.
-  // Control both inputs without changing combat or settlement outcomes.
+  // Fastify route setup also calls Math.random inside buildServer(), so pin the
+  // gameplay LCG on the first entity UUID to keep the regression world invariant
+  // to route count without changing combat or settlement outcomes.
   let identity = 0;
-  crypto.randomUUID = () => '00000000-0000-4000-8000-' + (++identity).toString(16).padStart(12, '0');
+  let seed = 936017;
+  crypto.randomUUID = () => {
+    if (++identity === 1) seed = 1032853245;
+    return '00000000-0000-4000-8000-' + identity.toString(16).padStart(12, '0');
+  };
   syncBuiltinESMExports();
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-10T12:00:00Z') });
   process.env.NODE_ENV = 'test';
@@ -45,7 +51,6 @@ const childCode = `
   process.env.SEASON_MOD = 'dead_quiet';
   process.env.SEASON_PHASE = 'long_game';
   delete process.env.DATABASE_URL;
-  let seed = 936017;
   Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   process.argv = [process.execPath, ${JSON.stringify(entry)}, '--days', '1', '--sessions', '1', '--session', '20'];
   await import(${JSON.stringify(entry)});
