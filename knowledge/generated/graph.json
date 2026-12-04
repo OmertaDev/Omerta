@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "caa8d8f61b09df1d2271b6d624936fd85f57e730",
+  "sourceRevision": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19605,
-    "edges": 75475,
+    "nodes": 19607,
+    "edges": 75482,
     "byNodeType": {
       "Artifact": 7068,
       "Command": 321,
-      "Commit": 6089,
+      "Commit": 6091,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5272,
-      "CHANGED": 31874,
+      "CHANGED": 31879,
       "CONTAINS": 7089,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1241,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6089,
+      "HAS_COMMIT": 6091,
       "IMPLEMENTS": 124,
       "IMPORTS": 7773,
       "INHERITS": 47,
@@ -151906,20 +151906,20 @@
       "path": "test/retro-hardware-polish-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 11037,
-      "lines": 199,
-      "version": "54d881f3193c16a3",
+      "bytes": 11598,
+      "lines": 207,
+      "version": "0b607055cd97eeb0",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-hardware-polish-browser.js",
           "line": 1,
-          "version": "54d881f3193c16a3"
+          "version": "0b607055cd97eeb0"
         }
       ],
-      "lastChangedAt": "2026-12-04T22:45:25.000Z",
+      "lastChangedAt": "2026-12-04T22:56:49.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "caa8d8f61b09df1d2271b6d624936fd85f57e730"
+      "lastChangedCommit": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8"
     },
     {
       "key": "Artifact:test/retro-kitchen-browser.js",
@@ -208983,6 +208983,22 @@
       ]
     },
     {
+      "key": "Commit:6f07a95f814cd9336851eb42e59d806a322981e9",
+      "type": "Commit",
+      "id": "6f07a95f814cd9336851eb42e59d806a322981e9",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T22:45:37.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/6f07a95f814cd9336851eb42e59d806a322981e9",
+      "provenance": [
+        {
+          "commit": "6f07a95f814cd9336851eb42e59d806a322981e9",
+          "url": "https://github.com/OmertaDev/Omerta/commit/6f07a95f814cd9336851eb42e59d806a322981e9"
+        }
+      ]
+    },
+    {
       "key": "Commit:6f07cd4446d7bb4a609b9cf543eef47937d45a43",
       "type": "Commit",
       "id": "6f07cd4446d7bb4a609b9cf543eef47937d45a43",
@@ -242371,6 +242387,22 @@
         {
           "commit": "c4f68f0ef6efa87e189456b91cc1552701b1daa8",
           "url": "https://github.com/OmertaDev/Omerta/commit/c4f68f0ef6efa87e189456b91cc1552701b1daa8"
+        }
+      ]
+    },
+    {
+      "key": "Commit:c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+      "type": "Commit",
+      "id": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+      "label": "test(retro): wait for domcontentloaded + explicit retro DOM instead of networkidle",
+      "title": "test(retro): wait for domcontentloaded + explicit retro DOM instead of networkidle",
+      "date": "2026-12-04T22:56:49.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+      "provenance": [
+        {
+          "commit": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+          "url": "https://github.com/OmertaDev/Omerta/commit/c51ddecafe4ac356285c9b134a390eb6bcb57ae8"
         }
       ]
     },
@@ -294076,6 +294108,9 @@
           "commit": "6e997246cb2ad1c8a55277b302c8011cd57f8293"
         },
         {
+          "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+        },
+        {
           "commit": "6f41563273c5faa06fc09b9f4e04affbfdcacda5"
         },
         {
@@ -297175,6 +297210,9 @@
           "commit": "6e997246cb2ad1c8a55277b302c8011cd57f8293"
         },
         {
+          "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+        },
+        {
           "commit": "6f41563273c5faa06fc09b9f4e04affbfdcacda5"
         },
         {
@@ -300272,6 +300310,9 @@
         },
         {
           "commit": "6e997246cb2ad1c8a55277b302c8011cd57f8293"
+        },
+        {
+          "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
         },
         {
           "commit": "6f41563273c5faa06fc09b9f4e04affbfdcacda5"
@@ -304187,6 +304228,9 @@
         },
         {
           "commit": "6e997246cb2ad1c8a55277b302c8011cd57f8293"
+        },
+        {
+          "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
         },
         {
           "commit": "6f41563273c5faa06fc09b9f4e04affbfdcacda5"
@@ -341131,7 +341175,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "caa8d8f61b09df1d2271b6d624936fd85f57e730",
+      "revision": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
       "currentBranch": "retro-ui/xbox-winamp-polish",
       "defaultBranch": "main",
       "visibility": "public",
@@ -391770,13 +391814,13 @@
       "type": "TestSuite",
       "id": "test/retro-hardware-polish-browser.js",
       "label": "test/retro-hardware-polish-browser.js",
-      "lines": 199,
-      "version": "54d881f3193c16a3",
+      "lines": 207,
+      "version": "0b607055cd97eeb0",
       "provenance": [
         {
           "file": "test/retro-hardware-polish-browser.js",
           "line": 1,
-          "version": "54d881f3193c16a3"
+          "version": "0b607055cd97eeb0"
         }
       ]
     },
@@ -545748,6 +545792,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:6f07a95f814cd9336851eb42e59d806a322981e9",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6f07a95f814cd9336851eb42e59d806a322981e9",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6f07a95f814cd9336851eb42e59d806a322981e9",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6f07a95f814cd9336851eb42e59d806a322981e9",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:6f269dcba93f816ddfe06ce6e102349498e0f8da",
       "to": "Artifact:src/resourceearnings.js",
       "provenance": {
@@ -640112,6 +640188,14 @@
       "to": "Artifact:test/heists.js",
       "provenance": {
         "commit": "c4f68f0ef6efa87e189456b91cc1552701b1daa8"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+      "to": "Artifact:test/retro-hardware-polish-browser.js",
+      "provenance": {
+        "commit": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8"
       }
     },
     {
@@ -822529,6 +822613,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:6f07a95f814cd9336851eb42e59d806a322981e9",
+      "provenance": {
+        "commit": "6f07a95f814cd9336851eb42e59d806a322981e9"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:6f07cd4446d7bb4a609b9cf543eef47937d45a43",
       "provenance": {
         "commit": "6f07cd4446d7bb4a609b9cf543eef47937d45a43"
@@ -839220,6 +839312,14 @@
       "to": "Commit:c4f68f0ef6efa87e189456b91cc1552701b1daa8",
       "provenance": {
         "commit": "c4f68f0ef6efa87e189456b91cc1552701b1daa8"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+      "provenance": {
+        "commit": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8"
       }
     },
     {
