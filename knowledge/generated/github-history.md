@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `00d42be8bab4`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `3d7670b26557`.
 
 ## Repository
 
@@ -9,41 +9,44 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 5976 |
+| Commits in clone | 6047 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-03 — Merge pull request #343 from OmertaDev/chore/audit-cleanup-and-live-fixes |
+| Latest commit | 2026-12-04 — docs(spec): update size census after merge with main |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4836 |
+| OmertaDev | 4858 |
 | crvydev | 647 |
-| github-actions[bot] | 157 |
+| github-actions[bot] | 158 |
 | Claude | 156 |
 | Codex | 138 |
 | CRVYDEV | 41 |
+| Dotty | 22 |
+| Omerta Development | 17 |
+| Omerta UI work | 9 |
 | claude[bot] | 1 |
 
 ## Historical hotspots
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1005 | historical |
-| knowledge/generated/graph-summary.md | 1005 | historical |
-| knowledge/generated/graph.json | 1005 | historical |
-| knowledge/generated/inventory.md | 1005 | historical |
-| [SPEC.md](../../SPEC.md) | 669 | yes |
-| [public/index.html](../../public/index.html) | 521 | yes |
+| knowledge/generated/github-history.md | 1008 | historical |
+| knowledge/generated/graph-summary.md | 1008 | historical |
+| knowledge/generated/graph.json | 1008 | historical |
+| knowledge/generated/inventory.md | 1008 | historical |
+| [SPEC.md](../../SPEC.md) | 678 | yes |
+| [public/index.html](../../public/index.html) | 556 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
-| [src/server.js](../../src/server.js) | 471 | yes |
-| knowledge/generated/documents.md | 429 | historical |
+| [src/server.js](../../src/server.js) | 472 | yes |
+| knowledge/generated/documents.md | 430 | historical |
 | [schema.sql](../../schema.sql) | 388 | yes |
-| [package.json](../../package.json) | 383 | yes |
-| knowledge/generated/modules.md | 334 | historical |
-| knowledge/generated/graph.mmd | 263 | historical |
+| [package.json](../../package.json) | 384 | yes |
+| knowledge/generated/modules.md | 335 | historical |
+| knowledge/generated/graph.mmd | 264 | historical |
 | [BALANCE.md](../../BALANCE.md) | 258 | yes |
 | [test/gates.js](../../test/gates.js) | 231 | yes |
 | [src/game.js](../../src/game.js) | 202 | yes |
@@ -60,14 +63,14 @@
 | [src/rules.tail.js](../../src/rules.tail.js) | 127 | yes |
 | [src/social.js](../../src/social.js) | 125 | yes |
 | tools/enterprise-native-questing-inputs.js | 116 | historical |
-| [src/agentgateway.js](../../src/agentgateway.js) | 105 | yes |
-| [public/wiki.html](../../public/wiki.html) | 105 | yes |
+| [public/wiki.html](../../public/wiki.html) | 106 | yes |
+| [src/agentgateway.js](../../src/agentgateway.js) | 106 | yes |
 | [test/growth.js](../../test/growth.js) | 98 | yes |
 | [test/levers.js](../../test/levers.js) | 98 | yes |
 | [test/migrate.js](../../test/migrate.js) | 95 | yes |
-| [docs/WIKI.md](../../docs/WIKI.md) | 93 | yes |
+| [docs/WIKI.md](../../docs/WIKI.md) | 94 | yes |
 | [test/social.js](../../test/social.js) | 88 | yes |
-| [test/hardening.js](../../test/hardening.js) | 74 | yes |
+| [test/hardening.js](../../test/hardening.js) | 75 | yes |
 | tools/enterprise-native-inputs.js | 73 | historical |
 | [test/director-migration.js](../../test/director-migration.js) | 71 | yes |
 | [src/preflight.js](../../src/preflight.js) | 71 | yes |
