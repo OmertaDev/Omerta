@@ -45,9 +45,10 @@ try {
     if (request.method() === 'POST' && /\/v1\/crimes\/[^/?]+$/.test(new URL(request.url()).pathname)) attempts.push(request.postDataJSON());
   });
   const openStreets = async () => {
-    const variant = process.env.OMERTA_UI_VARIANT === 'retro' ? '/?ui=retro' : '/';
+    const classic = process.env.OMERTA_UI_VARIANT === 'classic';
+    const variant = classic ? '/?ui=classic' : '/';
     await page.goto(`http://127.0.0.1:${app.server.address().port}${variant}`, { waitUntil: 'domcontentloaded' });
-    if (variant !== '/') {
+    if (!classic) {
       await page.locator('html[data-omerta-skin="retro"]').waitFor({ state: 'attached' });
     }
     await page.locator('#screen-main:not(.hidden)').waitFor();
@@ -55,7 +56,7 @@ try {
     await page.locator('#btn-jump').click(); await page.locator('#jump-q').fill('streets');
     await page.locator('#jump-list [data-jump="streets"]').first().click();
     await page.locator('#tab-streets .noir-job-card .prime:enabled').first().waitFor();
-    if (variant !== '/') {
+    if (!classic) {
       const wire = page.getByRole('region', { name: 'Street Wire' });
       await wire.waitFor({ timeout: 5000 });
       const live = (await api('GET', '/v1/me', token)).character;

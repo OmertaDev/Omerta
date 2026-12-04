@@ -4,7 +4,7 @@ export function landingLoader() {
   /* OMERTA_LANDING_LANGUAGES */
   /* OMERTA_LANDING_SCENES */
   /* OMERTA_PUBLIC_LANDING */
-  if (new URLSearchParams(location.search).get('ui') === 'retro') document.documentElement.dataset.omertaSkin = 'retro';
+  if (new URLSearchParams(location.search).get('ui') !== 'classic') document.documentElement.dataset.omertaSkin = 'retro';
   const $ = selector => document.querySelector(selector);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-provider, #btn-wallet-onboard';
