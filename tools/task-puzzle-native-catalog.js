@@ -59,9 +59,9 @@ export function taskPuzzleCatalogSource(input){
 const initial='id account_id name generation alive respect energy nerve health cash bank muscle cunning speed jail_until hosp_until loc path title streak checkin_day lc_crime ammo cb heat trade_rep gta_at gun vest shoot_cd_until busts lab crew crew_paid_at heist_at season minted season_kills honor npchit_at safe_until guard_price fade_limit poker_limit wash_used wash_at safehouse_used safehouse_at bust_used bust_at refill_used refill_at rwa_used rwa_at respec_at guarded_by guarded_until racket_credit_ms bank_credit_ms bank_intransit bank_intransit_at heat_exposure indicted_at retainer_until jury_bought witpro_until world_raid_at pen_safe_until hole_until pen_faction shank_at train_at mission_at street_action_at crew_sale_credit_ms welsher wanted_until envelope_until wire_until wire_tier disinfo_until active_at race_at port_used port_at contraband berths is_npc npc_seed last_accrued_at created_at'.split(' ');
 const trailing='shipment duel_elo duel_limit duel_at clue_at duel_style family_raid_at heist_loot lab_purity lab_yield lab_stealth path_at statuse_used statuse_at car_stolen_at trunk_robbed_at sabotaged_at paper_at lfg lfg_at seeking_mentor seeking_mentor_at bio aha_stage aha_rival aha_rival_name forged'.split(' ');
 const legacyInitial=initial.filter(name=>!['street_action_at','crew_sale_credit_ms'].includes(name));
-const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision','street_action_at','crew_sale_credit_ms'];
 const pacingCols=['stim_used','stim_at','jump_at'];
-export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols],phase2:[...legacy,...pacingCols],director:[...legacy,...pacingCols]});
+const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision',...pacingCols,'street_action_at','crew_sale_credit_ms'];
+export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols],phase2:[...legacy],director:[...legacy]});
 const specs=freeze([
   ['id','text',true,null],['issue_order','bigint',true,"nextval('task_puzzles_issue_order_seq'::regclass)"],
   ['character_id','text',true,null],['scope','text',true,null],['target_id','text',true,null],['context_key','text',true,null],
@@ -105,8 +105,9 @@ export function verifyTaskPuzzleCatalogDelta(metadata,version,profile,flags){
 }
 export function taskPuzzleComparisonMetadata(metadata,version,profile,flags){
   verifyTaskPuzzleCatalogDelta(metadata,version,profile,flags);
-  const ordinal=TASK_PUZZLE_CHARACTER_PROFILES[profile].indexOf('crime_puzzle_revision')+1;
-  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'&&row.ordinal>ordinal?{...row,ordinal:row.ordinal-1}:row)]));
+  const extraOrdinals=TASK_PUZZLE_CHARACTER_PROFILES[profile].map((name,i)=>extraCharCols.has(name)?i+1:0).filter(Boolean);
+  const shiftOrdinal=o=>o-extraOrdinals.filter(e=>e<o).length;
+  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'?{...row,ordinal:shiftOrdinal(row.ordinal)}:row)]));
 }
 export function taskPuzzleComparisonConstraints(rows,version,includeNotNull,profile){
   assert(Array.isArray(rows));assert.equal(typeof includeNotNull,'boolean');
