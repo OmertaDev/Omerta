@@ -1,6 +1,6 @@
 # Generated repository inventory
 
-> Source: worktree at `7619aa2573a1`. Rebuild with `npm run knowledge`. Do not edit by hand.
+> Source: worktree at `66a9be9bd776`. Rebuild with `npm run knowledge`. Do not edit by hand.
 
 ## Census
 
@@ -13,10 +13,10 @@
 | HTTP route registrations / unique routes | 1,081 / 1,081 |
 | Database tables | 586 |
 | Solidity declarations | 156 |
-| Git commits | 6,085 |
+| Git commits | 6,087 |
 | GitHub pull requests in snapshot | 126 |
 | GitHub issues in snapshot | 0 |
-| Graph nodes / edges | 19,599 / 75,448 |
+| Graph nodes / edges | 19,601 / 75,454 |
 
 ## Artifact kinds
 
