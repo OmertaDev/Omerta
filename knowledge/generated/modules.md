@@ -288,7 +288,7 @@
 | [src/genesislaunch.js](../../src/genesislaunch.js) | 74 | platform-core | 2 / 3 | 0 | 1 | 0 |
 | [src/genesisrelease.js](../../src/genesisrelease.js) | 551 | platform-core | 2 / 1 | 0 | 2 | 0 |
 | [src/genesisrpc.js](../../src/genesisrpc.js) | 10 | platform-core | 1 / 4 | 0 | 0 | 1 |
-| [src/goodsmarket.js](../../src/goodsmarket.js) | 98 | platform-core | 2 / 16 | 0 | 3 | 8 |
+| [src/goodsmarket.js](../../src/goodsmarket.js) | 98 | platform-core | 2 / 17 | 0 | 3 | 9 |
 | [src/goodsquote.js](../../src/goodsquote.js) | 56 | platform-core | 1 / 13 | 0 | 0 | 5 |
 | [src/growth.js](../../src/growth.js) | 1309 | engagement-growth | 7 / 21 | 16 | 21 | 10 |
 | [src/heist-readiness.js](../../src/heist-readiness.js) | 16 | platform-core | 0 / 2 | 0 | 0 | 1 |
@@ -527,7 +527,7 @@
 | [src/routes/world-kernel.js](../../src/routes/world-kernel.js) | 87 | platform-core | 8 / 1 | 6 | 1 | 0 |
 | [src/routes/worldgraph.js](../../src/routes/worldgraph.js) | 675 | world-graph | 5 / 10 | 21 | 7 | 5 |
 | [src/rules.generated.js](../../src/rules.generated.js) | 475 | platform-core | 0 / 2 | 0 | 10 | 1 |
-| [src/rules.js](../../src/rules.js) | 14 | platform-core | 2 / 429 | 0 | 0 | 242 |
+| [src/rules.js](../../src/rules.js) | 14 | platform-core | 2 / 429 | 0 | 0 | 243 |
 | [src/rules.tail.js](../../src/rules.tail.js) | 6177 | platform-core | 0 / 1 | 0 | 55 | 0 |
 | [src/rwahealth.js](../../src/rwahealth.js) | 684 | platform-core | 1 / 1 | 0 | 0 | 1 |
 | [src/rwahealthclearance.js](../../src/rwahealthclearance.js) | 1092 | platform-core | 4 / 0 | 0 | 6 | 0 |
