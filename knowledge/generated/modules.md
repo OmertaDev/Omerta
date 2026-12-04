@@ -47,7 +47,7 @@
 | [src/campaigns.js](../../src/campaigns.js) | 107 | platform-core | 3 / 1 | 4 | 1 | 0 |
 | [src/car-choices.js](../../src/car-choices.js) | 21 | platform-core | 1 / 3 | 0 | 0 | 1 |
 | [src/cardpng.js](../../src/cardpng.js) | 57 | platform-core | 0 / 1 | 0 | 0 | 0 |
-| [src/cards.js](../../src/cards.js) | 283 | platform-core | 1 / 4 | 5 | 10 | 1 |
+| [src/cards.js](../../src/cards.js) | 285 | platform-core | 1 / 4 | 5 | 10 | 1 |
 | [src/career.js](../../src/career.js) | 133 | engagement-growth | 2 / 3 | 2 | 9 | 0 |
 | [src/casino.js](../../src/casino.js) | 1499 | vice-competition | 4 / 12 | 21 | 22 | 4 |
 | [src/casinorakeback.js](../../src/casinorakeback.js) | 58 | platform-core | 1 / 6 | 0 | 2 | 2 |
@@ -205,7 +205,7 @@
 | [src/deedbuildings.js](../../src/deedbuildings.js) | 129 | platform-core | 0 / 12 | 1 | 4 | 8 |
 | [src/deeddiscovery.js](../../src/deeddiscovery.js) | 224 | platform-core | 4 / 8 | 0 | 8 | 5 |
 | [src/deedquesteligibility.js](../../src/deedquesteligibility.js) | 56 | platform-core | 2 / 2 | 0 | 3 | 1 |
-| [src/deeds.js](../../src/deeds.js) | 647 | enterprise-logistics | 7 / 15 | 11 | 13 | 9 |
+| [src/deeds.js](../../src/deeds.js) | 649 | enterprise-logistics | 7 / 15 | 11 | 13 | 9 |
 | [src/defi.js](../../src/defi.js) | 599 | platform-core | 0 / 1 | 0 | 1 | 1 |
 | [src/delivery.js](../../src/delivery.js) | 129 | platform-core | 10 / 26 | 4 | 2 | 15 |
 | [src/deliverybook.js](../../src/deliverybook.js) | 21 | platform-core | 1 / 6 | 0 | 2 | 1 |
@@ -369,8 +369,8 @@
 | [src/opportunities.js](../../src/opportunities.js) | 180 | engagement-growth | 8 / 2 | 1 | 6 | 0 |
 | [src/ops.js](../../src/ops.js) | 225 | platform-core | 6 / 5 | 4 | 11 | 3 |
 | [src/pass.js](../../src/pass.js) | 119 | platform-core | 3 / 6 | 2 | 3 | 2 |
-| [src/path-funnel.js](../../src/path-funnel.js) | 379 | platform-core | 0 / 7 | 0 | 7 | 4 |
-| [src/path-pages.js](../../src/path-pages.js) | 333 | platform-core | 0 / 4 | 0 | 0 | 3 |
+| [src/path-funnel.js](../../src/path-funnel.js) | 379 | platform-core | 0 / 8 | 0 | 7 | 5 |
+| [src/path-pages.js](../../src/path-pages.js) | 366 | platform-core | 0 / 4 | 0 | 0 | 3 |
 | [src/payment-receipts.js](../../src/payment-receipts.js) | 64 | platform-core | 1 / 5 | 0 | 3 | 2 |
 | [src/payroll.js](../../src/payroll.js) | 114 | enterprise-logistics | 5 / 2 | 1 | 0 | 0 |
 | [src/pen.js](../../src/pen.js) | 677 | law-intelligence | 7 / 6 | 19 | 13 | 2 |
@@ -381,7 +381,7 @@
 | [src/pickingpackinginvariants.js](../../src/pickingpackinginvariants.js) | 35 | platform-core | 0 / 4 | 0 | 6 | 2 |
 | [src/player-commands.js](../../src/player-commands.js) | 348 | platform-core | 14 / 14 | 0 | 6 | 11 |
 | [src/player-opportunities.js](../../src/player-opportunities.js) | 104 | platform-core | 0 / 2 | 0 | 0 | 1 |
-| [src/playerintel.js](../../src/playerintel.js) | 187 | platform-core | 3 / 41 | 3 | 13 | 26 |
+| [src/playerintel.js](../../src/playerintel.js) | 187 | platform-core | 3 / 42 | 3 | 13 | 27 |
 | [src/population.js](../../src/population.js) | 889 | world-progression | 10 / 20 | 0 | 33 | 14 |
 | [src/port.js](../../src/port.js) | 501 | enterprise-logistics | 5 / 6 | 12 | 9 | 1 |
 | [src/portfolio.js](../../src/portfolio.js) | 51 | economy-ledger | 1 / 3 | 9 | 4 | 1 |
@@ -527,7 +527,7 @@
 | [src/routes/world-kernel.js](../../src/routes/world-kernel.js) | 87 | platform-core | 8 / 1 | 6 | 1 | 0 |
 | [src/routes/worldgraph.js](../../src/routes/worldgraph.js) | 675 | world-graph | 5 / 10 | 21 | 7 | 5 |
 | [src/rules.generated.js](../../src/rules.generated.js) | 475 | platform-core | 0 / 2 | 0 | 10 | 1 |
-| [src/rules.js](../../src/rules.js) | 14 | platform-core | 2 / 428 | 0 | 0 | 241 |
+| [src/rules.js](../../src/rules.js) | 14 | platform-core | 2 / 429 | 0 | 0 | 242 |
 | [src/rules.tail.js](../../src/rules.tail.js) | 6177 | platform-core | 0 / 1 | 0 | 55 | 0 |
 | [src/rwahealth.js](../../src/rwahealth.js) | 684 | platform-core | 1 / 1 | 0 | 0 | 1 |
 | [src/rwahealthclearance.js](../../src/rwahealthclearance.js) | 1092 | platform-core | 4 / 0 | 0 | 6 | 0 |

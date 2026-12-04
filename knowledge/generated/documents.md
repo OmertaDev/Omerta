@@ -213,7 +213,7 @@
 | [.agents/skills/viem-integration/references/wagmi-react.md](../../.agents/skills/viem-integration/references/wagmi-react.md) | documentation | 624 | 2026-08-27 |
 | [.agents/skills/viem-integration/references/writing-transactions.md](../../.agents/skills/viem-integration/references/writing-transactions.md) | documentation | 467 | 2026-08-27 |
 | [.agents/skills/viem-integration/SKILL.md](../../.agents/skills/viem-integration/SKILL.md) | documentation | 271 | 2026-08-27 |
-| [AGENTS.md](../../AGENTS.md) | documentation | 797 | 2026-12-04 |
+| [AGENTS.md](../../AGENTS.md) | documentation | 803 | 2026-12-04 |
 | [AGENTS.override.md](../../AGENTS.override.md) | documentation | 32 | 2026-09-25 |
 | [AUDIT-bank-city-leg.md](../../AUDIT-bank-city-leg.md) | audit | 119 | 2026-08-12 |
 | [AUDIT-blood-war.md](../../AUDIT-blood-war.md) | audit | 95 | 2026-08-05 |
@@ -699,6 +699,8 @@
 | [docs/superpowers/plans/2026-10-22-player-experience-insights.md](../../docs/superpowers/plans/2026-10-22-player-experience-insights.md) | documentation | 28 | 2026-10-22 |
 | [docs/superpowers/plans/2026-11-09-business-deadlines.md](../../docs/superpowers/plans/2026-11-09-business-deadlines.md) | documentation | 41 | uncommitted |
 | [docs/superpowers/plans/2026-11-10-task-puzzles.md](../../docs/superpowers/plans/2026-11-10-task-puzzles.md) | documentation | 76 | 2026-11-10 |
+| [docs/superpowers/plans/2026-11-28-retro-console.md](../../docs/superpowers/plans/2026-11-28-retro-console.md) | documentation | 11 | 2026-11-29 |
+| [docs/superpowers/plans/2026-11-28-retro-coverage.md](../../docs/superpowers/plans/2026-11-28-retro-coverage.md) | documentation | 281 | 2026-12-03 |
 | [docs/superpowers/specs/2026-08-23-first-action-onboarding-design.md](../../docs/superpowers/specs/2026-08-23-first-action-onboarding-design.md) | design | 124 | 2026-08-24 |
 | [docs/superpowers/specs/2026-08-25-agent-alpha-deep-city-design.md](../../docs/superpowers/specs/2026-08-25-agent-alpha-deep-city-design.md) | design | 177 | 2026-09-25 |
 | [docs/superpowers/specs/2026-08-26-grill-completion.md](../../docs/superpowers/specs/2026-08-26-grill-completion.md) | documentation | 878 | 2026-10-06 |
@@ -736,7 +738,7 @@
 | [docs/ux-production-release-2026-10-25.md](../../docs/ux-production-release-2026-10-25.md) | documentation | 83 | 2026-10-26 |
 | [docs/ux-source-qualification.md](../../docs/ux-source-qualification.md) | documentation | 20 | 2026-10-26 |
 | [docs/warehouse-leases-security-review.md](../../docs/warehouse-leases-security-review.md) | documentation | 76 | 2026-10-11 |
-| [docs/WIKI.md](../../docs/WIKI.md) | documentation | 2766 | 2026-11-10 |
+| [docs/WIKI.md](../../docs/WIKI.md) | documentation | 2766 | 2026-11-30 |
 | [docs/worker-training-security-review.md](../../docs/worker-training-security-review.md) | documentation | 40 | 2026-10-13 |
 | [docs/workshop-floor-integration.md](../../docs/workshop-floor-integration.md) | documentation | 22 | 2026-10-15 |
 | [FINAL_LAUNCH_LEDGER.md](../../FINAL_LAUNCH_LEDGER.md) | documentation | 274 | 2026-09-25 |
@@ -835,5 +837,5 @@
 | [PRODUCTION_DEPLOYMENT_CHECKLIST.md](../../PRODUCTION_DEPLOYMENT_CHECKLIST.md) | documentation | 59 | 2026-09-25 |
 | [README.md](../../README.md) | documentation | 70 | 2026-09-25 |
 | [SIGN-OFF.md](../../SIGN-OFF.md) | documentation | 918 | 2026-09-25 |
-| [SPEC.md](../../SPEC.md) | documentation | 762 | 2026-12-03 |
+| [SPEC.md](../../SPEC.md) | documentation | 762 | 2026-12-04 |
 | [UNISWAP-ROUTING.md](../../UNISWAP-ROUTING.md) | documentation | 37 | 2026-08-25 |
