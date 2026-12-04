@@ -1,7 +1,7 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "60577b5a1f06332698d067b287e34d82c4fec6b4",
-  "worktreeDirty": true,
+  "sourceRevision": "57810ae0e366389c12417144f65f82ef03d818df",
+  "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
     "nodeTypes": [
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19592,
-    "edges": 75409,
+    "nodes": 19593,
+    "edges": 75421,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6078,
+      "Commit": 6079,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31825,
+      "CHANGED": 31836,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6078,
+      "HAS_COMMIT": 6079,
       "IMPLEMENTS": 124,
       "IMPORTS": 7771,
       "INHERITS": 47,
@@ -59072,9 +59072,9 @@
           "version": "94eb9d19ffdd3da4"
         }
       ],
-      "lastChangedAt": "2026-11-30T17:25:32.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "ebfc0eaabef9b29b9d02e3e0709cfd4bfd03bdf7"
+      "lastChangedAt": "2026-12-04T17:58:00.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "57810ae0e366389c12417144f65f82ef03d818df"
     },
     {
       "key": "Artifact:docs/worker-training-security-review.md",
@@ -118521,9 +118521,9 @@
           "version": "2f999f6025520155"
         }
       ],
-      "lastChangedAt": "2026-11-30T17:25:32.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "ebfc0eaabef9b29b9d02e3e0709cfd4bfd03bdf7"
+      "lastChangedAt": "2026-12-04T17:58:00.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "57810ae0e366389c12417144f65f82ef03d818df"
     },
     {
       "key": "Artifact:public/world-fieldwork.css",
@@ -139773,9 +139773,9 @@
           "version": "41ec0e0dc14538e2"
         }
       ],
-      "lastChangedAt": "2026-11-30T17:25:32.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "ebfc0eaabef9b29b9d02e3e0709cfd4bfd03bdf7"
+      "lastChangedAt": "2026-12-04T17:58:00.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "57810ae0e366389c12417144f65f82ef03d818df"
     },
     {
       "key": "Artifact:test/drop.js",
@@ -152193,9 +152193,9 @@
           "version": "923ec5286f97563c"
         }
       ],
-      "lastChangedAt": "2026-11-30T17:25:32.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "ebfc0eaabef9b29b9d02e3e0709cfd4bfd03bdf7"
+      "lastChangedAt": "2026-12-04T17:58:00.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "57810ae0e366389c12417144f65f82ef03d818df"
     },
     {
       "key": "Artifact:test/retro-public-deed-browser.js",
@@ -199948,6 +199948,22 @@
         {
           "commit": "57798612b992983850016596f1f7d4bc1ad06278",
           "url": "https://github.com/OmertaDev/Omerta/commit/57798612b992983850016596f1f7d4bc1ad06278"
+        }
+      ]
+    },
+    {
+      "key": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "type": "Commit",
+      "id": "57810ae0e366389c12417144f65f82ef03d818df",
+      "label": "docs(wiki): sync Codex copy with live pacing balance, fix HTML/punctuation bugs, and upgrade search",
+      "title": "docs(wiki): sync Codex copy with live pacing balance, fix HTML/punctuation bugs, and upgrade search",
+      "date": "2026-12-04T17:58:00.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/57810ae0e366389c12417144f65f82ef03d818df",
+      "provenance": [
+        {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df",
+          "url": "https://github.com/OmertaDev/Omerta/commit/57810ae0e366389c12417144f65f82ef03d818df"
         }
       ]
     },
@@ -291656,6 +291672,9 @@
           "commit": "5726fcd767c512cf42d3491d89b2c7a09c869e6a"
         },
         {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+        },
+        {
           "commit": "57815f7b7830d17990d099d4e894fa7d67d7b1b5"
         },
         {
@@ -293568,6 +293587,9 @@
         },
         {
           "commit": "5726fcd767c512cf42d3491d89b2c7a09c869e6a"
+        },
+        {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
         },
         {
           "commit": "57815f7b7830d17990d099d4e894fa7d67d7b1b5"
@@ -296651,6 +296673,9 @@
           "commit": "5726fcd767c512cf42d3491d89b2c7a09c869e6a"
         },
         {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+        },
+        {
           "commit": "57815f7b7830d17990d099d4e894fa7d67d7b1b5"
         },
         {
@@ -299732,6 +299757,9 @@
           "commit": "5726fcd767c512cf42d3491d89b2c7a09c869e6a"
         },
         {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+        },
+        {
           "commit": "57815f7b7830d17990d099d4e894fa7d67d7b1b5"
         },
         {
@@ -301982,6 +302010,9 @@
           "commit": "56206d1a470459f7fbb94f61d617929475076aff"
         },
         {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+        },
+        {
           "commit": "599b63be5857d9ae2ab529836b553641d0c8164c"
         },
         {
@@ -303624,6 +303655,9 @@
         },
         {
           "commit": "5726fcd767c512cf42d3491d89b2c7a09c869e6a"
+        },
+        {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
         },
         {
           "commit": "57815f7b7830d17990d099d4e894fa7d67d7b1b5"
@@ -305958,6 +305992,9 @@
         },
         {
           "commit": "56206d1a470459f7fbb94f61d617929475076aff"
+        },
+        {
+          "commit": "57810ae0e366389c12417144f65f82ef03d818df"
         },
         {
           "commit": "599b63be5857d9ae2ab529836b553641d0c8164c"
@@ -340844,11 +340881,11 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "revision": "57810ae0e366389c12417144f65f82ef03d818df",
       "currentBranch": "docs/wiki-copy-refresh",
       "defaultBranch": "main",
       "visibility": "public",
-      "worktreeDirty": true,
+      "worktreeDirty": false,
       "currentArtifactCount": 7067,
       "provenance": [
         {
@@ -518121,6 +518158,94 @@
       "to": "Artifact:CHAIN-DEPLOY.md",
       "provenance": {
         "commit": "57798612b992983850016596f1f7d4bc1ad06278"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "Artifact:docs/WIKI.md",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "Artifact:public/wiki.html",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "Artifact:test/docs.js",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "Artifact:test/retro-public-codex-browser.js",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/documents.md",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/graph.mmd",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "to": "HistoricalArtifact:knowledge/generated/modules.md",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
       }
     },
     {
@@ -817299,6 +817424,14 @@
       "to": "Commit:57798612b992983850016596f1f7d4bc1ad06278",
       "provenance": {
         "commit": "57798612b992983850016596f1f7d4bc1ad06278"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:57810ae0e366389c12417144f65f82ef03d818df",
+      "provenance": {
+        "commit": "57810ae0e366389c12417144f65f82ef03d818df"
       }
     },
     {
