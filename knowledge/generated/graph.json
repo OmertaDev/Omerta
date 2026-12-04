@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "4a6f26eabacb337832e552eb3a321bf282049d3d",
+  "sourceRevision": "75cb8a0913736507bc894a1ef5cda15b5ff13047",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19571,
-    "edges": 75272,
+    "nodes": 19573,
+    "edges": 75279,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6057,
+      "Commit": 6059,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31723,
+      "CHANGED": 31728,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6057,
+      "HAS_COMMIT": 6059,
       "IMPLEMENTS": 124,
       "IMPORTS": 7764,
       "INHERITS": 47,
@@ -151860,20 +151860,20 @@
       "path": "test/retro-field-journal-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 5557,
-      "lines": 92,
-      "version": "a435197c63e592c8",
+      "bytes": 5908,
+      "lines": 96,
+      "version": "e9d4aca739b60488",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-field-journal-browser.js",
           "line": 1,
-          "version": "a435197c63e592c8"
+          "version": "e9d4aca739b60488"
         }
       ],
-      "lastChangedAt": "2026-12-03T02:44:15.000Z",
+      "lastChangedAt": "2026-12-04T07:15:21.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "2d3bc997b5fccc5fcb3e5778c11a226be0f6efed"
+      "lastChangedCommit": "75cb8a0913736507bc894a1ef5cda15b5ff13047"
     },
     {
       "key": "Artifact:test/retro-first-week-browser.js",
@@ -196032,6 +196032,22 @@
       ]
     },
     {
+      "key": "Commit:4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "type": "Commit",
+      "id": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T06:53:19.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "provenance": [
+        {
+          "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+          "url": "https://github.com/OmertaDev/Omerta/commit/4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+        }
+      ]
+    },
+    {
       "key": "Commit:4cbddf3efdce02c0a52f497e0287a18801398c48",
       "type": "Commit",
       "id": "4cbddf3efdce02c0a52f497e0287a18801398c48",
@@ -211548,6 +211564,22 @@
         {
           "commit": "75c3a156ee579a4e9b320d08d630b5c352221678",
           "url": "https://github.com/OmertaDev/Omerta/commit/75c3a156ee579a4e9b320d08d630b5c352221678"
+        }
+      ]
+    },
+    {
+      "key": "Commit:75cb8a0913736507bc894a1ef5cda15b5ff13047",
+      "type": "Commit",
+      "id": "75cb8a0913736507bc894a1ef5cda15b5ff13047",
+      "label": "test(retro): settle fieldwork initial load and post-action redraw before keyboard checks",
+      "title": "test(retro): settle fieldwork initial load and post-action redraw before keyboard checks",
+      "date": "2026-12-04T07:15:21.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/75cb8a0913736507bc894a1ef5cda15b5ff13047",
+      "provenance": [
+        {
+          "commit": "75cb8a0913736507bc894a1ef5cda15b5ff13047",
+          "url": "https://github.com/OmertaDev/Omerta/commit/75cb8a0913736507bc894a1ef5cda15b5ff13047"
         }
       ]
     },
@@ -293105,6 +293137,9 @@
           "commit": "4ca724fcf9a45632ed8df3016b0b6d96aaa3e111"
         },
         {
+          "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+        },
+        {
           "commit": "4cd8c62d86d157865567bd1a958115156df328ec"
         },
         {
@@ -296153,6 +296188,9 @@
           "commit": "4ca724fcf9a45632ed8df3016b0b6d96aaa3e111"
         },
         {
+          "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+        },
+        {
           "commit": "4cd8c62d86d157865567bd1a958115156df328ec"
         },
         {
@@ -299199,6 +299237,9 @@
         },
         {
           "commit": "4ca724fcf9a45632ed8df3016b0b6d96aaa3e111"
+        },
+        {
+          "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
         },
         {
           "commit": "4cd8c62d86d157865567bd1a958115156df328ec"
@@ -303051,6 +303092,9 @@
         },
         {
           "commit": "4ca724fcf9a45632ed8df3016b0b6d96aaa3e111"
+        },
+        {
+          "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
         },
         {
           "commit": "4cd8c62d86d157865567bd1a958115156df328ec"
@@ -340343,7 +340387,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "revision": "75cb8a0913736507bc894a1ef5cda15b5ff13047",
       "currentBranch": "retro-ui/complete-redesign",
       "defaultBranch": "main",
       "visibility": "public",
@@ -390952,13 +390996,13 @@
       "type": "TestSuite",
       "id": "test/retro-field-journal-browser.js",
       "label": "test/retro-field-journal-browser.js",
-      "lines": 92,
-      "version": "a435197c63e592c8",
+      "lines": 96,
+      "version": "e9d4aca739b60488",
       "provenance": [
         {
           "file": "test/retro-field-journal-browser.js",
           "line": 1,
-          "version": "a435197c63e592c8"
+          "version": "e9d4aca739b60488"
         }
       ]
     },
@@ -507216,6 +507260,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:4cbddf3efdce02c0a52f497e0287a18801398c48",
       "to": "HistoricalArtifact:tools/site-basics-source-data.js",
       "provenance": {
@@ -553876,6 +553952,14 @@
       "to": "Artifact:src/game.js",
       "provenance": {
         "commit": "75c3a156ee579a4e9b320d08d630b5c352221678"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:75cb8a0913736507bc894a1ef5cda15b5ff13047",
+      "to": "Artifact:test/retro-field-journal-browser.js",
+      "provenance": {
+        "commit": "75cb8a0913736507bc894a1ef5cda15b5ff13047"
       }
     },
     {
@@ -814027,6 +814111,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56",
+      "provenance": {
+        "commit": "4cbc3fa83cb4c90ceec2a99a77a3db8991abdd56"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:4cbddf3efdce02c0a52f497e0287a18801398c48",
       "provenance": {
         "commit": "4cbddf3efdce02c0a52f497e0287a18801398c48"
@@ -821782,6 +821874,14 @@
       "to": "Commit:75c3a156ee579a4e9b320d08d630b5c352221678",
       "provenance": {
         "commit": "75c3a156ee579a4e9b320d08d630b5c352221678"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:75cb8a0913736507bc894a1ef5cda15b5ff13047",
+      "provenance": {
+        "commit": "75cb8a0913736507bc894a1ef5cda15b5ff13047"
       }
     },
     {
