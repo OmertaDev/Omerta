@@ -23,7 +23,7 @@ try {
       if(r.url().includes('hero-ambient-v2.mp4')) motion.push(r.url());
     });
     page.on('pageerror',e=>errors.push(e.message));
-    const start=origin+'/'+(retro?'?ui=retro':'');
+    const start=origin+'/'+(retro?'':'?ui=classic');
     await page.goto(start);
     const launch=page.getByRole('link',{name:/Auction & Deed details/});
     assert.equal(await launch.getAttribute('href'),'/sale');
