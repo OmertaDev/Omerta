@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `8661f272159f`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `4a6f26eabacb`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6055 |
+| Commits in clone | 6057 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — test(playthrough): isolate regression RNG from Fastify route-setup Math.random calls |
+| Latest commit | 2026-12-04 — fix(ui): keep defi wallet control usable on 503, scope retro focus guard, and settle city render in ux test |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4866 |
+| OmertaDev | 4868 |
 | crvydev | 647 |
 | github-actions[bot] | 158 |
 | Claude | 156 |
@@ -34,12 +34,12 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1012 | historical |
-| knowledge/generated/graph-summary.md | 1012 | historical |
-| knowledge/generated/graph.json | 1012 | historical |
-| knowledge/generated/inventory.md | 1012 | historical |
+| knowledge/generated/github-history.md | 1013 | historical |
+| knowledge/generated/graph-summary.md | 1013 | historical |
+| knowledge/generated/graph.json | 1013 | historical |
+| knowledge/generated/inventory.md | 1013 | historical |
 | [SPEC.md](../../SPEC.md) | 678 | yes |
-| [public/index.html](../../public/index.html) | 557 | yes |
+| [public/index.html](../../public/index.html) | 558 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
 | [src/server.js](../../src/server.js) | 472 | yes |
 | knowledge/generated/documents.md | 431 | historical |

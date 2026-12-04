@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "8661f272159f3aa989064e7bac57495a2e746e46",
+  "sourceRevision": "4a6f26eabacb337832e552eb3a321bf282049d3d",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19569,
-    "edges": 75263,
+    "nodes": 19571,
+    "edges": 75272,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6055,
+      "Commit": 6057,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31716,
+      "CHANGED": 31723,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6055,
+      "HAS_COMMIT": 6057,
       "IMPLEMENTS": 124,
       "IMPORTS": 7764,
       "INHERITS": 47,
@@ -116532,20 +116532,20 @@
       "path": "public/defi.html",
       "kind": "web-surface",
       "extension": ".html",
-      "bytes": 88365,
-      "lines": 1281,
-      "version": "240ff16cc2ffb4d8",
+      "bytes": 88472,
+      "lines": 1283,
+      "version": "5b1c91bf9547f133",
       "text": true,
       "provenance": [
         {
           "file": "public/defi.html",
           "line": 1,
-          "version": "240ff16cc2ffb4d8"
+          "version": "5b1c91bf9547f133"
         }
       ],
-      "lastChangedAt": "2026-11-30T19:55:58.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "a11a0550cf39552fa6761a45b2add3f632e98639"
+      "lastChangedAt": "2026-12-04T06:52:56.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
     },
     {
       "key": "Artifact:public/eth-staking.js",
@@ -116923,20 +116923,20 @@
       "path": "public/index.html",
       "kind": "web-surface",
       "extension": ".html",
-      "bytes": 1420717,
-      "lines": 14905,
-      "version": "99a4da74ed4e5900",
+      "bytes": 1420864,
+      "lines": 14907,
+      "version": "ba556bd1974f1a9f",
       "text": true,
       "provenance": [
         {
           "file": "public/index.html",
           "line": 1,
-          "version": "99a4da74ed4e5900"
+          "version": "ba556bd1974f1a9f"
         }
       ],
-      "lastChangedAt": "2026-12-04T01:53:42.000Z",
+      "lastChangedAt": "2026-12-04T06:52:56.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
+      "lastChangedCommit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
     },
     {
       "key": "Artifact:public/inventory-bond-client.js",
@@ -154919,20 +154919,20 @@
       "path": "test/ux-expanded-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 17659,
-      "lines": 167,
-      "version": "e78b416057a89d8e",
+      "bytes": 18233,
+      "lines": 173,
+      "version": "4d877199b53b05db",
       "text": true,
       "provenance": [
         {
           "file": "test/ux-expanded-browser.js",
           "line": 1,
-          "version": "e78b416057a89d8e"
+          "version": "4d877199b53b05db"
         }
       ],
-      "lastChangedAt": "2026-11-12T06:13:43.000Z",
+      "lastChangedAt": "2026-12-04T06:52:56.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "865af410b0e47875e6fa138a7d7d2fa1a1ed60b9"
+      "lastChangedCommit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
     },
     {
       "key": "Artifact:test/ux-experience-browser.js",
@@ -195024,6 +195024,22 @@
       ]
     },
     {
+      "key": "Commit:4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "type": "Commit",
+      "id": "4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "label": "fix(ui): keep defi wallet control usable on 503, scope retro focus guard, and settle city render in ux test",
+      "title": "fix(ui): keep defi wallet control usable on 503, scope retro focus guard, and settle city render in ux test",
+      "date": "2026-12-04T06:52:56.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "provenance": [
+        {
+          "commit": "4a6f26eabacb337832e552eb3a321bf282049d3d",
+          "url": "https://github.com/OmertaDev/Omerta/commit/4a6f26eabacb337832e552eb3a321bf282049d3d"
+        }
+      ]
+    },
+    {
       "key": "Commit:4a7178f21aa0e6a6be77d42d9f7af660ba77615f",
       "type": "Commit",
       "id": "4a7178f21aa0e6a6be77d42d9f7af660ba77615f",
@@ -232172,6 +232188,22 @@
         {
           "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03",
           "url": "https://github.com/OmertaDev/Omerta/commit/aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
+        }
+      ]
+    },
+    {
+      "key": "Commit:aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "type": "Commit",
+      "id": "aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T05:01:10.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "provenance": [
+        {
+          "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+          "url": "https://github.com/OmertaDev/Omerta/commit/aa5eb52b27e7d24ab872f67104bd18b379d9239f"
         }
       ]
     },
@@ -294213,6 +294245,9 @@
           "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
         },
         {
+          "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
+        },
+        {
           "commit": "aa6aa66d11dd867ce365f62817987628047b5f2d"
         },
         {
@@ -297258,6 +297293,9 @@
           "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
         },
         {
+          "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
+        },
+        {
           "commit": "aa6aa66d11dd867ce365f62817987628047b5f2d"
         },
         {
@@ -300301,6 +300339,9 @@
         },
         {
           "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
+        },
+        {
+          "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
         },
         {
           "commit": "aa6aa66d11dd867ce365f62817987628047b5f2d"
@@ -304150,6 +304191,9 @@
         },
         {
           "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
+        },
+        {
+          "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
         },
         {
           "commit": "aa6aa66d11dd867ce365f62817987628047b5f2d"
@@ -340299,7 +340343,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "8661f272159f3aa989064e7bac57495a2e746e46",
+      "revision": "4a6f26eabacb337832e552eb3a321bf282049d3d",
       "currentBranch": "retro-ui/complete-redesign",
       "defaultBranch": "main",
       "visibility": "public",
@@ -392903,13 +392947,13 @@
       "type": "TestSuite",
       "id": "test/ux-expanded-browser.js",
       "label": "test/ux-expanded-browser.js",
-      "lines": 167,
-      "version": "e78b416057a89d8e",
+      "lines": 173,
+      "version": "4d877199b53b05db",
       "provenance": [
         {
           "file": "test/ux-expanded-browser.js",
           "line": 1,
-          "version": "e78b416057a89d8e"
+          "version": "4d877199b53b05db"
         }
       ]
     },
@@ -504740,6 +504784,30 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "to": "Artifact:public/defi.html",
+      "provenance": {
+        "commit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "to": "Artifact:public/index.html",
+      "provenance": {
+        "commit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "to": "Artifact:test/ux-expanded-browser.js",
+      "provenance": {
+        "commit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:4a7178f21aa0e6a6be77d42d9f7af660ba77615f",
       "to": "HistoricalArtifact:tools/enterprise-native-deed-inputs.js",
       "provenance": {
@@ -599792,6 +599860,38 @@
       "to": "HistoricalArtifact:knowledge/generated/schema.md",
       "provenance": {
         "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
       }
     },
     {
@@ -813423,6 +813523,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:4a6f26eabacb337832e552eb3a321bf282049d3d",
+      "provenance": {
+        "commit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:4a7178f21aa0e6a6be77d42d9f7af660ba77615f",
       "provenance": {
         "commit": "4a7178f21aa0e6a6be77d42d9f7af660ba77615f"
@@ -831994,6 +832102,14 @@
       "to": "Commit:aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03",
       "provenance": {
         "commit": "aa4f7afb9bcc8fc31a84e1eb7bb1ac8fdde44d03"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:aa5eb52b27e7d24ab872f67104bd18b379d9239f",
+      "provenance": {
+        "commit": "aa5eb52b27e7d24ab872f67104bd18b379d9239f"
       }
     },
     {
