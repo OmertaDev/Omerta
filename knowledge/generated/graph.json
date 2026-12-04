@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "7968510aa0e116a905a0b3695e3d59b53cc2eebd",
+  "sourceRevision": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19585,
-    "edges": 75372,
+    "nodes": 19587,
+    "edges": 75383,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6071,
+      "Commit": 6073,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31801,
+      "CHANGED": 31810,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6071,
+      "HAS_COMMIT": 6073,
       "IMPLEMENTS": 124,
       "IMPORTS": 7768,
       "INHERITS": 47,
@@ -142292,20 +142292,20 @@
       "path": "test/goods-market-postgres.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 12873,
+      "bytes": 12865,
       "lines": 233,
-      "version": "1ffad1920291fc8c",
+      "version": "da3f20214f5bd05d",
       "text": true,
       "provenance": [
         {
           "file": "test/goods-market-postgres.js",
           "line": 1,
-          "version": "1ffad1920291fc8c"
+          "version": "da3f20214f5bd05d"
         }
       ],
-      "lastChangedAt": "2026-12-04T10:15:59.000Z",
+      "lastChangedAt": "2026-12-04T12:11:50.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "0b3ea195bc72c89691f4b5b227eeacdcac68f64c"
+      "lastChangedCommit": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4"
     },
     {
       "key": "Artifact:test/goods-market.js",
@@ -151653,20 +151653,20 @@
       "path": "test/retro-city-wire-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 4159,
+      "bytes": 4185,
       "lines": 68,
-      "version": "f04533f74bdc0eb1",
+      "version": "51a29995c946f218",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-city-wire-browser.js",
           "line": 1,
-          "version": "f04533f74bdc0eb1"
+          "version": "51a29995c946f218"
         }
       ],
-      "lastChangedAt": "2026-11-30T15:20:57.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "b7a15e8cd7af3e92af090ed3fd867189637698fe"
+      "lastChangedAt": "2026-12-04T12:11:50.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4"
     },
     {
       "key": "Artifact:test/retro-command-center-browser.js",
@@ -191392,6 +191392,22 @@
       ]
     },
     {
+      "key": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "type": "Commit",
+      "id": "40c80a176e654257a59452c336a97655e120cd83",
+      "label": "chore(knowledge): refresh generated artifacts after merge",
+      "title": "chore(knowledge): refresh generated artifacts after merge",
+      "date": "2026-12-04T10:19:24.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/40c80a176e654257a59452c336a97655e120cd83",
+      "provenance": [
+        {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83",
+          "url": "https://github.com/OmertaDev/Omerta/commit/40c80a176e654257a59452c336a97655e120cd83"
+        }
+      ]
+    },
+    {
       "key": "Commit:40d68912b061d6a7913933771e123e1dc11ba152",
       "type": "Commit",
       "id": "40d68912b061d6a7913933771e123e1dc11ba152",
@@ -191868,6 +191884,22 @@
         {
           "commit": "422b09583a9dc9ab1a4212ef52bb9ac245a4f368",
           "url": "https://github.com/OmertaDev/Omerta/commit/422b09583a9dc9ab1a4212ef52bb9ac245a4f368"
+        }
+      ]
+    },
+    {
+      "key": "Commit:422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "type": "Commit",
+      "id": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "label": "test: fix goods-market-postgres rollback total and settle retro city wire load",
+      "title": "test: fix goods-market-postgres rollback total and settle retro city wire load",
+      "date": "2026-12-04T12:11:50.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "provenance": [
+        {
+          "commit": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+          "url": "https://github.com/OmertaDev/Omerta/commit/422f67d70096adcc2f9b804e1b7d14f5d223a3e4"
         }
       ]
     },
@@ -291424,6 +291456,9 @@
           "commit": "408974f727642aa52ea40f3bed1b834e40f8a961"
         },
         {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
+        },
+        {
           "commit": "40fbac8f4e4b1dfd5d4b50f525139aea39e180d3"
         },
         {
@@ -293204,6 +293239,9 @@
         },
         {
           "commit": "40add6f0687f8ea47643e9d302550fd868ee057f"
+        },
+        {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
         },
         {
           "commit": "40fbac8f4e4b1dfd5d4b50f525139aea39e180d3"
@@ -296275,6 +296313,9 @@
           "commit": "40add6f0687f8ea47643e9d302550fd868ee057f"
         },
         {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
+        },
+        {
           "commit": "40fbac8f4e4b1dfd5d4b50f525139aea39e180d3"
         },
         {
@@ -299344,6 +299385,9 @@
           "commit": "40add6f0687f8ea47643e9d302550fd868ee057f"
         },
         {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
+        },
+        {
           "commit": "40fbac8f4e4b1dfd5d4b50f525139aea39e180d3"
         },
         {
@@ -301774,6 +301818,9 @@
           "commit": "3e5169ae920abee55cbaa498d4ea0da0f1a63b65"
         },
         {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
+        },
+        {
           "commit": "444a7457209290ace2cb13fceac0fa8729d498bf"
         },
         {
@@ -303218,6 +303265,9 @@
         },
         {
           "commit": "40add6f0687f8ea47643e9d302550fd868ee057f"
+        },
+        {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
         },
         {
           "commit": "40fbac8f4e4b1dfd5d4b50f525139aea39e180d3"
@@ -305717,6 +305767,9 @@
         },
         {
           "commit": "3e825926d8d78aad8634bb865ee12dbc99fef2e6"
+        },
+        {
+          "commit": "40c80a176e654257a59452c336a97655e120cd83"
         },
         {
           "commit": "40fbac8f4e4b1dfd5d4b50f525139aea39e180d3"
@@ -340669,7 +340722,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "7968510aa0e116a905a0b3695e3d59b53cc2eebd",
+      "revision": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
       "currentBranch": "feat/anti-speedrun-balance",
       "defaultBranch": "main",
       "visibility": "public",
@@ -385054,12 +385107,12 @@
       "id": "test/goods-market-postgres.js",
       "label": "test/goods-market-postgres.js",
       "lines": 233,
-      "version": "1ffad1920291fc8c",
+      "version": "da3f20214f5bd05d",
       "provenance": [
         {
           "file": "test/goods-market-postgres.js",
           "line": 1,
-          "version": "1ffad1920291fc8c"
+          "version": "da3f20214f5bd05d"
         }
       ]
     },
@@ -391144,12 +391197,12 @@
       "id": "test/retro-city-wire-browser.js",
       "label": "test/retro-city-wire-browser.js",
       "lines": 68,
-      "version": "f04533f74bdc0eb1",
+      "version": "51a29995c946f218",
       "provenance": [
         {
           "file": "test/retro-city-wire-browser.js",
           "line": 1,
-          "version": "f04533f74bdc0eb1"
+          "version": "51a29995c946f218"
         }
       ]
     },
@@ -496334,6 +496387,62 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/documents.md",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/graph.mmd",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "to": "HistoricalArtifact:knowledge/generated/modules.md",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:40d68912b061d6a7913933771e123e1dc11ba152",
       "to": "Artifact:CLAUDE.md",
       "provenance": {
@@ -497210,6 +497319,22 @@
       "to": "Artifact:test/worldgraph-api.js",
       "provenance": {
         "commit": "422b09583a9dc9ab1a4212ef52bb9ac245a4f368"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "to": "Artifact:test/goods-market-postgres.js",
+      "provenance": {
+        "commit": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "to": "Artifact:test/retro-city-wire-browser.js",
+      "provenance": {
+        "commit": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4"
       }
     },
     {
@@ -812657,6 +812782,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:40c80a176e654257a59452c336a97655e120cd83",
+      "provenance": {
+        "commit": "40c80a176e654257a59452c336a97655e120cd83"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:40d68912b061d6a7913933771e123e1dc11ba152",
       "provenance": {
         "commit": "40d68912b061d6a7913933771e123e1dc11ba152"
@@ -812892,6 +813025,14 @@
       "to": "Commit:422b09583a9dc9ab1a4212ef52bb9ac245a4f368",
       "provenance": {
         "commit": "422b09583a9dc9ab1a4212ef52bb9ac245a4f368"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "provenance": {
+        "commit": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4"
       }
     },
     {

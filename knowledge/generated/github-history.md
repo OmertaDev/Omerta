@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `7968510aa0e1`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `422f67d70096`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6071 |
+| Commits in clone | 6073 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — Merge remote-tracking branch 'origin/main' into feat/anti-speedrun-balance |
+| Latest commit | 2026-12-04 — test: fix goods-market-postgres rollback total and settle retro city wire load |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4881 |
+| OmertaDev | 4883 |
 | crvydev | 647 |
 | github-actions[bot] | 159 |
 | Claude | 156 |
@@ -34,19 +34,19 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1020 | historical |
-| knowledge/generated/graph-summary.md | 1020 | historical |
-| knowledge/generated/graph.json | 1020 | historical |
-| knowledge/generated/inventory.md | 1020 | historical |
+| knowledge/generated/github-history.md | 1021 | historical |
+| knowledge/generated/graph-summary.md | 1021 | historical |
+| knowledge/generated/graph.json | 1021 | historical |
+| knowledge/generated/inventory.md | 1021 | historical |
 | [SPEC.md](../../SPEC.md) | 678 | yes |
 | [public/index.html](../../public/index.html) | 558 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
 | [src/server.js](../../src/server.js) | 473 | yes |
-| knowledge/generated/documents.md | 432 | historical |
+| knowledge/generated/documents.md | 433 | historical |
 | [schema.sql](../../schema.sql) | 390 | yes |
 | [package.json](../../package.json) | 384 | yes |
-| knowledge/generated/modules.md | 337 | historical |
-| knowledge/generated/graph.mmd | 266 | historical |
+| knowledge/generated/modules.md | 338 | historical |
+| knowledge/generated/graph.mmd | 267 | historical |
 | [BALANCE.md](../../BALANCE.md) | 259 | yes |
 | [test/gates.js](../../test/gates.js) | 232 | yes |
 | [src/game.js](../../src/game.js) | 203 | yes |
