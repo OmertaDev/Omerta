@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `2f3bd74c8913`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `6c70aded3a89`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6051 |
+| Commits in clone | 6053 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — test(retro): drain requests before direct pg-mem updates and reload tabs |
+| Latest commit | 2026-12-04 — fix(retro-ui): clear stale shortcut focus, deduplicate dossier headers, and drain wire updates |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4862 |
+| OmertaDev | 4864 |
 | crvydev | 647 |
 | github-actions[bot] | 158 |
 | Claude | 156 |
@@ -34,10 +34,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1010 | historical |
-| knowledge/generated/graph-summary.md | 1010 | historical |
-| knowledge/generated/graph.json | 1010 | historical |
-| knowledge/generated/inventory.md | 1010 | historical |
+| knowledge/generated/github-history.md | 1011 | historical |
+| knowledge/generated/graph-summary.md | 1011 | historical |
+| knowledge/generated/graph.json | 1011 | historical |
+| knowledge/generated/inventory.md | 1011 | historical |
 | [SPEC.md](../../SPEC.md) | 678 | yes |
 | [public/index.html](../../public/index.html) | 557 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |

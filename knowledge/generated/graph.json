@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "2f3bd74c8913bd3a6a2f21a6c799bb1b55ee0c70",
+  "sourceRevision": "6c70aded3a89cc1f5c5545ffac10d62085386340",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19565,
-    "edges": 75248,
+    "nodes": 19567,
+    "edges": 75256,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6051,
+      "Commit": 6053,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31705,
+      "CHANGED": 31711,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6051,
+      "HAS_COMMIT": 6053,
       "IMPLEMENTS": 124,
       "IMPORTS": 7764,
       "INHERITS": 47,
@@ -117268,20 +117268,20 @@
       "path": "public/retro-console.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 59208,
-      "lines": 1013,
-      "version": "141ec638b4c7a66d",
+      "bytes": 59713,
+      "lines": 1023,
+      "version": "009acd816aecb9ea",
       "text": true,
       "provenance": [
         {
           "file": "public/retro-console.js",
           "line": 1,
-          "version": "141ec638b4c7a66d"
+          "version": "009acd816aecb9ea"
         }
       ],
-      "lastChangedAt": "2026-12-04T01:53:42.000Z",
+      "lastChangedAt": "2026-12-04T03:11:19.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "1b98abb7c275ae48d50ea2720a8c66eec2d50386"
+      "lastChangedCommit": "6c70aded3a89cc1f5c5545ffac10d62085386340"
     },
     {
       "key": "Artifact:public/sale.html",
@@ -152412,20 +152412,20 @@
       "path": "test/retro-switchboard-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 7488,
-      "lines": 124,
-      "version": "d09e9d912dcda27a",
+      "bytes": 7873,
+      "lines": 128,
+      "version": "2b04e59550f5ca0b",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-switchboard-browser.js",
           "line": 1,
-          "version": "d09e9d912dcda27a"
+          "version": "2b04e59550f5ca0b"
         }
       ],
-      "lastChangedAt": "2026-12-03T02:18:29.000Z",
+      "lastChangedAt": "2026-12-04T03:11:19.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "33e29647ba385f9a11a34de6ba523da2818c5509"
+      "lastChangedCommit": "6c70aded3a89cc1f5c5545ffac10d62085386340"
     },
     {
       "key": "Artifact:test/retro-venue-roster-browser.js",
@@ -190208,6 +190208,22 @@
       ]
     },
     {
+      "key": "Commit:3e207583176f91189e3be31cada6ac9600cb16d4",
+      "type": "Commit",
+      "id": "3e207583176f91189e3be31cada6ac9600cb16d4",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T02:22:35.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/3e207583176f91189e3be31cada6ac9600cb16d4",
+      "provenance": [
+        {
+          "commit": "3e207583176f91189e3be31cada6ac9600cb16d4",
+          "url": "https://github.com/OmertaDev/Omerta/commit/3e207583176f91189e3be31cada6ac9600cb16d4"
+        }
+      ]
+    },
+    {
       "key": "Commit:3e3c0d334076477071547623619977fa39d51671",
       "type": "Commit",
       "id": "3e3c0d334076477071547623619977fa39d51671",
@@ -207628,6 +207644,22 @@
         {
           "commit": "6c5d9c10af58502172f0adea9e4995aedbf7770d",
           "url": "https://github.com/OmertaDev/Omerta/commit/6c5d9c10af58502172f0adea9e4995aedbf7770d"
+        }
+      ]
+    },
+    {
+      "key": "Commit:6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "type": "Commit",
+      "id": "6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "label": "fix(retro-ui): clear stale shortcut focus, deduplicate dossier headers, and drain wire updates",
+      "title": "fix(retro-ui): clear stale shortcut focus, deduplicate dossier headers, and drain wire updates",
+      "date": "2026-12-04T03:11:19.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "provenance": [
+        {
+          "commit": "6c70aded3a89cc1f5c5545ffac10d62085386340",
+          "url": "https://github.com/OmertaDev/Omerta/commit/6c70aded3a89cc1f5c5545ffac10d62085386340"
         }
       ]
     },
@@ -292826,6 +292858,9 @@
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
         },
         {
+          "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+        },
+        {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
         },
         {
@@ -295865,6 +295900,9 @@
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
         },
         {
+          "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+        },
+        {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
         },
         {
@@ -298902,6 +298940,9 @@
         },
         {
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
+        },
+        {
+          "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
         },
         {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
@@ -302745,6 +302786,9 @@
         },
         {
           "commit": "3da5328053c2fe92122a46eed30a333993208683"
+        },
+        {
+          "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
         },
         {
           "commit": "3e4e23269908e84d3c1d4ea39f55d0eeec3686e8"
@@ -340211,7 +340255,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "2f3bd74c8913bd3a6a2f21a6c799bb1b55ee0c70",
+      "revision": "6c70aded3a89cc1f5c5545ffac10d62085386340",
       "currentBranch": "retro-ui/complete-redesign",
       "defaultBranch": "main",
       "visibility": "public",
@@ -391180,13 +391224,13 @@
       "type": "TestSuite",
       "id": "test/retro-switchboard-browser.js",
       "label": "test/retro-switchboard-browser.js",
-      "lines": 124,
-      "version": "d09e9d912dcda27a",
+      "lines": 128,
+      "version": "2b04e59550f5ca0b",
       "provenance": [
         {
           "file": "test/retro-switchboard-browser.js",
           "line": 1,
-          "version": "d09e9d912dcda27a"
+          "version": "2b04e59550f5ca0b"
         }
       ]
     },
@@ -493460,6 +493504,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:3e207583176f91189e3be31cada6ac9600cb16d4",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e207583176f91189e3be31cada6ac9600cb16d4",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e207583176f91189e3be31cada6ac9600cb16d4",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:3e207583176f91189e3be31cada6ac9600cb16d4",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:3e3c0d334076477071547623619977fa39d51671",
       "to": "HistoricalArtifact:tools/enterprise-native-questing-inputs.js",
       "provenance": {
@@ -542648,6 +542724,22 @@
       "to": "HistoricalArtifact:tools/rc1-source-pair.js",
       "provenance": {
         "commit": "6c5d9c10af58502172f0adea9e4995aedbf7770d"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "to": "Artifact:public/retro-console.js",
+      "provenance": {
+        "commit": "6c70aded3a89cc1f5c5545ffac10d62085386340"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "to": "Artifact:test/retro-switchboard-browser.js",
+      "provenance": {
+        "commit": "6c70aded3a89cc1f5c5545ffac10d62085386340"
       }
     },
     {
@@ -810839,6 +810931,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:3e207583176f91189e3be31cada6ac9600cb16d4",
+      "provenance": {
+        "commit": "3e207583176f91189e3be31cada6ac9600cb16d4"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:3e3c0d334076477071547623619977fa39d51671",
       "provenance": {
         "commit": "3e3c0d334076477071547623619977fa39d51671"
@@ -819546,6 +819646,14 @@
       "to": "Commit:6c5d9c10af58502172f0adea9e4995aedbf7770d",
       "provenance": {
         "commit": "6c5d9c10af58502172f0adea9e4995aedbf7770d"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "provenance": {
+        "commit": "6c70aded3a89cc1f5c5545ffac10d62085386340"
       }
     },
     {
