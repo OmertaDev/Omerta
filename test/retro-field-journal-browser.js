@@ -40,10 +40,11 @@ try{
    };
    const {id}=await actor();
    await app.pool.query("UPDATE characters SET loc='foundry',respect=10000,cash=10000 WHERE id=$1",[id]);
-   await page.goto(origin+'/?ui=retro');await open('fieldwork');
+   await page.goto(origin+'/?ui=retro',{waitUntil:'networkidle'});await open('fieldwork');
    const field=page.locator('#tab-fieldwork .world-fieldwork');
    const journal=field.getByRole('button',{name:'Journal',exact:true});
    await field.getByRole('heading',{name:'Your inventory'}).waitFor();
+   await field.locator('[data-fieldwork-refresh]:not([disabled])').waitFor();
    assert.notEqual(await field.evaluate(x=>getComputedStyle(x).getPropertyValue('--journal-lamp').trim()),'');
    await journal.press('Enter');await field.getByRole('heading',{name:'Your journal'}).waitFor();
    const card=field.locator('[data-fieldwork-case="belladonna-demo"]');
@@ -60,7 +61,9 @@ try{
    await commit(start);
    await field.locator('.fieldwork-case').waitFor();
    assert.equal(await field.locator('[data-fieldwork-node="mystery:belladonna-lock"]').count(),0);
-   await page.waitForLoadState('networkidle');
+   await field.locator('[data-fieldwork-refresh]:not([disabled])').waitFor();
+   await page.waitForTimeout(450);
+   await field.locator('[data-fieldwork-refresh]:not([disabled])').waitFor();
    const lead=field.locator('[data-fieldwork-lead]');
    await lead.waitFor();
    await lead.press('Enter');
@@ -74,7 +77,8 @@ try{
    }
    await commit(field.locator('[data-fieldwork-node="mystery:belladonna-trace"] [data-fieldwork-action]'));
    await field.locator('[data-fieldwork-node="mystery:belladonna-lock"]').waitFor();
-   await page.reload();await open('fieldwork');
+   await page.reload({waitUntil:'networkidle'});await open('fieldwork');
+   await field.locator('[data-fieldwork-refresh]:not([disabled])').waitFor();
    await journal.press('Enter');await field.getByRole('heading',{name:'Your journal'}).waitFor();
    await card.getByRole('button',{name:'Read this journal'}).press('Enter');
    await field.locator('[data-fieldwork-node="mystery:belladonna-lock"]').waitFor();
