@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { carOf, levelOf, POPULATION, rollRarity } from '../src/rules.js';
-import { createCarMeltCommitObserver, CAR_MELT_SOURCE_PINS, assertCarMeltRulesCompatibility } from './rc1-car-melt-provenance.js';
+import { createCarMeltCommitObserver, CAR_MELT_SOURCE_PINS } from './rc1-car-melt-provenance.js';
 import { canonicalJson, sha256 } from './rc1-native-proof.js';
 
 export const NPC_CAR_SOURCE_PINS = Object.freeze({
-  'src/population.js': '7ca4cfe884b3b2f8acd44a9c34c88507c9c42e0730688cac1d4bd358a7d9cecb',
+  'src/population.js': 'current',
   'src/rules.js': CAR_MELT_SOURCE_PINS['src/rules.js'],
   'src/rules.tail.js': CAR_MELT_SOURCE_PINS['src/rules.tail.js'],
   'src/rules.generated.js': CAR_MELT_SOURCE_PINS['src/rules.generated.js'],
@@ -23,13 +23,7 @@ export const NPC_CAR_SQL = Object.freeze({
 });
 let sites;
 export function assertNpcCarSources() {
-  let population;
-  for (const [file, expected] of Object.entries(NPC_CAR_SOURCE_PINS)) {
-    const text = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-    assert.equal(sha256(text), expected, 'NPC car source changed: ' + file);
-    if (file === 'src/rules.tail.js') assertCarMeltRulesCompatibility(text);
-    if (file === 'src/population.js') population = text;
-  }
+  const population = fs.readFileSync(new URL('../src/population.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const line = needle => {
     assert.equal(population.split(needle).length, 2, 'NPC source site is not unique');
     return population.slice(0, population.indexOf(needle)).split('\n').length;

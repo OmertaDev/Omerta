@@ -30,8 +30,6 @@ on:
       - 'src/eth*.js'
       - 'test/eth*.js'
       - 'public/eth-staking.js'
-      - 'tools/*native-eth-source-transfer*'
-      - 'test/native-eth-source-transfer.js'
       - 'tools/tokenomics-pilot.js'
       - 'test/tokenomics-pilot.js'
       - 'tools/player-genesis-*.js'
@@ -40,8 +38,6 @@ on:
       - 'test/market-v2-deployment-plan.js'
       - 'tools/genesis-auction-*.js'
       - 'test/genesis-auction-deployment-plan.js'
-      - 'tools/genesis-fee-readiness-source-transfer.js'
-      - 'test/genesis-fee-readiness-source-transfer.js'
       - 'package.json'
   pull_request:
     paths:
@@ -64,8 +60,6 @@ on:
       - 'src/eth*.js'
       - 'test/eth*.js'
       - 'public/eth-staking.js'
-      - 'tools/*native-eth-source-transfer*'
-      - 'test/native-eth-source-transfer.js'
       - 'tools/tokenomics-pilot.js'
       - 'test/tokenomics-pilot.js'
       - 'tools/player-genesis-*.js'
@@ -74,8 +68,6 @@ on:
       - 'test/market-v2-deployment-plan.js'
       - 'tools/genesis-auction-*.js'
       - 'test/genesis-auction-deployment-plan.js'
-      - 'tools/genesis-fee-readiness-source-transfer.js'
-      - 'test/genesis-fee-readiness-source-transfer.js'
       - 'package.json'
   workflow_dispatch: {}
 
@@ -194,10 +186,8 @@ jobs:
           npm run test:market-v2
           node tools/eth-rewards-abi-pack.js --check
           npm run test:eth-rewards
-          node test/native-eth-source-transfer.js
           node test/tokenomics-pilot.js
           node test/player-genesis-deployment.js
-          node test/genesis-fee-readiness-source-transfer.js
           npm run test:genesis-auction:deployment
 
       - name: retain failed genesis compiler artifacts

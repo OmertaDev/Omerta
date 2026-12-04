@@ -169,9 +169,8 @@ services:
     startCommand: npm start
     healthCheckPath: /health       # Readiness checks database connectivity; worker liveness remains informational.
                                    # (NOT /v1/session — that requires a login and returns 401, failing the check)
-    # Releases are exact-SHA, maintenance-gated manual cutovers. Keep Blueprint sync aligned with the
-    # dashboard: a merge must never start an API deploy before the operator establishes the drain.
-    autoDeployTrigger: off
+    # Deploy automatically once required CI checks pass on main.
+    autoDeployTrigger: checksPass
     envVars:
       - fromGroup: omerta-secrets
       - key: NODE_ENV
@@ -272,7 +271,7 @@ services:
     plan: starter
     buildCommand: npm ci --omit=dev   # honour the audited lockfile (blue-team M5)
     startCommand: npm run worker
-    autoDeployTrigger: off             # exact-SHA manual cutover; never overlap a merge with the old worker
+    autoDeployTrigger: checksPass    # deploy automatically once required CI checks pass on main
     envVars:
       - fromGroup: omerta-secrets
       - key: NODE_ENV

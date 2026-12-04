@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   retro_source:
-    name: Retro UI source qualification & unit suite
+    name: Retro UI unit suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,7 +27,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Qualify retro UI source compatibility and unit suite
+      - name: Run retro UI unit suite
         run: npm run test:retro
 
   retro_browser:

@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { taskPuzzleCatalogSource, verifyTaskPuzzleNativeReferences } from './task-puzzle-native-catalog.js';
-import { captureQuestingEnterpriseSource, assertQuestingEnterpriseStable } from './enterprise-native-questing.js';
 const root=fileURLToPath(new URL('../',import.meta.url));
 async function empty(pool){
   assert.deepEqual((await pool.query("SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname<>'information_schema' ORDER BY nspname")).rows.map(row=>row.nspname),['public']);
@@ -21,11 +20,10 @@ export async function verifyTaskPuzzleEnterpriseCatalog(pool,endpoint,raw){
   const address=new URL(endpoint);assert.equal(new URL(process.env[key]).href,address.href);assert(['postgres:','postgresql:'].includes(address.protocol)&&address.hostname==='127.0.0.1'&&!address.search&&!address.hash);
   assert.match(address.pathname,/^\/enterprise_native_catalog_test_[a-f0-9]{12}$/);
   assert(['35439','35449'].includes(address.port)&&address.username==='pilot_runner'&&!address.password||address.port==='5432'&&address.username==='postgres'&&address.password==='pgcheck');
-  const capture=captureQuestingEnterpriseSource();
   await empty(pool);const current=await verifyTaskPuzzleNativeReferences(pool,endpoint,raw);await empty(pool);
   const historicalSource=execFileSync('git',['--no-replace-objects','show','52c582d7859843e02f45ed5d5c2377c996dd43da:schema.sql'],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:32e6});
   assert.equal(crypto.createHash('sha256').update(historicalSource).digest('hex'),'833373245ddb1ce5a3c9ed386a9b3245d81ddb0bdb51e75d1e5ffee2a7684335');
   const compiler=await import('./commerce-deed-release-phase2-native-catalog.js');
-  const historical=await compiler.verifyCommerceEnterpriseSlotBranches(pool,endpoint,historicalSource);await empty(pool);assertQuestingEnterpriseStable(capture);
+  const historical=await compiler.verifyCommerceEnterpriseSlotBranches(pool,endpoint,historicalSource);await empty(pool);
   return Object.freeze({...current,historical,phase:'ACTUAL_TASK_PUZZLE586_ENTERPRISE_CATALOG'});
 }

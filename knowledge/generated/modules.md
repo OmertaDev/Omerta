@@ -5,8 +5,8 @@
 | Module | Lines | Domain | Imports | Routes | Tables | Direct test imports |
 |---|---:|---|---:|---:|---:|---:|
 | [src/access.js](../../src/access.js) | 42 | platform-core | 0 / 2 | 0 | 0 | 1 |
-| [src/accountdaily.js](../../src/accountdaily.js) | 79 | platform-core | 0 / 10 | 0 | 2 | 2 |
-| [src/accrual.js](../../src/accrual.js) | 245 | platform-core | 0 / 10 | 0 | 3 | 9 |
+| [src/accountdaily.js](../../src/accountdaily.js) | 79 | platform-core | 0 / 9 | 0 | 2 | 2 |
+| [src/accrual.js](../../src/accrual.js) | 245 | platform-core | 0 / 9 | 0 | 3 | 9 |
 | [src/actioncooldown.js](../../src/actioncooldown.js) | 22 | platform-core | 2 / 3 | 0 | 1 | 1 |
 | [src/age.js](../../src/age.js) | 44 | platform-core | 1 / 0 | 0 | 0 | 0 |
 | [src/agentcompany.js](../../src/agentcompany.js) | 73 | platform-core | 1 / 17 | 3 | 5 | 15 |
@@ -21,7 +21,7 @@
 | [src/atomicbarter.js](../../src/atomicbarter.js) | 169 | platform-core | 5 / 6 | 0 | 5 | 3 |
 | [src/atomicbarterinvariants.js](../../src/atomicbarterinvariants.js) | 33 | platform-core | 0 / 2 | 0 | 4 | 1 |
 | [src/auction.js](../../src/auction.js) | 250 | platform-core | 4 / 5 | 5 | 7 | 3 |
-| [src/auth.js](../../src/auth.js) | 372 | platform-core | 3 / 8 | 7 | 6 | 4 |
+| [src/auth.js](../../src/auth.js) | 372 | platform-core | 3 / 6 | 7 | 6 | 4 |
 | [src/avatar.js](../../src/avatar.js) | 63 | platform-core | 1 / 4 | 0 | 0 | 2 |
 | [src/bank.js](../../src/bank.js) | 526 | platform-core | 3 / 6 | 4 | 14 | 2 |
 | [src/bloodline.js](../../src/bloodline.js) | 80 | platform-core | 1 / 3 | 2 | 4 | 0 |
@@ -47,7 +47,7 @@
 | [src/campaigns.js](../../src/campaigns.js) | 107 | platform-core | 3 / 1 | 4 | 1 | 0 |
 | [src/car-choices.js](../../src/car-choices.js) | 21 | platform-core | 1 / 3 | 0 | 0 | 1 |
 | [src/cardpng.js](../../src/cardpng.js) | 57 | platform-core | 0 / 1 | 0 | 0 | 0 |
-| [src/cards.js](../../src/cards.js) | 285 | platform-core | 1 / 4 | 5 | 10 | 1 |
+| [src/cards.js](../../src/cards.js) | 283 | platform-core | 1 / 4 | 5 | 10 | 1 |
 | [src/career.js](../../src/career.js) | 133 | engagement-growth | 2 / 3 | 2 | 9 | 0 |
 | [src/casino.js](../../src/casino.js) | 1499 | vice-competition | 4 / 12 | 21 | 22 | 4 |
 | [src/casinorakeback.js](../../src/casinorakeback.js) | 58 | platform-core | 1 / 6 | 0 | 2 | 2 |
@@ -60,7 +60,7 @@
 | [src/city-encounters.js](../../src/city-encounters.js) | 190 | platform-core | 3 / 1 | 3 | 5 | 0 |
 | [src/city-home-contract.js](../../src/city-home-contract.js) | 134 | platform-core | 3 / 2 | 0 | 0 | 1 |
 | [src/city-home-interiors.js](../../src/city-home-interiors.js) | 504 | platform-core | 5 / 0 | 1 | 11 | 0 |
-| [src/city-home-migration.js](../../src/city-home-migration.js) | 81 | platform-core | 0 / 8 | 0 | 1 | 3 |
+| [src/city-home-migration.js](../../src/city-home-migration.js) | 81 | platform-core | 0 / 6 | 0 | 1 | 1 |
 | [src/city-presence.js](../../src/city-presence.js) | 211 | platform-core | 5 / 2 | 3 | 8 | 1 |
 | [src/city-social-contract.js](../../src/city-social-contract.js) | 107 | platform-core | 0 / 4 | 0 | 2 | 1 |
 | [src/city-social.js](../../src/city-social.js) | 247 | platform-core | 4 / 4 | 0 | 7 | 1 |
@@ -139,7 +139,7 @@
 | [src/content/compiler.js](../../src/content/compiler.js) | 1315 | platform-core | 3 / 30 | 0 | 0 | 23 |
 | [src/content/coordination-operation-pilot.js](../../src/content/coordination-operation-pilot.js) | 32 | platform-core | 3 / 10 | 0 | 1 | 8 |
 | [src/content/core-materials.js](../../src/content/core-materials.js) | 39 | world-graph | 0 / 4 | 0 | 0 | 2 |
-| [src/content/core-progression.js](../../src/content/core-progression.js) | 47 | platform-core | 6 / 12 | 0 | 1 | 4 |
+| [src/content/core-progression.js](../../src/content/core-progression.js) | 47 | platform-core | 6 / 13 | 0 | 1 | 4 |
 | [src/content/corpus.js](../../src/content/corpus.js) | 2640 | platform-core | 3 / 4 | 0 | 0 | 2 |
 | [src/content/crafting.js](../../src/content/crafting.js) | 1061 | world-graph | 4 / 1 | 0 | 11 | 1 |
 | [src/content/definition-invariants.js](../../src/content/definition-invariants.js) | 138 | platform-core | 4 / 1 | 0 | 7 | 0 |
@@ -195,7 +195,7 @@
 | [src/dailyreminder.js](../../src/dailyreminder.js) | 23 | platform-core | 2 / 3 | 0 | 3 | 1 |
 | [src/day.js](../../src/day.js) | 72 | world-progression | 6 / 2 | 1 | 0 | 0 |
 | [src/db-rls.js](../../src/db-rls.js) | 46 | platform-core | 0 / 3 | 0 | 0 | 2 |
-| [src/db.js](../../src/db.js) | 1548 | platform-core | 7 / 207 | 0 | 26 | 150 |
+| [src/db.js](../../src/db.js) | 1548 | platform-core | 7 / 203 | 0 | 26 | 150 |
 | [src/dbhealth.js](../../src/dbhealth.js) | 148 | platform-core | 0 / 12 | 0 | 0 | 2 |
 | [src/decision-dependency-contracts.js](../../src/decision-dependency-contracts.js) | 966 | platform-core | 0 / 2 | 0 | 0 | 1 |
 | [src/decisionproofs.js](../../src/decisionproofs.js) | 65 | platform-core | 1 / 2 | 0 | 1 | 1 |
@@ -205,7 +205,7 @@
 | [src/deedbuildings.js](../../src/deedbuildings.js) | 129 | platform-core | 0 / 12 | 1 | 4 | 8 |
 | [src/deeddiscovery.js](../../src/deeddiscovery.js) | 224 | platform-core | 4 / 8 | 0 | 8 | 5 |
 | [src/deedquesteligibility.js](../../src/deedquesteligibility.js) | 56 | platform-core | 2 / 2 | 0 | 3 | 1 |
-| [src/deeds.js](../../src/deeds.js) | 649 | enterprise-logistics | 7 / 15 | 11 | 13 | 9 |
+| [src/deeds.js](../../src/deeds.js) | 647 | enterprise-logistics | 7 / 15 | 11 | 13 | 9 |
 | [src/defi.js](../../src/defi.js) | 599 | platform-core | 0 / 1 | 0 | 1 | 1 |
 | [src/delivery.js](../../src/delivery.js) | 129 | platform-core | 10 / 26 | 4 | 2 | 15 |
 | [src/deliverybook.js](../../src/deliverybook.js) | 21 | platform-core | 1 / 6 | 0 | 2 | 1 |
@@ -236,7 +236,7 @@
 | [src/earningreceipts.js](../../src/earningreceipts.js) | 67 | platform-core | 0 / 2 | 0 | 0 | 1 |
 | [src/economicdependencymap.js](../../src/economicdependencymap.js) | 69 | platform-core | 2 / 3 | 1 | 6 | 2 |
 | [src/economicintelligence.js](../../src/economicintelligence.js) | 79 | platform-core | 5 / 4 | 6 | 8 | 1 |
-| [src/economy-monitor.js](../../src/economy-monitor.js) | 247 | platform-core | 0 / 8 | 0 | 5 | 1 |
+| [src/economy-monitor.js](../../src/economy-monitor.js) | 247 | platform-core | 0 / 4 | 0 | 5 | 1 |
 | [src/economy.js](../../src/economy.js) | 748 | economy-ledger | 7 / 50 | 26 | 18 | 46 |
 | [src/emission.js](../../src/emission.js) | 34 | economy-ledger | 1 / 2 | 1 | 0 | 1 |
 | [src/employmentorganizations.js](../../src/employmentorganizations.js) | 64 | platform-core | 4 / 6 | 0 | 9 | 1 |
@@ -290,7 +290,7 @@
 | [src/genesisrpc.js](../../src/genesisrpc.js) | 10 | platform-core | 1 / 4 | 0 | 0 | 1 |
 | [src/goodsmarket.js](../../src/goodsmarket.js) | 98 | platform-core | 2 / 13 | 0 | 3 | 5 |
 | [src/goodsquote.js](../../src/goodsquote.js) | 56 | platform-core | 1 / 13 | 0 | 0 | 5 |
-| [src/growth.js](../../src/growth.js) | 1309 | engagement-growth | 7 / 25 | 16 | 21 | 10 |
+| [src/growth.js](../../src/growth.js) | 1309 | engagement-growth | 7 / 21 | 16 | 21 | 10 |
 | [src/heist-readiness.js](../../src/heist-readiness.js) | 16 | platform-core | 0 / 2 | 0 | 0 | 1 |
 | [src/heists.js](../../src/heists.js) | 590 | social-combat | 4 / 9 | 10 | 10 | 3 |
 | [src/home.js](../../src/home.js) | 55 | engagement-growth | 13 / 3 | 1 | 0 | 1 |
@@ -307,7 +307,7 @@
 | [src/intelforecastinvariants.js](../../src/intelforecastinvariants.js) | 65 | platform-core | 1 / 1 | 0 | 2 | 0 |
 | [src/intelforecastjobs.js](../../src/intelforecastjobs.js) | 171 | platform-core | 4 / 6 | 5 | 2 | 2 |
 | [src/intelforecasts.js](../../src/intelforecasts.js) | 86 | platform-core | 1 / 14 | 0 | 1 | 6 |
-| [src/invariants.js](../../src/invariants.js) | 1814 | economy-ledger | 51 / 228 | 1 | 75 | 212 |
+| [src/invariants.js](../../src/invariants.js) | 1814 | economy-ledger | 51 / 226 | 1 | 75 | 213 |
 | [src/inventorybond.js](../../src/inventorybond.js) | 117 | platform-core | 2 / 2 | 0 | 0 | 1 |
 | [src/invites.js](../../src/invites.js) | 45 | platform-core | 1 / 8 | 2 | 3 | 2 |
 | [src/item-lock-trace.js](../../src/item-lock-trace.js) | 59 | platform-core | 1 / 6 | 0 | 0 | 4 |
@@ -369,8 +369,8 @@
 | [src/opportunities.js](../../src/opportunities.js) | 180 | engagement-growth | 8 / 2 | 1 | 6 | 0 |
 | [src/ops.js](../../src/ops.js) | 225 | platform-core | 6 / 5 | 4 | 11 | 3 |
 | [src/pass.js](../../src/pass.js) | 119 | platform-core | 3 / 6 | 2 | 3 | 2 |
-| [src/path-funnel.js](../../src/path-funnel.js) | 379 | platform-core | 0 / 8 | 0 | 7 | 5 |
-| [src/path-pages.js](../../src/path-pages.js) | 366 | platform-core | 0 / 4 | 0 | 0 | 3 |
+| [src/path-funnel.js](../../src/path-funnel.js) | 379 | platform-core | 0 / 7 | 0 | 7 | 4 |
+| [src/path-pages.js](../../src/path-pages.js) | 333 | platform-core | 0 / 4 | 0 | 0 | 3 |
 | [src/payment-receipts.js](../../src/payment-receipts.js) | 64 | platform-core | 1 / 5 | 0 | 3 | 2 |
 | [src/payroll.js](../../src/payroll.js) | 114 | enterprise-logistics | 5 / 2 | 1 | 0 | 0 |
 | [src/pen.js](../../src/pen.js) | 677 | law-intelligence | 7 / 6 | 19 | 13 | 2 |
@@ -381,13 +381,13 @@
 | [src/pickingpackinginvariants.js](../../src/pickingpackinginvariants.js) | 35 | platform-core | 0 / 4 | 0 | 6 | 2 |
 | [src/player-commands.js](../../src/player-commands.js) | 348 | platform-core | 14 / 14 | 0 | 6 | 11 |
 | [src/player-opportunities.js](../../src/player-opportunities.js) | 104 | platform-core | 0 / 2 | 0 | 0 | 1 |
-| [src/playerintel.js](../../src/playerintel.js) | 187 | platform-core | 3 / 42 | 3 | 13 | 27 |
+| [src/playerintel.js](../../src/playerintel.js) | 187 | platform-core | 3 / 41 | 3 | 13 | 26 |
 | [src/population.js](../../src/population.js) | 888 | world-progression | 10 / 20 | 0 | 33 | 14 |
 | [src/port.js](../../src/port.js) | 501 | enterprise-logistics | 5 / 6 | 12 | 9 | 1 |
 | [src/portfolio.js](../../src/portfolio.js) | 51 | economy-ledger | 1 / 3 | 9 | 4 | 1 |
 | [src/portrait-access.js](../../src/portrait-access.js) | 34 | platform-core | 0 / 4 | 0 | 2 | 1 |
 | [src/portrait.js](../../src/portrait.js) | 341 | engagement-growth | 4 / 7 | 0 | 6 | 4 |
-| [src/preflight.js](../../src/preflight.js) | 548 | platform-core | 0 / 10 | 0 | 7 | 4 |
+| [src/preflight.js](../../src/preflight.js) | 548 | platform-core | 0 / 8 | 0 | 7 | 4 |
 | [src/primetime.js](../../src/primetime.js) | 292 | engagement-growth | 2 / 6 | 4 | 5 | 1 |
 | [src/productionslots-contracts.js](../../src/productionslots-contracts.js) | 7 | platform-core | 0 / 2 | 0 | 1 | 1 |
 | [src/productionslots.js](../../src/productionslots.js) | 32 | platform-core | 6 / 8 | 0 | 11 | 3 |
@@ -421,7 +421,7 @@
 | [src/ring.js](../../src/ring.js) | 444 | vice-competition | 3 / 7 | 7 | 4 | 2 |
 | [src/rivals.js](../../src/rivals.js) | 113 | social-combat | 2 / 7 | 1 | 8 | 2 |
 | [src/roster.js](../../src/roster.js) | 69 | social-combat | 1 / 3 | 0 | 3 | 0 |
-| [src/router.js](../../src/router.js) | 359 | platform-core | 3 / 7 | 1 | 15 | 4 |
+| [src/router.js](../../src/router.js) | 359 | platform-core | 3 / 8 | 1 | 15 | 5 |
 | [src/routes/agentoperatingmemory.js](../../src/routes/agentoperatingmemory.js) | 8 | platform-core | 3 / 3 | 0 | 2 | 2 |
 | [src/routes/atomicbarter.js](../../src/routes/atomicbarter.js) | 13 | platform-core | 2 / 1 | 0 | 1 | 0 |
 | [src/routes/boxing.js](../../src/routes/boxing.js) | 38 | vice-competition | 2 / 1 | 10 | 1 | 0 |
@@ -527,7 +527,7 @@
 | [src/routes/world-kernel.js](../../src/routes/world-kernel.js) | 87 | platform-core | 8 / 1 | 6 | 1 | 0 |
 | [src/routes/worldgraph.js](../../src/routes/worldgraph.js) | 675 | world-graph | 5 / 10 | 21 | 7 | 5 |
 | [src/rules.generated.js](../../src/rules.generated.js) | 475 | platform-core | 0 / 2 | 0 | 10 | 1 |
-| [src/rules.js](../../src/rules.js) | 14 | platform-core | 2 / 428 | 0 | 0 | 240 |
+| [src/rules.js](../../src/rules.js) | 14 | platform-core | 2 / 426 | 0 | 0 | 239 |
 | [src/rules.tail.js](../../src/rules.tail.js) | 6166 | platform-core | 0 / 1 | 0 | 55 | 0 |
 | [src/rwahealth.js](../../src/rwahealth.js) | 684 | platform-core | 1 / 1 | 0 | 0 | 1 |
 | [src/rwahealthclearance.js](../../src/rwahealthclearance.js) | 1092 | platform-core | 4 / 0 | 0 | 6 | 0 |
@@ -544,7 +544,7 @@
 | [src/saleattribution.js](../../src/saleattribution.js) | 380 | platform-core | 6 / 7 | 0 | 7 | 2 |
 | [src/season.js](../../src/season.js) | 150 | world-progression | 1 / 7 | 2 | 8 | 4 |
 | [src/secrets.js](../../src/secrets.js) | 203 | law-intelligence | 4 / 6 | 5 | 6 | 2 |
-| [src/server.js](../../src/server.js) | 4152 | platform-core | 261 / 49 | 463 | 46 | 22 |
+| [src/server.js](../../src/server.js) | 4152 | platform-core | 261 / 48 | 463 | 46 | 22 |
 | [src/servicesubscriptions.js](../../src/servicesubscriptions.js) | 65 | platform-core | 5 / 6 | 0 | 10 | 2 |
 | [src/shipment.js](../../src/shipment.js) | 175 | enterprise-logistics | 2 / 3 | 3 | 8 | 1 |
 | [src/shoppingbasket-api.js](../../src/shoppingbasket-api.js) | 13 | platform-core | 3 / 1 | 0 | 2 | 0 |
@@ -558,7 +558,7 @@
 | [src/social/combat.js](../../src/social/combat.js) | 1092 | platform-core | 18 / 6 | 0 | 21 | 2 |
 | [src/social/contracts.js](../../src/social/contracts.js) | 604 | platform-core | 5 / 5 | 0 | 14 | 0 |
 | [src/social/defense.js](../../src/social/defense.js) | 221 | platform-core | 8 / 5 | 0 | 4 | 1 |
-| [src/social/estate.js](../../src/social/estate.js) | 744 | enterprise-logistics | 58 / 99 | 0 | 88 | 76 |
+| [src/social/estate.js](../../src/social/estate.js) | 744 | enterprise-logistics | 58 / 98 | 0 | 88 | 76 |
 | [src/social/exchange.js](../../src/social/exchange.js) | 128 | economy-ledger | 3 / 1 | 0 | 2 | 0 |
 | [src/social/gangs.js](../../src/social/gangs.js) | 810 | platform-core | 12 / 12 | 0 | 15 | 5 |
 | [src/social/shared.js](../../src/social/shared.js) | 44 | platform-core | 2 / 9 | 0 | 2 | 0 |
@@ -567,7 +567,7 @@
 | [src/soldiers.js](../../src/soldiers.js) | 116 | social-combat | 2 / 3 | 6 | 3 | 0 |
 | [src/sov.js](../../src/sov.js) | 283 | world-progression | 2 / 5 | 7 | 4 | 0 |
 | [src/speakeasy.js](../../src/speakeasy.js) | 587 | vice-competition | 3 / 5 | 14 | 8 | 0 |
-| [src/stable.js](../../src/stable.js) | 449 | vice-competition | 3 / 12 | 9 | 8 | 3 |
+| [src/stable.js](../../src/stable.js) | 449 | vice-competition | 3 / 11 | 9 | 8 | 3 |
 | [src/standing.js](../../src/standing.js) | 119 | world-progression | 2 / 7 | 1 | 4 | 3 |
 | [src/stockcatalog.js](../../src/stockcatalog.js) | 388 | platform-core | 1 / 4 | 0 | 2 | 0 |
 | [src/stockcatalogv2.js](../../src/stockcatalogv2.js) | 1221 | platform-core | 1 / 7 | 0 | 7 | 4 |
@@ -592,7 +592,7 @@
 | [src/territory.js](../../src/territory.js) | 559 | enterprise-logistics | 3 / 8 | 11 | 6 | 0 |
 | [src/territoryeconomics.js](../../src/territoryeconomics.js) | 233 | platform-core | 8 / 9 | 0 | 15 | 4 |
 | [src/tokenhealth.js](../../src/tokenhealth.js) | 257 | economy-ledger | 2 / 2 | 1 | 10 | 1 |
-| [src/treasury.js](../../src/treasury.js) | 729 | economy-ledger | 4 / 14 | 8 | 12 | 7 |
+| [src/treasury.js](../../src/treasury.js) | 730 | economy-ledger | 4 / 15 | 8 | 12 | 8 |
 | [src/underworld.js](../../src/underworld.js) | 223 | world-progression | 2 / 3 | 7 | 10 | 0 |
 | [src/ux-community.js](../../src/ux-community.js) | 254 | platform-core | 4 / 2 | 0 | 12 | 1 |
 | [src/ux-coordination.js](../../src/ux-coordination.js) | 224 | platform-core | 3 / 3 | 0 | 7 | 1 |
@@ -602,15 +602,15 @@
 | [src/ux-workspace.js](../../src/ux-workspace.js) | 44 | platform-core | 0 / 2 | 0 | 1 | 1 |
 | [src/v4oraclekeeper.js](../../src/v4oraclekeeper.js) | 536 | platform-core | 1 / 1 | 0 | 2 | 0 |
 | [src/vanity.js](../../src/vanity.js) | 164 | engagement-growth | 2 / 21 | 8 | 9 | 0 |
-| [src/verify.js](../../src/verify.js) | 278 | platform-core | 2 / 3 | 0 | 5 | 1 |
-| [src/vig.js](../../src/vig.js) | 399 | economy-ledger | 3 / 20 | 6 | 11 | 14 |
+| [src/verify.js](../../src/verify.js) | 278 | platform-core | 2 / 2 | 0 | 5 | 1 |
+| [src/vig.js](../../src/vig.js) | 399 | economy-ledger | 3 / 21 | 6 | 11 | 15 |
 | [src/vouch.js](../../src/vouch.js) | 127 | social-combat | 2 / 5 | 4 | 6 | 2 |
 | [src/walletforge.js](../../src/walletforge.js) | 206 | chain-economy | 3 / 2 | 2 | 6 | 1 |
 | [src/warehouseleases.js](../../src/warehouseleases.js) | 192 | platform-core | 5 / 22 | 6 | 5 | 14 |
 | [src/watcher.js](../../src/watcher.js) | 538 | chain-economy | 7 / 7 | 0 | 5 | 10 |
 | [src/wire.js](../../src/wire.js) | 482 | law-intelligence | 6 / 7 | 11 | 18 | 2 |
 | [src/worker.js](../../src/worker.js) | 1131 | platform-core | 75 / 12 | 0 | 35 | 11 |
-| [src/workertraining.js](../../src/workertraining.js) | 94 | platform-core | 3 / 11 | 0 | 8 | 6 |
+| [src/workertraining.js](../../src/workertraining.js) | 94 | platform-core | 3 / 10 | 0 | 8 | 6 |
 | [src/workshopfloor-admission.js](../../src/workshopfloor-admission.js) | 6 | platform-core | 1 / 6 | 0 | 0 | 0 |
 | [src/workshopfloor-api.js](../../src/workshopfloor-api.js) | 10 | platform-core | 3 / 1 | 0 | 2 | 0 |
 | [src/workshopfloor-contracts.js](../../src/workshopfloor-contracts.js) | 9 | platform-core | 0 / 2 | 0 | 1 | 1 |
