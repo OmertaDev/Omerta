@@ -288,7 +288,7 @@
 | [src/genesislaunch.js](../../src/genesislaunch.js) | 74 | platform-core | 2 / 3 | 0 | 1 | 0 |
 | [src/genesisrelease.js](../../src/genesisrelease.js) | 551 | platform-core | 2 / 1 | 0 | 2 | 0 |
 | [src/genesisrpc.js](../../src/genesisrpc.js) | 10 | platform-core | 1 / 4 | 0 | 0 | 1 |
-| [src/goodsmarket.js](../../src/goodsmarket.js) | 98 | platform-core | 2 / 15 | 0 | 3 | 7 |
+| [src/goodsmarket.js](../../src/goodsmarket.js) | 98 | platform-core | 2 / 16 | 0 | 3 | 8 |
 | [src/goodsquote.js](../../src/goodsquote.js) | 56 | platform-core | 1 / 13 | 0 | 0 | 5 |
 | [src/growth.js](../../src/growth.js) | 1309 | engagement-growth | 7 / 21 | 16 | 21 | 10 |
 | [src/heist-readiness.js](../../src/heist-readiness.js) | 16 | platform-core | 0 / 2 | 0 | 0 | 1 |

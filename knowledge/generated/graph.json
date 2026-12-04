@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+  "sourceRevision": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19587,
-    "edges": 75383,
+    "nodes": 19589,
+    "edges": 75392,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6073,
+      "Commit": 6075,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,20 +65,20 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31810,
+      "CHANGED": 31815,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6073,
+      "HAS_COMMIT": 6075,
       "IMPLEMENTS": 124,
-      "IMPORTS": 7768,
+      "IMPORTS": 7769,
       "INHERITS": 47,
       "REFERENCES": 3988,
       "REPRESENTS": 2745,
-      "TESTS": 2667,
+      "TESTS": 2668,
       "TRACKS": 126,
       "USES_TABLE": 3267
     }
@@ -150848,20 +150848,20 @@
       "path": "test/rc1-world-market-resources.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 16664,
-      "lines": 155,
-      "version": "53e39ed23c08c6e8",
+      "bytes": 16884,
+      "lines": 156,
+      "version": "02081532e7156fcf",
       "text": true,
       "provenance": [
         {
           "file": "test/rc1-world-market-resources.js",
           "line": 1,
-          "version": "53e39ed23c08c6e8"
+          "version": "02081532e7156fcf"
         }
       ],
-      "lastChangedAt": "2026-12-03T03:23:55.000Z",
+      "lastChangedAt": "2026-12-04T13:46:56.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "5ef97fb383317f0c59e1d16ecc43494e2dcd92a4"
+      "lastChangedCommit": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2"
     },
     {
       "key": "Artifact:test/rc1-world-metrics-review.js",
@@ -191280,6 +191280,22 @@
       ]
     },
     {
+      "key": "Commit:408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "type": "Commit",
+      "id": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T12:12:01.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "provenance": [
+        {
+          "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+          "url": "https://github.com/OmertaDev/Omerta/commit/408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+        }
+      ]
+    },
+    {
       "key": "Commit:409d7d27c83e7d320689a7166a98da417524b9db",
       "type": "Commit",
       "id": "409d7d27c83e7d320689a7166a98da417524b9db",
@@ -230172,6 +230188,22 @@
         {
           "commit": "a45ea4bc71399cc5e2e4783e7144c1e7265bdaaf",
           "url": "https://github.com/OmertaDev/Omerta/commit/a45ea4bc71399cc5e2e4783e7144c1e7265bdaaf"
+        }
+      ]
+    },
+    {
+      "key": "Commit:a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+      "type": "Commit",
+      "id": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+      "label": "test(rc1): derive market buy cap from GOODS_MARKET.STOCK_PER_BLOCK",
+      "title": "test(rc1): derive market buy cap from GOODS_MARKET.STOCK_PER_BLOCK",
+      "date": "2026-12-04T13:46:56.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+      "provenance": [
+        {
+          "commit": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+          "url": "https://github.com/OmertaDev/Omerta/commit/a461cf8db4d89c86f43c3c36e44bee2b9e1133b2"
         }
       ]
     },
@@ -293235,6 +293267,9 @@
           "commit": "408974f727642aa52ea40f3bed1b834e40f8a961"
         },
         {
+          "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+        },
+        {
           "commit": "409d7d27c83e7d320689a7166a98da417524b9db"
         },
         {
@@ -296307,6 +296342,9 @@
           "commit": "408974f727642aa52ea40f3bed1b834e40f8a961"
         },
         {
+          "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+        },
+        {
           "commit": "409d7d27c83e7d320689a7166a98da417524b9db"
         },
         {
@@ -299377,6 +299415,9 @@
         },
         {
           "commit": "408974f727642aa52ea40f3bed1b834e40f8a961"
+        },
+        {
+          "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
         },
         {
           "commit": "409d7d27c83e7d320689a7166a98da417524b9db"
@@ -303259,6 +303300,9 @@
         },
         {
           "commit": "408974f727642aa52ea40f3bed1b834e40f8a961"
+        },
+        {
+          "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
         },
         {
           "commit": "409d7d27c83e7d320689a7166a98da417524b9db"
@@ -340722,7 +340766,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "422f67d70096adcc2f9b804e1b7d14f5d223a3e4",
+      "revision": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
       "currentBranch": "feat/anti-speedrun-balance",
       "defaultBranch": "main",
       "visibility": "public",
@@ -390671,13 +390715,13 @@
       "type": "TestSuite",
       "id": "test/rc1-world-market-resources.js",
       "label": "test/rc1-world-market-resources.js",
-      "lines": 155,
-      "version": "53e39ed23c08c6e8",
+      "lines": 156,
+      "version": "02081532e7156fcf",
       "provenance": [
         {
           "file": "test/rc1-world-market-resources.js",
           "line": 1,
-          "version": "53e39ed23c08c6e8"
+          "version": "02081532e7156fcf"
         }
       ]
     },
@@ -496227,6 +496271,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:409d7d27c83e7d320689a7166a98da417524b9db",
       "to": "HistoricalArtifact:knowledge/generated/github-history.md",
       "provenance": {
@@ -595695,6 +595771,14 @@
       "to": "HistoricalArtifact:tools/enterprise-native-inputs.js",
       "provenance": {
         "commit": "a45ea4bc71399cc5e2e4783e7144c1e7265bdaaf"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+      "to": "Artifact:test/rc1-world-market-resources.js",
+      "provenance": {
+        "commit": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2"
       }
     },
     {
@@ -779417,7 +779501,7 @@
       "type": "DEPENDS_ON",
       "from": "Domain:delivery-assurance",
       "to": "Domain:platform-core",
-      "weight": 2011
+      "weight": 2012
     },
     {
       "type": "DEPENDS_ON",
@@ -812726,6 +812810,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50",
+      "provenance": {
+        "commit": "408e5b7e46ce6dd3ebcbd186d9bf922b8ddf2f50"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:409d7d27c83e7d320689a7166a98da417524b9db",
       "provenance": {
         "commit": "409d7d27c83e7d320689a7166a98da417524b9db"
@@ -832169,6 +832261,14 @@
       "to": "Commit:a45ea4bc71399cc5e2e4783e7144c1e7265bdaaf",
       "provenance": {
         "commit": "a45ea4bc71399cc5e2e4783e7144c1e7265bdaaf"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:a461cf8db4d89c86f43c3c36e44bee2b9e1133b2",
+      "provenance": {
+        "commit": "a461cf8db4d89c86f43c3c36e44bee2b9e1133b2"
       }
     },
     {
@@ -905282,6 +905382,15 @@
       "provenance": {
         "file": "test/rc1-world-lifecycle-resources.js",
         "line": 4
+      }
+    },
+    {
+      "type": "IMPORTS",
+      "from": "Artifact:test/rc1-world-market-resources.js",
+      "to": "Artifact:src/goodsmarket.js",
+      "provenance": {
+        "file": "test/rc1-world-market-resources.js",
+        "line": 6
       }
     },
     {
@@ -999898,6 +1000007,15 @@
       "to": "Artifact:src/rules.js",
       "provenance": {
         "file": "test/rc1-world-family-entry.js",
+        "line": 6
+      }
+    },
+    {
+      "type": "TESTS",
+      "from": "Artifact:test/rc1-world-market-resources.js",
+      "to": "Artifact:src/goodsmarket.js",
+      "provenance": {
+        "file": "test/rc1-world-market-resources.js",
         "line": 6
       }
     },
