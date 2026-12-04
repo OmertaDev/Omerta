@@ -12,7 +12,7 @@
 // (pass_tier/pass_at) → the track SURVIVES DEATH (the heir keeps claiming what the pass paid for).
 import { GameError, ledger } from './game.js';
 import { fundReserve } from './chain.js';
-import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap , coolLeft, coolWait } from './rules.js';
+import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap, energyCapOf, ladderFx , coolLeft, coolWait } from './rules.js';
 
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
@@ -67,7 +67,7 @@ export async function claimPass(ch, client, h) {
   if (r.title) { ch.title = r.title; granted.title = r.title; }                          // status (character title slot)
   if (r.respawnTokens) { a.respawn_tokens = Number(a.respawn_tokens || 0) + r.respawnTokens; granted.respawnTokens = r.respawnTokens; } // account (persistAccount commits)
   if (r.energy) {                                                                          // consumable (not §10.4)
-    const maxE = 50 + 2 * levelOf(Number(ch.respect)) + assetEnergyCap(h.owned.assets || []);
+    const maxE = energyCapOf(levelOf(Number(ch.respect)), assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(a, 'energy'));
     ch.energy = maxE; granted.energy = maxE;
   }
   // advance the track + stamp the daily cooldown + ACCRUE any $OMR stipend as OWED — all in ONE txn

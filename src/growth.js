@@ -4,7 +4,7 @@ import { GameError, cleanText, assignedSoldier, soldierResult, bumpMastery, mast
 import { soldierFxOf, SOLDIERS, PATH_SWITCH_CD_MS, referralXpBonus, CAPO, capoPerksOf, effectiveCapoRecruits, usd , coolLeft, coolWait } from './rules.js';
 import {
   PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, socialShareUrl, SOCIAL_LINKS,
-  levelOf, dayOf, dailyJobsOf, dailyGuidanceFor, dailyBlockedFor, effStat, gunObjOf, assetEnergyCap, recruitRankOf, PACING,
+  levelOf, dayOf, dailyJobsOf, dailyGuidanceFor, dailyBlockedFor, effStat, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
   hash01, hitmanRankOf, honorTierOf, jailed, IDENTITY } from './rules.js';
 import { verifySocial, verifyPostUp, verifyLegacyPostUp, normalizeSocialPostProof,
   normalizeLegacySocialPostProof, requireLinkedXIdentity,
@@ -277,7 +277,7 @@ export async function claimDaily(ch, jobId, client, h) {
   gainRespect(h, ch, rep);
   let omrBonus = 0;
   if (all) { // full envelope: energy refill + a little extra if the event fund covers it
-    ch.energy = 50 + 2 * lvl + assetEnergyCap(h.owned.assets);
+    ch.energy = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
     const fund = (await client.query('SELECT * FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
     if (Number(fund.fund) >= M4.DAILY_ALL_OMR) {
       omrBonus = M4.DAILY_ALL_OMR;
@@ -845,7 +845,7 @@ export async function claimOnboard(ch, taskId, client, h) {
   const lvl = levelOf(Number(ch.respect));
   ch.cash = Number(ch.cash) + cash;
   ch.cb = Number(ch.cb || 0) + cb;
-  ch.energy = Math.min(50 + 2 * lvl + assetEnergyCap(h.owned.assets), Number(ch.energy) + en);
+  ch.energy = Math.min(energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')), Number(ch.energy) + en);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: `onboard:${taskId}` });
   if (cb > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cb, reason: `onboard:${taskId}` });
   await h.track(client, h.accountId, 'first_week_step', { task: taskId, capstone: allDone });

@@ -60,7 +60,8 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
   const payMult = (held.has('canal') ? 1.1 : 1) * (rank >= 1 ? 1.05 : 1) * (rank >= 8 ? 1.10 : 1)
     * roleMultOf(h.owned.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1);
   const netTake = raw => { const gross = Math.floor(raw * payMult); return gross - (second ? Math.floor(gross * SOLDIERS.CUT_BPS / 10000) : 0); };
-  const jailSeconds = Math.round(crime.jail * (ev.jailMult || 1) * (rank >= 5 ? 0.8 : 1) * ap.jailMult
+  const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+  const jailSeconds = Math.round(baseJail * (ev.jailMult || 1) * (rank >= 5 ? 0.8 : 1) * ap.jailMult
     * (h.owned.skills?.has('getaway') ? SKILLS.FX.JAIL_MULT : 1) * masteryFx(h, 'larceny') * pathFx(ch, 'jailStint')
     * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1));
   const blockers = [];

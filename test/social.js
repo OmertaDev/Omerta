@@ -201,7 +201,7 @@ await seedCh(don.id, 'hosp_until=NULL'); // heal the boss up for the rest of the
   assert.deepEqual(intents.map((i) => i.id), ['rob', 'standard', 'message'], 'the three jump intents surface on /v1/rules');
   // NB deliberately does NOT touch ammo — the suite provisions rounds through the armory (ledgered),
   // and a later test fires 2200 of them; a jump only costs JUMP_AMMO 5, so the stock stands.
-  const ready = () => seedCh(don.id, 'energy=100, health=100, hosp_until=NULL, heat=0');
+  const ready = () => seedCh(don.id, 'energy=100, health=100, hosp_until=NULL, heat=0, jump_at=NULL');
   const freshMark = () => seedCh(rocco.id, 'cash=40000, hosp_until=NULL, health=100');
   // ROLL THEM — you're there for the wallet: a bigger cut, but nobody's impressed
   await ready(); await freshMark();
@@ -237,10 +237,26 @@ await seedCh(don.id, 'hosp_until=NULL'); // heal the boss up for the rest of the
   assert(Math.abs(perE(msg) - perE(junk)) / perE(junk) < 0.05,
     `a message is rate-neutral per ENERGY, not a free 1.5x (${perE(msg).toFixed(3)} vs ${perE(junk).toFixed(3)} rep/energy)`);
   // and it is actually charged — a man with only the base tank can't send one
-  await seedCh(don.id, 'energy=25, health=100, hosp_until=NULL, heat=0'); await freshMark();
+  await seedCh(don.id, 'energy=25, health=100, hosp_until=NULL, heat=0, jump_at=NULL'); await freshMark();
   const broke = await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token, body: { intent: 'message' } });
   assert.equal(broke.body.error, 'energy', 'the base tank no longer covers a message');
   assert.equal((await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token })).code, 200, 'the same tank still covers a standard jump');
+  // per-attacker jump cooldown: an immediate follow-up jump against a fresh mark is refused
+  await seedCh(don.id, 'energy=100, health=100, hosp_until=NULL'); await freshMark();
+  const cdJump = await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token });
+  assert.equal(cdJump.code, 400);
+  assert.equal(cdJump.body.error, 'cooldown', 'immediate repeat jump refused by per-attacker cooldown');
+  assert(cdJump.body.cooldownSeconds > 0, 'jump cooldown carries cooldownSeconds');
+  // jump respect cap: a low-level attacker jumping a high-respect mark cannot farm uncapped rep
+  {
+    const rookie = await mk('Rookie Jumper');
+    const whale = await mk('Whale Target');
+    await seedCh(rookie.id, "muscle=500, speed=500, energy=100, ammo=50, respect=0, loc='docks', jump_at=NULL");
+    await seedCh(whale.id, "muscle=1, speed=1, respect=1000000, loc='docks', hosp_until=NULL");
+    const rJump = await call('POST', `/v1/streets/${whale.id}/jump`, { token: rookie.token, body: { intent: 'message' } });
+    assert.equal(rJump.code, 200);
+    assert(rJump.body.win && rJump.body.rep <= 1 * 5 + 15, `jump rep capped for level-1 attacker (got ${rJump.body.rep})`);
+  }
   await seedCh(rocco.id, 'hosp_until=NULL, health=100'); await ready();
 }
 // full-system v3 (death lens): a JAILED target is out of reach — jump must gate it like fire/npcHit/shank
@@ -255,7 +271,7 @@ assert(roccoNotes.some((n) => n.type === 'attack'), 'victim notified');
 r = await call('POST', `/v1/streets/${rocco.id}/bounty`, { token: mook.token, body: { amount: 1000, kind: 'hospitalize' } });
 assert.equal(r.code, 200, 'hospitalize contract posted');
 await seedCh(rocco.id, 'hosp_until=NULL');
-await seedCh(don.id, 'energy=200');
+await seedCh(don.id, 'energy=200, jump_at=NULL');
 r = await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token });
 assert(r.body.win && r.body.bounty === 1000, 'hospitalize contract paid to the hospitalizer');
 assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM bounties')).rows[0].n), 0, 'contract cleared');
@@ -267,7 +283,7 @@ const vito = await mk('Vito the Client');
 await seedCh(vito.id, 'cash=100000');
 r = await call('POST', `/v1/streets/${rocco.id}/bounty`, { token: vito.token, body: { amount: 5000, kind: 'kill', reason: 'He talked to the wrong people.' } });
 assert.equal(r.code, 200, 'kill contract posted'); assert.equal(r.body.kind, 'kill');
-await seedCh(rocco.id, 'hosp_until=NULL'); await seedCh(don.id, 'energy=200');
+await seedCh(rocco.id, 'hosp_until=NULL'); await seedCh(don.id, 'energy=200, jump_at=NULL');
 r = await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token });
 assert.equal(r.body.bounty, 0, 'a jump does NOT collect a kill contract');
 // the board surfaces it (reason, poster, expiry), richest first
@@ -316,7 +332,7 @@ r = await call('POST', `/v1/gangs/war/${gangB}`, { token: don.token });
 assert.equal(r.code, 200, 'war declared');
 assert.equal((await call('POST', `/v1/gangs/war/${gangB}`, { token: don.token })).code, 400, 'no double war');
 await seedCh(rocco.id, 'hosp_until=NULL');
-await seedCh(don.id, 'energy=200');
+await seedCh(don.id, 'energy=200, jump_at=NULL');
 r = await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token });
 assert(r.body.win && r.body.war, 'war hit');
 gA = (await call('GET', `/v1/gangs/${gangA}`, {})).body.gang;
@@ -513,7 +529,7 @@ const wsReady = new Promise((res, rej) => {
   };
 });
 await new Promise((res) => { ws.onopen = res; });
-await seedCh(don.id, 'energy=200, jail_until=NULL');
+await seedCh(don.id, 'energy=200, jail_until=NULL, jump_at=NULL');
 r = await call('POST', `/v1/streets/${heir.id}/jump`, { token: don.token });
 assert.equal(r.code, 200, 'heir jumped (life is hard)');
 await wsReady;
@@ -653,7 +669,7 @@ assert.equal(r.code, 200, 'directed hospitalize pot posted naming the gun'); ass
 // the named gun DIES (mod-kill) — the pot must open to everyone, not stay locked to the corpse
 assert.equal((await app.inject({ method: 'POST', url: '/v1/mod/kill', payload: { characterId: gun.id }, headers: { 'x-mod-key': 'test-mod-key' } })).statusCode, 200, 'the gun is retired');
 // Don (a third party, never the named hitman) jumps the mark → collects the now-OPEN hospitalize pot
-await seedCh(don.id, "energy=200, ammo=3000, jail_until=NULL, hosp_until=NULL, loc='docks'");
+await seedCh(don.id, "energy=200, ammo=3000, jail_until=NULL, hosp_until=NULL, jump_at=NULL, loc='docks'");
 r = await call('POST', `/v1/streets/${hmark.id}/jump`, { token: don.token });
 assert(r.body.win && r.body.bounty === 12000, "the dead hitman's directed pot opened — any player collects it (not locked to the corpse)");
 

@@ -21,7 +21,7 @@ import { CRIMES, DISTRICTS, DRUGS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          KITCHENS, labModuleCost, recyclesToDesk, DESK_RECYCLE_REASON, isMade, madeSeconds,
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized,
-         STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, safehouseLeftMs , coolLeft, coolWait } from './rules.js';
+         STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait } from './rules.js';
 import { dbCaps } from './db.js';
 import { accrue } from './accrual.js';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.js';
@@ -1117,8 +1117,15 @@ export function gainRespect(h, ch, rep) {
       else { ch.refill_used = used; ch.refill_at = new Date(); }
     }
     if (allow) {
-      ch.energy = energyCapOf(after, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h?.acct, 'energy'));
-      ch.nerve = nerveCapOf(after, h.owned?.disciplines, ladderFx(h?.acct, 'nerve'));
+      const maxE = energyCapOf(after, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h?.acct, 'energy'));
+      const maxN = nerveCapOf(after, h.owned?.disciplines, ladderFx(h?.acct, 'nerve'));
+      if (after <= PACING.LEVEL_UP_REFILL_FULL_MAX_LVL) {
+        ch.energy = maxE;
+        ch.nerve = maxN;
+      } else {
+        ch.energy = Math.min(maxE, Number(ch.energy) + PACING.LEVEL_UP_REFILL_FLAT_ENERGY);
+        ch.nerve = Math.min(maxN, Number(ch.nerve) + PACING.LEVEL_UP_REFILL_FLAT_NERVE);
+      }
     }
   }
   if (after > before) ch._leveled = { from: before, to: after, rank: RANKS[rankIdxOf(after)].name };
@@ -2161,6 +2168,8 @@ export function view(ch, acct = {}, owned = {}) {
     // PACING: the two new activity cooldowns, so the client can show a live timer instead of
     // surfacing a bare `cooldown` error when a player hits the gym or the family's next job.
     trainSeconds: ch.train_at ? Math.max(0, Math.ceil((new Date(ch.train_at) - Date.now()) / 1000)) : 0,
+    jumpSeconds: coolLeft(ch.jump_at),
+    stimLeft: stimLeft(ch),
     missionSeconds: ch.mission_at ? Math.max(0, Math.ceil((new Date(ch.mission_at) - Date.now()) / 1000)) : 0,
     streetActionSeconds: coolLeft(ch.street_action_at),
     prestige: Number(acct.prestige || 0), recruits: Number(acct.recruits || 0),
@@ -2322,21 +2331,21 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: funded, reason: 'crime:take', counterparty: markRow.id });
       if (take - funded > 0)
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take - funded, reason: `crime:${c.id}` });
-      // §7.2 contraband crates: Docks turf ×1.5, event cbMult, the approach (loud grabs more, quiet less)
-      const pCrate = (0.25 + Number(ch.nerve) * 0.02) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult;
+      // §7.2 contraband crates: scale off crime difficulty (c.nerve), never remaining pool (ch.nerve)
+      const pCrate = Math.min(0.65, (0.18 + c.nerve * 0.012) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult);
       let crates = 0;
       if (Math.random() < pCrate) {
-        crates = 1 + Math.floor(Number(ch.nerve) / 8);
+        crates = Math.min(3, 1 + Math.floor(c.nerve / 12));
         ch.cb = Number(ch.cb || 0) + crates;
         await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: `crime:${c.id}:cb` });
       }
-      // §7.2 makings drop: P = 0.15 × the approach (loud +50% / quiet −50%), a random unlocked line
+      // §7.2 makings drop: P = 0.15 × the approach (loud +50% / quiet −50%), scaled off c.nerve
       let makingsDrop = null;
       if (Math.random() < 0.15 * ap.makingsMult) {
         const unlocked = DRUGS.filter((d) => tradeRankIdx(Number(ch.trade_rep || 0)) >= d.unlock);
         if (unlocked.length) {
           const d = unlocked[Math.floor(Math.random() * unlocked.length)];
-          const n = 1 + Math.floor(Number(ch.nerve) / 6);
+          const n = Math.min(4, 1 + Math.floor(c.nerve / 10));
           h.owned.makings[d.id] = (h.owned.makings[d.id] || 0) + n;
           makingsDrop = { drug: d.id, qty: n };
         }
@@ -2392,7 +2401,8 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
     // GETAWAY (skills): the wheelman's stints run shorter — a new modifier, sign-off lever.
     // A WHEELMAN soldier stacks the same way (a second behind the wheel — SOLDIERS sign-off lever).
     // THE APPROACH: a loud bust does harder time (jailMult 1.4), a cased job softer (0.8).
-    const jailS = Math.round(c.jail * (ev.jailMult || 1) * (rIdx >= 5 ? 0.8 : 1) * ap.jailMult
+    const baseJail = c.jail > 0 ? Math.max(c.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+    const jailS = Math.round(baseJail * (ev.jailMult || 1) * (rIdx >= 5 ? 0.8 : 1) * ap.jailMult
       * skillMult(h, 'getaway', SKILLS.FX.JAIL_MULT)
       * masteryFx(h, 'larceny') // TRADES perk (pacing — stacks with getaway; flagged in BALANCE)
       * pathFx(ch, 'jailStint') // PATHS v2 — the Kitchen's handicap (the Bureau knows a cook)
@@ -2524,7 +2534,8 @@ export async function checkin(ch, client, h) {
   const pay = q.pay;
   ch.cash = Number(ch.cash) + pay;
   const energyBefore = Number(ch.energy);
-  ch.energy = Math.min(50 + 2 * levelOf(Number(ch.respect)), Number(ch.energy) + 20);
+  const maxE = energyCapOf(levelOf(Number(ch.respect)), assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  ch.energy = Math.min(maxE, Number(ch.energy) + 20);
   h.acct.checkins_lifetime = Number(h.acct.checkins_lifetime || 0) + 1; // referral gate §7.13
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'checkin' });
   // FOUND BY PLAYING: this reply carried `pay` and `streak` and nothing else, so the line read
@@ -2591,7 +2602,10 @@ export async function travel(ch, district, client, h) {
   if (!DISTRICTS.find((d) => d.id === district)) throw new GameError('bad_district', 'No such district.');
   if (ch.loc === district) throw new GameError('there', 'You are already there.');
   if (jailed(ch)) throw new GameError('jailed', 'No travel from lockup.');
+  if (Number(ch.energy) < CONSTANTS.TRAVEL_ENERGY)
+    throw new GameError('energy', `A ride across town takes ${CONSTANTS.TRAVEL_ENERGY} energy.`);
   if (Number(ch.cash) < CONSTANTS.TRAVEL_COST) throw new GameError('cash', `A ride costs ${usd(CONSTANTS.TRAVEL_COST)}.`);
+  ch.energy = Number(ch.energy) - CONSTANTS.TRAVEL_ENERGY;
   ch.cash = Number(ch.cash) - CONSTANTS.TRAVEL_COST; ch.loc = district;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -CONSTANTS.TRAVEL_COST, reason: 'travel' });
   await logCollect(client, ch.account_id, 'districts', district); // THE COLLECTION — set foot everywhere

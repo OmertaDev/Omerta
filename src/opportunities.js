@@ -2,7 +2,7 @@
 // economic action AND every standing skill-loop with computed EV/risk signals, so an agent polls
 // ONE endpoint instead of modelling a dozen boards. Pure aggregation over existing reads +
 // deterministic price math — read-only, moves no value, ZERO §10.4 surface. See AGENTS.md.
-import { GOODS, DISTRICTS, priceBlock } from './rules.js';
+import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf } from './rules.js';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
 import { goodsLiquidityBoard } from './goodsmarket.js';
 import { listContracts } from './social.js';
@@ -34,7 +34,7 @@ function arbitrage(blk, liquidity, ch = {}, owned = {}, limit = 8) {
     if (!lo && held) lo = cheapest;
     if (!lo || !hi) continue;
     const spread = hi.price - lo.price;
-    rows.push({ good: g.id, name: g.name, priceBlock: blk, buyIn: lo.district, buyPrice: lo.price,
+    rows.push({ good: g.id, name: g.name, minLevel: goodMinLevelOf(g.id), priceBlock: blk, buyIn: lo.district, buyPrice: lo.price,
       sellIn: hi.district, sellPrice: hi.price, stock: lo.stock, buying: hi.buying,
       refreshAt: liquidity.refreshAt, spread, spreadPct: Math.round((spread / lo.price) * 1000) / 10 });
   }

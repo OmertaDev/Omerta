@@ -28,6 +28,7 @@ globalThis.Date = TestDate;
 const { buildServer } = await import('./server-fixture.js');
 const G = await import('../src/game.js');
 const Intel = await import('../src/intelforecastjobs.js');
+const { GOODS_MARKET } = await import('../src/goodsmarket.js');
 const { runLedgerInvariants } = await import('../src/invariants.js');
 const app = await buildServer();
 let sequence = 0;
@@ -95,7 +96,7 @@ try {
   const scored = ok(await resolve(created.id, buyer.owner, 'intel-score-first')).job;
   assert.equal(scored.outcome, 'incorrect'); assert.equal(scored.sampledAt, new Date(clock).toISOString());
   assert.equal(scored.windowEndsAt, new Date(Date.parse(created.targetAt) + 30000).toISOString());
-  assert.equal(scored.sample.stock, 500); assert.equal(await cash(reporter), beforeReporter + 50, 'accuracy never re-prices paid reports');
+  assert.equal(scored.sample.stock, GOODS_MARKET.STOCK_PER_BLOCK); assert.equal(await cash(reporter), beforeReporter + 50, 'accuracy never re-prices paid reports');
   clock += 1000;
   const scoredAgain = ok(await resolve(created.id, reporter.agent, 'intel-score-again')).job;
   assert.deepEqual(scoredAgain, scored, 'first server sample and outcome are immutable');

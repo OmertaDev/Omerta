@@ -4,7 +4,7 @@
 // disband/leave refunds, the stale sweep, and the reason-vocabulary check. pg-mem, zero infra.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { HEIST_JOBS, HEIST_CASE_ENERGY } from '../src/rules.js';
+import { HEIST_JOBS, HEIST_CASE_ENERGY, businessTierOf } from '../src/rules.js';
 import { sweepStaleHeists } from '../src/heists.js';
 import { runLedgerInvariants } from '../src/invariants.js';
 
@@ -215,7 +215,7 @@ assert(r.body.open.every((o) => Array.isArray(o.rolesOpen)), 'the board lists op
 // run it until it scores (P is a roll): the pot is EXACTLY rateBps of the pending income,
 // the owner keeps the rest pending, and the venue locks down for a day — win or lose
 const laund = HEIST_JOBS.find((j) => j.id === 'inside');
-const tier1 = 12000; // laundromat t1 incomePerHr
+const tier1 = businessTierOf('laundromat', 1).incomePerHr; // laundromat t1 incomePerHr
 const pendingFull = Math.floor(tier1 * 24); // capped at BUSINESS_CAP_MS (24h)
 // HEIST_P=1 forces the inside job to land (win or lose it locks the venue, so a deterministic
 // score is the only way to verify the pot/share/ledger without looping on the RNG)

@@ -2,8 +2,8 @@ import { GameError } from './game.js';
 import { DISTRICTS, GOODS, priceBlock } from './rules.js';
 
 export const GOODS_MARKET = {
-  STOCK_PER_BLOCK: 500,
-  DEMAND_PER_BLOCK: 500,
+  STOCK_PER_BLOCK: 250,
+  DEMAND_PER_BLOCK: 250,
   BLOCK_MS: 4 * 3600 * 1000,
   // One fresh-street trunk is a daily-contract "lot". Smaller requests accrue fractional progress,
   // making daily progress depend on total freight moved rather than how a player partitions calls.

@@ -39,6 +39,10 @@ export async function jump(ch, victim, client, h, intent) {
   // A founder who wants hospitalized retaliation drops the hosp gate from assertStreetActor's caller — but
   // that helper is shared, so the honest form is an `opts` flag, never a private copy of the block.
   if (Number(ch.health) < M3.JUMP_MIN_HEALTH) throw new GameError('health', "You're in no shape for a fight.");
+  const jumpCd = Number(process.env.JUMP_CD_MS ?? M3.JUMP_CD_MS);
+  const jumpCool = jumpCd > 0 ? coolLeft(ch.jump_at) : 0;
+  if (jumpCool)
+    throw new GameError('cooldown', `Lay low a minute before another jump — ready in ${coolWait(jumpCool)}.`, { cooldownSeconds: jumpCool });
   // D6a step two — THE MESSAGE: what you came for (money vs reputation). An omitted/unknown intent
   // resolves to 'standard' (all mults 1.0), byte-identical to the pre-choice jump. Resolved HERE (above
   // the energy gate) because the intent prices its own energy: `message` costs 1.5× so its 1.5× rep and
@@ -65,6 +69,11 @@ export async function jump(ch, victim, client, h, intent) {
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Not you.");
   ch.energy = Number(ch.energy) - energyCost;
   ch.ammo = Number(ch.ammo) - M3.JUMP_AMMO;
+  if (jumpCd > 0) {
+    const jumpAt = new Date(Date.now() + jumpCd);
+    await client.query('UPDATE characters SET jump_at=$2 WHERE id=$1', [ch.id, jumpAt]);
+    ch.jump_at = jumpAt;
+  }
   // a public beating is noisy whether you win or lose — the Law hears about it either way (the
   // Go Loud precedent). Clamped [0,100] like every other heat bump.
   if (it.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + it.heat);
@@ -96,9 +105,12 @@ export async function jump(ch, victim, client, h, intent) {
     const stolen = Math.min(Math.floor(Number(victim.cash) * stealPct), M3.JUMP_STEAL_CAP);
     const crates = Math.min(Number(victim.cb) || 0, rand(1, 3));
     const rival = !!(h.victimOwned.gangId && h.owned.gangId && h.victimOwned.gangId !== h.owned.gangId);
-    let rep = Math.max(3, Math.floor(Number(victim.respect) * 0.01 * (rival ? 1.5 : 1))) + (rival ? 2 : 0);
+    const atkLvl = levelOf(Number(ch.respect));
+    const effVicRep = Math.min(Number(victim.respect), Math.max(Number(ch.respect) * 1.5, 500));
+    let rep = Math.max(3, Math.floor(effVicRep * 0.01 * (rival ? 1.5 : 1))) + (rival ? 2 : 0);
     if (war) rep *= 2;
     rep = Math.max(1, Math.floor(rep * (ev.jumpRep || 1) * it.repMult));
+    rep = Math.min(rep, atkLvl * M3.JUMP_REP_MAX_PER_LVL + M3.JUMP_REP_MAX_BASE);
     const dmg = Math.max(1, Math.round(rand(20, 40) * it.dmgMult));
 
     ch.cash = Number(ch.cash) + stolen; ch.cb = (Number(ch.cb) || 0) + crates; gainRespect(h, ch, rep);

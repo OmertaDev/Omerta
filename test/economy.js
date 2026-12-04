@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
 import { runBuyback, mergeLegacyPools } from '../src/worker.js';
 import { CARS, carVal, carMelt, CONSTANTS, BUSINESS_EMPIRE, BUSINESSES, RIVALS, frontTitles, launderRankOf, businessMaxTier, POPULATION, CRIMES,
-         RACKETS, ASSETS, OPERATIONS, opSlotsOf } from '../src/rules.js';
+         RACKETS, ASSETS, OPERATIONS, opSlotsOf, PACING } from '../src/rules.js';
 import { spawnResident } from '../src/population.js';
 import { recordPlayerIntel } from '../src/playerintel.js';
 
@@ -119,6 +119,32 @@ assert(r.body.character.ammo >= 30, 'rolled 30 rounds');
 const before = (await meOf(token)).energy;
 r = await call('POST', '/v1/items/espresso/use', { token });
 assert.equal(r.code, 200, 'use item'); assert(!r.body.character.items.espresso, 'consumable spent');
+assert.equal(r.body.stimLeft, PACING.STIM_MAX_DAY - 1, 'stim bucket decremented');
+
+// ── stim cap + property-aware energyCapOf on useItem ──
+{
+  const stimGuest = await call('POST', '/v1/auth/guest');
+  await call('POST', '/v1/character', { token: stimGuest.body.token, body: { name: 'Stim Tester' } });
+  const stim = { token: stimGuest.body.token, id: (await meOf(stimGuest.body.token)).id };
+  await pool.query(`UPDATE characters SET cb=50, cash=500000, energy=0, nerve=0, stim_used=0, stim_at=NULL WHERE id='${stim.id}'`);
+  await pool.query(`INSERT INTO character_assets (character_id, asset_id) VALUES ('${stim.id}', 'studio')`);
+  for (let i = 0; i < PACING.STIM_MAX_DAY; i++) {
+    assert.equal((await call('POST', '/v1/workshop/craft/espresso', { token: stim.token })).code, 200);
+    const u = await call('POST', '/v1/items/espresso/use', { token: stim.token });
+    assert.equal(u.code, 200, `stim ${i + 1} allowed`);
+  }
+  const afterCap = await meOf(stim.token);
+  assert(afterCap.energy <= afterCap.maxEnergy && afterCap.maxEnergy >= 57, 'studio energyCap respected on useItem');
+  assert.equal((await call('POST', '/v1/workshop/craft/espresso', { token: stim.token })).code, 200);
+  const capped = await call('POST', '/v1/items/espresso/use', { token: stim.token });
+  assert.equal(capped.code, 400, 'stim past daily cap refused');
+  assert.equal(capped.body.error, 'stim_cap');
+  assert(capped.body.refillSeconds > 0 && capped.body.left === 0, 'stim_cap carries refill payload');
+  // Healing medkits are NOT stimulants and remain uncapped
+  await pool.query(`UPDATE characters SET health=40 WHERE id='${stim.id}'`);
+  assert.equal((await call('POST', '/v1/workshop/craft/medkit', { token: stim.token })).code, 200);
+  assert.equal((await call('POST', '/v1/items/medkit/use', { token: stim.token })).code, 200, 'medkit bypasses stim cap');
+}
 
 // ── rackets + income accrual (§5.4, §7.1) ──
 await seed("cash=2000000");
@@ -473,24 +499,25 @@ let bizId = r.body.id;
 assert(r.body.character.businesses.find((b) => b.kind === 'laundromat'), 'the front shows in the character view');
 assert(bizCashPre - (await meOf(token)).cash >= 250000 - 60, 'the $250k setup cost left the pocket');
 assert.equal((await call('POST', '/v1/business/laundromat/buy', { token })).body.error, 'exists', 'one laundromat per character');
-// collect — lazy income to pocket cash (tier-1 laundromat = $12k/hr). Tolerances absorb the
+// collect — lazy income to pocket cash (from catalog tier-1 laundromat rate). Tolerances absorb the
 // few-ms drift between pg-mem's now() (last_collect_at) and the JS Date.now() at accrual.
+const lmRate1 = BUSINESSES.find((b) => b.kind === 'laundromat').tiers[0].incomePerHr;
 await pool.query(`UPDATE businesses SET last_collect_at = now() - interval '2 hours' WHERE character_id='${cid}'`);
 r = await call('POST', '/v1/business/collect', { token });
 assert.equal(r.code, 200, 'collected'); const col1 = r.body.collected;
-assert(Math.abs(col1 - 24000) <= 60, `banked ~2h of tier-1 income ($24k, got $${col1})`);
+assert(Math.abs(col1 - lmRate1 * 2) <= 60, `banked ~2h of tier-1 income ($${lmRate1 * 2}, got $${col1})`);
 // income is capped at BUSINESS_CAP_MS (24h) — an uncollected front can't hoard unbounded cash.
 // The cap is a fixed constant (min(elapsed, 24h)), so this collect is exact — no clock drift.
 await pool.query(`UPDATE businesses SET last_collect_at = now() - interval '48 hours' WHERE character_id='${cid}'`);
 const colCap = (await call('POST', '/v1/business/collect', { token })).body.collected;
-assert.equal(colCap, 288000, 'income capped at 24h ($288k), not 48h');
+assert.equal(colCap, lmRate1 * 24, `income capped at 24h ($${lmRate1 * 24}), not 48h`);
 // upgrade — collects pending at the OLD rate first, then pays the next tier's cost
 await seed("cash=2000000");
 await pool.query(`UPDATE businesses SET last_collect_at = now() - interval '1 hour', tier=1 WHERE character_id='${cid}'`);
 bizCashPre = (await meOf(token)).cash;
 r = await call('POST', `/v1/business/${bizId}/upgrade`, { token });
 assert.equal(r.code, 200, 'upgraded'); assert.equal(r.body.tier, 2, 'now tier 2'); const colUp = r.body.collected;
-assert(Math.abs(colUp - 12000) <= 60, `pending banked at the OLD rate before the upgrade (got $${colUp})`);
+assert(Math.abs(colUp - lmRate1) <= 60, `pending banked at the OLD rate before the upgrade (got $${colUp})`);
 assert(Math.abs(((await meOf(token)).cash - bizCashPre) - (colUp - 600000)) <= 60, 'net cash = +pending − the $600k tier-2 cost');
 // red-team R3 (D2 parity): upgrading BANKS pending income, so a safehoused (untargetable) owner
 // must be blocked from it exactly like collect — a shield is not a bunker to run the books from.

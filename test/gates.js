@@ -4788,6 +4788,7 @@ const SCENERY_WAIVED = {
     exchange_used: { file: 'src/exchange.js', codes: ['cap', 'dry'] },
     vault_used: { file: 'src/treasury.js', codes: ['daily_cap'] },
     bust_used: { file: 'src/social/combat.js', codes: ['bust_cap'] },
+    stim_used: { file: 'src/economy.js', codes: ['stim_cap'] },
     safehouse_used: { file: 'src/social/defense.js', codes: ['safe_cap'] },
   };
   // Declared: a bucket that REFUSES NOBODY has no remainder to name. Each reason is a property of
@@ -4833,7 +4834,7 @@ const SCENERY_WAIVED = {
     const normalized=source.replaceAll('\r\n','\n');
     if(file!=='src/growth.js'||source.split(original).length!==4||normalized.includes('\r')
       ||(source!==normalized&&source!==normalized.replaceAll('\n','\r\n'))
-      ||createHash('sha256').update(normalized).digest('hex')!=='32f6733d566505eeb5407da8dfb65c9cdfd115f717f9890ed329153b62067298')return source;
+      ||createHash('sha256').update(normalized).digest('hex')!=='c7d1474a3b25f3be07112ca3c0bb0e6aac51d9cdb76f66763e5a00ae97d8ac49')return source;
     // These three refusals read the permanent provider/post receipt, not a refillable allowance.
     // Mask only the reviewed error token; a same-named counter or changed claim path remains visible.
     return source.replaceAll(original,original.replace("'proof_used'","'proof'"));

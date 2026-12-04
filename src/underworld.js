@@ -13,7 +13,7 @@
 // anchor), heat deterrents, loot-exposure windows, extraction caps, income curves. All
 // numbers are founder sign-off levers.
 import { GameError, npcTier, bumpStanding, bestNpc } from './game.js';
-import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap , jailed, usd } from './rules.js';
+import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, usd } from './rules.js';
 
 
 // The board — the cast, your standing with each, what the next tier buys, plus step two:
@@ -180,7 +180,7 @@ export async function claimFavor(ch, npcId, client, h) {
     worst.dmg = 0;
     favor = { repaired: worst.id };
   } else if (npcId === 'harbor') {             // dock hands load for you today
-    ch.energy = 50 + 2 * lvl + assetEnergyCap(h.owned.assets);
+    ch.energy = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
     favor = { energy: Math.floor(Number(ch.energy)) };
   } else if (npcId === 'cornerman') {          // the corner patches up your whole stable overnight
     const hurt = Number((await client.query("SELECT COUNT(*) n FROM fighters WHERE character_id=$1 AND injured_until > now()", [ch.id])).rows[0].n);
@@ -188,7 +188,7 @@ export async function claimFavor(ch, npcId, client, h) {
     await client.query('UPDATE fighters SET injured_until=NULL WHERE character_id=$1', [ch.id]);
     favor = { healedFighters: hurt };
   } else {                                     // madame: a night off the clock
-    ch.nerve = 10 + lvl;
+    ch.nerve = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve'));
     favor = { nerve: Math.floor(Number(ch.nerve)) };
   }
   await client.query('INSERT INTO npc_favors (character_id, week, npc_id) VALUES ($1,$2,$3)', [ch.id, week, npcId]);

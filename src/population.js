@@ -98,12 +98,13 @@ export async function spawnResident(client, opts = {}) {
 
   // `season` is NOT NULL with no default — the real creation path stamps the current season and so
   // must this, or the lazy season-rollover marker is wrong for every resident.
+  const gun = band.id === 'boss' ? 'broom' : band.id === 'capo' ? 'argument' : null;
   await client.query(
-    `INSERT INTO characters (id, account_id, name, is_npc, season, respect, cash, muscle, cunning, speed, loc, health, energy, nerve)
-     VALUES ($1,$2,$3,true,$4,$5,$6,$7,$8,$9,$10,100,50,10)`,
+    `INSERT INTO characters (id, account_id, name, is_npc, season, respect, cash, muscle, cunning, speed, gun, loc, health, energy, nerve)
+     VALUES ($1,$2,$3,true,$4,$5,$6,$7,$8,$9,$10,$11,100,50,10)`,
     [charId, accountId, name, Math.floor(dayOf() / 28), respectFor(lvl), cash,
      rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]),
-     pick(DISTRICTS).id]);
+     gun, pick(DISTRICTS).id]);
 
   // THE TURNOVER: record what they ARRIVED with, so the worker can later tell a resident players
   // have picked clean from one who was simply born poor. Direct SQL, outside persistCharacter.

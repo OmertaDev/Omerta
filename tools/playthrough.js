@@ -76,7 +76,7 @@ const CLOCK_COLS = [
   'last_accrued_at', 'street_action_at', 'jail_until', 'hosp_until', 'gta_at', 'shoot_cd_until', 'crew_paid_at',
   'heist_at', 'npchit_at', 'safe_until', 'wash_at', 'safehouse_at', 'rwa_at', 'respec_at',
   'guarded_until', 'bank_intransit_at', 'retainer_until', 'witpro_until', 'world_raid_at',
-  'pen_safe_until', 'hole_until', 'shank_at', 'train_at', 'mission_at', 'wanted_until',
+  'pen_safe_until', 'hole_until', 'shank_at', 'train_at', 'jump_at', 'stim_at', 'mission_at', 'wanted_until',
   'envelope_until', 'wire_until', 'disinfo_until', 'active_at', 'race_at', 'port_at',
 ];
 // …and the clocks that DON'T live on the character row. A sea run's arrival is on `boats.run_until`,
@@ -1284,7 +1284,10 @@ let coachVerdict = 'ok';
     const best = CRIMES.filter((c) => c.lvl <= L).sort((a, b) => b.respect / b.nerve - a.respect / a.nerve)[0];
     if (!best) continue;
     const needNerve = (PACING.LEVEL_DIVISOR * (2 * L - 1)) / (best.respect / best.nerve);
-    if (nerveCapOf(L) > needNerve) { worst.push({ L, best: best.id, needNerve, cap: nerveCapOf(L) }); break; }
+    const refillNerve = L <= PACING.LEVEL_UP_REFILL_FULL_MAX_LVL
+      ? nerveCapOf(L)
+      : Math.min(nerveCapOf(L), PACING.LEVEL_UP_REFILL_FLAT_NERVE);
+    if (refillNerve > needNerve) { worst.push({ L, best: best.id, needNerve, cap: refillNerve }); break; }
   }
   console.log('\nTHE REFILL CEILING  (does levelling up hand back more nerve than the level cost?)');
   if (!PACING.LEVEL_UP_REFILL) console.log('  refill is OFF — nerve is bounded by regen at every level.');

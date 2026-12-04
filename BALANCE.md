@@ -6866,3 +6866,55 @@ cost, `CASH_LOOT_RATE`, `OMR_LOOT_RATE`, the contract pots — are unchanged.
 career once the town can price your head; slowing a successful hunter's cadence pushes in the same
 direction, so if the kill loop ever reads too cold the dial is `SHOOT_CD_MS` itself rather than a
 per-outcome exemption — a per-outcome exemption is exactly what this was.
+
+---
+
+### 2026-12-04 — Anti-speedrun & pacing rebalance (signed)
+
+Founder-requested pass to prevent day-one speedruns and restore energy, travel, consumables, street
+jumps, contraband, and early business income as meaningful pacing gates across multi-day play.
+
+#### Master clocks & refill ceilings
+
+- **Energy regeneration slowed (`PACING.ENERGY_REGEN_PER_MIN` `12 → 3`, `PACING.ENERGY_REGEN_RANK_BONUS` `4 → 1`):**
+  Runner+ regen drops from 16/min to 4/min (base 3/min) so gym training, garage boosts, travel, and
+  street combat compete for one scarce energy budget instead of sitting at cap.
+- **Nerve regeneration slowed (`PACING.NERVE_REGEN_PER_MIN` `6 → 3`, `PACING.NERVE_REGEN_RANK_BONUS` `0.5` at Capo, `PACING.CATHEDRAL_NERVE_BONUS` `0.35`):**
+  Cuts street-crime spam cadence in half while rewarding Capo rank (+0.5/min) and Cathedral Hill
+  control (+35%, down from 2× multiplier).
+- **Tapered level-up refills (`PACING.LEVEL_UP_REFILL_MAX_DAY` `4`, `PACING.LEVEL_UP_REFILL_FULL_MAX_LVL` `15`, `PACING.LEVEL_UP_REFILL_FLAT_ENERGY` `25`, `PACING.LEVEL_UP_REFILL_FLAT_NERVE` `10`):**
+  Full tank refills apply only up to level 15; level 16+ crossings grant flat `+25` energy / `+10`
+  nerve (up to 4 refills per rolling 24h) so high-level crossings cannot self-fund infinite sittings.
+
+#### Sinks, gates & anti-abuse caps
+
+- **Travel costs energy (`CONSTANTS.TRAVEL_ENERGY` `3`):** every district trip spends 3 energy in
+  addition to the `$250` travel fare, forcing players and agents to budget energy for cross-town
+  arbitrage, hustles, and delivery routes.
+- **Trade-goods level gates & tighter per-block liquidity (`GOODS_MIN_LVL`, shop stock/demand `500 → 250`):**
+  Gates higher-margin contraband behind character levels (`silk` L5, `medicine` L8, `silver` L12,
+  `art` L16, `weapons` L20) and halves shared 4-hour block stock/buying budgets from 500 to 250 units
+  (mirrored in `AGENTS.md`).
+- **Stimulant daily cap (`PACING.STIM_MAX_DAY` `5`):** rolling-24h cap on energy/nerve consumables
+  (`characters.stim_used`, `stim_at`), closing instant multi-bar consumable chaining.
+- **Crime jail floor (`PACING.CRIME_JAIL_FLOOR_S` `45`) & crime drop fix:** failed jail-bearing
+  crimes floor at 45s base stint (synced across `doCrime`, `ux-tactics.js`, and `agentturn.js`) so
+  lockups meaningfully outlast the 30s street clock; crate/makings drops in `doCrime` scale off the
+  crime's cost (`c.nerve`, capped at 3 crates / 4 makings) instead of remaining pool `ch.nerve`.
+- **Street jump cadence & farming cap (`M3.JUMP_CD_MS` `120000`, `M3.JUMP_REP_MAX_PER_LVL` `5`, `M3.JUMP_REP_MAX_BASE` `15`):**
+  Adds a 2-minute per-attacker jump cooldown (`characters.jump_at`), clamps effective victim respect
+  gains by attacker level, and arms spawned `capo` (`argument`) and `boss` (`broom`) residents.
+- **Smoothed early business curve:** tier `incomePerHr` tuned on `laundromat` (`8,000 / 19,000 / 45,000`),
+  `restaurant` (`15,000 / 36,000 / 85,000`), and `nightclub` (`34,000 / 78,000 / 185,000`).
+
+#### Measured checks (post-rebalance)
+
+- **`npm run sim`:** §10.4 invariant ledger holds at **drift 0**; Laundromat tier-1 pays `$192,000/day`
+  gross (`31.25h` payback), `$166,400/day` net of pad (`36.06h` net payback, `1.75×` business:racket
+  dominance).
+- **`npm run playthrough` (7 days, 2×45m sittings/day = 10h30m played):**
+  - Level progression slowed from `11 → 9` at 2h, `18 → 14` at 5h, `28 → 22` at 10h, and 7-day solo
+    ceiling `lvl 29 → lvl 22` (`$373,896` net worth).
+  - Resource scarcity restored: energy pool full dropped from **95% → 3%** of played minutes; nerve
+    pool averaged **18%** of cap (full **4%** of minutes, vs 34% avg / 15% full previously).
+  - `THE REFILL CEILING` bounded at every level tested up to level `1500`.

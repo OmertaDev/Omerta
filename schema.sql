@@ -187,6 +187,10 @@ CREATE TABLE IF NOT EXISTS characters (
   -- the ATTEMPT, win or lose. Direct-SQL columns (outside persistCharacter's positional UPDATE).
   bust_used NUMERIC NOT NULL DEFAULT 0,
   bust_at TIMESTAMPTZ,
+  -- ANTI-SPEEDRUN PACING: energy/nerve stimulants on a rolling-24h token bucket (the bust_used twin),
+  -- charged on useItem for energy/nerve items. Direct-SQL columns (outside persistCharacter's positional UPDATE).
+  stim_used NUMERIC NOT NULL DEFAULT 0,
+  stim_at TIMESTAMPTZ,
   -- THE REFILL CEILING: a rolling-window daily count of level-up refills (the wash-bucket twin).
   -- The refill is a nerve faucet whose rate is how often you level, and past level ~90 a crossing
   -- returns more nerve than the next level costs — self-sustaining, and the alpha's level-240
@@ -228,6 +232,7 @@ CREATE TABLE IF NOT EXISTS characters (
   pen_faction TEXT,                                -- THE PEN step five: the yard crew this inmate runs with (cover from shanks; only functional while jailed)
   shank_at TIMESTAMPTZ,                            -- THE PEN: per-attacker shank cooldown (SIGN-OFF Tier 3) — direct-SQL, outside persistCharacter
   train_at TIMESTAMPTZ,                            -- PACING: per-session gym cooldown — direct-SQL, outside persistCharacter
+  jump_at TIMESTAMPTZ,                             -- PACING: per-attacker jump cooldown — direct-SQL, outside persistCharacter
   mission_at TIMESTAMPTZ,                          -- PACING: cooldown between mission claims (stops the ladder cascading) — direct-SQL
   street_action_at TIMESTAMPTZ,                    -- PACING: shared crime/deal cooldown — direct-SQL mutex, persisted across requests
   crew_sale_credit_ms BIGINT NOT NULL DEFAULT 0,   -- fractional worker-ms carried between lazy accrual windows

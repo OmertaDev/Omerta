@@ -89,7 +89,7 @@ assert.equal(Number((await rowOf(player.id)).aha_stage), 1, 'a loss leaves First
 assert.equal((await meOf(player.token)).coach.label, 'Settle your first score',
   'pending First Blood advice correctly remains after a loss');
 await seedCh(resident, 'muscle=1, speed=1');
-await seedCh(player.id, 'energy=200, ammo=200');
+await seedCh(player.id, 'energy=200, ammo=200, jump_at=NULL');
 
 // ── SETTLE: jump the assigned rival. The bruiser wins deterministically (400/400 vs 1/1). ──
 const jr = await call('POST', `/v1/streets/${resident}/jump`, { token: player.token });
@@ -104,7 +104,7 @@ assert.equal(jr.body.firstBlood.rival, residentName, 'the settle names the rival
 assert.equal(Number((await rowOf(player.id)).aha_stage), 2, 'the beat is closed (stage 2)');
 // heal the rival's hospital + refill the player so a second jump is possible, then confirm no re-pay
 await seedCh(resident, "hosp_until=NULL, health=100");
-await seedCh(player.id, "energy=200, ammo=200");
+await seedCh(player.id, "energy=200, ammo=200, jump_at=NULL");
 const jr2 = await call('POST', `/v1/streets/${resident}/jump`, { token: player.token });
 assert.equal(jr2.code, 200, 'a second jump lands');
 assert.ok(!jr2.body.firstBlood, 'the bonus is NOT paid a second time');

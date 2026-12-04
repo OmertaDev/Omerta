@@ -8,6 +8,7 @@ process.env.BUSINESS_TAKEOVER_P = '1';
 const { buildServer } = await import('./server-fixture.js');
 const { casinoRakebackClaim } = await import('../src/casinorakeback.js');
 const { takeoverBusiness } = await import('../src/business.js');
+const { businessTierOf, CONSTANTS } = await import('../src/rules.js');
 const { withTwoCharacters } = await import('../src/game.js');
 const { retireResident } = await import('../src/population.js');
 const { fire } = await import('../src/social/combat.js');
@@ -46,7 +47,7 @@ try {
   const aTycoon = await tycoon(a), bTycoon = await tycoon(b);
   const normal = await call('POST', '/v1/business/collect', a);
   const upgraded = await call('POST', `/v1/business/${bFront}/upgrade`, b);
-  assert.equal(normal.collected, 316800);
+  assert.equal(normal.collected, Math.floor(businessTierOf('laundromat', 1).incomePerHr * (CONSTANTS.BUSINESS_CAP_MS / 3600000) * 1.1));
   assert.equal(upgraded.collected, normal.collected);
   assert.equal((await tycoon(a)) - aTycoon, normal.collected);
   assert.equal((await tycoon(b)) - bTycoon, normal.collected);
