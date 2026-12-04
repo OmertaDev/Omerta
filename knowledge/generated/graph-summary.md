@@ -4,7 +4,7 @@
 
 ## Census
 
-19,399 nodes and 74,558 edges at `00d42be8bab4`.
+19,401 nodes and 74,611 edges at `d9511ce714a8`.
 
 ### Nodes
 
@@ -12,7 +12,7 @@
 |---|---:|
 | Artifact | 7024 |
 | Command | 319 |
-| Commit | 5976 |
+| Commit | 5978 |
 | Contract | 156 |
 | Document | 980 |
 | Domain | 13 |
@@ -32,20 +32,20 @@
 | Type | Count |
 |---|---:|
 | BELONGS_TO | 5230 |
-| CHANGED | 31406 |
+| CHANGED | 31449 |
 | CONTAINS | 7045 |
 | DECLARES | 319 |
 | DEFINED_IN | 1823 |
 | DEPENDS_ON | 69 |
 | EXECUTES | 1202 |
 | HANDLED_BY | 956 |
-| HAS_COMMIT | 5976 |
+| HAS_COMMIT | 5978 |
 | IMPLEMENTS | 124 |
-| IMPORTS | 7686 |
+| IMPORTS | 7690 |
 | INHERITS | 47 |
 | REFERENCES | 3918 |
 | REPRESENTS | 2704 |
-| TESTS | 2660 |
+| TESTS | 2664 |
 | TRACKS | 126 |
 | USES_TABLE | 3267 |
 
