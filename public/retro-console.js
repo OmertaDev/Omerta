@@ -16,7 +16,18 @@
       speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues', den: 'Venues',
       deck: 'Tools',
     };
-    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '';
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '', lastFocus = { tab: '', id: '', at: 0 };
+    function rememberFocus(tabEl, target) {
+      if (target?.id && tabEl?.id?.startsWith('tab-')) {
+        lastFocus = { tab: tabEl.id.slice(4), id: target.id, at: Date.now() };
+      }
+    }
+    function restoreFocus(tabEl) {
+      if (!lastFocus.id || !tabEl || tabEl.id !== 'tab-' + lastFocus.tab) return;
+      if (Date.now() - lastFocus.at >= 2500 || document.activeElement !== document.body) return;
+      const el = document.getElementById(lastFocus.id);
+      if (el && tabEl.contains(el)) el.focus({ preventScroll: true });
+    }
     function openScreen(id) {
       directory.open = false;
       navigate(id);
@@ -224,6 +235,7 @@
       }
       detail.querySelector('.retro-bank-courier').textContent = !Number.isFinite(transit) ? 'Courier status unavailable.'
         : transit > 0 ? 'Courier out. Lootable until it clears.' : 'No cash in transit.';
+      restoreFocus(tab);
     }
 
     function streets(tab, me) {
@@ -250,6 +262,7 @@
           key.addEventListener('click', () => {
             if (!focus.isConnected) return;
             if (id) target.open = true;
+            rememberFocus(tab, focus);
             focus.focus({ preventScroll: true });
             focus.scrollIntoView({ block: 'start' });
           });
@@ -262,6 +275,7 @@
           bank.addEventListener('click', () => {
             const input = tab.querySelector('#bank-amt');
             if (!input) return;
+            rememberFocus(tab, input);
             input.focus({ preventScroll: true });
             input.closest('.retro-bank-counter')?.scrollIntoView({ block: 'center' });
           });
@@ -674,6 +688,7 @@
         const button=document.createElement('button');button.type='button';button.textContent=name;
         button.addEventListener('click',()=>{
           if(!target.isConnected)return;
+          rememberFocus(tab,target);
           target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
         });
         nav.append(button);
@@ -681,6 +696,7 @@
       panel.append(label,heading,body);
       if(nav.childElementCount)panel.append(nav);
       tab.prepend(panel);
+      restoreFocus(tab);
     }
     function law(tab, record) {
       const body=document.createElement('div');
@@ -942,6 +958,7 @@
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
       if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);
+      restoreFocus(currentPanel);
       if (!directory) {
         directory = document.createElement('details');
         directory.id = 'retro-city-directory';
