@@ -5,7 +5,7 @@
    (you always get the latest client online; cached pages are only offline fallbacks). The shared stylesheet
    also follows the network so installed players receive visual fixes. Icons and art are cache-first.
    The API (/v1/*, the websocket) is NEVER cached. */
-const CACHE = 'omerta-shell-v9';
+const CACHE = 'omerta-shell-v10';
 // Never precache the private console: cache.addAll ignores its no-store response header.
 const SHELL = ['/omerta-ui.css', '/noir-ui.css', '/noir-landing.css', '/noir-shell.js', '/strategy-command.css', '/strategy-command.js', '/strategy-atmosphere.css', '/strategy-atmosphere.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 const cacheable = (res) => res && res.status === 200 && !res.redirected

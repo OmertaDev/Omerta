@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   window.createOmertaRetroConsole = function ({ getState, navigate }) {
-    if (new URLSearchParams(location.search).get('ui') !== 'retro') return { render() {} };
+    if (new URLSearchParams(location.search).get('ui') === 'classic') return { render() {} };
     const root = document.documentElement;
     root.dataset.omertaSkin = 'retro';
     const groups = {
@@ -16,7 +16,7 @@
       speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues', den: 'Venues',
       deck: 'Tools',
     };
-    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '', lastFocus = { tab: '', id: '', at: 0 };
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 };
     function rememberFocus(tabEl, target) {
       if (target?.id && tabEl?.id?.startsWith('tab-')) {
         lastFocus = { tab: tabEl.id.slice(4), id: target.id, at: Date.now() };
@@ -34,6 +34,7 @@
       });
     }
     function openScreen(id) {
+      userNavigated = true;
       directory.open = false;
       navigate(id);
       directory.querySelector('summary')?.focus?.();
@@ -51,16 +52,23 @@
       if (typeof history === 'undefined' || typeof history.pushState !== 'function' || !id) return;
       if (restoring || lastHistoryTab === id) return;
       const nextHash = '#tab=' + encodeURIComponent(id);
-      const targetUrl = (location.pathname || '/') + (location.search || '') + nextHash;
+      const base = (location.pathname || '/') + (location.search || '');
       try {
-        if (!lastHistoryTab) history.replaceState({ retroTab: id }, '', targetUrl);
-        else if (location.hash !== nextHash) history.pushState({ retroTab: id }, '', targetUrl);
+        if (!lastHistoryTab || !userNavigated) {
+          const keepHash = location.hash && location.hash.startsWith('#tab=') ? location.hash : '';
+          history.replaceState({ retroTab: id }, '', base + keepHash);
+        } else if (location.hash !== nextHash) {
+          history.pushState({ retroTab: id }, '', base + nextHash);
+        }
         lastHistoryTab = id;
       } catch { /* History updates are optional in restricted contexts. */ }
     }
     function wireHistory() {
       if (historyWired || typeof window.addEventListener !== 'function') return;
       historyWired = true;
+      const markNavigated = () => { userNavigated = true; };
+      window.addEventListener('pointerdown', markNavigated, { capture: true, passive: true });
+      window.addEventListener('keydown', markNavigated, { capture: true });
       const restore = event => {
         const state = getState() || {};
         if (!state.me || !state.tabs) return;
@@ -963,7 +971,7 @@
       wireHistory();
       mountClassicSwitcher();
       const currentPanel = document.getElementById('tab-' + currentTab);
-      if (currentTab && (currentPanel || !document.getElementById('tabbodies'))) syncHistory(currentTab);
+      if (currentTab && (currentPanel?.classList?.contains('on') || !document.getElementById('tabbodies'))) syncHistory(currentTab);
       syncCountdowns(currentPanel);
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));

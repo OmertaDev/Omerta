@@ -42,14 +42,18 @@ test('a signed-in player can reach every native screen without a new action or A
  assert.equal(buttons.find(b=>b.dataset.retroTab==='map').attributes['aria-current'],'page');
  state.me=null;layout.render();assert.equal(directory.hidden,true);
 });
-test('default route and explicit classic mode retain the existing shell', () => {
+test('default route activates retro mode while explicit classic mode retains the existing shell', () => {
  const source=fs.readFileSync(file('retro-console.js'),'utf8');
- for(const search of ['', '?ui=classic']){
+ for(const search of ['', '?ui=retro']){
   const root={dataset:{}};
-  const w={};vm.runInNewContext(source,{window:w,document:{documentElement:root},URLSearchParams,location:{search}});
-  const m=w.createOmertaRetroConsole({getState:()=>{throw new Error('classic path must leave gameplay alone')},navigate:()=>assert.fail()});
-  m.render();assert.equal(root.dataset.omertaSkin,undefined);
+  const w={};vm.runInNewContext(source,{window:w,document:{documentElement:root,getElementById:()=>null},URLSearchParams,location:{search}});
+  const m=w.createOmertaRetroConsole({getState:()=>({me:null,tabs:{},currentTab:'start'}),navigate:()=>assert.fail()});
+  m.render();assert.equal(root.dataset.omertaSkin,'retro');
  }
+ const classicRoot={dataset:{}};
+ const cw={};vm.runInNewContext(source,{window:cw,document:{documentElement:classicRoot},URLSearchParams,location:{search:'?ui=classic'}});
+ const cm=cw.createOmertaRetroConsole({getState:()=>{throw new Error('classic path must leave gameplay alone')},navigate:()=>assert.fail()});
+ cm.render();assert.equal(classicRoot.dataset.omertaSkin,undefined);
 });
 
 

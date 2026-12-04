@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "bd7b218845e81784895d3caf740ca1697b50ca1a",
+  "sourceRevision": "fa89cdd8fee46c55239761a94c731c7f91bf5e09",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19591,
-    "edges": 75400,
+    "nodes": 19593,
+    "edges": 75414,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6077,
+      "Commit": 6079,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31821,
+      "CHANGED": 31833,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6077,
+      "HAS_COMMIT": 6079,
       "IMPLEMENTS": 124,
       "IMPORTS": 7769,
       "INHERITS": 47,
@@ -116925,18 +116925,18 @@
       "extension": ".html",
       "bytes": 1420864,
       "lines": 14907,
-      "version": "ba556bd1974f1a9f",
+      "version": "51ebd12b9fd9b031",
       "text": true,
       "provenance": [
         {
           "file": "public/index.html",
           "line": 1,
-          "version": "ba556bd1974f1a9f"
+          "version": "51ebd12b9fd9b031"
         }
       ],
-      "lastChangedAt": "2026-12-04T06:52:56.000Z",
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "4a6f26eabacb337832e552eb3a321bf282049d3d"
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:public/inventory-bond-client.js",
@@ -116992,20 +116992,20 @@
       "path": "public/landing-loader.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 10945,
+      "bytes": 10947,
       "lines": 168,
-      "version": "876efb1406a4a38a",
+      "version": "c81886ddca708be5",
       "text": true,
       "provenance": [
         {
           "file": "public/landing-loader.js",
           "line": 1,
-          "version": "876efb1406a4a38a"
+          "version": "c81886ddca708be5"
         }
       ],
-      "lastChangedAt": "2026-11-30T18:24:48.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "4d65a585a3c749987f8b285844719cc525fe01e8"
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:public/manifest.json",
@@ -117245,20 +117245,20 @@
       "path": "public/retro-console.css",
       "kind": "web-surface",
       "extension": ".css",
-      "bytes": 85094,
-      "lines": 1596,
-      "version": "9123704a65a78e50",
+      "bytes": 85866,
+      "lines": 1609,
+      "version": "a05f882c0d1f166a",
       "text": true,
       "provenance": [
         {
           "file": "public/retro-console.css",
           "line": 1,
-          "version": "9123704a65a78e50"
+          "version": "a05f882c0d1f166a"
         }
       ],
-      "lastChangedAt": "2026-12-03T02:59:47.000Z",
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "c238bd38734222ac7639f9810a5b758c4afea762"
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:public/retro-console.js",
@@ -117268,20 +117268,20 @@
       "path": "public/retro-console.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 59713,
-      "lines": 1023,
-      "version": "009acd816aecb9ea",
+      "bytes": 60175,
+      "lines": 1031,
+      "version": "0bfba6870e07798a",
       "text": true,
       "provenance": [
         {
           "file": "public/retro-console.js",
           "line": 1,
-          "version": "009acd816aecb9ea"
+          "version": "0bfba6870e07798a"
         }
       ],
-      "lastChangedAt": "2026-12-04T03:11:19.000Z",
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "6c70aded3a89cc1f5c5545ffac10d62085386340"
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:public/sale.html",
@@ -117452,20 +117452,20 @@
       "path": "public/sw.js",
       "kind": "web-surface",
       "extension": ".js",
-      "bytes": 5079,
+      "bytes": 5080,
       "lines": 95,
-      "version": "a1ae23c8052c10ff",
+      "version": "6583c8cf8710f3c0",
       "text": true,
       "provenance": [
         {
           "file": "public/sw.js",
           "line": 1,
-          "version": "a1ae23c8052c10ff"
+          "version": "6583c8cf8710f3c0"
         }
       ],
-      "lastChangedAt": "2026-12-03T01:53:30.000Z",
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "9f8d091863666a965a59e54fe9b24873463cf34c"
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:public/ux-clues.css",
@@ -137945,20 +137945,20 @@
       "path": "test/crime-minigame-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 10506,
-      "lines": 153,
-      "version": "fbf172174c77e4d2",
+      "bytes": 10525,
+      "lines": 154,
+      "version": "5eee76e43967b288",
       "text": true,
       "provenance": [
         {
           "file": "test/crime-minigame-browser.js",
           "line": 1,
-          "version": "fbf172174c77e4d2"
+          "version": "5eee76e43967b288"
         }
       ],
-      "lastChangedAt": "2026-11-30T07:57:45.000Z",
-      "lastChangedBy": "Omerta Development",
-      "lastChangedCommit": "4bc8d68f6b5e6035f1bc1b059c4d1d19d57bda1b"
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:test/crime-minigame.js",
@@ -151722,20 +151722,20 @@
       "path": "test/retro-console.test.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 4482,
-      "lines": 71,
-      "version": "afbcdcb86c6a5f5d",
+      "bytes": 4889,
+      "lines": 75,
+      "version": "895949c92847662a",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-console.test.js",
           "line": 1,
-          "version": "afbcdcb86c6a5f5d"
+          "version": "895949c92847662a"
         }
       ],
-      "lastChangedAt": "2026-12-03T01:53:30.000Z",
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "9f8d091863666a965a59e54fe9b24873463cf34c"
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:test/retro-content-desk-browser.js",
@@ -152159,20 +152159,20 @@
       "path": "test/retro-public-boot-browser.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 3782,
+      "bytes": 3784,
       "lines": 62,
-      "version": "72cfaa06fbfa3b13",
+      "version": "c2be4c2975460aa4",
       "text": true,
       "provenance": [
         {
           "file": "test/retro-public-boot-browser.js",
           "line": 1,
-          "version": "72cfaa06fbfa3b13"
+          "version": "c2be4c2975460aa4"
         }
       ],
-      "lastChangedAt": "2026-11-30T18:24:48.000Z",
-      "lastChangedBy": "Dotty",
-      "lastChangedCommit": "4d65a585a3c749987f8b285844719cc525fe01e8"
+      "lastChangedAt": "2026-12-04T19:21:09.000Z",
+      "lastChangedBy": "OmertaDev",
+      "lastChangedCommit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
     },
     {
       "key": "Artifact:test/retro-public-codex-browser.js",
@@ -203148,6 +203148,22 @@
         {
           "commit": "6054288ac70e8e8af68beabe3b738e6ef1ae9e4d",
           "url": "https://github.com/OmertaDev/Omerta/commit/6054288ac70e8e8af68beabe3b738e6ef1ae9e4d"
+        }
+      ]
+    },
+    {
+      "key": "Commit:60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "type": "Commit",
+      "id": "60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "label": "chore(knowledge): refresh generated artifacts for bd7b2188",
+      "title": "chore(knowledge): refresh generated artifacts for bd7b2188",
+      "date": "2026-12-04T15:34:19.000Z",
+      "author": "github-actions[bot]",
+      "url": "https://github.com/OmertaDev/Omerta/commit/60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "provenance": [
+        {
+          "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4",
+          "url": "https://github.com/OmertaDev/Omerta/commit/60577b5a1f06332698d067b287e34d82c4fec6b4"
         }
       ]
     },
@@ -261952,6 +261968,22 @@
       ]
     },
     {
+      "key": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "type": "Commit",
+      "id": "fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "label": "feat(ui): make Retro redesign the default on root with ?ui=classic fallback",
+      "title": "feat(ui): make Retro redesign the default on root with ?ui=classic fallback",
+      "date": "2026-12-04T19:21:09.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "provenance": [
+        {
+          "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+          "url": "https://github.com/OmertaDev/Omerta/commit/fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+        }
+      ]
+    },
+    {
       "key": "Commit:fa8e1459463d73359b80f1ab969b53b07d94a101",
       "type": "Commit",
       "id": "fa8e1459463d73359b80f1ab969b53b07d94a101",
@@ -293671,6 +293703,9 @@
           "commit": "6043999e9840ae86b3167c65e7bcc8c0fd155ca8"
         },
         {
+          "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
+        },
+        {
           "commit": "6105d103ec4055e57cda066a314b9358d7a3c805"
         },
         {
@@ -296749,6 +296784,9 @@
           "commit": "6043999e9840ae86b3167c65e7bcc8c0fd155ca8"
         },
         {
+          "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
+        },
+        {
           "commit": "6105d103ec4055e57cda066a314b9358d7a3c805"
         },
         {
@@ -299825,6 +299863,9 @@
         },
         {
           "commit": "6043999e9840ae86b3167c65e7bcc8c0fd155ca8"
+        },
+        {
+          "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
         },
         {
           "commit": "6105d103ec4055e57cda066a314b9358d7a3c805"
@@ -303716,6 +303757,9 @@
         },
         {
           "commit": "6043999e9840ae86b3167c65e7bcc8c0fd155ca8"
+        },
+        {
+          "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
         },
         {
           "commit": "6105d103ec4055e57cda066a314b9358d7a3c805"
@@ -340816,8 +340860,8 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "bd7b218845e81784895d3caf740ca1697b50ca1a",
-      "currentBranch": "main",
+      "revision": "fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "currentBranch": "retro-ui/default-on-root",
       "defaultBranch": "main",
       "visibility": "public",
       "worktreeDirty": false,
@@ -382545,13 +382589,13 @@
       "type": "TestSuite",
       "id": "test/crime-minigame-browser.js",
       "label": "test/crime-minigame-browser.js",
-      "lines": 153,
-      "version": "fbf172174c77e4d2",
+      "lines": 154,
+      "version": "5eee76e43967b288",
       "provenance": [
         {
           "file": "test/crime-minigame-browser.js",
           "line": 1,
-          "version": "fbf172174c77e4d2"
+          "version": "5eee76e43967b288"
         }
       ]
     },
@@ -391335,13 +391379,13 @@
       "type": "TestSuite",
       "id": "test/retro-console.test.js",
       "label": "test/retro-console.test.js",
-      "lines": 71,
-      "version": "afbcdcb86c6a5f5d",
+      "lines": 75,
+      "version": "895949c92847662a",
       "provenance": [
         {
           "file": "test/retro-console.test.js",
           "line": 1,
-          "version": "afbcdcb86c6a5f5d"
+          "version": "895949c92847662a"
         }
       ]
     },
@@ -391621,12 +391665,12 @@
       "id": "test/retro-public-boot-browser.js",
       "label": "test/retro-public-boot-browser.js",
       "lines": 62,
-      "version": "72cfaa06fbfa3b13",
+      "version": "c2be4c2975460aa4",
       "provenance": [
         {
           "file": "test/retro-public-boot-browser.js",
           "line": 1,
-          "version": "72cfaa06fbfa3b13"
+          "version": "c2be4c2975460aa4"
         }
       ]
     },
@@ -531733,6 +531777,38 @@
       "to": "HistoricalArtifact:test/rc1-game-employment-source-compatibility.js",
       "provenance": {
         "commit": "6054288ac70e8e8af68beabe3b738e6ef1ae9e4d"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
       }
     },
     {
@@ -691281,6 +691357,70 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:public/index.html",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:public/landing-loader.js",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:public/retro-console.css",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:public/retro-console.js",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:public/sw.js",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:test/crime-minigame-browser.js",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:test/retro-console.test.js",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "to": "Artifact:test/retro-public-boot-browser.js",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:fa8e1459463d73359b80f1ab969b53b07d94a101",
       "to": "Artifact:AUDIT-wire-step-four.md",
       "provenance": {
@@ -818844,6 +818984,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:60577b5a1f06332698d067b287e34d82c4fec6b4",
+      "provenance": {
+        "commit": "60577b5a1f06332698d067b287e34d82c4fec6b4"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:6069d4cf471ece4836b0463be551dfb90564a6ce",
       "provenance": {
         "commit": "6069d4cf471ece4836b0463be551dfb90564a6ce"
@@ -848239,6 +848387,14 @@
       "to": "Commit:fa7c6f49e1132e7f9b94947f8b8ca81b0d43646e",
       "provenance": {
         "commit": "fa7c6f49e1132e7f9b94947f8b8ca81b0d43646e"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:fa89cdd8fee46c55239761a94c731c7f91bf5e09",
+      "provenance": {
+        "commit": "fa89cdd8fee46c55239761a94c731c7f91bf5e09"
       }
     },
     {
