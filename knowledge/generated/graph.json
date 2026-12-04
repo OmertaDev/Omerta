@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "6c70aded3a89cc1f5c5545ffac10d62085386340",
+  "sourceRevision": "8661f272159f3aa989064e7bac57495a2e746e46",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19567,
-    "edges": 75256,
+    "nodes": 19569,
+    "edges": 75263,
     "byNodeType": {
       "Artifact": 7067,
       "Command": 321,
-      "Commit": 6053,
+      "Commit": 6055,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5271,
-      "CHANGED": 31711,
+      "CHANGED": 31716,
       "CONTAINS": 7088,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1240,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6053,
+      "HAS_COMMIT": 6055,
       "IMPLEMENTS": 124,
       "IMPORTS": 7764,
       "INHERITS": 47,
@@ -146685,20 +146685,20 @@
       "path": "test/playthrough-truth.js",
       "kind": "test-suite",
       "extension": ".js",
-      "bytes": 3607,
-      "lines": 66,
-      "version": "20c6ee449b421086",
+      "bytes": 3824,
+      "lines": 71,
+      "version": "e08f7860fff1cf8a",
       "text": true,
       "provenance": [
         {
           "file": "test/playthrough-truth.js",
           "line": 1,
-          "version": "20c6ee449b421086"
+          "version": "e08f7860fff1cf8a"
         }
       ],
-      "lastChangedAt": "2026-11-16T08:51:06.000Z",
+      "lastChangedAt": "2026-12-04T05:00:53.000Z",
       "lastChangedBy": "OmertaDev",
-      "lastChangedCommit": "d0f6d9b726733de56ba326c5e87163e63da39db2"
+      "lastChangedCommit": "8661f272159f3aa989064e7bac57495a2e746e46"
     },
     {
       "key": "Artifact:test/population-goods-liquidity.js",
@@ -187168,6 +187168,22 @@
       ]
     },
     {
+      "key": "Commit:36a46d66a5bdceab13374194c9fefe861948b096",
+      "type": "Commit",
+      "id": "36a46d66a5bdceab13374194c9fefe861948b096",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T03:11:42.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/36a46d66a5bdceab13374194c9fefe861948b096",
+      "provenance": [
+        {
+          "commit": "36a46d66a5bdceab13374194c9fefe861948b096",
+          "url": "https://github.com/OmertaDev/Omerta/commit/36a46d66a5bdceab13374194c9fefe861948b096"
+        }
+      ]
+    },
+    {
       "key": "Commit:36ada575a83cd3c33d0ddf3ea71c37973b4aeeb5",
       "type": "Commit",
       "id": "36ada575a83cd3c33d0ddf3ea71c37973b4aeeb5",
@@ -218268,6 +218284,22 @@
         {
           "commit": "865af410b0e47875e6fa138a7d7d2fa1a1ed60b9",
           "url": "https://github.com/OmertaDev/Omerta/commit/865af410b0e47875e6fa138a7d7d2fa1a1ed60b9"
+        }
+      ]
+    },
+    {
+      "key": "Commit:8661f272159f3aa989064e7bac57495a2e746e46",
+      "type": "Commit",
+      "id": "8661f272159f3aa989064e7bac57495a2e746e46",
+      "label": "test(playthrough): isolate regression RNG from Fastify route-setup Math.random calls",
+      "title": "test(playthrough): isolate regression RNG from Fastify route-setup Math.random calls",
+      "date": "2026-12-04T05:00:53.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/8661f272159f3aa989064e7bac57495a2e746e46",
+      "provenance": [
+        {
+          "commit": "8661f272159f3aa989064e7bac57495a2e746e46",
+          "url": "https://github.com/OmertaDev/Omerta/commit/8661f272159f3aa989064e7bac57495a2e746e46"
         }
       ]
     },
@@ -292777,6 +292809,9 @@
           "commit": "3680ef8dbcaf2d999a901162208ad304f3a59abc"
         },
         {
+          "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+        },
+        {
           "commit": "36b737e4e28237323cf2a95680ef0a4125a7dcc6"
         },
         {
@@ -295819,6 +295854,9 @@
           "commit": "3680ef8dbcaf2d999a901162208ad304f3a59abc"
         },
         {
+          "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+        },
+        {
           "commit": "36b737e4e28237323cf2a95680ef0a4125a7dcc6"
         },
         {
@@ -298859,6 +298897,9 @@
         },
         {
           "commit": "3680ef8dbcaf2d999a901162208ad304f3a59abc"
+        },
+        {
+          "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
         },
         {
           "commit": "36b737e4e28237323cf2a95680ef0a4125a7dcc6"
@@ -302705,6 +302746,9 @@
         },
         {
           "commit": "3680ef8dbcaf2d999a901162208ad304f3a59abc"
+        },
+        {
+          "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
         },
         {
           "commit": "36b737e4e28237323cf2a95680ef0a4125a7dcc6"
@@ -340255,7 +340299,7 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "6c70aded3a89cc1f5c5545ffac10d62085386340",
+      "revision": "8661f272159f3aa989064e7bac57495a2e746e46",
       "currentBranch": "retro-ui/complete-redesign",
       "defaultBranch": "main",
       "visibility": "public",
@@ -387489,13 +387533,13 @@
       "type": "TestSuite",
       "id": "test/playthrough-truth.js",
       "label": "test/playthrough-truth.js",
-      "lines": 66,
-      "version": "20c6ee449b421086",
+      "lines": 71,
+      "version": "e08f7860fff1cf8a",
       "provenance": [
         {
           "file": "test/playthrough-truth.js",
           "line": 1,
-          "version": "20c6ee449b421086"
+          "version": "e08f7860fff1cf8a"
         }
       ]
     },
@@ -485368,6 +485412,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:36a46d66a5bdceab13374194c9fefe861948b096",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:36a46d66a5bdceab13374194c9fefe861948b096",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:36a46d66a5bdceab13374194c9fefe861948b096",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:36a46d66a5bdceab13374194c9fefe861948b096",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:36ada575a83cd3c33d0ddf3ea71c37973b4aeeb5",
       "to": "Artifact:src/agentgateway.js",
       "provenance": {
@@ -567508,6 +567584,14 @@
       "to": "Artifact:test/ux-tools-browser.js",
       "provenance": {
         "commit": "865af410b0e47875e6fa138a7d7d2fa1a1ed60b9"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:8661f272159f3aa989064e7bac57495a2e746e46",
+      "to": "Artifact:test/playthrough-truth.js",
+      "provenance": {
+        "commit": "8661f272159f3aa989064e7bac57495a2e746e46"
       }
     },
     {
@@ -809411,6 +809495,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:36a46d66a5bdceab13374194c9fefe861948b096",
+      "provenance": {
+        "commit": "36a46d66a5bdceab13374194c9fefe861948b096"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:36ada575a83cd3c33d0ddf3ea71c37973b4aeeb5",
       "provenance": {
         "commit": "36ada575a83cd3c33d0ddf3ea71c37973b4aeeb5"
@@ -824958,6 +825050,14 @@
       "to": "Commit:865af410b0e47875e6fa138a7d7d2fa1a1ed60b9",
       "provenance": {
         "commit": "865af410b0e47875e6fa138a7d7d2fa1a1ed60b9"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:8661f272159f3aa989064e7bac57495a2e746e46",
+      "provenance": {
+        "commit": "8661f272159f3aa989064e7bac57495a2e746e46"
       }
     },
     {
