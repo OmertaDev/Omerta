@@ -112,6 +112,36 @@
   }
   @media (max-width: 380px) { .deed-districts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .sale-progress__fill { transition: none; } }
+
+  .public-deed-guide { scroll-margin-top: 76px; margin: 28px 0; border: 1px solid #8d8057; border-top: 3px double #c4ab72; border-radius: 6px; background: #20261c; color: #f2e4c1; padding: clamp(14px, 3vw, 25px); }
+  .public-deed-guide:focus-visible { outline: 2px solid #ddf2a5; outline-offset: 3px; }
+  .public-deed-guide header h2 { margin: 4px 0 12px; font-size: clamp(24px, 4vw, 36px); }
+  .public-deed-guide ol { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); list-style: none; padding: 0; margin: 0; gap: 8px; }
+  .public-deed-guide li { display: flex; gap: 8px; padding: 11px; border: 1px solid #776448; border-radius: 4px; background: #2d3123; }
+  .public-deed-guide li > span { color: #d6eca1; font: 700 12px/1.4 ui-monospace, monospace; }
+  .public-deed-guide li h3 { margin: 0 0 5px; font-size: 15px; }
+  .public-deed-guide li p { margin: 0; color: #e1d3b1; font-size: 13px; line-height: 1.45; }
+  @media (max-width: 680px) { .public-deed-guide ol { grid-template-columns: 1fr; } }
+  body.public-page { background: radial-gradient(circle at 18% 0%, #16241d 0%, #0b0e0d 54%, #070908 100%); color: #e9e4d5; }
+  .public-nav { background: rgba(13, 18, 16, .94); border-bottom: 1px solid #3c4a43; }
+  .public-nav__brand { color: #7ef29a; font-family: var(--om-font-data); letter-spacing: .16em; }
+  .public-nav__cta { background: linear-gradient(180deg, #e0bd72, #b98f3d); border: 1px solid #f0cf88; color: #110d07; font-weight: 700; }
+  .sale-sections { border-bottom-color: #3c4a43; }
+  .sale-kicker { color: #7ef29a; }
+  .sale-title span, .sale-step__number, .sale-percent { color: #e0bd72; }
+  .sale-panel, .deed-card { background: linear-gradient(180deg, #171f1c 0%, #101513 100%); border: 1px solid #4d5e55; border-top: 3px solid #cda653; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 40px rgba(0, 0, 0, .55); }
+  .sale-panel__head, .sale-metrics, .sale-metrics > div, .sale-faq details, .sale-faq { border-color: #313d37; }
+  .sale-status { background: #0c110f; border-color: #4d5e55; color: #e0bd72; }
+  .sale-status[data-status="live"] { color: #7ef29a; border-color: #3fa95d; }
+  .sale-progress { background: #0a0e0c; border: 1px solid #3c4a43; }
+  .sale-progress__fill { background: linear-gradient(90deg, #3fa95d, #e0bd72); }
+  .sale-action { background: linear-gradient(180deg, #e0bd72, #b88c3a); border-color: #f0cf88; color: #110d07; }
+  .sale-action:disabled { background: #18201c; border-color: #3c4a43; color: #a7b4ac; }
+  .sale-steps li { background: #131917; border: 1px solid #313d37; padding: 16px; }
+  .deed-districts button { background: #131917; border-color: #3c4a43; }
+  .deed-districts button[aria-pressed="true"] { border-color: #7ef29a; box-shadow: 0 0 0 1px #7ef29a; }
+  .sale-guide, .deed-mint, .sale-foot { border-top-color: #3c4a43; }
+  @media (max-width: 540px) { .sale-steps li { padding-left: 44px; } .sale-step__number { left: 16px; top: 18px; } }
 </style>
 </head>
 <body class="public-page">
@@ -206,8 +236,17 @@
       <button class="sale-action" id="deed-pending" type="button" disabled>Deed mint coming soon</button>
       <a class="sale-action" id="deed-link" hidden target="_blank" rel="noopener noreferrer">Open Deed mint <span class="sale-sr-only">(opens in a new tab)</span></a>
       <p class="sale-message" id="deed-message" role="status">Mint availability and wallet steps will appear here when connected.</p>
-      <a class="deed-discover" href="/">Explore gameplay properties in the city <span aria-hidden="true">↗</span></a>
+      <a class="deed-discover" href="#deed-gameplay">How gameplay Deeds work</a>
     </div>
+  </section>
+  <section class="public-deed-guide" id="deed-gameplay" aria-labelledby="deed-gameplay-title" tabindex="-1">
+    <header><p class="sale-kicker">Property records / Gameplay</p><h2 id="deed-gameplay-title">From case file to Deed</h2></header>
+    <ol>
+      <li><span aria-hidden="true">01</span><div><h3>Make level 25</h3><p>Play the city and build your street reputation. Level 25 opens eligibility; it does not grant a Deed on its own.</p></div></li>
+      <li><span aria-hidden="true">02</span><div><h3>Follow the property case</h3><p>Open Street Deeds in the signed-in game. An eligible investigation or qualifying quest can lead to a gameplay claim.</p></div></li>
+      <li><span aria-hidden="true">03</span><div><h3>Check the claim and mint separately</h3><p>A gameplay claim does not mint an NFT. Mint availability is listed above; this guide does not open minting or deliver rewards.</p></div></li>
+    </ol>
+    <a class="deed-discover" href="/#district-atlas">Preview the city districts</a>
   </section>
   <section class="sale-faq" aria-labelledby="sale-faq-title">
     <h2 id="sale-faq-title">BEFORE THE OPENING</h2>

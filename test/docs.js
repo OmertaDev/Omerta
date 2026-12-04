@@ -1248,9 +1248,9 @@ console.log(`✅ docs test passed — every number in SPEC.md's size table check
   const mdEnd = wikiMd.indexOf('\n## ', mdStart);
   const mdRisk = wikiMd.slice(mdStart, mdEnd > 0 ? mdEnd : undefined);
 
-  const webStart = wikiWeb.indexOf("id: 'risks'");
+  const webStart = wikiWeb.indexOf('<section id="risks"');
   assert(webStart > 0, 'public/wiki.html has lost its Risk Factors section');
-  const webEnd = wikiWeb.indexOf('{ id:', webStart + 10);
+  const webEnd = wikiWeb.indexOf('</section>', webStart);
   const webRisk = wikiWeb.slice(webStart, webEnd > 0 ? webEnd : undefined)
     .replace(/<[^>]+>/g, '');  // markup-free, so a <b> split can never hide a phrase
 

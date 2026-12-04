@@ -602,28 +602,30 @@ export function deedPlateSvg({ name, district, districtName: dn, rank } = {}) {
 export function deedPage(deed, { gameUrl } = {}) {
   const url = String(gameUrl || 'https://www.omerta.fun');
   if (!deed) {
-    return `<!doctype html><meta charset="utf-8"><title>A Street of OMERTÀ</title>
-<body style="background:#0c0b0d;color:#c9c3d0;font-family:Georgia,serif;text-align:center;padding:80px">
-<h1 style="color:#f4f1ea">A Street of OMERTÀ</h1><p>This deed has no current on-chain record.</p>
-<p><a href="${esc(url)}" style="color:#c99">Enter the city →</a></p></body>`;
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A Street of OMERTÀ</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 0%,#16241d 0%,#0b0e0d 55%,#070908 100%);color:#e9e4d5;font-family:Georgia,serif}main{width:min(100%,560px);padding:32px 24px;background:#131816;border:1px solid #4d5e55;border-top:3px solid #cda653;text-align:center;box-shadow:0 18px 40px rgba(0,0,0,.55)}.kicker{margin:0 0 10px;color:#7ef29a;font:700 12px/1.4 ui-monospace,monospace;letter-spacing:.16em;text-transform:uppercase}h1{margin:0 0 12px;color:#f3ecd8;letter-spacing:.04em}p{color:#c9c0b1;line-height:1.6}a{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:0 18px;border:1px solid #f0cf88;background:linear-gradient(180deg,#e0bd72,#b88c3a);color:#110d07;font:700 13px/1 ui-monospace,monospace;letter-spacing:.08em;text-decoration:none;text-transform:uppercase}a:focus-visible{outline:2px solid #7ef29a;outline-offset:4px}</style></head>
+<body><main><p class="kicker">OMERTÀ · DEED RECORD</p><h1>A Street of OMERTÀ</h1><p>This deed has no current on-chain record.</p>
+<p><a href="${esc(url)}">Enter the city →</a></p></main></body></html>`;
   }
   const rows = (deed.history || []).slice(0, 20).map((e) =>
-    `<li><b style="color:hsl(280,20%,70%)">${esc(e.kind)}</b>: ${esc(e.detail || '')}</li>`).join('');
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(deed.name)} · OMERTÀ</title>
+    `<li><b>${esc(e.kind)}</b><span>${esc(e.detail || '')}</span></li>`).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(deed.name)} · OMERTÀ</title>
 <meta property="og:title" content="${esc(deed.name)} · a Street of OMERTÀ">
 <meta property="og:description" content="${esc(deed.districtName || deed.district)} · ${esc(deed.rank)}. Property with a history.">
-<body style="background:#0c0b0d;color:#c9c3d0;font-family:Georgia,serif;max-width:720px;margin:0 auto;padding:48px 20px">
-<div class="deed-art" style="max-width:620px;margin:0 auto 32px;line-height:0"><style>.deed-art svg{display:block;width:100%;height:auto}</style>${deedPlateSvg(deed)}</div>
-<div style="text-align:center;border-bottom:1px solid #2a2530;padding-bottom:24px">
-  <h1 style="color:#f4f1ea;letter-spacing:2px;text-transform:uppercase;margin:0">${esc(deed.name)}</h1>
-  <p style="color:#8a8290;letter-spacing:4px;text-transform:uppercase;margin:8px 0">${esc(deed.districtName || deed.district)}</p>
-  <p style="color:#a99;font-style:italic">${esc(deed.rank)}</p>
+<style>*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 18% 0%,#16241d 0%,#0b0e0d 55%,#070908 100%);color:#e9e4d5;font-family:Georgia,serif;padding:28px 16px 56px}main{max-width:740px;margin:0 auto;padding:24px;background:#131816;border:1px solid #4d5e55;border-top:3px solid #cda653;box-shadow:0 18px 40px rgba(0,0,0,.55)}.deed-art{max-width:620px;margin:0 auto 24px;line-height:0;border:1px solid #3c4a43;background:#0b0e0d;padding:8px}.deed-art svg{display:block;width:100%;height:auto}.deed-head{text-align:center;border-bottom:1px solid #313d37;padding-bottom:20px;margin-bottom:20px}.kicker{margin:0 0 8px;color:#7ef29a;font:700 11px/1.4 ui-monospace,monospace;letter-spacing:.16em;text-transform:uppercase}.deed-head h1{color:#f3ecd8;letter-spacing:2px;text-transform:uppercase;margin:0;font-size:clamp(26px,5vw,38px)}.deed-dist{color:#e0bd72;font:600 13px/1.5 ui-monospace,monospace;letter-spacing:3px;text-transform:uppercase;margin:8px 0 4px}.deed-rank{color:#c9c0b1;font-style:italic;margin:0}h2{color:#e0bd72;font:700 13px/1.4 ui-monospace,monospace;letter-spacing:2px;text-transform:uppercase;margin:0 0 12px}ul{list-style:none;padding:0;margin:0;border-top:1px solid #2b3530}li{display:flex;flex-wrap:wrap;gap:8px;padding:10px 4px;border-bottom:1px solid #2b3530;color:#d6d0c2;line-height:1.5}li b{color:#7ef29a;font:700 12px/1.5 ui-monospace,monospace;text-transform:uppercase}.cta{text-align:center;margin-top:28px}.cta a{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border:1px solid #f0cf88;background:linear-gradient(180deg,#e0bd72,#b88c3a);color:#110d07;font:700 13px/1 ui-monospace,monospace;letter-spacing:2px;text-decoration:none;text-transform:uppercase}.cta a:focus-visible{outline:2px solid #7ef29a;outline-offset:4px}.foot{text-align:center;color:#9ea9a2;font-size:13px;margin:18px 0 0}</style></head>
+<body><main>
+<div class="deed-art">${deedPlateSvg(deed)}</div>
+<div class="deed-head">
+  <p class="kicker">OMERTÀ · STREET DEED CASE FILE</p>
+  <h1>${esc(deed.name)}</h1>
+  <p class="deed-dist">${esc(deed.districtName || deed.district)}</p>
+  <p class="deed-rank">${esc(deed.rank)}</p>
 </div>
-<h2 style="color:#c9c3d0;font-size:18px;letter-spacing:2px;text-transform:uppercase">This block's history</h2>
-<ul style="line-height:1.9;color:#b0aab8">${rows || '<li>Nothing has happened here yet.</li>'}</ul>
-<p style="text-align:center;margin-top:40px"><a href="${esc(url)}" style="color:#c99;letter-spacing:2px">ENTER THE CITY →</a></p>
-<p style="text-align:center;color:#555;font-size:13px">Players write this street's history. Buyers and sellers set the deed's price.</p>
-</body>`;
+<h2>This block's history</h2>
+<ul>${rows || '<li><span>Nothing has happened here yet.</span></li>'}</ul>
+<p class="cta"><a href="${esc(url)}">ENTER THE CITY →</a></p>
+<p class="foot">Players write this street's history. Buyers and sellers set the deed's price.</p>
+</main></body></html>`;
 }
 
 // THE GREAT STREETS — the status leaderboard, ranked by a deed's legend (renown). Two flat queries +

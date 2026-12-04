@@ -32,7 +32,8 @@ const planData = payload => encodeFunctionData({ abi: planAbi, functionName: pay
   args: payload.action === 'approve' ? [contracts.module, 600000000000000000n]
     : payload.action === 'salvage' ? [profileId, BigInt(payload.args.tokenId)]
       : payload.action === 'harden' ? [profileId, BigInt(payload.args.batches)] : [profileId] });
-const artifacts = path.resolve('output/native-garage-ui');
+const retro = process.env.OMERTA_TEST_RETRO_GARAGE === '1';
+const artifacts = path.resolve(retro ? 'output/retro-garage-ui' : 'output/native-garage-ui');
 fs.mkdirSync(artifacts, { recursive: true });
 const app = await buildServer(), faults = [], checks = [];
 let browser;
@@ -96,6 +97,13 @@ try {
   await app.listen({ host: '127.0.0.1', port: 0 });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   browser = await chromium.launch({ executablePath, headless: true });
+  async function go(page, tab) {
+    if (!retro) return page.locator('#tab-control-' + tab).evaluate(node => node.click());
+    const directory = page.locator('#retro-city-directory');
+    await directory.locator('summary').click();
+    await directory.locator('[data-retro-tab="' + tab + '"]').click();
+    await page.locator('#screen-main[data-retro-surface="' + tab + '"]').waitFor();
+  }
   async function open({ enabled = true, migrated = true, mobile = false, address = A, chain = chainId } = {}) {
     const fixture = { enabled, migrated, confirmed: false, approved: false, receiptStatus: 'pending', calls: [], prepares: [], reads: 0,
       actions: ['requestGta', 'approve', 'harden', 'craft'], cars: [] };
@@ -138,12 +146,16 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', error => faults.push(error.stack || error.message));
-    await page.goto(base, { waitUntil: 'domcontentloaded' });
+    await page.goto(retro ? base + '/?ui=retro' : base, { waitUntil: 'domcontentloaded' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.evaluate(() => document.querySelectorAll('.modal-bg:not(.hidden)').forEach(node => node.classList.add('hidden')));
-    if (!migrated) await page.locator('#tab-control-garage').evaluate(node => node.click());
+    if (!migrated) await go(page, 'garage');
     await page.locator('#native-garage').waitFor();
     return { page, fixture, context };
+  }
+  async function close(context) {
+    await context.unrouteAll({ behavior: 'wait' });
+    await context.close();
   }
   async function chooseWallet(page) {
     const picker = page.locator('#walletpick:not(.hidden)');
@@ -170,7 +182,7 @@ try {
   assert.equal(disabledLane.fixture.calls.length, 0, 'disabled lane never asks for a wallet');
   assert.equal(disabledLane.fixture.prepares.length, 0);
   check('disabled by default and separate city lane');
-  await disabledLane.context.close();
+  await close(disabledLane.context);
 
   const migratedLane = await open();
   await action(migratedLane.page, 'requestGta').waitFor();
@@ -180,14 +192,14 @@ try {
   assert.equal(await migratedLane.page.locator('#tab-garage [data-ux-progression="context-trades"]').count(), 0, 'native GTA does not promise SQL mastery gains');
   assert.doesNotMatch(await migratedLane.page.locator('#tab-garage').innerText(), /Frozen SQL car/);
   assert.match(await migratedLane.page.locator('.ng-energy').innerText(), /66/);
-  await migratedLane.page.locator('#tab-control-start').evaluate(node => node.click());
+  await go(migratedLane.page, 'start');
   await migratedLane.page.locator('.strategy-current-order button').waitFor();
   assert.match(await migratedLane.page.locator('.strategy-current-order').innerText(), /onchain garage/i);
   await migratedLane.page.locator('.strategy-current-order button').click();
   await migratedLane.page.locator('#tab-garage.on #native-garage').waitFor();
   await migratedLane.page.screenshot({ path: path.join(artifacts, 'desktop.png'), fullPage: true });
   check('migrated shell lands in chain garage and avoids stale SQL ownership');
-  await migratedLane.context.close();
+  await close(migratedLane.context);
 
   const rejected = await open();
   await action(rejected.page, 'requestGta').waitFor();
@@ -199,7 +211,7 @@ try {
   assert.equal(await pendingStored(rejected.page), false, 'explicit rejection does not leave a broadcast pending record');
   assert.equal(await rejected.page.locator('.ng-fleet [data-ng-car]').count(), 0);
   check('existing picker and explicit wallet rejection');
-  await rejected.context.close();
+  await close(rejected.context);
 
   const wrongWallet = await open({ address: B });
   await action(wrongWallet.page, 'requestGta').waitFor();
@@ -209,7 +221,7 @@ try {
   assert.match(await wrongWallet.page.locator('#native-garage [role="alert"]').innerText(), /wallet|account|address/i);
   assert.equal(sent(wrongWallet.fixture).length, 0, 'wrong wallet cannot send the plan');
   check('wrong selected wallet is visible and cannot send');
-  await wrongWallet.context.close();
+  await close(wrongWallet.context);
 
   const wrongChain = await open({ chain: 1 });
   await action(wrongChain.page, 'requestGta').waitFor();
@@ -220,7 +232,7 @@ try {
   assert.match(await wrongChain.page.locator('#native-garage [role="alert"]').innerText(), /chain|network/i);
   assert.equal(sent(wrongChain.fixture).length, 0);
   check('wrong network cannot send');
-  await wrongChain.context.close();
+  await close(wrongChain.context);
 
   const changedSession = await open();
   await action(changedSession.page, 'requestGta').waitFor();
@@ -236,7 +248,7 @@ try {
   assert.equal(sent(changedSession.fixture).length, 0, 'expired session cannot reuse selectedWallet while wallet access is pending');
   assert.equal(changedSession.fixture.prepares.length, 0);
   check('session expiration invalidates an in-flight wallet selection');
-  await changedSession.context.close();
+  await close(changedSession.context);
 
   const salvage = await open();
   salvage.fixture.cars = [{ tokenId: '7', owner: A, modelIndex: 0, modelName: 'Junker', trimName: 'Stock', damage: 17, rarityName: 'Common' }];
@@ -257,7 +269,7 @@ try {
   assert.equal(await salvage.page.locator('[data-ng-car="7"]').count(), 0);
   assert.equal(sent(salvage.fixture).length, 1);
   check('hash pending confirmation and authoritative refetch without optimistic credits');
-  await salvage.context.close();
+  await close(salvage.context);
 
   const approval = await open();
   approval.fixture.scrap = '4';
@@ -274,15 +286,15 @@ try {
   assert.equal(sent(approval.fixture).length, 1, 'approval never auto-sends hardening');
   assert.equal(approval.fixture.plan.to, contracts.omr);
   check('exact OMR approval remains distinct from paid hardening');
-  await approval.context.close();
+  await close(approval.context);
 
   const recovery = await open();
   await action(recovery.page, 'requestGta').waitFor();
   await action(recovery.page, 'requestGta').click();
   await chooseWallet(recovery.page);
   await submittedStored(recovery.page);
-  await recovery.page.locator('#tab-control-start').evaluate(node => node.click());
-  await recovery.page.locator('#tab-control-garage').evaluate(node => node.click());
+  await go(recovery.page, 'start');
+  await go(recovery.page, 'garage');
   await recovery.page.locator('#native-garage [data-ng-status]').waitFor();
   assert.equal(sent(recovery.fixture).length, 1, 'tab navigation never resends');
   await recovery.page.reload({ waitUntil: 'domcontentloaded' });
@@ -294,10 +306,17 @@ try {
   await recovery.page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('omerta:native-garage:v1:')));
   assert.equal(sent(recovery.fixture).length, 1);
   check('pending transaction survives tab navigation and reload without replay');
-  await recovery.context.close();
+  await close(recovery.context);
 
   const mobile = await open({ mobile: true });
   await action(mobile.page, 'requestGta').waitFor();
+  if (retro) {
+    const energy = await mobile.page.locator('.ng-energy').evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(energy, 'rgb(19, 28, 18)', 'energy uses the retro instrument panel');
+    const target = await action(mobile.page, 'requestGta').boundingBox();
+    assert.ok(target?.height >= 44, 'boost is a phone-sized target');
+    check('retro instrument and minimum action height');
+  }
   await mobile.page.screenshot({ path: path.join(artifacts, 'mobile.png'), fullPage: true });
   mobile.fixture.cars = [{ tokenId: '9', owner: A, modelIndex: 0, modelName: '<img src=x onerror="window.nativeXss=1">', trimName: '<svg onload="window.nativeXss=2">', damage: 2, rarityName: 'Common' }];
   await mobile.page.locator('[data-ng-refresh]').click();
@@ -309,7 +328,7 @@ try {
   assert.ok(dimensions.scroll <= dimensions.width + 1, `mobile overflow: ${JSON.stringify(dimensions)}`);
   await mobile.page.screenshot({ path: path.join(artifacts, 'security-xss.png'), fullPage: true });
   check('mobile layout and chain strings render as text');
-  await mobile.context.close();
+  await close(mobile.context);
   assert.deepEqual(faults, [], 'browser has no uncaught page errors');
   console.log(`PASS native garage browser: ${checks.length} groups`);
 } catch (error) {
@@ -321,6 +340,7 @@ try {
   throw error;
 } finally {
   fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ checks, faults }, null, 2) + '\n');
+  for (const context of browser?.contexts() ?? []) await context.unrouteAll({ behavior: 'wait' });
   await browser?.close();
   await app.close();
 }

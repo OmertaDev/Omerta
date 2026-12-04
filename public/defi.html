@@ -323,9 +323,30 @@
     .signal, .pill::before { forced-color-adjust: none; }
     .control.primary { border: 2px solid ButtonText; }
   }
+  /* Public Capital Desk: status first, financial actions stay separate. */
+  .defi-public { color:#e8efdc; background:radial-gradient(ellipse at 43% 1%,#202a1d 0,transparent 50%),repeating-linear-gradient(0deg,#0b100b 0 3px,#0d120d 3px 4px); }
+  .defi-public [data-desk-enhanced][hidden] { display:none; }
+  .defi-public .public-nav { background:linear-gradient(#292e27,#111711);border-bottom:1px solid #616949; }
+  .defi-public h1 { color:#c5ed79;max-width:none;letter-spacing:.025em; }
+  .defi-hero { align-items:stretch; gap:clamp(14px,3vw,40px);padding:clamp(16px,4vw,40px);border:1px solid #62714a;border-top:3px solid #9ba86c;box-shadow:inset 0 0 0 3px #252e20,0 8px 28px #0006;background:repeating-linear-gradient(0deg,#111b12 0 3px,#152015 3px 4px); }
+  .hero-file { align-self:center;margin:0;background:linear-gradient(135deg,#2a3325,#171e17);border-color:#637351; }
+  .hero-file::after { display:none; }
+  .desk-activation { color:#cdd7be;font-size:.9em;margin:14px 0 0; }
+  .desk-activation strong { color:#edd189; }
+  .desk-links { display:flex;flex-wrap:wrap;gap:6px;margin:17px 0; }
+  .desk-links a { min-height:44px;display:inline-flex;align-items:center;padding:5px 11px;border:1px solid #627052;border-top-color:#879776;background:linear-gradient(#2b3428,#191f18);color:#e5efd9;font:700 11px/1.2 var(--om-font-data);text-transform:uppercase;letter-spacing:.05em;text-decoration:none; }
+  .desk-links a:hover { background:#2c3b25;color:#d4ff93; }
+  .desk-noscript,.snapshot-bar { border:1px solid #637351;padding:11px 13px;background:#181f17; }
+  .defi-public :is(a,button):focus-visible { outline:2px solid #f0d696;outline-offset:3px; }
+  #live-status { scroll-margin-top:86px; }
+  .defi-public .metric__note { color:#aebba4; }
+  .defi-public .section-head h2 { color:#c5ed79; }
+  .defi-public .panel,.defi-public .metrics { background:#181f17;border-color:#58664a; }
+  @media(max-width:500px){ .defi-shell { width:calc(100% - 26px);padding-top:18px; } .defi-hero h1 { font-size:clamp(31px,10vw,45px); } .desk-links a { flex:1 1 auto;justify-content:center; } .snapshot-bar .control { white-space:normal;text-align:center; } }
+  @media(forced-colors:active){ .defi-hero,.desk-links a,.snapshot-bar { border-color:CanvasText;box-shadow:none; } }
 </style>
 </head>
-<body class="public-page">
+<body class="public-page defi-public">
 <a class="skip-link" href="#main">Skip to the Capital Desk</a>
 <nav class="public-nav" aria-label="Primary">
   <a class="public-nav__brand" href="/">OMERTÀ</a>
@@ -346,25 +367,19 @@
       <p class="eyebrow">On-chain capital · chain snapshot</p>
       <h1 id="page-title">THE CAPITAL DESK</h1>
       <p class="lede">One ledger for protocol reserves, deployed contracts, market health, and fee destinations. Public figures are read-only. Wallet transactions remain yours to review and sign.</p>
-      <p>Your deed is your RWA vault. Mint your deed to receive eligible RWA distributions funded by the protocol’s tax share. When distributions are active, assets are delivered to the on-chain vault attached to your deed. Your share depends on qualifying gameplay and available funding. Optional deed upgrades change future reward weight within the same funded pool; baseline qualification requires no paid activation. <a href="/wiki#brokers">Read the deed and distribution rules</a>.</p>
+      <p class="desk-activation"><strong>Launch features are separate.</strong> Deed minting, funded stock-token delivery, and ETH reward claims each depend on their own launch checks. The figures below do not open any of them. <a href="/sale">Check the sale and Deed guide</a> or <a href="/wiki#brokers">read distribution rules</a>.</p>
     </div>
     <dl class="hero-file" aria-label="Deployment status">
-      <div class="hero-file__line"><dt>Network</dt><dd id="hero-network">Waiting for the ledger</dd></div>
+      <div class="hero-file__line"><dt>Network</dt><dd id="hero-network">Not yet observed</dd></div>
       <div class="hero-file__line"><dt>Lifecycle</dt><dd id="hero-phase">—</dd></div>
       <div class="hero-file__line"><dt>Observed</dt><dd id="hero-observed">—</dd></div>
       <div class="hero-file__line"><dt>Block</dt><dd id="hero-block">—</dd></div>
     </dl>
   </section>
 
-  <section class="section" aria-labelledby="genesis-terms-title">
-    <div class="section-head"><h2 id="genesis-terms-title">Genesis &amp; market terms</h2><p>Approved terms; deployment, funding and activation are verified separately.</p></div>
-    <p>One five-day ETH/OMR auction on Robinhood Chain is open to character NFT holders once launch verification clears. Paid and free-credit NFTs qualify, with no individual allocation caps. The verified auction contract’s opening and closing blocks determine when bids are accepted. Check the published auction status for timing.</p>
-    <p>The 100M OMR allocation is 40M for the sale, 20M for initial liquidity and 40M retained in the Safe for later bond activation. Unsold auction tokens return to the Safe and are accounted separately. The successful-raise minimum is 10 ETH, with a starting floor corresponding approximately to 10 ETH for all 40M offered tokens.</p>
-    <p>50% of accepted ETH funds liquidity with the 20M token allocation, subject to tightly bounded rounding. The pool's opening price follows these funded amounts independently of the final auction price and can be lower. All remaining accepted ETH goes to the Safe's Family Yield treasury; this does not activate game reward conversion or payouts. After successful closure, exit your bid and claim filled tokens without waiting for LP migration. Completed purchases are final; unused bid ETH is returned.</p>
-    <p>The current source configures a fixed 3.5% base fee on buys and sells, split 1.27% developer, 0.51% RWA, 0.76% community and 0.96% POL, with rounding remainder assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. A sell-pressure surcharge is capped at 0.5%, for a maximum protocol charge of 4.5%; LP fees and network gas are additional. The restricted manager collects the base and rewards; the Hook avoids collecting them twice. The planned genesis pool uses a separate static 0.3% LP fee, with opening buy charges and caps disabled. Deployed rates and recipients are fixed; there is no Committee or Safe fee-change queue. Production trading remains inactive and requires verified deployment, sealed-token funding and launch approval. Read the <a href="/wiki#genesis">auction terms</a> and <a href="/wiki#committee-tax">fixed fee policy</a>; <a href="/">check your wallet's live sale status</a> before bidding.</p>
-  </section>
-
-  <div class="snapshot-bar">
+  <nav class="desk-links" aria-label="Capital Desk sections"><a href="#live-status" data-desk-enhanced hidden>Snapshot</a><a href="#release-readiness" data-desk-enhanced hidden>Readiness</a><a href="#contract-directory" data-desk-enhanced hidden>Contracts</a><a href="#desk-wallet" data-desk-enhanced hidden>Wallet</a><a href="#market-terms">Market terms</a></nav>
+  <noscript><div class="desk-noscript"><b>JavaScript is off.</b> Live figures and wallet controls are not shown. The <a href="#market-terms">planned market terms</a> and <a href="/sale">sale and Deed guide</a> are still available.</div></noscript>
+  <div class="snapshot-bar" id="live-status" data-desk-enhanced hidden>
     <div class="snapshot-state" role="status" aria-live="polite">
       <span class="signal" id="snapshot-signal" aria-hidden="true"></span>
       <span class="status-copy"><b id="snapshot-title">Opening the public ledger</b><span id="snapshot-detail">Reading a protocol snapshot…</span></span>
@@ -372,6 +387,7 @@
     <button class="control" type="button" id="refresh">Refresh snapshot</button>
   </div>
   <div class="notice" id="load-error" role="alert"></div>
+  <div data-desk-enhanced hidden>
 
   <section class="section" aria-labelledby="metrics-title">
     <div class="section-head"><h2 id="metrics-title">RESERVES &amp; MARKET</h2><p>The server reports these figures for the displayed snapshot. A dash means the measurement was not published.</p></div>
@@ -383,7 +399,7 @@
     </div>
   </section>
 
-  <section class="section" aria-labelledby="readiness-title">
+  <section class="section" id="release-readiness" aria-labelledby="readiness-title">
     <div class="section-head"><h2 id="readiness-title">LIFECYCLE &amp; READINESS</h2><p id="readiness-copy">Deployment, verification and activation are checked separately.</p></div>
     <div class="readiness" id="readiness" aria-busy="true">
       <article class="stage" data-index="01"><h3>Runtime code</h3><p>Checking the canonical deployment.</p></article>
@@ -394,7 +410,7 @@
     </div>
   </section>
 
-  <section class="section" aria-labelledby="contracts-title">
+  <section class="section" id="contract-directory" aria-labelledby="contracts-title">
     <div class="section-head"><h2 id="contracts-title">CONTRACT DIRECTORY</h2><p>Published contract addresses, verification results and operating status.</p></div>
     <div class="panel" id="contracts" aria-busy="true"><div class="panel-empty">Reading the deployment registry…</div></div>
   </section>
@@ -407,7 +423,7 @@
     </div>
   </section>
 
-  <section class="section" aria-labelledby="wallet-title">
+  <section class="section" id="desk-wallet" aria-labelledby="wallet-title">
     <div class="section-head"><h2 id="wallet-title">YOUR WALLET</h2><p>Connect your wallet to review available actions. For an inventory bond, open the Capital Desk in <a href="/">the game</a> and use the note ID from your purchase receipt. For an older numeric bond ID, claim from the contract that issued it.</p></div>
     <div class="panel wallet-panel">
       <aside class="wallet-sidebar">
@@ -434,6 +450,16 @@
     <div class="section-head"><h2 id="evidence-title">VERIFICATION RECORD</h2><p>Deployment evidence, source revision, pool identity and warnings about incomplete reads.</p></div>
     <div class="panel" id="evidence" aria-busy="true"><div class="panel-empty">Reading verification evidence…</div></div>
   </section>
+
+  </div>
+  <section class="section" id="market-terms" aria-labelledby="genesis-terms-title">
+    <div class="section-head"><h2 id="genesis-terms-title">Genesis &amp; market terms</h2><p>Approved terms; deployment, funding and activation are verified separately.</p></div>
+    <p>One five-day ETH/OMR auction on Robinhood Chain is open to character NFT holders once launch verification clears. Paid and free-credit NFTs qualify, with no individual allocation caps. The verified auction contract’s opening and closing blocks determine when bids are accepted. Check the published auction status for timing.</p>
+    <p>The 100M OMR allocation is 40M for the sale, 20M for initial liquidity and 40M retained in the Safe for later bond activation. Unsold auction tokens return to the Safe and are accounted separately. The successful-raise minimum is 10 ETH, with a starting floor corresponding approximately to 10 ETH for all 40M offered tokens.</p>
+    <p>50% of accepted ETH funds liquidity with the 20M token allocation, subject to tightly bounded rounding. The pool's opening price follows these funded amounts independently of the final auction price and can be lower. All remaining accepted ETH goes to the Safe's Family Yield treasury; this does not activate game reward conversion or payouts. After successful closure, exit your bid and claim filled tokens without waiting for LP migration. Completed purchases are final; unused bid ETH is returned.</p>
+    <p>The current source configures a fixed 3.5% base fee on buys and sells, split 1.27% developer, 0.51% RWA, 0.76% community and 0.96% POL, with rounding remainder assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. A sell-pressure surcharge is capped at 0.5%, for a maximum protocol charge of 4.5%; LP fees and network gas are additional. The restricted manager collects the base and rewards; the Hook avoids collecting them twice. The planned genesis pool uses a separate static 0.3% LP fee, with opening buy charges and caps disabled. Deployed rates and recipients are fixed; there is no Committee or Safe fee-change queue. Production trading remains inactive and requires verified deployment, sealed-token funding and launch approval. Read the <a href="/wiki#genesis">auction terms</a> and <a href="/wiki#committee-tax">fixed fee policy</a>; <a href="/">check your wallet's live sale status</a> before bidding.</p>
+  </section>
+
 
   <footer class="page-foot">OMERTÀ · a noir mafia RPG. <a href="/">Enter the city</a> · <a href="/wiki">Read the Codex</a> · <a href="/arena">Watch the Arena</a></footer>
 </main>
@@ -476,6 +502,7 @@
   let projection = null;
   let lastSuccessfulAt = null;
   let loading = false;
+  let snapshotMissing = false;
   let activeProvider = null;
   let activeAddress = null;
   let pendingTx = null;
@@ -773,18 +800,35 @@
       const response = await fetch('/v1/defi' + query, { headers, signal: controller.signal, credentials: 'same-origin' });
       let body = null;
       try { body = await response.json(); } catch {}
-      if (!response.ok) throw new Error(body?.message || body?.error || 'HTTP ' + response.status);
+      if (!response.ok) {
+        const failure = new Error(body?.message || body?.error || 'HTTP ' + response.status);
+        failure.status = response.status;
+        throw failure;
+      }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('The server returned an invalid DeFi projection.');
       if (requestedAddress !== activeAddress) return;
       projection = body;
+      snapshotMissing = false;
       lastSuccessfulAt = new Date();
       render(body);
+      if (!activeAddress) {
+        const canConnect = body.configured === true && body.snapshot?.stale !== true;
+        $('connect-wallet').disabled = !canConnect;
+        $('wallet-copy').textContent = canConnect ? 'Connect to check which actions are available for your account.' : 'Wallet controls stay off without a usable deployment snapshot.';
+      }
     } catch (error) {
       const message = error?.name === 'AbortError' ? 'The public ledger timed out.' : (error?.message || 'The public ledger could not load.');
       $('snapshot-signal').className = 'signal bad';
-      $('snapshot-title').textContent = projection ? 'Refresh failed' : 'Public ledger unavailable';
+      snapshotMissing = error?.status === 404;
+      if (!activeAddress) {
+        $('connect-wallet').disabled = snapshotMissing;
+        $('wallet-copy').textContent = snapshotMissing
+          ? 'Wallet controls stay off until a usable deployment snapshot is available.'
+          : 'Connect to check which actions are available for your account.';
+      }
+      $('snapshot-title').textContent = projection ? 'Refresh failed' : snapshotMissing ? 'Live snapshot not published' : 'Public ledger unavailable';
       $('snapshot-detail').textContent = projection && lastSuccessfulAt ? 'Keeping the snapshot loaded at ' + lastSuccessfulAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.' : 'No protocol figures are available yet.';
-      $('load-error').innerHTML = '<p>' + esc(message) + (projection ? ' The last successful snapshot remains visible.' : ' Try again, or return later when the endpoint is available.') + '</p><button class="control" type="button" id="retry">Try again</button>';
+      $('load-error').innerHTML = '<p>' + esc(snapshotMissing ? 'The live endpoint is not available in this build.' : message) + (projection ? ' The last successful snapshot remains visible.' : ' Try again, or return later when the endpoint is available.') + '</p><button class="control" type="button" id="retry">Try again</button>';
       $('load-error').classList.add('show');
       $('retry').addEventListener('click', () => loadDefi());
       if (!projection) renderUnavailable();
@@ -806,6 +850,10 @@
     ['contracts', 'activity'].filter((id) => $(id)).forEach((id) => { $(id).innerHTML = '<div class="panel-empty"><b>Snapshot unavailable</b>No data can be shown until the public endpoint responds.</div>'; $(id).removeAttribute('aria-busy'); });
     $('fees').innerHTML = '<div class="panel fee-summary"><span class="eyebrow">Published routes</span><strong>—</strong><p>Snapshot unavailable.</p></div><div class="panel"><div class="panel-empty">No routing table is available.</div></div>';
     $('fees').removeAttribute('aria-busy');
+    for (const id of ['readiness', 'evidence']) {
+      $(id).textContent = 'No live verification is available from this snapshot.';
+      $(id).removeAttribute('aria-busy');
+    }
     renderActions();
   }
 
@@ -1209,6 +1257,7 @@
     }
   }
 
+  document.querySelectorAll('[data-desk-enhanced]').forEach(panel => { panel.hidden = false; });
   $('refresh').addEventListener('click', () => loadDefi());
   $('connect-wallet').addEventListener('click', chooseWallet);
   $('disconnect-wallet').addEventListener('click', () => disconnectWallet(true));
@@ -1224,7 +1273,7 @@
   });
   $('nav-menu').addEventListener('click', (event) => { if (event.target.closest('a')) $('nav-menu').open = false; });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && lastSuccessfulAt && Date.now() - lastSuccessfulAt.getTime() > 60000) loadDefi({ quiet: true }); });
-  setInterval(() => { if (!document.hidden) loadDefi({ quiet: true }); }, 60000);
+  setInterval(() => { if (!document.hidden && !snapshotMissing) loadDefi({ quiet: true }); }, 60000);
   renderActions();
   loadDefi();
 })();

@@ -33,6 +33,7 @@ self.addEventListener('fetch', (event) => {
 
   const isNav = req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html');
   if (isNav || url.pathname === '/omerta-ui.css'
+    || /^\/retro-console\.(?:js|css)$/.test(url.pathname)
     || /^\/noir-(?:ui|landing|shell)\.(?:js|css)$/.test(url.pathname)
     || /^\/strategy-(?:command|atmosphere)\.(?:js|css)$/.test(url.pathname) || url.pathname === '/vendor/strategy-city-renderer.js'
     || url.pathname === '/art/grand-strategy/scene-library.json'
