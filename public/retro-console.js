@@ -6,6 +6,92 @@
     if (new URLSearchParams(location.search).get('ui') === 'classic') return { render() {} };
     const root = document.documentElement;
     root.dataset.omertaSkin = 'retro';
+    const THEMES = [['xbox', 'Xbox Green'], ['winamp', 'Winamp Steel'], ['amber', 'CRT Amber']];
+    const STORAGE_THEME = 'omerta_retro_theme';
+    const STORAGE_PINS = 'omerta_retro_pins_v1';
+    const STORAGE_SHADE = 'omerta_retro_shade_v1';
+    const DEFAULT_PINS = ['streets', 'map', 'kitchen', 'market'];
+    const RACK_CHANNELS = [
+      ['retro-street-wire', 'CH-01 // STREET WIRE'],
+      ['retro-bank-counter', 'CH-02 // BANK COUNTER'],
+      ['retro-atlas', 'CH-03 // DISTRICT ATLAS'],
+      ['retro-switchboard', 'CH-04 // FAMILY SWITCHBOARD'],
+      ['retro-crew-dispatch', 'CH-05 // CREW DISPATCH'],
+      ['retro-scores-board', 'CH-06 // BIG SCORES'],
+      ['retro-player-record', 'CH-07 // PLAYER RECORD'],
+      ['retro-credit-ledger', 'CH-08 // CREDIT LEDGER'],
+      ['retro-market-counter', 'CH-09 // BLACK MARKET'],
+      ['retro-estate-registry', 'CH-10 // ESTATE REGISTRY'],
+      ['retro-empire-ledger', 'CH-11 // EMPIRE LEDGER'],
+      ['retro-harbor-control', 'CH-12 // HARBOR CONTROL'],
+      ['retro-capital-desk', 'CH-13 // CAPITAL DESK'],
+      ['retro-case-docket', 'CH-14 // CASE DOCKET'],
+      ['retro-pen-intake', 'CH-15 // PEN INTAKE'],
+      ['retro-dossier', 'CH-16 // CITY TERMINAL'],
+    ];
+    const CHORD_ROUTES = {
+      s: 'streets', m: 'map', b: 'streets:bank', k: 'kitchen', f: 'family',
+      c: 'crew', h: 'start', p: 'port', e: 'empire', d: 'deeds',
+      l: 'law', i: 'profile', a: 'market', o: 'scores',
+    };
+    const safeGet = key => { try { return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null; } catch { return null; } };
+    const safeSet = (key, val) => { try { if (typeof localStorage !== 'undefined') localStorage.setItem(key, val); } catch { /* Optional storage. */ } };
+    function applyTheme(next) {
+      const valid = THEMES.some(([id]) => id === next) ? next : 'xbox';
+      root.dataset.retroTheme = valid;
+      safeSet(STORAGE_THEME, valid);
+      if (themePicker && typeof themePicker.querySelectorAll === 'function') {
+        for (const btn of themePicker.querySelectorAll('[data-retro-theme-choice]')) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.retroThemeChoice === valid));
+        }
+      }
+      return valid;
+    }
+    const savedTheme = safeGet(STORAGE_THEME);
+    if (THEMES.some(([id]) => id === savedTheme)) root.dataset.retroTheme = savedTheme;
+
+    let audioCtx = null, audioGestured = false;
+    function retroSfx(kind) {
+      if (!audioGestured || safeGet('omerta_sfx') === 'off') return;
+      const Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+      if (typeof Ctx !== 'function') return;
+      try {
+        if (!audioCtx) audioCtx = new Ctx();
+        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') audioCtx.resume().catch(() => {});
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        if (kind === 'pad') {
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(240, now + 0.032);
+          gain.gain.setValueAtTime(0.045, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+          osc.start(now); osc.stop(now + 0.038);
+        } else if (kind === 'chime') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(660, now);
+          osc.frequency.setValueAtTime(990, now + 0.045);
+          gain.gain.setValueAtTime(0.04, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+          osc.start(now); osc.stop(now + 0.14);
+        } else if (kind === 'buzz') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(165, now);
+          gain.gain.setValueAtTime(0.035, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+          osc.start(now); osc.stop(now + 0.085);
+        } else {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(1350, now);
+          osc.frequency.exponentialRampToValueAtTime(580, now + 0.022);
+          gain.gain.setValueAtTime(0.032, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.026);
+          osc.start(now); osc.stop(now + 0.028);
+        }
+      } catch { /* Hardware audio is optional. */ }
+    }
     const groups = {
       start: 'Character', profile: 'Character', life: 'Character', estate: 'Character',
       streets: 'Streets', pvp: 'Streets', law: 'Streets', pen: 'Streets', wire: 'Streets',
@@ -16,7 +102,7 @@
       speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues', den: 'Venues',
       deck: 'Tools',
     };
-    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, historyWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 };
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0;
     function rememberFocus(tabEl, target) {
       if (target?.id && tabEl?.id?.startsWith('tab-')) {
         lastFocus = { tab: tabEl.id.slice(4), id: target.id, at: Date.now() };
@@ -33,11 +119,24 @@
         if (lastFocus.id && event?.target?.id !== lastFocus.id) lastFocus = { tab: '', id: '', at: 0 };
       });
     }
-    function openScreen(id) {
+    function openScreen(id, opts) {
       userNavigated = true;
-      directory.open = false;
+      if (directory) directory.open = false;
+      retroSfx('click');
       navigate(id);
-      directory.querySelector('summary')?.focus?.();
+      if (opts?.focusSelector && typeof document.querySelector === 'function') {
+        const focusAfter = () => {
+          const el = document.querySelector(opts.focusSelector);
+          if (el && typeof el.focus === 'function') {
+            el.focus({ preventScroll: true });
+            el.scrollIntoView?.({ block: 'center' });
+          }
+        };
+        if (typeof setTimeout === 'function') setTimeout(focusAfter, 60);
+        else focusAfter();
+      } else if (!opts?.keepFocus) {
+        directory?.querySelector?.('summary')?.focus?.();
+      }
     }
     function readDeepTab(tabs) {
       if (!tabs) return null;
@@ -85,6 +184,54 @@
       if (classicToggle) return;
       const menu = document.getElementById('game-menu-content');
       if (!menu) return;
+      const insertBeforeLogout = node => {
+        const logout = document.getElementById('btn-logout');
+        if (logout && logout.parentElement === menu && typeof logout.before === 'function') logout.before(node);
+        else menu.append(node);
+      };
+      if (!themePicker && typeof document.createElement === 'function') {
+        const picker = document.createElement('div');
+        picker.id = 'retro-theme-picker';
+        picker.className = 'retro-theme-picker';
+        picker.setAttribute('role', 'group');
+        picker.setAttribute('aria-label', 'Console finish');
+        const label = document.createElement('span');
+        label.className = 'game-menu-label';
+        label.textContent = 'Console finish';
+        const row = document.createElement('div');
+        row.className = 'retro-theme-options';
+        const activeTheme = root.dataset.retroTheme || 'xbox';
+        for (const [id, name] of THEMES) {
+          const choice = document.createElement('button');
+          choice.type = 'button';
+          choice.className = 'act retro-theme-btn';
+          choice.dataset.retroThemeChoice = id;
+          choice.setAttribute('aria-pressed', String(id === activeTheme));
+          choice.textContent = name;
+          choice.addEventListener('click', () => {
+            applyTheme(id);
+            retroSfx('click');
+          });
+          row.append(choice);
+        }
+        picker.append(label, row);
+        insertBeforeLogout(picker);
+        themePicker = picker;
+      }
+      if (!keysOpenBtn && typeof document.createElement === 'function') {
+        const keysBtn = document.createElement('button');
+        keysBtn.type = 'button';
+        keysBtn.id = 'retro-keys-open';
+        keysBtn.className = 'act';
+        keysBtn.textContent = 'Keyboard shortcuts (?)';
+        keysBtn.addEventListener('click', () => {
+          const menuDetails = document.getElementById('game-menu');
+          if (menuDetails) menuDetails.open = false;
+          toggleKeysDialog(true);
+        });
+        insertBeforeLogout(keysBtn);
+        keysOpenBtn = keysBtn;
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'retro-switch-classic';
@@ -98,9 +245,7 @@
         const hash = state.currentTab ? '#tab=' + encodeURIComponent(state.currentTab) : '';
         location.assign((location.pathname || '/') + '?' + params.toString() + hash);
       });
-      const logout = document.getElementById('btn-logout');
-      if (logout && logout.parentElement === menu && typeof logout.before === 'function') logout.before(btn);
-      else menu.append(btn);
+      insertBeforeLogout(btn);
       classicToggle = btn;
     }
     function atlas(tab, districts) {
@@ -712,6 +857,7 @@
       panel.append(label,heading,body);
       if(nav.childElementCount)panel.append(nav);
       tab.prepend(panel);
+      decorateRacks(tab, getState()?.me);
       restoreFocus(tab);
     }
     function law(tab, record) {
@@ -957,6 +1103,564 @@
       }
     }
 
+    function loadPins(tabs) {
+      let raw = null;
+      try { raw = JSON.parse(safeGet(STORAGE_PINS) || 'null'); } catch { raw = null; }
+      const list = Array.isArray(raw) ? raw.filter(id => tabs && tabs[id]) : [];
+      const unique = [];
+      for (const id of [...list, ...DEFAULT_PINS, ...Object.keys(tabs || {})]) {
+        if (tabs && tabs[id] && !unique.includes(id)) unique.push(id);
+        if (unique.length >= 4) break;
+      }
+      return unique;
+    }
+
+    function togglePin(tabId, tabs) {
+      if (!tabs || !tabs[tabId]) return;
+      const pins = loadPins(tabs);
+      const idx = pins.indexOf(tabId);
+      let next;
+      if (idx >= 0) {
+        next = pins.filter(id => id !== tabId);
+        for (const fallback of [...DEFAULT_PINS, ...Object.keys(tabs)]) {
+          if (fallback !== tabId && tabs[fallback] && !next.includes(fallback)) next.push(fallback);
+          if (next.length >= 4) break;
+        }
+      } else {
+        next = [tabId, ...pins.slice(0, 3)];
+      }
+      safeSet(STORAGE_PINS, JSON.stringify(next));
+      retroSfx('click');
+      render();
+    }
+
+    function loadShades() {
+      try {
+        const parsed = JSON.parse(safeGet(STORAGE_SHADE) || '{}');
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch { return {}; }
+    }
+
+    function setShade(key, shaded) {
+      const map = loadShades();
+      if (shaded) map[key] = 1;
+      else delete map[key];
+      safeSet(STORAGE_SHADE, JSON.stringify(map));
+    }
+
+    const activeDeltas = new Map();
+    let syncingVitals = false, vitalsObserved = false;
+    function recordDelta(key, text, positive) {
+      activeDeltas.set(key, { text, positive, until: Date.now() + 2400 });
+    }
+    function mountActiveDeltas(vitals) {
+      if (!vitals || typeof document.createElement !== 'function') return;
+      const now = Date.now();
+      for (const [key, item] of activeDeltas) {
+        if (item.until <= now) { activeDeltas.delete(key); continue; }
+        const selector = key === 'cash' ? '.v-cash' : '[data-stathelp="' + key + '"]';
+        const anchor = vitals.querySelector(selector);
+        if (!anchor || anchor.querySelector('.retro-delta')) continue;
+        const badge = document.createElement('span');
+        badge.className = 'retro-delta ' + (item.positive ? 'is-pos' : 'is-neg');
+        badge.setAttribute('aria-hidden', 'true');
+        badge.textContent = item.text;
+        anchor.append(badge);
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => { if (badge.isConnected) badge.remove(); }, Math.max(100, item.until - Date.now()));
+        }
+      }
+    }
+
+    function syncVitals(me) {
+      const vitals = document.getElementById('vitals');
+      if (!vitals || typeof vitals.querySelector !== 'function' || !me?.id || syncingVitals) return;
+      if (!vitalsObserved && typeof MutationObserver === 'function') {
+        vitalsObserved = true;
+        new MutationObserver(() => {
+          if (syncingVitals) return;
+          const latest = getState()?.me;
+          if (latest) syncVitals(latest);
+        }).observe(vitals, { childList: true });
+      }
+      syncingVitals = true;
+      try {
+        const specs = [
+          ['health', Number(me.health), 100, false],
+          ['energy', Number(me.energy), Math.max(1, Number(me.maxEnergy) || 100), false],
+          ['nerve', Number(me.nerve), Math.max(1, Number(me.maxNerve) || 20), false],
+          ['heat', Number(me.heat), 100, true],
+        ];
+        for (const [key, val, max, invert] of specs) {
+          const host = vitals.querySelector('[data-stathelp="' + key + '"]');
+          if (!host || !Number.isFinite(val)) continue;
+          const ratio = Math.max(0, Math.min(1, val / Math.max(1, max)));
+          const lit = Math.round(ratio * 10);
+          let bar = host.querySelector('.retro-led-bar');
+          if (!bar) {
+            bar = document.createElement('span');
+            bar.className = 'retro-led-bar';
+            bar.setAttribute('aria-hidden', 'true');
+            for (let i = 0; i < 10; i++) {
+              const seg = document.createElement('i');
+              bar.append(seg);
+            }
+            host.append(bar);
+          }
+          const tone = invert
+            ? (ratio >= 0.7 ? 'hot' : ratio >= 0.35 ? 'warn' : 'ok')
+            : (ratio <= 0.2 ? 'hot' : ratio <= 0.45 ? 'warn' : 'ok');
+          bar.dataset.tone = tone;
+          const segs = bar.children;
+          for (let i = 0; i < segs.length; i++) {
+            segs[i].className = i < lit ? 'on' : '';
+          }
+        }
+        if (prevVitals && prevVitals.id === me.id) {
+          const cashDiff = Number(me.cash) - prevVitals.cash;
+          const hpDiff = Number(me.health) - prevVitals.health;
+          const enrDiff = Number(me.energy) - prevVitals.energy;
+          const nrvDiff = Number(me.nerve) - prevVitals.nerve;
+          const heatDiff = Number(me.heat) - prevVitals.heat;
+          if (Number.isFinite(cashDiff) && cashDiff !== 0) {
+            const fmtCash = (cashDiff > 0 ? '+$' : '-$') + Math.abs(Math.round(cashDiff)).toLocaleString('en-US');
+            recordDelta('cash', fmtCash, cashDiff > 0);
+            if (cashDiff > 0) retroSfx('chime');
+          }
+          if (Number.isFinite(hpDiff) && hpDiff !== 0) recordDelta('health', (hpDiff > 0 ? '+' : '') + hpDiff + 'hp', hpDiff > 0);
+          if (Number.isFinite(enrDiff) && enrDiff !== 0) recordDelta('energy', (enrDiff > 0 ? '+' : '') + enrDiff + 'nrg', enrDiff > 0);
+          if (Number.isFinite(nrvDiff) && nrvDiff !== 0) recordDelta('nerve', (nrvDiff > 0 ? '+' : '') + nrvDiff + 'nrv', nrvDiff > 0);
+          if (Number.isFinite(heatDiff) && heatDiff !== 0) recordDelta('heat', (heatDiff > 0 ? '+' : '') + heatDiff + 'h', heatDiff < 0);
+        } else {
+          activeDeltas.clear();
+        }
+        mountActiveDeltas(vitals);
+        prevVitals = {
+          id: me.id,
+          cash: Number(me.cash) || 0,
+          health: Number(me.health) || 0,
+          energy: Number(me.energy) || 0,
+          nerve: Number(me.nerve) || 0,
+          heat: Number(me.heat) || 0,
+        };
+      } finally {
+        syncingVitals = false;
+      }
+    }
+
+    function collectReadinessSignals(me, tabs) {
+      const items = [];
+      const seen = new Set();
+      if (Number(me?.jailSeconds) > 0 && tabs?.pen) {
+        const s = Math.ceil(Number(me.jailSeconds));
+        const m = Math.floor(s / 60), r = s % 60;
+        items.push({ tab: 'pen', label: 'Pen', state: 'blocked', value: m > 0 ? m + ':' + String(r).padStart(2, '0') : r + 's' });
+        seen.add('pen');
+      }
+      if (Number(me?.hospSeconds) > 0 && tabs?.life) {
+        const s = Math.ceil(Number(me.hospSeconds));
+        const m = Math.floor(s / 60), r = s % 60;
+        items.push({ tab: 'life', label: 'Hospital', state: 'blocked', value: m > 0 ? m + ':' + String(r).padStart(2, '0') : r + 's' });
+        seen.add('life');
+      }
+      if (Number(me?.heat) >= 70 && tabs?.law && !seen.has('law')) {
+        items.push({ tab: 'law', label: 'Heat', state: 'waiting', value: String(me.heat) + '%' });
+        seen.add('law');
+      }
+      const strip = document.getElementById('action-readiness');
+      if (strip && typeof strip.querySelectorAll === 'function') {
+        for (const btn of strip.querySelectorAll('[data-readiness-tab]')) {
+          const tab = btn.dataset.readinessTab;
+          if (!tab || seen.has(tab) || !tabs?.[tab]) continue;
+          const state = btn.dataset.state || 'ready';
+          const stateText = btn.querySelector('.readiness-state')?.textContent?.trim() || '';
+          const rawLabel = (btn.querySelector('.readiness-label')?.textContent || btn.getAttribute('aria-label') || tabs[tab] || tab).trim();
+          const cleanLabel = rawLabel.split(/[·:–-]/)[0].trim().replace(/^The\s+/i, '').replace(/^Big\s+/i, '').replace(/^Start\s+Here$/i, 'Start');
+          const shortLabel = cleanLabel.slice(0, 10) || tabs[tab];
+          if (stateText) {
+            items.push({ tab, label: shortLabel, state, value: stateText.slice(0, 10) });
+            seen.add(tab);
+          }
+          if (items.length >= 3) break;
+        }
+      }
+      return items.slice(0, 3);
+    }
+
+    function buildCommandDockContents(container, me, tabs, currentTab, compact) {
+      container.textContent = '';
+      const pins = loadPins(tabs);
+      const pinGroup = document.createElement('div');
+      pinGroup.className = 'retro-quick-pins';
+      pinGroup.setAttribute('role', 'group');
+      pinGroup.setAttribute('aria-label', 'Pinned quick deck');
+      pins.forEach((tabId, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'retro-pin-btn';
+        btn.dataset.retroPinSlot = String(idx + 1);
+        btn.dataset.retroPinTab = tabId;
+        btn.setAttribute('aria-pressed', String(tabId === currentTab));
+        if (tabId === currentTab) btn.classList.add('is-active');
+        if (!compact) {
+          const kbd = document.createElement('kbd');
+          kbd.className = 'retro-kbd';
+          kbd.textContent = String(idx + 1);
+          btn.append(kbd);
+        }
+        const lbl = document.createElement('span');
+        lbl.textContent = tabs[tabId] || tabId;
+        btn.append(lbl);
+        btn.addEventListener('click', () => openScreen(tabId));
+        pinGroup.append(btn);
+      });
+      if (currentTab && tabs[currentTab]) {
+        const isPinned = pins.includes(currentTab);
+        const star = document.createElement('button');
+        star.type = 'button';
+        star.className = 'retro-pin-toggle';
+        star.dataset.retroPinCurrent = currentTab;
+        star.setAttribute('aria-pressed', String(isPinned));
+        star.title = isPinned ? 'Unpin current screen from Quick Deck' : 'Pin current screen to Quick Deck (slot 1)';
+        star.setAttribute('aria-label', star.title);
+        star.textContent = isPinned ? '★' : '☆';
+        star.addEventListener('click', () => togglePin(currentTab, tabs));
+        pinGroup.append(star);
+      }
+      container.append(pinGroup);
+
+      const ready = collectReadinessSignals(me, tabs).slice(0, compact ? 4 : 2);
+      if (ready.length) {
+        const lcd = document.createElement('div');
+        lcd.className = 'retro-ready-lcd';
+        lcd.setAttribute('role', 'group');
+        lcd.setAttribute('aria-label', 'Live readiness clocks');
+        for (const item of ready) {
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.className = 'retro-ready-pill';
+          pill.dataset.state = item.state;
+          pill.dataset.retroReadyTab = item.tab;
+          const dot = document.createElement('span');
+          dot.className = 'retro-led-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          const name = document.createElement('span');
+          name.className = 'retro-ready-name';
+          name.textContent = item.label;
+          const val = document.createElement('span');
+          val.className = 'retro-ready-val';
+          val.textContent = item.value;
+          pill.append(dot, name, val);
+          pill.addEventListener('click', () => openScreen(item.tab));
+          lcd.append(pill);
+        }
+        container.append(lcd);
+      }
+    }
+
+    function syncCommandDock(me, tabs, currentTab) {
+      const strips = document.getElementById('status-strips');
+      if (strips && typeof strips.append === 'function' && typeof document.createElement === 'function') {
+        if (!commandDock) {
+          commandDock = document.createElement('div');
+          commandDock.id = 'retro-command-dock';
+          commandDock.className = 'retro-command-dock';
+          strips.append(commandDock);
+        }
+        commandDock.hidden = false;
+        buildCommandDockContents(commandDock, me, tabs, currentTab, false);
+      }
+      if (directory && nav && typeof document.createElement === 'function') {
+        if (!dirDock) {
+          dirDock = document.createElement('div');
+          dirDock.id = 'retro-dir-dock';
+          dirDock.className = 'retro-dir-dock';
+          if (typeof nav.before === 'function') nav.before(dirDock);
+        }
+        if (dirDock.parentElement === directory || dirDock.isConnected) {
+          buildCommandDockContents(dirDock, me, tabs, currentTab, true);
+        }
+      }
+    }
+
+    function decorateRacks(panel, me) {
+      if (!panel || typeof panel.querySelectorAll !== 'function' || typeof document.createElement !== 'function') return;
+      const selector = RACK_CHANNELS.map(([cls]) => '.' + cls).join(', ');
+      const racks = panel.querySelectorAll(selector);
+      if (!racks.length) return;
+      const shades = loadShades();
+      for (const rack of racks) {
+        const match = RACK_CHANNELS.find(([cls]) => rack.classList?.contains(cls));
+        if (!match) continue;
+        const [rackCls, channelLabel] = match;
+        const key = (panel.id || 'tab') + ':' + rackCls;
+        const statusTone = Number(me?.jailSeconds) > 0 || Number(me?.hospSeconds) > 0
+          ? 'locked'
+          : (Number(me?.heat) >= 60 && (rackCls === 'retro-street-wire' || rackCls === 'retro-case-docket') ? 'warn' : 'live');
+        const statusLabel = statusTone === 'locked' ? 'LOCKED' : statusTone === 'warn' ? 'HOT' : 'LIVE';
+        const summaryParts = [];
+        const dds = rack.querySelectorAll('dl > div');
+        for (let i = 0; i < Math.min(2, dds.length); i++) {
+          const dt = dds[i].querySelector('dt')?.textContent?.trim();
+          const dd = dds[i].querySelector('dd')?.textContent?.trim();
+          if (dt && dd) summaryParts.push(dt + ': ' + dd);
+        }
+        const summaryText = summaryParts.join(' · ') || statusLabel;
+
+        let bar = rack.querySelector(':scope > .retro-rack-bar');
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'retro-rack-bar';
+          const led = document.createElement('span');
+          led.className = 'retro-rack-led';
+          led.setAttribute('aria-hidden', 'true');
+          const ch = document.createElement('span');
+          ch.className = 'retro-rack-ch';
+          ch.textContent = channelLabel;
+          const grooves = document.createElement('span');
+          grooves.className = 'retro-rack-grooves';
+          grooves.setAttribute('aria-hidden', 'true');
+          const sum = document.createElement('span');
+          sum.className = 'retro-rack-summary';
+          const shadeBtn = document.createElement('button');
+          shadeBtn.type = 'button';
+          shadeBtn.className = 'retro-shade-btn';
+          shadeBtn.dataset.retroShadeToggle = key;
+          shadeBtn.addEventListener('click', () => {
+            const nextShaded = !rack.classList.contains('is-shaded');
+            rack.classList.toggle('is-shaded', nextShaded);
+            shadeBtn.setAttribute('aria-expanded', String(!nextShaded));
+            shadeBtn.textContent = nextShaded ? '▢' : '_';
+            shadeBtn.setAttribute('aria-label', nextShaded ? 'Expand ' + channelLabel : 'Shade ' + channelLabel);
+            setShade(key, nextShaded);
+            retroSfx('click');
+          });
+          bar.append(led, ch, grooves, sum, shadeBtn);
+          rack.prepend(bar);
+          rack.dataset.retroRackKey = key;
+        }
+        const isShaded = Boolean(shades[key]);
+        rack.classList.toggle('is-shaded', isShaded);
+        const led = bar.querySelector('.retro-rack-led');
+        if (led) led.dataset.tone = statusTone;
+        const sum = bar.querySelector('.retro-rack-summary');
+        if (sum) sum.textContent = summaryText;
+        const shadeBtn = bar.querySelector('.retro-shade-btn');
+        if (shadeBtn) {
+          shadeBtn.setAttribute('aria-expanded', String(!isShaded));
+          shadeBtn.textContent = isShaded ? '▢' : '_';
+          shadeBtn.setAttribute('aria-label', isShaded ? 'Expand ' + channelLabel : 'Shade ' + channelLabel);
+        }
+      }
+    }
+
+    function enhanceActionTelemetry(panel, me) {
+      if (!panel || !me || typeof panel.querySelectorAll !== 'function' || typeof document.createElement !== 'function') return;
+      for (const old of panel.querySelectorAll('.retro-remedy-bar')) old.remove();
+      const cards = panel.querySelectorAll('.noir-job-card');
+      if (!cards.length) return;
+      for (const card of cards) {
+        const disabledPrime = card.querySelector('button[data-do][disabled]');
+        if (!disabledPrime) continue;
+        let reason = '', actionLabel = '', targetTab = '';
+        if (Number(me.jailSeconds) > 0) {
+          reason = 'Blocked: in lockup'; actionLabel = 'Open Pen'; targetTab = 'pen';
+        } else if (Number(me.hospSeconds) > 0) {
+          reason = 'Blocked: in hospital'; actionLabel = 'Open Life'; targetTab = 'life';
+        } else {
+          const descId = disabledPrime.getAttribute('aria-describedby');
+          const termsText = (descId && document.getElementById(descId)?.textContent) || card.querySelector('.operation-action-terms')?.textContent || '';
+          const nerveMatch = termsText.match(/(\d+)\s*nerve/i);
+          const energyMatch = termsText.match(/(\d+)\s*energy/i);
+          if (nerveMatch && Number.isFinite(me.nerve) && Number(me.nerve) < Number(nerveMatch[1])) {
+            const need = Number(nerveMatch[1]) - Number(me.nerve);
+            reason = 'Need ' + need + ' more Nerve';
+            actionLabel = 'Refill / Life';
+            targetTab = 'life';
+          } else if (energyMatch && Number.isFinite(me.energy) && Number(me.energy) < Number(energyMatch[1])) {
+            const need = Number(energyMatch[1]) - Number(me.energy);
+            reason = 'Need ' + need + ' more Energy';
+            actionLabel = 'Refill / Life';
+            targetTab = 'life';
+          } else if (Number(me.heat) >= 80) {
+            reason = 'High Bureau heat (' + me.heat + ')';
+            actionLabel = 'Open Law';
+            targetTab = 'law';
+          }
+        }
+        if (!reason || !targetTab) continue;
+        const bar = document.createElement('div');
+        bar.className = 'retro-remedy-bar';
+        const txt = document.createElement('span');
+        txt.textContent = reason;
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'act retro-remedy-go';
+        go.textContent = actionLabel + ' →';
+        go.addEventListener('click', () => openScreen(targetTab));
+        bar.append(txt, go);
+        card.append(bar);
+      }
+    }
+
+    function toggleKeysDialog(forceOpen) {
+      if (typeof document.createElement !== 'function' || !document.body) return;
+      if (!keysDialog) {
+        keysDialog = document.createElement('div');
+        keysDialog.id = 'retro-keys-dialog';
+        keysDialog.className = 'retro-keys-backdrop hidden';
+        keysDialog.setAttribute('role', 'dialog');
+        keysDialog.setAttribute('aria-modal', 'true');
+        keysDialog.setAttribute('aria-labelledby', 'retro-keys-title');
+        const box = document.createElement('div');
+        box.className = 'retro-keys-panel';
+        const bar = document.createElement('div');
+        bar.className = 'retro-rack-bar';
+        const led = document.createElement('span'); led.className = 'retro-rack-led'; led.dataset.tone = 'live';
+        const ch = document.createElement('span'); ch.className = 'retro-rack-ch'; ch.textContent = 'SYS-00 // CONSOLE KEYBOARD';
+        const grooves = document.createElement('span'); grooves.className = 'retro-rack-grooves';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button'; closeBtn.className = 'retro-shade-btn'; closeBtn.textContent = '×';
+        closeBtn.setAttribute('aria-label', 'Close keyboard shortcuts');
+        closeBtn.addEventListener('click', () => toggleKeysDialog(false));
+        bar.append(led, ch, grooves, closeBtn);
+
+        const title = document.createElement('h2');
+        title.id = 'retro-keys-title';
+        title.textContent = 'Console Shortcuts';
+        const dl = document.createElement('dl');
+        dl.className = 'retro-keys-grid';
+        const rows = [
+          ['1 – 4', 'Jump to Pinned Quick Deck slot 1–4'],
+          ['/', 'Open Quick Jump search'],
+          ['R', 'Refresh live game state'],
+          ['G then S', 'Streets'],
+          ['G then M', 'District Atlas'],
+          ['G then B', 'Bank Counter'],
+          ['G then K', 'Kitchen'],
+          ['G then A', 'Black Market'],
+          ['G then F / C', 'Family Switchboard / Crew Dispatch'],
+          ['G then P / E / D', 'Harbor / Empire / Street Deeds'],
+          ['G then L / I / O', 'Law / Player Record / Big Scores'],
+          ['Q / S / L', 'Quiet / Standard / Loud on focused job card'],
+          ['?', 'Toggle this keyboard legend'],
+        ];
+        for (const [keys, desc] of rows) {
+          const item = document.createElement('div');
+          const dt = document.createElement('dt'); dt.textContent = keys;
+          const dd = document.createElement('dd'); dd.textContent = desc;
+          item.append(dt, dd);
+          dl.append(item);
+        }
+        const foot = document.createElement('div');
+        foot.className = 'retro-keys-foot';
+        const done = document.createElement('button');
+        done.type = 'button'; done.className = 'act prime'; done.textContent = 'Close (Esc)';
+        done.addEventListener('click', () => toggleKeysDialog(false));
+        foot.append(done);
+        box.append(bar, title, dl, foot);
+        keysDialog.append(box);
+        keysDialog.addEventListener('click', event => { if (event.target === keysDialog) toggleKeysDialog(false); });
+        document.body.append(keysDialog);
+      }
+      const open = typeof forceOpen === 'boolean' ? forceOpen : keysDialog.classList.contains('hidden');
+      keysDialog.classList.toggle('hidden', !open);
+      if (open) {
+        retroSfx('click');
+        keysDialog.querySelector('.retro-keys-foot button')?.focus?.();
+      }
+    }
+
+    function wireShortcuts() {
+      if (shortcutsWired || typeof window.addEventListener !== 'function') return;
+      shortcutsWired = true;
+      const unlockAudio = () => { audioGestured = true; };
+      window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+      window.addEventListener('keydown', unlockAudio, { capture: true });
+      window.addEventListener('click', event => {
+        if (event.target?.closest?.('.crime-lock-pad')) retroSfx('pad');
+      }, { capture: true });
+      const toastEl = document.getElementById('toast');
+      if (toastEl && typeof MutationObserver === 'function') {
+        new MutationObserver(() => {
+          if (toastEl.classList?.contains('show') && toastEl.classList?.contains('bad')) retroSfx('buzz');
+        }).observe(toastEl, { attributes: true, attributeFilter: ['class'] });
+      }
+      window.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+        const target = event.target;
+        const tag = target?.tagName?.toLowerCase?.() || '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+        if (keysDialog && !keysDialog.classList.contains('hidden')) {
+          if (event.key === 'Escape' || event.key === '?') {
+            event.preventDefault();
+            toggleKeysDialog(false);
+          }
+          return;
+        }
+        const openModal = typeof document.querySelector === 'function'
+          && document.querySelector('dialog[open], .modal-bg:not(.hidden)');
+        if (openModal) return;
+        const state = getState() || {};
+        if (!state.me || !state.tabs) return;
+        const key = String(event.key || '');
+        const lower = key.toLowerCase();
+        const now = Date.now();
+
+        if (key === '?') {
+          event.preventDefault();
+          toggleKeysDialog(true);
+          return;
+        }
+        if (chordAt && now - chordAt < 900) {
+          chordAt = 0;
+          const dest = CHORD_ROUTES[lower];
+          if (dest) {
+            event.preventDefault();
+            if (dest === 'streets:bank') openScreen('streets', { focusSelector: '#bank-amt', keepFocus: true });
+            else if (state.tabs[dest]) openScreen(dest, { keepFocus: true });
+            return;
+          }
+        }
+        if (lower === 'g') {
+          chordAt = now;
+          return;
+        }
+        chordAt = 0;
+
+        if (key >= '1' && key <= '4') {
+          const pins = loadPins(state.tabs);
+          const pinTab = pins[Number(key) - 1];
+          if (pinTab && state.tabs[pinTab]) {
+            event.preventDefault();
+            openScreen(pinTab, { keepFocus: true });
+          }
+          return;
+        }
+        if (lower === 'r') {
+          const refresh = document.getElementById('btn-refresh');
+          if (refresh && !refresh.disabled && typeof refresh.click === 'function') {
+            event.preventDefault();
+            retroSfx('click');
+            refresh.click();
+          }
+          return;
+        }
+        if (state.currentTab === 'streets' && (lower === 'q' || lower === 's' || lower === 'l')) {
+          const card = target?.closest?.('.noir-job-card');
+          if (card) {
+            const mode = lower === 'q' ? 'quiet' : lower === 's' ? 'standard' : 'loud';
+            const btn = card.querySelector('[data-operation-label$=": ' + mode + '"]:not([disabled])');
+            if (btn) {
+              event.preventDefault();
+              retroSfx('pad');
+              btn.click();
+            }
+          }
+        }
+      });
+    }
+
     function render() {
       const { me, currentTab, tabs } = getState() || {};
       const screen = document.getElementById('screen-main');
@@ -965,17 +1669,22 @@
       if (!me || !tabs) {
         delete screen.dataset.retroSurface;
         if (directory) { directory.open = false; directory.hidden = true; }
+        if (commandDock) commandDock.hidden = true;
         return;
       }
       screen.dataset.retroSurface = currentTab || 'start';
       wireHistory();
+      wireShortcuts();
       mountClassicSwitcher();
       const currentPanel = document.getElementById('tab-' + currentTab);
       if (currentTab && (currentPanel?.classList?.contains('on') || !document.getElementById('tabbodies'))) syncHistory(currentTab);
       syncCountdowns(currentPanel);
+      syncVitals(me);
       if (currentTab === 'streets') streets(document.getElementById('tab-streets'), me);
       if (currentTab === 'start') firstWeek(document.getElementById('tab-start'));
       if (currentTab === 'profile') profile(document.getElementById('tab-profile'), me);
+      decorateRacks(currentPanel, me);
+      enhanceActionTelemetry(currentPanel, me);
       restoreFocus(currentPanel);
       if (!directory) {
         directory = document.createElement('details');
@@ -1024,6 +1733,7 @@
         if (id === currentTab) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
       }
+      syncCommandDock(me, tabs, currentTab);
     }
     return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp, city, store, toolShelf };
   };

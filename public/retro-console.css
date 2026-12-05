@@ -321,12 +321,13 @@ html[data-omerta-skin="retro"] #tab-streets .noir-job-content .operation-action-
 html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow button {min-height:44px}
 html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow .prime:not(:disabled) {background:var(--retro-amber);border:1px solid #f0c77d;color:#221707}
 @media(min-width:961px) {
-  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {padding:6px 12px;margin-block-end:6px}
-  .retro-street-live h2 {font-size:18px;line-height:1.1;margin:0}
-  .retro-street-live dl div {padding:3px 8px}
-  .retro-street-live dd {font-size:13px;line-height:1.2;margin:0}
-  .retro-street-wire nav {margin-block-start:5px}
-  .retro-street-wire button {min-height:32px;padding:3px 6px}
+  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {padding:5px 12px 5px;margin-block-end:4px}
+  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire .retro-rack-bar {min-height:18px;padding:1px 6px;margin:-5px -12px 3px}
+  .retro-street-live h2 {font-size:16px;line-height:1.1;margin:0}
+  .retro-street-live dl div {padding:2px 8px}
+  .retro-street-live dd {font-size:13px;line-height:1.15;margin:0;padding:1px 6px}
+  .retro-street-wire nav {margin-block-start:3px}
+  .retro-street-wire button {min-height:28px;padding:2px 6px}
 }
 @media(max-width:570px) {
   .retro-street-wire nav {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1605,4 +1606,620 @@ html[data-omerta-skin="retro"] body.share-page .share-card svg {
   border: 1px solid var(--retro-chrome);
   border-radius: 6px;
   box-shadow: 0 14px 40px #000a;
+}
+
+/* ── 2002 XBOX / WINAMP HARDWARE POLISH (Batches A, B & C) ──────────────────────────── */
+
+/* Era Finish Presets (Xbox Green default, Winamp Steel, CRT Amber) */
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] {
+  --retro-fg: #e7eef8;
+  --retro-muted: #a9b8cf;
+  --retro-brass: #ffd166;
+  --retro-green: #9ef77b;
+  --retro-chrome: #7184a1;
+  --retro-well: #0c121a;
+  --retro-plate: #1e2633;
+  --retro-metal: linear-gradient(165deg,#47556b 0,#2a3342 10%,#1b212c 58%,#121720 92%,#333e50 100%);
+  --retro-key: linear-gradient(#5c6c85,#343f52 16%,#222a38 60%,#161c26 92%,#404d63);
+  --retro-amber: linear-gradient(#ffe399,#d9a441 60%,#b57f24);
+  --retro-phosphor: linear-gradient(#d5fcb8,#8fe06a 65%,#68b546);
+}
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] #screen-main {
+  --line: #49576e; --line2: #667894; --panel: #181f29; --panel2: #202836; --bg: #0e131b;
+  --om-color-ink-950: #0e131b; --om-color-ink-900: #131922; --om-color-ink-850: #181f29;
+  background: radial-gradient(ellipse at 25% 0,#223045,#101620 49%,#0c1018);
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] {
+  --retro-fg: #f7e4bf;
+  --retro-muted: #cdb082;
+  --retro-brass: #ffe094;
+  --retro-green: #ffc85c;
+  --retro-chrome: #96784e;
+  --retro-well: #151009;
+  --retro-plate: #251e14;
+  --retro-metal: linear-gradient(165deg,#57442d 0,#33271a 10%,#20180f 58%,#140f0a 92%,#3b2d1d 100%);
+  --retro-key: linear-gradient(#6b5538,#3e3120 16%,#282015 60%,#19140d 92%,#4d3d28);
+  --retro-amber: linear-gradient(#ffe6a8,#df9f3d 60%,#b8781d);
+  --retro-phosphor: linear-gradient(#ffe6a6,#e8ae46 65%,#c48422);
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] #screen-main {
+  --line: #634f34; --line2: #856a46; --ok: #ffd47a; --panel: #1e170f; --panel2: #271f14; --bg: #110d08;
+  --om-color-ink-950: #110d08; --om-color-ink-900: #17120b; --om-color-ink-850: #1e170f;
+  background: radial-gradient(ellipse at 25% 0,#332412,#140f09 49%,#0e0a06);
+}
+
+/* Console Finish Picker in Menu */
+html[data-omerta-skin="retro"] #retro-theme-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 0;
+  border-block: 1px solid var(--line);
+}
+html[data-omerta-skin="retro"] .retro-theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+html[data-omerta-skin="retro"] #game-menu-content .retro-theme-btn {
+  min-height: 36px;
+  padding: 4px 6px;
+  font-size: 11px;
+  text-align: center;
+  justify-content: center;
+}
+html[data-omerta-skin="retro"] #game-menu-content .retro-theme-btn[aria-pressed="true"] {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d7eeb1;
+  font-weight: 700;
+}
+
+/* Segmented LED Vitals + Live Delta Flashes */
+html[data-omerta-skin="retro"] #screen-main #vitals .v-cash,
+html[data-omerta-skin="retro"] #screen-main #vitals .v-i {
+  position: relative;
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .v-cash {
+  padding: 2px 7px;
+  background: var(--retro-well);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 3px;
+  box-shadow: inset 0 1px 4px #000c;
+  font-variant-numeric: tabular-nums;
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .retro-led-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-inline-start: 4px;
+  padding: 2px;
+  background: #080d08;
+  border: 1px solid #3f4a37;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .retro-led-bar i {
+  display: block;
+  width: 2px;
+  height: 7px;
+  border-radius: 1px;
+  background: #1d261b;
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .retro-led-bar[data-tone="ok"] i.on {
+  background: var(--retro-green);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--retro-green) 65%, transparent);
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .retro-led-bar[data-tone="warn"] i.on {
+  background: var(--retro-brass);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--retro-brass) 65%, transparent);
+}
+html[data-omerta-skin="retro"] #screen-main #vitals .retro-led-bar[data-tone="hot"] i.on {
+  background: #ff7b6b;
+  box-shadow: 0 0 4px #ff7b6b99;
+}
+@media (max-width: 760px) {
+  html[data-omerta-skin="retro"] #screen-main #vitals .retro-led-bar { display: none; }
+}
+html[data-omerta-skin="retro"] #screen-main .retro-delta {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 2px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 25;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font: 700 11px/1.2 var(--retro-mono);
+  font-variant-numeric: tabular-nums;
+  background: #0b110b;
+  border: 1px solid var(--retro-chrome);
+  box-shadow: 0 3px 10px #000a;
+  animation: retroDeltaFloat 2.3s ease-out forwards;
+}
+html[data-omerta-skin="retro"] #screen-main .retro-delta.is-pos {
+  color: var(--retro-green);
+  border-color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main .retro-delta.is-neg {
+  color: #ff9c8e;
+  border-color: #d46a5c;
+}
+@keyframes retroDeltaFloat {
+  0% { opacity: 0; transform: translate(-50%, -4px); }
+  12% { opacity: 1; transform: translate(-50%, 0); }
+  75% { opacity: 1; transform: translate(-50%, 2px); }
+  100% { opacity: 0; transform: translate(-50%, 6px); }
+}
+
+/* Unified Desktop Winamp Command Dock (Inline in #status-strips — 0px extra vertical height!) */
+html[data-omerta-skin="retro"] #screen-main #retro-command-dock {
+  display: none;
+}
+@media (min-width: 1080px) {
+  html[data-omerta-skin="retro"] #screen-main #status-strips {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    background: linear-gradient(180deg, #1b2218, #121811);
+    border-bottom: 1px solid var(--retro-chrome);
+    box-shadow: inset 0 1px #d7c79f24, inset 0 -2px #090c08;
+    padding-inline-end: 10px;
+  }
+  html[data-omerta-skin="retro"][data-retro-theme="winamp"] #screen-main #status-strips {
+    background: linear-gradient(180deg, #212a38, #131924);
+  }
+  html[data-omerta-skin="retro"][data-retro-theme="amber"] #screen-main #status-strips {
+    background: linear-gradient(180deg, #261d12, #140f09);
+  }
+  html[data-omerta-skin="retro"] #screen-main #status-strips #vitals {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-height: 40px;
+    padding-block: 4px;
+    border-bottom: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  html[data-omerta-skin="retro"] #screen-main #retro-command-dock {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    flex: 0 1 auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  html[data-omerta-skin="retro"] #screen-main #retro-command-dock::-webkit-scrollbar { display: none; }
+}
+html[data-omerta-skin="retro"] .retro-quick-pins {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+html[data-omerta-skin="retro"] .retro-pin-btn,
+html[data-omerta-skin="retro"] .retro-pin-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 7px;
+  border: 1px solid var(--retro-chrome);
+  border-radius: 3px;
+  background: var(--retro-key);
+  color: var(--retro-fg);
+  font: 700 11px/1.2 var(--retro-mono);
+  cursor: pointer;
+  white-space: nowrap;
+}
+html[data-omerta-skin="retro"] .retro-pin-btn.is-active {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d7eeb1;
+}
+html[data-omerta-skin="retro"] .retro-pin-toggle[aria-pressed="true"] {
+  color: var(--retro-brass);
+  border-color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] .retro-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--retro-well);
+  border: 1px solid var(--retro-chrome);
+  color: var(--retro-green);
+  font: 700 10px/1 var(--retro-mono);
+}
+html[data-omerta-skin="retro"] .retro-pin-btn.is-active .retro-kbd {
+  background: #17260f;
+  color: #e3f9bc;
+  border-color: #46612d;
+}
+html[data-omerta-skin="retro"] .retro-ready-lcd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  background: var(--retro-well);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 3px;
+  box-shadow: inset 0 1px 5px #000c;
+}
+html[data-omerta-skin="retro"] .retro-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 6px;
+  background: #141d14;
+  border: 1px solid #48593d;
+  border-radius: 2px;
+  color: var(--retro-fg);
+  font: 700 10.5px/1.1 var(--retro-mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+html[data-omerta-skin="retro"] .retro-ready-pill:hover {
+  border-color: var(--retro-green);
+  background: #1d2b1c;
+}
+html[data-omerta-skin="retro"] .retro-led-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--retro-green);
+  box-shadow: 0 0 6px var(--retro-green);
+}
+html[data-omerta-skin="retro"] .retro-ready-pill[data-state="waiting"] .retro-led-dot {
+  background: var(--retro-brass);
+  box-shadow: 0 0 6px var(--retro-brass);
+}
+html[data-omerta-skin="retro"] .retro-ready-pill[data-state="blocked"] .retro-led-dot {
+  background: #ff7b6b;
+  box-shadow: 0 0 6px #ff7b6b;
+}
+html[data-omerta-skin="retro"] .retro-ready-val {
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] .retro-ready-pill[data-state="waiting"] .retro-ready-val {
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] .retro-ready-pill[data-state="blocked"] .retro-ready-val {
+  color: #ffada0;
+}
+
+/* Mobile Quick Deck inside City Directory drawer */
+html[data-omerta-skin="retro"] #retro-dir-dock {
+  display: none;
+}
+@media (max-width: 1079px) {
+  html[data-omerta-skin="retro"] #retro-city-directory[open] #retro-dir-dock {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    margin-bottom: 6px;
+    background: var(--retro-well);
+    border: 1px solid var(--retro-chrome);
+    border-radius: 4px;
+  }
+  html[data-omerta-skin="retro"] #retro-dir-dock .retro-quick-pins {
+    flex-wrap: wrap;
+  }
+  html[data-omerta-skin="retro"] #retro-dir-dock .retro-pin-btn,
+  html[data-omerta-skin="retro"] #retro-dir-dock .retro-pin-toggle,
+  html[data-omerta-skin="retro"] #retro-dir-dock .retro-ready-pill {
+    min-height: 36px;
+    font-size: 12px;
+  }
+  html[data-omerta-skin="retro"] #retro-dir-dock .retro-ready-lcd {
+    flex-wrap: wrap;
+  }
+}
+
+/* Winamp 2.x Etched Rack Titlebars & Windowshade Collapse */
+html[data-omerta-skin="retro"] .retro-rack-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  padding: 2px 6px;
+  margin: -10px -10px 8px;
+  background: linear-gradient(180deg, #3c3a30, #23251d 55%, #181b14);
+  border-bottom: 1px solid var(--retro-chrome);
+  border-radius: 4px 4px 0 0;
+  font: 700 10.5px/1.2 var(--retro-mono);
+  letter-spacing: .08em;
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] .retro-rack-bar {
+  background: linear-gradient(180deg, #3f4e66, #242e3e 55%, #171e29);
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] .retro-rack-bar {
+  background: linear-gradient(180deg, #4a3925, #2b2115 55%, #1b140d);
+}
+html[data-omerta-skin="retro"] .retro-street-wire .retro-rack-bar {
+  margin: -12px -12px 8px;
+}
+html[data-omerta-skin="retro"] .retro-street-wire .retro-street-live > div > p {
+  display: none;
+}
+html[data-omerta-skin="retro"] .retro-rack-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--retro-green);
+  box-shadow: 0 0 6px var(--retro-green);
+}
+html[data-omerta-skin="retro"] .retro-rack-led[data-tone="warn"] {
+  background: var(--retro-brass);
+  box-shadow: 0 0 6px var(--retro-brass);
+}
+html[data-omerta-skin="retro"] .retro-rack-led[data-tone="locked"] {
+  background: #ff7b6b;
+  box-shadow: 0 0 6px #ff7b6b;
+}
+html[data-omerta-skin="retro"] .retro-rack-ch {
+  flex: 0 0 auto;
+  color: var(--retro-brass);
+  white-space: nowrap;
+}
+html[data-omerta-skin="retro"] .retro-rack-grooves {
+  flex: 1 1 24px;
+  height: 9px;
+  min-width: 14px;
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--retro-chrome) 55%, transparent) 0 1px,
+    transparent 1px 3px
+  );
+  opacity: .75;
+}
+html[data-omerta-skin="retro"] .retro-rack-summary {
+  display: none;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  background: var(--retro-well);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--retro-green);
+  font-variant-numeric: tabular-nums;
+}
+html[data-omerta-skin="retro"] .is-shaded {
+  padding-bottom: 4px !important;
+}
+html[data-omerta-skin="retro"] .is-shaded > :not(.retro-rack-bar) {
+  display: none !important;
+}
+html[data-omerta-skin="retro"] .is-shaded > .retro-rack-bar {
+  margin-bottom: 0;
+  border-bottom: 0;
+  border-radius: 4px;
+}
+html[data-omerta-skin="retro"] .is-shaded > .retro-rack-bar .retro-rack-summary {
+  display: inline-block;
+}
+html[data-omerta-skin="retro"] .retro-shade-btn {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  min-width: 22px;
+  min-height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--retro-chrome);
+  border-radius: 2px;
+  background: var(--retro-key);
+  color: var(--retro-fg);
+  font: 700 12px/1 var(--retro-mono);
+  cursor: pointer;
+}
+html[data-omerta-skin="retro"] .retro-shade-btn:hover {
+  border-color: var(--retro-green);
+  color: var(--retro-green);
+}
+
+/* Recessed Phosphor LCD Digit Wells */
+html[data-omerta-skin="retro"] #screen-main :is(
+  .retro-street-live dd,
+  .retro-bank-readings dd,
+  .retro-credit-ledger dd,
+  .retro-market-counter dd,
+  .retro-estate-registry dd,
+  .retro-empire-ledger dd,
+  .retro-harbor-control dd,
+  .retro-crew-dispatch dd,
+  .retro-scores-board dd,
+  .retro-capital-desk dd
+) {
+  background: var(--retro-well);
+  border: 1px solid color-mix(in srgb, var(--retro-chrome) 55%, transparent);
+  border-radius: 3px;
+  padding: 2px 6px;
+  box-shadow: inset 0 1px 4px #000b;
+  font-family: var(--retro-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--retro-green);
+}
+html[data-omerta-skin="retro"] #screen-main .cdt {
+  font-family: var(--retro-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Authentic 2002 Original Xbox Chamber Glow + Atlas Radar Sweep + Tactile Mechanical Press */
+html[data-omerta-skin="retro"] #screen-auth .hero::before {
+  background: radial-gradient(ellipse at 22% 45%, #84d95736 0%, #2d662022 40%, transparent 72%);
+}
+html[data-omerta-skin="retro"] .retro-atlas-plot {
+  overflow: hidden;
+  box-shadow: inset 0 0 36px #071207, inset 0 0 0 1px #6e8d5544;
+}
+html[data-omerta-skin="retro"] .retro-atlas-plot::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  pointer-events: none;
+  z-index: 0;
+  background: conic-gradient(from 0deg, transparent 0deg, #9ce66824 28deg, transparent 42deg);
+  animation: retroAtlasSweep 12s linear infinite;
+}
+html[data-omerta-skin="retro"] .retro-atlas-plot svg {
+  pointer-events: none;
+}
+html[data-omerta-skin="retro"] .retro-atlas-district {
+  z-index: 2;
+  box-shadow: inset 0 1px #dcf4b040, inset 0 -2px #0b1409cc, 0 3px 10px #0008;
+}
+@keyframes retroAtlasSweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Tactile 2002 Mechanical Key Press */
+html[data-omerta-skin="retro"] #screen-main :is(
+  button.act,
+  .retro-pin-btn,
+  .retro-pin-toggle,
+  .retro-ready-pill,
+  .retro-switchboard nav button,
+  .retro-street-wire button,
+  .crime-lock-pad
+):active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 3px #000b, inset 0 -1px #ffffff22;
+}
+html[data-omerta-skin="retro"] .retro-atlas-district:active:not(:disabled) {
+  box-shadow: inset 0 2px 4px #000c, inset 0 -1px #dcf4b033;
+}
+
+/* Inline Blocker Remedy Bar */
+html[data-omerta-skin="retro"] .retro-remedy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 5px 8px;
+  background: var(--retro-well);
+  border: 1px solid #8a5649;
+  border-inline-start: 3px solid var(--retro-brass);
+  border-radius: 3px;
+  font: 600 12px/1.3 var(--retro-mono);
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] .retro-remedy-bar .retro-remedy-go {
+  min-height: 32px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  background: var(--retro-key);
+  border: 1px solid var(--retro-brass);
+  color: var(--retro-fg);
+}
+
+/* Keyboard Shortcuts Legend Dialog */
+html[data-omerta-skin="retro"] .retro-keys-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: #050906c8;
+  backdrop-filter: blur(2px);
+}
+html[data-omerta-skin="retro"] .retro-keys-backdrop.hidden {
+  display: none;
+}
+html[data-omerta-skin="retro"] .retro-keys-panel {
+  width: min(520px, 100%);
+  max-height: min(82vh, 620px);
+  overflow: auto;
+  padding: 10px 14px 14px;
+  background: var(--retro-metal);
+  border: 2px solid var(--retro-chrome);
+  border-radius: 6px;
+  box-shadow: inset 0 1px #edd6a42e, 0 20px 60px #000d;
+  color: var(--retro-fg);
+}
+html[data-omerta-skin="retro"] .retro-keys-panel .retro-rack-bar {
+  margin: -10px -14px 10px;
+}
+html[data-omerta-skin="retro"] .retro-keys-panel h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  color: var(--retro-brass);
+}
+html[data-omerta-skin="retro"] .retro-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+html[data-omerta-skin="retro"] .retro-keys-grid > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--retro-well);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+html[data-omerta-skin="retro"] .retro-keys-grid dt {
+  font: 700 11.5px/1.2 var(--retro-mono);
+  color: var(--retro-green);
+  white-space: nowrap;
+}
+html[data-omerta-skin="retro"] .retro-keys-grid dd {
+  margin: 0;
+  font-size: 12px;
+  color: var(--retro-muted);
+  text-align: end;
+}
+html[data-omerta-skin="retro"] .retro-keys-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* Mobile Compact Ledger Density (2-line ledger feel without shrinking tap targets) */
+@media (max-width: 600px) {
+  html[data-omerta-skin="retro"] #screen-main :is(#tab-streets .noir-job-card, #tab-market .card, #tab-loans .card, #tab-pvp .card) {
+    padding: 11px 12px;
+    margin-bottom: 9px;
+  }
+  html[data-omerta-skin="retro"] .retro-rack-bar {
+    gap: 5px;
+    font-size: 10px;
+  }
+  html[data-omerta-skin="retro"] .retro-rack-grooves {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-omerta-skin="retro"] .retro-atlas-plot::after {
+    animation: none;
+    display: none;
+  }
+  html[data-omerta-skin="retro"] #screen-main .retro-delta {
+    animation: none;
+  }
 }

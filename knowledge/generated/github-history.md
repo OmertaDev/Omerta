@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `66a9be9bd776`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `c51ddecafe4a`.
 
 ## Repository
 
@@ -9,19 +9,19 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6087 |
+| Commits in clone | 6091 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — Merge pull request #346 from OmertaDev/docs/wiki-copy-refresh |
+| Latest commit | 2026-12-04 — test(retro): wait for domcontentloaded + explicit retro DOM instead of networkidle |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4895 |
+| OmertaDev | 4898 |
 | crvydev | 647 |
-| github-actions[bot] | 161 |
+| github-actions[bot] | 162 |
 | Claude | 156 |
 | Codex | 138 |
 | CRVYDEV | 41 |
@@ -34,17 +34,17 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1029 | historical |
-| knowledge/generated/graph-summary.md | 1029 | historical |
-| knowledge/generated/graph.json | 1029 | historical |
-| knowledge/generated/inventory.md | 1029 | historical |
-| [SPEC.md](../../SPEC.md) | 678 | yes |
-| [public/index.html](../../public/index.html) | 559 | yes |
+| knowledge/generated/github-history.md | 1031 | historical |
+| knowledge/generated/graph-summary.md | 1031 | historical |
+| knowledge/generated/graph.json | 1031 | historical |
+| knowledge/generated/inventory.md | 1031 | historical |
+| [SPEC.md](../../SPEC.md) | 679 | yes |
+| [public/index.html](../../public/index.html) | 560 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
 | [src/server.js](../../src/server.js) | 473 | yes |
 | knowledge/generated/documents.md | 435 | historical |
 | [schema.sql](../../schema.sql) | 390 | yes |
-| [package.json](../../package.json) | 384 | yes |
+| [package.json](../../package.json) | 385 | yes |
 | knowledge/generated/modules.md | 340 | historical |
 | knowledge/generated/graph.mmd | 269 | historical |
 | [BALANCE.md](../../BALANCE.md) | 259 | yes |
