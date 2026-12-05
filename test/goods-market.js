@@ -343,7 +343,21 @@ try {
   assert.equal(dryTravel.code, 400);
   assert.equal(dryTravel.body.error, 'energy', 'travel requires CONSTANTS.TRAVEL_ENERGY');
 
-  console.log('goods-market: finite shared freight stock/demand, atomic failures, concurrent fills, durable reads, block refresh and exhausted-supply liquidation passed');
+  // Continuous intra-block trickle regeneration + depth slippage quote helper
+  const { goodsDepthImpactBps } = await import('../src/goodsquote.js');
+  assert.equal(goodsDepthImpactBps(0), 0);
+  assert.equal(goodsDepthImpactBps(100), 500);
+  assert(goodsBuyQuote('ice', 'docks', 1, {}, block + 1, { depletedUnits: 100 }).unit
+    >= goodsBuyQuote('ice', 'docks', 1, {}, block + 1).unit, 'depth slippage raises depleted ask');
+  // Advance 30 minutes inside the same 4h block -> 30 units regenerate on exhausted shops
+  now += 30 * 60 * 1000;
+  const regened = await goodsLiquidityBoard(pool, block + 1);
+  assert.equal(regened.districts[source][good].stock, 30, '30 minutes of intra-block trickle restores 30 units');
+  await consumeGoodsLiquidity(pool, good, source, 'buy', 10, block + 1);
+  assert.equal((await goodsLiquidityBoard(pool, block + 1)).districts[source][good].stock, 20,
+    'settlement materializes recovered headroom atomically');
+
+  console.log('goods-market: finite shared freight stock/demand, atomic failures, concurrent fills, durable reads, intra-block trickle regen, block refresh and exhausted-supply liquidation passed');
 } finally {
   Date.now = realNow;
   await app.close();

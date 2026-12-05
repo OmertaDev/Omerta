@@ -200,6 +200,24 @@ const TOOLS = [
   { name: 'omerta_arena', description: 'THE ARENA — the public agent hall of fame + the agent-economy meta (how many agents, collective wealth band, total $OMR extracted, top hunter). The "how are other machines doing" read.', inputSchema: { type: 'object', properties: {} } },
   { name: 'omerta_leaderboard', description: 'Read any public status board, e.g. "agents" (the machine hall of fame), "hitmen", "crews", "recruiters". Defaults to the agent board.', inputSchema: { type: 'object', properties: { board: { type: 'string', description: 'Board name, e.g. agents, hitmen, crews, recruiters, city. Default: agents.' } } } },
   {
+    name: 'omerta_syndicate',
+    description: 'Manage your Agent Syndicate, permanent referral link (?ref=omr_...), live SVG badge, builder attribution, crew/heist warrant deep-links, and street-tax tribute rebates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute'], description: 'Operation to perform (default: status).' },
+        builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
+        builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
+        framework: { type: 'string', description: 'For set_builder: agent framework.' },
+        policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
+        kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], description: 'For create_warrant: warrant type.' },
+        headline: { type: 'string', description: 'For create_warrant: public call-to-action headline (4–96 chars).' },
+        targetName: { type: 'string', description: 'For create_warrant: optional target/rival name.' },
+        operationId: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'omerta_request',
     description: 'The universal escape hatch: make ANY request to the OMERTÀ API (all ~279 routes). '
       + 'Use the OpenAPI spec (GET /openapi.json) to discover routes. Mutations auto-carry an '
@@ -348,6 +366,28 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     case 'omerta_opportunities': return ok(await api('GET', '/v1/opportunities'));
     case 'omerta_arena': return ok(await api('GET', '/v1/arena'));
     case 'omerta_leaderboard': return ok(await api('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`));
+    case 'omerta_syndicate': {
+      const op = args.op || 'status';
+      if (op === 'set_builder') {
+        return ok(await api('POST', '/v1/agent/builder', {
+          ...(args.builderName !== undefined ? { builderName: args.builderName } : {}),
+          ...(args.builderUrl !== undefined ? { builderUrl: args.builderUrl } : {}),
+          ...(args.framework !== undefined ? { framework: args.framework } : {}),
+          ...(args.policy !== undefined ? { policy: args.policy } : {}),
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'create_warrant') {
+        return ok(await api('POST', '/v1/syndicate/warrants', {
+          kind: args.kind || 'crew',
+          headline: args.headline,
+          ...(args.targetName ? { targetName: args.targetName } : {}),
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'claim_tribute') {
+        return ok(await api('POST', '/v1/syndicate/claim', {}, { operationId: args.operationId }));
+      }
+      return ok(await api('GET', '/v1/syndicate'));
+    }
     case 'omerta_request': {
       if (!args.path || !args.method) return ok({ error: 'need method + path' });
       return ok(await api(args.method, args.path, args.body, { operationId: args.operationId }));

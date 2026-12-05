@@ -77,8 +77,14 @@ function windowBalanceAfter(balance, debit) {
 // headroom was left and "try again after the next take" was false whenever the till could cover a
 // smaller ask (the ordinary partially-funded state, not an edge). One implementation each, read by
 // the till and by the board, so the figure a player is shown is the figure that refuses them.
+export const windowRateOf = (balance) => {
+  const b = num(balance);
+  const above = EXCHANGE.DYNAMIC_ABOVE ?? 1000000;
+  const step = EXCHANGE.DYNAMIC_STEP ?? 2500;
+  return EXCHANGE.RATE + Math.floor(Math.max(0, b - above) / Math.max(1, step));
+};
 export const headroomOf = (acct, now) => round2(Math.max(0, EXCHANGE.DAILY_CAP_OMR - spentToday(acct, now)));
-export const poolOmrOf = (balance) => Math.floor(num(balance) / EXCHANGE.RATE);
+export const poolOmrOf = (balance) => Math.floor(num(balance) / windowRateOf(balance));
 
 // ── the pool ─────────────────────────────────────────────────────────────────────────────────────
 export async function exchangePool(db) {
@@ -94,13 +100,18 @@ export async function exchangePool(db) {
 // already holds the street_tax lock and has done the 12h due-check) or standalone below. Two copies
 // of this arithmetic in two transaction contexts is exactly how a funding number drifts.
 export async function carveExchange(client, cashPool) {
-  if (!exchangeOpen()) return 0;          // shut window: divert no revenue (see EXCHANGE.OPEN)
-  const take = Math.floor(num(cashPool) * EXCHANGE.FUND_BPS / 10000);
-  if (take <= 0) return 0;
-  await client.query('UPDATE street_tax SET pool = pool - $1 WHERE id=1', [take]);
-  await client.query(
-    'UPDATE exchange_pool SET balance = balance + $1, lifetime_funded = lifetime_funded + $1 WHERE id=1', [take]);
-  return take;
+  if (!exchangeOpen()) return { funded: 0, burned: 0 }; // shut window: divert no revenue (see EXCHANGE.OPEN)
+  const gross = Math.max(0, Math.floor(num(cashPool)));
+  const take = Math.floor(gross * EXCHANGE.FUND_BPS / 10000);
+  const burnBps = EXCHANGE.BURN_BPS ?? (10000 - EXCHANGE.FUND_BPS);
+  const burned = Math.min(gross - take, Math.max(0, Math.floor(gross * burnBps / 10000)));
+  if (take <= 0 && burned <= 0) return { funded: 0, burned: 0 };
+  await client.query('UPDATE street_tax SET pool = pool - $1 WHERE id=1', [take + burned]);
+  if (take > 0) {
+    await client.query(
+      'UPDATE exchange_pool SET balance = balance + $1, lifetime_funded = lifetime_funded + $1 WHERE id=1', [take]);
+  }
+  return { funded: take, burned };
 }
 
 export async function fundExchange(pool) {
@@ -108,10 +119,10 @@ export async function fundExchange(pool) {
   try {
     await client.query('BEGIN');
     const tax = (await client.query('SELECT pool FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
-    const take = await carveExchange(client, num(tax?.pool));
-    if (take <= 0) { await client.query('ROLLBACK'); return { funded: 0 }; }
+    const { funded, burned } = await carveExchange(client, num(tax?.pool));
+    if (funded <= 0 && burned <= 0) { await client.query('ROLLBACK'); return { funded: 0, burned: 0 }; }
     await client.query('COMMIT');
-    return { funded: take };
+    return { funded, burned };
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }
 
@@ -146,7 +157,8 @@ export async function redeem(ch, amount, client, h) {
 
   const units = windowUnits(amount);
   const p = (await client.query('SELECT balance FROM exchange_pool WHERE id=1 FOR UPDATE')).rows[0];
-  const cash = Number(units * BigInt(EXCHANGE.RATE) / 1000000n);
+  const rate = windowRateOf(p?.balance);
+  const cash = Number(units * BigInt(rate) / 1000000n);
   if (num(p?.balance) < cash) {
     // NOTHING is burned on a dry pool. The window is a claim on what was funded, not a promise —
     // burning into an empty till would be taking the token and giving nothing back.
@@ -198,15 +210,63 @@ export async function redeem(ch, amount, client, h) {
     [h.accountId, round2(decayed + omr)]);
   h.acct.exchange_used = round2(decayed + omr); h.acct.exchange_at = new Date(now);
 
-  return { ok: true, burned: burn, familyCut: cut, spent: omr, cash, rate: EXCHANGE.RATE,
+  return { ok: true, burned: burn, familyCut: cut, spent: omr, cash, rate,
     poolLeft: num(p.balance) - cash };
+}
+
+// Convert Family $OMR reserve into a cash stipend for a living member via the Window till.
+// Keeps gang reserve $OMR off personal accounts (preserving the Vig reserve sandwich) while
+// giving Families a live member-compensation rail. Caller must hold character & account locks
+// before calling (canonical order: characters -> accounts -> gangs -> singletons).
+export async function redeemGangStipend(actor, recipient, amount, client, hActor) {
+  if (!exchangeOpen()) throw new GameError('closed', 'The window is shut.');
+  const gangId = hActor?.owned?.gangId;
+  if (!gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (!['boss', 'underboss'].includes(hActor?.owned?.gangRole))
+    throw new GameError('rank', 'Only the boss or underboss can issue a family stipend.');
+  const omr = Number(amount);
+  if (!(Number.isFinite(omr) && omr >= EXCHANGE.MIN_OMR))
+    throw new GameError('amount', `Minimum stipend is ${EXCHANGE.MIN_OMR} $OMR.`);
+  const member = (await client.query(
+    'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, recipient.id])).rows[0];
+  if (!member) throw new GameError('not_member', 'Recipient is not in your family.');
+  const gang = (await client.query('SELECT id, omr_reserve FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  const units = windowUnits(amount);
+  const remainingReserve = windowBalanceAfter(gang?.omr_reserve || 0, units);
+  if (remainingReserve.startsWith('-'))
+    throw new GameError('reserve', `Your family reserve holds ${round6(num(gang?.omr_reserve))} $OMR.`);
+  const p = (await client.query('SELECT balance FROM exchange_pool WHERE id=1 FOR UPDATE')).rows[0];
+  const rate = windowRateOf(p?.balance);
+  const cash = Number(units * BigInt(rate) / 1000000n);
+  if (num(p?.balance) < cash) {
+    const canOmr = poolOmrOf(p?.balance);
+    throw new GameError('dry', canOmr >= EXCHANGE.MIN_OMR
+      ? `The till only covers ${canOmr} $OMR right now.`
+      : 'The window till is short right now.', { poolOmr: canOmr });
+  }
+  const cutUnits = (units * BigInt(FAMILY_YIELD.FUND_BPS) + 5000n) / 10000n;
+  const cut = Number(cutUnits) / 1e6, burn = Number(units - cutUnits) / 1e6;
+  await client.query('UPDATE gangs SET omr_reserve=$2 WHERE id=$1', [gangId, remainingReserve]);
+  if (hActor.owned?.gang) hActor.owned.gang.omr_reserve = Number(remainingReserve);
+  if (cut > 0) {
+    await hActor.ledger(client, { currency: 'omr', amount: -cut, reason: 'yield:window', counterparty: gangId });
+    await fundFamilyYield(client, cut);
+  }
+  await hActor.ledger(client, { currency: 'omr', amount: -burn, reason: 'window:burn', counterparty: gangId });
+  await client.query(
+    'UPDATE exchange_pool SET balance = balance - $1, lifetime_paid = lifetime_paid + $1 WHERE id=1', [cash]);
+  recipient.cash = num(recipient.cash) + cash;
+  await hActor.ledger(client, { characterId: recipient.id, currency: 'cash', amount: cash, reason: 'window:payout', counterparty: gangId });
+  return { ok: true, gangId, recipientId: recipient.id, spentOmr: omr, burned: burn, familyCut: cut, cash, rate,
+    reserveLeft: Number(remainingReserve), poolLeft: num(p.balance) - cash };
 }
 
 // The public window: the rate, what the till holds, and your own headroom.
 export async function exchangeBoard(db, h) {
   const p = await exchangePool(db);
+  const rate = windowRateOf(p.balance);
   return {
-    rate: EXCHANGE.RATE, minOmr: EXCHANGE.MIN_OMR, dailyCapOmr: EXCHANGE.DAILY_CAP_OMR,
+    rate, baseRate: EXCHANGE.RATE, minOmr: EXCHANGE.MIN_OMR, dailyCapOmr: EXCHANGE.DAILY_CAP_OMR,
     pool: Math.floor(p.balance),
     // what the till could pay you right now, in $OMR terms — the honest number to show
     poolOmr: poolOmrOf(p.balance),

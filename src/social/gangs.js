@@ -50,11 +50,47 @@ export async function joinGang(ch, gangId, client, h) {
   // check-then-insert race lets N accounts blow past GANG_MAX_MEMBERS at once
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (g.open_join === false) {
+    const inv = (await client.query(
+      'SELECT 1 FROM gang_invites WHERE gang_id=$1 AND character_id=$2', [gangId, ch.id])).rows[0];
+    if (!inv) throw new GameError('invite_only', 'That family is closed to walk-ins — get an invitation from the boss or underboss.');
+  }
   const n = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [gangId])).rows[0].n);
   if (n >= M3.GANG_MAX_MEMBERS) throw new GameError('full', `That family is full (${M3.GANG_MAX_MEMBERS} made members max).`);
   await client.query('INSERT INTO gang_members (gang_id, character_id, role) VALUES ($1,$2,$3)', [gangId, ch.id, 'soldier']);
+  await client.query('DELETE FROM gang_invites WHERE character_id=$1', [ch.id]);
   h.owned.gangId = gangId; h.owned.gangRole = 'soldier'; h.owned.gang = g;
   return { ok: true, gangId, name: g.name };
+}
+
+export async function setGangRecruiting(ch, openJoin, client, h) {
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss sets the family door policy.');
+  if (typeof openJoin !== 'boolean') throw new GameError('bad_request', 'Pass openJoin as true or false.');
+  await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  await client.query('UPDATE gangs SET open_join=$2 WHERE id=$1', [h.owned.gangId, openJoin]);
+  if (h.owned.gang) h.owned.gang.open_join = openJoin;
+  return { ok: true, gangId: h.owned.gangId, openJoin };
+}
+
+export async function inviteGangMember(ch, target, client, h) {
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss sends family invitations.');
+  const wantId = target?.characterId ? String(target.characterId).trim() : '';
+  const wantName = target?.name ? cleanText(target.name).trim() : '';
+  if (!wantId && !wantName) throw new GameError('bad_request', 'Name a character to invite.');
+  const row = wantId
+    ? (await client.query('SELECT id, name FROM characters WHERE id=$1 AND alive AND NOT is_npc', [wantId])).rows[0]
+    : (await client.query('SELECT id, name FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND NOT is_npc', [wantName])).rows[0];
+  if (!row) throw new GameError('no_target', 'No living player goes by that name.');
+  if (row.id === ch.id) throw new GameError('self', 'You are already in the family.');
+  await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const existing = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [row.id])).rows[0];
+  if (existing?.gang_id === h.owned.gangId) throw new GameError('in_gang', `${row.name} is already made in your family.`);
+  await client.query(
+    `INSERT INTO gang_invites (gang_id, character_id, invited_at)
+     VALUES ($1,$2,now())
+     ON CONFLICT (gang_id, character_id) DO UPDATE SET invited_at=now()`,
+    [h.owned.gangId, row.id]);
+  return { ok: true, gangId: h.owned.gangId, characterId: row.id, name: row.name };
 }
 
 // Boss succession on departure: the underboss inherits, then seniority (v24 rule).
@@ -137,6 +173,7 @@ export async function removeMember(client, gangId, characterId) {
     await client.query('DELETE FROM commission_overrides WHERE gang_id=$1', [gangId]);
     // R1 — the family's legit book dies with the family (status only, no §10.4 currency: the $OMR
     // that bought the shares was already burned 'rwa:invest', so nothing is stranded).
+    await client.query('DELETE FROM gang_invites WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gang_portfolios WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gangs WHERE id=$1', [gangId]);
     return { dissolved: true };

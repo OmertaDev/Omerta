@@ -2517,6 +2517,21 @@ assert(Math.abs(escNow - rhsEsc) <= 1, `bounty/contract escrow reconciles: bucke
   await pool.query(`DELETE FROM territory_rackets WHERE district_id IN ('brick','neon')`);
 }
 
+{ // Family door policy: openJoin toggle + invite-only membership
+  const gateBoss = await mk('Gate Boss');
+  const walkIn = await mk('Walk In');
+  await seedCh(gateBoss.id, 'respect=5000, cash=500000');
+  const gf = await call('POST', '/v1/gangs', { token: gateBoss.token, body: { name: 'Closed Circle', tag: 'CLS' } });
+  assert.equal(gf.code, 200, JSON.stringify(gf.body));
+  const gid = gf.body.gangId;
+  const closeRes = await call('POST', '/v1/gangs/recruiting', { token: gateBoss.token, body: { openJoin: false } });
+  assert.equal(closeRes.code, 200);
+  assert.equal((await call('POST', `/v1/gangs/${gid}/join`, { token: walkIn.token })).body.error, 'invite_only', 'closed family blocks uninvited walk-in');
+  const invRes = await call('POST', '/v1/gangs/invite', { token: gateBoss.token, body: { name: 'Walk In' } });
+  assert.equal(invRes.code, 200, JSON.stringify(invRes.body));
+  assert.equal((await call('POST', `/v1/gangs/${gid}/join`, { token: walkIn.token })).code, 200, 'invited player joins closed family');
+}
+
 const contractEvents = (await pool.query("SELECT event FROM telemetry WHERE event IN ('contract_post','contract_claim')")).rows.map((r) => r.event);
 assert(contractEvents.includes('contract_post'), 'a personal contract post emits its adoption event');
 assert(contractEvents.includes('contract_claim'), 'a completed personal contract claim emits its adoption event');

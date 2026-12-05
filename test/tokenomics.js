@@ -146,7 +146,7 @@ const funded = await fundExchange(pool);
 assert.equal(funded.funded, Math.floor(taxPool * EXCHANGE.FUND_BPS / 10000),
   'the window takes its slice of the take — and only its slice');
 assert.equal(Number((await pool.query('SELECT pool FROM street_tax WHERE id=1')).rows[0].pool),
-  taxPool - funded.funded, 'which came OUT of the street tax — the pool is fed, never created');
+  taxPool - funded.funded - (funded.burned || 0), 'which came OUT of the street tax — 65% to window, 35% burned');
 
 { // the round trip: $OMR leaves supply, cash arrives, both ledgered, the pool pays for it
   const omrBefore = await omrOf(a.acct), cashBefore = await cashOf(a.id), poolBefore = (await exchangePool(pool)).balance;
@@ -532,6 +532,59 @@ await pool.query('UPDATE gangs SET season_tribute=5000000 WHERE id=$1', [gid]);
   assert.ok(Math.abs(omr.drift - sqlOmr) < 0.01,
     `drift should be exactly this file's own $OMR grants ($${sqlOmr}) — the burn cancels and the `
     + `transfer moves nothing: ${omr.drift}`);
+}
+
+{ // Dynamic window rate, Family $OMR stipend, refillEventFund, and inbound $OMR deposit watcher
+  const { windowRateOf } = await import('../src/exchange.js');
+  const { refillEventFund } = await import('../src/worker.js');
+  const { recordOmrDeposit } = await import('../src/chain.js');
+  const { syncOmrDepositEvents } = await import('../src/watcher.js');
+  const { runVigInvariants } = await import('../src/vig.js');
+
+  assert.equal(windowRateOf(500000), EXCHANGE.RATE, 'window rate stays at floor below DYNAMIC_ABOVE');
+  assert.equal(windowRateOf(2000000), EXCHANGE.RATE + 400, 'window rate scales smoothly above DYNAMIC_ABOVE');
+
+  // Link wallet and process inbound ERC-20 $OMR deposit via watcher
+  const depWallet = '0x1111111111111111111111111111111111111111';
+  await pool.query('UPDATE account_persistent SET wallet_address=$2 WHERE account_id=$1', [a.acct, depWallet]);
+  const synced = await syncOmrDepositEvents(pool, {
+    head: async () => 20,
+    omrDepositLogs: async () => [
+      { ref: 'dep-1', sender: depWallet, amount: (25n * 10n ** 18n).toString(), txHash: '0xabc123' },
+      { ref: 'dep-bad', sender: '0x2222222222222222222222222222222222222222', amount: '1000000000000000000', txHash: '0xdef' },
+    ],
+  }, { confirmations: 5, startBlock: 10 });
+  assert.equal(synced.processed, 1, 'valid deposit processed while unlinked poison log is skipped cleanly');
+  const dup = await recordOmrDeposit(pool, { ref: 'dep-1', sender: depWallet, amountWei: (25n * 10n ** 18n).toString(), txHash: '0xabc123' });
+  assert.equal(dup.duplicate, true, 'duplicate deposit ref is idempotent');
+  assert.ok((await runVigInvariants(pool)).ok, 'Vig two-sided reserve sandwich stays green after real $OMR deposit');
+
+  // Family Boss stipend via POST /v1/gangs/stipend
+  const boss = await mk('Stipend Boss');
+  const soldier = await mk('Stipend Soldier');
+  await setCash(boss.id, 100000);
+  await pool.query('UPDATE characters SET respect=2500 WHERE id=$1', [boss.id]);
+  const gf = await call('POST', '/v1/gangs', boss.token, { name: 'Stipend Fam', tag: 'STP' });
+  assert.equal(gf.code, 200, JSON.stringify(gf.body));
+  await call('POST', `/v1/gangs/${gf.body.gangId}/join`, soldier.token, {});
+  await pool.query('UPDATE account_persistent SET omr=50 WHERE account_id=$1', [boss.acct]); sqlOmr += 50;
+  await call('POST', '/v1/gangs/tribute/omr', boss.token, { amount: 20 });
+  await pool.query('UPDATE exchange_pool SET balance=balance+50000, lifetime_funded=lifetime_funded+50000 WHERE id=1');
+  const soldierBefore = await cashOf(soldier.id);
+  const stip = await call('POST', '/v1/gangs/stipend', boss.token, { characterId: soldier.id, amount: 10 });
+  assert.equal(stip.code, 200, JSON.stringify(stip.body));
+  assert.equal(await cashOf(soldier.id), soldierBefore + stip.body.cash, 'stipend credited soldier cash from Window till');
+
+  // Event fund refill from dev_fund
+  await pool.query('UPDATE dev_fund SET omr=omr+20, lifetime=lifetime+20 WHERE id=1');
+  await pool.query("INSERT INTO transactions (id, currency, amount, reason) VALUES ('dev-seed-tx','omr',-20,'tax:dev')");
+  sqlOmr += 20;
+  const refilled = await refillEventFund(pool);
+  assert.ok(refilled && refilled.moved > 0, 'refillEventFund replenishes street_tax.fund');
+
+  const invAfter = await runLedgerInvariants(pool, { alert: false });
+  assert.ok(invAfter.checks.find((c) => c.name === 'omr deposits backed')?.ok, 'omr deposits backed invariant holds');
+  await assertFamilyBalanceIdentity(await runExchangeInvariants(pool), 'exchange & family yield invariants hold after gang stipend');
 }
 
 await app.close();

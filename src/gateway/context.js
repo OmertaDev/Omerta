@@ -505,7 +505,55 @@ export function createContextGateway({ pool, coordination = null } = {}) {
     }
 
     async function prepare(name, args) {
-      if (name === 'prepare_trade' || name === 'prepare_transaction') return unavailable('No authoritative preparation adapter is registered for this action.');
+      if (name === 'prepare_trade') {
+        if (!args.side) return unavailable('Specify side ("buy", "sell", or "fill") and trade parameters.');
+        const { ch, owned } = await snapshot();
+        if (args.side === 'buy' || args.side === 'sell') {
+          if (!args.goodId || !args.qty || args.orderId) fail('gateway_bad_input', 'Provide goodId and qty.');
+          const good = GOODS.find((row) => row.id === args.goodId);
+          if (!good) fail();
+          const block = priceBlock();
+          const unitPrice = goodPriceOf(good.id, ch.loc, block);
+          const have = Number(owned.cargo?.[good.id] || 0);
+          const available = args.side === 'buy' ? Number(ch.cash) >= unitPrice * args.qty : have >= args.qty;
+          return { available, action: name, side: args.side, district: ch.loc, goodId: good.id, goodName: good.name, qty: args.qty, referenceUnitPrice: unitPrice, priceBlock: block };
+        }
+        if (args.side === 'fill') {
+          if (!args.orderId || !args.qty || args.goodId) fail('gateway_bad_input', 'Provide orderId and qty.');
+          const order = (await pool.query(
+            "SELECT id, seller_character, good_id, qty, district, price FROM market_listings WHERE id=$1 AND kind='order' AND status='live'",
+            [args.orderId])).rows[0];
+          if (!order || order.seller_character === ch.id) fail();
+          const good = GOODS.find((row) => row.id === order.good_id);
+          const have = Number(owned.cargo?.[order.good_id] || 0);
+          const available = ch.loc === order.district && have >= args.qty && Number(order.qty) >= args.qty;
+          return { available, action: name, side: 'fill', orderId: order.id, district: order.district, goodId: order.good_id, goodName: good?.name || order.good_id, qty: args.qty, unitPrice: Number(order.price) };
+        }
+        fail();
+      }
+      if (name === 'prepare_transaction') {
+        if (!args.action) return unavailable('Specify action ("bank_deposit", "loan_repay", or "business_collect").');
+        const { ch } = await snapshot();
+        if (args.action === 'bank_deposit') {
+          if (!args.amount || args.loanId) fail('gateway_bad_input', 'Provide amount for bank_deposit.');
+          return { available: Number(ch.cash) >= args.amount, action: name, kind: 'bank_deposit', amount: args.amount };
+        }
+        if (args.action === 'loan_repay') {
+          if (!args.loanId || args.amount) fail('gateway_bad_input', 'Provide loanId for loan_repay.');
+          const loan = (await pool.query(
+            "SELECT id, principal, rate FROM loans WHERE id=$1 AND borrower_character=$2 AND status='active' AND lender_character<>'HOUSE'",
+            [args.loanId, ch.id])).rows[0];
+          if (!loan) fail();
+          const owed = Math.ceil(Number(loan.principal) * (1 + Number(loan.rate)));
+          return { available: Number(ch.cash) >= owed, action: name, kind: 'loan_repay', loanId: loan.id, owed };
+        }
+        if (args.action === 'business_collect') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'business_collect takes no extra parameters.');
+          const businessCount = Number((await pool.query('SELECT COUNT(*)::int AS n FROM businesses WHERE character_id=$1', [ch.id])).rows[0]?.n || 0);
+          return { available: businessCount > 0, action: name, kind: 'business_collect', businessCount };
+        }
+        fail();
+      }
       if (name === 'prepare_crafting_operation') {
         let recipe = (await recipes()).recipes.find((row) => row.id === args.recipeId);
         if (!recipe) fail();

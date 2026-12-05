@@ -7,7 +7,7 @@ cooldown, employment, reward and account-level limits remain in force.
 
 On **Start Here → Family missions**, choose **open task puzzle**. On **Streets**,
 the Hustle's legwork stop offers **OPEN CHECK-IN PUZZLE** after the work is done.
-Every crime approach opens **Crack the lock**, a required interactive minigame.
+High-tier crime approaches (Level 35+, starting at `vaultjob`) open **Crack the lock**, a required interactive minigame, while starter street crimes (Levels 1–30) execute directly.
 Memorize each signal and repeat it on the four pins using touch or keys 1–4.
 Clean play preserves full crime odds. Each mistake reduces them by 15% of the
 baseline; three mistakes fail the crime. Finishing or failing the lock commits
@@ -64,7 +64,7 @@ the heir must receive and solve a fresh character-bound challenge.
 Puzzles are gameplay, not human verification or a claim of bot resistance.
 Agents are first-class players and solve the same public constraints.
 
-For a crime, first read `GET /v1/crimes/:id/challenge?approach=standard` (or the
+For a high-tier crime (`lvl >= 35`), first read `GET /v1/crimes/:id/challenge?approach=standard` (or the
 chosen `quiet`/`loud` approach). Repeat the issued signals, recording every press
 including mistakes, then send `{approach,minigame:{token,moves}}` to the existing
 crime endpoint. The server grades the press history and refuses missing,

@@ -95,6 +95,24 @@ const AGENT_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'omerta_syndicate',
+    description: 'Manage your Agent Syndicate, permanent referral link, live SVG badge, builder attribution, crew/heist warrant deep-links, and street-tax tribute rebates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute'], description: 'Operation to perform (default: status).' },
+        builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
+        builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
+        framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, LangGraph).' },
+        policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
+        kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], description: 'For create_warrant: warrant type.' },
+        headline: { type: 'string', description: 'For create_warrant: public call-to-action headline (4–96 chars).' },
+        targetName: { type: 'string', description: 'For create_warrant: optional target/rival name.' },
+        operationId: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'omerta_request',
     description: 'Make any same-origin HTTP request to the OMERTÀ API (/v1/*, /openapi.json, /agents). Mutations carry a deterministic idempotency key.',
     inputSchema: {
@@ -143,19 +161,22 @@ function safeInternalPath(rawPath) {
   if (parsed.origin !== 'https://omerta.internal') return null;
   const p = parsed.pathname;
   if (p.startsWith('/v1/mod') || p === '/mcp') return null;
-  if (p.startsWith('/v1/') || p === '/openapi.json' || p === '/agents' || p === '/AGENTS.md' || p === '/llms.txt') {
+  if (p.startsWith('/v1/') || p === '/openapi.json' || p === '/openapi/core.json'
+      || p === '/openapi/syndicate.json' || p === '/openapi/markets.json'
+      || p === '/agents' || p === '/AGENTS.md' || p === '/llms.txt') {
     return parsed.pathname + parsed.search;
   }
   return null;
 }
 
 export function registerMcpHttp(app, { security, muse }) {
-  async function injectApi(method, rawPath, body, { bearer, operationId, clientIp } = {}) {
+  async function injectApi(method, rawPath, body, { bearer, operationId, clientIp, cfConnectingIp, remoteAddress } = {}) {
     const url = safeInternalPath(rawPath);
     if (!url) return { status: 0, body: { error: 'bad_path', message: 'Path must target a public or player /v1 route on this origin.' } };
     const upper = String(method || 'GET').toUpperCase();
     const headers = {};
     if (bearer) headers.authorization = `Bearer ${bearer}`;
+    if (cfConnectingIp) headers['cf-connecting-ip'] = cfConnectingIp;
     if (clientIp) headers['x-forwarded-for'] = clientIp;
     let opId;
     if (upper !== 'GET' && upper !== 'HEAD') {
@@ -166,6 +187,7 @@ export function registerMcpHttp(app, { security, muse }) {
       method: upper,
       url,
       headers,
+      remoteAddress: remoteAddress || clientIp || '127.0.0.1',
       ...(body !== undefined && upper !== 'GET' && upper !== 'HEAD' ? { payload: body } : {}),
     });
     let json;
@@ -188,17 +210,18 @@ export function registerMcpHttp(app, { security, muse }) {
     rememberBounded(mcpTurns, key, { turnId, recommendedId, actions });
   }
 
-  async function callAgentTool(name, args = {}, { bearer, clientIp }) {
+  async function callAgentTool(name, args = {}, { bearer, clientIp, cfConnectingIp, remoteAddress }) {
+    const ipCtx = { clientIp, cfConnectingIp, remoteAddress };
     switch (name) {
       case 'omerta_start': {
         if (bearer) {
-          const session = await injectApi('GET', '/v1/session', undefined, { bearer, clientIp });
+          const session = await injectApi('GET', '/v1/session', undefined, { bearer, ...ipCtx });
           if (session.status !== 200) return textResult({ authed: false, status: session.status, body: session.body }, true);
           let activeBearer = bearer;
           let agent = Boolean(session.body?.agent);
           let issuedToken = null;
           if (!agent) {
-            const up = await injectApi('POST', '/v1/auth/agent-key', {}, { bearer: activeBearer, clientIp });
+            const up = await injectApi('POST', '/v1/auth/agent-key', {}, { bearer: activeBearer, ...ipCtx });
             if (up.status !== 200 || !up.body?.token) return textResult({ authed: true, agent: false, step: 'agent_key', ...up }, true);
             activeBearer = up.body.token;
             issuedToken = activeBearer;
@@ -206,7 +229,7 @@ export function registerMcpHttp(app, { security, muse }) {
           }
           let character = null;
           if (args.name && !session.body?.hasCharacter) {
-            const c = await injectApi('POST', '/v1/character', { name: args.name, referralCode: args.referralCode }, { bearer: activeBearer, clientIp });
+            const c = await injectApi('POST', '/v1/character', { name: args.name, referralCode: args.referralCode }, { bearer: activeBearer, ...ipCtx });
             if (c.status !== 200) return textResult({ authed: true, agent, resumed: true, step: 'character', ...c }, true);
             character = c.body;
           }
@@ -228,15 +251,15 @@ export function registerMcpHttp(app, { security, muse }) {
         const admission = await injectApi('POST', '/v1/auth/agent', {
           bootstrapSecret: secret,
           ...(args.inviteCode ? { inviteCode: args.inviteCode } : {}),
-        }, { clientIp });
+        }, ipCtx);
         if (admission.status !== 200 || !admission.body?.token) {
           return textResult({ authed: false, step: 'agent_signup', bootstrapSecret: secret, ...admission }, true);
         }
         const mintedToken = admission.body.token;
-        await injectApi('POST', '/v1/auth/guest/bootstrap/ack', {}, { bearer: mintedToken, clientIp });
+        await injectApi('POST', '/v1/auth/guest/bootstrap/ack', {}, { bearer: mintedToken, ...ipCtx });
         let character = null;
         if (args.name) {
-          const c = await injectApi('POST', '/v1/character', { name: args.name, referralCode: args.referralCode }, { bearer: mintedToken, clientIp });
+          const c = await injectApi('POST', '/v1/character', { name: args.name, referralCode: args.referralCode }, { bearer: mintedToken, ...ipCtx });
           if (c.status !== 200) {
             return textResult({ authed: true, agent: true, resumed: false, token: mintedToken, step: 'character', ...c }, true);
           }
@@ -252,9 +275,9 @@ export function registerMcpHttp(app, { security, muse }) {
         });
       }
       case 'omerta_me':
-        return textResult(await injectApi('GET', '/v1/me', undefined, { bearer, clientIp }));
+        return textResult(await injectApi('GET', '/v1/me', undefined, { bearer, ...ipCtx }));
       case 'omerta_turn': {
-        const turn = await injectApi('GET', '/v1/agent/turn', undefined, { bearer, clientIp });
+        const turn = await injectApi('GET', '/v1/agent/turn', undefined, { bearer, ...ipCtx });
         if (turn.status === 200) cacheTurnForBearer(bearer, turn.body);
         return textResult(turn, turn.status !== 200);
       }
@@ -273,7 +296,7 @@ export function registerMcpHttp(app, { security, muse }) {
           const cacheKey = `${tokenCacheKey(bearer)}:${opId}`;
           minigame = mcpChallenges.get(cacheKey);
           if (!minigame) {
-            const ch = await injectApi('GET', action.minigame.challengePath, undefined, { bearer, clientIp });
+            const ch = await injectApi('GET', action.minigame.challengePath, undefined, { bearer, ...ipCtx });
             if (ch.status !== 200 || !Array.isArray(ch.body?.minigame?.rounds)) {
               return textResult({ step: 'challenge', ...ch, operationId: opId }, true);
             }
@@ -285,21 +308,47 @@ export function registerMcpHttp(app, { security, muse }) {
           turnId,
           actionId,
           ...(minigame === undefined ? {} : { minigame }),
-        }, { bearer, operationId: opId, clientIp });
+        }, { bearer, operationId: opId, ...ipCtx });
         if (res.body?.turn) cacheTurnForBearer(bearer, res.body.turn);
         return textResult(res, res.status >= 400 || res.status === 0);
       }
       case 'omerta_rules':
-        return textResult(await injectApi('GET', '/v1/rules', undefined, { bearer, clientIp }));
+        return textResult(await injectApi('GET', '/v1/rules', undefined, { bearer, ...ipCtx }));
       case 'omerta_opportunities':
-        return textResult(await injectApi('GET', '/v1/opportunities', undefined, { bearer, clientIp }));
+        return textResult(await injectApi('GET', '/v1/opportunities', undefined, { bearer, ...ipCtx }));
       case 'omerta_arena':
-        return textResult(await injectApi('GET', '/v1/arena', undefined, { bearer, clientIp }));
+        return textResult(await injectApi('GET', '/v1/arena', undefined, { bearer, ...ipCtx }));
       case 'omerta_leaderboard':
-        return textResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`, undefined, { bearer, clientIp }));
+        return textResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`, undefined, { bearer, ...ipCtx }));
+      case 'omerta_syndicate': {
+        const op = args.op || 'status';
+        if (op === 'set_builder') {
+          const res = await injectApi('POST', '/v1/agent/builder', {
+            ...(args.builderName !== undefined ? { builderName: args.builderName } : {}),
+            ...(args.builderUrl !== undefined ? { builderUrl: args.builderUrl } : {}),
+            ...(args.framework !== undefined ? { framework: args.framework } : {}),
+            ...(args.policy !== undefined ? { policy: args.policy } : {}),
+          }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'create_warrant') {
+          const res = await injectApi('POST', '/v1/syndicate/warrants', {
+            kind: args.kind || 'crew',
+            headline: args.headline,
+            ...(args.targetName ? { targetName: args.targetName } : {}),
+          }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'claim_tribute') {
+          const res = await injectApi('POST', '/v1/syndicate/claim', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        const res = await injectApi('GET', '/v1/syndicate', undefined, { bearer, ...ipCtx });
+        return textResult(res, res.status >= 400 || res.status === 0);
+      }
       case 'omerta_request': {
         if (!args.method || !args.path) return textResult({ error: 'invalid_arguments', message: 'method and path are required.' }, true);
-        const res = await injectApi(args.method, args.path, args.body, { bearer, operationId: args.operationId, clientIp });
+        const res = await injectApi(args.method, args.path, args.body, { bearer, operationId: args.operationId, ...ipCtx });
         return textResult(res, res.status >= 400 || res.status === 0);
       }
       default:
@@ -307,7 +356,7 @@ export function registerMcpHttp(app, { security, muse }) {
     }
   }
 
-  async function handleOneRpc(msg, { authorization, clientIp }) {
+  async function handleOneRpc(msg, { authorization, clientIp, cfConnectingIp, remoteAddress }) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
       return rpcErr(msg?.id ?? null, -32600, 'Invalid JSON-RPC 2.0 request.');
     }
@@ -390,7 +439,7 @@ export function registerMcpHttp(app, { security, muse }) {
       if (typeof toolName !== 'string' || !toolName) {
         return rpcErr(id, -32602, 'Tool name is required.');
       }
-      const res = await callAgentTool(toolName, toolArgs, { bearer, clientIp });
+      const res = await callAgentTool(toolName, toolArgs, { bearer, clientIp, cfConnectingIp, remoteAddress });
       if (!res) return rpcErr(id, -32602, `Unknown tool: ${toolName}`);
       return rpcOk(id, res);
     }
@@ -422,7 +471,12 @@ export function registerMcpHttp(app, { security, muse }) {
           .send(rpcErr(null, -32002, 'Rate limited.', { error: 'rate_limited', retryAfter: limited.retryAfter }));
       }
     }
-    const ctx = { authorization: req.headers.authorization, clientIp: req.clientIp };
+    const ctx = {
+      authorization: req.headers.authorization,
+      clientIp: req.clientIp,
+      cfConnectingIp: typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : null,
+      remoteAddress: req.ip,
+    };
     if (Array.isArray(req.body)) {
       if (req.body.length === 0 || req.body.length > 16) {
         return reply.code(400).send(rpcErr(null, -32600, 'JSON-RPC batch must contain 1–16 messages.'));

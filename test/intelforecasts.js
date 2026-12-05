@@ -125,7 +125,7 @@ const source = await marketPrices({ query: async (sql, args) => {
   return { rows: [{ district: place.id, good_id: 'gin', bought: 123, sold: 9 }] };
 } }, priceBlock(now));
 assert.equal(calls.length, 1); assert.deepEqual(calls[0].args, [priceBlock(now)]);
-assert.match(calls[0].sql, /^SELECT good_id, district, bought, sold FROM goods_market_liquidity/);
+assert.match(calls[0].sql, /^SELECT good_id, district, bought, sold(?:, updated_at)? FROM goods_market_liquidity/);
 assert.equal(intelForecastSnapshot(source, place.id, now).stock, GOODS_MARKET.STOCK_PER_BLOCK - 123);
 console.log(JSON.stringify({ status: 'PASS', cases, seededTrials: 1000, canonicalPublicSourceReads: calls.length,
   scope: 'Pure terms, public projection and prediction scoring only; no fee execution, native persistence, model reasoning or financial activation' }));

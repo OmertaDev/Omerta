@@ -5,6 +5,14 @@ import { CRIMES, M3, levelOf, jailed, coolLeft, coolWait } from './rules.js';
 const KIND = 'signal-lock';
 const TTL_MS = 5 * 60 * 1000;
 const MAX_MISTAKES = 3;
+export const CRIME_MINIGAME_MIN_LEVEL = 35;
+
+export function crimeRequiresMinigame(crimeOrId) {
+  const crime = typeof crimeOrId === 'string'
+    ? CRIMES.find((entry) => entry.id === crimeOrId)
+    : crimeOrId;
+  return !!crime && Number(crime.lvl) >= CRIME_MINIGAME_MIN_LEVEL;
+}
 const secret = () => process.env.JWT_SECRET || 'dev-secret-change-me';
 const sign = (value) => crypto.createHmac('sha256', secret()).update(`crime-minigame:${value}`).digest('base64url');
 const approachOf = (approach) => M3.CRIME_APPROACHES[approach]?.id || 'standard';
@@ -42,7 +50,12 @@ export function crimeChallenge(ch, crimeId, approach) {
 // soon as any crime or deal commits, including losing attempts.
 export function verifyCrimeMinigame(ch, crimeId, approach, submission) {
   eligible(ch, crimeId);
-  if (!submission) throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
+  if (!submission) {
+    if (crimeRequiresMinigame(crimeId)) {
+      throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
+    }
+    return null;
+  }
   const bad = () => new GameError('bad_crime_minigame', 'Submit a complete, valid job minigame.');
   const stale = () => new GameError('stale_crime_minigame', 'This job minigame expired or belongs to another attempt. Start it again.');
   if (typeof submission !== 'object' || Array.isArray(submission)

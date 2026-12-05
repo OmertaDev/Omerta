@@ -119,3 +119,129 @@ export async function claimQualifiedAgentReferral(client, {
       : candidateIds.length ? 'budget_exhausted' : 'budget_unavailable',
   });
 }
+
+export async function provisionAgentAcquisitionBudget(pool, {
+  id,
+  campaignId = 'organic',
+  epochKey = 'live',
+  qualifiedCash = 4000,
+  retainedCash = 0,
+  maxRecruits = 250,
+  active = true,
+  expiresAt = null,
+} = {}) {
+  const qCash = Math.floor(Number(qualifiedCash));
+  const rCash = Math.floor(Number(retainedCash));
+  const maxR = Math.floor(Number(maxRecruits));
+  if (!(qCash > 0 && rCash >= 0 && maxR > 0)) {
+    const err = new Error('qualifiedCash > 0, retainedCash >= 0, and maxRecruits > 0 are required.');
+    err.code = 'bad_budget';
+    throw err;
+  }
+  const reserve = (qCash + rCash) * maxR;
+  const budgetId = String(id || `${campaignId}:${epochKey}`).slice(0, 80);
+  await pool.query(
+    `INSERT INTO agent_acquisition_budgets
+       (id, campaign_id, epoch_key, liability_cap, reserved, paid, qualified_cash,
+        retained_cash, max_recruits, qualified_claims_paid, retained_claims_paid, active, expires_at)
+     VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,0,0,$9,$10)
+     ON CONFLICT (id) DO UPDATE SET
+       liability_cap = GREATEST(agent_acquisition_budgets.paid, EXCLUDED.liability_cap),
+       reserved = GREATEST(agent_acquisition_budgets.paid, EXCLUDED.reserved),
+       qualified_cash = EXCLUDED.qualified_cash,
+       retained_cash = EXCLUDED.retained_cash,
+       max_recruits = GREATEST(agent_acquisition_budgets.qualified_claims_paid, EXCLUDED.max_recruits),
+       active = EXCLUDED.active,
+       expires_at = EXCLUDED.expires_at`,
+    [budgetId, String(campaignId), String(epochKey), reserve, reserve, qCash, rCash, maxR, !!active, expiresAt || null],
+  );
+  return { ok: true, id: budgetId, campaignId: String(campaignId), epochKey: String(epochKey), reserved: reserve, qualifiedCash: qCash, maxRecruits: maxR, active: !!active };
+}
+
+export async function sweepHeldAgentReferrals(pool, { campaignId = 'organic', limit = 25, ledgerFn = null } = {}) {
+  const heldRows = (await pool.query(
+    `SELECT recruit_account, recruiter_account
+       FROM agent_referral_claims
+      WHERE state='held' AND hold_reason IN ('budget_unavailable','budget_exhausted')
+        AND milestone=$1 AND campaign_id=$2
+      ORDER BY earned_at, recruit_account LIMIT $3`,
+    [AGENT_QUALIFIED_MILESTONE, campaignId, Math.max(1, Math.min(100, Number(limit) || 25))],
+  )).rows;
+  if (!heldRows.length) return { released: 0, totalPaid: 0 };
+  let released = 0, totalPaid = 0;
+  for (const row of heldRows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const recruiterCh = (await client.query(
+        'SELECT id, cash FROM characters WHERE account_id=$1 AND alive FOR UPDATE',
+        [row.recruiter_account],
+      )).rows[0];
+      if (!recruiterCh) { await client.query('ROLLBACK'); continue; }
+      const sortedAccounts = [row.recruit_account, row.recruiter_account].sort();
+      for (const aid of sortedAccounts) {
+        await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+      }
+      const recruitAcct = (await client.query(
+        'SELECT referral_same_ip_hold FROM account_persistent WHERE account_id=$1',
+        [row.recruit_account],
+      )).rows[0];
+      if (!recruitAcct || recruitAcct.referral_same_ip_hold === true) { await client.query('ROLLBACK'); continue; }
+      const claim = (await client.query(
+        `SELECT * FROM agent_referral_claims
+          WHERE recruit_account=$1 AND milestone=$2
+            AND state='held' AND hold_reason IN ('budget_unavailable','budget_exhausted')
+          FOR UPDATE`,
+        [row.recruit_account, AGENT_QUALIFIED_MILESTONE],
+      )).rows[0];
+      if (!claim) { await client.query('ROLLBACK'); continue; }
+      const budgetIds = (await client.query(
+        `SELECT id FROM agent_acquisition_budgets
+          WHERE campaign_id=$1 AND active=true
+            AND (expires_at IS NULL OR expires_at > now())
+          ORDER BY created_at, id`,
+        [campaignId],
+      )).rows.map((b) => b.id);
+      let settled = false;
+      for (const bid of budgetIds) {
+        const b = (await client.query('SELECT * FROM agent_acquisition_budgets WHERE id=$1 FOR UPDATE', [bid])).rows[0];
+        if (!b || !b.active || (b.expires_at && new Date(b.expires_at) <= new Date())) continue;
+        const amount = Number(b.qualified_cash), retainedAmount = Number(b.retained_cash);
+        const paid = Number(b.paid), reserved = Number(b.reserved), cap = Number(b.liability_cap);
+        const maxR = Number(b.max_recruits), cPaid = Number(b.qualified_claims_paid), rPaid = Number(b.retained_claims_paid);
+        const valid = [amount, retainedAmount, paid, reserved, cap, maxR, cPaid, rPaid].every(Number.isSafeInteger)
+          && amount > 0 && retainedAmount >= 0 && paid >= 0 && reserved > 0 && reserved <= cap && paid <= reserved
+          && maxR > 0 && cPaid < maxR && rPaid <= maxR && (amount + retainedAmount) * maxR <= reserved
+          && paid + amount <= Math.min(reserved, cap);
+        if (!valid) continue;
+        await client.query(
+          `UPDATE agent_referral_claims
+              SET state='paid', hold_reason=NULL, budget_id=$3, amount=$4, paid_at=now()
+            WHERE recruit_account=$1 AND milestone=$2`,
+          [row.recruit_account, AGENT_QUALIFIED_MILESTONE, bid, amount],
+        );
+        await client.query(
+          `UPDATE agent_acquisition_budgets
+              SET paid=paid+$2, qualified_claims_paid=qualified_claims_paid+1
+            WHERE id=$1`,
+          [bid, amount],
+        );
+        await client.query('UPDATE characters SET cash=$2 WHERE id=$1', [recruiterCh.id, Number(recruiterCh.cash) + amount]);
+        if (ledgerFn) {
+          await ledgerFn(client, { characterId: recruiterCh.id, currency: 'cash', amount, reason: 'referral:agent_qualified' });
+        }
+        settled = true;
+        released++;
+        totalPaid += amount;
+        break;
+      }
+      if (settled) await client.query('COMMIT');
+      else await client.query('ROLLBACK');
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return { released, totalPaid };
+}

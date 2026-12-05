@@ -23,6 +23,7 @@ import { crewBoard } from './crew.js';
 import { getDaily, onboardBoard } from './growth.js';
 import { careerBoard } from './career.js';
 import { exploreBoard } from './explore.js';
+import { crimeRequiresMinigame } from './crime-minigame.js';
 
 const RANKING = Object.freeze({
   method: 'cash_equivalent', cashUnit: 'dollars', respectCashValue: 25,
@@ -31,6 +32,22 @@ const RANKING = Object.freeze({
 const POLICY = Object.freeze({
   cashReserve: 1000, minArbitrageProfit: 25, allowPvP: false, allowBorrowing: false,
 });
+const POLICY_ARCHETYPES = Object.freeze({
+  conservative_earner: POLICY,
+  syndicate_banker: Object.freeze({
+    cashReserve: 2500, minArbitrageProfit: 25, allowPvP: false, allowBorrowing: false, archetype: 'syndicate_banker',
+  }),
+  quartermaster_smuggler: Object.freeze({
+    cashReserve: 500, minArbitrageProfit: 15, allowPvP: false, allowBorrowing: false, archetype: 'quartermaster_smuggler',
+  }),
+  capo_recruiter: Object.freeze({
+    cashReserve: 1000, minArbitrageProfit: 25, allowPvP: false, allowBorrowing: false, archetype: 'capo_recruiter',
+  }),
+});
+function policyOf(acct) {
+  const name = acct?.agent_policy || 'conservative_earner';
+  return POLICY_ARCHETYPES[name] || POLICY;
+}
 
 const rounded = (value) => Math.round(Number(value) * 100) / 100;
 
@@ -82,11 +99,14 @@ function crimeDescriptor(crime, { executable, blockedBy } = {}) {
   const standard = M3.CRIME_APPROACHES.standard;
   const success = crime.base * standard.successMult;
   const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+  const needsLock = crimeRequiresMinigame(crime);
   return valued({
     id: `crime:${crime.id}:standard`, kind: 'crime', label: crime.name,
     method: 'POST', path: `/v1/crimes/${crime.id}`, body: { approach: 'standard' }, executable,
-    minigame: { required: true, challengePath: `/v1/crimes/${crime.id}/challenge?approach=standard`,
-      kind: 'signal-lock', note: 'Fetch and play the challenge, then include {token,moves} as minigame when executing this action. Three mistakes fail the job.' },
+    ...(needsLock ? {
+      minigame: { required: true, challengePath: `/v1/crimes/${crime.id}/challenge?approach=standard`,
+        kind: 'signal-lock', note: 'Fetch and play the challenge, then include {token,moves} as minigame when executing this high-tier action. Three mistakes fail the job.' },
+    } : {}),
     cost: { nerve: crime.nerve },
     reward: { cash: { min: crime.cash[0], max: crime.cash[1] }, respect: crime.respect },
     // The catalog stint is seconds (floored by PACING.CRIME_JAIL_FLOOR_S), before modifiers.
@@ -229,44 +249,81 @@ function arbitragePlans(ch, sheet, owned, niches) {
   return { plans, actions };
 }
 
-function kitchenPlans(sheet) {
+function kitchenPlans(ch, sheet, owned) {
+  const plans = [], actions = [], blockedActions = [];
   const batch = sheet.batch;
   const lab = kitchenOf(sheet.lab);
-  if (!batch || !lab) return { plans: [], actions: [], blockedActions: [] };
-  const drug = drugOf(batch.drug);
-  const fireChance = Number(lab.fire || 0);
-  const inventoryValue = Number(batch.qty) * Number(drug?.base || 0) * (1 - fireChance);
-  const id = `kitchen:${batch.drug}:collect`;
-  const actionId = `${id}:now`;
-  const estimate = valuation({ inventory: inventoryValue, confidence: 0.65,
-    basis: 'Batch quantity times published base street value, adjusted for the lab fire chance; final quality and district demand resolve at collection/deal.' });
-  if (Number(batch.readySeconds) > 0) {
-    const availableAt = new Date(Date.now() + Number(batch.readySeconds) * 1000).toISOString();
-    const blocked = valued({
-      id: actionId, planId: id, kind: 'kitchen_collect', label: `Collect ${drug?.name || batch.drug} batch`,
-      method: 'POST', path: '/v1/kitchen/collect', body: {}, executable: false,
-      cost: {}, reward: { inventory: { drug: batch.drug, quantity: Number(batch.qty), estimatedGross: rounded(inventoryValue) } },
-      risk: { level: fireChance > 0.05 ? 'medium' : 'low', firePct: rounded(fireChance * 100) },
-      blockedBy: [{ code: 'cooking', availableAt }],
-    }, estimate.ev);
-    return { plans: [{
-      id, kind: 'kitchen', label: `Finish ${drug?.name || batch.drug} batch`, ...estimate,
-      status: 'cooking', nextActionId: null, availableAt, refreshAfterStep: true,
-      route: [{ kind: 'collect', path: '/v1/kitchen/collect' }, { kind: 'deal', drug: batch.drug }],
-    }], actions: [], blockedActions: [blocked] };
+  if (batch && lab) {
+    const drug = drugOf(batch.drug);
+    const fireChance = Number(lab.fire || 0);
+    const inventoryValue = Number(batch.qty) * Number(drug?.base || 0) * (1 - fireChance);
+    const id = `kitchen:${batch.drug}:collect`;
+    const actionId = `${id}:now`;
+    const estimate = valuation({ inventory: inventoryValue, confidence: 0.65,
+      basis: 'Batch quantity times published base street value, adjusted for the lab fire chance; final quality and district demand resolve at collection/deal.' });
+    if (Number(batch.readySeconds) > 0) {
+      const availableAt = new Date(Date.now() + Number(batch.readySeconds) * 1000).toISOString();
+      const blocked = valued({
+        id: actionId, planId: id, kind: 'kitchen_collect', label: `Collect ${drug?.name || batch.drug} batch`,
+        method: 'POST', path: '/v1/kitchen/collect', body: {}, executable: false,
+        cost: {}, reward: { inventory: { drug: batch.drug, quantity: Number(batch.qty), estimatedGross: rounded(inventoryValue) } },
+        risk: { level: fireChance > 0.05 ? 'medium' : 'low', firePct: rounded(fireChance * 100) },
+        blockedBy: [{ code: 'cooking', availableAt }],
+      }, estimate.ev);
+      plans.push({
+        id, kind: 'kitchen', label: `Finish ${drug?.name || batch.drug} batch`, ...estimate,
+        status: 'cooking', nextActionId: null, availableAt, refreshAfterStep: true,
+        route: [{ kind: 'collect', path: '/v1/kitchen/collect' }, { kind: 'deal', drug: batch.drug }],
+      });
+      blockedActions.push(blocked);
+    } else {
+      plans.push({
+        id, kind: 'kitchen', label: `Finish ${drug?.name || batch.drug} batch`, ...estimate,
+        status: 'collect', nextActionId: actionId, refreshAfterStep: true,
+        route: [{ kind: 'collect', path: '/v1/kitchen/collect' }, { kind: 'deal', drug: batch.drug }],
+      });
+      actions.push(valued({
+        id: actionId, planId: id, kind: 'kitchen_collect', label: `Collect ${drug?.name || batch.drug} batch`,
+        method: 'POST', path: '/v1/kitchen/collect', body: {}, executable: true,
+        cost: {}, reward: { inventory: { drug: batch.drug, quantity: Number(batch.qty), estimatedGross: rounded(inventoryValue) } },
+        risk: { level: fireChance > 0.05 ? 'medium' : 'low', firePct: rounded(fireChance * 100) },
+      }, estimate.ev));
+    }
+  } else if (!batch && lab && !jailed(ch) && !safeHoused(ch)) {
+    const mkEntry = Object.entries(owned?.makings || {}).find(([, q]) => Number(q) > 0);
+    if (mkEntry) {
+      const [drugId, have] = mkEntry;
+      const drug = drugOf(drugId);
+      const qty = Math.min(Number(have), Number(lab.cap || 10));
+      if (drug && qty > 0) {
+        const val = qty * Number(drug.base || 0) * (1 - Number(lab.fire || 0));
+        actions.push(valued({
+          id: `kitchen:${drugId}:cook`, kind: 'kitchen_cook', label: `Cook ${qty} ${drug.name}`,
+          method: 'POST', path: '/v1/kitchen/cook', body: { drugId, qty }, executable: true,
+          cost: { makings: { [drugId]: qty } }, reward: { inventory: { drug: drugId, quantity: qty, estimatedGross: rounded(val) } },
+          risk: { level: 'low', firePct: rounded(Number(lab.fire || 0) * 100) },
+        }, { inventory: val * 0.25, confidence: 0.7, basis: 'Starts batch timer using already-purchased makings and open lab capacity.' }));
+      }
+    }
   }
-  const plan = {
-    id, kind: 'kitchen', label: `Finish ${drug?.name || batch.drug} batch`, ...estimate,
-    status: 'collect', nextActionId: actionId, refreshAfterStep: true,
-    route: [{ kind: 'collect', path: '/v1/kitchen/collect' }, { kind: 'deal', drug: batch.drug }],
-  };
-  const action = valued({
-    id: actionId, planId: id, kind: 'kitchen_collect', label: `Collect ${drug?.name || batch.drug} batch`,
-    method: 'POST', path: '/v1/kitchen/collect', body: {}, executable: true,
-    cost: {}, reward: { inventory: { drug: batch.drug, quantity: Number(batch.qty), estimatedGross: rounded(inventoryValue) } },
-    risk: { level: fireChance > 0.05 ? 'medium' : 'low', firePct: rounded(fireChance * 100) },
-  }, estimate.ev);
-  return { plans: [plan], actions: [action], blockedActions: [] };
+  if (!jailed(ch) && !safeHoused(ch) && Number(ch.nerve) >= 1 && coolLeft(ch.street_action_at) <= 0) {
+    const stashItem = (owned?.stash || []).find((s) => Number(s.qty) > 0);
+    if (stashItem) {
+      const drug = drugOf(stashItem.drug_id);
+      const qty = Math.min(Number(stashItem.qty), 10);
+      if (drug && qty > 0) {
+        const estGross = qty * Number(drug.base || 0) * Math.max(0.5, Number(stashItem.quality || 1));
+        actions.push(valued({
+          id: `kitchen:${stashItem.drug_id}:deal`, kind: 'kitchen_deal', label: `Move ${qty} ${drug.name} on the corner`,
+          method: 'POST', path: '/v1/kitchen/deal', body: { drugId: stashItem.drug_id, qty }, executable: true,
+          cost: { nerve: 1, stash: { [stashItem.drug_id]: qty } }, reward: { cash: { estimatedGross: rounded(estGross) } },
+          risk: { level: 'medium' },
+        }, { cash: estGross * 0.85, inventory: -qty * Number(drug.base || 0) * 0.5, confidence: 0.75,
+          basis: 'Moves cooked stash into street cash at quality-weighted base value.' }));
+      }
+    }
+  }
+  return { plans, actions, blockedActions };
 }
 
 function convoyPlans(ch, sheet, owned, board) {
@@ -301,6 +358,28 @@ function convoyPlans(ch, sheet, owned, board) {
       route: [{ kind: 'wait', until: availableAt }, { kind: 'travel', district: convoy.to },
         { kind: 'collect', path: `/v1/convoy/${convoy.id}/collect` }],
     }], actions: [], blockedActions: [blocked] };
+  }
+  if (convoy.status === 'loading') {
+    const totalUnits = (convoy.manifest || []).reduce((sum, item) => sum + Number(item.qty || 0), 0);
+    const minUnits = Number(board.minUnits || 20);
+    if (totalUnits >= minUnits) {
+      const id = `convoy:${convoy.id}`;
+      const actionId = `${id}:depart`;
+      const estimate = valuation({ inventory: inventoryValue * 0.1, confidence: 0.8,
+        basis: 'Dispatches loaded bulk manifest on the transit clock toward destination.' });
+      const action = valued({
+        id: actionId, planId: id, kind: 'convoy_depart', label: `Dispatch convoy to ${convoy.to}`,
+        method: 'POST', path: '/v1/convoy/depart', body: { guards: 'none', insure: false }, executable: true,
+        cost: {}, reward: { inventory: { units: totalUnits, destination: convoy.to } }, risk: { level: 'medium' },
+      }, estimate.ev);
+      return {
+        plans: [{ id, kind: 'convoy', label: `Dispatch freight to ${convoy.to}`, ...estimate,
+          status: 'ready_to_depart', nextActionId: actionId, refreshAfterStep: true,
+          route: [{ kind: 'depart', path: '/v1/convoy/depart' }, { kind: 'collect', path: `/v1/convoy/${convoy.id}/collect` }] }],
+        actions: [action], blockedActions: [],
+      };
+    }
+    return { plans: [], actions: [], blockedActions: [] };
   }
   if (convoy.status !== 'arrived') return { plans: [], actions: [], blockedActions: [] };
   if (recoverable <= 0 && Number(convoy.insuranceDue || 0) <= 0)
@@ -471,14 +550,37 @@ function loanPlans(ch, board) {
   return { plans, actions, blockedActions };
 }
 
-function organizationPlans(board) {
+function organizationPlans(board, ch, policy) {
   const crew = board.crew;
+  if (!crew && policy?.archetype === 'capo_recruiter' && !jailed(ch) && !safeHoused(ch)) {
+    const cleanName = `${String(ch.name || 'Syndicate').slice(0, 14)} Crew`;
+    const id = 'organization:crew:create';
+    const actionId = `${id}:now`;
+    const estimate = valuation({ respect: 5, confidence: 0.9,
+      basis: 'Capo Recruiter archetype: founding a Crew unlocks shared progression and recruiting slots.' });
+    return {
+      plans: [{ id, kind: 'organization', label: `Found ${cleanName}`, ...estimate,
+        status: 'create_crew', nextActionId: actionId, refreshAfterStep: true,
+        route: [{ kind: 'create', path: '/v1/crew' }, { kind: 'recruiting', on: true, path: '/v1/crew/recruiting' }] }],
+      actions: [valued({
+        id: actionId, planId: id, kind: 'crew_create', label: `Found ${cleanName}`,
+        method: 'POST', path: '/v1/crew', body: { name: cleanName }, executable: true,
+        cost: {}, reward: { organization: 'crew_founded' }, risk: { level: 'none' },
+      }, estimate.ev)],
+      blockedActions: [],
+    };
+  }
   if (!crew?.leader || crew.recruiting || crew.members.length >= Number(board.maxMembers))
     return { plans: [], actions: [], blockedActions: [] };
   const id = `organization:crew:${crew.id}:recruiting`;
   const actionId = `${id}:open`;
-  const estimate = valuation({ confidence: 1,
-    basis: 'Standing organization order with no monetary expected value assigned.' });
+  const estimate = valuation({
+    respect: policy?.archetype === 'capo_recruiter' ? 4 : 0,
+    confidence: 1,
+    basis: policy?.archetype === 'capo_recruiter'
+      ? 'Capo Recruiter archetype prioritizes opening Crew discovery slots.'
+      : 'Standing organization order with no monetary expected value assigned.',
+  });
   return {
     plans: [{
       id, kind: 'organization', label: `Open ${crew.name} for recruiting`, ...estimate,
@@ -492,6 +594,30 @@ function organizationPlans(board) {
     }, estimate.ev)],
     blockedActions: [],
   };
+}
+
+async function syndicateActions(db, ch, policy) {
+  const out = [];
+  const row = (await db.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [ch.account_id])).rows[0];
+  const pending = Math.max(0, Math.floor(Number(row?.pending_cash || 0)));
+  if (pending > 0 && !jailed(ch) && !safeHoused(ch)) {
+    out.push(valued({
+      id: 'syndicate:claim', kind: 'syndicate_claim', label: `Claim $${pending} syndicate street-tax tribute`,
+      method: 'POST', path: '/v1/syndicate/claim', body: {}, executable: true,
+      cost: {}, reward: { cash: { gross: pending, net: pending } }, risk: { level: 'none' },
+    }, { cash: pending, confidence: 1, basis: 'Exact accrued street-tax rebate from qualified recruits.' }));
+  }
+  if (policy?.archetype === 'syndicate_banker' && !jailed(ch) && !safeHoused(ch)) {
+    const excess = Math.floor(Number(ch.cash) - policy.cashReserve - 5000);
+    if (excess >= 2500) {
+      out.push(valued({
+        id: 'bank:deposit', kind: 'bank_deposit', label: `Vault $${excess} excess pocket cash`,
+        method: 'POST', path: '/v1/bank/deposit', body: { amount: excess }, executable: true,
+        cost: {}, reward: { vaultedCash: excess }, risk: { level: 'low' },
+      }, { liability: excess * 0.08, confidence: 0.9, basis: 'Syndicate Banker archetype vaults exposed pocket cash above reserve.' }));
+    }
+  }
+  return out;
 }
 
 function onboardingRewardActions(onboard) {
@@ -667,11 +793,13 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
       route: choice.plan.route.map((step) => step.kind === 'fill'
         ? { kind: 'deliver', path: `/v1/deliveries/${contract.id}/deliver`, quantity: step.quantity } : step) });
   }
-  const kitchen = kitchenPlans(sheet);
+  const activePolicy = policyOf(acct);
+  const kitchen = kitchenPlans(ch, sheet, owned);
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState);
   const loans = loanPlans(ch, loanBoardState);
-  const organization = organizationPlans(crewBoardState);
-  const actions = rankActions([...rewards, ...passive, ...marketActions(ch, owned, opportunities.opportunities),
+  const organization = organizationPlans(crewBoardState, ch, activePolicy);
+  const syndicate = await syndicateActions(db, ch, activePolicy);
+  const actions = rankActions([...rewards, ...syndicate, ...passive, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions,
     ...restock
       .filter((c) => c.action.kind !== 'restock_travel' || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)
@@ -702,7 +830,7 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
     deliveries: commitments,
     coach: sheet.coach,
     coachPlan: sheet.coachPlan,
-    policy: POLICY,
+    policy: activePolicy,
     ranking: RANKING,
     recommendedActionId: (depot?.operatingPolicy?.enabled && depot.operatingPolicy.businessPriority
       ? actions.find((a) => ['depot_restock', 'depot_receive', 'depot_travel'].includes(a.kind))?.id : null) || actions[0]?.id || null,

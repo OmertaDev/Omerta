@@ -243,6 +243,24 @@ try {
   await noOverflow(page, 'mobile Streets');
   await page.screenshot({ path: path.join(artifacts, 'shell-streets-mobile.png') });
 
+  const firstSession = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  await firstSession.addInitScript(value => localStorage.setItem('omerta_token', value), token);
+  const freshPage = await firstSession.newPage();
+  freshPage.on('pageerror', error => faults.push(error.message));
+  await freshPage.goto(base, { waitUntil: 'domcontentloaded' });
+  await freshPage.locator('#tab-start.on .start-next-card').waitFor();
+  await freshPage.locator('#tab-start [data-feel-loading]').waitFor({ state: 'hidden' });
+  assert.equal(await freshPage.locator('#welcome').isVisible(), false, 'a fresh player reaches gameplay without a mandatory tour');
+  await aboveFold(freshPage, '#tab-start .start-next-card .act', 'fresh mobile first-week action');
+  await noOverflow(freshPage, 'fresh mobile onboarding');
+  await freshPage.screenshot({ path: path.join(artifacts, 'shell-first-session.png') });
+
+  // Advance Shell First Job to L35+ so #ux-action-pocket exercises high-tier crimes requiring the interactive lock.
+  await app.pool.query("UPDATE characters SET respect=150000, cunning=150, muscle=150, nerve=60 WHERE name='Shell First Job'");
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#screen-main:not(.hidden)').waitFor();
+  await openTab(page, 'streets');
+
   const crimeRequests = [];
   page.on('request', request => {
     if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/v1/crimes/')) crimeRequests.push(request.url());
@@ -279,7 +297,7 @@ try {
       await page.keyboard.press('Enter');
       const minigame = page.getByRole('dialog', { name: 'Crack the lock' });
       await minigame.getByRole('button', { name: 'Enter sequence' }).waitFor();
-      assert.equal(await minigame.getByText('REQUIRED · STREET JOB', { exact: true }).isVisible(), true,
+      assert.equal(await minigame.getByText('REQUIRED · HIGH-TIER SCORE', { exact: true }).isVisible(), true,
         `${label}: the crime opens its required minigame`);
       assert.equal(await minigame.locator('[data-crime-pad]').count(), 4, `${label}: all four lock pins are available`);
       assert.equal(crimeRequests.length, 0, 'A crime cannot submit before the required minigame ends');
@@ -292,17 +310,6 @@ try {
     }
   }
 
-  const firstSession = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
-  await firstSession.addInitScript(value => localStorage.setItem('omerta_token', value), token);
-  const freshPage = await firstSession.newPage();
-  freshPage.on('pageerror', error => faults.push(error.message));
-  await freshPage.goto(base, { waitUntil: 'domcontentloaded' });
-  await freshPage.locator('#tab-start.on .start-next-card').waitFor();
-  await freshPage.locator('#tab-start [data-feel-loading]').waitFor({ state: 'hidden' });
-  assert.equal(await freshPage.locator('#welcome').isVisible(), false, 'a fresh player reaches gameplay without a mandatory tour');
-  await aboveFold(freshPage, '#tab-start .start-next-card .act', 'fresh mobile first-week action');
-  await noOverflow(freshPage, 'fresh mobile onboarding');
-  await freshPage.screenshot({ path: path.join(artifacts, 'shell-first-session.png') });
   const primary = page.locator('#ux-action-pocket [data-do^="POST /v1/crimes/"][data-body*=standard]:enabled');
   await primary.focus();
   assert.equal(await primary.evaluate(element => element === document.activeElement), true, 'The ordinary crime remains keyboard reachable after repeated minigame cancellation and navigation');

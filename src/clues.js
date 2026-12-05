@@ -13,7 +13,7 @@
 // The scroll DIES with the street (clue_scrolls: DISPOSITION wiped); `caskets` is the
 // account-level lifetime legend (survives death, the boxing_wins precedent). `clue_at` (the
 // post-casket cooldown) is a DIRECT-SQL column — never in the positional persist.
-import { GameError, notify } from './game.js';
+import { GameError, notify, bumpMastery } from './game.js';
 import { CLUES, clueRankOf, clueTierOf, cityHourOf , jailed, safeHoused } from './rules.js';
 import { logCollect } from './collection.js';
 import { claimFirst } from './firsts.js';
@@ -111,6 +111,7 @@ async function attempt(ch, client, h, input) {
   await client.query('UPDATE characters SET clue_at=$2 WHERE id=$1', [ch.id, new Date(Date.now() + CLUES.CLUE_CD_MS)]);
   ch.clue_at = new Date(Date.now() + CLUES.CLUE_CD_MS);
   await client.query('UPDATE account_persistent SET caskets = caskets + 1 WHERE account_id=$1', [ch.account_id]);
+  await bumpMastery(client, h, ch, 'larceny', 'casket');
   // THE FIRSTS — the hardest trail in the city, dug once. The tier id is the gate (a master casket
   // is the only one that counts), so an easier trail can never claim it.
   if (tier.id === CLUES.TIERS[CLUES.TIERS.length - 1].id) {

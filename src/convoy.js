@@ -13,7 +13,7 @@
 // therefore settles lazily in the OWNER's own collect transaction, never the ambusher's).
 import crypto from 'node:crypto';
 import { postPower } from './roster.js';
-import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpStanding } from './game.js';
+import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.js';
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf,
   levelOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, usd, art,
   REGIMEN, disciplineLvlOf , districtName } from './rules.js';
@@ -372,7 +372,10 @@ export async function collectConvoy(ch, convoyId, client, h) {
     }
     await client.query('UPDATE convoys SET insured_loss=0 WHERE id=$1', [convoyId]);
   }
-  if (left === 0) await client.query("UPDATE convoys SET status='done' WHERE id=$1", [convoyId]);
+  if (left === 0) {
+    await client.query("UPDATE convoys SET status='done' WHERE id=$1", [convoyId]);
+    if (taken > 0) await bumpMastery(client, h, ch, 'commerce', 'convoy');
+  }
   if (taken > 0) await bumpStanding(client, h, ch, 'harbor', 3, { action: 'collect' }); // landed freight seals the relationship
   return { ok: true, collected: taken, remaining: left, toll, insurance };
 }

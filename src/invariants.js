@@ -70,7 +70,7 @@ const KNOWN_REASONS = {
     'melt:tithe', 'fence', 'repair', 'craft:', 'goods:', 'racket:buy:', 'racket:retire:', 'asset:', 'swap:', 'gun:buy:',
     'ammo:buy', 'gang:found', 'gang:tribute', 'gang:war', 'gang:dissolved', 'turf:seize:', 'turf:claim', 'turf:claim:', 'jump:',
     'bounty:', 'bust:reward', 'whack:chop', 'whack:loot', 'death:', 'exchange:', 'crew:sales', 'deal:', 'makings:',
-    'lab:', 'crew:hire', 'crew:wages', 'crew:objective', 'crew:bringone', 'laylow', 'kitchen:', 'mission:', 'daily:', 'onboard:', 'social:', 'referral:', 'firstblood:', 'mod:confiscate', 'npchit:', 'safehouse',
+    'lab:', 'crew:hire', 'crew:wages', 'crew:objective', 'crew:bringone', 'laylow', 'kitchen:', 'mission:', 'daily:', 'onboard:', 'social:', 'referral:', 'syndicate:', 'firstblood:', 'mod:confiscate', 'npchit:', 'safehouse',
     // TOKENOMICS v2 — THE EXCHANGE: the one-way window's cash side. An honest FAUCET, bounded by
     // the pool and proven a redistribution by `exchange pool backed` (paid <= funded) in exchange.js.
     // `window:` not `exchange:` — the M3 cb/ammo barter board already owns that prefix.
@@ -186,7 +186,9 @@ const KNOWN_REASONS = {
     'window:', 'yield:', 'desk:', 'made:', 'rarity:', 'brokers:', 'deed:upgrade',
     // THE COMMUNITY DROP (G-3): drop:claim is an enumerated MINT (the mission:% shape — backed by
     // the Safe's genesis reserve, reconciled by the 'drop claims ledgered' check below).
-    'drop:'],
+    'drop:',
+    // Inbound ERC-20 $OMR deposits into VoucherClaim reserve (reconciled by 'omr deposits backed').
+    'omr:deposit'],
   cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:'],
   gin: ['buyer_cooperative:claim', 'buyer_cooperative:death_gin'],
   ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:'],
@@ -386,7 +388,7 @@ async function collectLedgerChecks(pool, activationPolicy) {
   // exactly to the extent the hard token arrived — which runFamilyBuybackInvariants asserts
   // (credited == bought, real rows only). The EXACT reason, never the yield:% prefix: yield:window
   // and yield:family are genuine transfers and must stay out of both terms.
-  const omrMints = await sum(pool, "currency='omr' AND (reason LIKE 'mission:%' OR reason='prize:omr' OR reason LIKE 'emission:%' OR reason='desk:buyback' OR reason='yield:buyback' OR reason='drop:claim')");
+  const omrMints = await sum(pool, "currency='omr' AND (reason LIKE 'mission:%' OR reason='prize:omr' OR reason LIKE 'emission:%' OR reason='desk:buyback' OR reason='yield:buyback' OR reason='drop:claim' OR reason='omr:deposit')");
   // plex:* was a Phase-2 burn: a player paid a real-money fee from earned $OMR instead of ETH (the
   // PLEX bridge). RETIRED 2026-08-10 (fees are ETH only) — the rows are real, so the reason stays in
   // the burn term forever; only new writes stopped ('plex bridge retired' below asserts that).
@@ -488,6 +490,9 @@ async function collectLedgerChecks(pool, activationPolicy) {
   // tax.js replays credits as FIFO lots — so a missing row is two defects, not one.)
   const sold = await sum(pool, "currency='omr' AND reason='desk:sale'");
   push('desk sales ledgered', Number(desk.lifetime_sold), sold, 0.001, { sold });
+  const depositedBooked = await one(pool, 'SELECT COALESCE(SUM(amount),0) s FROM omr_deposits WHERE real');
+  const depositedLedger = await sum(pool, "currency='omr' AND reason='omr:deposit'");
+  push('omr deposits backed', depositedBooked, depositedLedger, 0.001, { depositedBooked, depositedLedger });
 
   // (d2) AUCTION ESCROW ($OMR): live standing bids == bid − refunded − won (the bounty-escrow twin,
   // on the $OMR side). bid rows are negative (escrowed in); refund rows positive (out); auction:win

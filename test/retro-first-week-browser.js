@@ -46,28 +46,15 @@ try {
     if(display) await page.screenshot({path:display+'-'+width+'.png',animations:'disabled'});
     await next.locator('[data-obgo]').click();
     await page.locator('#tab-streets.on .noir-job-card .prime:enabled').first().waitFor();
-    await page.locator('#tab-streets.on .noir-job-card .prime:enabled').first().click();
-    const lock=page.locator('dialog.crime-minigame');
-    const begin=lock.locator('[data-crime-begin]');
-    await begin.waitFor();
-    assert.equal(posts.filter(p=>p.startsWith('/v1/crimes/')).length,0,'Opening the job cannot submit it.');
     const settled=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.startsWith('/v1/crimes/'));
-    for(let round=0;round<3;round++){
-      await begin.waitFor();
-      const values=await lock.locator('[data-crime-sequence] [data-crime-value]').evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.crimeValue)));
-      assert(values.length);
-      await begin.click();
-      for(const value of values) await lock.locator('[data-crime-pad="'+value+'"]').click();
-    }
+    await page.locator('#tab-streets.on .noir-job-card .prime:enabled').first().click();
     const receipt=await settled;
     assert.equal(receipt.status(),200);
     const result=await receipt.json();
-    assert.equal(result.minigame.completed,true);
-    assert.equal(result.minigame.mistakes,0);
+    assert.equal(await page.locator('dialog.crime-minigame').count(),0,'Starter street jobs execute directly without modal friction.');
+    assert.equal(result.minigame,undefined);
     assert.equal(typeof result.success,'boolean','A recorded job result is independent from winning.');
     assert.equal(posts.filter(p=>p.startsWith('/v1/crimes/')).length,1);
-
-    await lock.waitFor({state:'hidden'});
     const bearer=await page.evaluate(()=>localStorage.getItem('omerta_token'));
     assert(bearer);
     const board=async()=> (await app.inject({method:'GET',url:'/v1/onboard',headers:{authorization:'Bearer '+bearer}})).json();

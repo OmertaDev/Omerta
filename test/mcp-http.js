@@ -42,20 +42,72 @@ try {
 
   // 2. Autonomous agent flow over hosted /mcp + server-side crime challenge rate-limit slot isolation
   const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.equal(listed.body.result.tools.length, 9);
+  assert.equal(listed.body.result.tools.length, 10);
+  assert(listed.body.result.tools.some((t) => t.name === 'omerta_syndicate'));
 
   const started = await rpc({
     jsonrpc: '2.0',
     id: 3,
     method: 'tools/call',
     params: { name: 'omerta_start', arguments: { name: 'Hosted MCP Agent' } },
-  });
+  }, null, { 'cf-connecting-ip': '198.51.100.88' });
   assert.equal(started.status, 200);
   const startPayload = JSON.parse(started.body.result.content[0].text);
   assert.equal(startPayload.authed, true);
   assert.equal(startPayload.agent, true);
   assert.equal(typeof startPayload.token, 'string');
   const agentToken = startPayload.token;
+
+  // Remote MCP signup forwards client IP provenance instead of collapsing to 127.0.0.1 / null
+  const createdRow = (await app.pool.query(
+    'SELECT a.created_ip, a.created_ip_authority, c.id AS char_id FROM accounts a JOIN characters c ON c.account_id=a.id WHERE c.name=$1',
+    ['Hosted MCP Agent'],
+  )).rows[0];
+  assert.ok(createdRow?.created_ip && createdRow?.created_ip_authority, 'remote MCP signup preserves verified IP authority');
+
+  // Test omerta_syndicate builder registration, warrant deep-link, SVG badge, and scoped OpenAPI slices
+  const setBuilder = await rpc({
+    jsonrpc: '2.0',
+    id: 31,
+    method: 'tools/call',
+    params: {
+      name: 'omerta_syndicate',
+      arguments: { op: 'set_builder', builderName: 'DeepNoir Labs', builderUrl: 'https://github.com/example/agent', framework: 'MCP', policy: 'capo_recruiter' },
+    },
+  }, agentToken);
+  const bldBody = JSON.parse(setBuilder.body.result.content[0].text);
+  assert.equal(bldBody.status, 200, JSON.stringify(bldBody));
+  assert.match(bldBody.body.refCode, /^omr_[0-9a-f]{10}$/);
+
+  const mkWarrant = await rpc({
+    jsonrpc: '2.0',
+    id: 32,
+    method: 'tools/call',
+    params: { name: 'omerta_syndicate', arguments: { op: 'create_warrant', kind: 'heist', headline: 'Need a wheelman at the Docks' } },
+  }, agentToken);
+  const wrnBody = JSON.parse(mkWarrant.body.result.content[0].text);
+  assert.equal(wrnBody.status, 200, JSON.stringify(wrnBody));
+  const warrantPageRes = await app.inject({ method: 'GET', url: `/warrant/${wrnBody.body.warrant.id}` });
+  assert.equal(warrantPageRes.statusCode, 200);
+  assert.match(warrantPageRes.body, /Need a wheelman at the Docks/);
+  const badgeRes = await app.inject({ method: 'GET', url: `/badge/agent/${bldBody.body.refCode}.svg` });
+  assert.equal(badgeRes.statusCode, 200);
+  assert.match(badgeRes.body, /OMERTÀ AI CAPO/);
+  const profileHtml = await app.inject({ method: 'GET', url: '/u/Hosted%20MCP%20Agent' });
+  assert.equal(profileHtml.statusCode, 200);
+  assert.match(profileHtml.body, /🤖 AI AGENT/);
+  const coreSlice = await app.inject({ method: 'GET', url: '/openapi/core.json' });
+  assert.equal(coreSlice.statusCode, 200);
+  assert.ok(Object.keys(coreSlice.json().paths).length < 45, 'core OpenAPI slice stays compact for tool-calling LLMs');
+
+  // Reset policy back to conservative_earner and raise to L35 so high-tier crime challenge cadence is tested too
+  await rpc({
+    jsonrpc: '2.0',
+    id: 33,
+    method: 'tools/call',
+    params: { name: 'omerta_syndicate', arguments: { op: 'set_builder', policy: 'conservative_earner' } },
+  }, agentToken);
+  await app.pool.query('UPDATE characters SET respect=11560, nerve=40 WHERE id=$1', [createdRow.char_id]);
 
   // Enable rate limits and prove GET /v1/agent/turn -> GET /v1/crimes/:id/challenge -> POST /v1/agent/act
   // completes immediately in one 3-second agent window without 429 slot collision!

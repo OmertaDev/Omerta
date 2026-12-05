@@ -4,7 +4,7 @@
 // is a §10.4-ledgered transfer; only the house vig leaves the economy (a sink → the buyback pool).
 import crypto from 'node:crypto';
 import { GameError, ledger, notify, bus, track } from './game.js';
-import { LOAN, loanVig, loanOwed, paperTake, M3, carCollateralValue, levelOf, HONOR , jailed, hospitalized, safeHoused, usd } from './rules.js';
+import { LOAN, loanVig, loanOwed, paperTake, M3, EXCHANGE, carCollateralValue, levelOf, HONOR , jailed, hospitalized, safeHoused, usd } from './rules.js';
 import { logCarCollect } from './collection.js';
 import { bumpHonor, sqlHonorDelta } from './honor.js';
 import { assertDeliveryFinanceLoanTake } from './deliveryfinance.js';
@@ -191,7 +191,25 @@ export async function takeHouseLoan(ch, amount, client, h) {
     throw new GameError('amount', `The window writes markers from ${usd(LOAN.HOUSE_MIN)} to ${usd(cap)} at your level.`);
   if ((await client.query("SELECT 1 FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0])
     throw new GameError('maxed', 'One debt at a time — square what you owe first.');
-  const house = (await client.query('SELECT pool FROM loan_house WHERE id=1 FOR UPDATE')).rows[0];
+  const preHouse = (await client.query('SELECT pool FROM loan_house WHERE id=1')).rows[0];
+  let taxRow = null;
+  if (Number(preHouse?.pool || 0) === 0) {
+    const anyPrior = (await client.query("SELECT 1 FROM transactions WHERE reason LIKE 'loan:house:%' LIMIT 1")).rows[0];
+    if (!anyPrior) taxRow = (await client.query('SELECT pool FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+  }
+  let house = (await client.query('SELECT pool FROM loan_house WHERE id=1 FOR UPDATE')).rows[0];
+  if (taxRow && Number(house?.pool || 0) === 0) {
+    const anyPrior = (await client.query("SELECT 1 FROM transactions WHERE reason LIKE 'loan:house:%' LIMIT 1")).rows[0];
+    if (!anyPrior) {
+      const seed = Math.min(Math.floor(Number(taxRow?.pool || 0)), Number(EXCHANGE.LOAN_HOUSE_AUTO_CAP || 50000));
+      if (seed >= amt) {
+        await client.query('UPDATE street_tax SET pool = pool - $1 WHERE id=1', [seed]);
+        await client.query('UPDATE loan_house SET pool = pool + $1 WHERE id=1', [seed]);
+        await h.ledger(client, { currency: 'cash', amount: seed, reason: 'loan:house:fund' });
+        house = { pool: seed };
+      }
+    }
+  }
   if (!house || Number(house.pool) < amt)
     throw new GameError('pool', "The window can't cover that today — the house lends only what it holds.");
   await client.query('UPDATE loan_house SET pool = pool - $1 WHERE id=1', [amt]);

@@ -23,6 +23,10 @@ export function register(app, { pool, auth }) {
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h)));
     app.post('/v1/heists/:id/case', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.caseJob(ch, req.params.id, client, h)));
+    app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req) =>
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.commitHeistRole(ch, req.params.id, client, h)));
+    app.post('/v1/heists/:id/kick', { preHandler: auth }, async (req) =>
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.kickHeistMember(ch, req.params.id, req.body?.characterId, client, h)));
     app.post('/v1/heists/:id/rat', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.ratHeist(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/execute', { preHandler: auth }, async (req) =>

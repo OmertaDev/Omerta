@@ -10,7 +10,7 @@
 // payoff is character_id'd so the per-character cash check reconciles. Work dies with the street;
 // the account/day paid latch survives so an heir cannot draw a second payoff.
 import { HUSTLE, hustleOf, dayOf, levelOf, DISTRICTS, jailed, districtName } from './rules.js';
-import { GameError, dailyCounterAdvanced } from './game.js';
+import { GameError, dailyCounterAdvanced, bumpMastery } from './game.js';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.js';
 import { hustlePuzzle, taskPuzzleContext } from './task-puzzle-jobs.js';
 import { consumeTaskPuzzle } from './task-puzzles.js';
@@ -106,6 +106,7 @@ export async function advanceHustle(ch, client, h2, puzzle) {
     pay = hustlePay(levelOf(Number(ch.respect)));
     ch.cash = Number(ch.cash) + pay;
     await h2.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'hustle:payoff' });
+    await bumpMastery(client, h2, ch, 'scores', 'hustle');
     await h2.notify(client, ch.id, 'hustle_paid', { pay });
   }
   const after = stepOf(h, { step: next });

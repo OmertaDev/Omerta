@@ -179,6 +179,38 @@ export async function leaveHeist(ch, heistId, client, h) {
   return { ok: true, op: 'heist', left: true };
 }
 
+export async function commitHeistRole(ch, heistId, client, h) {
+  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
+  if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
+  const mine = (await client.query('SELECT role FROM crew_heist_members WHERE heist_id=$1 AND character_id=$2', [heistId, ch.id])).rows[0];
+  if (!mine) throw new GameError('not_crew', "You're not on that job.");
+  if (jailed(ch)) throw new GameError('jailed', 'Nobody locks in a role from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Not in your condition. See the Doc first.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No jobs from a safehouse — a shield, not a bunker.');
+  const jobCool = cooling(ch);
+  if (jobCool) throw new GameError('cooldown', `Your next job lines up in ${coolWait(jobCool)} — one Score per window.`, { cooldownSeconds: jobCool });
+  const committedUntil = new Date(Date.now() + HEIST_PLAN_TTL_MS);
+  await client.query('UPDATE crew_heist_members SET committed_until=$3 WHERE heist_id=$1 AND character_id=$2',
+    [heistId, ch.id, committedUntil]);
+  await h.track(client, ch.account_id, 'heist_commit', { heist: heistId, role: mine.role });
+  return { ok: true, op: 'heist', id: heistId, role: mine.role, committed: true, committedUntil: committedUntil.toISOString() };
+}
+
+export async function kickHeistMember(ch, heistId, targetCharacterId, client, h) {
+  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
+  if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader replaces a slot on the crew.');
+  const wantId = String(targetCharacterId || '').trim();
+  if (!wantId) throw new GameError('bad_request', 'Specify characterId to remove.');
+  if (wantId === ch.id) throw new GameError('self', 'Use leave to call off your own plan.');
+  const target = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1 AND character_id=$2', [heistId, wantId])).rows[0];
+  if (!target) throw new GameError('not_crew', 'Not on that job.');
+  await client.query('DELETE FROM crew_heist_members WHERE heist_id=$1 AND character_id=$2', [heistId, wantId]);
+  await h.track(client, ch.account_id, 'heist_kick', { heist: heistId, role: target.role });
+  return { ok: true, op: 'heist', id: heistId, kickedId: wantId, role: target.role, wasHired: !!target.hired };
+}
+
 // THE RAT — a silent flag during planning. Never surfaced by name, not even after.
 export async function ratHeist(ch, heistId, client, h) {
   const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning'", [heistId])).rows[0];
@@ -257,15 +289,20 @@ export async function executeHeist(ch, heistId, client, h) {
   // NOW the heist row — and verify the crew we locked is still the crew
   const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
   if (!row) throw new GameError('no_heist', 'That job is gone.');
-  const members = (await client.query('SELECT character_id, ratted, role, cased, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
+  const members = (await client.query('SELECT character_id, ratted, role, cased, hired, committed_until FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
   const hiredIds = new Set(members.filter((m) => m.hired).map((m) => m.character_id)); // hired hands: forfeit their cut, no legend/xp/rwa/respect (residents-in-crews)
+  const committedIds = new Set(members
+    .filter((m) => m.committed_until && new Date(m.committed_until).getTime() > Date.now())
+    .map((m) => m.character_id));
   if (members.map((m) => m.character_id).sort().join() !== [...preIds].sort().join())
     throw new GameError('crew_changed', 'The crew shifted under you — call the go again.');
   if (members.length < job.crew) throw new GameError('crew_short', `${job.name} needs ${job.crew} — you have ${members.length}.`);
   const crewRows = [ch, ...Object.values(others)];
-  for (const m of crewRows)
-    if (jailed(m) || hospitalized(m) || safeHoused(m) || (m.id !== ch.id && cooling(m)))
+  for (const m of crewRows) {
+    const isCommitted = m.id !== ch.id && committedIds.has(m.id);
+    if (safeHoused(m) || (!isCommitted && (jailed(m) || hospitalized(m) || (m.id !== ch.id && cooling(m)))))
       throw new GameError('crew_not_ready', 'The whole crew shows up clean, healthy, rested, and OUT of hiding — or nobody goes.');
+  }
   const goCool = cooling(ch);
   if (goCool) throw new GameError('cooldown', `Your next job lines up in ${coolWait(goCool)}.`, { cooldownSeconds: goCool });
 
@@ -440,7 +477,7 @@ export async function heistBoard(pool, characterId) {
   let my = null;
   if (mine) {
     const crew = (await pool.query(
-      'SELECT c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, m.role, m.cased, m.hired FROM crew_heist_members m JOIN characters c ON c.id = m.character_id WHERE m.heist_id=$1', [mine.id])).rows;
+      'SELECT c.id AS character_id, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, m.role, m.cased, m.hired, m.committed_until FROM crew_heist_members m JOIN characters c ON c.id = m.character_id WHERE m.heist_id=$1', [mine.id])).rows;
     const j = heistJobOf(mine.job);
     const row = (await pool.query('SELECT fenced FROM crew_heists WHERE id=$1', [mine.id])).rows[0];
     const isLeader = mine.leader_character === characterId;
@@ -448,7 +485,7 @@ export async function heistBoard(pool, characterId) {
     // THE HIRED HAND: the leader can fill an open seat with an NPC body (a hand takes a cut but earns
     // you nothing extra), capped at HEIST_FILL_MAX so the marquee jobs stay multiplayer.
     my = { id: mine.id, job: mine.job, name: j.name, leader: isLeader, fenced: !!row?.fenced,
-      crew: crew.map((c) => ({ name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
+      crew: crew.map((c) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
       expired: stale(mine),
       crewReady: !stale(mine)
         && crew.length === j.crew && crew.every(c => heistMemberReadiness(c).ready),

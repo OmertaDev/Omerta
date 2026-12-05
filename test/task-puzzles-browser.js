@@ -171,17 +171,25 @@ try {
   assert.equal(seen.size, 4, 'All four different mechanics played through actual mission and Hustle controls.');
   await page.keyboard.press('Escape');
   await page.getByText('Stop 3 of 3', { exact: true }).waitFor();
-  // Crime preparation has become the mandatory interactive lock on every approach.
-  await app.pool.query('UPDATE characters SET street_action_at=NULL,jail_until=NULL,nerve=50 WHERE id=$1', [ch.id]);
+  // Starter street crimes submit directly; high-tier crimes (L35+, starting at vaultjob) require the interactive lock.
+  await app.pool.query('UPDATE characters SET street_action_at=NULL,jail_until=NULL,nerve=60,respect=150000 WHERE id=$1', [ch.id]);
   await page.reload({ waitUntil: 'domcontentloaded' }); await page.locator('#screen-main:not(.hidden)').waitFor(); await navigate('streets');
   await crimeBook();
   assert.equal(await page.locator('[data-task-crime]').count(), 0, 'The obsolete optional preparation entry is removed.');
-  const attempted = page.waitForResponse(r => r.url().endsWith('/v1/crimes/pick') && r.request().method() === 'POST');
+  const attemptedPick = page.waitForResponse(r => r.url().endsWith('/v1/crimes/pick') && r.request().method() === 'POST');
   await page.locator('[data-do="POST /v1/crimes/pick"]').filter({ hasText: 'do it' }).first().click();
+  const completedPick = await attemptedPick;
+  assert.equal(completedPick.status(), 200);
+  assert.equal((await completedPick.json()).minigame, undefined, 'Starter street crime executes directly without modal friction.');
+  await app.pool.query('UPDATE characters SET street_action_at=NULL,jail_until=NULL,nerve=60 WHERE id=$1', [ch.id]);
+  await page.reload({ waitUntil: 'domcontentloaded' }); await page.locator('#screen-main:not(.hidden)').waitFor(); await navigate('streets');
+  await crimeBook();
+  const attempted = page.waitForResponse(r => r.url().endsWith('/v1/crimes/vaultjob') && r.request().method() === 'POST');
+  await page.locator('[data-do="POST /v1/crimes/vaultjob"]').filter({ hasText: 'do it' }).first().click();
   await solveCrimeMinigame(page);
   const completed = await attempted;
   assert.equal(completed.status(), 200);
-  assert.equal((await completed.json()).minigame.completed, true, 'The real crime control completes the required minigame.');
+  assert.equal((await completed.json()).minigame.completed, true, 'High-tier crime control completes the required minigame.');
   assert.deepEqual(errors, []);
   console.log(`task puzzle browser: mission/Hustle entries, four mechanics, keyboard/touch, hints, wrong retry, drafts/reload/dismissal, pending/lost-response recovery, one reward, mobile fit and required crime minigame passed; screenshots ${artifacts}`);
 } catch (error) { if (page) await page.screenshot({ path: `${artifacts}/failure.png` }).catch(() => {}); throw error; }
