@@ -44,3 +44,4 @@ output/
 # Disposable loopback-only gateway regression database; evidence is retained under docs/agent-gateway-review/.
 /tmp/gateway-postgres/
 .agents/rules/
+knowledge/generated/

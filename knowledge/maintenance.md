@@ -5,7 +5,7 @@ The knowledge base is useful only if adding and checking it is part of normal en
 ## Ownership and cadence
 
 - The author of a cross-cutting change updates the relevant curated page in the same PR.
-- The generator owns everything under `knowledge/generated/`; never hand-edit those files.
+- The generator owns everything under `knowledge/generated/` (gitignored; built on demand with `npm run knowledge` and verified automatically in CI); never hand-edit those files.
 - Refresh the GitHub snapshot when remote state is material, especially before releases, audits or
   planning reviews.
 - Review taxonomy, stale current claims and superseded decisions quarterly.

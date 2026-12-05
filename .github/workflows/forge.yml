@@ -71,9 +71,15 @@ on:
       - 'package.json'
   workflow_dispatch: {}
 
+concurrency:
+  group: forge-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  forge:
+  forge_build:
+    name: forge build + e2e provers
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: docker.io/library/postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
@@ -90,16 +96,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Source-transfer guards read exact historical blobs and their ancestry.
           fetch-depth: 0
 
-      # PINNED, like every other dependency this workflow fetches. `foundry-toolchain@v1` with no
-      # `version` resolves `stable` AT RUN TIME, so the one thing compiling and running the suite was
-      # the only thing here not held still — while forge-std (v1.9.6), OpenZeppelin (v5.6.1), v4-core
-      # (1.0.2) and solc (0.8.38, foundry.toml) are all pinned by hand a few lines below. The forgotten
-      # sibling. A moving compiler means a red gate cannot be reproduced locally, which is exactly the
-      # position this gate was in. The banner is the instrument: when local and CI disagree again, the
-      # log answers "which forge ran this" instead of leaving it to be guessed at.
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -133,44 +131,39 @@ jobs:
         working-directory: omerta-contracts
         run: forge --version
 
-      # Deps aren't committed as submodules — fetch them into lib/ at the pinned versions the
-      # contracts target (deterministic, avoids forge-install/submodule friction inside the parent
-      # git repo). KEEP THIS IN LOCKSTEP WITH omerta-contracts/run-forge-test.sh — when v3 step 6
-      # added the v4 hook it added v4-core to that script and not to this one, so `forge build`
-      # failed to PARSE and every step below was skipped: not just the hook's tests but the OMR,
-      # bond, oracle, VoucherClaim and GearVault suites that had been green for months. A red
-      # contracts job is the pre-mainnet gate, so it must fail on a real regression, never on a
-      # dependency this file forgot about.
+      - name: Cache pinned Foundry dependencies
+        id: forge_libs_cache
+        uses: actions/cache@v4
+        with:
+          path: omerta-contracts/lib
+          key: forge-libs-v2-${{ hashFiles('tools/solidity-dependency-pragmas.js', 'omerta-contracts/run-forge-test.sh') }}
+
       - name: Fetch dependencies
+        if: steps.forge_libs_cache.outputs.cache-hit != 'true'
         run: |
+          rm -rf lib
           git clone --depth 1 --branch v1.9.6 https://github.com/foundry-rs/forge-std lib/forge-std
           git clone --depth 1 --branch v5.6.1 https://github.com/OpenZeppelin/openzeppelin-contracts lib/openzeppelin-contracts
-          # Uniswap v4 core, for OmertaHook and its suite. From npm rather than git because the npm
-          # package ships its own lib/ (forge-std, solmate, OZ) already populated, which is what
-          # lets the hook tests deploy a REAL PoolManager and route REAL swaps instead of a mock.
           npm pack @uniswap/v4-core@1.0.2 >/dev/null
           mkdir -p lib/v4-core
           tar xzf uniswap-v4-core-1.0.2.tgz -C lib/v4-core --strip-components=1
           rm -f uniswap-v4-core-1.0.2.tgz
-          # Exact dependencies used by the custody vault and real PositionManager tests.
           git clone --no-checkout https://github.com/Uniswap/v4-periphery lib/v4-periphery
           git -C lib/v4-periphery checkout --detach ad04c9f24a170accf5ea1b2836bbafd514537ca6
           git clone --no-checkout https://github.com/Uniswap/permit2 lib/permit2
           git -C lib/permit2 checkout --detach cc56ad0f3439c502c246fc5cfcc3db92bb8b7219
-          # Apply only exact version pragma pins for the reviewed compiler migration.
           node ../tools/solidity-dependency-pragmas.js
 
-      # PARSE gate only — the SIZE gate is its own step at the END of this job, and the split is
-      # load-bearing rather than tidy. `forge build --sizes` is all-or-nothing: on 2026-08-27 a test
-      # harness went 906 bytes over EIP-170 and that one row failed this step, which SKIPPED
-      # `forge test` and both e2e provers with it — 19 hours of a red pre-mainnet gate in which the
-      # suite did not run at all, on a path-filtered workflow nobody was watching. Same shape as the
-      # v4-core dependency gap recorded above, different cause. A size regression must fail on its
-      # own step, after the suite has already proven the contracts work.
-      # Forge 1.7.1's --threads limits its global pools, while the compiler creates a separate
-      # pool from the available CPU affinity. Pin only the two build steps to one allowed CPU
-      # to serialize profile compilation; leave tests normally parallel. The termination
-      # trigger remains unproven. Compiler profiles, inputs and downstream gates stay intact.
+      - name: Cache Foundry compiler output
+        uses: actions/cache@v4
+        with:
+          path: |
+            omerta-contracts/out
+            omerta-contracts/cache
+          key: forge-out-v2-${{ hashFiles('omerta-contracts/src/**', 'omerta-contracts/test/**', 'omerta-contracts/script/**', 'omerta-contracts/foundry.toml', 'tools/solidity-dependency-pragmas.js') }}
+          restore-keys: |
+            forge-out-v2-
+
       - name: Runner resources before compilation
         run: |
           free -m
@@ -178,6 +171,23 @@ jobs:
 
       - name: forge build
         run: taskset --cpu-list "$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')" forge build --threads 1
+
+      - name: Package verified forge binary and compiled contracts for shards
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/forge-bin"
+          cp "$(command -v forge)" "$RUNNER_TEMP/forge-bin/forge"
+          echo "4f77da0810de94325734855d0ad58d70640aa8a5b2a837608ddf8c26da34355c  $RUNNER_TEMP/forge-bin/forge" | sha256sum -c -
+          tar -czf "$RUNNER_TEMP/forge-compiled.tgz" -C "$RUNNER_TEMP" forge-bin -C "$GITHUB_WORKSPACE/omerta-contracts" lib out cache
+
+      - name: Upload compiled contracts artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-compiled-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/forge-compiled.tgz
+          retention-days: 1
 
       - name: Market V2 artifact contracts and keeper orchestration
         working-directory: .
@@ -204,18 +214,6 @@ jobs:
             omerta-contracts/out/OmertaGuardedAuction.sol/OmertaGuardedAuction.json
             omerta-contracts/out/OmertaCharacterGuardedAuction.sol/OmertaCharacterGuardedAuction.json
 
-      - name: forge test (unit + fuzz)
-        run: forge test -vvv
-
-      # THE v4 ENCODINGS, ON A REAL POOL. `test/dexbot.js` proves the bots' orchestration behind
-      # their `__set*` seams; this proves the BYTES — it runs both bots UNSEAMED against a real
-      # PoolManager / PositionManager / Universal Router / Permit2 on anvil. It belongs in this job
-      # because it needs exactly what this job already has: a Foundry toolchain (anvil) and the
-      # `out/` artifacts `forge build` just produced. Everything else comes from npm.
-      #
-      # It is a REAL gate, not decoration: the first run found bonded POL ETH being stranded in the
-      # PositionManager (v4 never refunds over-sent msg.value) — 0.148 ETH of 1 ETH at a 15%
-      # oracle-vs-spot gap, invisible to every other check because the journal booked the full ETH.
       - name: v4 encodings on a real pool (dexbot-e2e)
         working-directory: .
         run: |
@@ -223,15 +221,6 @@ jobs:
             @uniswap/v4-periphery@1.0.3 @uniswap/universal-router@2.1.0
           V4_DEPS=/tmp/v4deps/node_modules npm run dexbot-e2e
 
-      # THE STOCK RAIL, ON A REAL CHAIN. `test/stockdeliver.js` proves the orchestration behind the
-      # `__setTbaResolver` / `__setTxSender` seams; this proves the BYTES — `resolveTbaOnchain` and
-      # `sendDeliverOnchain` execute against the REAL ERC-6551 registry (the reference
-      # implementation, vendored unmodified under omerta-contracts/test/vendor) plus our own
-      # StreetDeed and StockVault. Same job, same reason: it needs anvil and the `out/` artifacts.
-      #
-      # The stakes are higher here than for the DEX bots. §3.3's gateless push means the ADDRESS is
-      # the only thing between the treasury and a permanent loss: get it wrong and real tokenized
-      # stock lands somewhere nothing recovers it from, with every units-denominated invariant green.
       - name: the stock rail on a real chain (stock-e2e)
         working-directory: .
         run: npm run stock-e2e
@@ -248,16 +237,76 @@ jobs:
           createdb omerta_liquidity_ci_e2e_test
           ANVIL_BIN="$(command -v anvil)" node tools/liquidity-e2e.js
 
-      # THE SIZE GATE, LAST ON PURPOSE. Runs after the suite and both provers so an over-limit
-      # contract fails on its own step and can never skip them (see the note on `forge build`).
-      #
-      # FuzzTester deliberately composes every stateful handler into one Medusa/Echidna target and
-      # disables their code-size check; it is never deployed. Keep EIP-170 as a hard gate for every
-      # production/test contract while excluding only that synthetic 27KB harness from the table —
-      # never a second `--skip` for a harness that got too big. A typed factory embeds its target's
-      # INITCODE in its own RUNTIME code, so a `new Vault(...)` helper is over the limit whenever the
-      # vault's initcode is; deploy from calldata with raw `create` instead (O1CreateFactory /
-      # A1Task4RawCreateFactory), which costs a few hundred bytes and keeps this gate's claim true.
+  forge_test:
+    name: forge test shard (${{ matrix.shard }}/4)
+    needs: [forge_build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: omerta-contracts
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download compiled contracts artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: forge-compiled-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Restore verified forge binary and compiled contracts
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/forge-compiled.tgz" -C omerta-contracts
+          mv omerta-contracts/forge-bin "$RUNNER_TEMP/forge-bin"
+          chmod +x "$RUNNER_TEMP/forge-bin/forge"
+          echo "4f77da0810de94325734855d0ad58d70640aa8a5b2a837608ddf8c26da34355c  $RUNNER_TEMP/forge-bin/forge" | sha256sum -c -
+          echo "$RUNNER_TEMP/forge-bin" >> "$GITHUB_PATH"
+
+      - name: forge test (unit + fuzz shard ${{ matrix.shard }}/4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pattern="$(node -e 'const fs=require("fs"),path=require("path"),files=[];(function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.posix.join(d,e.name);if(e.isDirectory())w(p);else if(e.name.endsWith(".sol")&&/\bfunction\s+(?:test|invariant)[A-Za-z0-9_]*\s*\(/.test(fs.readFileSync(p,"utf8")))files.push(p)}}("test"));files.sort();if(files.length<90)throw new Error("too few test files: "+files.length);const shard=files.filter((_,i)=>i%4===(${{ matrix.shard }}-1)).map(f=>f.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));if(!shard.length)throw new Error("empty shard");process.stdout.write("^("+shard.join("|")+")$");')"
+          forge test -vvv --match-path "$pattern"
+
+  forge:
+    if: ${{ always() }}
+    name: forge
+    needs: [forge_build, forge_test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require forge build, e2e provers, and all test shards
+        env:
+          BUILD_RESULT: ${{ needs.forge_build.result }}
+          TEST_RESULT: ${{ needs.forge_test.result }}
+        run: |
+          test "$BUILD_RESULT" = success
+          test "$TEST_RESULT" = success
+
+      - uses: actions/checkout@v7
+      - name: Download compiled contracts artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: forge-compiled-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Restore verified forge binary and compiled contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/forge-compiled.tgz" -C omerta-contracts
+          mv omerta-contracts/forge-bin "$RUNNER_TEMP/forge-bin"
+          chmod +x "$RUNNER_TEMP/forge-bin/forge"
+          echo "4f77da0810de94325734855d0ad58d70640aa8a5b2a837608ddf8c26da34355c  $RUNNER_TEMP/forge-bin/forge" | sha256sum -c -
+          echo "$RUNNER_TEMP/forge-bin" >> "$GITHUB_PATH"
+
       - name: forge build --sizes (EIP-170)
         working-directory: omerta-contracts
         run: taskset --cpu-list "$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')" forge build --sizes --skip FuzzTester --threads 1
