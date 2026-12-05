@@ -10,11 +10,11 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: radial-gradient(circle at 18% 0%, #16241d 0%, #0b0e0d 55%, #070908 100%); color: #eee6d7; font: 16px/1.6 system-ui, sans-serif; }
     a { color: #e0bd72; text-underline-offset: 4px; }
-    button, input { font: inherit; }
+    button, input, select { font: inherit; }
     button, .button { min-height: 44px; padding: 10px 18px; border: 1px solid #f0cf88; border-radius: 3px; background: linear-gradient(180deg, #e0bd72, #b88c3a); color: #110d07; cursor: pointer; font-weight: 700; }
     button:disabled { opacity: .55; cursor: wait; }
     button.secondary { background: #151c19; color: #eee6d7; border-color: #4d5e55; }
-    button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #7ef29a; outline-offset: 4px; }
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #7ef29a; outline-offset: 4px; }
     main { max-width: 1120px; padding: 32px 24px 80px; margin: auto; }
     nav, .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
     nav { padding: 12px 16px; border: 1px solid #3c4a43; background: #121715; }
@@ -39,7 +39,7 @@
     label { display: block; }
     label.scope { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
     input[type="checkbox"] { accent-color: #7ef29a; width: 18px; height: 18px; margin-top: 4px; flex: none; }
-    input[type="text"], input[type="password"] { width: 100%; background: #0c110f; border: 1px solid #4d5e55; border-radius: 3px; padding: 12px; color: #eee6d7; margin: 8px 0 16px; }
+    input[type="text"], input[type="password"], select { width: 100%; background: #0c110f; border: 1px solid #4d5e55; border-radius: 3px; padding: 12px; color: #eee6d7; margin: 8px 0 16px; }
     #token-value { font-family: monospace; }
     .connection, .activity-entry { border-bottom: 1px solid #313d37; padding: 18px 0; }
     .connection:first-child, .activity-entry:first-child { padding-top: 0; }
@@ -84,8 +84,16 @@
         <section aria-labelledby="link-heading">
           <h2 id="link-heading">Give your adviser access</h2>
           <p class="hint">Choose what your adviser can read and whether it can propose actions. You can revoke access at any time.</p>
-          <p class="notice hint">Muse's native connection is awaiting platform verification. If you have a configured connector, you can give it access with a token below.</p>
+          <p class="notice hint">Connect any remote MCP host (Claude, ChatGPT, Cursor) to <code>/mcp</code> with a scoped token below, or connect a Muse Consigliere connector. Muse's native marketplace directory listing is awaiting platform verification.</p>
           <form id="connection-form">
+            <label for="connection-provider">Assistant or MCP client</label>
+            <select id="connection-provider" name="provider">
+              <option value="muse">Muse Consigliere</option>
+              <option value="mcp">Remote MCP (Streamable HTTP /mcp)</option>
+              <option value="claude">Claude</option>
+              <option value="chatgpt">ChatGPT</option>
+              <option value="cursor">Cursor</option>
+            </select>
             <label for="connection-label">Connection name</label>
             <input id="connection-label" name="label" type="text" value="Muse Consigliere" maxlength="80" required>
             <fieldset><legend>Read access</legend><div id="read-scopes"></div></fieldset>
@@ -97,6 +105,7 @@
             <p class="hint">This token appears only once. Save it in your connector's secure credential settings. It expires in seven days or when you revoke access.</p>
             <label for="token-value">Delegated access token</label><input type="password" id="token-value" readonly autocomplete="off">
             <div class="row"><button type="button" id="copy-token">Copy token</button><button type="button" id="clear-token" class="secondary">Hide token</button></div>
+            <details id="mcp-config-details"><summary>Remote MCP configuration (/mcp)</summary><pre id="mcp-config-snippet"></pre><button type="button" id="copy-mcp-config" class="secondary">Copy MCP config</button></details>
           </div>
         </section>
       </div>

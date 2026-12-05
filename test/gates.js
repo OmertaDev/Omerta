@@ -4297,6 +4297,7 @@ const SCENERY_WAIVED = {
     'auth.js:guestBootstrapLocks': 'db-backstopped: a process-local queue for same-process retries; the unique index is the cross-process backstop (said at the site)',
     'workerlease.js:inMemoryLeases': 'db-backstopped: same-pool in-flight worker job guard; PostgreSQL session advisory locks serialize across worker processes',
     'cluster.js:patchedBuses': 'db-backstopped: per-EventEmitter PostgreSQL LISTEN/NOTIFY coordinators forwarding local emissions to sibling replicas',
+    'mcp-http.js:mcpTurns': 'cache: bounded per-bearer turn descriptor memo for stateless HTTP MCP convenience; POST /v1/agent/act revalidates turnId authority under the database character lock',
     'ratelimit.js:buckets': 'shared: N instances = N× every limit, unless REDIS_URL is set',
     'phone.js:lastDmAt': 'db-backstopped: same-process fast path; PostgreSQL serializes per-sender DM inserts under pg_advisory_xact_lock and ix_dm_from_at',
   };

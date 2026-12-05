@@ -136,7 +136,27 @@
       $('approve').disabled = false;
     }
   }
-  function clearToken() { $('token-value').value = ''; $('token-value').type = 'password'; $('token-result').hidden = true; }
+  function clearToken() {
+    $('token-value').value = '';
+    $('token-value').type = 'password';
+    if ($('mcp-config-snippet')) $('mcp-config-snippet').textContent = '';
+    $('token-result').hidden = true;
+  }
+  const providerDefaults = {
+    muse: 'Muse Consigliere',
+    mcp: 'Remote MCP Adviser',
+    claude: 'Claude Consigliere',
+    chatgpt: 'ChatGPT Consigliere',
+    cursor: 'Cursor Consigliere',
+  };
+  if ($('connection-provider')) {
+    $('connection-provider').addEventListener('change', () => {
+      const currentLabel = $('connection-label').value.trim();
+      if (!currentLabel || Object.values(providerDefaults).includes(currentLabel)) {
+        $('connection-label').value = providerDefaults[$('connection-provider').value] || 'Consigliere';
+      }
+    });
+  }
   $('connection-form').addEventListener('submit', async event => {
     event.preventDefault();
     const scopes = Array.from(document.querySelectorAll('input[name="scope"]:checked'), input => input.value);
@@ -144,10 +164,22 @@
     $('create-connection').disabled = true;
     clearToken();
     try {
+      const provider = $('connection-provider')?.value || 'muse';
       const result = await api('/connections', { method: 'POST', body: {
-        provider: 'muse', label: $('connection-label').value.trim(), scopes, expiresInSeconds: 604800,
+        provider, label: $('connection-label').value.trim(), scopes, expiresInSeconds: 604800,
       } });
       $('token-value').value = result.token;
+      if ($('mcp-config-snippet')) {
+        $('mcp-config-snippet').textContent = JSON.stringify({
+          mcpServers: {
+            'omerta-consigliere': {
+              type: 'streamable-http',
+              url: `${location.origin}/mcp`,
+              headers: { Authorization: `Bearer ${result.token}` },
+            },
+          },
+        }, null, 2);
+      }
       $('token-result').hidden = false;
       await refresh();
       status('Access token created. Save it before leaving this page.');
@@ -158,6 +190,12 @@
     try { await navigator.clipboard.writeText($('token-value').value); status('Connection token copied.'); }
     catch { status('Clipboard is unavailable. Select and copy the token from the field.', true); $('token-value').type = 'text'; $('token-value').select(); }
   });
+  if ($('copy-mcp-config')) {
+    $('copy-mcp-config').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('mcp-config-snippet').textContent); status('MCP configuration copied.'); }
+      catch { status('Clipboard is unavailable. Select and copy the JSON snippet directly.', true); }
+    });
+  }
   $('clear-token').addEventListener('click', clearToken);
   $('refresh').addEventListener('click', () => refresh().then(() => status('Connections and activity updated.')).catch(error => status(error.message, true)));
   $('approve').addEventListener('click', async () => {

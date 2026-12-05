@@ -45,4 +45,7 @@ export const GATEWAY_CONTRACTS = Object.freeze({
     type: 'array', minItems: 1, maxItems: 20, uniqueItems: true, items: { type: 'string', maxLength: 80 },
   } }, ['topics'])),
   'DELETE /v1/gateway/subscriptions/:id': contract('deleteAgentSubscription'),
+  'POST /mcp': { operationId: 'streamableHttpMcp', requestSchema: { type: 'object' } },
+  'GET /mcp': { operationId: 'streamableHttpMcpStreamUnsupported' },
+  'DELETE /mcp': { operationId: 'streamableHttpMcpCloseUnsupported' },
 });

@@ -1274,9 +1274,11 @@ export async function buildServer({ nativeGarageService } = {}) {
     // runs the SAME handler, but `=== 'GET'` alone let `HEAD /v1/me` dodge this agent cadence + the read
     // limiter below while still running withCharacter (FOR UPDATE + a held connection). Treat HEAD as a read.
     if (rateLimitsEnabled() && a.agent_flag && (req.method === 'GET' || req.method === 'HEAD')) {
-      const limited = await checkRateLimit({ accountId: req.user.sub, agent: true, path: req.routeOptions?.url || req.url,
+      const routeUrl = req.routeOptions?.url || req.url;
+      const limited = await checkRateLimit({ accountId: req.user.sub, agent: true, path: routeUrl,
         capoRecruits: effectiveCapoRecruits(a.capo_recruits, a.capo_recruits_at),
-        turnObservation: (req.routeOptions?.url || req.url) === '/v1/agent/turn' });
+        turnObservation: routeUrl === '/v1/agent/turn',
+        crimeChallenge: routeUrl === '/v1/crimes/:id/challenge' });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
