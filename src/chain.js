@@ -422,7 +422,10 @@ export async function drainQueue(pool, { maxLiveClaimWei = null } = {}) {
     // adjacent valid micro amounts through Number can make an underfunded claim
     // look equal to its backing and sign a larger exact EIP-712 amount.
     const micros = (value) => {
-      const parts = /^(\d+)(?:\.(\d*))?$/.exec(String(value ?? 0));
+      const raw = (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e9 && Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6)
+        ? value.toFixed(6)
+        : String(value ?? 0);
+      const parts = /^(\d+)(?:\.(\d*))?$/.exec(raw);
       const fraction = (parts?.[2] || '').replace(/0+$/, '');
       if (!parts || fraction.length > 6) throw new GameError('reserve_precision', 'Reserve queue amounts must use exact six-decimal units.');
       return BigInt(parts[1]) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
