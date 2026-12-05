@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { WORKER_JOB_LOCK_CLASS, workerJobLockKey, withWorkerJobLease } from '../src/workerlease.js';
-import { createClusterCoordinator, isRemoteBusEvent } from '../src/cluster.js';
+import { createClusterCoordinator, createPostgresNotifyTransport, isRemoteBusEvent } from '../src/cluster.js';
 import { postCityWire, __setDeliver } from '../src/citywire.js';
 
 // 1. Worker job lease: same-pool overlap + PostgreSQL session advisory lock & discard discipline
@@ -237,4 +237,44 @@ import { postCityWire, __setDeliver } from '../src/citywire.js';
   void busA;
 }
 
-console.log('✓ cluster-workerlease: advisory job leases, discard-on-ambiguous-unlock, chunked presence, bus fanout, City Wire dedup, and cross-replica WS revocation passed');
+// 4. PostgreSQL notify transport serializes concurrent publish() calls on a single pg.Client (no pg@9 overlap)
+{
+  let maxConcurrent = 0;
+  let queriesAfterEnd = 0;
+  const payloads = [];
+  const transport = createPostgresNotifyTransport('postgres://127.0.0.1:5432/test', {
+    createClient: () => {
+      const ee = new EventEmitter();
+      let inFlight = 0;
+      let ended = false;
+      ee.connect = async () => { await new Promise((r) => setTimeout(r, 2)); };
+      ee.query = async (sql, params) => {
+        if (ended) queriesAfterEnd++;
+        inFlight++;
+        if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+        assert.equal(inFlight, 1, 'pg.Client must never execute overlapping queries');
+        await new Promise((r) => setTimeout(r, 4));
+        if (String(sql).includes('pg_notify')) payloads.push(JSON.parse(params[1]));
+        inFlight--;
+        return { rows: [] };
+      };
+      ee.end = async () => {
+        assert.equal(inFlight, 0, 'pg.Client must not end while a query is in flight');
+        ended = true;
+      };
+      return ee;
+    },
+  });
+
+  transport.start(() => {});
+  const batch = await Promise.all(
+    Array.from({ length: 8 }, (_, idx) => transport.publish({ k: 'bus', seq: idx })),
+  );
+  assert.deepEqual(batch, Array(8).fill(true), 'all 8 concurrent publish() calls succeed sequentially');
+  assert.equal(maxConcurrent, 1, 'publish queue serializes pg_notify calls');
+  assert.deepEqual(payloads.map((p) => p.seq), [0, 1, 2, 3, 4, 5, 6, 7]);
+  await transport.close();
+  assert.equal(queriesAfterEnd, 0, 'no query executes after client.end()');
+}
+
+console.log('✓ cluster-workerlease: advisory job leases, discard-on-ambiguous-unlock, chunked presence, bus fanout, City Wire dedup, serialized pg_notify, and cross-replica WS revocation passed');
