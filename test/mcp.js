@@ -205,6 +205,15 @@ try {
   assert.deepEqual(api.requests.filter(request => request.path === '/v1/agent/act').at(-1).body,
     { turnId: 'turn_current', actionId: 'crew:open' }, 'noncrime actions continue to omit the minigame field');
 
+  await mcp.call('omerta_turn');
+  api.state.dropNextAgentAct = true;
+  const autoAmbiguous = await mcp.call('omerta_act', { solveChallenge: true, operationId: 'turn-auto-solve-1' });
+  assert.equal(autoAmbiguous.status, 0);
+  const autoActed = await mcp.call('omerta_act', { solveChallenge: true, operationId: 'turn-auto-solve-1' });
+  assert.equal(autoActed.status, 200, 'opt-in solveChallenge fetches and submits the signal-lock sequence cleanly');
+  const autoAttempts = api.requests.filter(request => request.path === '/v1/agent/act').slice(-2);
+  assert.deepEqual(autoAttempts[0].body, autoAttempts[1].body, 'solveChallenge caches the exact challenge moves across same-operationId retries');
+
   const guestAuths = api.requests.filter((r) => r.path === '/v1/auth/agent').length;
   await mcp.stop();
   mcp = null;

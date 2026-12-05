@@ -185,7 +185,53 @@
         + button('open-depot', 'Pay game cash & open depot', locked('depot', 'depots', 'me') || boards.depots?.enabled !== true || !hasCash(character().cash, boards.depots?.catalog?.openingCost ?? 5000)));
       return '<details class="business-setup"' + (ready('company', 'depot') && (!company || !depot) ? ' open' : '') + '><summary>Business setup' + (company && depot ? ' · company and depot recorded' : ' · production prerequisites') + '</summary><div class="business-grid">'
         + '<div class="business-card"><h3>' + escape(company?.name || 'Company profile') + '</h3>' + (company ? '<p>Revision ' + escape(company.revision) + ' · ' + (company.published ? 'published' : 'private') + '</p>' : '<p>Create the account company profile required for company production.</p>') + reasons(missing(['company'])) + companyForm + '</div>'
-        + '<div class="business-card"><h3>Your depot</h3>' + (depot ? '<p>' + escape(districtName(depot.district)) + ' · stock ' + escape(depot.stock) + ' · treasury ' + escape(money(depot.treasury)) + ' game cash</p><p class="business-help">Operator: ' + (!ready('operators') ? 'record unavailable' : operator?.enabled ? 'enabled' : 'not enabled') + '. Delegated and production permissions remain server controlled.</p>' : reasons(missing(['depot'])) + depotForm) + '</div></div></details>';
+        + '<div class="business-card"><h3>Your depot</h3>' + (depot ? '<p>' + escape(districtName(depot.district)) + ' · stock ' + escape(depot.stock) + ' · treasury ' + escape(money(depot.treasury)) + ' game cash</p><p class="business-help">Operator: ' + (!ready('operators') ? 'record unavailable' : operator?.enabled ? 'enabled' : 'not enabled') + '. Delegated and production permissions remain server controlled.</p>' : reasons(missing(['depot'])) + depotForm) + '</div></div></details>'
+        + standingOrdersView(depot, operator);
+    }
+
+    function standingOrdersView(depot, operator) {
+      if (!depot) return '';
+      const policy = depot.operatingPolicy || null;
+      const isAgent = session?.agent === true;
+      const ownerBlocked = isAgent ? ['Use your human owner session (not an agent key) to change standing policy or operator enrollment.'] : [];
+      const treasuryLocked = locked('depot', 'me') || (isAgent && !!policy);
+      const treasuryForm = form('depot-treasury', hidden('depotId', depot.id)
+        + field('amount', 'Amount · game cash', 1000, { type: 'number', min: 1, max: 100000000 }, 'depot-treasury')
+        + reasons(isAgent && policy ? ['Depot capital controls require the owner session while a policy is recorded.'] : [])
+        + '<div class="business-actions">'
+        + button('fund-depot', 'Fund depot treasury', treasuryLocked || !hasCash(character().cash, 1))
+        + button('withdraw-depot', 'Withdraw to pocket', treasuryLocked || Number(depot.treasury) < 1)
+        + '</div>', depot.id);
+      const policyForm = form('depot-policy', hidden('depotId', depot.id) + hidden('expectedRevision', policy?.revision ?? 0)
+        + '<div class="business-fields">'
+        + field('maxSpend', 'Max automated spend · game cash', policy?.maxSpend ?? 5000, { type: 'number', min: 0, max: 100000000 }, 'policy')
+        + field('reserveCash', 'Minimum pocket/depot reserve · game cash', policy?.reserveCash ?? 1000, { type: 'number', min: 1000, max: 100000000 }, 'policy')
+        + field('expiresInSeconds', 'Standing authority TTL · seconds', 86400, { type: 'number', min: 60, max: 604800 }, 'policy')
+        + '</div>'
+        + '<label class="business-consent"><input type="checkbox" name="allowRestock"' + ((policy?.allowRestock ?? true) ? ' checked' : '') + '><span>Allow automated restock bids</span></label>'
+        + '<label class="business-consent"><input type="checkbox" name="allowReceive"' + ((policy?.allowReceive ?? true) ? ' checked' : '') + '><span>Allow receiving filled deliveries</span></label>'
+        + '<label class="business-consent"><input type="checkbox" name="businessPriority"' + (policy?.businessPriority ? ' checked' : '') + '><span>Prioritize business duties in Agent Turn</span></label>'
+        + '<label class="business-consent"><input type="checkbox" name="policyEnabled"' + ((policy?.enabled ?? true) ? ' checked' : '') + '><span>Standing policy enabled</span></label>'
+        + reasons(ownerBlocked)
+        + button('save-policy', policy ? 'Update standing policy' : 'Authorize standing policy', locked('depot', 'me') || isAgent), depot.id);
+      const canEnroll = !!policy?.enabled && !isAgent;
+      const operatorForm = form('company-operator', hidden('depotId', depot.id)
+        + hidden('policyId', policy?.id || operator?.policy_id || '')
+        + hidden('expectedRevision', operator?.revision ?? 0)
+        + '<p>' + (operator?.enabled ? 'Enrolled · policy rev ' + escape(operator.policy_revision) + ' · next cycle ' + escape(operator.next_run_at ? new Date(operator.next_run_at).toLocaleString() : 'ready') : 'Not enrolled · authorize an active standing policy first.') + '</p>'
+        + reasons([...missing(['operators']), ...ownerBlocked, ...(!policy?.enabled ? ['An active standing operating policy is required to enroll an operator.'] : [])])
+        + '<div class="business-actions">'
+        + button('enroll-operator', operator?.enabled ? 'Refresh operator enrollment' : 'Enroll autonomous operator', locked('depot', 'operators', 'me') || !canEnroll)
+        + (operator?.enabled ? button('disable-operator', 'Disable operator', locked('depot', 'operators', 'me') || isAgent) : '')
+        + (operator?.enabled ? button('run-operator', 'Run operator cycle now', locked('depot', 'operators', 'me')) : '')
+        + '</div>', depot.id);
+      return '<details id="business-standing" class="business-setup business-standing"><summary>Standing orders &amp; depot treasury · '
+        + (policy?.enabled ? 'policy rev ' + escape(policy.revision) + ' active' : 'no active standing policy')
+        + (operator?.enabled ? ' · operator live' : '') + '</summary><div class="business-grid">'
+        + '<div class="business-card"><h3>Depot treasury</h3><p>Current treasury: <b>' + escape(money(String(depot.treasury ?? 0))) + '</b> game cash · bid ' + escape(money(String(depot.bidPrice ?? 0))) + ' · target stock ' + escape(depot.targetStock) + '</p>' + treasuryForm + '</div>'
+        + '<div class="business-card"><h3>Standing operating policy</h3><p>' + (policy ? 'Revision ' + escape(policy.revision) + ' · remaining spend ' + escape(money(String(policy.remainingSpend ?? 0))) + ' · expires ' + escape(new Date(policy.expiresAt).toLocaleString()) : 'Delegate bounded procurement &amp; receiving rules to your operator or agent key.') + '</p>' + policyForm + '</div>'
+        + '<div class="business-card"><h3>Autonomous company operator</h3>' + operatorForm + '</div>'
+        + '</div></details>';
     }
 
     function marketView() {
@@ -355,7 +401,7 @@
       captureConsents();
       const failed = Object.keys(errors).filter(key => errors[key]);
       root.innerHTML = '<header class="business-mast"><div><span>Game-cash business</span><h1>Business control desk</h1><p>Buy → salvage → produce → deliver → sell → reinvest.</p></div><button type="button" data-business-refresh' + (busy || loading ? ' disabled' : '') + '>' + (loading ? 'Updating records…' : 'Refresh records') + '</button></header>'
-        + '<nav class="business-nav" aria-label="Business desk sections">' + [['supply', 'Supply & reinvest'], ['production', 'Production'], ['delivery', 'Delivery & travel'], ['sales', 'Sales']].map(([id, label]) => '<button type="button" data-business-section="' + id + '">' + label + '</button>').join('') + '</nav>'
+        + '<nav class="business-nav" aria-label="Business desk sections">' + [['supply', 'Supply & reinvest'], ['production', 'Production'], ['delivery', 'Delivery & travel'], ['sales', 'Sales'], ...(boards.depot?.depot ? [['standing', 'Standing orders']] : [])].map(([id, label]) => '<button type="button" data-business-section="' + id + '">' + label + '</button>').join('') + '</nav>'
         + (notice ? '<div class="business-notice' + (noticeBad ? ' business-notice--error' : '') + '" role="' + (noticeBad ? 'alert' : 'status') + '"><p>' + escape(notice) + '</p>' + (retry ? '<p>Other changes are locked until this exact request has a confirmed result. Refreshing records does not resolve an unknown result.</p><button type="button" data-business-retry' + (busy || loading || sessionUnavailable ? ' disabled' : '') + '>Retry the same request</button>' : '') + '</div>' : '')
         + (failed.length ? '<div class="business-partial" role="status"><b>Some records could not load.</b> ' + escape(failed.map(key => READS[key][1] + ': ' + errors[key]).join(' ')) + ' Dependent actions are locked. Refresh records to retry.</div>' : '')
         + '<div class="business-body" aria-busy="' + String(loading || busy) + '">' + (sessionUnavailable ? empty('Your current session could not be verified. Restore the session, then refresh records. No previous actor’s records are shown.')
@@ -455,6 +501,48 @@
         if (boards.depots?.enabled !== true || boards.depot?.depot) throw new Error('Depot opening is not available.');
         return result('/v1/depot', Object.fromEntries(['salePrice', 'bidPrice', 'targetStock', 'reorderAt', 'restockBudget'].map(name => [name, number(name)])), 'Open depot with game cash', ['depot', 'depots', 'me']);
       }
+      if (action === 'fund-depot' || action === 'withdraw-depot') {
+        const depot = boards.depot?.depot;
+        if (!depot || get('depotId') !== depot.id) throw new Error('Your depot changed. Refresh before moving depot funds.');
+        const amt = number('amount');
+        if (!Number.isSafeInteger(amt) || amt < 1) throw new Error('Enter a whole game-cash amount.');
+        return result('/v1/depot/' + encodeURIComponent(depot.id) + '/' + (action === 'fund-depot' ? 'fund' : 'withdraw'),
+          { amount: amt }, action === 'fund-depot' ? 'Fund depot treasury' : 'Withdraw from depot treasury', ['depot', 'me']);
+      }
+      if (action === 'save-policy') {
+        if (session?.agent === true) throw new Error('Use your owner session to update the standing operating policy.');
+        const depot = boards.depot?.depot;
+        if (!depot || get('depotId') !== depot.id) throw new Error('Your depot changed. Refresh before saving policy.');
+        return result('/v1/depot/' + encodeURIComponent(depot.id) + '/policy', {
+          expectedRevision: number('expectedRevision'),
+          enabled: data.has('policyEnabled'),
+          allowRestock: data.has('allowRestock'),
+          allowReceive: data.has('allowReceive'),
+          businessPriority: data.has('businessPriority'),
+          maxSpend: number('maxSpend'),
+          reserveCash: number('reserveCash'),
+          expiresInSeconds: number('expiresInSeconds'),
+        }, 'Save standing operating policy', ['depot', 'me']);
+      }
+      if (action === 'enroll-operator' || action === 'disable-operator') {
+        if (session?.agent === true) throw new Error('Use your owner session to manage the company operator.');
+        const depot = boards.depot?.depot, policyId = get('policyId');
+        if (!depot || get('depotId') !== depot.id || !policyId) throw new Error('Authorize an operating policy first.');
+        return result('/v1/company/operator', {
+          depotId: depot.id,
+          policyId,
+          expectedRevision: number('expectedRevision'),
+          enabled: action === 'enroll-operator',
+        }, action === 'enroll-operator' ? 'Enroll autonomous operator' : 'Disable autonomous operator', ['depot', 'operators', 'me']);
+      }
+      if (action === 'run-operator') {
+        const depot = boards.depot?.depot;
+        if (!depot || get('depotId') !== depot.id) throw new Error('Your depot changed. Refresh before running operator.');
+        return result('/v1/company/operator/run', {
+          depotId: depot.id,
+          requestKey: 'desk-op-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+        }, 'Run operator cycle', ['depot', 'operators', 'me']);
+      }
       accepted();
       if (action === 'publish-courier') {
         if (!availableItems().some(item => item.id === get('itemId')) || liveCourier(get('itemId')) || offeredSale(get('itemId'))) throw new Error('Select an available account-owned tool.');
@@ -545,7 +633,10 @@
       }
       if (target.dataset.businessSection) {
         const section = root.querySelector('#business-' + target.dataset.businessSection);
-        if (section) { section.tabIndex = -1; section.scrollIntoView({ block: 'start', behavior: 'instant' }); section.focus({ preventScroll: true }); }
+        if (section) {
+          if (section.tagName === 'DETAILS') section.open = true;
+          section.tabIndex = -1; section.scrollIntoView({ block: 'start', behavior: 'instant' }); section.focus({ preventScroll: true });
+        }
       }
     });
     root.addEventListener('input', clearEditedConsent);

@@ -111,7 +111,7 @@ export async function checkPublicRateLimit({ ip }) {
 }
 
 // Returns null when allowed, else {retryAfter} seconds.
-export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0, turnObservation = false }) {
+export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0, turnObservation = false, crimeChallenge = false }) {
   const take = redis ? takeRedis : takeMemory;
   const humanRate = Number(process.env.RATE_HUMAN_PER_SEC || 1);
   const humanBurst = Number(process.env.RATE_HUMAN_BURST || 5);
@@ -119,8 +119,9 @@ export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0,
   // perk is capability, never cash, and the gate (0.01 ETH per counted identity) prices out a Sybil
   // ring by construction. No license → the §10.2 hard 1/3s stands exactly as before.
   const agentRate = agent ? (capoPerksOf(capoRecruits).rate || AGENT_RATE) : null;
+  const agentKey = turnObservation ? `a:turn:${accountId}` : crimeChallenge ? `a:challenge:${accountId}` : `a:${accountId}`;
   const main = agent
-    ? await take(turnObservation ? `a:turn:${accountId}` : `a:${accountId}`, agentRate, AGENT_BURST)
+    ? await take(agentKey, agentRate, AGENT_BURST)
     : await take(`h:${accountId}`, humanRate, humanBurst);
   if (!main.ok) return { retryAfter: main.retryAfter };
   // the swap bucket covers EVERY route that drives the AMM curve — business laundering rides the

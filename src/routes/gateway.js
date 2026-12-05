@@ -6,6 +6,7 @@ import { createContextGateway } from '../gateway/context.js';
 import { createAgentGateway } from '../gateway/service.js';
 import { createEventGateway } from '../gateway/events.js';
 import { createMuseAdapter } from '../integrations/muse/index.js';
+import { registerMcpHttp } from '../mcp-http.js';
 import { checkAuthRateLimit, rateLimitsEnabled } from '../ratelimit.js';
 import { bus } from '../game.js';
 import { innerIdempotencyKey } from './worldgraph.js';
@@ -145,6 +146,7 @@ export function register(app, { pool, auth, coordination, context: contextOverri
   app.get('/integrations/muse', respond(async () => muse.manifest()));
   app.get('/integrations/muse/tools', delegated, observed('muse.tools', async (req) => ({ tools: muse.listTools(req.gatewayPrincipal.scopes) })));
   app.post('/integrations/muse/call', delegated, respond((req) => muse.callTool(req.gatewayPrincipal, req.body)));
+  registerMcpHttp(app, { security, muse });
   for (const [url, file, type] of [
     ['/consigliere', 'consigliere.html', 'text/html; charset=utf-8'],
     ['/consigliere.js', 'consigliere.js', 'application/javascript; charset=utf-8'],

@@ -113,6 +113,7 @@ let token = process.env.OMERTA_TOKEN || readSession();
 let turnActions = new Map();
 let turnRecommendedId = null;
 let turnId = null;
+const solvedChallenges = new Map();
 const preCharacterNext = 'No character is present. Call omerta_start with a valid name to create one on this account.';
 
 function cacheTurn(turn) {
@@ -188,6 +189,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {
       actionId: { type: 'string', description: 'Action id returned by the latest omerta_turn. Omit to execute recommendedActionId.' },
       operationId: { type: 'string', description: 'Logical mutation id for safe retries. Omit on the first attempt.' },
+      solveChallenge: { type: 'boolean', description: 'Optional convenience for crime actions when minigame is omitted: fetches the current challenge and submits its round sequence, preserving the identical submission on operationId retries.' },
       minigame: { type: 'object', additionalProperties: false, required: ['token', 'moves'], properties: {
         token: { type: 'string', maxLength: 2048 },
         moves: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 3 } },
@@ -320,8 +322,23 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       if (!action) return ok({ error: 'unknown_action',
         message: 'That action was not in the latest turn, and no current recommendation was available. Call omerta_turn and choose a current executable action.' });
       if (!turnId) return ok({ error: 'unknown_turn', message: 'The latest response had no turnId. Call omerta_turn again.' });
+      let minigame = args.minigame;
+      let opId = args.operationId;
+      if (minigame === undefined && args.solveChallenge === true && action.minigame?.required && typeof action.minigame.challengePath === 'string') {
+        opId = String(opId || randomUUID());
+        minigame = solvedChallenges.get(opId);
+        if (!minigame) {
+          const ch = await api('GET', action.minigame.challengePath);
+          if (ch.status !== 200 || !Array.isArray(ch.body?.minigame?.rounds)) {
+            return ok({ step: 'challenge', ...ch, operationId: opId });
+          }
+          minigame = { token: ch.body.minigame.token, moves: ch.body.minigame.rounds.flat() };
+          if (solvedChallenges.size >= 128) solvedChallenges.delete(solvedChallenges.keys().next().value);
+          solvedChallenges.set(opId, minigame);
+        }
+      }
       const result = await api('POST', '/v1/agent/act', { turnId, actionId,
-        ...(args.minigame === undefined ? {} : { minigame: args.minigame }) }, { operationId: args.operationId });
+        ...(minigame === undefined ? {} : { minigame }) }, { operationId: opId });
       // Success and stale_turn both carry the server's replacement snapshot. Ambiguous network
       // results retain the prior authority so an explicit same-operation retry stays possible.
       if (result.body?.turn) cacheTurn(result.body.turn);
