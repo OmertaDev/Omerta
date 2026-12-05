@@ -40,6 +40,10 @@ test('a signed-in player can reach every native screen without a new action or A
  assert.equal(buttons.filter(b=>b.attributes['aria-current']==='page').length,1);
  state.currentTab='map';layout.render();assert.equal(screen.dataset.retroSurface,'map');
  assert.equal(buttons.find(b=>b.dataset.retroTab==='map').attributes['aria-current'],'page');
+ assert.equal(buttons.find(b=>b.dataset.retroTab==='streets').dataset.retroStarter,'true','starter screens carry starter cue at level 1-3');
+ assert.equal(buttons.find(b=>b.dataset.retroTab==='deck').dataset.retroStarter,undefined,'advanced screens omit starter cue');
+ state.me={id:'character-1',level:4};layout.render();
+ assert.equal(buttons.find(b=>b.dataset.retroTab==='streets').dataset.retroStarter,undefined,'starter cues retire once past level 3');
  state.me=null;layout.render();assert.equal(directory.hidden,true);
 });
 test('default route activates retro mode while explicit classic mode retains the existing shell', () => {
