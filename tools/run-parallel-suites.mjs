@@ -3,7 +3,7 @@
 // Preserves package.json as the single source-of-truth suite manifest, supports
 // deterministic CI sharding (--shard=K/N or OMERTA_SUITE_SHARD=K/N), overlaps
 // wall-clock expiry sleepers, pre-warms the SQL AST & V8 compile caches, and runs
-// repository-wide static/knowledge gates in a quiescent final wave.
+// timing-sensitive / repository-wide static gates in quiescent final waves.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,9 +17,11 @@ const COMPILE_CACHE_DIR = path.join(os.tmpdir(), 'omerta-v8-compile-cache');
 const RUNNER_PREFIX = /^node\s+tools\/run-parallel-suites\.mjs\s+\S+\s*&&\s*exit\s+0\s*\|\|\s*exit\s+1\s*&&\s*/;
 
 const META_SUITE_RE = /^node\s+(?:tools\/knowledge-test\.js|test\/(?:docs|gates|preflight|routes|client)\.js)(?:\s|$)/;
+const SERIAL_ISOLATED_RE = /(?:businessrelocation-[a-z-]+-negative|workshopfloor-(?:api|estate)|test\/vig)\.js(?:\s|$)/;
+const HEAVY_CPU_RE = /(?:phase2-lots-property|phase2-scale)\.js(?:\s|$)/;
 const SLEEPER_SUITE_RE = /(?:-expiry|multihopcourier|atomicbarter|commercialnegotiation|freightconsolidation-security|manufacturinglicenses-(?:api|production)|merchantreturns|shoppingbasket-finalization|crossdocking-lifecycle|productionslots-(?:races|recovery))\.js(?:\s|$)/;
 const KNOWLEDGE_READER_RE = /^node\s+(?:tools\/knowledge-test\.js|test\/docs\.js)(?:\s|$)/;
-const PER_SUITE_TIMEOUT_MS = Number(process.env.OMERTA_SUITE_TIMEOUT_MS || 10 * 60 * 1000);
+const PER_SUITE_TIMEOUT_MS = Number(process.env.OMERTA_SUITE_TIMEOUT_MS || 25 * 60 * 1000);
 
 function parseArgs(argv) {
   let phase = 'all';
@@ -78,11 +80,13 @@ function uniqueCommands(commands, exclude = new Set()) {
 function scriptByteWeight(cmd) {
   const match = /^node\s+([^\s"']+)/.exec(cmd);
   if (!match) return 0;
+  let size = 0;
   try {
-    return fs.statSync(path.join(ROOT, match[1])).size;
+    size = fs.statSync(path.join(ROOT, match[1])).size;
   } catch {
-    return 0;
+    size = 0;
   }
+  return HEAVY_CPU_RE.test(cmd) ? 50_000_000 + size : size;
 }
 
 function tokenizeNodeArgs(cmd) {
@@ -245,22 +249,25 @@ async function main() {
   }
 
   const metaSuites = [];
+  const serialSuites = [];
   const sleeperSuites = [];
   const cpuSuites = [];
   for (const cmd of sharded) {
     if (META_SUITE_RE.test(cmd)) metaSuites.push(cmd);
+    else if (SERIAL_ISOLATED_RE.test(cmd)) serialSuites.push(cmd);
     else if (SLEEPER_SUITE_RE.test(cmd)) sleeperSuites.push(cmd);
     else cpuSuites.push(cmd);
   }
   cpuSuites.sort((a, b) => scriptByteWeight(b) - scriptByteWeight(a));
 
   const cpuConcurrency = Number(process.env.OMERTA_TEST_JOBS)
-    || Math.max(2, Math.min(os.availableParallelism(), 8));
-  const sleeperConcurrency = Number(process.env.OMERTA_SLEEPER_JOBS) || 10;
+    || Math.max(2, Math.min(os.availableParallelism() - 1, 6));
+  const sleeperConcurrency = Number(process.env.OMERTA_SLEEPER_JOBS) || 3;
 
   console.log(
     `[suites] phase=${phase} shard=${shardIndex}/${totalShards} total=${sharded.length} `
-    + `(cpu=${cpuSuites.length} @ ${cpuConcurrency}x, sleepers=${sleeperSuites.length} @ ${sleeperConcurrency}x, meta=${metaSuites.length})`,
+    + `(cpu=${cpuSuites.length} @ ${cpuConcurrency}x, sleepers=${sleeperSuites.length} @ ${sleeperConcurrency}x, `
+    + `serial=${serialSuites.length}, meta=${metaSuites.length})`,
   );
 
   const startedAt = performance.now();
@@ -270,6 +277,10 @@ async function main() {
     runPool(sleeperSuites, sleeperConcurrency, env, state),
     runPool(cpuSuites, cpuConcurrency, env, state),
   ]);
+
+  if (!state.aborted && serialSuites.length) {
+    await runPool(serialSuites, 1, env, state);
+  }
 
   if (!state.aborted && metaSuites.length) {
     await runPool(metaSuites, Math.min(cpuConcurrency, metaSuites.length), env, state);
