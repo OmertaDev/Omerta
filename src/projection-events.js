@@ -14,7 +14,8 @@ const membershipMutations = new Set([
 ]);
 
 export function createProjectionEvents({ pool, bus, clients, enabled = false, accountIds = [],
-  sendable = (socket) => socket.readyState === 1, objects = coreProgressionContent().objects }) {
+  sendable = (socket) => socket.readyState === 1, objects = coreProgressionContent().objects,
+  onRemoteHint = null, onRemoteClose = null }) {
   const cohort = new Set(accountIds), tasks = new Set();
   let closed = false;
   const allowed = (accountId) => enabled && (!cohort.size || cohort.has(accountId));
@@ -37,8 +38,10 @@ export function createProjectionEvents({ pool, bus, clients, enabled = false, ac
       WHERE c.account_id=$1 AND c.alive=true`, [accountId])).rows[0];
     return new Set([accountId, ...await group('crew', crew?.crew_id), ...await group('family', family?.gang_id)]);
   }
-  async function hint(recipients) {
-    for (const accountId of new Set(recipients)) {
+  async function hint(recipients, { broadcast = true } = {}) {
+    const unique = [...new Set(recipients)];
+    if (broadcast && unique.length) onRemoteHint?.(unique);
+    for (const accountId of unique) {
       if (closed || !allowed(accountId) || !clients.has(accountId)) continue;
       const account = (await pool.query('SELECT status FROM accounts WHERE id=$1', [accountId])).rows[0];
       if (closed || account?.status !== 'active') continue;
@@ -68,7 +71,7 @@ export function createProjectionEvents({ pool, bus, clients, enabled = false, ac
     if (!enabled || typeof event?.operationId !== 'string' || !Number.isInteger(event?.revision)) return;
     if (!(await pool.query('SELECT id FROM world_operation_events WHERE operation_id=$1 AND revision=$2 LIMIT 1',
       [event.operationId, event.revision])).rows.length) return;
-    await hint(await operationAudience(event.operationId));
+    await hint(await operationAudience(event.operationId), { broadcast: false });
   });
   const onWorld = (event) => track(async () => {
     if (!enabled || typeof event?.objectId !== 'string' || !Number.isInteger(event?.revision)) return;
@@ -78,7 +81,7 @@ export function createProjectionEvents({ pool, bus, clients, enabled = false, ac
     const definition = objects.find((object) => object.id === event.objectId);
     const recipients = definition?.publicStates.includes(row.next_state) ? [...clients.keys()]
       : [row.actor_account_id]; // group membership alone does not reveal a hidden world transition
-    await hint(recipients);
+    await hint(recipients, { broadcast: false });
   });
   if (enabled) { bus.on('world:changed', onWorld); bus.on('coordination:changed', onOperation); }
 
@@ -125,11 +128,17 @@ export function createProjectionEvents({ pool, bus, clients, enabled = false, ac
         if (membershipMutations.has(`${req.method} ${path}`)) {
           const affected = [accountId], targetId = req.params?.characterId || req.body?.characterId;
           if (targetId) affected.push(...(await pool.query('SELECT account_id FROM characters WHERE id=$1', [targetId])).rows.map((row) => row.account_id));
-          for (const affectedId of new Set(affected)) for (const socket of clients.get(affectedId) || []) {
-            try { socket.close(4009, 'membership_changed'); } catch { /* already disconnected */ }
+          for (const affectedId of new Set(affected)) {
+            if (onRemoteClose) { onRemoteClose(affectedId, 4009, 'membership_changed'); continue; }
+            for (const socket of clients.get(affectedId) || []) {
+              try { socket.close(4009, 'membership_changed'); } catch { /* already disconnected */ }
+            }
           }
         }
       });
+    },
+    localHint(recipients) {
+      return track(() => hint(recipients, { broadcast: false }));
     },
     // Legacy private channels are connected once. Recheck current identity and
     // membership before every private forward, independently of the projection flag.

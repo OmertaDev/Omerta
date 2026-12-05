@@ -17,6 +17,7 @@
 // unblock to talk). Blocks gate only DMs — game events (a jump, a contract) still notify: you can
 // mute a man's mouth, never the city.
 import crypto from 'crypto';
+import { dbCaps } from './db.js';
 import { GameError, cleanText, notify } from './game.js';
 import { hasContact, recordContact } from './contacts.js';
 import { recordPlayerIntel, readPlayerIntel } from './playerintel.js';
@@ -73,7 +74,6 @@ export async function sendDm(pool, fromAccountId, targetCharacterId, text) {
   // the flood brake LAST — semantic errors surface first, and only a landed line arms it
   const last = lastDmAt.get(fromAccountId) || 0;
   if (Date.now() - last < DM_BRAKE_MS) throw new GameError('slow_down', 'Easy — one message at a time.');
-  lastDmAt.set(fromAccountId, Date.now()); capMap(lastDmAt);
   // to_name: the line's CURRENT holder if the named street is dead (the heir answers the phone)
   let toName = target.name;
   if (!target.alive) {
@@ -81,8 +81,26 @@ export async function sendDm(pool, fromAccountId, targetCharacterId, text) {
     if (heir) toName = heir.name;
   }
   const id = crypto.randomUUID();
-  await pool.query('INSERT INTO dm_messages (id, from_account, to_account, from_name, to_name, body) VALUES ($1,$2,$3,$4,$5,$6)',
-    [id, fromAccountId, target.account_id, me.name, toName, body]);
+  if (dbCaps.skipLocked && typeof pool?.connect === 'function') {
+    const lockKey = crypto.createHash('sha256').update(`omerta:dm-brake:${fromAccountId}`).digest().readInt32BE(0);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1, $2)', [0x444d4252, lockKey]);
+      const recent = (await client.query(
+        "SELECT id FROM dm_messages WHERE from_account=$1 AND at > now() - interval '2 seconds' ORDER BY at DESC LIMIT 1",
+        [fromAccountId])).rows[0];
+      if (recent) throw new GameError('slow_down', 'Easy — one message at a time.');
+      await client.query('INSERT INTO dm_messages (id, from_account, to_account, from_name, to_name, body) VALUES ($1,$2,$3,$4,$5,$6)',
+        [id, fromAccountId, target.account_id, me.name, toName, body]);
+      await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+  } else {
+    await pool.query('INSERT INTO dm_messages (id, from_account, to_account, from_name, to_name, body) VALUES ($1,$2,$3,$4,$5,$6)',
+      [id, fromAccountId, target.account_id, me.name, toName, body]);
+  }
+  lastDmAt.set(fromAccountId, Date.now()); capMap(lastDmAt);
   // ringing someone reveals YOUR number to them — the recipient can now call back (best-effort)
   await recordContact(pool, target.account_id, fromAccountId, 'called');
   await recordPlayerIntel(pool, target.account_id, me, { source: 'called', sourceName: me.name, location: false }).catch(() => {});

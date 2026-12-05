@@ -147,22 +147,20 @@ services:
     name: omerta-api
     runtime: node
     plan: starter                # always-on (~$7/mo). The free tier SLEEPS when idle — bad for a live game.
-    # ⚠ RUN EXACTLY ONE INSTANCE OF THIS SERVICE (numInstances is deliberately not declared — it
-    # defaults to 1). This process holds per-process state that does not exist across boxes:
-    #   · the in-process event bus (game.js `bus`) — streets/gang/me events fan out to the sockets
-    #     THIS process holds; with two instances a player on box A never hears an event emitted on
-    #     box B, silently and with nothing red anywhere
-    #   · the `wsClients` presence registry — /v1/online, discovery/circle "online" chips, the
-    #     push-skip signal all read it
+    # ⚠ RUN EXACTLY ONE INSTANCE OF THIS SERVICE BY DEFAULT (numInstances is deliberately not declared —
+    # it defaults to 1). Cross-replica coordination now covers realtime fanout and flood brakes on Postgres:
+    #   · the in-process event bus (game.js `bus`) + socket revocations — bridged across replicas over
+    #     PostgreSQL LISTEN/NOTIFY (`src/cluster.js`), with City Wire deduplicated to the originating box
+    #   · the `wsClients` presence registry — replicated over LISTEN/NOTIFY so /v1/online, discovery/circle
+    #     "online" chips, and coverage snapshots aggregate live peers
+    #   · the per-account flood brakes (phone.js `lastDmAt`, server.js `lastChatAt`) — DB-backstopped
+    #     under `pg_advisory_xact_lock` + 2s indexed recency checks on PostgreSQL
     #   · the in-memory rate-limit buckets (unless REDIS_URL is set) — N instances = N× every limit
-    #   · the per-account flood brakes (phone.js `lastDmAt`, server.js `lastChatAt`) — the same
-    #     class as the buckets above and NOT covered by REDIS_URL: N instances = N× the allowed rate
-    #   · the /health request-metrics ring — per-instance numbers, harmless but misleading
+    #   · the /health request-metrics ring — per-instance numbers, alongside `cluster` peer counts
     #   · world-telemetry.js `writers` — bounded observation queues and drop/failure counters
     #     are per process; the release funnel reports this limit and never grants permission
-    # Scaling OUT (vs upgrading the database, which is the measured dial below) needs REDIS_URL for
-    # the rate limiter + a cross-process fanout for the bus. Until that exists, more instances make
-    # the game WORSE, not faster. Scale the DATABASE plan instead (+50% per doubling — see below).
+    # Scaling OUT still requires setting REDIS_URL so the rate-limit buckets stay shared across boxes;
+    # upgrading the database plan remains the primary throughput dial (+50% per doubling — see below).
     buildCommand: npm ci --omit=dev   # honour the audited lockfile exactly (npm install may re-resolve),
                                       # and keep devDependencies (playwright-core) OUT of the prod image.
                                       # Optional deps (@resvg/resvg-js) still install, so PNG cards work.
@@ -257,11 +255,11 @@ services:
   #   · money moves double. This project has found and fixed that class one job at a time, and each
   #     lock's own comment records its case: the DEX bots each SENDING real ETH, the city leg on a
   #     MINT path, the population's metered daily faucet spending its whole allowance twice.
-  #   · the defence is PER JOB, never global. These modules take a session advisory lock —
+  #   · the defence is PER JOB: the worker wraps every `safe()` job and `directorTick` in
+  #     `workerlease.js` (per-job PostgreSQL session advisory lock), alongside domain locks in
   #     `bank.js`, `dexbot.js`, `treasury.js`, `npcwar.js`, `population.js`, `diplomacy.js`,
   #     `keepertransactions.js` — and
-  #     every other job rests on its own claim-then-act latch. A NEW job inherits nothing: it
-  #     carries that discipline itself, or it double-runs the day a second replica exists.
+  #     every job also retains its own claim-then-act latch for defense in depth.
   # That second replica is not hypothetical — it is the threat model each of those locks names in
   # its own comment ("two worker replicas could each read it as untouched"), which is a deploy
   # overlap, and it lasts long enough to send.

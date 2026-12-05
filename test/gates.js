@@ -4295,8 +4295,10 @@ const SCENERY_WAIVED = {
     'keepertransactions.js:LOCAL_WALLETS': 'db-backstopped: same-process wallet guard; a PostgreSQL session advisory lock protects the same chain/wallet nonce domain across workers',
     'liquidityindexer.js:active': 'db-backstopped: same-process manifest-domain guard; a PostgreSQL transaction advisory lock and canonical cursor serialize indexing across workers',
     'auth.js:guestBootstrapLocks': 'db-backstopped: a process-local queue for same-process retries; the unique index is the cross-process backstop (said at the site)',
+    'workerlease.js:inMemoryLeases': 'db-backstopped: same-pool in-flight worker job guard; PostgreSQL session advisory locks serialize across worker processes',
+    'cluster.js:patchedBuses': 'db-backstopped: per-EventEmitter PostgreSQL LISTEN/NOTIFY coordinators forwarding local emissions to sibling replicas',
     'ratelimit.js:buckets': 'shared: N instances = N× every limit, unless REDIS_URL is set',
-    'phone.js:lastDmAt': 'shared: the DM flood brake — N instances = N× the allowed rate, and REDIS_URL does NOT cover it',
+    'phone.js:lastDmAt': 'db-backstopped: same-process fast path; PostgreSQL serializes per-sender DM inserts under pg_advisory_xact_lock and ix_dm_from_at',
   };
   // These exact opaque markers live only inside one action/transaction. Durable
   // source rows, consent/actor revalidation and conditional SQL own cross-worker state.

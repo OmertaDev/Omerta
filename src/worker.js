@@ -13,6 +13,7 @@ import { runStrategyLaboratories } from './strategylaboratories.js';
 // ERRORS but never its LATENCY — inline, it held every alarm on this tick behind it.
 // All three are exported, so the tests drive them directly rather than via a tick.
 import crypto from 'node:crypto';
+import { withWorkerJobLease } from './workerlease.js';
 import { createConfiguredDirector } from './director/config.js';
 import { coreProgressionContent } from './content/core-progression.js';
 import { makeDb } from './db.js';
@@ -311,7 +312,7 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
       if (evaluatingDirector) return;
       evaluatingDirector = true;
       try {
-        await director.tick();
+        await withWorkerJobLease(pool, 'director', () => director.tick());
         // Fixed aggregate fields only: no audiences, object IDs, accounts or facts.
         console.log('[director]', JSON.stringify(director.metrics()));
       } catch (error) {
@@ -334,8 +335,9 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
   // (job 1) and the fair-draw stamp (job 2) both landed and nothing after them ever did. The label is
   // what turns that into a module to open. Cleared on return so a finished tick names nothing.
   let currentJob = null;
-  const safe = async (label, fn) => {
+  const safe = async (label, fnRaw, opts) => {
     currentJob = label;
+    const fn = () => withWorkerJobLease(pool, label, fnRaw, opts);
     try { return await fn(); } catch (e) { console.error(`worker: ${label} failed`, e); return null; }
     finally { currentJob = null; }
   };
@@ -947,14 +949,15 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
       if (liquidityTicking) return;
       liquidityTicking = true;
       try {
-        const automation = await safe('liquidity automation', () => runLiquidityAutomationCycle(pool));
+        const automation = await safe('liquidity automation', () => runLiquidityAutomationCycle(pool),
+          { onLocked: { state: 'locked', alert: false, skipped: 'locked' } });
         if ((!automation || automation?.alert) && !liquidityAlerted) {
           liquidityAlerted = true;
           await safe('liquidity automation alert', () => alertDrift(pool, [{
             name: 'liquidity automation requires attention', reason: automation?.reason || 'cycle_unavailable',
             note: 'Inspect the pinned keeper status. New commitments close when the health observation expires.',
           }], 'liquidity'));
-        } else if (automation && !automation?.alert && automation?.state !== 'indexing' && liquidityAlerted) {
+        } else if (automation && !automation?.alert && automation?.state !== 'indexing' && automation?.state !== 'locked' && liquidityAlerted) {
           liquidityAlerted = false;
           console.log('liquidity automation recovered');
         }
