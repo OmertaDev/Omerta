@@ -306,7 +306,10 @@
       disposeRenderer(); rendererHost = host; rendererKey = key;
       const version = rendererEpoch;
       host.dataset.renderer = 'loading';
-      const request = import('/vendor/strategy-city-renderer.js?v=20261108-1').then(module => {
+      const defer = typeof window.requestIdleCallback === 'function'
+        ? (cb) => new Promise(resolve => window.requestIdleCallback(() => resolve(cb()), { timeout: 250 }))
+        : (cb) => new Promise(resolve => setTimeout(() => resolve(cb()), 32));
+      const request = defer(() => import('/vendor/strategy-city-renderer.js?v=20261108-1')).then(module => {
         if (version !== rendererEpoch || !active() || !media.matches || !host.isConnected) return null;
         return module.createStrategyMap(host, {
           districts: values, selected,
