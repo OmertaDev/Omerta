@@ -1,6 +1,6 @@
 {
   "schema": "omerta.knowledge-graph.v1",
-  "sourceRevision": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
+  "sourceRevision": "b51ab2014d363386e03e61c15fd11fd6e2c3006f",
   "worktreeDirty": false,
   "sourceSnapshot": "2026-08-23",
   "ontology": {
@@ -43,12 +43,12 @@
     ]
   },
   "census": {
-    "nodes": 19607,
-    "edges": 75482,
+    "nodes": 19609,
+    "edges": 75488,
     "byNodeType": {
       "Artifact": 7068,
       "Command": 321,
-      "Commit": 6091,
+      "Commit": 6093,
       "Contract": 156,
       "Document": 982,
       "Domain": 13,
@@ -65,14 +65,14 @@
     },
     "byEdgeType": {
       "BELONGS_TO": 5272,
-      "CHANGED": 31879,
+      "CHANGED": 31883,
       "CONTAINS": 7089,
       "DECLARES": 321,
       "DEFINED_IN": 1823,
       "DEPENDS_ON": 69,
       "EXECUTES": 1241,
       "HANDLED_BY": 956,
-      "HAS_COMMIT": 6091,
+      "HAS_COMMIT": 6093,
       "IMPLEMENTS": 124,
       "IMPORTS": 7773,
       "INHERITS": 47,
@@ -236487,6 +236487,22 @@
       ]
     },
     {
+      "key": "Commit:b51ab2014d363386e03e61c15fd11fd6e2c3006f",
+      "type": "Commit",
+      "id": "b51ab2014d363386e03e61c15fd11fd6e2c3006f",
+      "label": "Merge pull request #348 from OmertaDev/retro-ui/xbox-winamp-polish",
+      "title": "Merge pull request #348 from OmertaDev/retro-ui/xbox-winamp-polish",
+      "date": "2026-12-05T00:49:35.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/b51ab2014d363386e03e61c15fd11fd6e2c3006f",
+      "provenance": [
+        {
+          "commit": "b51ab2014d363386e03e61c15fd11fd6e2c3006f",
+          "url": "https://github.com/OmertaDev/Omerta/commit/b51ab2014d363386e03e61c15fd11fd6e2c3006f"
+        }
+      ]
+    },
+    {
       "key": "Commit:b53fc20413d713fc583543f7875fbe3a54549db0",
       "type": "Commit",
       "id": "b53fc20413d713fc583543f7875fbe3a54549db0",
@@ -251299,6 +251315,22 @@
         {
           "commit": "ddc627de26dcd7f5d09c8ca4ef96040da3de824d",
           "url": "https://github.com/OmertaDev/Omerta/commit/ddc627de26dcd7f5d09c8ca4ef96040da3de824d"
+        }
+      ]
+    },
+    {
+      "key": "Commit:ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "type": "Commit",
+      "id": "ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "label": "chore(knowledge): refresh generated artifacts",
+      "title": "chore(knowledge): refresh generated artifacts",
+      "date": "2026-12-04T22:57:01.000Z",
+      "author": "OmertaDev",
+      "url": "https://github.com/OmertaDev/Omerta/commit/ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "provenance": [
+        {
+          "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81",
+          "url": "https://github.com/OmertaDev/Omerta/commit/ddd2696c10e7dd4df351edc1f0fc659996861d81"
         }
       ]
     },
@@ -295425,6 +295457,9 @@
           "commit": "dd3cd3ceac068ce3efb507f7320f088b370c107e"
         },
         {
+          "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
+        },
+        {
           "commit": "de32069e29f6a8f86f54b1d9ea10c1266966819e"
         },
         {
@@ -298527,6 +298562,9 @@
           "commit": "dd3cd3ceac068ce3efb507f7320f088b370c107e"
         },
         {
+          "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
+        },
+        {
           "commit": "de32069e29f6a8f86f54b1d9ea10c1266966819e"
         },
         {
@@ -301627,6 +301665,9 @@
         },
         {
           "commit": "dd3cd3ceac068ce3efb507f7320f088b370c107e"
+        },
+        {
+          "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
         },
         {
           "commit": "de32069e29f6a8f86f54b1d9ea10c1266966819e"
@@ -305545,6 +305586,9 @@
         },
         {
           "commit": "dd3cd3ceac068ce3efb507f7320f088b370c107e"
+        },
+        {
+          "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
         },
         {
           "commit": "de32069e29f6a8f86f54b1d9ea10c1266966819e"
@@ -341175,8 +341219,8 @@
       "type": "Repository",
       "id": "omerta",
       "label": "OmertaDev/Omerta",
-      "revision": "c51ddecafe4ac356285c9b134a390eb6bcb57ae8",
-      "currentBranch": "retro-ui/xbox-winamp-polish",
+      "revision": "b51ab2014d363386e03e61c15fd11fd6e2c3006f",
+      "currentBranch": "main",
       "defaultBranch": "main",
       "visibility": "public",
       "worktreeDirty": false,
@@ -660240,6 +660284,38 @@
     },
     {
       "type": "CHANGED",
+      "from": "Commit:ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "to": "HistoricalArtifact:knowledge/generated/github-history.md",
+      "provenance": {
+        "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "to": "HistoricalArtifact:knowledge/generated/graph-summary.md",
+      "provenance": {
+        "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "to": "HistoricalArtifact:knowledge/generated/graph.json",
+      "provenance": {
+        "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
+      }
+    },
+    {
+      "type": "CHANGED",
+      "from": "Commit:ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "to": "HistoricalArtifact:knowledge/generated/inventory.md",
+      "provenance": {
+        "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
+      }
+    },
+    {
+      "type": "CHANGED",
       "from": "Commit:dddb9418ef4c9a80ee530b263ee17a681a549e66",
       "to": "Artifact:CLAUDE.md",
       "provenance": {
@@ -836365,6 +836441,14 @@
     {
       "type": "HAS_COMMIT",
       "from": "Repository:omerta",
+      "to": "Commit:b51ab2014d363386e03e61c15fd11fd6e2c3006f",
+      "provenance": {
+        "commit": "b51ab2014d363386e03e61c15fd11fd6e2c3006f"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
       "to": "Commit:b53fc20413d713fc583543f7875fbe3a54549db0",
       "provenance": {
         "commit": "b53fc20413d713fc583543f7875fbe3a54549db0"
@@ -843768,6 +843852,14 @@
       "to": "Commit:ddc627de26dcd7f5d09c8ca4ef96040da3de824d",
       "provenance": {
         "commit": "ddc627de26dcd7f5d09c8ca4ef96040da3de824d"
+      }
+    },
+    {
+      "type": "HAS_COMMIT",
+      "from": "Repository:omerta",
+      "to": "Commit:ddd2696c10e7dd4df351edc1f0fc659996861d81",
+      "provenance": {
+        "commit": "ddd2696c10e7dd4df351edc1f0fc659996861d81"
       }
     },
     {

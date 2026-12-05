@@ -1,6 +1,6 @@
 # Generated GitHub and Git history
 
-> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `c51ddecafe4a`.
+> GitHub metadata snapshot: 2026-08-23. Commit lineage is from the local clone at `b51ab2014d36`.
 
 ## Repository
 
@@ -9,17 +9,17 @@
 | Repository | [OmertaDev/Omerta](https://github.com/OmertaDev/Omerta) |
 | Visibility | public |
 | Default branch | `main` |
-| Commits in clone | 6091 |
+| Commits in clone | 6093 |
 | Pull requests | 126 (124 merged, 1 open) |
 | Issues returned | 0 |
 | First commit | 2026-07-12 — M1: seed OMERTÀ backend skeleton |
-| Latest commit | 2026-12-04 — test(retro): wait for domcontentloaded + explicit retro DOM instead of networkidle |
+| Latest commit | 2026-12-05 — Merge pull request #348 from OmertaDev/retro-ui/xbox-winamp-polish |
 
 ## Commit authors
 
 | Author identity | Commits |
 |---|---:|
-| OmertaDev | 4898 |
+| OmertaDev | 4900 |
 | crvydev | 647 |
 | github-actions[bot] | 162 |
 | Claude | 156 |
@@ -34,10 +34,10 @@
 
 | Path | Commits touching path | Current? |
 |---|---:|---|
-| knowledge/generated/github-history.md | 1031 | historical |
-| knowledge/generated/graph-summary.md | 1031 | historical |
-| knowledge/generated/graph.json | 1031 | historical |
-| knowledge/generated/inventory.md | 1031 | historical |
+| knowledge/generated/github-history.md | 1032 | historical |
+| knowledge/generated/graph-summary.md | 1032 | historical |
+| knowledge/generated/graph.json | 1032 | historical |
+| knowledge/generated/inventory.md | 1032 | historical |
 | [SPEC.md](../../SPEC.md) | 679 | yes |
 | [public/index.html](../../public/index.html) | 560 | yes |
 | [CLAUDE.md](../../CLAUDE.md) | 516 | yes |
