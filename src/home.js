@@ -21,6 +21,7 @@ import * as Explore from './explore.js';
 import * as Prime from './primetime.js';
 import * as Day from './day.js';
 import * as Payroll from './payroll.js';
+import * as Qualification from './qualification.js';
 import * as People from './people.js';
 import { cityEventBoard, resultsBoard } from './events.js';
 
@@ -49,6 +50,7 @@ export const HOME_BOARDS = [
   ['day',       '/v1/day',       (ch, client, h) => Day.dayBoard(client, ch, h)],
   ['live',      '/v1/live',      (ch, client, h, ctx) => Collision.collisionBoard(client, ch, ctx.online)],
   ['payroll',   '/v1/payroll',   (ch, client, h) => Payroll.payrollBoard(ch, client, h)],
+  ['qualification', '/v1/qualification', (ch, client, h) => Qualification.qualificationBoard(client, ch, h)],
 ];
 
 export const homeBoard = (ch, client, h, ctx = {}) => runBoards(HOME_BOARDS, ch, client, h, ctx);

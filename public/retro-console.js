@@ -11,6 +11,7 @@
     const STORAGE_PINS = 'omerta_retro_pins_v1';
     const STORAGE_SHADE = 'omerta_retro_shade_v1';
     const DEFAULT_PINS = ['streets', 'map', 'kitchen', 'market'];
+    const STARTER_SCREENS = new Set(['start', 'streets', 'map', 'kitchen', 'family', 'crew', 'profile']);
     const RACK_CHANNELS = [
       ['retro-street-wire', 'CH-01 // STREET WIRE'],
       ['retro-bank-counter', 'CH-02 // BANK COUNTER'],
@@ -1729,9 +1730,12 @@
           section.append(button);
         }
       }
+      const starterCue = Number(me.level || 1) <= 3;
       for (const [id, button] of buttons) {
         if (id === currentTab) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
+        if (starterCue && STARTER_SCREENS.has(id)) button.dataset.retroStarter = 'true';
+        else delete button.dataset.retroStarter;
       }
       syncCommandDock(me, tabs, currentTab);
     }

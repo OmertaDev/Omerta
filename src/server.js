@@ -52,6 +52,7 @@ import * as Prime from './primetime.js';
 import * as CityMap from './citymap.js';
 import * as Day from './day.js';
 import * as Payroll from './payroll.js';
+import * as Qualification from './qualification.js';
 import * as Home from './home.js';
 import * as Block from './streets.js';
 import * as Citywide from './citywide.js';
@@ -2867,6 +2868,8 @@ export async function buildServer({ nativeGarageService } = {}) {
   // obligations: a pure read reusing each module's own board readers, pay via the existing tills.
   app.get('/v1/payroll', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Payroll.payrollBoard(ch, client, h)));
+  app.get('/v1/qualification', { preHandler: auth }, async (req) =>
+    G.readCharacter(pool, req.user.sub, (ch, client, h) => Qualification.qualificationBoard(client, ch, h)));
 
   // THE HOME AGGREGATE — one read for the landing screen's fifteen read-only boards. Measured: Home
   // was the worst screen in the game at 19 requests a tick, twelve of them each opening their own

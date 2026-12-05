@@ -7784,8 +7784,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const queryTab = new URLSearchParams(location.search || '').get('tab') || '';
     const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : '';
     const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : (deepTab || 'streets');
-    if (landingTab !== 'streets') renderStreets();
-    renderCity(); renderDen(); renderDeck();
+    if (landingTab !== 'deck') renderDeck();
     // LOADING WHILE JAILED lands in the Pen, and nothing after this may argue with it. The latch in
     // renderSheet() claims to cover "a page that LOADS jailed" and could not: renderSheet() runs
     // BEFORE this function, so its setTab('pen') fired at a moment when #tab-pen did not exist yet —
@@ -9989,6 +9988,7 @@ async function renderStart() {
     const rez = hm.results || {};
     const dy = hm.day || {};
     const lv = hm.live || {};
+    const qf = hm.qualification || {};
     const DAY_ICON = { done: '<span style="color:var(--dim)">✓</span>', ready: '<span style="color:var(--neon)">●</span>', todo: '<span style="color:var(--dim)">○</span>' };
     const dayCard = (dy.items && dy.items.length) ? `
       <div class="card" style="margin-bottom:12px"><span class="t">📋 Today</span> <span class="chip ${dy.ready ? 'good' : ''}">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
@@ -10249,6 +10249,32 @@ async function renderStart() {
       <div id="recruit-lb" class="d" style="color:var(--dim);font-size:12.5px">loading…</div>
 
 `;
+    const qualificationMarkup = `
+      <section aria-labelledby="qualification-passport-title" style="margin-bottom:14px">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h2 id="qualification-passport-title" style="margin:0">5-Day Genesis Qualification Passport</h2>
+          <span class="chip${qf.statusTone === 'ready' ? ' good' : ''}">${esc(qf.statusLabel || 'Prelaunch tracker')}</span>
+        </div>
+        <div class="d" style="margin-top:6px">${esc(qf.summary || '')}</div>
+        <progress class="start-week-progress" max="${qf.windowDays || 5}" value="${qf.qualifyingDays || 0}" aria-label="Genesis qualification play-day progress" style="margin-top:8px"></progress>
+        <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">
+          <span class="chip${qf.playedToday ? ' good' : ''}">${qf.playedToday ? '✓ Played today (UTC)' : '○ Play today (UTC)'}</span>
+          <span class="chip${qf.walletLinked ? ' good' : ''}">${qf.walletLinked ? '✓ Wallet linked' : '○ Wallet not linked'}</span>
+          <span class="chip${qf.characterMinted ? ' good' : ''}">${qf.characterMinted ? '✓ Character minted' : qf.mintCredits > 0 ? `○ Mint credit ready (${qf.mintCredits})` : '○ Character unminted'}</span>
+          <span class="chip">Tracked cap: ${esc(qf.currentCapEth || '0')} ETH${qf.nextCapEth ? ` · Day ${qf.nextTierDays}: ${esc(qf.nextCapEth)} ETH` : ''}</span>
+        </div>
+        <div class="grid" style="margin-top:10px">${(qf.tiers || []).map((qt) => `
+          <div class="card"${qt.reached ? ' style="border-color:var(--neon)"' : ''}>
+            <span class="t">${qt.reached ? '✓ ' : ''}${esc(qt.daysLabel)}</span>
+            <div class="d">Max player-tranche cap: <b>${esc(qt.maxContributionEth)} ETH</b></div>
+          </div>`).join('')}</div>
+        <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="act" data-go-tab="streets" type="button">Log street play →</button>
+          <button class="act" data-character-open type="button">${qf.walletLinked ? 'Review wallet &amp; mint →' : 'Connect wallet &amp; mint →'}</button>
+        </div>
+        <div class="d" style="margin-top:8px;color:var(--dim);font-size:12px">${esc(qf.disclaimer || '')}</div>
+      </section>
+`;
     const mintMarkup = `
       <section aria-labelledby="mint-priorities-title" style="margin-bottom:16px">
         <h2 id="mint-priorities-title">Your character. Your deed.</h2>
@@ -10337,6 +10363,7 @@ async function renderStart() {
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${eventStrip}${resultsStrip}${!ob.allDone ? situation : ''}`)}
       ${careerMarkup.trim() ? sect('start-career', 'The Career', 'Your permanent climb through five ranks', careerMarkup) : ''}
       ${sect('start-outreach', 'Your crew starts with a name', `Referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
+      ${sect('start-qualification', 'Genesis qualification passport', `${qf.qualifyingDays || 0}/${qf.windowDays || 5} UTC play days · ${esc(qf.statusLabel || 'Prelaunch tracker')}`, qualificationMarkup)}
       ${sect('start-mint', 'Your character &amp; deed', 'Wallet, character mint, and deed requirements', mintMarkup)}
       ${sect('start-standing', 'The City Standing', 'Your standing and the city leaderboard', '<div id="city-standing" class="d">loading…</div>')}
       ${ob.allDone ? deepCityMarkup(ex) : ''}
@@ -10360,40 +10387,53 @@ async function renderStart() {
 
 
 `;
+    wireSects(t);
+    const bindLazySect = (sectKey, load) => {
+      const det = t.querySelector(`details[data-sect="${sectKey}"]`);
+      if (!det) return;
+      let loaded = false;
+      const run = () => { if (!loaded && det.open) { loaded = true; load(); } };
+      run();
+      det.addEventListener('toggle', run);
+    };
     // THE CITY STANDING — your own aggregate score across the six pillars + the top of the board (the spine).
-    api('GET', '/v1/leaderboard/city').then((r) => {
-      const el = $('#city-standing'); if (!el) return;
-      const you = r.body?.you, board = r.body?.board || [];
-      const pk = ['blood', 'empire', 'power', 'legit', 'hustle', 'honor'];
-      const names = you?.pillarNames || { blood: 'Blood', empire: 'Empire', power: 'Power', legit: 'Legit', hustle: 'Hustle', honor: 'Honor' };
-      const bars = you ? pk.map((k) => {
-        const v = you.pillars?.[k] || 0;
-        return `<div style="flex:1;min-width:64px"><div class="d" style="font-size:10.5px;color:var(--dim)">${names[k]}</div>
-          <div style="height:6px;background:rgba(255,255,255,.06);border-radius:3px;overflow:hidden"><i style="display:block;height:100%;width:${v}%;background:var(--neon)"></i></div></div>`;
-      }).join('') : '';
-      const mine = you ? `<div class="card" style="border-color:var(--neon)">
-        <span class="t" style="color:var(--neon)">YOUR STANDING · ${you.standing} <span class="d" style="font-size:12px">(${esc(you.title)}${you.rank ? ` · #${you.rank} of ${you.of}` : ''})</span></span>
-        <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap">${bars}</div>
-        <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Every legend you earn — kills, empire, family power, going legit — folds into this one number. Spread across the pillars to climb.</div></div>` : '';
-      const top = board.slice(0, 8).map((b, i) =>
-        `<div class="card"><span class="t">${i + 1}. ${esc(b.name)} <span class="chip">${esc(b.title)}</span></span>
-          <div class="d">standing ${b.standing} · lvl ${b.level}</div></div>`).join('');
-      el.innerHTML = mine + `<div class="grid" style="margin-top:8px">${top || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>`;
-      el.style.color = ''; el.style.fontSize = '';
+    bindLazySect('start-standing', () => {
+      api('GET', '/v1/leaderboard/city').then((r) => {
+        const el = $('#city-standing'); if (!el) return;
+        const you = r.body?.you, board = r.body?.board || [];
+        const pk = ['blood', 'empire', 'power', 'legit', 'hustle', 'honor'];
+        const names = you?.pillarNames || { blood: 'Blood', empire: 'Empire', power: 'Power', legit: 'Legit', hustle: 'Hustle', honor: 'Honor' };
+        const bars = you ? pk.map((k) => {
+          const v = you.pillars?.[k] || 0;
+          return `<div style="flex:1;min-width:64px"><div class="d" style="font-size:10.5px;color:var(--dim)">${names[k]}</div>
+            <div style="height:6px;background:rgba(255,255,255,.06);border-radius:3px;overflow:hidden"><i style="display:block;height:100%;width:${v}%;background:var(--neon)"></i></div></div>`;
+        }).join('') : '';
+        const mine = you ? `<div class="card" style="border-color:var(--neon)">
+          <span class="t" style="color:var(--neon)">YOUR STANDING · ${you.standing} <span class="d" style="font-size:12px">(${esc(you.title)}${you.rank ? ` · #${you.rank} of ${you.of}` : ''})</span></span>
+          <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap">${bars}</div>
+          <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Every legend you earn — kills, empire, family power, going legit — folds into this one number. Spread across the pillars to climb.</div></div>` : '';
+        const top = board.slice(0, 8).map((b, i) =>
+          `<div class="card"><span class="t">${i + 1}. ${esc(b.name)} <span class="chip">${esc(b.title)}</span></span>
+            <div class="d">standing ${b.standing} · lvl ${b.level}</div></div>`).join('');
+        el.innerHTML = mine + `<div class="grid" style="margin-top:8px">${top || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>`;
+        el.style.color = ''; el.style.fontSize = '';
+      });
     });
-    api('GET', '/v1/leaderboard/recruiters').then((r) => {
-      const el = $('#recruit-lb'); if (!el) return;
-      const rc = r.body?.recruiters || [], fam = r.body?.families || [], push = r.body?.push;
-      const drive = push?.active ? `<div class="card" style="border-color:var(--neon)"><span class="t" style="color:var(--neon)">🔥 RECRUITMENT DRIVE — ${push.mult}× referral cash</span><div class="d">Bring people in NOW — every referral payout pays ${push.mult}× for the next ${Math.ceil(push.seconds / 3600)}h. Your code is your name.</div></div>` : '';
-      if (!rc.length && !fam.length) { el.innerHTML = drive + '<div class="d" style="color:var(--dim);font-size:12.5px">Nobody\'s brought anyone in yet. Be the first — share your code (it\'s your name).</div>'; el.style.color = ''; el.style.fontSize = ''; return; }
-      const top = rc.slice(0, 10).map((x, i) =>
-        `<div class="card"><span class="t">${i + 1}. ${esc(x.name)}${x.rank ? ` <span class="chip">${x.rank}</span>` : ''}</span>
-          <div class="d">${x.recruits} made ${x.recruits === 1 ? 'man' : 'men'} brought in${x.gang ? ` · ${x.tag ? `[${esc(x.tag)}] ` : ''}${x.gang}` : ''}</div></div>`).join('');
-      const fams = fam.slice(0, 5).map((f, i) =>
-        `<div class="card"><span class="t">${i + 1}. ${f.tag ? `[${esc(f.tag)}] ` : ''}${esc(f.name)}</span>
-          <div class="d">${f.recruits} recruited by ${f.members} made ${f.members === 1 ? 'man' : 'men'}</div></div>`).join('');
-      el.innerHTML = drive + `<div class="grid">${top}</div>${fam.length ? `<h2 style="margin-top:12px;font-size:14px">Family Recruitment</h2><div class="grid">${fams}</div>` : ''}`;
-      el.style.color = ''; el.style.fontSize = '';
+    bindLazySect('start-outreach', () => {
+      api('GET', '/v1/leaderboard/recruiters').then((r) => {
+        const el = $('#recruit-lb'); if (!el) return;
+        const rc = r.body?.recruiters || [], fam = r.body?.families || [], push = r.body?.push;
+        const drive = push?.active ? `<div class="card" style="border-color:var(--neon)"><span class="t" style="color:var(--neon)">🔥 RECRUITMENT DRIVE — ${push.mult}× referral cash</span><div class="d">Bring people in NOW — every referral payout pays ${push.mult}× for the next ${Math.ceil(push.seconds / 3600)}h. Your code is your name.</div></div>` : '';
+        if (!rc.length && !fam.length) { el.innerHTML = drive + '<div class="d" style="color:var(--dim);font-size:12.5px">Nobody\'s brought anyone in yet. Be the first — share your code (it\'s your name).</div>'; el.style.color = ''; el.style.fontSize = ''; return; }
+        const top = rc.slice(0, 10).map((x, i) =>
+          `<div class="card"><span class="t">${i + 1}. ${esc(x.name)}${x.rank ? ` <span class="chip">${x.rank}</span>` : ''}</span>
+            <div class="d">${x.recruits} made ${x.recruits === 1 ? 'man' : 'men'} brought in${x.gang ? ` · ${x.tag ? `[${esc(x.tag)}] ` : ''}${x.gang}` : ''}</div></div>`).join('');
+        const fams = fam.slice(0, 5).map((f, i) =>
+          `<div class="card"><span class="t">${i + 1}. ${f.tag ? `[${esc(f.tag)}] ` : ''}${esc(f.name)}</span>
+            <div class="d">${f.recruits} recruited by ${f.members} made ${f.members === 1 ? 'man' : 'men'}</div></div>`).join('');
+        el.innerHTML = drive + `<div class="grid">${top}</div>${fam.length ? `<h2 style="margin-top:12px;font-size:14px">Family Recruitment</h2><div class="grid">${fams}</div>` : ''}`;
+        el.style.color = ''; el.style.fontSize = '';
+      });
     });
     t.querySelectorAll('[data-obclaim]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/onboard/${b.dataset.obclaim}/claim`).then(() => renderStart()));
@@ -10411,7 +10451,6 @@ async function renderStart() {
       act('POST', `/v1/career/${b.dataset.crclaim}`, {}).then(() => renderStart()));
     t.querySelectorAll('[data-crgo]').forEach((b) => b.onclick = () => { setTab(b.dataset.crgo); spotlight(SPOT[b.dataset.crgo]); });
     const ht = t.querySelector('#howto-tour'); if (ht) ht.onclick = (e) => { e.preventDefault(); openTour(); };
-    wireSects(t);
     t.querySelectorAll('[data-mission]').forEach((b) => b.onclick = () => {
       const mission = rules?.missions?.find(m => m.id === b.dataset.mission);
       if (mission?.puzzle?.required) openTaskPuzzle({ selector: { scope: 'mission', targetId: mission.id }, path: `/v1/missions/${mission.id}`, label: mission.name, submitLabel: 'Solve and attempt mission', trigger: b });
