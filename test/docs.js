@@ -4130,7 +4130,7 @@ console.log(`✅ docs test passed — every number in SPEC.md's size table check
   assert(!/last_accrued_at|seenSince\(\)/.test(notebook), 'historical notebooks must not erase offline acquaintances');
   assert(/Historical notebooks are different:[\s\S]*?retain learned sightings/.test(deploy),
     'DEPLOY.md §8 must explain why historical notebooks retain earned sightings');
-  const presence = read('src/server.js').match(/app\.get\('\/v1\/online'[\s\S]*?return \{ online: wsClients\.size,[\s\S]*?\n  \}\);/);
+  const presence = read('src/server.js').match(/app\.get\('\/v1\/online'[\s\S]*?return \{ online: (?:wsClients\.size|liveOnline),[\s\S]*?\n  \}\);/);
   assert(presence && /15 \* 60000/.test(presence[0]), 'the public online count must retain its 15-minute telemetry window');
 
   // Half two: the overview's headline counts really are UNGATED, so "counts permanently" is true.

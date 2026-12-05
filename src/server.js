@@ -15,7 +15,8 @@ import crypto from 'node:crypto';
 import { rescueQuote } from './rescue-quote.js';
 import { clientIpContextForRequest } from './client-ip.js';
 import zlib from 'node:zlib';
-import { makeDb } from './db.js';
+import { makeDb, dbCaps } from './db.js';
+import { createClusterCoordinator } from './cluster.js';
 import { createCityActivityRegistry, readCityActivityActor, cityOwnerActivityCategory } from './city-activity.js';
 import { isDbDown, pingDb } from './dbhealth.js';
 import { finalizeHttpIdempotency, readHttpIdempotency } from './http-idempotency.js';
@@ -1208,7 +1209,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   // Read PER CALL, not at import (the ratelimit.js discipline), so a test can drop it to zero for the
   // outage leg without giving up the amplification assertion earlier in the same file.
   const healthTtl = () => Number(process.env.HEALTH_TTL_MS ?? 2000);
-  let healthAt = 0, healthBody = null, healthCode = 200, healthInFlight = null;
+  let healthAt = 0, healthBody = null, healthCode = 200, healthInFlight = null, clusterRef = null;
   const checkHealth = async () => {
     const db = await pingDb(pool);
     const body = {
@@ -1220,6 +1221,7 @@ export async function buildServer({ nativeGarageService } = {}) {
       // before an OOM restart that would otherwise read as a random outage. load: the request-side SLIs.
       rssMb: Math.round(process.memoryUsage().rss / 1048576),
       load: loadStats(),
+      ...(clusterRef ? { cluster: clusterRef.health() } : {}),
       at: new Date().toISOString(),
     };
     const code = db.ok ? 200 : 503;
@@ -1347,19 +1349,30 @@ export async function buildServer({ nativeGarageService } = {}) {
   // ban left an already-open socket feeding streets/gang chatter until the client chose to disconnect,
   // falsifying the documented "banned-WS close" guarantee. The ban handler closes every open socket.
   const wsClients = new Map(); // accountId -> Set<socket>
-  const projectionEvents = registerProjectionEvents(app, { pool, bus: G.bus, clients: wsClients,
-    enabled: process.env.WORLD_GRAPH_KERNEL === 'on',
-    accountIds: String(process.env.COORDINATION_ACCOUNT_IDS || '').split(',').map((id) => id.trim()).filter(Boolean),
-    sendable: wsSendable });
-  // Coverage needs the same human-only presence boundary as Collision/Discovery. Keep only the
-  // already-read classification/context beside the socket registry; no new presence query enters
-  // the Agent Turn polling path and no account/character id is returned to a client.
   const wsCoverage = new Map(); // accountId -> { accountId, characterId, loc, gangId, agent, npc }
   // close every live socket for an account (its own 'close' handler tears down the bus subs + registry)
-  const closeAccountSockets = (accountId, code, reason) => {
+  const localCloseSockets = (accountId, code, reason) => {
     const s = wsClients.get(accountId); if (!s) return;
     for (const sock of [...s]) { try { sock.close(code, reason); } catch { /* already gone */ } }
   };
+  let projectionEvents = null;
+  const cluster = createClusterCoordinator({
+    bus: G.bus,
+    wsClients,
+    wsCoverage,
+    localCloseSockets,
+    onRemoteProjectionHint: (recipients) => { void projectionEvents?.localHint?.(recipients); },
+  });
+  clusterRef = cluster;
+  app.decorate('cluster', cluster);
+  app.addHook('onClose', () => cluster.close());
+  const closeAccountSockets = (accountId, code, reason) => cluster.closeAccountSockets(accountId, code, reason);
+  projectionEvents = registerProjectionEvents(app, { pool, bus: G.bus, clients: wsClients,
+    enabled: process.env.WORLD_GRAPH_KERNEL === 'on',
+    accountIds: String(process.env.COORDINATION_ACCOUNT_IDS || '').split(',').map((id) => id.trim()).filter(Boolean),
+    sendable: wsSendable,
+    onRemoteHint: (recipients) => cluster.publishProjectionHint(recipients),
+    onRemoteClose: closeAccountSockets });
   // (red-team R26 WS) A killed character's account is left GANGLESS (runEstate → removeMember; the heir is
   // born with no family), but its live socket keeps the dead street's `gang:` subscription — a stale mole
   // into the former family's private war/contract/tribute/racket feed. runEstate can't reach wsClients
@@ -1756,8 +1769,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.post('/v1/auth/agent-key', { preHandler: auth }, async (req) => {
     await A.acknowledgeGuestBootstrap(pool, req.user.sub);
     await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [req.user.sub]);
-    const presence = wsCoverage.get(req.user.sub);
-    if (presence) presence.agent = true;
+    cluster.markAgentPresence(req.user.sub);
     return { token: await signFor(req.user.sub, { agent: true }, '90d'), agent: true };
   });
   // BLUE-TEAM M3: self-serve "log out everywhere" — bump the account's token_version, which invalidates
@@ -2507,7 +2519,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   registerUxInvestigation(app, { pool, auth });
   registerTacticsRoutes(app, { pool, auth, readCharacter: G.readCharacter });
   registerNativeGarageRoutes(app, { auth, service: nativeGarageService });
-  registerCity(app, { pool, auth, onlineIds: () => [...wsClients.keys()],
+  registerCity(app, { pool, auth, onlineIds: () => cluster.onlineIds(),
     activityRegistry: cityActivity, ownerActivityRegistry: cityOwnerActivity });
   registerCityHomes(app, { pool, auth });
   registerCityHomeInteriors(app, { pool, auth });
@@ -2862,8 +2874,8 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/home', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) =>
       Home.homeBoard(ch, client, h, {
-        online: [...wsClients.keys()],
-        onlineAccounts: [...wsCoverage.values()],
+        online: cluster.onlineIds(),
+        onlineAccounts: cluster.onlineAccounts(),
       })));
   // THE BLOCK — the streets screen's own boards in one read (see src/streets.js for why it is not
   // hung under /v1/streets, which is the ROSTER and a different thing entirely).
@@ -2975,7 +2987,7 @@ export async function buildServer({ nativeGarageService } = {}) {
       turnContext: { ch, acct: h.acct, owned: h.owned },
     }));
     const { ch, acct, owned } = observed.turnContext;
-    return agentTurn(pool, ch, acct, owned, { onlineAccounts: [...wsCoverage.values()] });
+    return agentTurn(pool, ch, acct, owned, { onlineAccounts: cluster.onlineAccounts() });
   };
   app.get('/v1/agent/turn', { preHandler: auth }, async (req) => readAgentTurn(req.user.sub));
 
@@ -3034,7 +3046,7 @@ export async function buildServer({ nativeGarageService } = {}) {
     }
   };
   const authorizeAgentAction = async (client, ch, h, turnId, actionId) => {
-    const current = await agentTurn(client, ch, h.acct, h.owned, { onlineAccounts: [...wsCoverage.values()] });
+    const current = await agentTurn(client, ch, h.acct, h.owned, { onlineAccounts: cluster.onlineAccounts() });
     if (current.turnId !== turnId) throw new AgentTurnConflict();
     const action = current.actions.find((candidate) => candidate.id === actionId);
     if (!action) throw new G.GameError('unknown_action',
@@ -3323,6 +3335,7 @@ export async function buildServer({ nativeGarageService } = {}) {
       let set = wsClients.get(accountId); if (!set) wsClients.set(accountId, set = new Set()); set.add(socket);
       wsCoverage.set(accountId, { accountId, characterId: me.id, loc: me.loc, gangId: gm?.gang_id || null,
         agent: !!acct.agent, npc: !!acct.npc || !!me.is_npc });
+      cluster.onPresenceChanged();
       // (red-team R9 WS) `app.register(websocket)` sets no keepalive, so half-open/dead sockets never get
       // reaped and their bus listeners accumulate forever. Standard heartbeat: ping every WS_PING_MS; a
       // browser auto-pongs (so legit idle viewers stay connected), a dead/half-open socket misses two
@@ -3340,7 +3353,7 @@ export async function buildServer({ nativeGarageService } = {}) {
         const s = wsClients.get(accountId);
         if (s) {
           s.delete(socket);
-          if (!s.size) { wsClients.delete(accountId); wsCoverage.delete(accountId); }
+          if (!s.size) { wsClients.delete(accountId); wsCoverage.delete(accountId); cluster.onPresenceChanged(); }
         }
       });
       socket.send(JSON.stringify({ channel: 'hello', characterId: me.id }));
@@ -3360,7 +3373,8 @@ export async function buildServer({ nativeGarageService } = {}) {
         [new Date(Date.now() - 15 * 60000)]);
       onlineCache = { at: Date.now(), active15m: Number(r.rows[0].c) };
     }
-    return { online: wsClients.size, active15m: Math.max(wsClients.size, onlineCache.active15m) };
+    const liveOnline = cluster.onlineCount();
+    return { online: liveOnline, active15m: Math.max(liveOnline, onlineCache.active15m) };
   });
 
   // ── THE ACTION WIRE — a public, color-coded ticker of PUBLIC-SAFE acts (founder: "activity feed
@@ -3474,11 +3488,28 @@ export async function buildServer({ nativeGarageService } = {}) {
     // the flood brake LAST — semantic errors surface first, and only a landed line arms it
     const last = lastChatAt.get(req.user.sub) || 0;
     if (Date.now() - last < 2000) throw new G.GameError('slow_down', 'easy — one line at a time');
-    lastChatAt.set(req.user.sub, Date.now()); capMap(lastChatAt);
     const channel = chatChannel(ch, room);
     const id = crypto.randomUUID();
-    await pool.query('INSERT INTO chat_messages (id, channel, character_id, name, body) VALUES ($1,$2,$3,$4,$5)',
-      [id, channel, ch.id, ch.name, body]);
+    if (dbCaps.skipLocked && typeof pool?.connect === 'function') {
+      const lockKey = crypto.createHash('sha256').update(`omerta:chat-brake:${req.user.sub}`).digest().readInt32BE(0);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock($1, $2)', [0x43484252, lockKey]);
+        const recent = (await client.query(
+          "SELECT id FROM chat_messages WHERE channel=$1 AND character_id=$2 AND at > now() - interval '2 seconds' ORDER BY at DESC LIMIT 1",
+          [channel, ch.id])).rows[0];
+        if (recent) throw new G.GameError('slow_down', 'easy — one line at a time');
+        await client.query('INSERT INTO chat_messages (id, channel, character_id, name, body) VALUES ($1,$2,$3,$4,$5)',
+          [id, channel, ch.id, ch.name, body]);
+        await client.query('COMMIT');
+      } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+      finally { client.release(); }
+    } else {
+      await pool.query('INSERT INTO chat_messages (id, channel, character_id, name, body) VALUES ($1,$2,$3,$4,$5)',
+        [id, channel, ch.id, ch.name, body]);
+    }
+    lastChatAt.set(req.user.sub, Date.now()); capMap(lastChatAt);
     const ev = { type: 'chat', who: ch.name, text: body, at: Date.now() };
     if (room === 'family') G.bus.emit(`gang:${ch.gang_id}`, ev);
     else if (room === 'crew') G.bus.emit(`crew:${ch.crew_id}`, ev);
@@ -3506,7 +3537,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/gangs/chat', { preHandler: auth }, async (req) => readChat(req, 'family'));
   app.post('/v1/crew/chat', { preHandler: auth }, async (req) => postChat(req, 'crew'));
   app.get('/v1/crew/chat', { preHandler: auth }, async (req) => readChat(req, 'crew'));
-  registerCitySocial(app, { pool, auth, onlineIds: () => [...wsClients.keys()], lastChatAt, capMap });
+  registerCitySocial(app, { pool, auth, onlineIds: () => cluster.onlineIds(), lastChatAt, capMap });
 
   // ── THE CELLPHONE (founder request) — inbox + player-to-player DMs. Pure talk, zero §10.4;
   // account-keyed threads survive death (the heir inherits the phone). src/phone.js. ──
@@ -3603,7 +3634,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/discovery', { preHandler: auth }, async (req) => {
     const q = req.query || {};
     const filters = { district: q.district || null, nofam: q.nofam === '1' || q.nofam === 'true', online: q.online === '1' || q.online === 'true' };
-    return G.readCharacter(pool, req.user.sub, (ch, client) => Discovery.discoveryBoard(ch, client, [...wsClients.keys()], filters));
+    return G.readCharacter(pool, req.user.sub, (ch, client) => Discovery.discoveryBoard(ch, client, cluster.onlineIds(), filters));
   });
   app.post('/v1/discovery/lfg', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Discovery.setLfg(ch, req.body?.on, client, h)));
@@ -3642,18 +3673,18 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/leaderboard/streak', { preHandler: auth }, async () => Streak.streakLeaderboard(pool));
   // ── THE CIRCLE — the ambient stream of the people you know (crew/mentor/protégés/spouse). §10.4-free. ──
   app.get('/v1/circle', { preHandler: auth }, async (req) =>
-    G.readCharacter(pool, req.user.sub, (ch, client) => Circle.circleBoard(client, ch, [...wsClients.keys()])));
+    G.readCharacter(pool, req.user.sub, (ch, client) => Circle.circleBoard(client, ch, cluster.onlineIds())));
   // ── THE COLLISION — who's a REAL human, online, and reachable RIGHT NOW: HERE (your district), NEARBY
   // (elsewhere), and the HOT DISTRICTS to travel toward. Solves "real collision is rare" by making the
   // rare moment visible the second it exists. Pure read, §10.4-free. ──
   app.get('/v1/live', { preHandler: auth }, async (req) =>
-    G.readCharacter(pool, req.user.sub, (ch, client) => Collision.collisionBoard(client, ch, [...wsClients.keys()])));
+    G.readCharacter(pool, req.user.sub, (ch, client) => Collision.collisionBoard(client, ch, cluster.onlineIds())));
   // ── DEEP CITY — one canonical, presently actionable unvisited system, or an honest null. Home
   // receives this same async resolver and the same human-only presence context; neither path ranks
   // or queries a private second catalog. Pure read, §10.4-free; not a census. ──
   app.get('/v1/explore', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) =>
-      Explore.exploreBoard(client, ch, h.acct, h.owned, { onlineAccounts: [...wsCoverage.values()] })));
+      Explore.exploreBoard(client, ch, h.acct, h.owned, { onlineAccounts: cluster.onlineAccounts() })));
   // ── PRIME TIME — the nightly synchronous window: answer the call during tonight's hour. Co-present
   // (the value reward scales with turnout, settled at close); the mechanic + mode rotate by the seed. ──
   app.get('/v1/primetime', { preHandler: auth }, async (req) =>

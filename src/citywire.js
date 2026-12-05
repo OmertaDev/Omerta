@@ -10,6 +10,7 @@
 // info-economy rule / the anti-precise-kill-EV rule), so a public channel can't be scanned for wealth.
 
 import { art } from './rules.js';
+import { isRemoteBusEvent } from './cluster.js';
 
 // The curated dramatic set: streets event type → a formatter over its (public) payload. Anything NOT
 // in this map is silently dropped — the wire is a highlight reel, not the full feed. Each line is
@@ -83,6 +84,7 @@ export function cityWireLine(ev) {
 // anything outside the curated set; throttled. Best-effort and non-blocking — a slow/broken webhook
 // can never affect the request that emitted the event (the caller does not await this).
 export function postCityWire(ev) {
+  if (isRemoteBusEvent(ev)) return;           // only the originating API replica posts to Discord
   const url = process.env.CITY_WIRE_WEBHOOK_URL;
   if (!url) return;                          // dormant by default
   const line = cityWireLine(ev);
