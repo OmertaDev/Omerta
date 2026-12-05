@@ -55,13 +55,21 @@ function detachBusCoordinator(bus, coord) {
   }
 }
 
-export function createPostgresNotifyTransport(connectionString) {
+export function createPostgresNotifyTransport(connectionString, { createClient = null } = {}) {
   let subClient = null;
   let pubClient = null;
   let closed = false;
   let reconnectTimer = null;
+  let subConnecting = null;
   let pubConnecting = null;
+  let pubQueue = Promise.resolve();
   let listener = null;
+
+  const makeClient = async () => {
+    if (typeof createClient === 'function') return createClient(connectionString);
+    const { Client } = await import('pg');
+    return new Client({ connectionString });
+  };
 
   const clearReconnect = () => {
     if (reconnectTimer) {
@@ -89,44 +97,55 @@ export function createPostgresNotifyTransport(connectionString) {
   }
 
   async function connectSubscriber() {
-    if (closed || subClient) return;
-    let client = null;
-    try {
-      const { Client } = await import('pg');
-      if (closed) return;
-      client = new Client({ connectionString });
-      client.on('error', () => {
-        if (subClient === client) subClient = null;
-        try { client.end().catch(() => {}); } catch {}
-        scheduleReconnect();
-      });
-      client.on('end', () => {
-        if (subClient === client) {
-          subClient = null;
+    if (closed || subClient || subConnecting) return subConnecting;
+    subConnecting = (async () => {
+      let client = null;
+      try {
+        client = await makeClient();
+        if (closed) {
+          try { await client.end(); } catch {}
+          return;
+        }
+        client.on('error', () => {
+          if (subClient === client) subClient = null;
+          try { client.end().catch(() => {}); } catch {}
           scheduleReconnect();
+        });
+        client.on('end', () => {
+          if (subClient === client) {
+            subClient = null;
+            scheduleReconnect();
+          }
+        });
+        client.on('notification', (msg) => {
+          if (msg?.channel !== CLUSTER_CHANNEL || typeof msg.payload !== 'string' || !listener) return;
+          try {
+            listener(JSON.parse(msg.payload));
+          } catch {
+            // Malformed frames are ignored.
+          }
+        });
+        await client.connect();
+        if (closed) {
+          await client.end().catch(() => {});
+          return;
         }
-      });
-      client.on('notification', (msg) => {
-        if (msg?.channel !== CLUSTER_CHANNEL || typeof msg.payload !== 'string' || !listener) return;
-        try {
-          listener(JSON.parse(msg.payload));
-        } catch {
-          // Malformed frames are ignored.
+        await client.query('LISTEN omerta_realtime');
+        if (closed) {
+          await client.end().catch(() => {});
+          return;
         }
-      });
-      await client.connect();
-      if (closed) {
-        await client.end().catch(() => {});
-        return;
+        subClient = client;
+      } catch {
+        if (client) {
+          try { await client.end(); } catch {}
+        }
+        scheduleReconnect();
+      } finally {
+        subConnecting = null;
       }
-      await client.query('LISTEN omerta_realtime');
-      subClient = client;
-    } catch {
-      if (client) {
-        try { await client.end(); } catch {}
-      }
-      scheduleReconnect();
-    }
+    })();
+    return subConnecting;
   }
 
   async function ensurePublisher() {
@@ -136,9 +155,11 @@ export function createPostgresNotifyTransport(connectionString) {
     pubConnecting = (async () => {
       let client = null;
       try {
-        const { Client } = await import('pg');
-        if (closed) return null;
-        client = new Client({ connectionString });
+        client = await makeClient();
+        if (closed) {
+          try { await client.end(); } catch {}
+          return null;
+        }
         client.on('error', () => {
           if (pubClient === client) pubClient = null;
           try { client.end().catch(() => {}); } catch {}
@@ -170,25 +191,32 @@ export function createPostgresNotifyTransport(connectionString) {
       listener = onMessage;
       void connectSubscriber();
     },
-    async publish(envelope) {
-      if (closed) return false;
+    publish(envelope) {
+      if (closed) return Promise.resolve(false);
       const raw = JSON.stringify(envelope);
-      if (Buffer.byteLength(raw, 'utf8') > MAX_NOTIFY_BYTES) return false;
-      const client = await ensurePublisher();
-      if (!client || closed) return false;
-      try {
-        await client.query('SELECT pg_notify($1, $2)', [CLUSTER_CHANNEL, raw]);
-        return true;
-      } catch {
-        if (pubClient === client) pubClient = null;
-        try { await client.end(); } catch {}
-        return false;
-      }
+      if (Buffer.byteLength(raw, 'utf8') > MAX_NOTIFY_BYTES) return Promise.resolve(false);
+      const run = async () => {
+        if (closed) return false;
+        const client = await ensurePublisher();
+        if (!client || closed) return false;
+        try {
+          await client.query('SELECT pg_notify($1, $2)', [CLUSTER_CHANNEL, raw]);
+          return true;
+        } catch {
+          if (pubClient === client) pubClient = null;
+          try { await client.end(); } catch {}
+          return false;
+        }
+      };
+      const next = pubQueue.then(run, run);
+      pubQueue = next.then(() => undefined, () => undefined);
+      return next;
     },
     async close() {
       closed = true;
       listener = null;
       clearReconnect();
+      await Promise.allSettled([pubQueue, subConnecting]);
       await dropSubscriber();
       const pub = pubClient;
       pubClient = null;
