@@ -72,6 +72,7 @@ const PUBLIC = {
   'GET /v1/market': 'the Black Market board is a public order book',
   'GET /v1/market/prices': 'the deterministic §7.11 price surface — knowable by design',
   'GET /v1/online': 'the "N in the city" presence badge on the landing page',
+  'GET /v1/opportunities': 'public economic discovery board linked from /arena and /llms.txt; redacts private player target/poster identities when unauthenticated while returning full personalized signals when a bearer token is supplied',
   'GET /v1/plex/price': 'the public PLEX quote — the respawn price in earned $OMR, and the mint stated ETH-only (moves nothing)',
   'GET /v1/rules': 'the public rulebook — server stays authoritative, odds knowledge moves no roll',
   'GET /v1/rwa/nominations': 'the public RWA nomination record — immutable candidate evidence and separate review/execution status are auditable before sign-in',

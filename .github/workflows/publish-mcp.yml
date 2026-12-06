@@ -22,7 +22,13 @@
 name: publish omerta-mcp
 
 on:
-  workflow_dispatch:          # deliberately manual — a publish is irreversible at a given version
+  push:
+    branches: [main]
+    paths:
+      - 'omerta-mcp/package.json'
+      - 'omerta-mcp/index.js'
+      - 'omerta-mcp/README.md'
+  workflow_dispatch:          # manual release or dry-run rehearsal
     inputs:
       dry_run:
         description: 'Rehearse only — pack the tarball and show what WOULD be published, publish nothing'
@@ -77,16 +83,29 @@ jobs:
       - name: what would go out
         run: npm pack --dry-run
 
+      - name: check if version is already on npm
+        id: ver
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          echo "version=$PKG_VER" >> "$GITHUB_OUTPUT"
+          if npm view "omerta-mcp@$PKG_VER" version > /dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "omerta-mcp@$PKG_VER is already published on npm — skipping publish"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+            echo "omerta-mcp@$PKG_VER is new — ready to publish"
+          fi
+
       - name: publish
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ steps.ver.outputs.already_published != 'true' && (github.event_name == 'push' || inputs.dry_run == false) }}
         # npm CLI 11.5.1+ discovers the GitHub OIDC identity from the runner. No long-lived publish
         # token is injected, so authentication fails closed if the package's trusted-publisher
         # configuration does not exactly match this repository and workflow filename.
         run: npm publish
 
       - name: it is live
-        if: ${{ inputs.dry_run == false }}
+        if: ${{ steps.ver.outputs.already_published != 'true' && (github.event_name == 'push' || inputs.dry_run == false) }}
         run: |
-          echo "published — anyone can now run it with: npx -y omerta-mcp"
+          echo "published omerta-mcp@${{ steps.ver.outputs.version }} — anyone can now run it with: npx -y omerta-mcp"
           echo "listing: https://www.npmjs.com/package/omerta-mcp"
           echo "authenticated by npm trusted publishing (GitHub OIDC); no publish token was used"

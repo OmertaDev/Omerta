@@ -1098,7 +1098,7 @@ export const M3 = {
   // and the rung drops to the recurring tail of the ladder. Above the band it must NOT sit over the
   // one-time milestone rungs: a rung a player can decline forever masks every rung below it forever
   // (the harness pinned a 7-day solo player on it, hiding the earner/skills/Kitchen/legit/energy rungs).
-  COACH_FAMILY_BAND_LVL: 12,
+  COACH_FAMILY_BAND_LVL: 8,
   // COACH_SOCIAL_BAND_LVLS (progression harness, second run) — the same class one rung down. Two
   // milestones are MULTIPLAYER-ONLY: a crew score needs another player to fill a role, and the
   // duelling ladder needs somebody listed on it. Wiring the harness to obey the solo rungs made this
@@ -1137,7 +1137,7 @@ export const M3 = {
   // axis — adding it to crime would homogenize builds). chance contribution =
   //   cunning×CUN + speed×SPD − OFFSET   (OFFSET = REF×(CUN+SPD), so the REF/REF build is unchanged).
   // Reverting to {CUN:0.004, SPD:0.002, OFFSET:0} restores the pre-D14 signed curve byte-for-byte.
-  CRIME_STAT: { CUN: 0.008, SPD: 0.004, OFFSET: 0.072 }, // OFFSET cancels only the EXTRA the doubled coefficients add at a REF=12 mid build (12×((0.008−0.004)+(0.004−0.002)) = 0.072), so the mid build's success is unchanged to the dollar
+  CRIME_STAT: { CUN: 0.008, SPD: 0.004, OFFSET: 0.060 }, // OFFSET=0.060 sets fresh 5/5 build neutral (5×0.008 + 5×0.004 − 0.060 = 0), eliminating the −1.2% day-one penalty
   // D6a step two — THE MESSAGE (the jump's decision axis). A mugging is the game's second entry verb and
   // was one click + a stat roll. Now you choose WHAT YOU CAME FOR: money or reputation. Deliberately NOT a
   // copy of the crime picker — each shallow verb gets its own thematic axis.
@@ -1229,8 +1229,8 @@ export const PACING = {
   // rewards are scaled to 25% so finishing the ladder is a meaningful boost — worth roughly a level
   // 70-80 character — instead of the entire game. Cash/$OMR/title rewards are UNTOUCHED: the story
   // still pays, it just stops being the fastest way to a number.
-  MISSION_CD_MS: 4 * 3600 * 1000,
-  MISSION_RESPECT_MULT: 0.25,
+  MISSION_CD_MS: 2 * 3600 * 1000,
+  MISSION_RESPECT_MULT: 0.5,
 
   // (5) THE LEVEL-UP MOMENT (omerta-early-game-design.md F4). Levelling up was a number changing on
   // a bar: the one event the whole progression is built around handed you nothing. Crossing a level
@@ -1242,7 +1242,7 @@ export const PACING = {
   LEVEL_UP_REFILL_FLAT_NERVE: 10,
 
   // (6) …AND ITS CEILING. A rolling daily bucket bounds level-up refills per 24h day.
-  LEVEL_UP_REFILL_MAX_DAY: 4,
+  LEVEL_UP_REFILL_MAX_DAY: 6,
 
   // (4) THE GYM. A per-session cooldown on top of the energy cost, so stat gates take days rather
   // than an afternoon. 3 min → ~20 sessions/hr; the ~500 sessions the top mission tier demands is
@@ -2415,6 +2415,12 @@ export const BUSINESSES = [
     { tier: 2, cost: 18000000, incomePerHr: 320000, launderCapDay: 1150000 },
     { tier: 3, cost: 40000000, incomePerHr: 750000, launderCapDay: 2600000 },
   ] },
+  // Wave 4 starter front: bridges the L12–L15 gap before the $250k Laundromat while keeping Laundromat at BUSINESSES[0].
+  { kind: 'newsstand', name: 'Corner Newsstand', lvl: 12, tiers: [
+    { tier: 1, cost: 65000,    incomePerHr: 2200,   launderCapDay: 6000 },
+    { tier: 2, cost: 150000,   incomePerHr: 5200,   launderCapDay: 14000 },
+    { tier: 3, cost: 350000,   incomePerHr: 12000,  launderCapDay: 32000 },
+  ] },
 ];
 export const businessOf = (kind) => BUSINESSES.find((b) => b.kind === kind) || null;
 export const businessTierOf = (kind, tier = 1) => businessOf(kind)?.tiers.find((t) => t.tier === Number(tier)) || null;
@@ -2446,10 +2452,11 @@ export const launderRankOf = (v) => {
 };
 // read-derived completion titles from the CURRENT holdings (the empireTitles precedent, zero ledger)
 export const frontTitles = (businesses = []) => {
+  const premier = BUSINESSES.filter((b) => b.lvl >= 15);
   const kinds = new Set(businesses.map((b) => b.kind));
   const titles = [];
-  if (kinds.size >= BUSINESSES.length) titles.push(BUSINESS_EMPIRE.SET_FRONTMAN);
-  if (BUSINESSES.every((b) => businesses.some((x) => x.kind === b.kind && Number(x.tier) >= businessMaxTier(b.kind)))) titles.push(BUSINESS_EMPIRE.SET_MOGUL);
+  if (premier.every((b) => kinds.has(b.kind))) titles.push(BUSINESS_EMPIRE.SET_FRONTMAN);
+  if (premier.every((b) => businesses.some((x) => x.kind === b.kind && Number(x.tier) >= businessMaxTier(b.kind)))) titles.push(BUSINESS_EMPIRE.SET_MOGUL);
   return titles;
 };
 // the assessed build value of a front = Σ tier.cost for tiers 1..tier (the speakeasy assessedValueOf pattern)
@@ -2971,7 +2978,7 @@ export const BOXING = {
   STAT_MIN: 6, STAT_MAX: 14, // stats rolled at signing (power/chin/speed)
   STAT_CAP: 25,              // training ceiling per stat
   TRAIN_COST: 20000,         // per session (a cash sink)
-  TRAIN_ENERGY: 15,
+  TRAIN_ENERGY: 8,
   TRAIN_GAIN: 1,             // +1 to the chosen stat per session
   MIN_STAKE: 5000, MAX_STAKE: 500000,
   RAKE_BPS: 500,             // 5% vig off the pot (half → the buyback pool, half burns — the casino:pvp rate)
@@ -3038,7 +3045,7 @@ export const npcBoxerOf = (id) => BOXING.NPC_TIERS.find((t) => t.id === id) || n
 export const STABLE = {
   MIN_LEVEL: 6,                       // a track owner's game, opens after the early loop
   STAT_CAP: 25,                       // training ceiling per stat
-  TRAIN_COST: 15000, TRAIN_ENERGY: 12, TRAIN_GAIN: 1,   // a session: +1 to the chosen stat
+  TRAIN_COST: 15000, TRAIN_ENERGY: 8, TRAIN_GAIN: 1,   // a session: +1 to the chosen stat
   STATS: ['speed', 'stamina', 'heart'],
   STABLE_MAX: 3,                      // racers you can run at once — aligned with BOXING.STABLE_MAX
                                       // (AUDIT-full-product #4): the circuit purse and the exhibition
@@ -4496,7 +4503,7 @@ export const PRIME_TIME = {
   // a badge); a siege that DIDN'T fall pays nobody (a real collective-stakes moment). Reuses the
   // primetime_rally participation table (a night is ONE mechanic, so no row collision).
   SIEGE_STRIKE: 100,           // damage one fighter lands
-  SIEGE_NEED: 8,               // fighters needed to crack it → target = SIEGE_NEED × SIEGE_STRIKE
+  SIEGE_NEED: 3,               // fighters needed to crack it → target = SIEGE_NEED × SIEGE_STRIKE
   SIEGE_CASH: 3000,            // value: the spoils each fighter takes on a WON siege (bounded, once/night)
   SIEGE_TITLE: 'Stormed the Gates',   // honor: the badge for cracking it
 };

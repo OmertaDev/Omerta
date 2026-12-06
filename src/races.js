@@ -9,7 +9,7 @@
 // Lifetime wins are THE WHEEL — an account-level legend that SURVIVES DEATH (the boxing-legend precedent).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.js';
-import { GameError, bus, ledger, notify, rngLog, bumpMastery, masteryFx } from './game.js';
+import { GameError, bus, ledger, notify, rngLog, bumpMastery, masteryFx, gainRespect } from './game.js';
 import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, usd, coolLeft, coolWait } from './rules.js';
 import { logCarCollect } from './collection.js';
 
@@ -68,6 +68,7 @@ export async function raceNpc(ch, carId, tierId, useNos, client, h) {
     ch.cash = Number(ch.cash) + tier.purse; // the PURSE — a bounded faucet, only on a win
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: tier.purse, reason: 'race:purse' });
     await bumpWheel(client, ch.account_id);
+    gainRespect(h, ch, 10);
     await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true });
     bus.emit('streets', { type: 'race_win', by: ch.name, race: tier.name, purse: tier.purse });
     // WAVE 80 — the per-driver cooldown lands EVERY run (stamped above, win or lose) and rode
@@ -217,7 +218,10 @@ export async function raceChallenge(ch, opponent, body, client, h) {
   // deliberately losing. A level floor on the loser is the WANTED_MIN_LVL / npcHit-rookie-floor anti-Sybil
   // pattern — farming now costs the ring a real respect grind per alt. The wager/rake still move (a taxed
   // transfer); only the cosmetic WHEEL credit is gated.
-  if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) await bumpWheel(client, winner.account_id);
+  if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) {
+    await bumpWheel(client, winner.account_id);
+    if (win) gainRespect(h, ch, 12);
+  }
   await h.rngLog(client, ch.id, `race:pvp:${their.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);
   await h.notify(client, opponent.id, 'race_pvp', { from: ch.name, amount: amt, theyWon: !win });
   bus.emit('streets', { type: 'race_pvp', by: ch.name, vs: opponent.name, amount: pot, win });
@@ -282,7 +286,10 @@ export async function pinkSlipRace(ch, opponent, body, client, h) {
   if (winner.id !== ch.id) await client.query('UPDATE characters SET race_at=$2 WHERE id=$1', [winner.id, cd]);
   // WHEEL credit gated on the loser's level (anti-Sybil — the raceChallenge floor; a pink win is already a
   // real car-cost play, but keep the status floor consistent so a ring can't pad the board with junk iron).
-  if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) await bumpWheel(client, winner.account_id);
+  if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) {
+    await bumpWheel(client, winner.account_id);
+    if (win) gainRespect(h, ch, 12);
+  }
   // THE TRADES — seat time is seat time: a pinks race consumes the same race_at throttle a wager
   // race spends earning its XP, so it schools Wheels too (the raceNpc/raceChallenge hook)
   await bumpMastery(client, h, ch, 'wheels', 'race');

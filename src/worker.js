@@ -1,6 +1,7 @@
 import { startEthRewardsWorker } from './ethrewardsworker.js';
 import { runManagementTeams } from './managementteamautonomy.js';
 import { runStrategyLaboratories } from './strategylaboratories.js';
+import { runHouseAgents } from './house-agents.js';
 // §7.12 buyback worker. Every 12h the accumulated street tax buys $OMR through the
 // same AMM curve as player swaps: 50% → event fund, 50% split pro-rata across the
 // top-25 families by standing (lifetime tribute + 10,000 per war won) into their
@@ -584,6 +585,9 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
       const beh = await safe('resident behaviour', () => runResidentBehaviour(pool));
       if (beh && beh.acted > 0)
         console.log(`🏙️  residents: ${Object.entries(beh.actions).map(([k, v]) => `${v} ${k}`).join(', ')}`);
+      const ha = await safe('house agents', () => runHouseAgents(pool));
+      if (ha && ha.acted > 0)
+        console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]) => `${v} ${k}`).join(', ')}`);
     }
     // THE COMMISSION (step three): settle frozen-week proposals — the enacted motion refunds, the rest forfeit
     const cp = await safe('commission proposals', () => settleProposals(pool));
@@ -865,6 +869,20 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
     if (companyTicking) return;
     companyTicking = true;
     try {
+      const hasCompanyWork = await safe('company operations peek', async () => (await pool.query(
+        `SELECT 1 FROM company_operators WHERE enabled
+         UNION ALL SELECT 1 FROM management_team_autonomy_grants WHERE enabled = true AND consumed = false
+         UNION ALL SELECT 1 FROM strategy_laboratories WHERE state = 'active' AND allow_autonomous = true
+         UNION ALL SELECT 1 FROM territory_economics_profiles WHERE state = 'active' AND enabled = true
+         UNION ALL SELECT 1 FROM company_workflows WHERE status = 'active'
+         UNION ALL SELECT 1 FROM service_subscriptions WHERE state = 'active'
+         UNION ALL SELECT 1 FROM company_bank_portfolios WHERE enabled = true
+         UNION ALL SELECT 1 FROM buyer_cooperatives WHERE status = 'funding'
+         UNION ALL SELECT 1 FROM company_opportunity_subscriptions WHERE enabled
+         UNION ALL SELECT 1 FROM business_season_entries WHERE final_result IS NULL
+         LIMIT 1`,
+      )).rowCount > 0);
+      if (hasCompanyWork === false) return;
       await safe('company operators', () => runCompanyOperators(pool, 20));
       await safe('management teams', () => runManagementTeams(pool, 20));
       await safe('strategy laboratories', () => runStrategyLaboratories(pool, 20));
@@ -879,6 +897,17 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
     finally { companyTicking = false; }
   };
   setInterval(guardedCompanyTick, 30000);
+  let houseAgentTicking = false;
+  const guardedHouseAgentsTick = async () => {
+    if (houseAgentTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
+    houseAgentTicking = true;
+    try {
+      const ha = await safe('house agents', () => runHouseAgents(pool));
+      if (ha && ha.acted > 0)
+        console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]) => `${v} ${k}`).join(', ')}`);
+    } finally { houseAgentTicking = false; }
+  };
+  setInterval(guardedHouseAgentsTick, 90000);
   startEthRewardsWorker(pool);
   void guardedCompanyTick();
 

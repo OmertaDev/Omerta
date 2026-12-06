@@ -1420,7 +1420,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   // ── M5 hardening hooks: §10.2 rate limits + §5 idempotency keys ──
   // Marketing, documentation, external token metadata, and account recovery stay reachable. Live
   // public city boards and spectator pages require admission just like the playable console.
-  const publicLaunchReads = new Set(['/v1/rules', '/v1/catalog', '/v1/fairness', '/v1/ws']);
+  const publicLaunchReads = new Set(['/v1/rules', '/v1/catalog', '/v1/fairness', '/v1/opportunities', '/v1/ws']);
   app.addHook('preHandler', async (req, reply) => {
     if (!Invites.inviteModeEnabled() || !['GET', 'HEAD'].includes(req.method)) return;
     const path = req.routeOptions?.url || req.url.split('?')[0];
@@ -3087,7 +3087,12 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.peekContracts(ch, client, h)));
   app.post('/v1/contracts/:targetId/:kind/cancel', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.cancelBounty(ch, req.params.targetId, req.params.kind, client, h)));
-  app.get('/v1/opportunities', { preHandler: auth }, async (req) => {
+  app.get('/v1/opportunities', async (req, reply) => {
+    if (!req.headers.authorization) {
+      return opportunityBoard(pool, null, {}, { publicView: true });
+    }
+    await auth(req, reply);
+    if (reply.sent) return;
     // Preserve the pre-character board used by newly authenticated agents; there are no actor
     // modifiers to load until a living street exists.
     const live = await pool.query('SELECT 1 FROM characters WHERE account_id=$1 AND alive', [req.user.sub]);
@@ -3144,6 +3149,32 @@ export async function buildServer({ nativeGarageService } = {}) {
       case 'shop_buy_gun': return E.buyGun(ch, tail('/v1/armory/gun/').replace(/\/buy$/, ''), client, h);
       case 'shop_buy_ammo': return E.buyAmmo(ch, client, h);
       case 'garage_getaway': return E.stageGetawayCar(ch, tail('/v1/garage/').replace(/\/getaway$/, ''), client, h);
+      case 'garage_manage': {
+        if (action.path === '/v1/garage/boost') return E.boostCar(ch, client, h);
+        if (action.path.endsWith('/melt')) return E.meltCar(ch, tail('/v1/garage/').replace(/\/melt$/, ''), client, h);
+        if (action.path.endsWith('/fence')) return E.fenceCar(ch, tail('/v1/garage/').replace(/\/fence$/, ''), client, h);
+        if (action.path.endsWith('/repair')) return E.repairCar(ch, tail('/v1/garage/').replace(/\/repair$/, ''), client, h);
+        throw new G.GameError('unsupported_agent_action', 'Unsupported garage action path.');
+      }
+      case 'empire_growth': {
+        if (action.path === '/v1/kitchen/lab/upgrade') return K.upgradeLab(ch, client, h);
+        if (action.path.startsWith('/v1/kitchen/makings/')) return K.buyMakings(ch, tail('/v1/kitchen/makings/'), action.body?.qty, client, h);
+        if (action.path.startsWith('/v1/rackets/') && action.path.endsWith('/buy'))
+          return E.buyRacket(ch, tail('/v1/rackets/').replace(/\/buy$/, ''), client, h);
+        if (action.path.startsWith('/v1/rackets/') && action.path.endsWith('/upgrade'))
+          return E.upgradeRacket(ch, tail('/v1/rackets/').replace(/\/upgrade$/, ''), client, h);
+        if (action.path === '/v1/convoy')
+          return Convoy.openConvoy(ch, action.body?.to, action.body?.goodId, action.body?.qty, client, h);
+        if (action.path === '/v1/convoy/load')
+          return Convoy.loadConvoy(ch, action.body?.goodId, action.body?.qty, client, h);
+        if (action.path === '/v1/path') return W.choosePath(ch, action.body?.path, client, h);
+        if (action.path.startsWith('/v1/skills/')) return Skills.learnSkill(ch, tail('/v1/skills/'), client, h);
+        if (action.path.startsWith('/v1/missions/')) return W.doMission(ch, tail('/v1/missions/'), client, h, action.body?.puzzle);
+        if (action.path === '/v1/streets/manhunt/evade') return Syndicate.evadeManhunt(ch, client, h);
+        if (action.path === '/v1/streets/manhunt/decoy') return Syndicate.armManhuntDecoy(ch, client, h);
+        if (action.path === '/v1/syndicate/rico/clear') return Syndicate.clearRicoExposure(ch, action.body?.mode, client, h);
+        throw new G.GameError('unsupported_agent_action', 'Unsupported empire growth action path.');
+      }
       case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
       case 'heist_join': return Heists.joinHeist(ch, tail('/v1/heists/').replace(/\/join$/, ''), action.body?.role, client, h);
       case 'heist_commit': return Heists.commitHeistRole(ch, tail('/v1/heists/').replace(/\/commit$/, ''), client, h);

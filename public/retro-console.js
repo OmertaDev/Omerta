@@ -463,7 +463,7 @@
       const strip = document.createElement('ol');
       strip.className = 'retro-first-job-steps';
       strip.setAttribute('aria-label', 'Your first street job');
-      for (const label of ['Pick a job', 'Play the lock', 'Check the result']) {
+      for (const label of ['Pick a job', 'Pull the job', 'Check the result']) {
         const step = document.createElement('li');
         step.textContent = label;
         strip.append(step);
@@ -1136,6 +1136,15 @@
         next = [tabId, ...pins.slice(0, 3)];
       }
       safeSet(STORAGE_PINS, JSON.stringify(next));
+      try {
+        const me = (getState() || {}).me;
+        const acct = me ? String(me.accountId || me.id || me.name || '') : '';
+        if (acct) {
+          const navKey = 'omerta_ux_navigation:' + acct;
+          const cur = JSON.parse(safeGet(navKey) || '{}') || {};
+          safeSet(navKey, JSON.stringify({ ...cur, favorites: next.slice(0, 3) }));
+        }
+      } catch {}
       retroSfx('click');
       render();
     }
@@ -1777,7 +1786,11 @@
           bridge.remove();
         }
       }
-      const CORE_PILLAR_SCREENS = new Set(['start', 'streets', 'garage', 'kitchen', 'den', 'pvp', 'family', 'crew', 'map', 'profile']);
+      const CORE_PILLAR_SCREENS = new Set([
+        'start', 'streets', 'garage', 'kitchen', 'den', 'pvp', 'family', 'crew', 'map', 'profile',
+        'life', 'pen', 'law', 'discover', 'fieldwork', 'market', 'empire', 'scores', 'loans', 'guide',
+        'city', 'races', 'boxing', 'port', 'stable',
+      ]);
       const starterCue = Number(me.level || 1) <= 3;
       const madeTierCue = Number(me.level || 1) < 20;
       for (const [id, button] of buttons) {

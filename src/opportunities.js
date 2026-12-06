@@ -52,7 +52,8 @@ function arbitrage(blk, liquidity, ch = {}, owned = {}, limit = 8) {
   return selected;
 }
 
-export async function opportunityBoard(pool, ch, owned = {}) {
+export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
+  const publicView = !!opts.publicView;
   const blk = priceBlock();
   const goodsLiquidity = await goodsLiquidityBoard(pool, blk);
   // the redemption window replaced the AMM (tokenomics v2 step 2) — read the live till, not a
@@ -68,9 +69,13 @@ export async function opportunityBoard(pool, ch, owned = {}) {
     if (ch && c.target.id === ch.id) continue; // can't collect a contract on your own head
     opportunities.push({
       type: 'contract', reward: c.pot, risk: c.kind === 'kill' ? 'high' : 'medium',
-      action: c.kind, targetId: c.target.id, target: c.target.name,
-      endpoint: c.kind === 'kill' ? `POST /v1/streets/${c.target.id}/fire (search first: /search)` : `POST /v1/streets/${c.target.id}/jump`,
-      note: `${c.kind} contract on ${c.target.name}: pot $${c.pot}${c.family ? ' (family)' : ''}`,
+      action: c.kind,
+      targetId: publicView ? null : c.target.id,
+      target: publicView ? 'marked target' : c.target.name,
+      endpoint: publicView
+        ? (c.kind === 'kill' ? 'POST /v1/streets/:targetId/fire (authenticate to inspect mark)' : 'POST /v1/streets/:targetId/jump')
+        : (c.kind === 'kill' ? `POST /v1/streets/${c.target.id}/fire (search first: /search)` : `POST /v1/streets/${c.target.id}/jump`),
+      note: `${c.kind} contract${publicView ? '' : ` on ${c.target.name}`}: pot $${c.pot}${c.family ? ' (family)' : ''}`,
       expiresInSeconds: c.expiresInSeconds,
     });
   }
@@ -81,9 +86,9 @@ export async function opportunityBoard(pool, ch, owned = {}) {
     if (v.ambushesLeft <= 0) continue;
     opportunities.push({
       type: 'convoy', reward: null, band: v.band, risk: 'medium',
-      action: 'ambush', convoyId: v.id, from: v.from, to: v.to,
-      endpoint: `POST /v1/convoy/${v.id}/ambush`,
-      note: `${v.owner}'s convoy ${v.from}→${v.to}, cargo band ${v.band}, arrives in ${v.arrivesSeconds}s`,
+      action: 'ambush', convoyId: publicView ? null : v.id, from: v.from, to: v.to,
+      endpoint: publicView ? 'POST /v1/convoy/:id/ambush' : `POST /v1/convoy/${v.id}/ambush`,
+      note: `${publicView ? 'Active' : `${v.owner}'s`} convoy ${v.from}→${v.to}, cargo band ${v.band}, arrives in ${v.arrivesSeconds}s`,
       arrivesInSeconds: v.arrivesSeconds,
     });
   }
@@ -106,7 +111,7 @@ export async function opportunityBoard(pool, ch, owned = {}) {
     if (l.kind === 'order') {
       opportunities.push({
         type: 'order', reward: l.wanted * l.unitPrice, risk: 'none',
-        action: 'fill', listingId: l.id, posterId: l.sellerId, good: l.good,
+        action: 'fill', listingId: l.id, posterId: publicView ? null : l.sellerId, good: l.good,
         wanted: l.wanted, unitPrice: l.unitPrice, district: l.district, expiresAt: l.expiresAt, depotId: l.depotId,
         endpoint: `POST /v1/market/${l.id}/fill`,
         note: `WTB ${l.wanted}× ${l.good} @ $${l.unitPrice} at ${l.district} (fill from trunk)`,

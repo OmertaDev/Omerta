@@ -603,8 +603,23 @@ export async function armManhuntDecoy(ch, client, h) {
 }
 
 export async function setUnderworldWill(ch, kind, client, h) {
+  if (kind === 'trust') {
+    await client.query('UPDATE characters SET will_business_kind=$2 WHERE id=$1', [ch.id, 'trust']);
+    ch.will_business_kind = 'trust';
+    return {
+      ok: true,
+      willRegistered: true,
+      kind: 'trust',
+      name: 'Bloodline Trust & Charter',
+      kindName: 'Bloodline Trust & Charter',
+      tier: 0,
+      successionTax: 0,
+      trustRateBps: 3000,
+      trustCapCash: 250000,
+    };
+  }
   if (!isMade(h.acct) && levelOf(Number(ch.respect)) < 20) {
-    throw new GameError('level', 'Reach level 20 or become a Made Man to register an Underworld Will.');
+    throw new GameError('level', 'Reach level 20 or become a Made Man to register a front in your Will (or seal a Bloodline Trust at any level).');
   }
   const cat = businessOf(kind);
   if (!cat) throw new GameError('bad_business', 'No such front kind.');
@@ -614,7 +629,7 @@ export async function setUnderworldWill(ch, kind, client, h) {
   const successionTax = Math.floor((tier?.cost || 0) * 0.25);
   await client.query('UPDATE characters SET will_business_kind=$2 WHERE id=$1', [ch.id, kind]);
   ch.will_business_kind = kind;
-  return { ok: true, willRegistered: true, kind, name: cat.name, kindName: cat.name, tier: Number(owned.tier), successionTax };
+  return { ok: true, willRegistered: true, kind, name: cat.name, kindName: cat.name, tier: Number(owned.tier), successionTax, trustRateBps: 3000, trustCapCash: 250000 };
 }
 
 export async function clearUnderworldWill(ch, client) {

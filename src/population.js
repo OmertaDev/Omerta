@@ -195,7 +195,7 @@ export async function spawnResident(client, opts = {}) {
  */
 export async function retireResident(client, charId) {
   const c = (await client.query(
-    'SELECT id, account_id, cash, bank FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
+    'SELECT id, account_id, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
   if (!c) return null;
   await checkpointCasinoOwnerRemoval(client, charId);
 
@@ -223,6 +223,23 @@ export async function retireResident(client, charId) {
         [uid(), charId, 'cash', remaining, 'market:refund']);
       reclaimed += remaining;
     }
+  }
+  const goodsListings = (await client.query(
+    "SELECT id FROM market_listings WHERE seller_character=$1 AND kind='good' AND status='live' FOR UPDATE", [charId])).rows;
+  for (const g of goodsListings) {
+    await client.query("UPDATE market_listings SET qty=0, status='cancelled' WHERE id=$1", [g.id]);
+  }
+  const exchListings = (await client.query(
+    'SELECT id, item_kind, qty FROM listings WHERE seller_character=$1 FOR UPDATE', [charId])).rows;
+  let restoredAmmo = 0, restoredCb = 0;
+  for (const el of exchListings) {
+    await client.query('DELETE FROM listings WHERE id=$1', [el.id]);
+    if (el.item_kind === 'ammo') restoredAmmo += Number(el.qty || 0);
+    else if (el.item_kind === 'cb') restoredCb += Number(el.qty || 0);
+  }
+  if (restoredAmmo > 0 || restoredCb > 0) {
+    await client.query('UPDATE characters SET ammo=$2, cb=$3 WHERE id=$1',
+      [charId, Number(c.ammo || 0) + restoredAmmo, Number(c.cb || 0) + restoredCb]);
   }
   if (reclaimed > 0) await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, reclaimed]);
 
@@ -740,7 +757,7 @@ export async function residentAct(client, r) {
   //    actually hold: a fair exchange, bounded by the resident's own cash, and the existing sweep
   //    refunds the unfilled escrow on expiry. Mirrors postOrder's accounting exactly (fee + escrow).
   const hasOrder = Number((await client.query(
-    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND status='live'", [r.id])).rows[0].n);
+    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND kind='order' AND status='live'", [r.id])).rows[0].n);
   if (!hasOrder) {
     const good = pick(GOODS);
     const unit = Math.max(1, bps(good.base, rndInt(B.ORDER_PRICE_BPS[0], B.ORDER_PRICE_BPS[1])));
@@ -793,6 +810,68 @@ export async function residentAct(client, r) {
         // `price_changed` must escape so the caller rolls back: the boundary can be observed only
         // after the guarded liquidity UPDATE, and committing that partial turn would burn stock.
         if (error?.code !== 'goods_stock') throw error;
+      }
+    }
+  }
+
+  // 3.6 THE EXCHANGE — seed bounded ammo lots from the resident's existing round belt so the
+  //     cb/ammo Exchange order book and the `trade` Daily Contract are never empty at low concurrency.
+  //     `listings` is an internal §10.4 inventory bucket (zero ledger row on list; returned on retire).
+  const openExchTotal = Number((await client.query('SELECT COUNT(*) n FROM listings')).rows[0].n);
+  if (openExchTotal < 5) {
+    const myExch = Number((await client.query('SELECT COUNT(*) n FROM listings WHERE seller_character=$1', [r.id])).rows[0].n);
+    if (!myExch) {
+      const curAmmo = Number((await client.query('SELECT ammo FROM characters WHERE id=$1', [r.id])).rows[0]?.ammo || 0);
+      if (curAmmo >= 15) {
+        const lotQty = 10;
+        const unitPrice = rndInt(44, 58);
+        await client.query('UPDATE characters SET ammo=$2 WHERE id=$1', [r.id, curAmmo - lotQty]);
+        await client.query(
+          'INSERT INTO listings (id, seller_character, item_kind, item_id, qty, unit_price) VALUES ($1,$2,$3,$4,$5,$6)',
+          [uid(), r.id, 'ammo', 'ammo', lotQty, unitPrice],
+        );
+        return 'exchanged';
+      }
+    }
+  }
+
+  // 3.7 BLACK MARKET SELL-SIDE GOODS — list half of already-purchased trunk freight at a fixed dock price
+  //     when sell-side stock is thin, so buyers on the Black Market find real supply alongside buy orders.
+  const openGoodSales = Number((await client.query(
+    "SELECT COUNT(*) n FROM market_listings WHERE kind='good' AND status='live'",
+  )).rows[0].n);
+  if (openGoodSales < 4 && carrying >= 1) {
+    const myLiveMkt = Number((await client.query(
+      "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND kind='good' AND status='live'", [r.id],
+    )).rows[0].n);
+    if (!myLiveMkt) {
+      const cargoRow = (await client.query(
+        'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty >= 1 LIMIT 1', [r.id],
+      )).rows[0];
+      const gSpec = cargoRow ? GOODS.find((g) => g.id === cargoRow.good_id) : null;
+      if (cargoRow && gSpec) {
+        const sellQty = Math.max(1, Math.floor(Number(cargoRow.qty) / 2));
+        const askUnit = Math.max(Math.ceil(BLACK_MARKET.MIN_PRICE / sellQty), Math.round(gSpec.base * rnd(1.08, 1.22)));
+        const askTotal = sellQty * askUnit;
+        const listCost = Math.max(BLACK_MARKET.LIST_FEE_MIN, Math.floor(askTotal * BLACK_MARKET.LIST_FEE_BPS / 10000));
+        const liveCash = Number((await client.query('SELECT cash FROM characters WHERE id=$1', [r.id])).rows[0]?.cash || 0);
+        if (sellQty >= 1 && askTotal >= BLACK_MARKET.MIN_PRICE && spendable(liveCash) >= listCost) {
+          const leftQty = Number(cargoRow.qty) - sellQty;
+          await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, listCost]);
+          await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+            [uid(), r.id, 'cash', -listCost, 'market:list']);
+          await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [r.id, cargoRow.good_id]);
+          if (leftQty > 0) {
+            await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)',
+              [r.id, cargoRow.good_id, leftQty]);
+          }
+          await client.query(
+            'INSERT INTO market_listings (id, seller_character, kind, good_id, qty, district, price, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            [uid(), r.id, 'good', cargoRow.good_id, sellQty, r.loc, askUnit,
+             new Date(Date.now() + BLACK_MARKET.MAX_TTL_H * 3600 * 1000)],
+          );
+          return 'stocked';
+        }
       }
     }
   }

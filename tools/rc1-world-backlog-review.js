@@ -273,7 +273,7 @@ export const BACKLOG_CLASS_COUNT = specs.length;
 // by this inventory. Those jobs keep their original scheduling/outcome proofs.
 const nonQueueJobs = {
   'recurring-production-or-accrual': ['fair draw stamp', 'desk auction', 'capo license', 'ticker ballot', 'broker epoch',
-    'contact calls', 'npc convoy spawn', 'population', 'resident behaviour', 'wanted hunt', 'city leg'],
+    'contact calls', 'npc convoy spawn', 'population', 'resident behaviour', 'house agents', 'company operations peek', 'wanted hunt', 'city leg'],
   'historical-retention': ['vendetta prune', 'troll box retention', 'cellphone retention', 'results retention', 'duel log retention',
     'gala guest retention', 'telemetry retention', 'oauth state sweep', 'social claims sweep', 'rivals sweep', 'convoy hauls sweep', 'idempotency prune (completed)'],
   'monitoring-and-invariants': ['heartbeat', 'archiver health', 'oracle keeper health', 'chain parity', '§10.4 invariants',

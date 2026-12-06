@@ -6,7 +6,7 @@
 // status), and a MANAGER career LEGEND (lifetime fighter wins, account-level → SURVIVES DEATH, the
 // hitman-rep precedent). Fighters die with the street (the fighters rows join the runEstate wipe).
 import crypto from 'node:crypto';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, masteryFx, npcMult, npcTier } from './game.js';
+import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, masteryFx, npcMult, npcTier, gainRespect } from './game.js';
 import { recordEventResult } from './events.js';
 import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, usd, art , coolLeft, coolWait } from './rules.js';
 
@@ -330,6 +330,7 @@ export async function exhibitionBout(ch, fighterId, tierId, client, h) {
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: tier.purse, reason: 'boxing:purse' });
     await client.query('UPDATE fighters SET wins=$2 WHERE id=$1', [f.id, Number(f.wins) + 1]);
     await bumpLegend(client, ch.account_id);
+    gainRespect(h, ch, 12);
   }
   let injuredMs = 0;
   if (!win) {
@@ -407,7 +408,10 @@ export async function fightBout(ch, opponent, body, client, h) {
   await client.query('UPDATE fighters SET losses=$2, injured_until=$3 WHERE id=$1', [loserF.id, Number(loserF.losses) + 1, new Date(Date.now() + Math.round(BOXING.INJURY_MS * loserFx))]);
   // (red-team R18) the manager LEGEND only banks vs a loser at/above the anti-Sybil floor — the wager/rake
   // still move (a taxed transfer); only the cosmetic boxing_wins credit is gated (the races/stable precedent)
-  if (levelOf(Number(loser.respect)) >= BOXING.LEGEND_MIN_LVL) await bumpLegend(client, winner.account_id);
+  if (levelOf(Number(loser.respect)) >= BOXING.LEGEND_MIN_LVL) {
+    await bumpLegend(client, winner.account_id);
+    if (win) gainRespect(h, ch, 15);
+  }
   // the world TITLE BELT — win it, or DEFEND it if you're the champ (step four: the reign + clock)
   // (audit F1: lock boxing_title BEFORE street_tax — resolveMainEvent locks them in that order, so
   // crediting the pool before applyBeltResult inverted the two singletons → an AB-BA vs the resolver)

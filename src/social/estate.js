@@ -19,7 +19,7 @@ import { markExternalWorkRecoveryAtDeath } from '../fundedexternalwork.js';
 import { GameError, bus, ledger, notify, npcTier, bumpStanding } from '../game.js';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.js';
 import { rememberedSkills } from '../skills.js';
-import { M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf } from '../rules.js';
+import { CONSTANTS, M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf } from '../rules.js';
 import { abandonRaidsAtDeath } from '../world.js';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.js';
 import { closeWarehouseClaimsAtDeath } from '../warehouseleases.js';
@@ -289,24 +289,45 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
   // Underworld Will: if a non-NPC character registered an owned front in will_business_kind and
   // their remaining pocket + bank covers the 25% succession tax, deduct the tax cleanly via
   // `death:will` before `exactCash` burns the rest so §10.4 character-cash parity stays exact.
+  const heirId = uid();
   let willedBusiness = null;
   let willedTaxPaid = 0;
+  let willedDowngraded = false;
+  let trustCarry = 0;
   if (!victim.is_npc && victim.will_business_kind) {
-    const cand = (await client.query(
-      'SELECT * FROM businesses WHERE character_id=$1 AND kind=$2 FOR UPDATE',
-      [victim.id, victim.will_business_kind],
-    )).rows[0];
-    const candTier = cand ? businessTierOf(cand.kind, cand.tier) : null;
-    const tax = candTier ? Math.floor(candTier.cost * 0.25) : 0;
-    if (cand && candTier && Number(victim.cash) + Number(victim.bank) >= tax) {
-      if (tax > 0) {
-        const fromPocket = Math.min(tax, Math.max(0, Math.floor(Number(victim.cash))));
-        victim.cash = Number(victim.cash) - fromPocket;
-        victim.bank = Number(victim.bank) - (tax - fromPocket);
-        await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -tax, reason: 'death:will' });
+    if (victim.will_business_kind !== 'trust') {
+      const cand = (await client.query(
+        'SELECT * FROM businesses WHERE character_id=$1 AND kind=$2 FOR UPDATE',
+        [victim.id, victim.will_business_kind],
+      )).rows[0];
+      const candTier = cand ? businessTierOf(cand.kind, cand.tier) : null;
+      const tax = candTier ? Math.floor(candTier.cost * 0.25) : 0;
+      if (cand && candTier && Number(victim.cash) + Number(victim.bank) >= tax) {
+        if (tax > 0) {
+          const fromPocket = Math.min(tax, Math.max(0, Math.floor(Number(victim.cash))));
+          victim.cash = Number(victim.cash) - fromPocket;
+          victim.bank = Number(victim.bank) - (tax - fromPocket);
+          await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -tax, reason: 'death:will' });
+        }
+        willedBusiness = cand;
+        willedTaxPaid = tax;
+      } else if (cand && Number(cand.tier) > 1) {
+        const nextTier = Number(cand.tier) - 1;
+        await client.query('UPDATE businesses SET tier=$2 WHERE id=$1', [cand.id, nextTier]);
+        cand.tier = nextTier;
+        willedBusiness = cand;
+        willedDowngraded = true;
       }
-      willedBusiness = cand;
-      willedTaxPaid = tax;
+    }
+    const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at
+      && Date.now() - new Date(victim.bank_intransit_at).getTime() < CONSTANTS.BANK_CLEAR_MS)
+      ? Math.min(Math.floor(Number(victim.bank_intransit)), Math.floor(Number(victim.bank)))
+      : 0;
+    const clearedBank = Math.max(0, Math.floor(Number(victim.bank)) - stillInTransit);
+    trustCarry = Math.min(250000, Math.floor(clearedBank * 0.30));
+    if (trustCarry > 0) {
+      victim.bank = Number(victim.bank) - trustCarry;
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -trustCarry, reason: 'death:trust', counterparty: heirId });
     }
   }
   const exactCash = Number(victim.cash) + Number(victim.bank);
@@ -550,8 +571,7 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
   const mkt = await voidListingsAtDeath(client, victim.id, opts.killerCh, estateLootRate, estateScope);
   if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
   await burnBidsAtDeath(client, victim.id);
-  // the heir id (generated early so the lender-death loan claim can pass to it below — the debt survives)
-  const heirId = uid();
+  // the heir id was generated above so trust/loan/family succession share one identity
   // LOAN SHARKING: a PLAYER fire-kill (opts.loot) loots CASH_LOOT_RATE of the dead lender's OPEN-offer
   // escrow to the killer (parked capital is no longer a loot-proof vault, the market-order precedent);
   // the rest burns (loan:death). An active loan the DEAD LENDER made passes to the HEIR (the debt
@@ -570,7 +590,21 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
   await voidCommercialPremisesAtDeath(client, victim);
   await closeCompanyBankPortfoliosAtDeath(client, victim.id);
   await voidLogisticsHubsAtDeath(client, victim);
-  if (h.victimOwned.gangId) await removeMember(client, h.victimOwned.gangId, victim.id);
+  let inheritSoloGangId = null;
+  if (h.victimOwned.gangId) {
+    if (!victim.is_npc && victim.will_business_kind) {
+      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.victimOwned.gangId]);
+      const gRow = (await client.query('SELECT id, name, npc_flag FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
+      const mRows = (await client.query('SELECT character_id FROM gang_members WHERE gang_id=$1', [h.victimOwned.gangId])).rows;
+      if (gRow && !gRow.npc_flag && mRows.length === 1 && mRows[0].character_id === victim.id) {
+        inheritSoloGangId = gRow.id;
+        report.kept.family = gRow.name;
+      }
+    }
+    if (!inheritSoloGangId) {
+      await removeMember(client, h.victimOwned.gangId, victim.id);
+    }
+  }
 
   victim.alive = false;
   await client.query('UPDATE characters SET alive=false, cash=0, bank=0, cb=0, ammo=0, gun=NULL, vest=NULL WHERE id=$1', [victim.id]);
@@ -641,6 +675,17 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
      Math.round(Number(victim.honor || 0) * HONOR.HEIR_KEEP), !!victim.is_npc, victim.is_npc ? stake : 0]);
   // legacy stake above the base 500 is a ledgered faucet (base 500 matches every fresh character)
   if (stake > 500) await h.ledger(client, { characterId: heirId, currency: 'cash', amount: stake - 500, reason: 'death:legacy' });
+  if (trustCarry > 0) {
+    await client.query('UPDATE characters SET bank=$2 WHERE id=$1', [heirId, trustCarry]);
+    await h.ledger(client, { characterId: heirId, currency: 'cash', amount: trustCarry, reason: 'death:trust', counterparty: victim.id });
+    report.kept.trustBank = trustCarry;
+  }
+  if (inheritSoloGangId) {
+    await client.query('DELETE FROM gang_members WHERE gang_id=$1 AND character_id=$2', [inheritSoloGangId, victim.id]);
+    await client.query('INSERT INTO gang_members (gang_id, character_id, role, post, post_at) VALUES ($1,$2,$3,NULL,NULL)', [inheritSoloGangId, heirId, 'boss']);
+  }
+  if (willedDowngraded) report.kept.willedDowngraded = true;
+  if (willedTaxPaid > 0) report.kept.willedTaxPaid = willedTaxPaid;
   // …and the names that remember the bloodline follow the heir (fresh touched_at — the clock restarts)
   for (const m of remembered)
     await client.query('INSERT INTO npc_standing (character_id, npc_id, standing) VALUES ($1,$2,$3)', [heirId, m.npc, m.s]);

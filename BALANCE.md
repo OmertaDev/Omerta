@@ -6919,3 +6919,16 @@ jumps, contraband, and early business income as meaningful pacing gates across m
   - Resource scarcity restored: energy pool full dropped from **95% → 3%** of played minutes; nerve
     pool averaged **18%** of cap (full **4%** of minutes, vs 34% avg / 15% full previously).
   - `THE REFILL CEILING` bounded at every level tested up to level `1500`.
+
+---
+
+### 2026-12-06 — Wave 4 progression smoothing, starter front & co-presence sizing (signed)
+
+Founder-approved follow-up to smooth the post-rebalance early/mid-game curve without reopening day-one speedruns:
+
+- **Starter crime neutral baseline (`M3.CRIME_STAT.OFFSET` `0.072 → 0.060`):** sets a fresh `5/5` cunning/speed character neutral (`0.000` delta) on starter jobs instead of applying `-1.2%` on turn one, while preserving full cunning/speed investment slopes.
+- **Level-up refill allowance (`PACING.LEVEL_UP_REFILL_MAX_DAY` `4 → 6`) & mission cadence (`PACING.MISSION_CD_MS` `4h → 2h`, `PACING.MISSION_RESPECT_MULT` `0.25 → 0.5`):** restores 6 rolling-24h level-up refills and doubles story-mission respect cadence so first-day and returning sittings cross L1→L10 smoothly without cascading the ladder.
+- **Side-loop training energy (`BOXING.TRAIN_ENERGY` `15 → 8`, `STABLE.TRAIN_ENERGY` `12 → 8`) & coach band (`M3.COACH_FAMILY_BAND_LVL` `12 → 8`):** aligns contender and racer drills below the gym's 10-energy session cost under 3/min regen, and tightens the solo-player family-nudge window to L3–L8.
+- **Prime-Time Siege threshold (`PRIME_TIME.SIEGE_NEED` `8 → 3`):** sizes the 1-hour city siege for launch co-presence (3 strikers to crack 300 HP) while keeping solo strikes short of cracking it alone.
+- **Starter L12 Business Front (`Corner Newsstand`, `$65k / $150k / $350k`, `$2,200 / $5,200 / $12,000` per hr) & L25/L28/L32 crimes:** bridges the `$12.5k` L3 racket to `$250k` L15 Laundromat gap (`29.5h` gross payback) and fills every gap in the L24–L35 street-crime curve.
+

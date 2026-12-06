@@ -262,6 +262,59 @@ function traceCoach(m) {
 //
 // So: act on what is actionable through one route call, and COUNT what isn't rather than quietly
 // dropping it (the honesty rule). Only the acted-on rungs are held to the anti-masking bound.
+function solveTaskPuzzle(p) {
+  if (!p?.kind || !p?.constraints) return null;
+  if (p.kind === 'patrol') {
+    const { startOptions = [], duration = 0, deadline = 0, blocked = [] } = p.constraints;
+    const start = startOptions.find((s) => s + duration <= deadline && !blocked.some((b) => s < b.end && s + duration > b.start));
+    return Number.isSafeInteger(start) ? { start } : null;
+  }
+  if (p.kind === 'route') {
+    const { edges = [], start, end, required = [], budget = Infinity } = p.constraints;
+    let best = null;
+    const walk = (path, cost) => {
+      if (cost > budget || (best && cost >= best.cost)) return;
+      const last = path[path.length - 1];
+      if (last === end) { if (required.every((id) => path.includes(id))) best = { path, cost }; return; }
+      for (const e of edges) if (e.from === last && !path.includes(e.to)) walk([...path, e.to], cost + e.cost);
+    };
+    walk([start], 0);
+    return best ? { path: best.path } : null;
+  }
+  if (p.kind === 'matching') {
+    const allowed = [...(p.constraints.allowed || [])].sort((a, b) => a.rights.length - b.rights.length);
+    const used = new Set(), pairs = [];
+    const pick = (i) => {
+      if (i >= allowed.length) return true;
+      for (const r of allowed[i].rights) {
+        if (used.has(r)) continue;
+        used.add(r); pairs.push({ left: allowed[i].left, right: r });
+        if (pick(i + 1)) return true;
+        pairs.pop(); used.delete(r);
+      }
+      return false;
+    };
+    return pick(0) ? { pairs } : null;
+  }
+  if (p.kind === 'evidence') {
+    const { suspects = [], statements = [], trueCount } = p.constraints;
+    const hit = suspects.find((s) => statements.filter((st) => st.op === 'in' ? st.suspects.includes(s.id) : !st.suspects.includes(s.id)).length === trueCount);
+    return hit ? { suspect: hit.id } : null;
+  }
+  return null;
+}
+
+async function submitWithTaskPuzzle(path, scope, targetId) {
+  let r = await call('POST', path, { token });
+  if (r.body?.error === 'task_puzzle_required') {
+    const issued = await call('POST', '/v1/task-puzzles', { token, body: { scope, targetId } });
+    const p = issued.body?.puzzle;
+    const answer = solveTaskPuzzle(p);
+    if (p?.id && answer) r = await call('POST', path, { token, body: { puzzle: { id: p.id, answer } } });
+  }
+  return r;
+}
+
 async function obeyCoach(m) {
   const label = m.coach?.label;
   // one place to record obedience, so a new branch can't forget the on-ramp half of it
@@ -272,6 +325,12 @@ async function obeyCoach(m) {
   // stopping made the skills rung LOOK pinned at 39% when it was simply being ignored after the
   // first buy — the same conflation this whole function exists to avoid, one level down.
   if (!label) return false;
+  if (label.startsWith('Claim your first-job reward')) {
+    const r = await call('POST', '/v1/onboard/ob_crime/claim', { token });
+    if (r.code === 200) { did('onboard'); claimedOnboard.add('ob_crime'); first('onboard:ob_crime'); return obeyed(); }
+    hit('onboard', r.body?.error || r.code);
+    return false;
+  }
   // "Money while you sleep" — buy the cheapest racket in reach. One call, and it flips `hasEarner`.
   if (label.startsWith('Money while you sleep')) {
     const buyable = RACKETS.filter((r) => r.lvl <= m.level && m.cash >= r.cost).sort((a, b) => a.cost - b.cost)[0];
@@ -399,18 +458,24 @@ async function obeyCoach(m) {
   // coach switches to "Spend your mint credit", which had no handler at all, and the rung sat at
   // 50% of advised play with everything below it unmeasured. A handler bound to a label its guard
   // can never satisfy looks identical to no handler at all.
-  if (label.startsWith('You can get made for free') || label.startsWith('Spend your mint credit')) {
-    if (!Number(m.mintCredits || 0)) return false;   // the mission hands it over — not stuck
+  if (label.startsWith('Earn a mint credit') || label.startsWith('You can get made for free') || label.startsWith('Spend your mint credit')) {
+    if (!Number(m.mintCredits || 0)) {
+      const freeJob = MISSIONS.find((x) => Number(x.reward?.mintCredit) > 0);
+      if (!freeJob || m.missionSeconds > 0 || doneMissions.has(freeJob.id) || !missionReady(freeJob, m)) return false;
+      const mr = await submitWithTaskPuzzle(`/v1/missions/${freeJob.id}`, 'mission', freeJob.id);
+      if (mr.code === 200) { doneMissions.add(freeJob.id); did('mission'); first(`mission:${freeJob.id}`); return obeyed(); }
+      return false;
+    }
     const r = await call('POST', '/v1/character/mint', { token });
     if (r.code === 200) { did('coach:made'); first('coach:made'); return obeyed(); }
     hit('coach:made', r.body?.error || r.code);
     coachCantAct.set(label, `mint refused: "${r.body?.error || r.code}"`);
     return false;
   }
-  // "Open your first front" — the rung names the Laundromat and its live price; buy exactly that.
+  // "Open your first front" — pick the cheapest unlocked front we can afford (Newsstand L12+ or Laundromat L15+).
   if (label.startsWith('Open your first front')) {
-    const front = BUSINESSES.find((b) => b.kind === 'laundromat');
-    if (!front || m.cash < front.tiers[0].cost) return false;   // early, not stuck
+    const front = BUSINESSES.filter((b) => b.lvl <= m.level && m.cash >= b.tiers[0].cost).sort((a, b) => a.tiers[0].cost - b.tiers[0].cost)[0];
+    if (!front) return false;   // early, not stuck
     const r = await call('POST', `/v1/business/${front.kind}/buy`, { token });
     if (r.code === 200) { did('coach:front'); first('coach:front'); return obeyed(); }
     hit('coach:front', r.body?.error || r.code);
@@ -513,13 +578,13 @@ async function obeyCoach(m) {
     const ready = MISSIONS.filter((x) => !doneMissions.has(x.id) && missionReady(x, m))
       .sort((a, b) => b.reward.respect - a.reward.respect)[0];
     if (!ready) { coachCantAct.set(label, 'a mission is off cooldown but this player meets no remaining job\'s reqs'); return false; }
-    const r = await call('POST', `/v1/missions/${ready.id}`, { token });
+    const r = await submitWithTaskPuzzle(`/v1/missions/${ready.id}`, 'mission', ready.id);
     if (r.code === 200) { doneMissions.add(ready.id); did('mission'); first(`mission:${ready.id}`); return obeyed(); }
     if (r.body?.error === 'done') doneMissions.add(ready.id);
     hit('mission', r.body?.error || r.code);
     return false;
   }
-  if (label.endsWith("of today's contracts unclaimed")) {
+  if (label.endsWith("of today's contracts unclaimed") || label.endsWith(': ready to collect')) {
     const d = await call('GET', '/v1/daily', { token });
     let took = false;
     for (const j of (d.body?.jobs || [])) {
@@ -537,7 +602,7 @@ async function obeyCoach(m) {
       if (t.code !== 200) { coachCantAct.set(label, `travel to ${b.district} refused: "${t.body?.error || t.code}"`); return false; }
       did('hustle:travel'); return false;                            // a step toward it, not obedience yet
     }
-    const r = await call('POST', '/v1/hustle/advance', { token });
+    const r = await submitWithTaskPuzzle('/v1/hustle/advance', 'hustle', 'legwork');
     if (r.code === 200) { did(r.body.done ? 'hustle:payoff' : 'hustle:step'); first('hustle'); return r.body.done ? obeyed() : false; }
     hit('hustle', r.body?.error || r.code);                          // `legwork` until the work is done
     return false;
@@ -690,7 +755,7 @@ async function obeyCoach(m) {
   // its breath on, which is the F2 masking class living in the INSTRUMENT rather than the game.
   // An untested rung and a permanently-stuck rung look identical from the outside; that is the
   // whole reason this function acts where it can and names what it cannot.
-  if (label.startsWith('Nobody survives alone')) {
+  if (label.startsWith('Find a family') || label.startsWith('Nobody survives alone')) {
     const board = await call('GET', '/v1/gangs', { token });
     const open = (board.body?.gangs || board.body || [])
       .filter((g) => g.members < M3.GANG_MAX_MEMBERS)
@@ -860,7 +925,7 @@ async function tick(dayIdx) {
         if (t.code === 200) { did('hustle:travel'); didSomething = true; }
         else hit('hustle:travel', t.body?.error || t.code);
       } else {
-        const r = await call('POST', '/v1/hustle/advance', { token });
+        const r = await submitWithTaskPuzzle('/v1/hustle/advance', 'hustle', 'legwork');
         if (r.code === 200) { did(r.body.done ? 'hustle:payoff' : 'hustle:step'); first('hustle'); didSomething = true; }
         else hit('hustle', r.body?.error || r.code);          // `legwork` until the work is done
       }
@@ -896,7 +961,7 @@ async function tick(dayIdx) {
     const ready = MISSIONS.filter((x) => !doneMissions.has(x.id) && missionReady(x, m))
       .sort((a, b) => b.reward.respect - a.reward.respect)[0];
     if (ready) {
-      const r = await call('POST', `/v1/missions/${ready.id}`, { token });
+      const r = await submitWithTaskPuzzle(`/v1/missions/${ready.id}`, 'mission', ready.id);
       if (r.code === 200) { doneMissions.add(ready.id); did('mission'); first(`mission:${ready.id}`); didSomething = true; }
       else { hit('mission', r.body?.error || r.code); if (r.body?.error === 'done') doneMissions.add(ready.id); }
     }

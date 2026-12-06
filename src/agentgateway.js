@@ -50,7 +50,7 @@ const PUBLIC_PATHS = new Set([
   '/', '/wiki', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json',
   '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/mcp',
   '/warrant/:id', '/badge/agent/:code',
-  '/v1/rules', '/v1/catalog', '/v1/arena', '/v1/depots',
+  '/v1/rules', '/v1/catalog', '/v1/arena', '/v1/opportunities', '/v1/depots',
   '/v1/resources/catalog', '/v1/resources/services', '/v1/resources/auctions', '/v1/resources/payments/webhook',
   '/v1/auth/guest', '/v1/auth/agent', '/v1/auth/x', '/v1/auth/privy',
   '/v1/access/redeem', '/v1/access/logout', '/privacy', '/terms', '/dmca', '/resources', '/vendor/walletconnect.js',
@@ -2522,6 +2522,7 @@ export function buildOpenApi(routes, { baseUrl = 'https://www.omerta.fun', versi
   for (const r of routes) {
     const { method, url } = r;
     if (DOC_PATHS.has(url)) continue;           // HTML/markdown docs, not JSON API
+    if (!url.startsWith('/v1/') && url !== '/mcp') continue; // static assets, frontend scripts, and HTML pages
     if (url.startsWith('/v1/ws')) continue;      // websocket, not HTTP request/response
     // The moderator/admin surface is NOT advertised in the public contract (audit F1): agents have
     // no use for it, and enumerating mod routes + the x-mod-key header only maps the admin surface.
@@ -2608,11 +2609,38 @@ const OPENAPI_SLICES = Object.freeze({
   markets: new Set(['market', 'goods', 'convoy', 'business', 'depot', 'deliveries', 'loans', 'window', 'territory', 'kitchen']),
 });
 
+function pruneSliceSchemas(paths, allSchemas) {
+  const needed = new Set();
+  const queue = [];
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const item of node) visit(item); return; }
+    if (typeof node.$ref === 'string' && node.$ref.startsWith('#/components/schemas/')) {
+      const name = node.$ref.slice('#/components/schemas/'.length);
+      if (name && Object.hasOwn(allSchemas, name) && !needed.has(name)) {
+        needed.add(name);
+        queue.push(name);
+      }
+    }
+    for (const val of Object.values(node)) visit(val);
+  };
+  visit(paths);
+  while (queue.length) {
+    const current = queue.pop();
+    visit(allSchemas[current]);
+  }
+  return Object.fromEntries([...needed].sort().map((k) => [k, allSchemas[k]]));
+}
+
 export function buildOpenApiSlice(routes, slice, opts = {}) {
   const allowed = Object.hasOwn(OPENAPI_SLICES, slice) ? OPENAPI_SLICES[slice] : null;
   if (!allowed) return buildOpenApi(routes, opts);
   const filtered = routes.filter((r) => allowed.has(tagOf(r.url)));
   const doc = buildOpenApi(filtered, opts);
+  doc.components = {
+    ...doc.components,
+    schemas: pruneSliceSchemas(doc.paths, AGENT_SCHEMAS),
+  };
   doc.info = {
     ...doc.info,
     title: `OMERTÀ — Agent API (${slice} slice)`,
@@ -2647,7 +2675,7 @@ export function llmsTxt({ baseUrl = 'https://www.omerta.fun' } = {}) {
 
 ## Machine rulebook
 - [Rules](${baseUrl}/v1/rules): crimes, districts, guns, drugs, goods, catalogs, thresholds, paths.
-- Task puzzles: POST /v1/task-puzzles with {scope,targetId} issues or resumes the current puzzle; GET with the same query reads it without issuing. Required for missions m2/m11/m12 and Hustle legwork (targetId legwork, step 1). Submit puzzle:{id,answer} with the existing job action. Manual Streets crimes use a required lock challenge before the result; completing it does not guarantee a win. Hints and all constraints are public; agents remain first-class players. Puzzles are gameplay, not human verification.
+- Task puzzles: POST /v1/task-puzzles with {scope,targetId} issues or resumes the current puzzle; GET with the same query reads it without issuing. Required for missions m2/m11/m12 and Hustle legwork (targetId legwork, step 1). Submit puzzle:{id,answer} with the existing job action. High-tier Streets crimes (Level 35+, starting at vaultjob) use a required signal-lock challenge before the result, while starter crimes (Levels 1–30) execute directly; completing it does not guarantee a win. Hints and all constraints are public; agents remain first-class players. Puzzles are gameplay, not human verification.
 - [Capability catalog](${baseUrl}/v1/catalog): level-gated fronts plus direct Phase 1 world-graph route pointers.
 
 ## Phase 1 world graph: direct play

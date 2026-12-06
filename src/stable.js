@@ -8,7 +8,7 @@
 // account-level LEGEND (survives death, the boxing-legend/hitman-rep precedent). CASH ONLY (the Den's rule).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.js';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, npcMult, npcTier } from './game.js';
+import { GameError, bus, ledger, notify, rngLog, bumpStanding, npcMult, npcTier, gainRespect } from './game.js';
 import { STABLE, UNDERWORLD, POPULATION, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, usd, art , coolLeft, coolWait } from './rules.js';
 
 const stakesMs = () => Number(process.env.STAKES_MS) || STABLE.STAKES.REGISTER_MS; // TEST-ONLY env (SEARCH_MS pattern)
@@ -127,6 +127,7 @@ export async function raceCircuit(ch, racerId, meetId, client, h) {
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: meet.purse, reason: 'stable:purse' });
     await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [r.id, Number(r.wins) + 1]);
     await bumpLegend(client, ch.account_id);
+    gainRespect(h, ch, 10);
   } else {
     await client.query('UPDATE racers SET losses=$2, injured_until=$3 WHERE id=$1', [r.id, Number(r.losses) + 1, new Date(Date.now() + STABLE.INJURY_MS)]);
   }
@@ -192,7 +193,10 @@ export async function matchRace(ch, opponent, body, client, h) {
   await client.query('UPDATE racers SET losses=$2, injured_until=$3 WHERE id=$1', [loserR.id, Number(loserR.losses) + 1, new Date(Date.now() + STABLE.INJURY_MS)]);
   // the owner LEGEND (racer_wins) only counts vs a loser at/above the floor — anti-Sybil (the RACES.WHEEL_MIN_LVL
   // precedent; a status board can't be farmed by beating a fresh throwaway alt over and over)
-  if (levelOf(Number(loser.respect)) >= STABLE.LEGEND_MIN_LVL) await bumpLegend(client, winner.account_id);
+  if (levelOf(Number(loser.respect)) >= STABLE.LEGEND_MIN_LVL) {
+    await bumpLegend(client, winner.account_id);
+    if (win) gainRespect(h, ch, 12);
+  }
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]); // half → the buyback, half burns
   await h.rngLog(client, ch.id, `stable:race:${or.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);
   await h.notify(client, opponent.id, 'stable_race', { from: ch.name, yours: or.name, mine: r.name, amount: amt, theyWon: !win });

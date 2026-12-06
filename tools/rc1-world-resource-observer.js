@@ -171,7 +171,7 @@ const reasonClasses = [
   ['cash', /^crime:/, 'crime cash receipt'], ['cash', /^npc:seed$/, 'resident birth cash source'],
   ['cash', /^loan:(offer|take|refund|repay|death|loot|paper|collect|vig|house:)/, 'loan custody receipt'],
   ['cash', /^coordination:capital:(deposit|refund|spend|forfeit)$/, 'operation capital receipt'],
-  ['cash', /^(campaign:|craft:hardening$|death:(estate|legacy)$|travel$)/, 'focused native cash receipt'],
+  ['cash', /^(campaign:|craft:hardening$|death:(estate|legacy|will|trust)$|travel$)/, 'focused native cash receipt'],
   ['ammo', /^(melt|craft:ammo|death:|fire$|jump$)/, 'ammo receipt'], ['cb', /^(crime:|craft:|death:|cook:)/, 'contraband receipt'],
   ['omr', /^(loan:|desk:|gang:tribute$|vanity:|rarity:upgrade$|death:duty$|yield:|stake:|swap:|auction:|withdraw:omr$|drop:claim$)/, 'OMR custody or supply receipt'],
 ];

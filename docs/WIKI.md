@@ -63,7 +63,7 @@ police attention that crime causes. Too much heat starts a police case (see sect
 
 **Train** (`POST /v1/train/:stat`): one training session costs 10 energy with a shared **3-minute gym cooldown**.
 You can train muscle, cunning, or speed (the gain tapers as a stat rises). **Level-up refills** draw from a rolling
-**4-refill-per-24h** allowance: full tank refills apply through **level 15**, and **level 16+** crossings grant a
+**6-refill-per-24h** allowance: full tank refills apply through **level 15**, and **level 16+** crossings grant a
 flat **+25 energy** and **+10 nerve** (capped at max). **Heal** (`POST /v1/heal`): pay cash to return to full
 health (cost scales with injury). **Check in** (`POST /v1/checkin`): once each day for
 `250×lvl + 100×lvl×min(streak,7)` cash plus 20 energy (missing a day halves your streak instead of zeroing it).
@@ -573,12 +573,13 @@ assassin and trade ranks.
 ## 7. Businesses & fronts
 
 Businesses are premium, level-gated, **upgradeable** places that earn pocket cash; the endgame
-personal income source, with different costs from flat Rackets and Assets. Catalog: **Laundromat (L15) to
+personal income source, with different costs from flat Rackets and Assets. Catalog: **Corner Newsstand (L12) to
 Casino (L58)**. Each has 3 levels. You can own one of each kind. `GET /v1/catalog` [public] lists
 them all. *(Fronts do not launder anything; cash cannot become $OMR anywhere in the game.)*
 
 | Front | Unlock | Build cost (T1 / T2 / T3) | Hourly income (T1 / T2 / T3) |
 | --- | --- | --- | --- |
+| Corner Newsstand | L12 | $65k / $150k / $350k | $2,200 / $5,200 / $12,000 |
 | Laundromat | L15 | $250k / $600k / $1.5M | $8,000 / $19,000 / $45,000 |
 | Restaurant | L22 | $500k / $1.2M / $3M | $15,000 / $36,000 / $85,000 |
 | Nightclub | L30 | $1.2M / $2.8M / $6.5M | $34,000 / $78,000 / $185,000 |

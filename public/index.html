@@ -7657,10 +7657,10 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   const STAT_HELP = {
     energy: () => ({ title: 'ENERGY: physical work', body:
       `<p>Energy pays for the <b>gym</b>, boosting cars in the <b>Garage</b>, <b>heist crews</b>, cartel raids, convoy ambushes and shakedowns. Street jobs use nerve instead.</p>
-       <p>Energy refills at about ${rules?.pacing?.energyRegenPerMin ?? 12} a minute. Leveling up and some Empire assets raise your cap. The harbor fixture's weekly favor refills it instantly.</p>` }),
+       <p>Energy refills at about ${rules?.pacing?.energyRegenPerMin ?? 3} a minute. Leveling up and some Empire assets raise your cap. The harbor fixture's weekly favor refills it instantly.</p>` }),
     nerve: () => ({ title: 'NERVE: street jobs', body:
       `<p>Every job on the Streets costs nerve, which determines how often you can work.</p>
-       <p>Base recovery: ${rules?.pacing?.nerveRegenPerMin ?? 6} nerve/min; bonuses may increase this. Wait for Nerve to recover or choose a job you can afford. Leveling up raises your cap.</p>` }),
+       <p>Base recovery: ${rules?.pacing?.nerveRegenPerMin ?? 3} nerve/min; bonuses may increase this. Wait for Nerve to recover or choose a job you can afford. Leveling up raises your cap.</p>` }),
     health: () => ({ title: 'HEALTH: recovery', body:
       `<p>Fights, failed raids, and beatings lower your health. Low health leaves you vulnerable.</p>
        <p>The <b>Heal</b> button on your sheet costs cash. Standing with the Doc and the Doctor's Friend skill lower the price. The Doc's weekly favor heals you for free. While in hospital, you recover and rivals cannot attack you.</p>` }),
@@ -7776,7 +7776,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const grpTabs = TAB_GROUPS.find(([g, ids]) => (g ? g.toLowerCase() : ids[0]) === activeGroup)?.[1] || [];
     for (const b of $('#tabs').children) {
       if (b.dataset.tab) b.classList.toggle('hidden', simple
-        ? !SIMPLE_TABS.includes(b.dataset.tab)
+        ? (!SIMPLE_TABS.includes(b.dataset.tab) && b.dataset.tab !== currentTab)
         // full mode: only the active group's screens — and a one-screen group needs no sub-row at all
         : !(grpTabs.length > 1 && grpTabs.includes(b.dataset.tab)));
       if (b.classList.contains('tabgrp')) b.classList.add('hidden'); // the old inline labels are retired — the rail replaced them
@@ -7937,8 +7937,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     clearTimeout(_reRenderT);
     _reRenderNeeded = false; _reRenderAfterAction = false;
     navigationRevision++;
-    // a deliberate jump to a screen simple mode hides (a coach hint, a checklist task) opens the whole city
-    if (simpleMode() && !SIMPLE_TABS.includes(id)) unlockAllTabs(false);
     rememberTab(id);
     noteScreen(id);
     currentTab = id;
@@ -9780,9 +9778,9 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (discFilters.nofam) qp.push('nofam=1');
     if (discFilters.online) qp.push('online=1');
     const b = (await api('GET', '/v1/discovery' + (qp.length ? '?' + qp.join('&') : ''))).body || {};
-    const dm = b.me || {}, looking = b.looking || [], peers = b.peers || [], newcomers = b.newcomers || [], crews = b.crews || [];
+    const dm = b.me || {}, looking = b.looking || [], peers = b.peers || [], newcomers = b.newcomers || [], crews = b.crews || [], openRecruits = b.openRecruits || [];
     const mm = (await api('GET', '/v1/mentor')).body || {};
-    const mme = mm.me || {}, offers = mm.offers || [], myProteges = mm.proteges || [];
+    const mme = mm.me || {}, offers = mm.offers || [], myProteges = mm.proteges || [], seekingNewcomers = mm.seekingNewcomers || [];
     const vch = (await api('GET', '/v1/vouches')).body || {};   // THE VOUCH — your reputation + who you vouch
     const myVouched = new Set((vch.given || []).map((g) => g.id));   // ids you already stake your name on
     const vchSlots = vch.slotsLeft || 0;
@@ -9832,7 +9830,10 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         ${myProteges.length ? `<div class="d" style="margin-top:6px">Your protégés:
           <div class="grid" style="margin-top:4px">${myProteges.map((p) => `<div class="card"><span class="t">${esc(p.name)}</span> <span class="chip">lvl ${p.level}</span>${p.graduated ? ' <span class="chip good">graduated</span>' : ''}
             ${p.giftReady && !p.graduated ? `<div class="row"><button class="act" data-mgift="${p.charId}" style="border-color:var(--gold)">care package ($${fmt(mme.giftCash)})</button></div>` : ''}</div>`).join('')}</div></div>` : ''}
-        ${mme.canMentor && !myProteges.length ? `<div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">You can take up to ${mme.activeMax || 3} newcomers under your wing — look for "wants a mentor" below and offer.</div>` : ''}
+        ${mme.canMentor && seekingNewcomers.length ? `<div class="d" style="margin-top:6px">Newcomers seeking a mentor:
+          <div class="grid" style="margin-top:4px">${seekingNewcomers.map((s) => `<div class="card"><span class="t">${esc(s.name)}</span> <span class="chip">lvl ${s.level}</span>
+            <div class="row"><button class="act" data-mentor="${s.charId}" style="border-color:var(--gold)">offer to mentor</button></div></div>`).join('')}</div></div>` : ''}
+        ${mme.canMentor && !myProteges.length && !seekingNewcomers.length ? `<div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">You can take up to ${mme.activeMax || 3} newcomers under your wing — newcomers who flag "find me a mentor" appear right here.</div>` : ''}
         ${mme.atCap ? '<div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Your wing is full — a protégé graduates at level 20 to free a slot.</div>' : ''}
         <div class="row" style="margin-top:6px"><a href="#" data-dgo-lb="mentors" style="font-size:11px">the mentors leaderboard →</a></div></div>` : ''}
 
@@ -9845,6 +9846,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         <span class="d" style="font-size:11px">open crews looking for members</span>
         <div class="grid" style="margin-top:6px">${crews.map((c) => `<div class="card"><span class="t">${esc(c.name)}</span> <span class="chip">${c.members}/${dm.crewMax ?? '?'}</span><p class="d">${PlayerExperience.crew(c,dm.crewMax).open ?? 'Unknown'} open places. Purpose not published. Ask to join sends a request; it does not join the crew.</p>${c.maxLevel != null ? ` <span class="chip">lvl ${c.minLevel === c.maxLevel ? c.minLevel : c.minLevel + '–' + c.maxLevel}</span>` : ''}
           <div class="row"><button class="act" data-ask="${c.id}" style="border-color:var(--gold)">ask to join</button></div></div>`).join('')}</div></div>` : ''}
+
+      ${openRecruits.length ? `<div class="card" style="margin-top:8px;border-color:var(--neon)"><span class="t" style="color:var(--neon)">Open crew signals — citywide</span>
+        <span class="d" style="font-size:11px">solo players actively flagged looking for a crew</span>
+        <div class="grid" style="margin-top:6px">${openRecruits.map((r) => `<div class="card">${av(r.id, 30)}<span class="t">${esc(r.name)}</span> <span class="chip">lvl ${r.level}</span> <span class="chip good">looking</span>
+          ${canInvite ? `<div class="row"><button class="act" data-inv="${esc(r.name)}" style="border-color:var(--neon)">invite to my crew</button></div>` : ''}</div>`).join('')}</div></div>` : ''}
 
       ${looking.length ? `<div class="card" style="margin-top:8px;border-color:var(--neon)"><span class="t" style="color:var(--neon)">Looking for a crew — near you</span>
         <span class="d" style="font-size:11px">these players want in</span>
@@ -10790,8 +10796,10 @@ async function renderStart() {
     // but draws law heat + a harder bust. Same cash EV — the choice is your risk appetite.
     const crimeCard = (c) => {
       const { terms, choices } = coreCrimeMarkup(c);
+      const lockMinLvl = rules?.crimeMinigameMinLevel || 35;
+      const modeLabel = c.lvl >= lockMinLvl ? 'Required lock minigame' : 'Direct street job';
       return `<article class="card noir-job-card">${aart('crime', c.id)}<div class="noir-job-content">
-        <div class="noir-job-eyebrow">Street job · Level ${c.lvl} · Required lock minigame</div><span class="t">${esc(c.name)}</span>
+        <div class="noir-job-eyebrow">Street job · Level ${c.lvl} · ${modeLabel}</div><span class="t">${esc(c.name)}</span>
         ${terms}<div class="verbrow">${choices}</div></div></article>`;
     };
     const allCrimes = [...(rules?.crimes || [])].sort((a, b) => a.lvl - b.lvl);
@@ -12646,13 +12654,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="card" style="margin-top:6px"><span class="t">Hostile Takeover</span>
         <div class="d">force a rival's front to sell to you ($${fmt(rules?.empire?.takeover?.fee || 0)} fee, burns win or lose; lvl ${rules?.empire?.takeover?.minLevel || 20}+, you can't already run that kind)</div>
         <input id="biz-takeover-id" placeholder="rival front id" size="24"> <button class="act" id="biz-takeover-go"${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : ' disabled'}>${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : `🔒 lvl ${rules?.empire?.takeover?.minLevel || 20}+ — `}muscle in</button></div>
-      ${owned.length ? `<div class="card" style="margin-top:6px"><span class="t">📜 Underworld Will</span> ${me.willBusinessKind ? `<span class="chip good">designated: ${esc(me.willBusinessKind)}</span>` : '<span class="chip">none designated</span>'}
-        <div class="d">Designate one owned front to pass to your next heir on death (lvl 20+ or Made; heir pays 25% tier succession tax from estate or downgrades 1 tier).</div>
+      <div class="card" style="margin-top:6px"><span class="t">📜 Underworld Will &amp; Bloodline Trust</span> ${me.willBusinessKind ? `<span class="chip good">designated: ${esc(me.willBusinessKind === 'trust' ? 'Bloodline Trust' : me.willBusinessKind)}</span>` : '<span class="chip">none designated</span>'}
+        <div class="d">Seal a Will to pass <b>30% of cleared bank cash (up to $250,000)</b> and <b>solo-founded family leadership</b> to your heir on death. At lvl 20+ (or Made), you may also designate one owned front (25% tier succession tax from estate, or 1-tier downgrade fallback; shielded from killer sacking).</div>
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-          <select id="will-kind" aria-label="Front for Underworld Will">${owned.map((b) => `<option value="${esc(b.kind)}"${me.willBusinessKind === b.kind ? ' selected' : ''}>${esc(b.name)} (tier ${b.tier})</option>`).join('')}</select>
-          <button class="act" id="will-save"${(me.level || 0) >= 20 || me.minted ? '' : ' disabled'}>${(me.level || 0) >= 20 || me.minted ? 'save will' : '🔒 lvl 20+ or Made'}</button>
+          <select id="will-kind" aria-label="Underworld Will designation"><option value="trust"${me.willBusinessKind === 'trust' ? ' selected' : ''}>Bloodline Trust &amp; Family Charter (all levels, $0 fee)</option>${owned.map((b) => `<option value="${esc(b.kind)}"${me.willBusinessKind === b.kind ? ' selected' : ''}${((me.level || 0) >= 20 || me.made) ? '' : ' disabled'}>${esc(b.name)} (tier ${b.tier})${((me.level || 0) >= 20 || me.made) ? '' : ' — lvl 20+ / Made'}</option>`).join('')}</select>
+          <button class="act" id="will-save">seal will</button>
           ${me.willBusinessKind ? '<button class="act" id="will-clear">clear will</button>' : ''}
-        </div></div>` : ''}
+        </div></div>
 
       <h2 data-retro-empire-target="catalog" style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
       ${cat.length ? `<div class="card" style="border-color:var(--warn)"><span class="t" style="color:var(--warn)">THE TERMS, BEFORE YOU BUY</span>
@@ -15157,6 +15165,23 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   uxCall('render');
   applyI18n();
   mountLangPicker('#game-menu-content'); // console preferences live in the account menu
+  if (new URLSearchParams(location.search).get('ui') === 'classic') {
+    const menuBox = $('#game-menu-content');
+    if (menuBox && !$('#classic-switch-retro')) {
+      const sw = el('<button type="button" class="act" id="classic-switch-retro">Switch to Retro UI</button>');
+      sw.onclick = () => {
+        const params = new URLSearchParams(location.search || '');
+        params.delete('ui');
+        params.delete('tab');
+        const q = params.toString();
+        const hash = currentTab ? '#tab=' + encodeURIComponent(currentTab) : '';
+        location.assign((location.pathname || '/') + (q ? '?' + q : '') + hash);
+      };
+      const logoutBtn = $('#btn-logout');
+      if (logoutBtn && logoutBtn.parentElement === menuBox) logoutBtn.before(sw);
+      else menuBox.appendChild(sw);
+    }
+  }
   mountLangPicker('#screen-auth .lfoot'); // the landing picker for first-time visitors
   window.OmertaGameReady = true;
   window.OmertaGameBoot = boot();

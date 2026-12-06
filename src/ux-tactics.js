@@ -57,7 +57,7 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
   const gang = h.owned.gang ? gangLevelOf(h.owned.gang.treasury) * 0.02 : 0;
   const turf = held.has('brick') ? 0.02 : 0, rankBonus = rank >= 9 ? 0.02 : 0;
   const getawayCar = activeGetawayCar(ch, h.owned, crime.lvl);
-  const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS : 0;
+  const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
   const minigameMult = minigame?.multiplier ?? 1;
   const threshold = Math.max(0, Math.min(0.97, (crime.base + stats.cunning * M3.CRIME_STAT.CUN + stats.speed * M3.CRIME_STAT.SPD - M3.CRIME_STAT.OFFSET + gang + turf + rankBonus + getawayBonus) * ap.successMult)) * minigameMult;
   const payMult = (held.has('canal') ? 1.1 : 1) * (rank >= 1 ? 1.05 : 1) * (rank >= 8 ? 1.10 : 1)
@@ -89,15 +89,17 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
       readyAt: Date.now() + streetSeconds * 1000 },
     cashRange: { min: netTake(crime.cash[0]), upperBound: netTake(crime.cash[1]), conditional: 'Only on success; upper bound, not a guaranteed reward.' },
     heat: Math.min(100, amount(ch.heat) + ap.heat) - amount(ch.heat), jailSeconds, blockers,
-    formula: { source: 'src/game.js · doCrime', inputs: { base: crime.base, cunning: stats.cunning, speed: stats.speed, gang, turf, rank: rankBonus, successMult: ap.successMult, minigameMult },
-      expression: { op: 'mul', args: [{ input: 'minigameMult' }, { op: 'max', args: [0, { op: 'min', args: [0.97, { op: 'mul', args: [{ op: 'add', args: [{ input: 'base' }, { op: 'mul', args: [{ input: 'cunning' }, M3.CRIME_STAT.CUN] }, { op: 'mul', args: [{ input: 'speed' }, M3.CRIME_STAT.SPD] }, -M3.CRIME_STAT.OFFSET, { input: 'gang' }, { input: 'turf' }, { input: 'rank' }] }, { input: 'successMult' }] }] }] }] },
+    formula: { source: 'src/game.js · doCrime', inputs: { base: crime.base, cunning: stats.cunning, speed: stats.speed, gang, turf, rank: rankBonus, getaway: getawayBonus, successMult: ap.successMult, minigameMult },
+      expression: { op: 'mul', args: [{ input: 'minigameMult' }, { op: 'max', args: [0, { op: 'min', args: [0.97, { op: 'mul', args: [{ op: 'add', args: [{ input: 'base' }, { op: 'mul', args: [{ input: 'cunning' }, M3.CRIME_STAT.CUN] }, { op: 'mul', args: [{ input: 'speed' }, M3.CRIME_STAT.SPD] }, -M3.CRIME_STAT.OFFSET, { input: 'gang' }, { input: 'turf' }, { input: 'rank' }, { input: 'getaway' }] }, { input: 'successMult' }] }] }] }] },
       coefficients: { cunning: M3.CRIME_STAT.CUN, speed: M3.CRIME_STAT.SPD, offset: M3.CRIME_STAT.OFFSET },
     },
     modifiers: [
       { label: 'Effective cunning', value: stats.cunning, effect: `+${(stats.cunning * M3.CRIME_STAT.CUN * 100).toFixed(1)} percentage points before approach` },
       { label: 'Effective speed', value: stats.speed, effect: `+${(stats.speed * M3.CRIME_STAT.SPD * 100).toFixed(1)} percentage points before approach` },
       { label: 'Family level', value: gang, effect: 'Added before approach' }, { label: 'Brick turf', value: turf, effect: 'Added once before approach' },
-      { label: 'Street rank', value: rankBonus, effect: 'Added before approach' }, { label: 'Approach', value: ap.successMult, effect: 'Multiplier before 97% ceiling' },
+      { label: 'Street rank', value: rankBonus, effect: 'Added before approach' },
+      { label: 'Getaway ride & tune', value: getawayBonus, effect: 'Added before approach when holding a clean getaway ride (+1%/tune up to +3%)' },
+      { label: 'Approach', value: ap.successMult, effect: 'Multiplier before 97% ceiling' },
       { label: 'Required minigame', value: minigameMult, effect: minigame
         ? `${minigame.mistakes} mistakes; success odds multiplied by ${minigameMult} after the ceiling`
         : 'Shown odds assume a perfect game; mistakes multiply odds by 0.85 or 0.7, and three mistakes fail the job' },
