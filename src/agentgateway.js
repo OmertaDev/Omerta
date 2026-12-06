@@ -806,6 +806,19 @@ const OPERATION_CONTRACTS = {
     operationId: 'commitHeistRole',
     requestSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
+  'POST /v1/heists/:id/join': {
+    operationId: 'joinHeistRole',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: {
+      role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] },
+    } },
+  },
+  'POST /v1/heists/:id/standin': {
+    operationId: 'standInHeistRole',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] },
+      openToAgents: { type: 'boolean' },
+    } },
+  },
   'POST /v1/heists/:id/kick': {
     operationId: 'kickHeistMember',
     requestSchema: { type: 'object', additionalProperties: false, required: ['characterId'], properties: {
@@ -914,6 +927,27 @@ const OPERATION_CONTRACTS = {
     requestSchema: { type: 'object', additionalProperties: false, properties: {
       mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], default: 'counsel_retainer' },
     } },
+  },
+  'POST /v1/auth/recovery-code': {
+    operationId: 'issueAccountRecoveryCode',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/auth/recover': {
+    operationId: 'redeemAccountRecoveryCode',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['code'], properties: {
+      code: { type: 'string', minLength: 16, maxLength: 64 },
+    } },
+  },
+  'GET /v1/streets/flashpoint': {
+    operationId: 'getFlashpointBoard',
+  },
+  'POST /v1/streets/flashpoint/claim': {
+    operationId: 'claimFlashpointSurge',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/syndicate/cellblock': {
+    operationId: 'workCellblockAngle',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
   'GET /v1/content': {
     operationId: 'getAuthoredContent',

@@ -721,7 +721,7 @@ export async function verifyCommerceReleasePhase2CausalNegatives(pool, catalog, 
 // Distinct current586 admission; the old exported585 entrypoints above remain strict.
 import { taskPuzzleCatalogSource, verifyTaskPuzzleCatalogDelta, taskPuzzleComparisonMetadata,
   taskPuzzleComparisonConstraints, readTaskPuzzleSequenceMetadata, compileTaskPuzzleCallerReferences,
-  TASK_PUZZLE_DDL_CONTROLS } from './task-puzzle-native-catalog.js';
+  TASK_PUZZLE_DDL_CONTROLS, TASK_PUZZLE_DELTA_RELATIONS, TASK_PUZZLE_ACTUAL_TABLES } from './task-puzzle-native-catalog.js';
 import { isDeepStrictEqual } from 'node:util';
 const taskStates=new WeakMap(),taskProfiles=new WeakMap();
 function taskActualInput(input){
@@ -743,8 +743,9 @@ export async function readTaskPuzzleDeltaMetadata(queryable){
     if(sql===catalogQueries[0])return queryable.query(sql,values);
     const field=catalogFields.get(sql);assert(field,'Closed task delta metadata query');
     const anchor='WHERE n.nspname=current_schema()';assert.equal(sql.split(anchor).length,2);
-    return queryable.query(sql.replace(anchor,anchor+' AND '+(field==='relations'?'c':'t')+'.relname IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)'),
-      ['characters','task_puzzles','task_puzzles_issue_order_seq','account_persistent','goods_market_liquidity','gangs','crew_heist_members','gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants','businesses','searches','agent_retainers','commission_ordinance_votes']);
+    const placeholders=TASK_PUZZLE_DELTA_RELATIONS.map((_,i)=>'$'+(i+1)).join(',');
+    return queryable.query(sql.replace(anchor,anchor+' AND '+(field==='relations'?'c':'t')+'.relname IN ('+placeholders+')'),
+      [...TASK_PUZZLE_DELTA_RELATIONS]);
   }};
   return {...await original.readCommerceReleasePhase2Metadata(restricted),sequences:await readTaskPuzzleSequenceMetadata(queryable)};
 }
@@ -775,14 +776,14 @@ async function taskDdlControls(pool,version,profile){
 function extendTaskCatalog(prior,current,version,profile,includeNotNull,projected,references,ddlCausal){
   assert.equal(references.scope,'independent-positive-current586-references');
   assert.deepEqual(references.referenceDdl,{status:'not-run',owner:'test/enterprise-release-phase2-migration-catalog.js --postgres'});
-  assert.equal(references.actualTables,592);assert.equal(references.baselineTables,585);assert.equal(references.idempotent,2);assert.equal(ddlCausal,47);
+  assert.equal(references.actualTables,TASK_PUZZLE_ACTUAL_TABLES);assert.equal(references.baselineTables,585);assert.equal(references.idempotent,2);assert.equal(ddlCausal,TASK_PUZZLE_DDL_CONTROLS.length);
   const project=metadata=>taskPuzzleComparisonMetadata(metadata,version,profile,false);
   const verifyMetadata=metadata=>{const result=project(metadata);prior.verifyMetadata(result);assert.deepEqual(metadata,current,'Complete admitted current586 catalog');return true;};
   verifyMetadata(current);freeze(current);
   const result=Object.freeze({...prior,reference:current,...(prior.current?{current}:{}),verifyMetadata,
     ...(prior.verify?{verify:verifyMetadata}:{}),
     ...(prior.normalize?{normalize:rows=>prior.normalize(taskPuzzleComparisonConstraints(rows,version,includeNotNull,profile))}:{}),
-    actualTables:592,taskPuzzleReferences:references,taskPuzzleDdlCausal:ddlCausal,
+    actualTables:TASK_PUZZLE_ACTUAL_TABLES,taskPuzzleReferences:references,taskPuzzleDdlCausal:ddlCausal,
     phase:'Actual586 live profile catalog with independently compiled positive raw references; reference DDL adversarial proof is a separate Enterprise obligation; '+prior.phase});
   taskStates.set(result,{prior,projected,version,profile,includeNotNull,current});return result;
 }

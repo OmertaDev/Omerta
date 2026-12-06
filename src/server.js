@@ -1817,6 +1817,18 @@ export async function buildServer({ nativeGarageService } = {}) {
     closeAccountSockets(req.user.sub, 4008, 'token_revoked');
     return { ok: true };
   });
+  app.post('/v1/auth/recovery-code', { preHandler: auth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return A.issueAccountRecoveryCode(pool, req.user.sub);
+  });
+  app.post('/v1/auth/recover', async (req, reply) => {
+    const res = await A.redeemAccountRecoveryCode(pool, { code: req.body?.code, ip: req.clientIp });
+    closeAccountSockets(res.accountId, 4008, 'token_revoked');
+    if (res.agent) cluster.markAgentPresence(res.accountId);
+    const token = await signFor(res.accountId, res.agent ? { agent: true } : {}, res.agent ? '90d' : '30d', res.tokenVersion);
+    reply.header('Cache-Control', 'no-store').header('Set-Cookie', accessCookie(res.accountId, res.tokenVersion));
+    return { ok: true, token, agent: res.agent, nextRecoveryCode: res.nextRecoveryCode };
+  });
 
   // ── character ──
   app.post('/v1/character', { preHandler: auth }, async (req) => {
@@ -2721,6 +2733,12 @@ export async function buildServer({ nativeGarageService } = {}) {
     Syndicate.ricoBoard(pool, req.user.sub));
   app.post('/v1/syndicate/rico/clear', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.clearRicoExposure(ch, req.body?.mode, client, h)));
+  app.get('/v1/streets/flashpoint', { preHandler: auth }, async (req) =>
+    Syndicate.flashpointBoard(pool, req.user.sub));
+  app.post('/v1/streets/flashpoint/claim', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.takeFlashpointSurge(ch, client, h)));
+  app.post('/v1/syndicate/cellblock', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.workCellblockAngle(ch, client, h)));
 
   app.get('/v1/wire', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Wire.wireBoard(ch, client, h)));
@@ -3118,7 +3136,18 @@ export async function buildServer({ nativeGarageService } = {}) {
       case 'restock_travel':
       case 'depot_travel':
       case 'retainer_travel':
+      case 'flashpoint_travel':
       case 'convoy_travel': return G.travel(ch, tail('/v1/travel/'), client, h);
+      case 'gym_train': return G.train(ch, tail('/v1/train/'), client, h);
+      case 'hospital_heal': return G.heal(ch, client, h);
+      case 'shop_buy_asset': return E.buyAsset(ch, tail('/v1/assets/').replace(/\/buy$/, ''), client, h);
+      case 'shop_buy_gun': return E.buyGun(ch, tail('/v1/armory/gun/').replace(/\/buy$/, ''), client, h);
+      case 'shop_buy_ammo': return E.buyAmmo(ch, client, h);
+      case 'garage_getaway': return E.stageGetawayCar(ch, tail('/v1/garage/').replace(/\/getaway$/, ''), client, h);
+      case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
+      case 'heist_join': return Heists.joinHeist(ch, tail('/v1/heists/').replace(/\/join$/, ''), action.body?.role, client, h);
+      case 'heist_commit': return Heists.commitHeistRole(ch, tail('/v1/heists/').replace(/\/commit$/, ''), client, h);
+      case 'cellblock_work': return Syndicate.workCellblockAngle(ch, client, h);
       case 'kitchen_collect': return K.collect(ch, client, h);
       case 'kitchen_cook': return K.cook(ch, action.body?.drugId, action.body?.qty, client, h);
       case 'kitchen_deal': return K.deal(ch, action.body?.drugId, action.body?.qty, client, h);

@@ -369,3 +369,98 @@ export async function xOAuthCallback(pool, { code, state }) {
   return { purpose: st.purpose, accountId: st.account_id, invite: st.invite,
     identity: { provider: 'x', subject: String(mj.data.id) } };
 }
+
+// Wave 3 P4: One-click cryptographic Recovery Codes so Guest players can secure and restore
+// their character across browser clears or devices without requiring X OAuth or a crypto wallet.
+function formatRecoveryCode(hex20) {
+  const up = hex20.toUpperCase();
+  return `OMR-${up.slice(0, 4)}-${up.slice(4, 8)}-${up.slice(8, 12)}-${up.slice(12, 16)}-${up.slice(16, 20)}`;
+}
+
+export function normalizeRecoveryCode(raw) {
+  const compact = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^OMR[0-9A-F]{20}$/.test(compact)) return null;
+  return compact;
+}
+
+export function hashRecoveryCode(normalized) {
+  return crypto.createHash('sha256').update(`omerta:recovery:v1:${normalized}`).digest('hex');
+}
+
+export async function issueAccountRecoveryCode(pool, accountId) {
+  const hex20 = crypto.randomBytes(10).toString('hex').toUpperCase();
+  const recoveryCode = formatRecoveryCode(hex20);
+  const hash = hashRecoveryCode(`OMR${hex20}`);
+  const row = (await pool.query(
+    `UPDATE accounts
+        SET recovery_code_hash = $2,
+            recovery_code_issued_at = now(),
+            guest_bootstrap_retired_at = COALESCE(guest_bootstrap_retired_at, now())
+      WHERE id = $1 AND status <> 'banned'
+      RETURNING recovery_code_issued_at`,
+    [accountId, hash],
+  )).rows[0];
+  if (!row) throw new GameError('banned', 'Account is not eligible for recovery code issuance.');
+  return {
+    ok: true,
+    recoveryCode,
+    issuedAt: new Date(row.recovery_code_issued_at).toISOString(),
+  };
+}
+
+export async function redeemAccountRecoveryCode(pool, body) {
+  const normalized = normalizeRecoveryCode(body?.code);
+  if (!normalized) {
+    throw new GameError('invalid_recovery_code', 'Enter a valid recovery code (OMR-XXXX-XXXX-XXXX-XXXX-XXXX).');
+  }
+  const hash = hashRecoveryCode(normalized);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const row = (await client.query(
+      `SELECT id, status, token_version
+         FROM accounts
+        WHERE recovery_code_hash = $1
+        FOR UPDATE`,
+      [hash],
+    )).rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      throw new GameError('invalid_recovery_code', 'Recovery code was not recognized or has already been rotated.');
+    }
+    if (row.status === 'banned') {
+      await client.query('ROLLBACK');
+      throw new GameError('banned', 'This account is banned.');
+    }
+    const apRow = (await client.query(
+      'SELECT agent_flag FROM account_persistent WHERE account_id = $1',
+      [row.id],
+    )).rows[0];
+    const nextHex20 = crypto.randomBytes(10).toString('hex').toUpperCase();
+    const nextRecoveryCode = formatRecoveryCode(nextHex20);
+    const nextHash = hashRecoveryCode(`OMR${nextHex20}`);
+    const upd = (await client.query(
+      `UPDATE accounts
+          SET token_version = token_version + 1,
+              recovery_code_hash = $2,
+              recovery_code_issued_at = now(),
+              guest_bootstrap_retired_at = COALESCE(guest_bootstrap_retired_at, now()),
+              last_ip = COALESCE($3, last_ip)
+        WHERE id = $1
+        RETURNING token_version`,
+      [row.id, nextHash, body?.ip || null],
+    )).rows[0];
+    await client.query('COMMIT');
+    return {
+      accountId: row.id,
+      tokenVersion: Number(upd.token_version),
+      agent: !!apRow?.agent_flag,
+      nextRecoveryCode,
+    };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}

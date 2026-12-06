@@ -16,7 +16,7 @@ import { postPower } from './roster.js';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.js';
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf,
   levelOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, usd, art,
-  REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, hasActiveInsideTip } from './rules.js';
+  REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip } from './rules.js';
 import { activeDecree } from './commission.js';
 import { laneHeat, heatLane } from './notoriety.js';
 
@@ -401,7 +401,10 @@ export async function spawnNpcConvoys(pool) {
     try {
       await client.query('BEGIN');
       const ds = [...DISTRICTS];
-      const origin = ds[Math.floor(Math.random() * ds.length)].id;
+      const fpDist = flashpointOf().districtId;
+      const origin = i === live && ds.some((d) => d.id === fpDist)
+        ? fpDist
+        : ds[Math.floor(Math.random() * ds.length)].id;
       let destination = origin; while (destination === origin) destination = ds[Math.floor(Math.random() * ds.length)].id;
       const good = CONVOY.NPC.GOODS[Math.floor(Math.random() * CONVOY.NPC.GOODS.length)];
       const qty = CONVOY.NPC.MIN_QTY + Math.floor(Math.random() * (CONVOY.NPC.MAX_QTY - CONVOY.NPC.MIN_QTY + 1));

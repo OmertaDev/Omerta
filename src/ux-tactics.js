@@ -1,7 +1,7 @@
 // Read-only decision aids. No projection grants authority or samples an outcome.
 import {
   CRIMES, M3, PACING, MARKET, ASSETS, SKILLS, SOLDIERS, PORT, NOTORIETY, COMMISSION, CONSUMABLES,
-  CRIME_SYNERGY, activeGetawayCar, effStat, levelOf, rankIdxOf, gangLevelOf, roleMultOf, cityEventOf, dayOf, pathFx,
+  CRIME_SYNERGY, FIRST_SESSION_GRACE, activeGetawayCar, effStat, levelOf, rankIdxOf, gangLevelOf, roleMultOf, cityEventOf, dayOf, pathFx,
   soldierFxOf, coolLeft, boatOf, effHold, effSpeed, interdictChance, cityHourOf,
   smuggleRepPerks, smugglerTierOf, notorietyNow, jailed, hospitalized, safeHoused,
 } from './rules.js';
@@ -64,10 +64,12 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
     * roleMultOf(h.owned.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1);
   const netTake = raw => { const gross = Math.floor(raw * payMult); return gross - (second ? Math.floor(gross * SOLDIERS.CUT_BPS / 10000) : 0); };
   const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+  const rookieGrace = (h?.acct && !h.acct.agent_flag && lvl < FIRST_SESSION_GRACE.MAX_LEVEL) ? FIRST_SESSION_GRACE.JAIL_MULT : 1;
   const jailSeconds = Math.round(baseJail * (ev.jailMult || 1) * (rank >= 5 ? 0.8 : 1) * ap.jailMult
     * (h.owned.skills?.has('getaway') ? SKILLS.FX.JAIL_MULT : 1) * masteryFx(h, 'larceny') * pathFx(ch, 'jailStint')
     * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1)
-    * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1));
+    * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1)
+    * rookieGrace);
   const blockers = [];
   const streetSeconds = coolLeft(ch.street_action_at);
   if (jailed(ch)) blockers.push('In lockup.');

@@ -7,8 +7,9 @@ import crypto from 'node:crypto';
 import { GameError, cleanText } from './game.js';
 import {
   CAPO, CONSTANTS, DISTRICTS, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf,
-  effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused,
+  effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
+  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE,
 } from './rules.js';
 import { esc } from './cards.js';
 import { businessesOf, sweepSafeBusinesses, decayedScrutiny } from './business.js';
@@ -94,7 +95,7 @@ export async function claimSyndicateTribute(ch, client, h) {
   await client.query('UPDATE syndicate_tribute SET pending_cash=0, updated_at=now() WHERE recruiter_account=$1', [h.accountId]);
   ch.cash = Number(ch.cash) + pending;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pending, reason: 'syndicate:rebate' });
-  return { ok: true, claimed: pending, lifetimeCash: Number(row?.lifetime_cash || pending) };
+  return { ok: true, syndicateClaimed: true, claimed: pending, lifetimeCash: Number(row?.lifetime_cash || pending) };
 }
 
 export async function setAgentBuilder(pool, accountId, body = {}) {
@@ -542,6 +543,7 @@ export async function manhuntBoard(pool, accountId) {
     sources,
     evadeCost: 10000,
     decoyCost: 15000,
+    hint: null,
     activeTails: rows.map((r) => ({
       tailId: 'tail_' + crypto.createHash('sha256').update(`${ch.id}:${r.hunter}`).digest('hex').slice(0, 10),
       elapsedMinutes: Math.max(0, Math.floor((Date.now() - new Date(r.started_at).getTime()) / 60000)),
@@ -612,13 +614,13 @@ export async function setUnderworldWill(ch, kind, client, h) {
   const successionTax = Math.floor((tier?.cost || 0) * 0.25);
   await client.query('UPDATE characters SET will_business_kind=$2 WHERE id=$1', [ch.id, kind]);
   ch.will_business_kind = kind;
-  return { ok: true, kind, name: cat.name, kindName: cat.name, tier: Number(owned.tier), successionTax };
+  return { ok: true, willRegistered: true, kind, name: cat.name, kindName: cat.name, tier: Number(owned.tier), successionTax };
 }
 
 export async function clearUnderworldWill(ch, client) {
   await client.query('UPDATE characters SET will_business_kind=NULL WHERE id=$1', [ch.id]);
   ch.will_business_kind = null;
-  return { ok: true, kind: null, name: null };
+  return { ok: true, willCleared: true, kind: null, name: null };
 }
 
 export async function retainerBoard(pool, accountId) {
@@ -709,7 +711,7 @@ export async function cancelAgentRetainer(ch, retainerId, client, h) {
   await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [retainerId]);
   ch.cash = Number(ch.cash) + reward;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:cancel' });
-  return { ok: true, id: retainerId, refunded: reward };
+  return { ok: true, retainerCancelled: true, id: retainerId, refunded: reward };
 }
 
 export async function fulfillAgentRetainer(ch, retainerId, client, h) {
@@ -841,6 +843,126 @@ export async function clearRicoExposure(ch, mode, client, h) {
     heatAfter: ch.heat,
     sealEarned,
     ricoSeals: Number(ap.rico_seals || 0) + sealEarned,
+  };
+}
+
+// Wave 3 P3 & P4: 2-hour rotating District Flashpoints and Cellblock Rumor / Lock Practice.
+export async function flashpointBoard(pool, accountId) {
+  const fp = flashpointOf();
+  const ch = accountId
+    ? (await pool.query(
+      'SELECT id, loc, respect, jail_until, safe_until, street_action_at, flashpoint_claimed_slot FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [accountId],
+    )).rows[0]
+    : null;
+  const lvl = ch ? levelOf(Number(ch.respect || 0)) : 1;
+  const surgePay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
+  const inDistrict = Boolean(ch && ch.loc === fp.districtId);
+  const workedStreet = Boolean(ch && ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+  const alreadyClaimed = Boolean(ch && Number(ch.flashpoint_claimed_slot || 0) >= fp.slot);
+  const claimReady = Boolean(ch && !jailed(ch) && !safeHoused(ch) && inDistrict && workedStreet && !alreadyClaimed);
+  return {
+    ...fp,
+    surgePay,
+    inDistrict,
+    workedStreet,
+    alreadyClaimed,
+    claimReady,
+  };
+}
+
+export async function takeFlashpointSurge(ch, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', 'No collecting street flashpoint cuts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before collecting a street flashpoint cut.');
+  const fp = flashpointOf();
+  if (ch.loc !== fp.districtId) {
+    throw new GameError('district', `Travel to ${fp.districtName} while the flashpoint is live.`, { district: fp.districtId });
+  }
+  const row = (await client.query(
+    'SELECT flashpoint_claimed_slot, street_action_at FROM characters WHERE id=$1',
+    [ch.id],
+  )).rows[0] || {};
+  if (Number(row.flashpoint_claimed_slot || 0) >= fp.slot) {
+    throw new GameError('already_claimed', 'You already collected the surge cut for this two-hour flashpoint.');
+  }
+  const streetAt = row.street_action_at || ch.street_action_at;
+  if (!streetAt || new Date(streetAt).getTime() < Date.parse(fp.startsAt)) {
+    throw new GameError('work_required', `Run at least one street job in ${fp.districtName} during this flashpoint first.`);
+  }
+  const lvl = levelOf(Number(ch.respect || 0));
+  const pay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
+  ch.cash = Number(ch.cash) + pay;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'crime:flashpoint' });
+  let insideTip = null;
+  if (!hasActiveInsideTip(ch)) {
+    const others = DISTRICTS.filter((d) => d.id !== ch.loc);
+    const tipDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
+    const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
+    await client.query(
+      'UPDATE characters SET flashpoint_claimed_slot=$2, inside_tip_district=$3, inside_tip_until=$4 WHERE id=$1',
+      [ch.id, fp.slot, tipDist.id, tipUntil],
+    );
+    ch.inside_tip_district = tipDist.id;
+    ch.inside_tip_until = tipUntil;
+    insideTip = { districtId: tipDist.id, districtName: tipDist.name, expiresAt: tipUntil.toISOString() };
+  } else {
+    await client.query('UPDATE characters SET flashpoint_claimed_slot=$2 WHERE id=$1', [ch.id, fp.slot]);
+  }
+  ch.flashpoint_claimed_slot = fp.slot;
+  await h.track(client, h.accountId, 'flashpoint_claim', { district: fp.districtId, tag: fp.tag, pay });
+  return {
+    ok: true,
+    flashpointClaimed: true,
+    slot: fp.slot,
+    districtId: fp.districtId,
+    districtName: fp.districtName,
+    title: fp.title,
+    surgePay: pay,
+    ...(insideTip ? { insideTip } : {}),
+  };
+}
+
+export async function workCellblockAngle(ch, client, h) {
+  if (!jailed(ch)) throw new GameError('free', 'You are on the outside — cellblock angles are for inmates.');
+  if (inHole(ch)) {
+    throw new GameError('hole', 'Solitary confinement — nobody talks through iron doors.');
+  }
+  const nowMs = Date.now();
+  const origUntilMs = new Date(ch.jail_until).getTime();
+  const row = (await client.query('SELECT cellblock_until FROM characters WHERE id=$1', [ch.id])).rows[0] || {};
+  if (row.cellblock_until) {
+    const prevMs = new Date(row.cellblock_until).getTime();
+    if (prevMs >= origUntilMs || prevMs > nowMs) {
+      throw new GameError('already_worked_cellblock', 'You already worked the cellblock rumor mill on this stretch.');
+    }
+  }
+  const leftMs = Math.max(0, origUntilMs - nowMs);
+  const cutMs = Math.max(1000, Math.floor(leftMs * FIRST_SESSION_GRACE.CELLBLOCK_SHAVE));
+  const nextJailUntil = new Date(nowMs + Math.max(0, leftMs - cutMs));
+  const shavedSeconds = Math.max(1, Math.round(cutMs / 1000));
+  ch.jail_until = nextJailUntil;
+  const others = DISTRICTS.filter((d) => d.id !== ch.loc);
+  const tipDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
+  const tipUntil = new Date(nowMs + CRIME_SYNERGY.INSIDE_TIP_MS);
+  await client.query(
+    'UPDATE characters SET cellblock_until=$2, inside_tip_district=$3, inside_tip_until=$4 WHERE id=$1',
+    [ch.id, nextJailUntil, tipDist.id, tipUntil],
+  );
+  ch.cellblock_until = nextJailUntil;
+  ch.inside_tip_district = tipDist.id;
+  ch.inside_tip_until = tipUntil;
+  await h.track(client, h.accountId, 'cellblock_work', { shavedSeconds, tipDistrict: tipDist.id });
+  return {
+    ok: true,
+    cellblockWorked: true,
+    shavedSeconds,
+    jailSecondsLeft: Math.max(0, Math.ceil((nextJailUntil.getTime() - nowMs) / 1000)),
+    insideTip: {
+      districtId: tipDist.id,
+      districtName: tipDist.name,
+      expiresAt: tipUntil.toISOString(),
+    },
   };
 }
 

@@ -100,7 +100,7 @@ const AGENT_TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, LangGraph).' },
@@ -113,6 +113,9 @@ const AGENT_TOOLS = Object.freeze([
         district: { type: 'string', description: 'For post_retainer: target district id.' },
         reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
+        heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
+        role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
+        openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
         operationId: { type: 'string' },
       },
     },
@@ -390,6 +393,25 @@ export function registerMcpHttp(app, { security, muse }) {
         }
         if (op === 'clear_rico') {
           const res = await injectApi('POST', '/v1/syndicate/rico/clear', { mode: args.mode || 'counsel_retainer' }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'flashpoint') {
+          const res = await injectApi('GET', '/v1/streets/flashpoint', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'claim_flashpoint') {
+          const res = await injectApi('POST', '/v1/streets/flashpoint/claim', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'cellblock') {
+          const res = await injectApi('POST', '/v1/syndicate/cellblock', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'standin_heist') {
+          const res = await injectApi('POST', `/v1/heists/${encodeURIComponent(args.heistId || '')}/standin`, {
+            ...(args.role !== undefined ? { role: args.role } : {}),
+            ...(args.openToAgents !== undefined ? { openToAgents: args.openToAgents } : {}),
+          }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         const res = await injectApi('GET', '/v1/syndicate', undefined, { bearer, ...ipCtx });

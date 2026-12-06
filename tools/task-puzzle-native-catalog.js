@@ -11,7 +11,7 @@ const blob=value=>crypto.createHash('sha1').update(`blob ${Buffer.byteLength(val
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 const fields=['relations','columns','constraints','indexes'];
 const shape=(value,keys)=>assert.deepEqual(Object.keys(value).sort(),[...keys].sort(),'Closed complete catalog shape');
-export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'3145435f1f660a6af3b9495f7bf0e577f326a3bd',sha256:'0d07ff05d44ec973f2d8a57eafbbcca63373a949bb8612c59d6a000db622a95a'});
+export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'c2884829f86d3e9e6d1883d000893afa5c259016',sha256:'8653f3a074eaeb3d1ab492849517e98b21b644a5165dd3fb80890d346548ceb5'});
 const counterDdl=`-- A durable crime occurrence, including failed attempts. Direct SQL prevents a
 -- stale character snapshot from clobbering it; prepared answers never bind to clocks.
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS crime_puzzle_revision BIGINT NOT NULL DEFAULT 0;
@@ -142,6 +142,18 @@ CREATE TABLE IF NOT EXISTS commission_ordinance_votes (
   PRIMARY KEY (week, gang_id)
 );
 `;
+const wave3Ddl=`
+-- Wave 3: guest recovery codes, public agent heist flag, cellblock micro-play, and district flashpoint surge.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS recovery_code_issued_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_accounts_recovery_code_hash ON accounts(recovery_code_hash);
+
+ALTER TABLE crew_heists ADD COLUMN IF NOT EXISTS open_to_agents BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS cellblock_until TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS flashpoint_claimed_slot BIGINT NOT NULL DEFAULT 0;
+`;
+export const TASK_PUZZLE_ACTUAL_TABLES=592;
 export function taskPuzzleCatalogSource(input){
   assert.equal(arguments.length,1);assert.equal(typeof input,'string');const current=input.replaceAll('\r\n','\n');
   assert(!current.includes('\r')&&(input===current||input===current.replaceAll('\n','\r\n')),'Whole uniform LF/CRLF only');
@@ -149,17 +161,18 @@ export function taskPuzzleCatalogSource(input){
   const predecessor=execFileSync('git',['--no-replace-objects','cat-file','blob',QUESTING_CATALOG_SOURCE.blob],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:32e6});
   const quest=questingCatalogSource(predecessor);
   const anchor='-- ── Indexes & integrity (audit hardening) — after all tables exist ──\n';assert.equal(predecessor.split(anchor).length,2);
-  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl,'Only the reviewed complete source hunks');
-  assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,592);
-  return freeze({current,predecessor,quest,actualTables:592,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
+  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl+wave3Ddl,'Only the reviewed complete source hunks');
+  assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,TASK_PUZZLE_ACTUAL_TABLES);
+  return freeze({current,predecessor,quest,actualTables:TASK_PUZZLE_ACTUAL_TABLES,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
 }
 const initial='id account_id name generation alive respect energy nerve health cash bank muscle cunning speed jail_until hosp_until loc path title streak checkin_day lc_crime ammo cb heat trade_rep gta_at gun vest shoot_cd_until busts lab crew crew_paid_at heist_at season minted season_kills honor npchit_at safe_until guard_price fade_limit poker_limit wash_used wash_at safehouse_used safehouse_at bust_used bust_at refill_used refill_at rwa_used rwa_at respec_at guarded_by guarded_until racket_credit_ms bank_credit_ms bank_intransit bank_intransit_at heat_exposure indicted_at retainer_until jury_bought witpro_until world_raid_at pen_safe_until hole_until pen_faction shank_at train_at mission_at street_action_at crew_sale_credit_ms welsher wanted_until envelope_until wire_until wire_tier disinfo_until active_at race_at port_used port_at contraband berths is_npc npc_seed last_accrued_at created_at'.split(' ');
 const trailing='shipment duel_elo duel_limit duel_at clue_at duel_style family_raid_at heist_loot lab_purity lab_yield lab_stealth path_at statuse_used statuse_at car_stolen_at trunk_robbed_at sabotaged_at paper_at lfg lfg_at seeking_mentor seeking_mentor_at bio aha_stage aha_rival aha_rival_name forged'.split(' ');
 const legacyInitial=initial.filter(name=>!['street_action_at','crew_sale_credit_ms'].includes(name));
 const pacingCols=['stim_used','stim_at','jump_at'];
 const wave2CharCols=['getaway_car_id','inside_tip_district','inside_tip_until','will_business_kind','drill_sharp_until'];
-const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision',...pacingCols,...wave2CharCols,'street_action_at','crew_sale_credit_ms'];
-export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols,...wave2CharCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols,...wave2CharCols],phase2:[...legacy],director:[...legacy]});
+const wave3CharCols=['cellblock_until','flashpoint_claimed_slot'];
+const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision',...pacingCols,...wave2CharCols,...wave3CharCols,'street_action_at','crew_sale_credit_ms'];
+export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols,...wave2CharCols,...wave3CharCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols,...wave2CharCols,...wave3CharCols],phase2:[...legacy],director:[...legacy]});
 const specs=freeze([
   ['id','text',true,null],['issue_order','bigint',true,"nextval('task_puzzles_issue_order_seq'::regclass)"],
   ['character_id','text',true,null],['scope','text',true,null],['target_id','text',true,null],['context_key','text',true,null],
@@ -170,30 +183,34 @@ const column=(table_name,column_name,ordinal,type,not_null,default_expression)=>
 const constraint=(table_name,name,type,definition,columns,flags)=>({table_name,name,type,validated:true,deferrable:false,deferred:false,definition,match_type:' ',update_action:' ',delete_action:' ',referenced_schema:null,referenced_table:null,columns,referenced_columns:[],...(flags?{no_inherit:['p','u','f'].includes(type),is_local:true,inheritance_count:0}:{})});
 const order=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.name<b.name?-1:a.name>b.name?1:0;
 const colOrder=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.ordinal-b.ordinal;
-const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at',...wave2CharCols]);
+const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at',...wave2CharCols,...wave3CharCols]);
 const overhaulTables=new Set(['agent_retainers','commission_ordinance_votes','gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants']);
 const extraTableCols={
   account_persistent:new Set(['ref_code','builder_name','builder_url','agent_framework','agent_policy','rico_seals','rico_cleared_season']),
+  accounts:new Set(['recovery_code_hash','recovery_code_issued_at']),
   businesses:new Set(['torched_until','torch_shield_until']),
   crew_heist_members:new Set(['committed_until']),
+  crew_heists:new Set(['open_to_agents']),
   gangs:new Set(['open_join']),
   goods_market_liquidity:new Set(['updated_at']),
   searches:new Set(['evaded','decoy_armed']),
 };
+export const TASK_PUZZLE_DELTA_RELATIONS=freeze(['characters','task_puzzles','task_puzzles_issue_order_seq',...Object.keys(extraTableCols),...overhaulTables]);
 const extraNotNullNames=new Set([
   'account_persistent_agent_policy_not_null',
   'account_persistent_rico_seals_not_null',
   'account_persistent_rico_cleared_season_not_null',
+  'crew_heists_open_to_agents_not_null',
   'gangs_open_join_not_null',
   'goods_market_liquidity_updated_at_not_null',
   'searches_evaded_not_null',
   'searches_decoy_armed_not_null',
 ]);
-const isCounter=row=>row.table_name==='characters'&&(extraCharCols.has(row.column_name)||['characters_crime_puzzle_revision_not_null','characters_stim_used_not_null'].includes(row.name)||row.columns?.some(col=>extraCharCols.has(col)));
+const isCounter=row=>row.table_name==='characters'&&(extraCharCols.has(row.column_name)||['characters_crime_puzzle_revision_not_null','characters_stim_used_not_null','characters_flashpoint_claimed_slot_not_null'].includes(row.name)||row.columns?.some(col=>extraCharCols.has(col)));
 const isOverhaulExisting=(field,row)=>{
   if(field==='columns')return !!extraTableCols[row.table_name]?.has(row.column_name);
   if(field==='constraints')return extraNotNullNames.has(row.name)||Boolean(extraTableCols[row.table_name]&&row.columns?.some(col=>extraTableCols[row.table_name].has(col)));
-  if(field==='indexes')return row.table_name==='account_persistent'&&row.name==='ux_account_persistent_ref_code';
+  if(field==='indexes')return (row.table_name==='account_persistent'&&row.name==='ux_account_persistent_ref_code')||(row.table_name==='accounts'&&row.name==='ux_accounts_recovery_code_hash');
   return false;
 };
 const isPuzzle=(field,row)=>field==='relations'
@@ -220,6 +237,7 @@ function expected(version,profile,flags){
   assert(version===16||version===18);assert(Object.hasOwn(TASK_PUZZLE_CHARACTER_PROFILES,profile));assert.equal(typeof flags,'boolean');
   const colAt=name=>TASK_PUZZLE_CHARACTER_PROFILES[profile].indexOf(name)+1;
   const acctBase=['fresh','upgrade585'].includes(profile)?89:88;
+  const accountsBase=['fresh','upgrade585'].includes(profile)?14:13;
   const bizBase=['fresh','upgrade585'].includes(profile)?19:18;
   const columns=[
     column('account_persistent','ref_code',acctBase,'text',false,null),
@@ -229,6 +247,8 @@ function expected(version,profile,flags){
     column('account_persistent','agent_policy',acctBase+4,'text',true,"'conservative_earner'::text"),
     column('account_persistent','rico_seals',acctBase+5,'integer',true,'0'),
     column('account_persistent','rico_cleared_season',acctBase+6,'integer',true,"'-1'::integer"),
+    column('accounts','recovery_code_hash',accountsBase,'text',false,null),
+    column('accounts','recovery_code_issued_at',accountsBase+1,'timestamp with time zone',false,null),
     ...overhaulSpecs.agent_retainers.map(([n,t,r,v],i)=>column('agent_retainers',n,i+1,t,r,v)),
     column('businesses','torched_until',bizBase,'timestamp with time zone',false,null),
     column('businesses','torch_shield_until',bizBase+1,'timestamp with time zone',false,null),
@@ -241,8 +261,11 @@ function expected(version,profile,flags){
     column('characters','inside_tip_until',colAt('inside_tip_until'),'timestamp with time zone',false,null),
     column('characters','will_business_kind',colAt('will_business_kind'),'text',false,null),
     column('characters','drill_sharp_until',colAt('drill_sharp_until'),'timestamp with time zone',false,null),
+    column('characters','cellblock_until',colAt('cellblock_until'),'timestamp with time zone',false,null),
+    column('characters','flashpoint_claimed_slot',colAt('flashpoint_claimed_slot'),'bigint',true,'0'),
     ...overhaulSpecs.commission_ordinance_votes.map(([n,t,r,v],i)=>column('commission_ordinance_votes',n,i+1,t,r,v)),
     column('crew_heist_members','committed_until',7,'timestamp with time zone',false,null),
+    column('crew_heists','open_to_agents',8,'boolean',true,'false'),
     ...overhaulSpecs.gang_invites.map(([n,t,r,v],i)=>column('gang_invites',n,i+1,t,r,v)),
     column('gangs','open_join',39,'boolean',true,'true'),
     column('goods_market_liquidity','updated_at',6,'timestamp with time zone',true,'now()'),
@@ -269,6 +292,7 @@ function expected(version,profile,flags){
   const idx=(table_name,name,keys,unique,primary)=>({table_name,name,definition:`CREATE ${unique?'UNIQUE ':''}INDEX ${name} ON $self.${table_name} USING btree (${keys})`,unique,primary,valid:true,ready:true,live:true,nulls_not_distinct:false,predicate:null});
   const indexes=[
     idx('account_persistent','ux_account_persistent_ref_code','ref_code',true,false),
+    idx('accounts','ux_accounts_recovery_code_hash','recovery_code_hash',true,false),
     idx('agent_retainers','agent_retainers_pkey','id',true,true),
     idx('agent_retainers','ix_agent_retainers_status','status, created_at',false,false),
     idx('commission_ordinance_votes','commission_ordinance_votes_pkey','week, gang_id',true,true),
@@ -312,10 +336,13 @@ export function taskPuzzleComparisonMetadata(metadata,version,profile,flags){
   const acctBase=['fresh','upgrade585'].includes(profile)?89:88;
   const acctOrdinals=[acctBase,acctBase+1,acctBase+2,acctBase+3,acctBase+4,acctBase+5,acctBase+6];
   const shiftAcct=o=>o-acctOrdinals.filter(e=>e<o).length;
+  const accountsBase=['fresh','upgrade585'].includes(profile)?14:13;
+  const accountsOrdinals=[accountsBase,accountsBase+1];
+  const shiftAccounts=o=>o-accountsOrdinals.filter(e=>e<o).length;
   const bizBase=['fresh','upgrade585'].includes(profile)?19:18;
   const bizOrdinals=[bizBase,bizBase+1];
   const shiftBiz=o=>o-bizOrdinals.filter(e=>e<o).length;
-  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'?{...row,ordinal:shiftOrdinal(row.ordinal)}:field==='columns'&&row.table_name==='account_persistent'?{...row,ordinal:shiftAcct(row.ordinal)}:field==='columns'&&row.table_name==='businesses'?{...row,ordinal:shiftBiz(row.ordinal)}:row)]));
+  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'?{...row,ordinal:shiftOrdinal(row.ordinal)}:field==='columns'&&row.table_name==='account_persistent'?{...row,ordinal:shiftAcct(row.ordinal)}:field==='columns'&&row.table_name==='accounts'?{...row,ordinal:shiftAccounts(row.ordinal)}:field==='columns'&&row.table_name==='businesses'?{...row,ordinal:shiftBiz(row.ordinal)}:row)]));
 }
 export function taskPuzzleComparisonConstraints(rows,version,includeNotNull,profile){
   assert(Array.isArray(rows));assert.equal(typeof includeNotNull,'boolean');
@@ -459,7 +486,7 @@ async function runTaskPuzzleNativeReferences(pool,endpoint,raw,operation){
   const freshProof=taskPuzzleCatalogProjection(current,baseline,version,'fresh',true),upgradeProof=taskPuzzleCatalogProjection(upgraded,baseline,version,'upgrade585',true);
   assert.deepEqual(freshProof.projectMetadata(current),upgradeProof.projectMetadata(upgraded),'Both independently validated profiles retain every585 field');
   priorQuest.verify(baseline);
-  if(operation==='caller-reference-comparison')return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:592,baselineTables:585,version,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false,
+  if(operation==='caller-reference-comparison')return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:TASK_PUZZLE_ACTUAL_TABLES,baselineTables:585,version,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false,
     scope:'independent-positive-current586-references',referenceDdl:{status:'not-run',owner:'test/enterprise-release-phase2-migration-catalog.js --postgres'}});
-  return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:592,baselineTables:585,version,puzzleDdlCausal,questDdlCausal,casinoDdlCausal,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false});
+  return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:TASK_PUZZLE_ACTUAL_TABLES,baselineTables:585,version,puzzleDdlCausal,questDdlCausal,casinoDdlCausal,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false});
 }

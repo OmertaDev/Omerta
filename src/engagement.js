@@ -33,12 +33,12 @@ const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
 // none that does not exist — the KNOWN_REASONS discipline. A new system whose events are missing
 // here fails CI rather than silently reading as dead.
 export const SYSTEMS = {
-  'streets / crime': ['crime_attempt'],
+  'streets / crime': ['crime_attempt', 'flashpoint_claim'],
   'the kitchen': ['deal', 'raid'],
   'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'bodyguard_hire', 'bodyguard_absorb'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
   'the dueling ladder': ['duel'],
-  'crew heists': ['heist_plan', 'heist_join', 'heist_fill', 'heist_score', 'heist_case', 'heist_fence', 'heist_rat', 'heist_commit', 'heist_kick'],
+  'crew heists': ['heist_plan', 'heist_join', 'heist_fill', 'heist_standin', 'heist_score', 'heist_case', 'heist_fence', 'heist_rat', 'heist_commit', 'heist_kick'],
   'clue scrolls': ['clue_casket'],
   'the family': ['gang_foundation', 'gang_seal', 'gang_charter'],
   'the commission': ['commission_vote', 'commission_veto', 'commission_proposal', 'commission_override', 'ticker_vote', 'ordinance_vote'],
@@ -60,7 +60,7 @@ export const SYSTEMS = {
   'street races': ['race'],
   'the stable': ['stable_buy', 'stable_train', 'stable_circuit', 'stable_race', 'stable_breed', 'stable_stakes'],
   'the law': ['rico', 'indicted', 'flip', 'envelope'],
-  'the pen': ['pen_break', 'pen_break_plan', 'pen_break_join', 'pen_break_rat', 'pen_coop_break', 'pen_faction_join'],
+  'the pen': ['pen_break', 'pen_break_plan', 'pen_break_join', 'pen_break_rat', 'pen_coop_break', 'pen_faction_join', 'cellblock_work'],
   'the wire': ['wiretap', 'wire_sub', 'wire_sweep', 'wire_trace', 'wire_dossier', 'wire_disinfo',
     'wire_informant', 'wire_watch', 'wire_watch_cancel', 'intel_peek'],
   'secrets': ['secret_exposed', 'hush_paid'],

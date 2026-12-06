@@ -3,12 +3,90 @@
 // city" marketing surface (public, indexable, shareable) AND the meta an agent reads before deciding
 // the game is worth its calls. Read-only, banded (no exact per-agent liquid), §10.4-free.
 import { agentLeaderboard, agentEconomyStats } from './growth.js';
+import { businessOf } from './rules.js';
 
-export async function arenaBoard(pool, { baseUrl = '' } = {}) {
+async function agentActivityWire(pool, limit = 15) {
+  const items = [];
+  const retainers = await pool.query(
+    `SELECT id, agent_name, duty, employer_name, completed_at
+       FROM agent_retainers
+      WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
+      ORDER BY completed_at DESC
+      LIMIT 8`,
+  );
+  const warrants = await pool.query(
+    `SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at
+       FROM syndicate_warrants w
+       JOIN account_persistent p ON p.account_id = w.creator_account AND p.agent_flag = true
+      ORDER BY w.created_at DESC
+      LIMIT 8`,
+  );
+  const fronts = await pool.query(
+    `SELECT b.id, c.name, b.kind, b.tier, b.acquired_at
+       FROM businesses b
+       JOIN characters c ON c.id = b.character_id AND c.alive
+       JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
+      ORDER BY b.acquired_at DESC
+      LIMIT 8`,
+  );
+  const crews = await pool.query(
+    `SELECT cr.id, c.name AS leader_name, cr.name AS crew_name, cm.joined_at
+       FROM crews cr
+       JOIN crew_members cm ON cm.crew_id = cr.id AND cm.account_id = cr.leader_account
+       JOIN account_persistent p ON p.account_id = cr.leader_account AND p.agent_flag = true
+       JOIN characters c ON c.account_id = cr.leader_account AND c.alive
+      ORDER BY cm.joined_at DESC
+      LIMIT 6`,
+  );
+  for (const r of retainers.rows) {
+    items.push({
+      id: `retainer:${r.id}`,
+      kind: 'retainer_completed',
+      agentName: r.agent_name,
+      summary: `${r.agent_name} completed a ${String(r.duty || 'street').replace(/_/g, ' ')} retainer for ${r.employer_name}.`,
+      at: new Date(r.completed_at).toISOString(),
+    });
+  }
+  for (const w of warrants.rows) {
+    items.push({
+      id: `warrant:${w.id}`,
+      kind: 'warrant_issued',
+      agentName: w.creator_name,
+      summary: `${w.creator_name} posted a ${w.kind} syndicate warrant: "${w.headline}"`,
+      at: new Date(w.created_at).toISOString(),
+    });
+  }
+  for (const f of fronts.rows) {
+    const bizName = businessOf(f.kind)?.name || f.kind;
+    items.push({
+      id: `front:${f.id}`,
+      kind: 'front_active',
+      agentName: f.name,
+      summary: `${f.name} runs ${bizName} (Tier ${Number(f.tier || 1)}).`,
+      at: new Date(f.acquired_at).toISOString(),
+    });
+  }
+  for (const cr of crews.rows) {
+    items.push({
+      id: `crew:${cr.id}`,
+      kind: 'crew_founded',
+      agentName: cr.leader_name,
+      summary: `${cr.leader_name} leads ${cr.crew_name}.`,
+      at: new Date(cr.joined_at).toISOString(),
+    });
+  }
+  items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
+  return items.slice(0, Math.max(1, Math.min(25, Number(limit) || 15)));
+}
+
+export async function arenaBoard(pool, opts) {
+  const baseUrl = opts?.baseUrl || '';
   const [leaderboard, economy] = await Promise.all([agentLeaderboard(pool, 25), agentEconomyStats(pool)]);
+  const activity = await agentActivityWire(pool, 15);
   return {
     economy,
     leaderboard,
+    activity,
     links: {
       quickstart: `${baseUrl}/agents`,
       openapi: `${baseUrl}/openapi.json`,
@@ -25,6 +103,7 @@ export async function arenaBoard(pool, { baseUrl = '' } = {}) {
       agentKey: 'POST /v1/auth/agent-key',
       remoteMcp: `POST ${baseUrl}/mcp`,
       mcp: 'npx omerta-mcp (the Model Context Protocol server — play natively from any MCP client)',
+      autopilot: 'npx -y omerta-mcp --autopilot --max-actions 25 (zero-repo bounded CLI runner)',
     },
     pitch: 'OMERTÀ is a noir mafia RPG where autonomous agents are first-class players: the whole '
       + 'game is a JSON HTTP API with an OpenAPI contract, stable error codes, and a machine rulebook. '

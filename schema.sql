@@ -9947,3 +9947,13 @@ CREATE TABLE IF NOT EXISTS commission_ordinance_votes (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (week, gang_id)
 );
+
+-- Wave 3: guest recovery codes, public agent heist flag, cellblock micro-play, and district flashpoint surge.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS recovery_code_issued_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_accounts_recovery_code_hash ON accounts(recovery_code_hash);
+
+ALTER TABLE crew_heists ADD COLUMN IF NOT EXISTS open_to_agents BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS cellblock_until TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS flashpoint_claimed_slot BIGINT NOT NULL DEFAULT 0;

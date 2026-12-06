@@ -2034,6 +2034,25 @@ async function seedLists() {
     `INSERT INTO vouchers (id, account_id, kind, amount, nonce, to_address, deadline, status)
      VALUES ($1,$2,'omr',12,990001,'0x00000000000000000000000000000000000000aa',9999999999,'queued') ON CONFLICT DO NOTHING`,
     [crypto.randomUUID(), acct]));
+  await trySeed('syndicate warrant', () => si('POST', '/v1/syndicate/warrants', token, { kind: 'crew', headline: 'Mirror crew recruitment call' }));
+  await trySeed('agent retainer', async () => {
+    await q("UPDATE characters SET jail_until=NULL, safe_until=NULL, cash=GREATEST(cash, 200000) WHERE id=$1", [charId]);
+    await si('POST', '/v1/syndicate/retainers', token, { duty: 'patrol_turf', district: 'neon', reward: 5000 });
+  });
+  await trySeed('commission ordinance vote', async () => {
+    const gm = (await q('SELECT gang_id FROM gang_members WHERE character_id=$1', [charId])).rows[0];
+    if (gm?.gang_id) {
+      const { weekOf } = await import('../src/rules.js');
+      await q(
+        "INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing) VALUES ($1,$2,'harbor_accord',100) ON CONFLICT DO NOTHING",
+        [weekOf(), gm.gang_id],
+      );
+    }
+  });
+  await trySeed('manhunt active tail', async () => {
+    await q('UPDATE characters SET cunning=GREATEST(cunning, 30) WHERE id=$1', [charId]);
+    await q('INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING', [two, charId]);
+  });
   // Warm the LAZY single-use param fixtures before the jail below — they memoize at first use,
   // which is now after seedLists, and a jailed fixture can't open a ring table or place a call.
   // (Back to neon first: the boat seed above left the fixture at the docks, and the ring is a den game.)
@@ -2321,6 +2340,8 @@ const REVIEWED_NOT_ENFORCED = new Map([
   ['canClaim', 'action gate — Street Deeds claim control (renderDeeds), shown only when true (one deed per account).'],
   ['canUpgrade', 'singleton deed upgrade gate — renderDeeds disables the control and explains unmet ownership, renown, gameplay or balance requirements; tools/public-ui.js drives both disabled and eligible states.'],
   ['canExtract', 'action gate — the Street Deed on-chain extract button (renderDeeds chainCard), shown only when true (made + wallet-linked + unlisted + chain configured); the reason is disclosed when false.'],
+  ['canSweep', 'singleton syndicate rounds gate — renderEmpire disables #emp-rounds-go when false and discloses safe front, tribute, and family turf counts.'],
+  ['canClear', 'singleton federal RICO defense gate — renderLaw disables [data-ricomode] buttons when false and discloses exposure % and days until the sweep window.'],
   // THE PAYROLL (/v1/payroll) — the one-page obligations surface. Its `owed`/`cold`/`coldSeconds`
   // ride the ENFORCED names; these three are its display companions:
   ['canPay', 'THE PAYROLL per-row pay gate (family rows are boss/underboss-only) — the renderer gates the pay button on it and the till enforces regardless; the row itself is always shown (you should know the family\'s books).'],

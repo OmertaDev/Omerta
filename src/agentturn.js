@@ -10,8 +10,8 @@ import { planCommittedCargo } from './courierjobs.js';
 import { chooseStorefrontPurchase } from './storefrontfulfillment.js';
 import { depotState, depotPilotEnabled, DEPOT } from './depot.js';
 import { deliveryBoard, deliveryIntakeEnabled, DELIVERY } from './delivery.js';
-import { BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, M3, PACING, drugOf, goodPriceOf, goodMinLevelOf, kitchenOf, levelOf, rankIdxOf, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.js';
-import { view } from './game.js';
+import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, M3, PACING, UNDERWORLD, carOf, drugOf, flashpointOf, goodPriceOf, goodMinLevelOf, heistJobOf, kitchenOf, levelOf, rankIdxOf, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.js';
+import { healCostOf, npcMult, view } from './game.js';
 import { opportunityBoard } from './opportunities.js';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
 import { chainConfig } from './chain.js';
@@ -411,7 +411,7 @@ function convoyPlans(ch, sheet, owned, board) {
 }
 
 async function businessActions(db, ch) {
-  if (safeHoused(ch)) return [];
+  if (safeHoused(ch)) return { actions: [], safeFrontPending: 0, hotFrontCount: 0 };
   const owned = await businessesOf(db, ch.id);
   const actions = [];
   const cash = Number(ch.cash), owed = owned.reduce((sum, front) => sum + Number(front.upkeepOwed), 0);
@@ -451,10 +451,11 @@ async function businessActions(db, ch) {
       risk: { level: 'medium', requiresActiveCollection: true },
     }, { cash: -next.cost, confidence: 1, basis: 'Immediate upgrade cost without spending uncertain pending income; positive projected net hourly gain and one day upkeep reserve.' }));
   }
-  const fronts = owned.filter((front) => !front.cold && Number(front.pending) > 0);
+  const fronts = owned.filter((front) => !front.cold && !front.torched && Number(front.pending) > 0);
   const pending = fronts.reduce((sum, front) => sum + Number(front.pending), 0);
-  if (pending <= 0) return actions;
   const hot = fronts.filter((front) => front.raidRisk);
+  const safeFrontPending = fronts.filter((front) => !front.raidRisk).reduce((sum, front) => sum + Number(front.pending), 0);
+  if (pending <= 0) return { actions, safeFrontPending: 0, hotFrontCount: 0 };
   const riskAdjustment = hot.length ? 0.5 : 1;
   actions.push(valued({
     id: 'business:collect', kind: 'business_collect', label: 'Collect all business income',
@@ -468,7 +469,7 @@ async function businessActions(db, ch) {
       ? 'Live pending take discounted 50% because at least one front is currently raid-eligible.'
       : 'Live server-computed pending take across operating fronts.',
   }));
-  return actions;
+  return { actions, safeFrontPending, hotFrontCount: hot.length };
 }
 
 function depotActions(ch, depot) {
@@ -498,25 +499,30 @@ function depotActions(ch, depot) {
     basis: 'Commits business cash to supplier escrow within owner-set terms; the listing fee is an expense and future customer demand is uncommitted.' })];
 }
 async function territoryActions(db, ch, owned) {
-  if (!owned.gangId || safeHoused(ch)) return [];
+  if (!owned.gangId || safeHoused(ch)) return { actions: [], safeTerritoryPending: 0 };
   const operations = (await territoryOf(db, owned.gangId))
     .filter((operation) => !operation.cold && Number(operation.pending) > 0);
   const pending = operations.reduce((sum, operation) => sum + Number(operation.pending), 0);
-  if (pending <= 0) return [];
+  if (pending <= 0) return { actions: [], safeTerritoryPending: 0 };
   const hot = operations.filter((operation) => operation.raidRisk);
+  const safeTerritoryPending = operations.filter((operation) => !operation.raidRisk)
+    .reduce((sum, operation) => sum + Number(operation.pending), 0);
   const riskAdjustment = hot.length ? 0.5 : 1;
-  return [valued({
-    id: 'territory:collect', kind: 'territory_collect', label: 'Collect family territory income',
-    method: 'POST', path: '/v1/territory/collect', body: {}, executable: true,
-    cost: {}, reward: { treasury: { pending } },
-    risk: { level: hot.length ? 'high' : 'low', raidRiskDistricts: hot.map((operation) => operation.district) },
-  }, {
-    treasury: pending * riskAdjustment,
-    confidence: hot.length ? 0.35 : 1,
-    basis: hot.length
-      ? 'Live family-treasury take discounted 50% because at least one operation is raid-eligible.'
-      : 'Live server-computed pending take into the family treasury.',
-  })];
+  return {
+    actions: [valued({
+      id: 'territory:collect', kind: 'territory_collect', label: 'Collect family territory income',
+      method: 'POST', path: '/v1/territory/collect', body: {}, executable: true,
+      cost: {}, reward: { treasury: { pending } },
+      risk: { level: hot.length ? 'high' : 'low', raidRiskDistricts: hot.map((operation) => operation.district) },
+    }, {
+      treasury: pending * riskAdjustment,
+      confidence: hot.length ? 0.35 : 1,
+      basis: hot.length
+        ? 'Live family-treasury take discounted 50% because at least one operation is raid-eligible.'
+        : 'Live server-computed pending take into the family treasury.',
+    })],
+    safeTerritoryPending,
+  };
 }
 
 function loanPlans(ch, board) {
@@ -596,7 +602,121 @@ function organizationPlans(board, ch, policy) {
   };
 }
 
-async function syndicateActions(db, ch, policy, acct = null) {
+function progressionActions(ch, owned, policy) {
+  const out = [];
+  const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
+  const cash = Number(ch.cash || 0);
+  if (jailed(ch)) {
+    if (cash >= reserve && coolLeft(ch.jail_until) >= 6 && coolLeft(ch.cellblock_until) <= 0) {
+      out.push(valued({
+        id: 'cellblock:work', kind: 'cellblock_work', label: 'Work a cellblock rumor & lock drill',
+        method: 'POST', path: '/v1/syndicate/cellblock', body: {}, executable: true,
+        cost: {}, reward: { jailReductionPct: 25, insideTipBonusPct: 18 }, risk: { level: 'none' },
+      }, { respect: 1.5, confidence: 1, basis: 'Shaves 25% off active jail time and extracts a 15-minute district Inside Tip (+18% crime pay) at zero cost.' }));
+    }
+    return out;
+  }
+  if (safeHoused(ch) || cash < reserve) return out;
+  if (Number(ch.health) <= 75) {
+    const docBill = healCostOf(ch, owned);
+    if (docBill > 0 && cash - docBill >= reserve) {
+      const missingHp = Math.max(1, 100 - Math.floor(Number(ch.health)));
+      out.push(valued({
+        id: 'hospital:heal', kind: 'hospital_heal', label: `Visit the Doc (+${missingHp} HP)`,
+        method: 'POST', path: '/v1/heal', body: {}, executable: true,
+        cost: { cash: docBill }, reward: { healthRestored: missingHp }, risk: { level: 'none' },
+      }, { cash: -docBill, liability: Math.max(docBill * 1.15, missingHp * 22), confidence: 1,
+        basis: 'Exact Doc bill restores full health and protects pocket cash and character lineage.' }));
+    }
+  }
+  if (hospitalized(ch)) return out;
+  const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
+  if (Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
+    const stat = ['cunning', 'speed', 'muscle'].sort((a, b) => Number(ch[a] || 0) - Number(ch[b] || 0))[0];
+    out.push(valued({
+      id: `gym:train:${stat}`, kind: 'gym_train', label: `Train ${stat} at the gym`,
+      method: 'POST', path: `/v1/train/${stat}`, body: {}, executable: true,
+      cost: { energy: PACING.TRAIN_ENERGY }, reward: { stat, permanentGain: true }, risk: { level: 'none' },
+    }, { respect: 1.5, confidence: 0.9,
+      basis: 'Spends idle gym energy on permanent stat progression (cunning/speed/muscle) so higher-tier crimes and missions unlock instead of stalling at L1.' }));
+  }
+  if (!ch.getaway_car_id) {
+    const cleanRide = (owned?.cars || []).find((c) => !c.listed && !c.pledged && !c.minted_onchain
+      && c.race_limit == null && !c.pink_slip && Number(c.dmg || 0) < 80);
+    if (cleanRide) {
+      const rideName = carOf(cleanRide.model_id)?.name || cleanRide.model_id;
+      out.push(valued({
+        id: `garage:getaway:${cleanRide.id}`, kind: 'garage_getaway', label: `Stage ${rideName} as getaway car`,
+        method: 'POST', path: `/v1/garage/${cleanRide.id}/getaway`, body: {}, executable: true,
+        cost: {}, reward: { crimeSuccessBonusPct: 4, bustJailReductionPct: 35 }, risk: { level: 'low' },
+      }, { respect: 1.2, confidence: 0.95,
+        basis: 'Stages an unreserved garage ride as getaway car (+4% crime odds and -35% bust time on L10+ scores) at zero cash cost.' }));
+    }
+  }
+  const beater = ASSETS.find((a) => a.id === 'beater');
+  if (beater && !(owned?.assets || []).includes(beater.id)) {
+    const beaterCost = beater.price + Math.ceil(beater.price * 0.01) * 2;
+    if (cash - beaterCost >= reserve + 2500) {
+      out.push(valued({
+        id: 'shop:asset:beater', kind: 'shop_buy_asset', label: `Buy ${beater.name} (+${beater.cargo} trunk, +${beater.boost} speed)`,
+        method: 'POST', path: `/v1/assets/${beater.id}/buy`, body: {}, executable: true,
+        cost: { cash: beaterCost }, reward: { cargoBonus: beater.cargo, statBonus: { [beater.stat]: beater.boost } }, risk: { level: 'none' },
+      }, { cash: -beaterCost, inventory: Math.floor(beater.price * 0.8), respect: 2, confidence: 0.9,
+        basis: 'Expands trunk capacity and speed using surplus pocket cash while preserving 80% liquidation value.' }));
+    }
+  }
+  const starterGun = GUNS[0];
+  if (starterGun && !(owned?.guns || []).length && Number(ch.cb || 0) >= starterGun.crates) {
+    const gunPrice = Math.floor(starterGun.cash * npcMult({ owned }, 'armorer', 1, UNDERWORLD.FX.GUN_MULT));
+    if (cash - gunPrice >= reserve + 2500) {
+      out.push(valued({
+        id: `shop:gun:${starterGun.id}`, kind: 'shop_buy_gun', label: `Buy ${starterGun.name} (+${starterGun.fp} firepower)`,
+        method: 'POST', path: `/v1/armory/gun/${starterGun.id}/buy`, body: {}, executable: true,
+        cost: { cash: gunPrice, cb: starterGun.crates }, reward: { firepower: starterGun.fp, autoEquip: true }, risk: { level: 'none' },
+      }, { cash: -gunPrice, inventory: gunPrice, respect: 1.5, confidence: 0.9,
+        basis: 'Equips starter iron required for firepower-gated Family missions.' }));
+    }
+  }
+  if ((owned?.guns || []).length > 0 && Number(ch.ammo || 0) < 25 && cash - 2000 >= reserve + 2500) {
+    out.push(valued({
+      id: 'shop:ammo', kind: 'shop_buy_ammo', label: 'Buy 50 rounds of ammunition',
+      method: 'POST', path: '/v1/armory/ammo', body: {}, executable: true,
+      cost: { cash: 2000 }, reward: { ammo: 50 }, risk: { level: 'none' },
+    }, { cash: -2000, inventory: 1850, respect: 1, confidence: 0.9,
+      basis: 'Stocks baseline ammunition for self-defense and mission readiness from surplus cash.' }));
+  }
+  const fp = flashpointOf();
+  if (Number(ch.flashpoint_claimed_slot || 0) < fp.slot) {
+    const lvl = levelOf(Number(ch.respect));
+    const surgeCash = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
+    const workedWindow = Boolean(ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+    if (ch.loc === fp.districtId && workedWindow) {
+      out.push(valued({
+        id: 'flashpoint:claim', kind: 'flashpoint_claim', label: `Claim ${fp.title} Flashpoint surge`,
+        method: 'POST', path: '/v1/streets/flashpoint/claim', body: {}, executable: true,
+        cost: {}, reward: { cash: { gross: surgeCash, net: surgeCash } },
+        risk: { level: 'none' },
+      }, { cash: surgeCash, confidence: 1,
+        basis: 'Guaranteed once-per-2h-window Flashpoint surge payout after working a street job in the active district.' }));
+    } else if (ch.loc !== fp.districtId
+      && Number(ch.nerve) >= 2
+      && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY
+      && cash - CONSTANTS.TRAVEL_COST >= reserve
+      && surgeCash > CONSTANTS.TRAVEL_COST * 2) {
+      out.push(valued({
+        id: `flashpoint:travel:${fp.districtId}`, kind: 'flashpoint_travel',
+        label: `Travel to ${fp.districtName} for ${fp.title}`,
+        method: 'POST', path: `/v1/travel/${fp.districtId}`, body: {}, executable: true,
+        cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY },
+        reward: { unlocksFlashpointCash: surgeCash }, risk: { level: 'low' },
+      }, { cash: Math.round((surgeCash - CONSTANTS.TRAVEL_COST) * 0.25), confidence: 0.8,
+        basis: 'Travels to the active 2-hour Flashpoint district so the next street job unlocks its surge payout and +20% Inside Tip drop rate.' }));
+    }
+  }
+  return out;
+}
+
+async function syndicateActions(db, ch, policy, acct = null, roundsSummary = {}) {
   const out = [];
   const row = (await db.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [ch.account_id])).rows[0];
   const pending = Math.max(0, Math.floor(Number(row?.pending_cash || 0)));
@@ -606,6 +726,23 @@ async function syndicateActions(db, ch, policy, acct = null) {
       method: 'POST', path: '/v1/syndicate/claim', body: {}, executable: true,
       cost: {}, reward: { cash: { gross: pending, net: pending } }, risk: { level: 'none' },
     }, { cash: pending, confidence: 1, basis: 'Exact accrued street-tax rebate from qualified recruits.' }));
+  }
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && Number(ch.energy) >= 4) {
+    const safeFront = Math.max(0, Math.floor(Number(roundsSummary.safeFrontPending || 0)));
+    const safeTerr = Math.max(0, Math.floor(Number(roundsSummary.safeTerritoryPending || 0)));
+    const hotCount = Number(roundsSummary.hotFrontCount || 0);
+    const streams = [safeFront > 0, pending > 0, safeTerr > 0].filter(Boolean).length;
+    if ((streams >= 2 || (safeFront > 0 && hotCount > 0)) && (safeFront + pending + safeTerr) >= 100) {
+      const vig = Math.ceil((safeFront + pending) * 0.03);
+      const netPersonal = Math.max(0, safeFront + pending - vig);
+      out.push(valued({
+        id: 'syndicate:rounds', kind: 'syndicate_rounds', label: 'Run the Rounds (safe fronts + tribute + turf)',
+        method: 'POST', path: '/v1/syndicate/rounds', body: { safeOnly: true }, executable: true,
+        cost: { energy: 4 }, reward: { cash: { net: netPersonal, vig }, treasury: safeTerr },
+        risk: { level: 'low', skipsRaidHotFronts: true },
+      }, { cash: netPersonal, treasury: safeTerr, liability: hotCount > 0 ? Math.round(safeFront * 0.25) : 50, confidence: 1,
+        basis: 'Sweeps safe operating fronts, syndicate tribute, and safe family turf in one 4-energy turn while skipping raid-hot venues.' }));
+    }
   }
   if (acct?.agent_flag && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
     const retainers = (await db.query(
@@ -636,6 +773,55 @@ async function syndicateActions(db, ch, policy, acct = null) {
           cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY },
           reward: { unlocksRetainerCash: reward }, risk: { level: 'low' },
         }, { cash: Math.round((reward - CONSTANTS.TRAVEL_COST) * 0.5), confidence: 0.75, basis: 'Two-step travel toward escrowed agent retainer; refresh before fulfilling.' }));
+      }
+    }
+    if (coolLeft(ch.heist_at) <= 0) {
+      const activeHeist = (await db.query(
+        `SELECT h.id, h.job, h.created_at, m.role, m.committed_until
+           FROM crew_heist_members m
+           JOIN crew_heists h ON h.id = m.heist_id
+          WHERE m.character_id = $1 AND h.status = 'planning'
+          LIMIT 1`,
+        [ch.id],
+      )).rows[0];
+      if (activeHeist && Date.now() - new Date(activeHeist.created_at).getTime() <= HEIST_PLAN_TTL_MS) {
+        if (!activeHeist.committed_until || new Date(activeHeist.committed_until).getTime() <= Date.now()) {
+          out.push(valued({
+            id: `heist:commit:${activeHeist.id}`, kind: 'heist_commit',
+            label: `Commit ${activeHeist.role} role on Crew Heist`,
+            method: 'POST', path: `/v1/heists/${activeHeist.id}/commit`, body: {}, executable: true,
+            cost: {}, reward: { roleCommitted: activeHeist.role }, risk: { level: 'medium' },
+          }, { respect: 6, confidence: 0.9, basis: 'Locks in your assigned Crew Heist seat so the leader can execute the score.' }));
+        }
+      } else if (!activeHeist && levelOf(Number(ch.respect)) >= 15) {
+        const openHeists = (await db.query(
+          `SELECT id, job, created_at
+             FROM crew_heists
+            WHERE status = 'planning' AND open_to_agents = true AND leader_character <> $1
+            ORDER BY created_at DESC
+            LIMIT 3`,
+          [ch.id],
+        )).rows;
+        const lvl = levelOf(Number(ch.respect));
+        const pulled = Number(acct?.heists_pulled || 0);
+        for (const hRow of openHeists) {
+          if (Date.now() - new Date(hRow.created_at).getTime() > HEIST_PLAN_TTL_MS) continue;
+          const job = heistJobOf(hRow.job);
+          if (!job || job.rateBps || lvl < job.lvl || (job.minPulled && pulled < job.minPulled)) continue;
+          const taken = (await db.query('SELECT role FROM crew_heist_members WHERE heist_id = $1', [hRow.id])).rows.map((r) => r.role);
+          if (taken.length >= job.crew) continue;
+          const openRole = job.roles.find((r) => !taken.includes(r));
+          if (!openRole) continue;
+          const estShare = Math.round((((job.pay?.[0] || 0) + (job.pay?.[1] || 0)) / 2) * (job.base || 0.5) / Math.max(2, job.crew));
+          out.push(valued({
+            id: `heist:join:${hRow.id}:${openRole}`, kind: 'heist_join',
+            label: `Join open Crew Heist (${job.name}) as ${openRole}`,
+            method: 'POST', path: `/v1/heists/${hRow.id}/join`, body: { role: openRole }, executable: true,
+            cost: {}, reward: { role: openRole, estimatedShare: estShare }, risk: { level: 'medium' },
+          }, { cash: estShare, respect: 4, confidence: 0.65,
+            basis: 'Fills an explicitly agent-invited Crew Heist seat at zero upfront stake.' }));
+          break;
+        }
       }
     }
   }
@@ -729,7 +915,9 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
   const rewards = await rewardActions(db, ch, acct, owned);
   const exploration = await exploreBoard(db, ch, acct, owned, { onlineAccounts });
   const crime = crimePlan(ch, owned);
-  const passive = [...await businessActions(db, ch), ...await territoryActions(db, ch, owned)];
+  const businessState = await businessActions(db, ch);
+  const territoryState = await territoryActions(db, ch, owned);
+  const passive = [...businessState.actions, ...territoryState.actions];
   const depot = await depotState(db, ch, { acct, owned });
   const commitments = await deliveryBoard(db, ch);
   const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage);
@@ -830,8 +1018,13 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState);
   const loans = loanPlans(ch, loanBoardState);
   const organization = organizationPlans(crewBoardState, ch, activePolicy);
-  const syndicate = await syndicateActions(db, ch, activePolicy, acct);
-  const actions = rankActions([...rewards, ...syndicate, ...passive, ...marketActions(ch, owned, opportunities.opportunities),
+  const syndicate = await syndicateActions(db, ch, activePolicy, acct, {
+    safeFrontPending: businessState.safeFrontPending,
+    hotFrontCount: businessState.hotFrontCount,
+    safeTerritoryPending: territoryState.safeTerritoryPending,
+  });
+  const progression = progressionActions(ch, owned, activePolicy);
+  const actions = rankActions([...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions,
     ...restock
       .filter((c) => c.action.kind !== 'restock_travel' || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)

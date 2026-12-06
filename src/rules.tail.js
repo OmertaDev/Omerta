@@ -6248,3 +6248,61 @@ export const COMMISSION_ORDINANCES = Object.freeze([
 ]);
 
 export const ordinanceOf = (id) => COMMISSION_ORDINANCES.find((o) => o.id === id) || null;
+
+// Wave 3: 2-hour rotating District Flashpoints, First-Session Grace, and Heist Specialist Stand-Ins.
+export const FLASHPOINT = Object.freeze({
+  WINDOW_MS: 2 * 3600 * 1000,
+  SURGE_BASE: 2500,
+  SURGE_PER_LVL: 350,
+  SURGE_CAP: 25000,
+  INSIDE_TIP_BONUS_P: 0.20,
+});
+
+const FLASHPOINT_HEADLINES = Object.freeze([
+  Object.freeze({ tag: 'smugglers_tide', title: "Smugglers' Tide", summary: 'Offshore launches are unloading crates while the harbor patrol changes shift.' }),
+  Object.freeze({ tag: 'payroll_rush', title: 'Payroll Rush', summary: 'Armored couriers and back-room runners are moving heavy envelopes across the avenue.' }),
+  Object.freeze({ tag: 'velvet_hour', title: 'High-Roller Velvet Hour', summary: 'Speakeasy tills are overflowing and local crews are hiring muscle on sight.' }),
+  Object.freeze({ tag: 'numbers_surge', title: 'Numbers Surge', summary: 'Policy banks are settling the evening slips in cash before the Bureau sweep.' }),
+  Object.freeze({ tag: 'night_market', title: 'Night Market Run', summary: 'Unmarked trucks and fences are clearing hot merchandise at street corners.' }),
+  Object.freeze({ tag: 'walkout_chaos', title: 'Precinct Shift Walkout', summary: 'Beat cops are tied up across town — street crews own the block for two hours.' }),
+]);
+
+export function flashpointOf(now = Date.now()) {
+  const ts = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
+  const slot = Math.floor(ts / FLASHPOINT.WINDOW_MS);
+  let h = 2166136261 >>> 0;
+  const seed = `omerta:flashpoint:v1:${slot}`;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  const dist = DISTRICTS[h % DISTRICTS.length] || DISTRICTS[0];
+  const theme = FLASHPOINT_HEADLINES[(h >>> 4) % FLASHPOINT_HEADLINES.length] || FLASHPOINT_HEADLINES[0];
+  const startsAt = slot * FLASHPOINT.WINDOW_MS;
+  const endsAt = startsAt + FLASHPOINT.WINDOW_MS;
+  return {
+    slot,
+    districtId: dist.id,
+    districtName: dist.name,
+    tag: theme.tag,
+    title: `${dist.name}: ${theme.title}`,
+    summary: theme.summary,
+    surgeBase: FLASHPOINT.SURGE_BASE,
+    surgePerLevel: FLASHPOINT.SURGE_PER_LVL,
+    surgeCap: FLASHPOINT.SURGE_CAP,
+    startsAt: new Date(startsAt).toISOString(),
+    endsAt: new Date(endsAt).toISOString(),
+    remainingSeconds: Math.max(1, Math.ceil((endsAt - ts) / 1000)),
+  };
+}
+
+export const FIRST_SESSION_GRACE = Object.freeze({
+  MAX_LEVEL: 10,
+  JAIL_MULT: 0.5,
+  CELLBLOCK_SHAVE: 0.25,
+});
+
+export const HEIST_STANDIN = Object.freeze({
+  MIN_FEE: 15000,
+  STAKE_MULT: 0.5,
+});

@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, bumpMastery, gainRespect } from './game.js';
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
-         HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE,
+         HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN,
          CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, usd, businessOf , coolLeft, coolWait } from './rules.js';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.js';
 import { hasActivePrecisionLockTool } from './syndicate.js';
@@ -160,6 +160,74 @@ export async function fillHeist(ch, heistId, wantRole, client, h) {
   await h.track(client, ch.account_id, 'heist_fill', { job: job.id, role });
   return { ok: true, id: heistId, job: job.id, name: job.name, role, hired: true, fee: HEIST_FILL_FEE,
            crew: members.length + 1, crewMax: job.crew, crewNeeded: job.crew - members.length - 1 };
+}
+
+// STAND-IN / OPEN TO AGENTS — Wave 3 P3: lets a leader either open their planning heist to public
+// autonomous agents (`openToAgents: true/false`, ordinary jobs only) OR hire a specialist NPC stand-in
+// (`hired = true`, `committed_until = +6h`, forfeits pot share so §10.4 mints $0 to NPCs) beyond the
+// single cheap `fillHeist` hand, priced at a steep specialist fee so real humans/agents remain +EV.
+export async function standInHeist(ch, heistId, body, client, h) {
+  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
+  if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader manages crew stand-ins.');
+  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
+  const job = heistJobOf(row.job);
+  if (body?.openToAgents !== undefined) {
+    const openNext = Boolean(body.openToAgents);
+    if (openNext && job.rateBps) {
+      throw new GameError('inside_human_only', 'Inside jobs target a player front and stay restricted to human crews.');
+    }
+    await client.query('UPDATE crew_heists SET open_to_agents=$2 WHERE id=$1', [heistId, openNext]);
+    return {
+      ok: true,
+      op: 'heist_standin',
+      id: heistId,
+      job: job.id,
+      name: job.name,
+      openToAgents: openNext,
+    };
+  }
+  const members = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
+  if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
+  const fee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT));
+  if (Number(ch.cash) < fee) {
+    throw new GameError('cash', `A specialist stand-in demands ${usd(fee)} up front.`);
+  }
+  const role = pickRole(job, body?.role, members.map((m) => m.role));
+  const lock = dbCaps.skipLocked ? 'FOR UPDATE SKIP LOCKED' : '';
+  const freeQ = (extra, params) => client.query(
+    `SELECT id FROM characters WHERE is_npc AND alive
+       AND (jail_until IS NULL OR jail_until < now())
+       AND (hosp_until IS NULL OR hosp_until < now())
+       AND (safe_until IS NULL OR safe_until < now())
+       AND id NOT IN (SELECT m.character_id FROM crew_heist_members m
+                        JOIN crew_heists ch2 ON ch2.id = m.heist_id WHERE ch2.status='planning')
+       ${extra} ORDER BY id LIMIT 1 ${lock}`,
+    params,
+  );
+  const free = (await freeQ('AND loc = $1', [ch.loc])).rows[0] || (await freeQ('', [])).rows[0];
+  if (!free) throw new GameError('no_hand', 'No specialist on the street is free to stand in right now.');
+  const committedUntil = new Date(Date.now() + HEIST_PLAN_TTL_MS);
+  ch.cash = Number(ch.cash) - fee;
+  await client.query(
+    'INSERT INTO crew_heist_members (heist_id, character_id, role, hired, committed_until) VALUES ($1,$2,$3,true,$4)',
+    [heistId, free.id, role, committedUntil],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'heist:standin' });
+  await h.track(client, ch.account_id, 'heist_standin', { job: job.id, role, fee });
+  return {
+    ok: true,
+    op: 'heist_standin',
+    id: heistId,
+    job: job.id,
+    name: job.name,
+    role,
+    standinHired: true,
+    fee,
+    crew: members.length + 1,
+    crewMax: job.crew,
+    crewNeeded: job.crew - members.length - 1,
+  };
 }
 
 // LEAVE — a member walks; the LEADER walking disbands the job and takes the stake back whole.
@@ -468,7 +536,7 @@ export async function heistBoard(pool, characterId) {
   // two flat queries instead of a correlated subquery — pg-mem (the test db) can't parse the
   // latter (the GET /v1/gangs precedent), and the flat form is fine on real Postgres too
   const openRows = (await pool.query(
-    `SELECT ch.id, ch.job, ch.created_at, ch.target_business, c.name AS leader,
+    `SELECT ch.id, ch.job, ch.created_at, ch.target_business, ch.open_to_agents, c.name AS leader,
             b.character_id AS target_character
        FROM crew_heists ch JOIN characters c ON c.id = ch.leader_character
        LEFT JOIN businesses b ON b.id = ch.target_business
@@ -487,12 +555,14 @@ export async function heistBoard(pool, characterId) {
     const crew = (await pool.query(
       'SELECT c.id AS character_id, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, m.role, m.cased, m.hired, m.committed_until FROM crew_heist_members m JOIN characters c ON c.id = m.character_id WHERE m.heist_id=$1', [mine.id])).rows;
     const j = heistJobOf(mine.job);
-    const row = (await pool.query('SELECT fenced FROM crew_heists WHERE id=$1', [mine.id])).rows[0];
+    const row = (await pool.query('SELECT fenced, open_to_agents FROM crew_heists WHERE id=$1', [mine.id])).rows[0];
     const isLeader = mine.leader_character === characterId;
     const hiredNow = crew.filter((c) => c.hired).length;
+    const standinFee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(j.stake * HEIST_STANDIN.STAKE_MULT));
     // THE HIRED HAND: the leader can fill an open seat with an NPC body (a hand takes a cut but earns
     // you nothing extra), capped at HEIST_FILL_MAX so the marquee jobs stay multiplayer.
     my = { id: mine.id, job: mine.job, name: j.name, leader: isLeader, fenced: !!row?.fenced,
+      openToAgents: !!row?.open_to_agents, standinFee, standinReady: isLeader && crew.length < j.crew,
       crew: crew.map((c) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
       expired: stale(mine),
       crewReady: !stale(mine)
@@ -514,6 +584,7 @@ export async function heistBoard(pool, characterId) {
       const taken = rolesOf[r.id] || [];
       const rolesOpen = j.roles.filter((x) => !taken.includes(x));
       return { id: r.id, job: r.job, name: j.name, leader: r.leader,
+        openToAgents: !!r.open_to_agents,
         crew: taken.length, crewNeeded: j.crew - taken.length, rolesOpen, lvl: j.lvl, stake: j.stake,
         recommendedRole: recommendHeistRole(rolesOpen, HEIST_ROLES, meRow),
         // Personalized board authority without exposing the mark's owner: joinHeist applies the same

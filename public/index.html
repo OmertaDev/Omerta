@@ -1589,6 +1589,14 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         <div class="sub" style="color:var(--dim);margin-top:4px">X requires an OAuth2 user token from your own app with read scope. Privy requires your session's ES256 JWT. For regular sign-in, use the X button above.</div>
       </div>
     </details>
+    <details id="recovery-signin" style="margin-top:6px"><summary class="sub" style="color:var(--gold,#c9a227);cursor:pointer">Have a recovery code? Restore your street</summary>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center">
+        <label class="visually-hidden" for="recovery-code-input">Account recovery code</label>
+        <input id="recovery-code-input" placeholder="OMR-XXXX-XXXX-XXXX-XXXX-XXXX" size="28" autocomplete="off" style="max-width:100%;box-sizing:border-box">
+        <button class="act" id="btn-recover" type="button">RESTORE ACCOUNT</button>
+        <div class="sub" style="color:var(--dim);flex-basis:100%;margin-top:4px">Restores a guest or lost browser session and rotates a fresh backup code immediately.</div>
+      </div>
+    </details>
   </div>
   </main>
 
@@ -2738,6 +2746,46 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       .map((item) => `${fmt(item.quantity || 0)}× ${txt(item.title || item.itemId || 'material')}`).join(', ');
     if (body?.ok && body.op === 'intel_meet' && body.met) return `you met ${txt(body.met.name || 'them')} — their number and this sighting are in your notebook`;
     if (body?.ok && body.op === 'intel_share' && body.intel) return `you passed on what you know about ${txt(body.intel.name || 'them')} — the original sighting time stays with it`;
+    if (!body?.error && body?.cellblockWorked)
+      return `Cellblock angle worked — shaved ${body.shavedSeconds}s off your stretch${body.insideTip ? ` and picked up a 15m tip on ${txt(body.insideTip.districtName)}` : ''}.`;
+    if (!body?.error && body?.flashpointClaimed)
+      return `Flashpoint surge collected in ${txt(body.districtName)}: +$${fmt(body.surgePay)}${body.insideTip ? ` · 15m Inside Tip on ${txt(body.insideTip.districtName)}` : ''}.`;
+    if (!body?.error && body?.op === 'heist_standin')
+      return body.standinHired
+        ? `Specialist stand-in hired for the ${txt(body.role)} seat ($${fmt(body.fee)}).`
+        : (body.openToAgents ? 'Crew Heist opened to autonomous agents.' : 'Crew Heist closed to autonomous agents.');
+    if (!body?.error && body?.collect === 'rounds')
+      return `Rounds complete — netted $${fmt(body.netPersonal)} personal${body.territoryCollected ? ` + $${fmt(body.territoryCollected)} to family treasury` : ''}${body.runnerFee ? ` ($${fmt(body.runnerFee)} runner fee)` : ''}${body.skippedHot ? ` · skipped ${body.skippedHot} raid-hot front${body.skippedHot === 1 ? '' : 's'}` : ''}.`;
+    if (!body?.error && body?.evaded === true && body?.delayedSeconds !== undefined)
+      return `Tail burned — delayed tracker by ${minsTxt(body.delayedSeconds)} ($${fmt(body.cost)}).`;
+    if (!body?.error && body?.decoyArmed === true)
+      return `Decoy car staged — incoming hit firepower cut by ${body.firepowerReductionPct}% ($${fmt(body.cost)}).`;
+    if (!body?.error && body?.willRegistered)
+      return `Underworld Will registered on ${txt(body.name)} (tier ${body.tier}; heir succession tax $${fmt(body.successionTax)}).`;
+    if (!body?.error && body?.willCleared)
+      return 'Underworld Will cleared.';
+    if (!body?.error && body?.repaired === true && body?.kindName)
+      return `Repaired scorched ${txt(body.kindName)} for $${fmt(body.cost)} — back in operation.`;
+    if (!body?.error && body?.ammoSpent !== undefined && body?.kindName)
+      return body.win
+        ? `Torched their ${txt(body.kindName)} — shuttered for ${body.torchedHours}h ($${fmt(body.cost)}, ${body.ammoSpent} rounds).`
+        : `Arson crew repelled at their ${txt(body.kindName)} — took ${body.dmg} dmg ($${fmt(body.cost)}, ${body.ammoSpent} rounds).`;
+    if (!body?.error && body?.getawayCarId !== undefined)
+      return body.getawayCarId
+        ? `Staged ${txt(body.name || 'ride')} as your getaway car (+4% crime odds, -35% bust time on L10+ jobs).`
+        : 'Cleared staged getaway car.';
+    if (!body?.error && body?.ordinanceId && body?.takesEffectWeek !== undefined)
+      return `Cast family ordinance vote for ${txt(body.name)} (weight ${body.weight}, governs week ${body.takesEffectWeek}).`;
+    if (!body?.error && body?.syndicateClaimed)
+      return `Claimed $${fmt(body.claimed)} in syndicate street-tax tribute ($${fmt(body.lifetimeCash)} lifetime).`;
+    if (!body?.error && body?.warrant?.url)
+      return `Syndicate warrant issued: ${txt(body.warrant.headline)} — ${txt(body.warrant.url)}`;
+    if (!body?.error && body?.dutyId && body?.vig !== undefined)
+      return `Posted $${fmt(body.reward)} ${txt(body.name)} retainer in ${txt(body.districtName)} (+$${fmt(body.vig)} house vig).`;
+    if (!body?.error && body?.retainerCancelled)
+      return `Cancelled open retainer — $${fmt(body.refunded)} returned from escrow.`;
+    if (!body?.error && body?.sealEarned !== undefined && body?.modeId)
+      return `${txt(body.name)} complete${body.cashSpent ? ` ($${fmt(body.cashSpent)})` : ''} — heat now ${body.heatAfter}${body.sealEarned ? `, earned Clean Hands Seal #${body.ricoSeals}` : ''}.`;
     // THE CONTENT DESK. These mutations move story authority and exact-hash authored objects, not
     // ordinary inventory. Naming the file, lot, or durable result is the confirmation that matters.
     if (body?.left === true && body.instance) return 'you left the forming case; your seat is open again';
@@ -6616,6 +6664,16 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const inviteCode = undefined;
     landToken(await api(`POST`, `/v1/auth/${provider}`, { token: tok, ...(inviteCode ? { inviteCode } : {}) }));
   };
+  { const br = $('#btn-recover'); if (br) br.onclick = async () => {
+    const codeVal = ($('#recovery-code-input')?.value || '').trim();
+    if (!codeVal) return toast('enter your OMR- recovery code first', true);
+    const r = await api('POST', '/v1/auth/recover', { code: codeVal });
+    if (r.code < 400 && r.body?.token) {
+      const nextCode = r.body.nextRecoveryCode;
+      landToken(r);
+      if (nextCode) toast(`Account restored. Save your rotated recovery code: ${nextCode}`);
+    } else toast(r.body?.message || r.body?.error || 'recovery failed', true);
+  }; }
   const characterForm = $('#character-form');
   characterForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -7494,7 +7552,12 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
             <input id="claim-token" placeholder="provider token" size="16">
             <button class="act" id="claim-go">claim it</button>
           </div>
-        </details></div>`;
+        </details>
+        <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
+          <button class="act" id="claim-recovery-btn" type="button">🔑 generate recovery code</button>
+          <span class="d" style="margin-left:6px">Save a backup key to restore this guest street on any browser or device.</span>
+          <div id="claim-recovery-out" class="d" style="margin-top:4px;overflow-wrap:anywhere"></div>
+        </div></div>`;
       const cx = claim.querySelector('#claim-x');
       if (cx) cx.onclick = async () => {
         // an AUTHED start binds the OAuth state to THIS guest server-side → the callback upgrades
@@ -7502,6 +7565,16 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         const r = await api('POST', '/v1/auth/x/start', {});
         if (r.body?.url) location.href = r.body.url;
         else toast(r.body?.message || 'one-click claim is not configured here yet', true);
+      };
+      const crb = claim.querySelector('#claim-recovery-btn');
+      if (crb) crb.onclick = async () => {
+        const r = await api('POST', '/v1/auth/recovery-code', {});
+        const out = claim.querySelector('#claim-recovery-out');
+        if (r.code < 400 && r.body?.recoveryCode) {
+          if (out) out.innerHTML = `<b style="color:var(--neon)">${esc(r.body.recoveryCode)}</b> — copy &amp; store safely (issued ${esc(new Date(r.body.issuedAt).toLocaleTimeString())}).`;
+          try { await navigator.clipboard.writeText(r.body.recoveryCode); toast('Recovery code copied to clipboard — store it somewhere safe.'); }
+          catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
+        } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
       };
       claim.querySelector('#claim-go').onclick = async () => {
         const r = await api('POST', '/v1/auth/upgrade',
@@ -8655,6 +8728,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; retroUX?.family?.(t, 'unavailable'); return; }
     const com = (await api('GET', '/v1/commission')).body || {};
     const tkb = (await api('GET', '/v1/commission/ticker')).body || {};
+    const ord = (await api('GET', '/v1/commission/ordinances')).body || {};
     const mySeat = (com.seats || []).find((s) => s.name === g.name);
     const boss = me.gang.role === 'boss' || me.gang.role === 'underboss';
     const distr = (await api('GET', '/v1/districts')).body?.districts || [];
@@ -8810,9 +8884,14 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         <div style="margin-top:6px"><select id="com-ticker">${((tkb && tkb.tickers) || []).map((x) => `<option value="${x}">${x}</option>`).join('')}</select>
         <button class="act" id="com-ticker-cast">vote the day's ticker — the record the treasury's buy desk follows when it opens</button>
         <span class="d" style="color:var(--dim);font-size:12px">today's ballot${tkb && tkb.leading ? ` — leading: <b>${tkb.leading}</b>` : ' — no votes yet'}${tkb && tkb.lastResult ? ` · yesterday: ${tkb.lastResult.ticker}` : ''}</span></div>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <select id="com-ord" style="max-width:100%">${(ord.catalog || []).map((o) => `<option value="${esc(o.id)}">${esc(o.name)} — ${esc(o.summary)}</option>`).join('')}</select>
+          <button class="act" id="com-ord-cast">vote weekly ordinance</button>
+        </div>
         ${(com.seats || []).indexOf(mySeat) === 0 ? `<button class="act" data-do="POST /v1/commission/veto">VETO (head of the table)</button>` : ''}
         ${(com.seats || []).indexOf(mySeat) > 0 && com.veto ? `<button class="act" data-do="POST /v1/commission/override">move to OVERRIDE the veto</button>` : ''}</div>
         <div class="d" style="color:var(--dim);font-size:12px">a motion stakes a treasury deposit — it refunds if your decree is enacted, forfeits if the chamber goes another way. The head can VETO; a floor supermajority can OVERRIDE.</div>` : ''}
+      <div class="d" style="color:var(--dim);font-size:12px;margin-top:6px">city ordinance (wk ${ord.week ?? '—'}): ${ord.active ? `<b>${esc(ord.active.name)}</b> — ${esc(ord.active.summary)}` : 'no ordinance in force'}${(ord.votes || []).length ? ` · ballot: ${(ord.votes || []).map((v) => `<span class="chip">${v.tag ? '[' + esc(v.tag) + '] ' : ''}${esc(v.family)} → ${esc(v.name)} (w${v.weight})</span>`).join(' ')}` : ''}</div>
       ${(com.record || []).length ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:6px">the record: ${com.record.map((r) => `<span class="chip">wk${r.week}: ${esc(r.name)}</span>`).join(' ')}</div>` : ''}
       ${(com.statesmenTop || []).length ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:4px">statesmen: ${com.statesmenTop.map((s) => `<span class="chip">${esc(s.name)} · ${s.rank} (${s.statecraft})</span>`).join(' ')}</div>` : ''}
       ${me.statesman ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:2px">your political capital: <b>${me.statesman.statecraft}</b> — ${me.statesman.rank}</div>` : ''}`,
@@ -8919,6 +8998,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       act('POST', '/v1/commission/vote', { decree: t.querySelector('#com-decree').value }).then(() => renderFamily());
     if (t.querySelector('#com-ticker-cast')) t.querySelector('#com-ticker-cast').onclick = () =>
       act('POST', '/v1/commission/ticker', { ticker: t.querySelector('#com-ticker').value }).then(() => renderFamily());
+    if (t.querySelector('#com-ord-cast')) t.querySelector('#com-ord-cast').onclick = () =>
+      act('POST', '/v1/commission/ordinances/vote', { ordinance: t.querySelector('#com-ord').value }).then(() => renderFamily());
   }
 
   // ── THE CREW (omerta-crew-design.md) — the lightweight 2-4 player mutual-aid pact. Status +
@@ -10523,6 +10604,8 @@ async function renderStart() {
     // THE DISPATCH — the opt-in "while you were gone" email digest (GETBIND; the card shows only when the
     // server has an email provider configured).
     const dg = (await api('GET', '/v1/digest')).body || {};
+    const syn = (await api('GET', '/v1/syndicate')).body || {};
+    const ret = (await api('GET', '/v1/syndicate/retainers')).body || {};
     const digestBox = dg.available ? `
         <div class="msp-h">Stay in the loop</div>
         <div class="msp-box">
@@ -10617,6 +10700,31 @@ async function renderStart() {
           <tr><td>Recruiter rank</td><td>${esc(p.recruitRank || 'unranked')} (${p.recruitsLifetime} made ${p.recruitsLifetime === 1 ? 'man' : 'men'})</td></tr>
         </table></div>
         <div class="d" style="font-size:11.5px;color:var(--dim)">Recruits earn you an early payout, then the full reward when they qualify. They also add a respect bonus based on their level: +5% at level 5, +10% at level 10, and so on. The bonus changes as they progress and ends when they leave.</div>
+        <div class="msp-h" style="margin-top:8px">Syndicate Desk &amp; Warrants</div>
+        <div class="msp-box">
+          <div class="d" style="font-size:12px">Capo tier ${syn.capo?.tier ?? 0} (${syn.capo?.recruits ?? 0} qualified) · ${syn.associates?.activeAgents ?? 0} active AI associates · street-tax tribute waiting: <b style="color:var(--neon)">$${fmt(syn.tribute?.pendingCash || 0)}</b> ($${fmt(syn.tribute?.lifetimeCash || 0)} lifetime)</div>
+          <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">
+            <button class="act" id="syn-claim"${(syn.tribute?.pendingCash || 0) > 0 ? '' : ' disabled'}>claim tribute</button>
+            <button class="act" id="syn-badge-copy" type="button">copy README badge</button>
+          </div>
+          <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <select id="wrn-kind" aria-label="Warrant kind"><option value="crew">Crew call</option><option value="heist">Heist call</option><option value="family">Family call</option><option value="rival">Rival notice</option></select>
+            <input id="wrn-head" placeholder="public warrant headline (4–96 chars)" maxlength="96" size="22" style="max-width:100%">
+            <button class="act" id="wrn-go">issue warrant</button>
+          </div>
+          ${(syn.warrants || []).length ? `<div style="margin-top:6px">${(syn.warrants || []).map((w) => `<div class="d" style="font-size:11.5px;overflow-wrap:anywhere"><span class="chip">${esc(w.kind)}</span> <b>${esc(w.headline)}</b> · <a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">share card →</a></div>`).join('')}</div>` : ''}
+        </div>
+        <div class="msp-h" style="margin-top:8px">Agent Cash Retainers <span style="text-transform:none;font-weight:400">— hire autonomous runners</span></div>
+        <div class="msp-box">
+          <div class="d" style="font-size:12px">Escrow street cash ($${fmt(ret.minReward || 5000)}–$${fmt(ret.maxReward || 500000)} + ${(ret.vigBps || 500) / 100}% house vig) for autonomous agents to work in a district.</div>
+          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <select id="ret-duty" aria-label="Retainer duty" style="max-width:100%">${(ret.duties || []).map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select>
+            <select id="ret-dist" aria-label="Retainer district">${(rules?.districts || []).map((d) => `<option value="${esc(d.id || d)}">${esc(d.name || d.id || d)}</option>`).join('')}</select>
+            <input id="ret-amt" inputmode="numeric" placeholder="reward $" size="9" value="5000">
+            <button class="act" id="ret-post"${groundOff('Posting a street retainer')}>post retainer</button>
+          </div>
+          ${(ret.open || []).length ? `<div style="margin-top:6px">${(ret.open || []).map((r) => `<div class="d" style="font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>$${fmt(r.reward)}</b> · ${esc(r.dutyName)} in ${esc(r.districtName)} (by ${esc(r.employerName)})</span>${r.isMine ? `<button class="act" data-retcancel="${esc(r.id)}" style="font-size:11px;padding:2px 6px">cancel</button>` : ''}</div>`).join('')}</div>` : '<div class="d" style="font-size:11.5px;color:var(--dim);margin-top:4px">No open retainers right now.</div>'}
+        </div>
       </div>
       </div>`;
     const cp = t.querySelector('#prof-copy');
@@ -10633,6 +10741,25 @@ async function renderStart() {
     if (ds) ds.onclick = () => act('POST', '/v1/digest', { email: t.querySelector('#prof-digest-email').value, optin: true }).then(() => renderProfile());
     const doff = t.querySelector('#prof-digest-off');
     if (doff) doff.onclick = () => act('POST', '/v1/digest', { optin: false }).then(() => renderProfile());
+    { const sc = t.querySelector('#syn-claim'); if (sc) sc.onclick = () => act('POST', '/v1/syndicate/claim', {}).then(() => renderProfile()); }
+    { const sb = t.querySelector('#syn-badge-copy'); if (sb) sb.onclick = async () => {
+      const md = syn.markdownBadge || syn.referralUrl || link;
+      try { await navigator.clipboard.writeText(md); toast('Syndicate Markdown badge copied.'); } catch { toast(md); }
+    }; }
+    { const wg = t.querySelector('#wrn-go'); if (wg) wg.onclick = () => {
+      const head = (t.querySelector('#wrn-head')?.value || '').trim();
+      if (head.length < 4) return toast('Enter a warrant headline (at least 4 characters).', true);
+      act('POST', '/v1/syndicate/warrants', { kind: t.querySelector('#wrn-kind').value, headline: head }).then(() => renderProfile());
+    }; }
+    { const rp = t.querySelector('#ret-post'); if (rp) rp.onclick = () => {
+      act('POST', '/v1/syndicate/retainers', {
+        duty: t.querySelector('#ret-duty').value,
+        district: t.querySelector('#ret-dist').value,
+        reward: Number(t.querySelector('#ret-amt').value) || 5000,
+      }).then(() => renderProfile());
+    }; }
+    t.querySelectorAll('[data-retcancel]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/syndicate/retainers/${b.dataset.retcancel}/cancel`, {}).then(() => renderProfile()));
   }
 
   let _streetsRenderSeq = 0;
@@ -10645,6 +10772,8 @@ async function renderStart() {
     // door. Bound in the `(await api(...)).body` shape ON PURPOSE (the mirror-guard idiom; a
     // `.then((r) => r.body)` slot loader passed the guard VACUOUSLY — planted mutations survived).
     const blk = (await api('GET', '/v1/block')).body || {};
+    const fp = (await api('GET', '/v1/streets/flashpoint')).body || {};
+    const mh = (await api('GET', '/v1/streets/manhunt')).body || {};
     if (seq !== _streetsRenderSeq) return;
     const prices = blk.prices || {};
     const buySpot = (prices.goodsBuy || prices.goods)?.[me?.loc] || {};
@@ -10818,11 +10947,45 @@ async function renderStart() {
     // jobs + the bank/map lead the screen; everything else is a labeled drawer that stays how you
     // left it. One glance = act; the depth is a click away, not a scroll away.
     const bankDraft = currentTab === 'streets' ? (retroUX?.bankDraft?.(t, me) ?? null) : null;
+    const activeTails = mh.activeTails || [];
+    const urgentManhuntAlert = activeTails.length ? `<div class="card" style="border-color:var(--blood);margin-bottom:8px">
+      <span class="t" style="color:var(--bad)">🚨 ACTIVE TAIL DETECTED (${activeTails.length})</span>
+      <div class="d">Sources (${(mh.sources || []).join(', ')}): ${activeTails.map((tl) => `${esc(tl.tailId)} (${tl.elapsedMinutes}m${tl.evaded ? ' · burned' : ''}${tl.decoyArmed ? ' · decoyed' : ''})`).join(' · ')}</div>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+        <button class="act" id="mh-evade"${groundOff('Burning a tail')}>burn tail ($${fmt(mh.evadeCost || 10000)} · 15 en)</button>
+        <button class="act" id="mh-decoy"${groundOff('Staging a decoy')}>stage decoy ($${fmt(mh.decoyCost || 15000)} · −25% hit fp)</button>
+      </div></div>` : '';
+    const insideTipStrip = me?.insideTip ? `<div class="card" style="border-color:var(--neon);margin-bottom:8px;padding:8px 12px">
+      <span class="t" style="color:var(--neon)">🕵️ INSIDE TIP: ${esc(me.insideTip.districtName)}</span>
+      <span class="d" style="margin-left:6px">+18% crime cash in ${esc(me.insideTip.districtName)} until ${esc(new Date(me.insideTip.expiresAt).toLocaleTimeString())}${me.loc === me.insideTip.districtId ? ' · <b>ACTIVE HERE</b>' : ` · <button class="act" data-do="POST /v1/travel/${esc(me.insideTip.districtId)}" style="font-size:11px;padding:2px 6px">travel there</button>`}</span>
+    </div>` : '';
+    const cellblockBanner = (me?.jailSeconds || 0) > 0 ? `<div class="card" style="border-color:var(--warn);margin-bottom:8px">
+      <span class="t" style="color:var(--warn)">🔒 IN LOCKUP (${mins(me.jailSeconds)})</span>
+      <div class="d">Work the cellblock rumor mill once per stretch to shave 25% off your time and pick up a 15-minute district Inside Tip.</div>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+        <button class="act prime" data-do="POST /v1/syndicate/cellblock">work cellblock angle (−25% stretch + tip)</button>
+        <button class="act" data-dailygo="pen">open The Pen →</button>
+      </div></div>` : '';
+    const flashpointCard = fp.title ? `<div class="card" style="margin-top:8px;border-color:var(--gold,#c9a227)">
+      <div class="d" style="font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold,#c9a227)">⚡ 2-hour district flashpoint · ${mins(fp.remainingSeconds || 0)} left</div>
+      <span class="t">${esc(fp.title)}</span> ${fp.inDistrict ? '<span class="chip good">HERE</span>' : `<span class="chip">${esc(fp.districtName || '')}</span>`}
+      <div class="d">${esc(fp.summary || '')} · +20% Inside Tip odds &amp; surge cut <b>$${fmt(fp.surgePay || 0)}</b> after one street job here.</div>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+        ${fp.alreadyClaimed ? '<span class="chip good">SURGE COLLECTED THIS WINDOW</span>'
+          : !fp.inDistrict ? `<button class="act" data-do="POST /v1/travel/${esc(fp.districtId)}">travel to ${esc(fp.districtName)}</button>`
+          : `<button class="act prime" id="fp-claim"${fp.claimReady ? '' : ' disabled'}${groundOff('Collecting a flashpoint surge')}>${fp.claimReady ? `claim $${fmt(fp.surgePay || 0)} surge cut` : 'run 1 street job here first'}</button>`}
+      </div></div>` : '';
+    const manhuntRadarCard = !activeTails.length ? `<div class="card" style="margin-top:8px">
+      <span class="t">📡 Street Counter-Surveillance</span> ${mh.tailDetection ? `<span class="chip good">LIVE (${(mh.sources || []).join(', ')})</span>` : '<span class="chip">BLIND</span>'}
+      <div class="d">${mh.tailDetection ? 'No hunters currently locked onto your trail. Evade ($' + fmt(mh.evadeCost || 10000) + ') and Decoy ($' + fmt(mh.decoyCost || 15000) + ') unlock automatically if a tail starts.' : esc(mh.hint || 'Raise cunning to 25+, tap The Wire, or earn Favor 3 locally to spot incoming tails.')}</div>
+    </div>` : '';
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
-      ${streetActionClock()}
+      ${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${streetActionClock()}
       <div class="grid noir-job-grid">${crimes || restCrimes && '<span class="d" style="color:var(--dim)">no jobs at your level yet — open the full book below</span>' || ''}</div>
       ${rest.length ? sect('crimes-all', 'The Full Book', `every job in the city (${allCrimes.length})`, `<div class="grid noir-job-grid">${restCrimes}</div>`) : ''}
+      ${flashpointCard}
+      ${manhuntRadarCard}
 
 ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [`Pocket: ${guideMoney(b.pocket)}. Bank total: ${guideMoney(b.total)}.`, `Cleared: ${guideMoney(b.cleared)}. In transit: ${guideMoney(b.transit)}. Clearing: ${b.seconds == null ? 'unknown' : minsTxt(b.seconds)}.`, 'A killer can loot pocket cash and deposits in transit. Cleared cash avoids that cut. All bank cash is lost on death.'];})())}
       <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
@@ -10932,6 +11095,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/regimen/${b.dataset.disc}`, {}).then(() => renderStreets()));
     t.querySelectorAll('[data-drill]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/regimen/drill/${b.dataset.drill}`, {}).then(() => renderStreets()));
+    { const fc = t.querySelector('#fp-claim'); if (fc) fc.onclick = () => act('POST', '/v1/streets/flashpoint/claim', {}).then(() => renderStreets()); }
+    { const me1 = t.querySelector('#mh-evade'); if (me1) me1.onclick = () => act('POST', '/v1/streets/manhunt/evade', {}).then(() => renderStreets()); }
+    { const md1 = t.querySelector('#mh-decoy'); if (md1) md1.onclick = () => act('POST', '/v1/streets/manhunt/decoy', {}).then(() => renderStreets()); }
   }
 
   // The City board
@@ -11713,8 +11879,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             ? `<button class="act risk" disabled title="the heat's still on from your last job — the boost/theft window is shared">steal their ride 🔥 ${minsTxt(me.gtaSeconds)}</button>`
             : `<button class="act risk" data-psteal="${s.id}" data-confirm="Boost one of their cars? A win takes the car for keeps — a miss is a stretch in lockup, and either way it burns your boost window." title="grand theft, PvP — the server picks a random car off their street; expensive iron has alarms. A miss is lockup.">steal their ride</button>`}
           ${(s.fronts || []).map((f) => noStuff
-            ? `<button class="act risk"${noStuff}>rob ${f.kind}</button>`
-            : `<button class="act risk" data-prob="${f.id}" data-confirm="Hit the register at their ${f.kind}? A win skims the take — a miss is a short stretch in lockup." title="rob their ${f.kind} — a cut of its uncollected take; stealth (cunning + speed). A miss is lockup.">rob ${f.kind}</button>`).join('')}
+            ? `<button class="act risk"${noStuff}>rob ${f.kind}</button> <button class="act risk"${noStuff}>torch ${f.kind}</button>`
+            : `<button class="act risk" data-prob="${f.id}" data-confirm="Hit the register at their ${f.kind}? A win skims the take — a miss is a short stretch in lockup." title="rob their ${f.kind} — a cut of its uncollected take; stealth (cunning + speed). A miss is lockup.">rob ${f.kind}</button> <button class="act risk" data-ptorch="${f.id}" data-confirm="Torch their ${f.kind}? Costs $15,000 + 120 rounds + 18 energy + 10 nerve; a win shutters their income for 8 hours.">torch ${f.kind}</button>`).join('')}
           <button class="act risk" data-ptrunk="${s.id}"${noBody || ' title="mug the freight off their back — one crate of trade goods, capped by your own trunk space; stealth. A miss is lockup."'}>rob trunk</button>
           ${noStuff
             ? `<button class="act risk"${noStuff}>steal boat</button>`
@@ -11735,6 +11901,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/streets/${b.dataset.psteal}/steal`, {}).then(() => renderPvp()));
     t.querySelectorAll('[data-prob]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/business/${b.dataset.prob}/rob`, {}).then(() => renderPvp()));
+    t.querySelectorAll('[data-ptorch]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/business/${b.dataset.ptorch}/torch`, {}).then(() => renderPvp()));
     t.querySelectorAll('[data-ptrunk]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/streets/${b.dataset.ptrunk}/trunk`, {}).then(() => renderPvp()));
     t.querySelectorAll('[data-pboat]').forEach((b) => b.onclick = () =>
@@ -11888,6 +12056,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const r = await api('GET', '/v1/law');
     if (r.code >= 400) { t.innerHTML = '<span class="d">the docket is sealed.</span>'; return; }
     const L = r.body;
+    const rico = (await api('GET', '/v1/syndicate/rico')).body || {};
     const meterMax = Math.max(L.thresholds.indict * 1.2, L.exposure);
     const mark = (v) => `${Math.min(100, 100 * v / meterMax)}%`;
     const stageColor = { clean: 'var(--ok)', watched: 'var(--neon)', investigation: 'var(--neon)', indicted: 'var(--bad)' }[L.stage] || 'var(--dim)';
@@ -11938,6 +12107,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act" data-do="POST /v1/law/envelope">${L.envelope.active ? 'top up the envelope' : `pay ${L.envelope.cost} $OMR`}</button></div>
         <div class="card"><span class="t">Lay Low / Clean Papers</span>
           <div class="d">heat feeds the case — cool it in the Kitchen tab</div></div>
+        <div class="card"><span class="t">Federal RICO Taskforce</span> ${rico.sweepWindowActive ? '<span class="chip bad">SWEEP WINDOW LIVE</span>' : `<span class="chip">sweep in ${rico.daysUntilSweep ?? 0}d (day ${(rico.seasonDay ?? 0) + 1}/28)</span>`}
+          <div class="d">Taskforce exposure ${rico.exposure ?? 0}% (max front scrutiny ${rico.maxFrontScrutiny ?? 0}) · Clean Hands Seals: <b>${rico.ricoSeals ?? 0}</b></div>
+          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+            <button class="act" data-ricomode="counsel_retainer"${rico.canClear ? '' : ' disabled'}>defense retainer ($${fmt(rico.counselFee || 25000)})</button>
+            <button class="act" data-ricomode="shred_clue"${rico.canClear && rico.hasClueLead ? '' : ' disabled'}>shred clue scroll (free)</button>
+          </div></div>
       </div>
 
       <h2 style="margin-top:12px">The Informant's Door</h2>
@@ -11957,6 +12132,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       if (!await ask('Give them a name?', 'Your case goes away and theirs begins. You are branded a RAT for good — omertà no longer protects you, and your own family can hunt you. It follows your bloodline.',
         { yes: 'name him', no: 'keep your mouth shut', danger: true })) return;
       act('POST', `/v1/law/flip/${$('#flip-target').value}`, {}).then(() => renderLaw()); };
+    t.querySelectorAll('[data-ricomode]').forEach((b) => b.onclick = () =>
+      act('POST', '/v1/syndicate/rico/clear', { mode: b.dataset.ricomode }).then(() => renderLaw()));
   }
 
   // ── THE WIRE: the intelligence terminal — wiretaps on rivals + the Street Wire premium feed ──
@@ -12294,14 +12471,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card">${ico('car', c.model)}<span class="t">${c.model}${c.trim ? ' · ' + c.trim : ''}</span>
           ${c.rarity && c.rarity !== 'common' ? `<span class="chip good">${esc(c.rarity.toUpperCase())}</span>` : ''}
           ${c.run ? `<span class="chip warn" title="only ${c.runCap} will ever exist — melting one takes it out of the world for good">${esc(c.runName)} · ${c.serial}/${c.runCap}</span>` : ''}
-          ${c.plate ? `<span class="chip">[${c.plate}]</span>` : ''}${c.listed ? '<span class="chip cold">ON THE BLOCK</span>' : ''}${c.pledged ? '<span class="chip cold">PLEDGED</span>' : ''}
+          ${c.plate ? `<span class="chip">[${c.plate}]</span>` : ''}${me.getawayCarId === c.id ? '<span class="chip good">GETAWAY RIDE</span>' : ''}${c.listed ? '<span class="chip cold">ON THE BLOCK</span>' : ''}${c.pledged ? '<span class="chip cold">PLEDGED</span>' : ''}
           <div class="d">damage ${c.dmg}%</div>
           ${c.choices ? `<dl class="d"><dt>Fence</dt><dd>$${fmt(c.choices.fence.net)} after fees and tax. Removes the car.</dd>
             <dt>Melt</dt><dd>${fmt(c.choices.melt.personal)} rounds for you${c.choices.melt.family ? `; ${fmt(c.choices.melt.family)} rounds and $${fmt(c.choices.melt.treasury)} for your Family` : ''}. Removes the car${c.run ? ' and permanently reduces this limited run' : ''}.</dd>
             <dt>Repair</dt><dd>${c.choices.repair ? `$${fmt(c.choices.repair.cost)}, ${Math.round(c.choices.repair.chance*100)}% success. You pay even if repair fails.` : 'No repair needed.'}</dd></dl>` : ''}
           ${c.listed || c.pledged ? '' : `<button class="act" data-cardo="repair:${c.id}" title="a repair can botch on badly-damaged iron — you pay either way">repair${c.dmg > 50 ? ' ⚠' : ''}</button>
           <button class="act" data-cardo="fence:${c.id}">fence</button>
-          <button class="act" data-cardo="melt:${c.id}">melt</button>`}</div>`).join('')}</div>`
+          <button class="act" data-cardo="melt:${c.id}">melt</button>
+          ${me.getawayCarId === c.id
+            ? '<button class="act" data-do="DELETE /v1/garage/getaway">clear getaway</button>'
+            : `<button class="act" data-cardo="getaway:${c.id}"${c.dmg >= 80 ? ' disabled' : ''}>stage getaway (+4% job odds)</button>`}`}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no iron — boost something</span>'}
 
       <h2 style="margin-top:12px">The Collection <span class="d" style="font-size:11px">(useful rarity, and the way off the board)</span></h2>
@@ -12409,6 +12589,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const frontsReply = await api('GET', '/v1/business');
     const owned = frontsReply.body?.businesses || [];
     const cat = (await api('GET', '/v1/catalog')).body?.businesses || [];
+    const rnd = (await api('GET', '/v1/syndicate/rounds')).body || {};
     const ownedKinds = new Set(owned.map((b) => b.kind));
     const emp = rules?.empire || {};
     // THE HERO BAND — the two numbers that matter on this screen: what the empire earns, and what's
@@ -12440,10 +12621,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 data-retro-empire-target="fronts">Your Fronts (${owned.length})
         <button class="act" data-do="POST /v1/business/collect" style="margin-left:8px"${groundOff('The take')}>collect all</button>
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
+      <div class="card" style="margin-bottom:8px;border-color:var(--neon)">
+        <span class="t">💼 Run the Rounds</span> <span class="d">— one sweep across ${rnd.safeFrontCount ?? 0} safe front${(rnd.safeFrontCount ?? 0) === 1 ? '' : 's'} ($${fmt(rnd.safeFrontPending || 0)}), syndicate tribute ($${fmt(rnd.tributePending || 0)}), and ${rnd.territoryRackets ?? 0} family turf op${(rnd.territoryRackets ?? 0) === 1 ? '' : 's'} (${(rnd.runnerFeeBps || 500) / 100}% runner fee ~$${fmt(rnd.estimatedRunnerFee || 0)}; skips ${rnd.hotFrontCount ?? 0} raid-hot front${(rnd.hotFrontCount ?? 0) === 1 ? '' : 's'}${rnd.familyId ? '' : ' · no family'})</span>
+        <div style="margin-top:6px"><button class="act prime" id="emp-rounds-go"${rnd.canSweep ? '' : ' disabled'}${groundOff('Running the rounds')}>run safe rounds</button></div>
+      </div>
       ${owned.length ? `<div class="grid">${owned.map((b) => `
         <div class="card">${aart('business', b.kind)}<span class="t">${esc(b.name)} · tier ${b.tier}</span>
-          ${b.cold ? '<span class="chip bad">COLD — pay the pad</span>' : ''}${b.raidRisk ? '<span class="chip bad">FEDS WATCHING</span>' : ''}
+          ${b.cold ? '<span class="chip bad">COLD — pay the pad</span>' : ''}${b.raidRisk ? '<span class="chip bad">FEDS WATCHING</span>' : ''}${b.torched ? `<span class="chip bad">SCORCHED (${mins(b.torchedSeconds || 0)})</span>` : ''}${me.willBusinessKind === b.kind ? '<span class="chip good">WILL HEIRLOOM</span>' : ''}
           <div class="d">$${fmt(b.incomePerHr)}/hr · pending $${fmt(b.pending)} · the pad $${fmt(b.upkeepPerHr)}/hr, owed $${fmt(b.upkeepOwed)}</div>
+          ${b.torched ? `<div style="margin:4px 0"><button class="act" data-bizrepair="${b.id}">repair scorched front ($${fmt(b.repairCost || 5000)})</button></div>` : ''}
           ${!b.cold && b.coldSeconds ? `<div class="d" style="color:${b.padOutran ? 'var(--warn)' : 'var(--dim)'}">the boys come for the envelope in ${mins(b.coldSeconds)} — miss it and the place goes cold</div>` : ''}
           ${b.padOutran ? `<div class="d" style="color:var(--warn)">Upkeep exceeds the till by $${fmt(b.upkeepOwed - b.pending)}.
             The till holds one day's income, while unpaid upkeep keeps accruing until its cap.
@@ -12460,6 +12646,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="card" style="margin-top:6px"><span class="t">Hostile Takeover</span>
         <div class="d">force a rival's front to sell to you ($${fmt(rules?.empire?.takeover?.fee || 0)} fee, burns win or lose; lvl ${rules?.empire?.takeover?.minLevel || 20}+, you can't already run that kind)</div>
         <input id="biz-takeover-id" placeholder="rival front id" size="24"> <button class="act" id="biz-takeover-go"${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : ' disabled'}>${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : `🔒 lvl ${rules?.empire?.takeover?.minLevel || 20}+ — `}muscle in</button></div>
+      ${owned.length ? `<div class="card" style="margin-top:6px"><span class="t">📜 Underworld Will</span> ${me.willBusinessKind ? `<span class="chip good">designated: ${esc(me.willBusinessKind)}</span>` : '<span class="chip">none designated</span>'}
+        <div class="d">Designate one owned front to pass to your next heir on death (lvl 20+ or Made; heir pays 25% tier succession tax from estate or downgrades 1 tier).</div>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <select id="will-kind" aria-label="Front for Underworld Will">${owned.map((b) => `<option value="${esc(b.kind)}"${me.willBusinessKind === b.kind ? ' selected' : ''}>${esc(b.name)} (tier ${b.tier})</option>`).join('')}</select>
+          <button class="act" id="will-save"${(me.level || 0) >= 20 || me.minted ? '' : ' disabled'}>${(me.level || 0) >= 20 || me.minted ? 'save will' : '🔒 lvl 20+ or Made'}</button>
+          ${me.willBusinessKind ? '<button class="act" id="will-clear">clear will</button>' : ''}
+        </div></div>` : ''}
 
       <h2 data-retro-empire-target="catalog" style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
       ${cat.length ? `<div class="card" style="border-color:var(--warn)"><span class="t" style="color:var(--warn)">THE TERMS, BEFORE YOU BUY</span>
@@ -12532,6 +12725,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       if (ok) act('DELETE', `/v1/business/${id}`, {}).then(() => renderEmpire());
     });
     { const g = $('#biz-takeover-go'); if (g) g.onclick = () => act('POST', `/v1/business/${$('#biz-takeover-id').value.trim()}/takeover`, {}).then(() => renderEmpire()); }
+    { const rg = t.querySelector('#emp-rounds-go'); if (rg) rg.onclick = () => act('POST', '/v1/syndicate/rounds', { safeOnly: true }).then(() => renderEmpire()); }
+    t.querySelectorAll('[data-bizrepair]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/business/${b.dataset.bizrepair}/repair`, {}).then(() => renderEmpire()));
+    { const ws = t.querySelector('#will-save'); if (ws) ws.onclick = () =>
+      act('POST', '/v1/syndicate/will', { kind: t.querySelector('#will-kind').value }).then(() => renderEmpire()); }
+    { const wc = t.querySelector('#will-clear'); if (wc) wc.onclick = () =>
+      act('DELETE', '/v1/syndicate/will', {}).then(() => renderEmpire()); }
     { const lb = t.querySelector('#launderer-board'); if (lb) lb.onclick = async (e) => { e.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/launderers')).body?.launderers || [];
       t.querySelector('#launderer-lb').innerHTML = `<div style="margin-top:6px">${b.slice(0, 10).map((x) => `<div class="d">#${x.rank} ${esc(x.name)}${x.tag ? ` [${esc(x.tag)}]` : ''} — ${esc(x.title)} ($${fmt(x.washed)})</div>`).join('') || '<div class="d">none yet</div>'}</div>`; }; }
@@ -12971,6 +13171,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${my.leader && my.canHire ? `<div class="d" style="font-size:12px;color:var(--dim)">no crew? hire a hand — $${fmt(my.fillFee)} up front. A hand fills a seat but takes a cut and earns you nothing extra.</div>
             <select data-hirerole="${my.id}">${(my.rolesOpen || []).map((ro) => `<option>${ro}</option>`).join('')}</select>
             <button class="act" data-hireheist="${my.id}">🤝 hire a hand ($${fmt(my.fillFee)})</button>` : ''}
+          ${my.leader && my.standinReady ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <select data-standinrole="${my.id}" aria-label="Specialist stand-in role">${(my.rolesOpen || []).map((ro) => `<option value="${esc(ro)}">${esc(ro)}</option>`).join('')}</select>
+            <button class="act" data-standinheist="${my.id}">🕶 specialist stand-in ($${fmt(my.standinFee || 15000)})</button>
+            ${my.job !== 'inside' ? `<button class="act" data-agentopenheist="${my.id}" data-nextopen="${my.openToAgents ? '0' : '1'}">${my.openToAgents ? '🤖 close AI seats' : '🤖 open seats to AI agents'}</button>` : ''}
+          </div>` : ''}
           <button class="act" data-heistdo="case:${my.id}">case the joint (${hb.caseEnergy} energy — raises the odds)</button>
           ${my.leader ? `<button class="act" data-heistdo="execute:${my.id}" ${my.crewReady ? '' : 'disabled'}>EXECUTE</button>
             <button class="act" data-heistdo="leave:${my.id}">disband</button>` : `<button class="act" data-heistdo="leave:${my.id}">walk away</button>`}
@@ -12994,7 +13199,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         // Same wall as the picker above, on the other way in: joinHeist enforces the job's level, so a
         // rookie who reads "lvl 4+" on somebody's open job and presses crew up gets refused. State it
         // as a wall, not as trivia.
-        return `<div class="card">${aart('heist', (hb.jobs || []).find((jj) => jj.name === o.name)?.id)}<span class="t">${esc(o.name)}</span>
+        return `<div class="card">${aart('heist', (hb.jobs || []).find((jj) => jj.name === o.name)?.id)}<span class="t">${esc(o.name)}</span>${o.openToAgents ? ' <span class="chip">🤖 AI OPEN</span>' : ''}
           <div class="d">${esc(o.leader)}'s job · ${o.crew} in, ${o.crewNeeded} needed · lvl ${o.lvl}+</div>
           ${o.recommendedRole && o.canJoin ? `<div class="d">Suggested role from your stats: ${esc(PX.roleLabel(o.recommendedRole,hb.roleStats || {}))}. You can choose another role.</div>` : ''}
           ${!my && o.rolesOpen.length ? (!lvlOk ? `<span class="chip">🔒 you need level ${o.lvl}</span>`
@@ -13068,6 +13273,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/heists/${b.dataset.joinheist}/join`, { role: t.querySelector(`[data-joinrole="${b.dataset.joinheist}"]`).value }).then(() => renderScores()));
     t.querySelectorAll('[data-hireheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.hireheist}/fill`, { role: t.querySelector(`[data-hirerole="${b.dataset.hireheist}"]`).value }).then(() => renderScores()));
+    t.querySelectorAll('[data-standinheist]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/heists/${b.dataset.standinheist}/standin`, { role: t.querySelector(`[data-standinrole="${b.dataset.standinheist}"]`).value }).then(() => renderScores()));
+    t.querySelectorAll('[data-agentopenheist]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/heists/${b.dataset.agentopenheist}/standin`, { openToAgents: b.dataset.nextopen === '1' }).then(() => renderScores()));
     const cvOpen = t.querySelector('#cv-open');
     if (cvOpen) cvOpen.onclick = () =>
       act('POST', '/v1/convoy', { to: t.querySelector('#cv-to').value, goodId: t.querySelector('#cv-good0').value,
@@ -14170,6 +14379,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="grid" style="margin-top:6px">
         <div class="card"><span class="t" data-retro-dossier-target="pen-work">Work the Yard</span><div class="d">energy → a little cash + time off the stretch</div>
           <button class="act" data-do="POST /v1/pen/work">work</button></div>
+        <div class="card" style="border-color:var(--neon)"><span class="t">Cellblock Rumor &amp; Lock Drill</span><div class="d">free once per stretch — shaves 25% off your sentence and lands a 15m district Inside Tip</div>
+          <button class="act prime" data-do="POST /v1/syndicate/cellblock">work cellblock angle</button></div>
         <div class="card"><span class="t">Protection</span><div class="d">$${fmt(p.protectionCost)} buys the yard boss's word — no shanks (shield, not bunker)</div>
           <button class="act" data-do="POST /v1/pen/protection">pay</button></div>
         <div class="card"><span class="t">Bribe the Guard</span><div class="d">$${fmt(p.bribePerSecond)}/second off the sentence</div>
