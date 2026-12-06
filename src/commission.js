@@ -11,7 +11,7 @@
 // the public record. No decree moves money: effects are bounded one-week modifiers applied at
 // exactly one touchpoint each (safehouse / declareWar / laylow / convoy defense).
 import { GameError, bus, ledger } from './game.js';
-import { COMMISSION, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, usd } from './rules.js';
+import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, usd } from './rules.js';
 import { approvedStockTokenCatalog } from './stockcatalog.js';
 import { encodeAbiParameters, getAddress, keccak256, toBytes } from 'viem';
 import { dbCaps } from './db.js';
@@ -93,6 +93,98 @@ export async function activeDecree(db, week = weekOf()) {
     if ((await overrideWeightOf(db, week)) < COMMISSION.OVERRIDE_WEIGHT) return null;
   }
   return winner;
+}
+
+async function rankedOrdinanceBallots(db, week) {
+  const rows = (await db.query(
+    'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
+  return rows
+    .map((r) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }))
+    .sort((a, b) => b.standing - a.standing || String(a.gang_id).localeCompare(String(b.gang_id)))
+    .slice(0, COMMISSION.SEATS)
+    .map((r, i) => ({ ...r, weight: COMMISSION.SEATS - i }));
+}
+
+async function tallyOrdinance(db, week, { minTotalWeight = 1 } = {}) {
+  const ballots = await rankedOrdinanceBallots(db, week);
+  const totalWeight = ballots.reduce((s, b) => s + b.weight, 0);
+  if (!ballots.length || totalWeight < minTotalWeight) return null;
+  const tally = {};
+  for (const b of ballots) tally[b.ordinance] = (tally[b.ordinance] || 0) + b.weight;
+  const sorted = Object.entries(tally).map(([ordinance, n]) => ({ ordinance, n })).sort((a, b) => b.n - a.n);
+  if (sorted.length > 1 && sorted[0].n === sorted[1].n) return null;
+  return ordinanceOf(sorted[0].ordinance);
+}
+
+export async function activeOrdinance(db, week = weekOf()) {
+  const prior = await tallyOrdinance(db, week - 1);
+  if (prior) return prior;
+  // Bootstrap emergency session: if no prior-week ordinance exists and a seated majority (>= 6 weight)
+  // unites behind an ordinance this week, enact it immediately for the current week.
+  return tallyOrdinance(db, week, { minTotalWeight: 6 });
+}
+
+export async function castOrdinanceVote(ch, ordinanceId, client, h) {
+  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  const ord = ordinanceOf(ordinanceId);
+  if (!ord) throw new GameError('bad_ordinance', 'No such city ordinance before the Commission.');
+  const seats = await seatedGangs(client);
+  const seatIdx = seats.findIndex((s) => s.id === h.owned.gangId);
+  if (seatIdx < 0) {
+    throw new GameError('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
+  }
+  const standing = Number(seats[seatIdx].standing);
+  const week = weekOf();
+  const upd = await client.query(
+    'UPDATE commission_ordinance_votes SET ordinance=$3, standing=$4, updated_at=now() WHERE week=$1 AND gang_id=$2',
+    [week, h.owned.gangId, ord.id, standing],
+  );
+  if (!upd.rowCount) {
+    await client.query(
+      'INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing) VALUES ($1,$2,$3,$4)',
+      [week, h.owned.gangId, ord.id, standing],
+    );
+  }
+  bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
+  await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing });
+  return {
+    ok: true,
+    week,
+    ordinanceId: ord.id,
+    name: ord.name,
+    weight: COMMISSION.SEATS - seatIdx,
+    takesEffectWeek: week + 1,
+  };
+}
+
+export async function ordinanceBoard(pool) {
+  const week = weekOf();
+  const ballots = await rankedOrdinanceBallots(pool, week);
+  const provisional = Object.fromEntries(ballots.map((b) => [b.gang_id, b.weight]));
+  const votes = (await pool.query(
+    `SELECT v.ordinance, v.standing, v.gang_id, g.name, g.tag
+       FROM commission_ordinance_votes v
+       JOIN gangs g ON g.id = v.gang_id
+      WHERE v.week=$1`,
+    [week],
+  )).rows;
+  const active = await activeOrdinance(pool, week);
+  return {
+    week,
+    active,
+    catalog: COMMISSION_ORDINANCES,
+    votes: votes.map((v) => ({
+      family: v.name,
+      tag: v.tag,
+      ordinanceId: v.ordinance,
+      name: ordinanceOf(v.ordinance)?.name || v.ordinance,
+      standing: Number(v.standing),
+      weight: provisional[v.gang_id] || 0,
+    })),
+    seatsCount: COMMISSION.SEATS,
+  };
 }
 
 // cast (or change) the family's vote — boss/underboss of a SEATED family only. The ballot stamps
@@ -297,6 +389,7 @@ export async function commissionBoard(pool) {
     `SELECT v.decree, v.standing, v.gang_id, g.name, g.tag FROM commission_votes v JOIN gangs g ON g.id = v.gang_id WHERE v.week=$1`, [week])).rows;
   const provisional = Object.fromEntries(ballots.map((b) => [b.gang_id, b.weight]));
   const decree = await activeDecree(pool, week);
+  const ordinance = await activeOrdinance(pool, week);
   const vetoRow = (await pool.query(
     'SELECT x.decree, g.name FROM commission_vetoes x LEFT JOIN gangs g ON g.id = x.gang_id WHERE x.week=$1', [week])).rows[0] || null;
   // step three — the week's motions on the table (public; when any exist, ONLY they are votable)
@@ -320,6 +413,7 @@ export async function commissionBoard(pool) {
     votes: votes.map((v) => ({ family: v.name, tag: v.tag, decree: v.decree, standing: Number(v.standing),
       weight: provisional[v.gang_id] || 0 })), // public — politics is the content
     decree: decree ? { ...decree, lapsesSeconds: Math.max(0, Math.ceil(lapsesMs / 1000)) } : null,
+    ordinance: ordinance ? { ...ordinance, lapsesSeconds: Math.max(0, Math.ceil(lapsesMs / 1000)) } : null,
     veto: vetoRow ? { family: vetoRow.name || '(a family now dissolved)', decree: vetoRow.decree } : null,
     override: vetoRow ? { weight: ovWeight, need: COMMISSION.OVERRIDE_WEIGHT, restored: ovWeight >= COMMISSION.OVERRIDE_WEIGHT } : null,
     proposals, proposalDeposit: COMMISSION.PROPOSAL_DEPOSIT,

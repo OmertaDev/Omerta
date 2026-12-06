@@ -8,7 +8,7 @@
 // there. Import from '../social.js' — it re-exports this package's public surface unchanged.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS } from '../game.js';
 import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.js';
-import { activeDecree } from '../commission.js';
+import { activeDecree, activeOrdinance } from '../commission.js';
 import { bumpHonor } from '../honor.js';
 import { recordRival, revengeOwed } from '../rivals.js';
 import { requireKnownPlayer } from '../playerintel.js';
@@ -95,7 +95,8 @@ export async function jump(ch, victim, client, h, intent) {
     * (revenge ? RIVALS.REVENGE_ATK_MULT : 1)
     * pathFx(ch, 'jumpAtk') * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT) // PATHS v2 — gun keeps 1.1; the Ledger's soft hands read 0.95
     * masteryFx(h, 'muscle') + Math.random() * 25; // TRADES perk — the bruiser contest-mult precedent
-  const def = (vEff('muscle') + vEff('speed') * 0.5 + (gunObjOf(victim.gun)?.fp || 0) * 0.4) + Math.random() * 25;
+  const vicSharp = !!(victim.drill_sharp_until && new Date(victim.drill_sharp_until) > new Date());
+  const def = (vEff('muscle') + vEff('speed') * 0.5 + (gunObjOf(victim.gun)?.fp || 0) * 0.4) * (vicSharp ? 1.08 : 1) + Math.random() * 25;
   await h.rngLog(client, ch.id, `jump:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
 
   if (atk > def) {
@@ -185,11 +186,18 @@ export async function startSearch(ch, targetCharacterId, client, h) {
   // gate below reads it back with `Date.now()` (as does the placedAt countdown), and every other timer in
   // the codebase (shoot_cd_until, bank_intransit_at, unbond_at, last_accrued_at) is JS-set AND JS-read.
   // A persistent DB-behind-app skew on the DB default would otherwise let a hunter fire that skew early.
-  await client.query('INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,$3)', [ch.id, targetCharacterId, new Date(Date.now())]);
+  const ord = await activeOrdinance(client);
+  const rawSearchMs = hunterSearchMs(h, ch);
+  const searchMult = ord?.searchMult || 1;
+  const shiftMs = Number.isFinite(rawSearchMs) && searchMult !== 1
+    ? Math.floor(rawSearchMs * (1 - searchMult))
+    : 0;
+  const startedAt = new Date(Date.now() - shiftMs);
+  await client.query('INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,$3)', [ch.id, targetCharacterId, startedAt]);
   // EXECUTIONER (skills) × VINNIE T3 (underworld): the assassin's people work faster —
   // applied here AND at fire's readiness check via hunterSearchMs (both read the HUNTER's
   // build+standing, so the two clocks agree). Stacking flagged; both sign-off levers.
-  return { ok: true, placedAt: new Date(Date.now() + hunterSearchMs(h, ch)) };
+  return { ok: true, placedAt: new Date(Date.now() + rawSearchMs - shiftMs) };
 }
 
 // §9 production timers: search 3 h, failed-shot cooldown 2 h.
@@ -350,7 +358,13 @@ export async function fire(ch, victim, client, h, rounds) {
   const btk = btkOf(vicLvl, victim.muscle, vestMultOf(victim.vest));
   const jamRoll = Math.random();
   const jammed = jamRoll > (gun.rel || 0.9);
-  const effective = Math.floor(fired * (0.7 + (gun.fp || 0) / 50) * (jammed ? 0.75 : 1) * pathFx(ch, 'hitEff')); // PATHS v2 (gun keeps its exact 1.15)
+  const decoyMult = s.decoy_armed ? 0.75 : 1;
+  const sharpActive = !!(ch.drill_sharp_until && new Date(ch.drill_sharp_until) > new Date());
+  if (sharpActive) {
+    await client.query('UPDATE characters SET drill_sharp_until=NULL WHERE id=$1', [ch.id]);
+    ch.drill_sharp_until = null;
+  }
+  const effective = Math.floor(fired * (0.7 + (gun.fp || 0) / 50) * (jammed ? 0.75 : 1) * pathFx(ch, 'hitEff') * decoyMult * (sharpActive ? 1.11 : 1)); // PATHS v2 (gun keeps its exact 1.15)
   await h.rngLog(client, ch.id, `fire:${victim.id}`, jamRoll, effective >= btk ? `kill (eff ${effective} vs btk ${btk})` : `miss (eff ${effective} vs btk ${btk})`);
   await client.query('DELETE FROM searches WHERE hunter=$1', [ch.id]);
   // ...and out of the loaded view, which was read before this line and ships with this response.

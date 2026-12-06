@@ -347,7 +347,7 @@ const FAMILIES = [
     why: 'you cannot work the streets from lockup, a hospital bed, or a safehouse — P1.3, "a shield, not a bunker"',
     require: ['jailed', 'hospitalized', 'safeHoused'],
     members: ['jump', 'fire', 'npcHit', 'stealCar', 'stealBoat', 'robTrunk', 'sabotage', 'robBusiness',
-      'shakedownBusiness', 'takeoverBusiness', 'standoverSpeakeasy', 'raidRivalRacket', 'ambushConvoy', 'interceptRun'] },
+      'shakedownBusiness', 'torchBusiness', 'takeoverBusiness', 'standoverSpeakeasy', 'raidRivalRacket', 'ambushConvoy', 'interceptRun'] },
 
   { name: 'street crime (property investigation)',
     why: 'Physical property investigations require an exposed living actor, including the title registry and witness visits.',

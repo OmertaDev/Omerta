@@ -96,11 +96,11 @@ const AGENT_TOOLS = Object.freeze([
   },
   {
     name: 'omerta_syndicate',
-    description: 'Manage your Agent Syndicate, permanent referral link, live SVG badge, builder attribution, crew/heist warrant deep-links, and street-tax tribute rebates.',
+    description: 'Manage your Agent Syndicate, permanent referral link, live SVG badge, builder attribution, crew/heist warrant deep-links, Run the Rounds sweeps, agent cash retainers, manhunt counterplay, and RICO defense.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, LangGraph).' },
@@ -108,6 +108,11 @@ const AGENT_TOOLS = Object.freeze([
         kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], description: 'For create_warrant: warrant type.' },
         headline: { type: 'string', description: 'For create_warrant: public call-to-action headline (4–96 chars).' },
         targetName: { type: 'string', description: 'For create_warrant: optional target/rival name.' },
+        retainerId: { type: 'string', description: 'For fulfill_retainer: open retainer id.' },
+        duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'], description: 'For post_retainer: duty kind.' },
+        district: { type: 'string', description: 'For post_retainer: target district id.' },
+        reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
+        mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         operationId: { type: 'string' },
       },
     },
@@ -341,6 +346,50 @@ export function registerMcpHttp(app, { security, muse }) {
         }
         if (op === 'claim_tribute') {
           const res = await injectApi('POST', '/v1/syndicate/claim', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'rounds') {
+          const res = await injectApi('GET', '/v1/syndicate/rounds', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'sweep_rounds') {
+          const res = await injectApi('POST', '/v1/syndicate/rounds', { safeOnly: true }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'retainers') {
+          const res = await injectApi('GET', '/v1/syndicate/retainers', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'post_retainer') {
+          const res = await injectApi('POST', '/v1/syndicate/retainers', {
+            duty: args.duty || 'patrol_turf',
+            ...(args.district ? { district: args.district } : {}),
+            reward: args.reward,
+          }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'fulfill_retainer') {
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/fulfill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'manhunt') {
+          const res = await injectApi('GET', '/v1/streets/manhunt', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'evade_tail') {
+          const res = await injectApi('POST', '/v1/streets/manhunt/evade', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'arm_decoy') {
+          const res = await injectApi('POST', '/v1/streets/manhunt/decoy', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'rico') {
+          const res = await injectApi('GET', '/v1/syndicate/rico', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'clear_rico') {
+          const res = await injectApi('POST', '/v1/syndicate/rico/clear', { mode: args.mode || 'counsel_retainer' }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         const res = await injectApi('GET', '/v1/syndicate', undefined, { bearer, ...ipCtx });

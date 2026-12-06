@@ -5,8 +5,14 @@
 // from qualified recruits. Zero unbacked cash faucets; all copy obeys MARKETING.md's never-claims.
 import crypto from 'node:crypto';
 import { GameError, cleanText } from './game.js';
-import { CAPO, capoPerksOf, effectiveCapoRecruits, levelOf, SOCIAL_X_HANDLE } from './rules.js';
+import {
+  CAPO, CONSTANTS, DISTRICTS, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf,
+  effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused,
+  usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
+} from './rules.js';
 import { esc } from './cards.js';
+import { businessesOf, sweepSafeBusinesses, decayedScrutiny } from './business.js';
+import { collectTerritory } from './territory.js';
 
 export const AGENT_POLICIES = Object.freeze([
   'conservative_earner',
@@ -274,7 +280,8 @@ export async function syndicateBoard(pool, accountId, { baseUrl = 'https://www.o
        FROM account_persistent WHERE account_id=$1`,
     [accountId],
   )).rows[0] || {};
-  const ch = (await pool.query('SELECT id, name, respect, loc FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] || null;
+  const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] || null;
+  const tactics = await tacticalBridgesOf(pool, ch, {});
   const trib = (await pool.query('SELECT pending_cash, lifetime_cash FROM syndicate_tribute WHERE recruiter_account=$1', [accountId])).rows[0] || {};
   const nCapo = effectiveCapoRecruits(ap.capo_recruits, ap.capo_recruits_at);
   const perks = capoPerksOf(nCapo);
@@ -335,6 +342,7 @@ export async function syndicateBoard(pool, accountId, { baseUrl = 'https://www.o
       })),
     },
     sightlines: sightlineMap,
+    tactics,
     tribute: {
       rebateBps: CAPO.TRIBUTE_REBATE_BPS,
       pendingCash: Number(trib.pending_cash || 0),
@@ -350,8 +358,491 @@ export async function syndicateBoard(pool, accountId, { baseUrl = 'https://www.o
 }
 
 const VIRAL_MILESTONE_KINDS = new Set([
-  'business_buy', 'business_upgrade', 'territory_collect', 'syndicate_claim', 'crew_create',
+  'business_buy', 'business_upgrade', 'territory_collect', 'syndicate_claim', 'crew_create', 'retainer_fulfill',
 ]);
+
+export const RETAINER_DUTIES = Object.freeze([
+  Object.freeze({ id: 'patrol_turf', name: 'District Turf Patrol', summary: 'Sweep a district block and report rival activity.' }),
+  Object.freeze({ id: 'run_rounds', name: 'Syndicate Courier Run', summary: 'Haul ledgers and protection envelopes across the ward.' }),
+  Object.freeze({ id: 'scout_market', name: 'Shop Liquidity Recon', summary: 'Verify street-goods spreads and dockside warehouse stock.' }),
+]);
+
+export const retainerDutyOf = (id) => RETAINER_DUTIES.find((d) => d.id === id) || null;
+
+export async function hasActivePrecisionLockTool(db, accountId, characterId = '') {
+  const rows = (await db.query(
+    `SELECT i.id, COALESCE(s.remaining, 100) AS remaining
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE i.template_id = 'item:precision_lock_tool'
+        AND i.state = 'active'
+        AND i.definition_hash IS NULL
+        AND ((i.owner_scope = 'account' AND i.owner_id = $1)
+          OR (i.owner_scope = 'character' AND i.owner_id = $2))
+      LIMIT 5`,
+    [accountId, characterId || ''],
+  )).rows;
+  return rows.some((r) => Number(r.remaining) >= 10);
+}
+
+export async function innerCircleDistrictsOf(db, ch) {
+  if (!ch?.id) return [];
+  const rows = (await db.query(
+    `SELECT DISTINCT c.loc AS district
+       FROM city_npc_favors f
+       JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
+      WHERE f.owner_character_id = $1 AND f.owner_generation = $2 AND f.favor >= 3`,
+    [ch.id, Math.max(1, Number(ch.generation || 1))],
+  )).rows;
+  return rows.map((r) => r.district).filter(Boolean);
+}
+
+export async function tacticalBridgesOf(db, ch, owned = {}) {
+  if (!ch) {
+    return {
+      precisionLockTool: false,
+      innerCircleDistricts: [],
+      drillSharpActive: false,
+      drillSharpSeconds: 0,
+      getawayCar: null,
+      insideTip: null,
+      willBusinessKind: null,
+    };
+  }
+  const precisionLockTool = await hasActivePrecisionLockTool(db, ch.account_id, ch.id);
+  const innerCircleDistricts = await innerCircleDistrictsOf(db, ch);
+  const sharpSeconds = ch.drill_sharp_until
+    ? Math.max(0, Math.ceil((new Date(ch.drill_sharp_until).getTime() - Date.now()) / 1000))
+    : 0;
+  const cars = owned?.cars || (await db.query('SELECT * FROM cars WHERE character_id=$1 AND NOT minted_onchain', [ch.id])).rows;
+  const getaway = activeGetawayCar(ch, { cars }, 999);
+  const tipActive = hasActiveInsideTip(ch);
+  return {
+    precisionLockTool,
+    innerCircleDistricts,
+    drillSharpActive: sharpSeconds > 0,
+    drillSharpSeconds: sharpSeconds,
+    getawayCar: getaway ? { id: getaway.id, modelId: getaway.model_id, damage: Number(getaway.dmg || 0) } : null,
+    insideTip: tipActive ? {
+      districtId: ch.inside_tip_district,
+      name: districtName(ch.inside_tip_district),
+      expiresAt: new Date(ch.inside_tip_until).toISOString(),
+    } : null,
+    willBusinessKind: ch.will_business_kind || null,
+  };
+}
+
+export async function syndicateRoundsQuote(pool, accountId) {
+  const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+  if (!ch) throw new GameError('no_character', 'Create a living character first.');
+  const fronts = await businessesOf(pool, ch.id);
+  const safeFronts = fronts.filter((f) => !f.raidRisk && !f.cold && f.pending > 0);
+  const hotFronts = fronts.filter((f) => f.raidRisk);
+  const safeFrontPending = safeFronts.reduce((s, f) => s + Number(f.pending || 0), 0);
+  const runnerFee = Math.floor(safeFrontPending * 0.05);
+  const trib = (await pool.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [accountId])).rows[0];
+  const tributePending = Math.max(0, Math.floor(Number(trib?.pending_cash || 0)));
+  const gm = (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0];
+  let territoryRackets = 0;
+  if (gm?.gang_id) {
+    territoryRackets = Number((await pool.query('SELECT COUNT(*) AS n FROM territory_rackets WHERE owner_gang=$1', [gm.gang_id])).rows[0]?.n || 0);
+  }
+  return {
+    runnerFeeBps: 500,
+    safeFrontCount: safeFronts.length,
+    hotFrontCount: hotFronts.length,
+    safeFrontPending,
+    estimatedRunnerFee: runnerFee,
+    tributePending,
+    familyId: gm?.gang_id || null,
+    territoryRackets,
+    canSweep: !jailed(ch) && !safeHoused(ch) && (safeFrontPending > 0 || tributePending > 0 || territoryRackets > 0),
+  };
+}
+
+export async function runSyndicateRounds(ch, client, h, opts = {}) {
+  if (jailed(ch)) throw new GameError('jailed', 'No runner dispatches from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Nobody hands the take to a ghost — surface before sending a runner.');
+  const safeOnly = opts.safeOnly !== false;
+  const frontRes = await sweepSafeBusinesses(ch, client, h, { safeOnly });
+  const businessCollected = Number(frontRes.collected || 0);
+
+  let tributeClaimed = 0;
+  const tribRow = (await client.query(
+    'SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1 FOR UPDATE',
+    [h.accountId],
+  )).rows[0];
+  const pendingTrib = Math.max(0, Math.floor(Number(tribRow?.pending_cash || 0)));
+  if (pendingTrib > 0) {
+    await client.query('UPDATE syndicate_tribute SET pending_cash=0, updated_at=now() WHERE recruiter_account=$1', [h.accountId]);
+    ch.cash = Number(ch.cash) + pendingTrib;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pendingTrib, reason: 'syndicate:rebate' });
+    tributeClaimed = pendingTrib;
+  }
+
+  let territoryCollected = 0;
+  if (h.owned?.gangId) {
+    const terrRes = await collectTerritory(ch, client, h);
+    territoryCollected = Number(terrRes.collected || 0);
+  }
+
+  const runnerFee = Math.floor(businessCollected * 0.05);
+  if (runnerFee > 0) {
+    ch.cash = Number(ch.cash) - runnerFee;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -runnerFee, reason: 'syndicate:rounds:fee' });
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [runnerFee]);
+  }
+
+  return {
+    ok: true,
+    collect: 'rounds',
+    businessCollected,
+    tributeClaimed,
+    territoryCollected,
+    runnerFee,
+    netPersonal: businessCollected + tributeClaimed - runnerFee,
+    skippedHot: frontRes.skippedHot || 0,
+  };
+}
+
+async function tailDetectionSources(db, ch, owned) {
+  const sources = [];
+  const cunning = effStat(Number(ch.cunning || 0), 'cunning', owned?.assets || [], owned?.gear || []);
+  if (cunning >= 25) sources.push('cunning');
+  if (wireActive(ch)) sources.push('wire');
+  const innerDistricts = await innerCircleDistrictsOf(db, ch);
+  if (innerDistricts.includes(ch.loc)) sources.push('informant');
+  return sources;
+}
+
+export async function manhuntBoard(pool, accountId) {
+  const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+  if (!ch) throw new GameError('no_character', 'Create a living character first.');
+  const sources = await tailDetectionSources(pool, ch, {});
+  if (!sources.length) {
+    return {
+      tailDetection: false,
+      sources: [],
+      activeTails: [],
+      evadeCost: 10000,
+      decoyCost: 15000,
+      hint: 'Reach 25 cunning, subscribe to The Wire, or earn Favor 3 with a local district resident to spot incoming tails.',
+    };
+  }
+  const rows = (await pool.query(
+    `SELECT s.hunter, s.started_at, s.evaded, s.decoy_armed
+       FROM searches s
+       JOIN characters c ON c.id = s.hunter AND c.alive
+      WHERE s.target = $1
+      ORDER BY s.started_at ASC`,
+    [ch.id],
+  )).rows;
+  return {
+    tailDetection: true,
+    sources,
+    evadeCost: 10000,
+    decoyCost: 15000,
+    activeTails: rows.map((r) => ({
+      tailId: 'tail_' + crypto.createHash('sha256').update(`${ch.id}:${r.hunter}`).digest('hex').slice(0, 10),
+      elapsedMinutes: Math.max(0, Math.floor((Date.now() - new Date(r.started_at).getTime()) / 60000)),
+      evaded: !!r.evaded,
+      decoyArmed: !!r.decoy_armed,
+    })),
+  };
+}
+
+export async function evadeManhunt(ch, client, h) {
+  const EVADE_ENERGY = 15, EVADE_CASH = 10000;
+  if (jailed(ch)) throw new GameError('jailed', "Can't burn a tail from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're already off-grid in a safehouse.");
+  const sources = await tailDetectionSources(client, ch, h.owned);
+  if (!sources.length) throw new GameError('blind', 'You have no eyes on a tail — raise cunning to 25, tap The Wire, or build Favor 3 locally.');
+  if (Number(ch.energy) < EVADE_ENERGY) throw new GameError('energy', `Burning a tail takes ${EVADE_ENERGY} energy.`);
+  if (Number(ch.cash) < EVADE_CASH) throw new GameError('cash', `Bribes and a switch-car cost ${usd(EVADE_CASH)}.`);
+  const row = (await client.query(
+    'SELECT hunter, started_at FROM searches WHERE target=$1 AND NOT evaded ORDER BY started_at ASC LIMIT 1 FOR UPDATE',
+    [ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('no_tail', 'No un-evaded tail is currently locked onto your trail.');
+  const baseSearchMs = Number.isFinite(Number(process.env.SEARCH_MS)) && Number(process.env.SEARCH_MS) > 0
+    ? Number(process.env.SEARCH_MS)
+    : CONSTANTS.SEARCH_MS;
+  const shiftMs = Math.floor(baseSearchMs * 0.45);
+  const nextStart = new Date(Math.min(Date.now(), new Date(row.started_at).getTime() + shiftMs));
+  await client.query('UPDATE searches SET started_at=$2, evaded=true WHERE hunter=$1', [row.hunter, nextStart]);
+  ch.energy = Number(ch.energy) - EVADE_ENERGY;
+  ch.cash = Number(ch.cash) - EVADE_CASH;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -EVADE_CASH, reason: 'syndicate:evade' });
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [EVADE_CASH]);
+  return { ok: true, evaded: true, delayedSeconds: Math.round(shiftMs / 1000), cost: EVADE_CASH };
+}
+
+export async function armManhuntDecoy(ch, client, h) {
+  const DECOY_ENERGY = 10, DECOY_CASH = 15000;
+  if (jailed(ch)) throw new GameError('jailed', "Can't stage a decoy from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're already off-grid in a safehouse.");
+  const sources = await tailDetectionSources(client, ch, h.owned);
+  if (!sources.length) throw new GameError('blind', 'You have no eyes on a tail — raise cunning to 25, tap The Wire, or build Favor 3 locally.');
+  if (Number(ch.energy) < DECOY_ENERGY) throw new GameError('energy', `Staging a decoy takes ${DECOY_ENERGY} energy.`);
+  if (Number(ch.cash) < DECOY_CASH) throw new GameError('cash', `A stand-in car and dummy drop cost ${usd(DECOY_CASH)}.`);
+  const row = (await client.query(
+    'SELECT hunter FROM searches WHERE target=$1 AND NOT decoy_armed ORDER BY started_at ASC LIMIT 1 FOR UPDATE',
+    [ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('no_tail', 'No un-decoyed tail is currently tracking you.');
+  await client.query('UPDATE searches SET decoy_armed=true WHERE hunter=$1', [row.hunter]);
+  ch.energy = Number(ch.energy) - DECOY_ENERGY;
+  ch.cash = Number(ch.cash) - DECOY_CASH;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -DECOY_CASH, reason: 'syndicate:decoy' });
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [DECOY_CASH]);
+  return { ok: true, decoyArmed: true, firepowerReductionPct: 25, cost: DECOY_CASH };
+}
+
+export async function setUnderworldWill(ch, kind, client, h) {
+  if (!isMade(h.acct) && levelOf(Number(ch.respect)) < 20) {
+    throw new GameError('level', 'Reach level 20 or become a Made Man to register an Underworld Will.');
+  }
+  const cat = businessOf(kind);
+  if (!cat) throw new GameError('bad_business', 'No such front kind.');
+  const owned = (await client.query('SELECT tier FROM businesses WHERE character_id=$1 AND kind=$2', [ch.id, kind])).rows[0];
+  if (!owned) throw new GameError('not_yours', `You must own ${art(cat.name)} to name it in your Will.`);
+  const tier = businessTierOf(kind, owned.tier);
+  const successionTax = Math.floor((tier?.cost || 0) * 0.25);
+  await client.query('UPDATE characters SET will_business_kind=$2 WHERE id=$1', [ch.id, kind]);
+  ch.will_business_kind = kind;
+  return { ok: true, kind, name: cat.name, kindName: cat.name, tier: Number(owned.tier), successionTax };
+}
+
+export async function clearUnderworldWill(ch, client) {
+  await client.query('UPDATE characters SET will_business_kind=NULL WHERE id=$1', [ch.id]);
+  ch.will_business_kind = null;
+  return { ok: true, kind: null, name: null };
+}
+
+export async function retainerBoard(pool, accountId) {
+  const open = (await pool.query(
+    `SELECT id, employer_account, employer_name, gang_id, duty, district, reward, vig, status, created_at
+       FROM agent_retainers
+      WHERE status = 'open'
+      ORDER BY reward DESC, created_at DESC
+      LIMIT 40`,
+  )).rows;
+  const mine = accountId ? (await pool.query(
+    `SELECT id, employer_account, employer_name, gang_id, duty, district, reward, vig, status, agent_name, created_at, completed_at
+       FROM agent_retainers
+      WHERE employer_account = $1 OR agent_account = $1
+      ORDER BY created_at DESC
+      LIMIT 25`,
+    [accountId],
+  )).rows : [];
+  const mapRow = (r) => ({
+    id: r.id,
+    employerName: r.employer_name,
+    isMine: r.employer_account === accountId,
+    gangId: r.gang_id || null,
+    dutyId: r.duty,
+    dutyName: retainerDutyOf(r.duty)?.name || r.duty,
+    districtId: r.district,
+    districtName: districtName(r.district),
+    reward: Number(r.reward),
+    vig: Number(r.vig),
+    status: r.status,
+    agentName: r.agent_name || null,
+    createdAt: r.created_at,
+    completedAt: r.completed_at || null,
+  });
+  return {
+    duties: RETAINER_DUTIES,
+    vigBps: 500,
+    minReward: 5000,
+    maxReward: 500000,
+    open: open.map(mapRow),
+    mine: mine.map(mapRow),
+  };
+}
+
+export async function postAgentRetainer(ch, body = {}, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', 'No posting syndicate retainers from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before escrowing street retainers.');
+  const duty = retainerDutyOf(body.duty);
+  if (!duty) throw new GameError('bad_duty', `Supported duties: ${RETAINER_DUTIES.map((d) => d.id).join(', ')}.`);
+  const dist = DISTRICTS.find((d) => d.id === (body.district || ch.loc));
+  if (!dist) throw new GameError('bad_district', 'Choose a valid city district.');
+  const reward = Math.floor(Number(body.reward));
+  if (!Number.isSafeInteger(reward) || reward < 5000 || reward > 500000) {
+    throw new GameError('amount', `Retainer reward must be between ${usd(5000)} and ${usd(500000)}.`);
+  }
+  const vig = Math.ceil(reward * 0.05);
+  const total = reward + vig;
+  if (Number(ch.cash) < total) {
+    throw new GameError('cash', `Posting that retainer requires ${usd(total)} (${usd(reward)} escrow + ${usd(vig)} house vig).`);
+  }
+  const id = crypto.randomUUID();
+  ch.cash = Number(ch.cash) - total;
+  await client.query(
+    `INSERT INTO agent_retainers (id, employer_account, employer_name, gang_id, duty, district, reward, vig, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open')`,
+    [id, h.accountId, ch.name, h.owned?.gangId || null, duty.id, dist.id, reward, vig],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -reward, reason: 'syndicate:retainer:post' });
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -vig, reason: 'syndicate:retainer:vig' });
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
+  return {
+    ok: true,
+    id,
+    dutyId: duty.id,
+    name: duty.name,
+    districtId: dist.id,
+    districtName: dist.name,
+    reward,
+    vig,
+  };
+}
+
+export async function cancelAgentRetainer(ch, retainerId, client, h) {
+  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
+  if (!row || row.employer_account !== h.accountId) throw new GameError('not_yours', 'No such retainer under your account.');
+  if (row.status !== 'open') throw new GameError('closed', 'That retainer is no longer open.');
+  const reward = Number(row.reward);
+  await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [retainerId]);
+  ch.cash = Number(ch.cash) + reward;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:cancel' });
+  return { ok: true, id: retainerId, refunded: reward };
+}
+
+export async function fulfillAgentRetainer(ch, retainerId, client, h) {
+  const DUTY_ENERGY = 10;
+  if (!h.acct?.agent_flag) {
+    throw new GameError('agent_only', 'Only registered autonomous agent accounts can fulfill agent retainers.');
+  }
+  if (jailed(ch)) throw new GameError('jailed', 'No fulfilling retainers from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "Can't work a street retainer from a safehouse.");
+  if (Number(ch.energy) < DUTY_ENERGY) throw new GameError('energy', `Fulfilling a retainer takes ${DUTY_ENERGY} energy.`);
+  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
+  if (!row || row.status !== 'open') throw new GameError('closed', 'That retainer has already been claimed or closed.');
+  if (row.employer_account === h.accountId) throw new GameError('self', 'You cannot fulfill your own retainer.');
+  if (ch.loc !== row.district) {
+    throw new GameError('district', `Travel to ${districtName(row.district)} to fulfill this retainer.`, { district: row.district });
+  }
+  const reward = Number(row.reward);
+  const duty = retainerDutyOf(row.duty);
+  ch.energy = Number(ch.energy) - DUTY_ENERGY;
+  ch.cash = Number(ch.cash) + reward;
+  await client.query(
+    "UPDATE agent_retainers SET status='completed', agent_account=$2, agent_name=$3, completed_at=now() WHERE id=$1",
+    [retainerId, h.accountId, ch.name],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:pay' });
+  return {
+    ok: true,
+    id: retainerId,
+    dutyId: row.duty,
+    name: duty?.name || row.duty,
+    districtId: row.district,
+    districtName: districtName(row.district),
+    reward,
+    employerName: row.employer_name,
+  };
+}
+
+export async function ricoBoard(pool, accountId) {
+  const day = dayOf();
+  const season = Math.floor(day / 28);
+  const seasonDay = day % 28;
+  const inWindow = seasonDay >= 25;
+  const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+  const ap = (await pool.query(
+    'SELECT rico_seals, rico_cleared_season FROM account_persistent WHERE account_id=$1',
+    [accountId],
+  )).rows[0] || {};
+  let maxScrutiny = 0;
+  let hasClueLead = false;
+  if (ch) {
+    const fronts = (await pool.query('SELECT scrutiny, scrutiny_at, spec FROM businesses WHERE character_id=$1', [ch.id])).rows;
+    for (const f of fronts) maxScrutiny = Math.max(maxScrutiny, decayedScrutiny(f));
+    hasClueLead = !!(await pool.query('SELECT 1 FROM clue_scrolls WHERE character_id=$1', [ch.id])).rows[0];
+  }
+  const heat = Number(ch?.heat || 0);
+  const exposure = Math.min(100, Math.round(heat * 0.6 + maxScrutiny * 0.6));
+  const clearedThisSeason = Number(ap.rico_cleared_season ?? -1) >= season;
+  return {
+    season,
+    seasonDay,
+    daysUntilSweep: inWindow ? 0 : 25 - seasonDay,
+    sweepWindowActive: inWindow,
+    exposure,
+    heat,
+    maxFrontScrutiny: Math.round(maxScrutiny),
+    clearedThisSeason,
+    ricoSeals: Number(ap.rico_seals || 0),
+    counselFee: 25000,
+    hasClueLead,
+    canClear: !!ch && !jailed(ch) && (inWindow || exposure >= 40) && (!clearedThisSeason || exposure >= 50),
+  };
+}
+
+export async function clearRicoExposure(ch, mode, client, h) {
+  const COUNSEL_FEE = 25000;
+  if (jailed(ch)) throw new GameError('jailed', "You're already in lockup — call your lawyer after release.");
+  const day = dayOf();
+  const season = Math.floor(day / 28);
+  const seasonDay = day % 28;
+  const inWindow = seasonDay >= 25;
+  const ap = (await client.query(
+    'SELECT rico_seals, rico_cleared_season FROM account_persistent WHERE account_id=$1 FOR UPDATE',
+    [h.accountId],
+  )).rows[0] || {};
+  const fronts = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
+  let maxScrutiny = 0;
+  for (const f of fronts) maxScrutiny = Math.max(maxScrutiny, decayedScrutiny(f));
+  const exposure = Math.min(100, Math.round(Number(ch.heat || 0) * 0.6 + maxScrutiny * 0.6));
+  const alreadyCleared = Number(ap.rico_cleared_season ?? -1) >= season;
+  if (!inWindow && exposure < 40) {
+    throw new GameError('low_exposure', 'Federal RICO taskforce is only actionable during days 26–28 of the season or above 40% exposure.');
+  }
+  if (alreadyCleared && exposure < 50) {
+    throw new GameError('already_cleared', 'Your syndicate docket is already clean for this season.');
+  }
+  let cashSpent = 0;
+  if (mode === 'shred_clue') {
+    const del = await client.query('DELETE FROM clue_scrolls WHERE character_id=$1', [ch.id]);
+    if (!del.rowCount) throw new GameError('no_clue', 'No active ledger clue scroll on hand to burn.');
+  } else {
+    if (Number(ch.cash) < COUNSEL_FEE) {
+      throw new GameError('cash', `Retaining federal defense counsel costs ${usd(COUNSEL_FEE)}.`);
+    }
+    ch.cash = Number(ch.cash) - COUNSEL_FEE;
+    cashSpent = COUNSEL_FEE;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -COUNSEL_FEE, reason: 'law:rico:defense' });
+  }
+  ch.heat = Math.max(0, Number(ch.heat || 0) - 20);
+  for (const f of fronts) {
+    const nextScr = Math.max(0, decayedScrutiny(f) - 30);
+    await client.query('UPDATE businesses SET scrutiny=$2, scrutiny_at=now() WHERE id=$1', [f.id, nextScr]);
+  }
+  let sealEarned = 0;
+  if (!alreadyCleared) {
+    sealEarned = 1;
+    await client.query(
+      'UPDATE account_persistent SET rico_seals = rico_seals + 1, rico_cleared_season = $2 WHERE account_id=$1',
+      [h.accountId, season],
+    );
+  }
+  if (cashSpent > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashSpent]);
+  h.owned.businesses = await businessesOf(client, ch.id);
+  return {
+    ok: true,
+    modeId: mode === 'shred_clue' ? 'shred_clue' : 'counsel_retainer',
+    name: mode === 'shred_clue' ? 'Shredded Ledger Trail' : 'Federal Defense Retainer',
+    cashSpent,
+    heatAfter: ch.heat,
+    sealEarned,
+    ricoSeals: Number(ap.rico_seals || 0) + sealEarned,
+  };
+}
 
 export function buildViralHook(action, result, { ch, acct, baseUrl = 'https://www.omerta.fun' } = {}) {
   if (!action || !ch) return null;

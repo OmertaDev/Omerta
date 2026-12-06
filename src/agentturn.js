@@ -10,7 +10,7 @@ import { planCommittedCargo } from './courierjobs.js';
 import { chooseStorefrontPurchase } from './storefrontfulfillment.js';
 import { depotState, depotPilotEnabled, DEPOT } from './depot.js';
 import { deliveryBoard, deliveryIntakeEnabled, DELIVERY } from './delivery.js';
-import { BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, M3, PACING, drugOf, goodPriceOf, goodMinLevelOf, kitchenOf, levelOf, rankIdxOf, jailed, safeHoused, coolLeft, priceBlock } from './rules.js';
+import { BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, M3, PACING, drugOf, goodPriceOf, goodMinLevelOf, kitchenOf, levelOf, rankIdxOf, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.js';
 import { view } from './game.js';
 import { opportunityBoard } from './opportunities.js';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
@@ -596,7 +596,7 @@ function organizationPlans(board, ch, policy) {
   };
 }
 
-async function syndicateActions(db, ch, policy) {
+async function syndicateActions(db, ch, policy, acct = null) {
   const out = [];
   const row = (await db.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [ch.account_id])).rows[0];
   const pending = Math.max(0, Math.floor(Number(row?.pending_cash || 0)));
@@ -606,6 +606,38 @@ async function syndicateActions(db, ch, policy) {
       method: 'POST', path: '/v1/syndicate/claim', body: {}, executable: true,
       cost: {}, reward: { cash: { gross: pending, net: pending } }, risk: { level: 'none' },
     }, { cash: pending, confidence: 1, basis: 'Exact accrued street-tax rebate from qualified recruits.' }));
+  }
+  if (acct?.agent_flag && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
+    const retainers = (await db.query(
+      `SELECT id, employer_name, duty, district, reward
+         FROM agent_retainers
+        WHERE status = 'open' AND employer_account <> $1
+        ORDER BY reward DESC, created_at ASC
+        LIMIT 3`,
+      [ch.account_id],
+    )).rows;
+    for (const r of retainers) {
+      const reward = Number(r.reward || 0);
+      if (r.district === ch.loc && Number(ch.energy) >= 10) {
+        out.push(valued({
+          id: `retainer:fulfill:${r.id}`, kind: 'retainer_fulfill',
+          label: `Fulfill $${reward} ${r.duty} retainer for ${r.employer_name}`,
+          method: 'POST', path: `/v1/syndicate/retainers/${r.id}/fulfill`, body: {}, executable: true,
+          cost: { energy: 10 }, reward: { cash: { gross: reward, net: reward } }, risk: { level: 'low' },
+        }, { cash: reward, confidence: 0.95, basis: 'Escrowed player-to-agent cash retainer in your current district.' }));
+      } else if (r.district !== ch.loc
+        && Number(ch.energy) >= 10 + CONSTANTS.TRAVEL_ENERGY
+        && Number(ch.cash) - CONSTANTS.TRAVEL_COST >= (policy?.cashReserve || 0)
+        && reward > CONSTANTS.TRAVEL_COST * 2) {
+        out.push(valued({
+          id: `retainer:travel:${r.id}`, kind: 'retainer_travel',
+          label: `Travel to ${r.district} for $${reward} agent retainer`,
+          method: 'POST', path: `/v1/travel/${r.district}`, body: {}, executable: true,
+          cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY },
+          reward: { unlocksRetainerCash: reward }, risk: { level: 'low' },
+        }, { cash: Math.round((reward - CONSTANTS.TRAVEL_COST) * 0.5), confidence: 0.75, basis: 'Two-step travel toward escrowed agent retainer; refresh before fulfilling.' }));
+      }
+    }
   }
   if (policy?.archetype === 'syndicate_banker' && !jailed(ch) && !safeHoused(ch)) {
     const excess = Math.floor(Number(ch.cash) - policy.cashReserve - 5000);
@@ -798,7 +830,7 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState);
   const loans = loanPlans(ch, loanBoardState);
   const organization = organizationPlans(crewBoardState, ch, activePolicy);
-  const syndicate = await syndicateActions(db, ch, activePolicy);
+  const syndicate = await syndicateActions(db, ch, activePolicy, acct);
   const actions = rankActions([...rewards, ...syndicate, ...passive, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions,
     ...restock

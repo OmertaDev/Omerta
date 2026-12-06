@@ -184,6 +184,11 @@ export function takeEncounterTurn(pool, accountId, id, body, receipt) {
       completed_at=CASE WHEN $2='active' THEN NULL ELSE now() END WHERE id=$1 AND revision=$4 RETURNING *`,
     [row.id,status,JSON.stringify(model),body.expectedRevision])).rows[0];
     if (!changed) fail('contention','Recover this same request key.');
+    if (status === 'won' || status === 'truce') {
+      const priorSharp = (await client.query('SELECT drill_sharp_until FROM characters WHERE id=$1', [actor.id])).rows[0]?.drill_sharp_until || null;
+      registerItemTransactionUndo(client, () => client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [actor.id, priorSharp]));
+      await client.query("UPDATE characters SET drill_sharp_until=now() + interval '2 hours' WHERE id=$1", [actor.id]);
+    }
     return { ok:true,viewer:viewer(actor),encounter:project(actor,changed),message:model.last };
   });
 }

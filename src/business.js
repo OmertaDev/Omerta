@@ -9,7 +9,8 @@
 // `swap:buy` ledger (no new reason). Step-two scrutiny/raid/extortion risk is deferred by design.
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, bumpMastery, masteryFx } from './game.js';
-import { CONSTANTS, M3, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait } from './rules.js';
+import { CONSTANTS, M3, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait } from './rules.js';
+import { activeOrdinance } from './commission.js';
 import { recordRival, revengeOwed } from './rivals.js';
 import { bumpHonor } from './honor.js';
 import { denAvailable, denDistribute } from './casino.js';
@@ -19,13 +20,18 @@ import { checkpointCasinoRakeback, casinoRakebackClaim } from './casinorakeback.
 const uid = () => crypto.randomUUID();
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 
+export const isTorched = (row, now = Date.now()) =>
+  !!(row?.torched_until && new Date(row.torched_until).getTime() > now);
+
 // accrued income for one business up to the cap, in whole dollars (exported for the heist
 // INSIDE JOB, which redirects the same bounded pending-income bucket — the shakedown argument)
 export function accrued(row) {
   const tier = businessTierOf(row.kind, row.tier);
   if (!tier) return 0;
-  const elapsed = Math.min(Date.now() - new Date(row.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
-  return Math.floor(tier.incomePerHr * Math.max(0, elapsed) / 3600000);
+  const now = Date.now();
+  const elapsed = Math.min(now - new Date(row.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
+  const mult = isTorched(row, now) ? 0.5 : 1;
+  return Math.floor(tier.incomePerHr * mult * Math.max(0, elapsed) / 3600000);
 }
 
 async function creditFrontIncome(ch, raw, client, h) {
@@ -158,11 +164,22 @@ async function resolveScrutiny(ch, row, client, h) {
 // out, the territory smuggling pattern. THE ACCOUNTANT (spec) halves it — the Bureau-facing spec
 // is alive again. Called AFTER resolveScrutiny in the same txn (absolute write, pg-mem-safe);
 // rakeback is deliberately excluded (den-sourced, not the front's own earnings).
-async function addIncomeScrutiny(row, banked, client) {
+async function addIncomeScrutiny(row, banked, client, ch = null) {
   const t = businessTierOf(row.kind, row.tier);
   if (!t || banked <= 0) return;
   const specMult = (row.spec && BUSINESS_EMPIRE.SPECS[row.spec]?.scrutinyMult) || 1;
-  const add = CONSTANTS.BUSINESS_SCRUTINY_PER_INCOME_DAY * (banked / (t.incomePerHr * 24)) * specMult;
+  let favorMult = 1;
+  if (ch?.id && ch?.loc) {
+    const inner = (await client.query(
+      `SELECT 1 FROM city_npc_favors f
+         JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
+        WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor >= 3 AND c.loc=$3 LIMIT 1`,
+      [ch.id, Math.max(1, Number(ch.generation || 1)), ch.loc],
+    )).rows[0];
+    if (inner) favorMult = 0.85;
+  }
+  const ordMult = (await activeOrdinance(client))?.scrutinyMult || 1;
+  const add = CONSTANTS.BUSINESS_SCRUTINY_PER_INCOME_DAY * (banked / (t.incomePerHr * 24)) * specMult * favorMult * ordMult;
   const ns = Math.min(CONSTANTS.BUSINESS_SCRUTINY_MAX, Number(row.scrutiny) + add);
   row.scrutiny = ns;
   await client.query('UPDATE businesses SET scrutiny=$2, scrutiny_at=now() WHERE id=$1', [row.id, ns]);
@@ -220,7 +237,7 @@ export async function collectBusiness(ch, client, h) {
       await client.query('UPDATE businesses SET last_collect_at=now() WHERE id=$1', [r.id]);
       // the Bureau watches what a front earns — heat on the RAW per-row take (pre-pathFx: the
       // Ledger's +10% is the collector's edge, not more business on the books)
-      await addIncomeScrutiny(r, inc, client);
+      await addIncomeScrutiny(r, inc, client, ch);
     }
     // Den rakeback follows the owner count at earning time, even when owners join or leave before
     // collection. A raided casino skips this collection, as before.
@@ -260,6 +277,33 @@ export async function collectBusiness(ch, client, h) {
   return { ok: true, collect: 'business', collected: total, businesses: rows.length,
     ...(rakeback > 0 ? { rakeback } : {}), ...(raids.length ? { raids } : {}),
     ...(cold ? { cold } : {}), ...(padPaid > 0 ? { padPaid } : {}) };
+}
+
+export async function sweepSafeBusinesses(ch, client, h, opts) {
+  const safeOnly = !opts || opts.safeOnly !== false;
+  if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
+  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
+  let padPaid = 0;
+  if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
+  let total = 0, skippedHot = 0, cold = 0; const raids = [];
+  for (const r of rows) {
+    if (safeOnly && (Number(r.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD || decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD)) {
+      skippedHot++;
+      continue;
+    }
+    const res = await resolveScrutiny(ch, r, client, h);
+    if (res.raided) { raids.push(res); continue; }
+    if (isCold(r)) { cold++; continue; }
+    const inc = accrued(r);
+    if (inc > 0) {
+      total += inc;
+      await client.query('UPDATE businesses SET last_collect_at=now() WHERE id=$1', [r.id]);
+      await addIncomeScrutiny(r, inc, client, ch);
+    }
+  }
+  if (total > 0) total = await creditFrontIncome(ch, total, client, h);
+  h.owned.businesses = await businessesOf(client, ch.id);
+  return { collected: total, skippedHot, cold, padPaid, raids };
 }
 
 // PAY THE PAD (recurring sinks) — settle the upkeep owed on every front you can afford (greedy,
@@ -363,7 +407,7 @@ export async function upgradeBusiness(ch, businessId, client, h) {
   ch.cash = Number(ch.cash) - next.cost;
   // the banked pending draws the same income heat a collect does (r still carries the OLD tier in
   // memory, which is the rate the pending accrued at — the right normalization)
-  if (rawPending > 0) await addIncomeScrutiny(r, rawPending, client);
+  if (rawPending > 0) await addIncomeScrutiny(r, rawPending, client, ch);
   await client.query('UPDATE businesses SET tier=$2, last_collect_at=now(), upkeep_at=now() WHERE id=$1', [businessId, next.tier]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -next.cost, reason: 'business:upgrade' });
   h.owned.businesses = await businessesOf(client, ch.id);
@@ -451,6 +495,13 @@ async function extortFront(ch, victim, businessId, client, h, verb) {
   // settling). Boosts the ATTACK only, never the owner's defence.
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const revM = revenge ? RIVALS.REVENGE_ATK_MULT : 1;
+  const usedTip = hasActiveInsideTip(ch, victim.loc);
+  if (usedTip) {
+    await client.query('UPDATE characters SET inside_tip_district=NULL, inside_tip_until=NULL WHERE id=$1', [ch.id]);
+    ch.inside_tip_district = null;
+    ch.inside_tip_until = null;
+  }
+  const tipM = usedTip ? CRIME_SYNERGY.INSIDE_TIP_EXTORT_ATK_MULT : 1;
   const eff = (s) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
   const vEff = (s) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
   // shakedown: the enforcer's contest (BRUISER/MADE MAN/muscle-mastery stack — signed levers).
@@ -459,7 +510,7 @@ async function extortFront(ch, victim, businessId, client, h, verb) {
   const atk = (rob
     ? eff('cunning') + eff('speed') * 0.5 + Math.random() * 25
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
-      * masteryFx(h, 'muscle') + Math.random() * 25) * revM; // TRADES perk (the shakedown half of the muscle axis)
+      * masteryFx(h, 'muscle') + Math.random() * 25) * revM * tipM; // TRADES perk (the shakedown half of the muscle axis)
   const def = rob
     ? vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25
     : vEff('muscle') + vEff('cunning') * 0.5 + Math.random() * 25;
@@ -515,6 +566,81 @@ export async function shakedownBusiness(ch, victim, businessId, client, h) {
 }
 export async function robBusiness(ch, victim, businessId, client, h) {
   return extortFront(ch, victim, businessId, client, h, 'rob');
+}
+
+export async function torchBusiness(ch, victim, businessId, client, h) {
+  const TORCH_ENERGY = 18, TORCH_NERVE = 10, TORCH_AMMO = 120, TORCH_CASH = 15000, TORCH_HEAT = 12;
+  const TORCH_MS = 8 * 3600 * 1000, TORCH_SHIELD_MS = 12 * 3600 * 1000;
+  assertStreetActor(ch, { energy: TORCH_ENERGY, witpro: false, msgs: {
+    safe: "Can't run arson while you're to ground — a safehouse is a shield, not a bunker.",
+    hosp: 'No lighting matches from a hospital bed.',
+  } });
+  if (Number(ch.nerve) < TORCH_NERVE) throw new GameError('nerve', `Arson takes ${TORCH_NERVE} nerve.`);
+  if (Number(ch.ammo || 0) < TORCH_AMMO) throw new GameError('ammo', `Need ${TORCH_AMMO} rounds to hold off the night watch.`);
+  if (Number(ch.cash) < TORCH_CASH) throw new GameError('cash', `Firebombs and a wheelman cost ${usd(TORCH_CASH)}.`);
+  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care.");
+  if (safeHoused(victim)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+  if (victim.loc !== ch.loc) throw new GameError('district', 'Be in their district to torch a front.', { district: victim.loc });
+  const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
+  if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
+  const shieldCool = coolLeft(r.torch_shield_until);
+  if (shieldCool) {
+    throw new GameError('cooldown', `That front still has fire guards posted for ${coolWait(shieldCool)}.`, { cooldownSeconds: shieldCool });
+  }
+  const kindName = businessOf(r.kind)?.name || r.kind;
+  ch.energy = Number(ch.energy) - TORCH_ENERGY;
+  ch.nerve = Number(ch.nerve) - TORCH_NERVE;
+  ch.ammo = Number(ch.ammo) - TORCH_AMMO;
+  ch.cash = Number(ch.cash) - TORCH_CASH;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + TORCH_HEAT);
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -TORCH_AMMO, reason: 'business:torch' });
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -TORCH_CASH, reason: 'business:torch' });
+  const eff = (s) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
+  const vEff = (s) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const atk = eff('cunning') * 0.8 + eff('muscle') * 0.6 + Math.random() * 25;
+  const def = vEff('muscle') * 0.7 + vEff('cunning') * 0.6 + Math.random() * 25;
+  const shieldUntil = new Date(Date.now() + TORCH_SHIELD_MS);
+  if (atk >= def) {
+    const torchedUntil = new Date(Date.now() + TORCH_MS);
+    await client.query('UPDATE businesses SET torched_until=$2, torch_shield_until=$3 WHERE id=$1', [businessId, torchedUntil, shieldUntil]);
+    await takeHouse(client, TORCH_CASH);
+    await h.rngLog(client, ch.id, `torch:${victim.id}`, Math.round(atk * 100) / 100, 'win');
+    await h.notify(client, victim.id, 'business_torched', { from: ch.name, kind: r.kind, kindName });
+    await recordRival(client, victim.account_id, ch, 'torch', { kind: r.kind });
+    bus.emit('streets', { type: 'business_torched', by: ch.name, on: victim.name, kind: r.kind, kindName });
+    return {
+      ok: true, win: true, kind: r.kind, name: kindName, kindName,
+      torchedHours: 8, cost: TORCH_CASH, ammoSpent: TORCH_AMMO,
+    };
+  }
+  await client.query('UPDATE businesses SET torch_shield_until=$2 WHERE id=$1', [businessId, shieldUntil]);
+  await takeHouse(client, TORCH_CASH);
+  const dmg = Math.min(Math.max(0, Number(ch.health) - 1), rand(10, 22));
+  ch.health = Math.max(1, Number(ch.health) - dmg);
+  await h.rngLog(client, ch.id, `torch:${victim.id}`, Math.round(atk * 100) / 100, 'loss');
+  await h.notify(client, victim.id, 'torch_failed', { from: ch.name, kind: r.kind, kindName });
+  await recordRival(client, victim.account_id, ch, 'torch', { kind: r.kind, failed: true });
+  return {
+    ok: true, win: false, kind: r.kind, name: kindName, kindName,
+    dmg, cost: TORCH_CASH, ammoSpent: TORCH_AMMO,
+  };
+}
+
+export async function repairTorchedBusiness(ch, businessId, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', "You can't hire contractors from lockup.");
+  const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
+  if (!r) throw new GameError('not_yours', "That's not your business.");
+  const cat = businessOf(r.kind), tier = businessTierOf(r.kind, r.tier);
+  if (!isTorched(r)) throw new GameError('clean', `${art(cat?.name || r.kind, 'The')} isn't scorched.`);
+  const cost = Math.max(5000, Math.floor((tier?.cost || 50000) * 0.10));
+  if (Number(ch.cash) < cost) throw new GameError('cash', `Repairing ${art(cat?.name || r.kind)} costs ${usd(cost)}.`);
+  ch.cash = Number(ch.cash) - cost;
+  await client.query('UPDATE businesses SET torched_until=NULL WHERE id=$1', [businessId]);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'business:repair' });
+  await takeHouse(client, cost);
+  h.owned.businesses = await businessesOf(client, ch.id);
+  return { ok: true, id: businessId, kind: r.kind, name: cat?.name || r.kind, kindName: cat?.name || r.kind, cost };
 }
 
 // ── Tier-4: FRONT SPECIALIZATION — a MAX-TIER front can be given ONE build-identity spec for a $OMR
@@ -670,6 +796,9 @@ export async function businessesOf(pool, characterId) {
       specOmr: BUSINESS_EMPIRE.SPEC_OMR,
       takeoverFee: BUSINESS_EMPIRE.TAKEOVER.FEE, buyoutPrice: businessAssessedValue(r.kind, r.tier),
       takeoverCdSeconds: r.takeover_cd_until ? Math.max(0, Math.ceil((new Date(r.takeover_cd_until).getTime() - Date.now()) / 1000)) : 0,
+      torched: isTorched(r),
+      torchedSeconds: r.torched_until ? Math.max(0, Math.ceil((new Date(r.torched_until).getTime() - Date.now()) / 1000)) : 0,
+      repairCost: isTorched(r) ? Math.max(5000, Math.floor((tier?.cost || 50000) * 0.10)) : 0,
     };
   });
 }

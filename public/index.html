@@ -7687,13 +7687,12 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     ['start', ic('map'), T('t_start')], ['streets', ic('lamp'), T('g_streets')], ['garage', ic('car'), T('t_garage')], ['city', ic('moon'), T('t_city')],
     ['kitchen', ic('cash'), T('g_earners')], ['den', ic('die'), T('g_vice')],
     ['pvp', ic('blade'), T('g_blood')], ['family', ic('fedora'), T('g_family')], ['portfolio', ic('bank'), T('g_legit')] ];
-  // ── PROGRESSIVE DISCLOSURE (founder: onboarding is overwhelming) — a fresh player sees SEVEN
-  // screens, not twenty-five. The full city unlocks at level 8, or the moment they ask for it
-  // (the choice sticks per browser). Veterans are untouched. My Profile stays visible in simple
-  // mode ON PURPOSE — it carries the referral share link, and hiding it from exactly the new
-  // players who should be sharing it defeats the growth loop.
-  const SIMPLE_TABS = ['start', 'profile', 'streets', 'garage', 'city', 'map', 'family', 'world', 'desk'];
-  const simpleMode = () => !localStorage.getItem('omerta_alltabs') && (me?.level || 1) < 8;
+  // ── PROGRESSIVE DISCLOSURE (founder: onboarding is overwhelming) — a fresh player sees the FIVE
+  // core noir pillars (Streets & Garage, Hustle/Kitchen, The Den, Wet Work, Family & Map) plus Start
+  // and Dossier, not thirty-four corporate/late-game screens. The full syndicate unlocks at level 20
+  // (Made Man tier), or the moment they ask for it (the choice sticks per browser).
+  const SIMPLE_TABS = ['start', 'streets', 'garage', 'kitchen', 'den', 'pvp', 'family', 'map', 'profile'];
+  const simpleMode = () => !localStorage.getItem('omerta_alltabs') && (me?.level || 1) < 20;
   // THE TWO-TIER NAV (tester feedback): full mode shows the GROUP rail + only the active group's
   // screens beneath it — never all 24 at once. Simple mode keeps the flat five-tab starter rail
   // (a fresh player doesn't need groups for five screens) and hides the rail entirely.
@@ -10481,7 +10480,7 @@ async function renderStart() {
   const STORY_LINES = {
     jump: 'a jumping', shakedown: 'a shakedown', rob: 'a front robbed', car_theft: 'a car stolen',
     trunk: 'a trunk mugged', boat_theft: 'a boat stolen', sabotage: 'a stable sabotaged',
-    takeover: 'a hostile takeover', kill: 'a killing', married: '💍 the houses married',
+    takeover: 'a hostile takeover', torch: 'a front torched', kill: 'a killing', married: '💍 the houses married',
     proposed: 'a marriage proposed', divorced: 'the houses split', peace_offer: '🕊 a sit-down offered',
     met: 'the first meeting',
   };
@@ -14478,6 +14477,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       shakedown_failed: () => `${d.from} tried to lean on your ${d.kindName || d.kind} — your people saw them off`,
       takeover: () => `${d.from} took your ${d.kindName || d.kind} out from under you — ${$c(d.net)} for the paper`,
       takeover_failed: () => `${d.from} moved on your ${d.kindName || d.kind} and came up short`,
+      business_torched: () => (d.on
+        ? `${d.by} torched ${d.on}'s ${d.kindName || d.kind}`
+        : `${d.from} torched your ${d.kindName || d.kind} — income halved until repaired`),
+      torch_failed: () => `${d.from} tried to torch your ${d.kindName || d.kind} — your night watch saw them off`,
       campaign_step: () => `${d.campaign} — step ${d.step} of ${d.of} done`,
       campaign_done: () => `${d.campaign} — the job is finished`,
       inside_job: () => `a crew went through your ${d.kindName || d.kind} from the inside — ${$c(d.pot)} gone`,

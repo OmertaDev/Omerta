@@ -48,7 +48,8 @@ export function crimeChallenge(ch, crimeId, approach) {
 // Verify the submitted interaction trace while holding the same character lock
 // as settlement. The signed street clock makes all issued challenges stale as
 // soon as any crime or deal commits, including losing attempts.
-export function verifyCrimeMinigame(ch, crimeId, approach, submission) {
+export function verifyCrimeMinigame(ch, crimeId, approach, submission, opts) {
+  const forgiveMistake = !!(opts && opts.forgiveMistake);
   eligible(ch, crimeId);
   if (!submission) {
     if (crimeRequiresMinigame(crimeId)) {
@@ -83,5 +84,7 @@ export function verifyCrimeMinigame(ch, crimeId, approach, submission) {
   }
   const completed = round === rounds.length;
   if (!completed && mistakes !== MAX_MISTAKES) throw bad();
-  return { kind: KIND, completed, mistakes, multiplier: completed ? 1 - 0.15 * mistakes : 0 };
+  const effMistakes = forgiveMistake ? Math.max(0, mistakes - 1) : mistakes;
+  const effCompleted = completed || (forgiveMistake && mistakes === MAX_MISTAKES);
+  return { kind: KIND, completed: effCompleted, mistakes, multiplier: effCompleted ? 1 - 0.15 * effMistakes : 0 };
 }

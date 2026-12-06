@@ -1910,8 +1910,9 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/crimes/:id/challenge', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch) => crimeChallenge(ch, req.params.id, req.query?.approach)));
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => crimeWithDecisionContext(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
-      verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame))));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.hasActivePrecisionLockTool(client, ch.account_id, ch.id)
+      .then((forgiveMistake) => crimeWithDecisionContext(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
+        verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake })))));
   app.post('/v1/task-puzzles', { preHandler: auth }, async req =>
     G.withCharacter(pool, req.user.sub, (ch, client) => jobTaskPuzzle(ch, req.body, client, true)));
   app.get('/v1/task-puzzles', { preHandler: auth }, async req => {
@@ -1979,6 +1980,10 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.repairCar(ch, req.params.carId, client, h)));
   app.post('/v1/garage/:carId/fence', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.fenceCar(ch, req.params.carId, client, h)));
+  app.post('/v1/garage/:carId/getaway', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => E.stageGetawayCar(ch, req.params.carId, client, h)));
+  app.delete('/v1/garage/getaway', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client) => E.clearGetawayCar(ch, client)));
 
   // ── M2: workshop + consumables (§5.4) ──
   app.post('/v1/workshop/craft/:id', { preHandler: auth }, async (req) =>
@@ -2449,6 +2454,14 @@ export async function buildServer({ nativeGarageService } = {}) {
     return G.withTwoCharacters(pool, req.user.sub, owner.character_id, (ch, victim, client, h) =>
       Business.robBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
   });
+  app.post('/v1/business/:id/torch', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    return G.withTwoCharacters(pool, req.user.sub, owner.character_id, (ch, victim, client, h) =>
+      Business.torchBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
+  });
+  app.post('/v1/business/:id/repair', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
   // Tier-4: FRONT SPECIALIZATION (a max-tier $OMR-sink build choice) + THE HOSTILE TAKEOVER (two-party PvP)
   app.post('/v1/business/:id/specialize', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.specializeBusiness(ch, req.params.id, req.body?.spec, client, h)));
@@ -2491,6 +2504,9 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/commission/ticker', async () => Commission.tickerBallotBoard(pool));
   app.post('/v1/commission/ticker', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Commission.castTickerVote(ch, req.body?.ticker, client, h)));
+  app.get('/v1/commission/ordinances', { preHandler: auth }, async () => Commission.ordinanceBoard(pool));
+  app.post('/v1/commission/ordinances/vote', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Commission.castOrdinanceVote(ch, req.body?.ordinance, client, h)));
 
   // SKILLS & SPECIALIZATIONS — the build layer: learn with level-derived points, respec for $OMR.
   app.get('/v1/skills', { preHandler: auth }, async (req) =>
@@ -2679,6 +2695,32 @@ export async function buildServer({ nativeGarageService } = {}) {
     Syndicate.createSyndicateWarrant(pool, req.user.sub, req.body || {}, { baseUrl }));
   app.post('/v1/agent/builder', { preHandler: auth }, async (req) =>
     Syndicate.setAgentBuilder(pool, req.user.sub, req.body || {}));
+  app.get('/v1/syndicate/rounds', { preHandler: auth }, async (req) =>
+    Syndicate.syndicateRoundsQuote(pool, req.user.sub));
+  app.post('/v1/syndicate/rounds', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.runSyndicateRounds(ch, client, h, req.body || {})));
+  app.get('/v1/streets/manhunt', { preHandler: auth }, async (req) =>
+    Syndicate.manhuntBoard(pool, req.user.sub));
+  app.post('/v1/streets/manhunt/evade', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.evadeManhunt(ch, client, h)));
+  app.post('/v1/streets/manhunt/decoy', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.armManhuntDecoy(ch, client, h)));
+  app.post('/v1/syndicate/will', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.setUnderworldWill(ch, req.body?.kind, client, h)));
+  app.delete('/v1/syndicate/will', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client) => Syndicate.clearUnderworldWill(ch, client)));
+  app.get('/v1/syndicate/retainers', { preHandler: auth }, async (req) =>
+    Syndicate.retainerBoard(pool, req.user.sub));
+  app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.postAgentRetainer(ch, req.body || {}, client, h)));
+  app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
+  app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.fulfillAgentRetainer(ch, req.params.id, client, h)));
+  app.get('/v1/syndicate/rico', { preHandler: auth }, async (req) =>
+    Syndicate.ricoBoard(pool, req.user.sub));
+  app.post('/v1/syndicate/rico/clear', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.clearRicoExposure(ch, req.body?.mode, client, h)));
 
   app.get('/v1/wire', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Wire.wireBoard(ch, client, h)));
@@ -3059,8 +3101,11 @@ export async function buildServer({ nativeGarageService } = {}) {
   const performAgentAction = async (action, ch, client, h, lender = null, policy = null, minigame) => {
     const tail = (prefix) => action.path.startsWith(prefix) ? action.path.slice(prefix.length) : null;
     switch (action.kind) {
-      case 'crime': return crimeWithDecisionContext(ch, tail('/v1/crimes/'), client, h, action.body?.approach, action.body?.puzzle,
-        verifyCrimeMinigame(ch, tail('/v1/crimes/'), action.body?.approach, minigame));
+      case 'crime': {
+        const forgiveMistake = await Syndicate.hasActivePrecisionLockTool(client, ch.account_id, ch.id);
+        return crimeWithDecisionContext(ch, tail('/v1/crimes/'), client, h, action.body?.approach, action.body?.puzzle,
+          verifyCrimeMinigame(ch, tail('/v1/crimes/'), action.body?.approach, minigame, { forgiveMistake }));
+      }
       case 'business_buy': return Business.buyBusiness(ch, tail('/v1/business/').replace(/\/buy$/, ''), client, h);
       case 'business_upkeep': return Business.payBusinessUpkeep(ch, client, h,
         { maxCash: action.cost.cash, minimumReserve: policy.cashReserve });
@@ -3072,6 +3117,7 @@ export async function buildServer({ nativeGarageService } = {}) {
       case 'arbitrage_travel':
       case 'restock_travel':
       case 'depot_travel':
+      case 'retainer_travel':
       case 'convoy_travel': return G.travel(ch, tail('/v1/travel/'), client, h);
       case 'kitchen_collect': return K.collect(ch, client, h);
       case 'kitchen_cook': return K.cook(ch, action.body?.drugId, action.body?.qty, client, h);
@@ -3081,6 +3127,9 @@ export async function buildServer({ nativeGarageService } = {}) {
         tail('/v1/convoy/').replace(/\/collect$/, ''), client, h);
       case 'business_collect': return Business.collectBusiness(ch, client, h);
       case 'syndicate_claim': return Syndicate.claimSyndicateTribute(ch, client, h);
+      case 'syndicate_rounds': return Syndicate.runSyndicateRounds(ch, client, h, action.body || {});
+      case 'retainer_fulfill': return Syndicate.fulfillAgentRetainer(ch,
+        tail('/v1/syndicate/retainers/').replace(/\/fulfill$/, ''), client, h);
       case 'bank_deposit': return G.bank(ch, 'deposit', action.body?.amount, client, h);
       case 'crew_create': return Crew.createCrew(ch, action.body?.name, client, h);
       case 'depot_restock': return Depot.restockDepot(ch, tail('/v1/depot/').replace(/\/restock$/, ''), client, h,

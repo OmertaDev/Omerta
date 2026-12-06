@@ -12,6 +12,7 @@ import { taskPuzzlePostgresTarget } from './task-puzzle-postgres.js';
 import { issueTaskPuzzle } from '../src/task-puzzles.js';
 
 process.env.CLUE_DROP_P = '0'; // Hold optional random trail state equal for paired crime runs.
+process.env.INSIDE_TIP_P = '0';
 
 process.env.MOD_KEY = 'task-puzzle-lifecycle-test';
 const app = await buildServer(), pool = app.pool;
@@ -24,7 +25,7 @@ const actor = async name => {
   await call('POST', '/v1/character', token, { name });
   const ch = (await call('GET', '/v1/me', token)).body.character;
   const { account_id: account } = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [ch.id])).rows[0];
-  await pool.query('UPDATE characters SET respect=10000,cunning=100,speed=100,muscle=100,cash=50000,nerve=50,mission_at=NULL WHERE id=$1', [ch.id]);
+  await pool.query('UPDATE characters SET respect=10000,cunning=100,speed=100,muscle=100,cash=50000,nerve=42,mission_at=NULL WHERE id=$1', [ch.id]);
   return { token, id: ch.id, account };
 };
 const issue = async (who, scope, targetId) => {

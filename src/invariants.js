@@ -191,7 +191,7 @@ const KNOWN_REASONS = {
     'omr:deposit'],
   cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:'],
   gin: ['buyer_cooperative:claim', 'buyer_cooperative:death_gin'],
-  ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:'],
+  ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:', 'business:torch'],
 };
 const knownReasonMatches = (reason, namespace) => namespace.endsWith(':')
   ? reason.startsWith(namespace)
@@ -1136,6 +1136,16 @@ async function collectLedgerChecks(pool, activationPolicy) {
     "currency='cash' AND reason IN ('referral:agent_qualified','referral:agent_retained')",
   );
   push('agent referral claim ledger', paidAgentClaims, agentReferralLedger, 0);
+
+  const openRetainerEscrow = await one(
+    pool,
+    "SELECT COALESCE(SUM(reward), 0) s FROM agent_retainers WHERE status IN ('open', 'accepted')",
+  );
+  const retainerEscrowLedger = -(await sum(
+    pool,
+    "currency='cash' AND reason IN ('syndicate:retainer:post','syndicate:retainer:pay','syndicate:retainer:cancel')",
+  ));
+  push('agent retainer escrow', openRetainerEscrow, retainerEscrowLedger, 0);
 
   // PHASE 1 WORLD-GRAPH INVENTORY. These are deliberately ledger identities, not row-shape
   // assertions. The schema prevents negative stacks and duplicate item IDs; this reconciles the

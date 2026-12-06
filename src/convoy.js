@@ -16,7 +16,7 @@ import { postPower } from './roster.js';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.js';
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf,
   levelOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, usd, art,
-  REGIMEN, disciplineLvlOf , districtName } from './rules.js';
+  REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, hasActiveInsideTip } from './rules.js';
 import { activeDecree } from './commission.js';
 import { laneHeat, heatLane } from './notoriety.js';
 
@@ -242,7 +242,13 @@ export async function ambushConvoy(ch, convoyId, client, h) {
   const qm = c.owner_gang ? await postPower(client, c.owner_gang, 'quartermaster') * M3.ROSTER_QM_GUARD_DEF : 0;
   const wear = Math.min(1, prior * CONVOY.GUARD_WEAR_BPS / 10000);
   const guardDef = Number(c.guards) * (1 - wear);
-  const atk = Number(ch.muscle) + Number(ch.speed) * 0.5 + rand(30);
+  const usedTip = hasActiveInsideTip(ch, ch.loc);
+  if (usedTip) {
+    await client.query('UPDATE characters SET inside_tip_district=NULL, inside_tip_until=NULL WHERE id=$1', [ch.id]);
+    ch.inside_tip_district = null;
+    ch.inside_tip_until = null;
+  }
+  const atk = (Number(ch.muscle) + Number(ch.speed) * 0.5 + rand(30)) * (usedTip ? CRIME_SYNERGY.INSIDE_TIP_AMBUSH_ATK_MULT : 1);
   const def = guardDef + turfDef + lockdown + qm + rand(30);
   await h.rngLog(client, ch.id, `convoy:ambush:${convoyId}`,
     Math.round(atk * 100) / 100,

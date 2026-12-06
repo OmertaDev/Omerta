@@ -19,7 +19,7 @@ import { markExternalWorkRecoveryAtDeath } from '../fundedexternalwork.js';
 import { GameError, bus, ledger, notify, npcTier, bumpStanding } from '../game.js';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.js';
 import { rememberedSkills } from '../skills.js';
-import { M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER } from '../rules.js';
+import { M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf } from '../rules.js';
 import { abandonRaidsAtDeath } from '../world.js';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.js';
 import { closeWarehouseClaimsAtDeath } from '../warehouseleases.js';
@@ -286,6 +286,29 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
   // integer: the row is zeroed below, so flooring the ledger sink destroyed frac(cash+bank) ∈
   // [0,1) unledgered on every death → a slow, permanent §10.4 check-(a) drift (the sub-cent bank
   // interest bug, reintroduced at the estate boundary). Report keeps the whole-dollar figure.
+  // Underworld Will: if a non-NPC character registered an owned front in will_business_kind and
+  // their remaining pocket + bank covers the 25% succession tax, deduct the tax cleanly via
+  // `death:will` before `exactCash` burns the rest so §10.4 character-cash parity stays exact.
+  let willedBusiness = null;
+  let willedTaxPaid = 0;
+  if (!victim.is_npc && victim.will_business_kind) {
+    const cand = (await client.query(
+      'SELECT * FROM businesses WHERE character_id=$1 AND kind=$2 FOR UPDATE',
+      [victim.id, victim.will_business_kind],
+    )).rows[0];
+    const candTier = cand ? businessTierOf(cand.kind, cand.tier) : null;
+    const tax = candTier ? Math.floor(candTier.cost * 0.25) : 0;
+    if (cand && candTier && Number(victim.cash) + Number(victim.bank) >= tax) {
+      if (tax > 0) {
+        const fromPocket = Math.min(tax, Math.max(0, Math.floor(Number(victim.cash))));
+        victim.cash = Number(victim.cash) - fromPocket;
+        victim.bank = Number(victim.bank) - (tax - fromPocket);
+        await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -tax, reason: 'death:will' });
+      }
+      willedBusiness = cand;
+      willedTaxPaid = tax;
+    }
+  }
   const exactCash = Number(victim.cash) + Number(victim.bank);
   const lostCash = Math.floor(exactCash);
   const report = {
@@ -381,8 +404,13 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
   // is the same set this DELETE takes.
   for (const t of ['cars', 'boats'])
     await client.query(`DELETE FROM ${t} WHERE character_id=$1 AND NOT minted_onchain`, [victim.id]);
-  for (const table of ['rigs', 'character_rackets', 'character_assets', 'character_cargo', 'character_items', 'character_guns', 'makings', 'stash', 'batches', 'businesses', 'numbers_tickets', 'fight_bets', 'track_bets', 'racers', 'blackjack_hands', 'crew_heist_members', 'gang_invites', 'pen_break_members', 'world_raid_members', 'character_skills', 'npc_standing', 'npc_leads', 'npc_grudges', 'npc_favors', 'npc_errands', 'npc_gain', 'pen_contraband', 'convoy_ambushes', 'port_intercepts', 'route_notoriety', 'daily_progress', 'missions_done', 'wage_snapshots', 'campaign_progress', 'soldiers', 'digs', 'clue_scrolls', 'masteries', 'character_traits', 'character_disciplines', 'npc_drills', 'hustles', 'pen_talks', 'corner_jobs', 'corner_chains', 'contact_calls', 'primetime_rally', 'primetime_happy', 'shipment_takes'])
+  for (const table of ['rigs', 'character_rackets', 'character_assets', 'character_cargo', 'character_items', 'character_guns', 'makings', 'stash', 'batches', 'numbers_tickets', 'fight_bets', 'track_bets', 'racers', 'blackjack_hands', 'crew_heist_members', 'gang_invites', 'pen_break_members', 'world_raid_members', 'character_skills', 'npc_standing', 'npc_leads', 'npc_grudges', 'npc_favors', 'npc_errands', 'npc_gain', 'pen_contraband', 'convoy_ambushes', 'port_intercepts', 'route_notoriety', 'daily_progress', 'missions_done', 'wage_snapshots', 'campaign_progress', 'soldiers', 'digs', 'clue_scrolls', 'masteries', 'character_traits', 'character_disciplines', 'npc_drills', 'hustles', 'pen_talks', 'corner_jobs', 'corner_chains', 'contact_calls', 'primetime_rally', 'primetime_happy', 'shipment_takes'])
     await client.query(`DELETE FROM ${table} WHERE character_id=$1`, [victim.id]);
+  if (willedBusiness) {
+    await client.query('DELETE FROM businesses WHERE character_id=$1 AND id<>$2', [victim.id, willedBusiness.id]);
+  } else {
+    await client.query('DELETE FROM businesses WHERE character_id=$1', [victim.id]);
+  }
   // (npc_hits, wiretaps, family_aggro, searches, secrets, the bodyguard pointer — all rows OTHERS
   // pointed at this street — are cleared by clearInboundPointers below, shared with retireResident.)
   // (AUDIT-street-life F5) a pending contact call FROM the dead street (npc_character side — the
@@ -630,6 +658,17 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
   const keptCars = (await client.query('UPDATE cars SET character_id=$2 WHERE character_id=$1 AND minted_onchain', [victim.id, heirId])).rowCount;
   const keptBoats = (await client.query('UPDATE boats SET character_id=$2 WHERE character_id=$1 AND minted_onchain', [victim.id, heirId])).rowCount;
   report.kept.nft = Number(keptCars || 0) + Number(keptBoats || 0);
+  if (willedBusiness) {
+    const rake = willedBusiness.kind === 'casino' ? await checkpointCasinoOwnerRemoval(client, victim.id) : null;
+    await client.query(
+      'UPDATE businesses SET character_id=$2, last_collect_at=now(), upkeep_at=now(), scrutiny=0, scrutiny_at=now(), spec=NULL, spec_at=NULL WHERE id=$1',
+      [willedBusiness.id, heirId],
+    );
+    if (rake) {
+      await client.query('UPDATE businesses SET rake_cursor=$2, rake_index_cursor=$3 WHERE id=$1', [willedBusiness.id, rake.volume, rake.index]);
+    }
+    report.kept.willedBusiness = businessOf(willedBusiness.kind)?.name || willedBusiness.kind;
+  }
   await h.notify(client, heirId, 'estate', report);
   // VENDETTA — a player fire-kill swears the bloodline against the killer's (NPC/mod deaths
   // don't: no street to swear against). One active vendetta per account pair; a repeat kill

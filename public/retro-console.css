@@ -2239,3 +2239,15 @@ html[data-omerta-skin="retro"] .retro-keys-foot {
     animation: none;
   }
 }
+
+html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-tier="made"] {
+  opacity: 0.76;
+}
+html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-tier="made"]::after {
+  content: "LVL 20+";
+  margin-inline-start: 6px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #b7a379;
+  opacity: 0.85;
+}

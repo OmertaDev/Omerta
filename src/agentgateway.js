@@ -834,6 +834,87 @@ const OPERATION_CONTRACTS = {
       policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
     } },
   },
+  'POST /v1/garage/:carId/getaway': {
+    operationId: 'stageGetawayCar',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'DELETE /v1/garage/getaway': {
+    operationId: 'clearGetawayCar',
+  },
+  'POST /v1/business/:id/torch': {
+    operationId: 'torchRivalBusiness',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/business/:id/repair': {
+    operationId: 'repairTorchedBusiness',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'GET /v1/commission/ordinances': {
+    operationId: 'getCommissionOrdinances',
+  },
+  'POST /v1/commission/ordinances/vote': {
+    operationId: 'voteCommissionOrdinance',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['ordinance'], properties: {
+      ordinance: { type: 'string', enum: ['prohibition_crackdown', 'open_skies', 'harbor_accord'] },
+    } },
+  },
+  'GET /v1/syndicate/rounds': {
+    operationId: 'getSyndicateRoundsQuote',
+  },
+  'POST /v1/syndicate/rounds': {
+    operationId: 'runSyndicateRounds',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      safeOnly: { type: 'boolean', default: true },
+    } },
+  },
+  'GET /v1/streets/manhunt': {
+    operationId: 'getManhuntBoard',
+  },
+  'POST /v1/streets/manhunt/evade': {
+    operationId: 'evadeManhuntTail',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/streets/manhunt/decoy': {
+    operationId: 'armManhuntDecoy',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/syndicate/will': {
+    operationId: 'setUnderworldWill',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
+      kind: { type: 'string', minLength: 1 },
+    } },
+  },
+  'DELETE /v1/syndicate/will': {
+    operationId: 'clearUnderworldWill',
+  },
+  'GET /v1/syndicate/retainers': {
+    operationId: 'getAgentRetainers',
+  },
+  'POST /v1/syndicate/retainers': {
+    operationId: 'postAgentRetainer',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['duty', 'reward'], properties: {
+      duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'] },
+      district: { type: 'string', maxLength: 24 },
+      reward: { type: 'integer', minimum: 5000, maximum: 500000 },
+    } },
+  },
+  'POST /v1/syndicate/retainers/:id/cancel': {
+    operationId: 'cancelAgentRetainer',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/syndicate/retainers/:id/fulfill': {
+    operationId: 'fulfillAgentRetainer',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'GET /v1/syndicate/rico': {
+    operationId: 'getRicoBoard',
+  },
+  'POST /v1/syndicate/rico/clear': {
+    operationId: 'clearRicoExposure',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], default: 'counsel_retainer' },
+    } },
+  },
   'GET /v1/content': {
     operationId: 'getAuthoredContent',
     responseSchema: { $ref: '#/components/schemas/ContentBoard' },

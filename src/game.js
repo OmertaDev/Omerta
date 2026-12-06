@@ -21,7 +21,8 @@ import { CRIMES, DISTRICTS, DRUGS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          KITCHENS, labModuleCost, recyclesToDesk, DESK_RECYCLE_REASON, isMade, madeSeconds,
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized,
-         STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait } from './rules.js';
+         STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
+         CRIME_SYNERGY, activeGetawayCar, hasActiveInsideTip } from './rules.js';
 import { dbCaps } from './db.js';
 import { accrue } from './accrual.js';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.js';
@@ -2278,8 +2279,10 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
   // before applying minigame performance so the final probability stays valid.
   const cs = M3.CRIME_STAT;
   const statEdge = eff('cunning') * cs.CUN + eff('speed') * cs.SPD - cs.OFFSET;
+  const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
+  const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0)) * ap.successMult)) * (minigame?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult)) * (minigame?.multiplier ?? 1);
   const roll = Math.random();
   const outcome = await (async () => {
     // SOLDIERS: the assigned, fit second rides along (assists + takes a cut + carries the risk)
@@ -2394,7 +2397,21 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
           }
         }
       } catch { /* the trail is a bonus, never a blocker */ }
+      let insideTip = null;
+      try {
+        const tipP = process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P;
+        if (c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL && !hasActiveInsideTip(ch) && Math.random() < tipP) {
+          const others = DISTRICTS.filter((d) => d.id !== ch.loc);
+          const targetDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
+          const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
+          await client.query('UPDATE characters SET inside_tip_district=$2, inside_tip_until=$3 WHERE id=$1', [ch.id, targetDist.id, tipUntil]);
+          ch.inside_tip_district = targetDist.id;
+          ch.inside_tip_until = tipUntil;
+          insideTip = { districtId: targetDist.id, name: targetDist.name, expiresAt: tipUntil.toISOString() };
+        }
+      } catch { /* inside tip is non-blocking */ }
       return { ok: true, success: true, approach: ap.id, take, rep, crates, makingsDrop, clue,
+        ...(insideTip ? { insideTip } : {}),
         cooldownMs: PACING.STREET_ACTION_CD_MS,
         victim: mark, markTook: funded, soldier: soldier ? { ...soldier, cut: soldierCut } : null };
     }
@@ -2406,13 +2423,24 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
       * skillMult(h, 'getaway', SKILLS.FX.JAIL_MULT)
       * masteryFx(h, 'larceny') // TRADES perk (pacing — stacks with getaway; flagged in BALANCE)
       * pathFx(ch, 'jailStint') // PATHS v2 — the Kitchen's handicap (the Bureau knows a cook)
-      * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1));
+      * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1)
+      * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1));
+    let getawayUsed = null;
+    if (getawayCar) {
+      const nextDmg = Math.min(95, Number(getawayCar.dmg || 0) + CRIME_SYNERGY.GETAWAY_BUST_DMG);
+      await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [getawayCar.id, nextDmg]);
+      getawayCar.dmg = nextDmg;
+      await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+      ch.getaway_car_id = null;
+      getawayUsed = { carId: getawayCar.id, name: carOf(getawayCar.model_id)?.name || getawayCar.model_id, damage: nextDmg };
+    }
     if (jailS > 0) ch.jail_until = new Date(Date.now() + jailS * 1000);
     await h.rngLog(client, ch.id, `crime:${c.id}`, roll, 'fail');
     await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: false });
     // the bust is the RISKY outcome — the second can get hurt, or worse
     const soldier = second ? await soldierResult(client, h, ch, second, { success: false, cause: 'busted on a job' }) : null;
     return { ok: true, success: false, approach: ap.id, jailSeconds: jailS, victim: mark, soldier,
+      ...(getawayUsed ? { getawayUsed } : {}),
       cooldownMs: PACING.STREET_ACTION_CD_MS };
   })();
   return { ...outcome, ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
