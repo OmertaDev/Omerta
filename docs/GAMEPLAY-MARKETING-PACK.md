@@ -31,7 +31,7 @@ records what you practice. Your Career proves how far you can carry it.
 
 ## Rules carried into the art
 
-- A first Path becomes available at level 5 and costs $10,000 cash.
+- A first Path becomes available at level 5 and costs $2,500 cash.
 - Changing Path burns 150 OMR and is limited by a seven-day cooldown.
 - A home trade earns mastery XP at 1.5x; a rival trade earns it at 0.6x; all others stay at 1x.
 - Skills grant one point every four levels across Enforcer, Operator, and Wheelman.

@@ -23,6 +23,7 @@
 //     carry amounts), and nothing here pierces anonymity — the $OMR peek/trace stay the piercers.
 import { GameError } from './game.js';
 import { marriageOf } from './dynasty.js';
+import { FLASHPOINT, flashpointOf } from './rules.js';
 import { vouchCounts } from './vouch.js';
 import { hasContact } from './contacts.js';
 import { playerIntelMap } from './playerintel.js';
@@ -194,7 +195,7 @@ export async function pairHistory(client, ch, targetCharacterId) {
 // window would zero itself on every render); folding is an explicit POST. §10.4 untouched — the
 // take/bleed sums READ the ledger, they never write it.
 const PAPER_MAX_MS = 7 * 24 * 3600 * 1000;      // the digest window never reaches back past a week
-const PAPER_FRESH_MS = 4 * 3600 * 1000;         // under ~a sitting away there is no paper to print
+const PAPER_FRESH_MS = 30 * 60 * 1000;          // 30m away prints a digest when real activity occurred
 export async function paperBoard(client, ch) {
   const now = Date.now();
   const marked = ch.paper_at ? new Date(ch.paper_at).getTime() : now - 24 * 3600 * 1000;
@@ -209,6 +210,16 @@ export async function paperBoard(client, ch) {
   const rows = (await client.query(
     `SELECT reason, SUM(amount) s FROM transactions
       WHERE character_id=$1 AND at > $2 AND currency='cash' GROUP BY reason`, [ch.id, since])).rows;
+  const bizCountRow = (await client.query(
+    'SELECT COUNT(*) n FROM businesses WHERE character_id=$1', [ch.id])).rows[0];
+  const retainerRow = (await client.query(
+    `SELECT COUNT(*) n FROM agent_retainers
+      WHERE employer_account=$1 AND status='completed' AND completed_at > $2`,
+    [ch.account_id, since])).rows[0];
+  const readyBatchRow = (await client.query(
+    'SELECT 1 FROM batches WHERE character_id=$1 AND done_at <= now() LIMIT 1', [ch.id])).rows[0];
+  const readyBatch = Boolean(readyBatchRow);
+  const fp = flashpointOf(now);
   // the take and the bleed fold SEPARATELY — a front that earned $5,000 and billed $1,200 of pad
   // reads as both, not as a net $3,800 that hides the pad (the very number the pad complaints were
   // about not seeing)
@@ -225,11 +236,18 @@ export async function paperBoard(client, ch) {
   const totalIn = earned.reduce((a, e) => a + e.total, 0);
   const totalOut = spent.reduce((a, e) => a + e.total, 0);
   const awaySeconds = Math.floor((now - since.getTime()) / 1000);
+  const pendingBusinesses = Number(bizCountRow?.n || 0);
+  const retainersDone = Number(retainerRow?.n || 0);
   return {
     awaySeconds,
     // fresh = there is a paper worth printing: a real absence AND something in it
-    fresh: (now - since.getTime()) >= PAPER_FRESH_MS && (headlines.length > 0 || totalIn > 0 || totalOut > 0),
+    fresh: (now - since.getTime()) >= PAPER_FRESH_MS
+      && (headlines.length > 0 || totalIn > 0 || totalOut > 0 || retainersDone > 0 || readyBatch),
     headlines, earned, spent, totalIn, totalOut,
+    pendingBusinesses,
+    readyBatch,
+    retainersDone,
+    flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, cashMult: FLASHPOINT.CRIME_CASH_MULT || 1.25 } : null,
   };
 }
 // folding the paper stamps the mark — an explicit act, never a side effect of reading

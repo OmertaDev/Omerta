@@ -331,12 +331,30 @@ export async function planBreak(ch, client, h) {
   return { ok: true, op: 'breakout', id, crewNeeded: PEN.COOP_MIN - 1, crewMax: PEN.COOP_MAX };
 }
 
-// POST /v1/pen/break/:id/join — a jailed inmate joins an open break
-export async function joinBreak(ch, breakId, client, h) {
+// POST /v1/pen/break/:id/join — a jailed inmate joins an open break (or leader recruits a jailed NPC cellmate)
+export async function joinBreak(ch, breakId, client, h, body = null) {
   insideOnly(ch);
   const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning' FOR UPDATE", [breakId])).rows[0];
   if (!row) throw new GameError('no_break', 'That break is gone.');
   if (coopStale(row)) throw new GameError('stale', 'That plan went cold.');
+  if (body?.recruitNpc) {
+    if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the break leader recruits a cellmate.');
+    const crew = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [breakId])).rows;
+    if (crew.length >= PEN.COOP_MAX) throw new GameError('full', 'The crew is set — no room on this one.');
+    const npcInmate = (await client.query(
+      `SELECT id, name FROM characters
+        WHERE is_npc AND alive AND jail_until > now()
+          AND (hole_until IS NULL OR hole_until < now())
+          AND (hosp_until IS NULL OR hosp_until < now())
+          AND id NOT IN (SELECT m.character_id FROM pen_break_members m
+                           JOIN pen_breaks b ON b.id = m.break_id WHERE b.status='planning')
+        ORDER BY id LIMIT 1`,
+    )).rows[0];
+    if (!npcInmate) throw new GameError('no_hand', 'No jailed cellmate on the tier is free to run right now.');
+    await client.query('INSERT INTO pen_break_members (break_id, character_id) VALUES ($1,$2)', [breakId, npcInmate.id]);
+    await h.track(client, ch.account_id, 'pen_break_recruit_npc', { npc: npcInmate.id });
+    return { ok: true, op: 'breakout', id: breakId, recruited: npcInmate.name, crew: crew.length + 1 };
+  }
   if (await activeBreak(client, ch.id)) throw new GameError('busy', "You're already in on a break.");
   const crew = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [breakId])).rows;
   if (crew.length >= PEN.COOP_MAX) throw new GameError('full', 'The crew is set — no room on this one.');
@@ -469,6 +487,7 @@ export async function executeBreak(ch, breakId, client, h) {
       const wanted = new Date(Math.max(fug, m.wanted_until ? new Date(m.wanted_until).getTime() : 0));
       const heat = Math.min(100, Number(m.heat || 0) + PEN.BREAK_HEAT);
       if (m.id === ch.id) { ch.jail_until = null; ch.wanted_until = wanted; ch.heat = heat; }
+      else if (m.is_npc) { await setMember(m.id, 'jail_until=NULL, heat=$2', [heat]); }
       else { await setMember(m.id, 'jail_until=NULL, wanted_until=$2, heat=$3', [wanted, heat]); await h.notify(client, m.id, 'escaped', { wantedHours: Math.round(PEN.FUGITIVE_MS / 3600000) }); }
     }
     bus.emit('streets', { type: 'breakout', crew: crewRows.length });

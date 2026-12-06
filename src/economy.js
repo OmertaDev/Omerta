@@ -21,7 +21,7 @@ const cargoCount = (cargo) => Object.values(cargo).reduce((a, n) => a + (n || 0)
 async function takeHouse(client, tax) {
   if (tax > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
 }
-async function setCargo(client, charId, goodId, qty) {
+export async function setCargo(client, charId, goodId, qty) {
   await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [charId, goodId]);
   if (qty > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [charId, goodId, qty]);
 }

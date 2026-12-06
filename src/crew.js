@@ -64,7 +64,7 @@ export const CREW_FIRST_CHARACTER_LOCKS = Object.freeze({
 // id still grants no authority: /v1/agent/act recomputes the turn and resolves the exact issued
 // action inside this transaction after the Crew-first boundary is held.
 export function agentActionLockHooks(actionId) {
-  return /^organization:crew:[^:]{1,200}:recruiting:open$/.test(String(actionId || ''))
+  return /^organization:crew:[^:]{1,200}:(?:recruiting:open|accept:[^:]{1,200})$/.test(String(actionId || ''))
     ? CREW_FIRST_CHARACTER_LOCKS : null;
 }
 

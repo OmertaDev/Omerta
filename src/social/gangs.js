@@ -223,8 +223,21 @@ export async function kickMember(ch, targetCharacterId, client, h) {
 
 
 export async function promoteMember(ch, targetCharacterId, role, client, h) {
-  if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss hands out buttons.');
   if (!['underboss', 'capo', 'soldier'].includes(role)) throw new GameError('bad_role', 'Roles: underboss, capo, soldier.');
+  if (h.owned.gangRole !== 'boss') {
+    const gRow = h.owned.gangId
+      ? (await client.query('SELECT npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
+      : null;
+    if (gRow?.npc_flag && targetCharacterId === ch.id && role === 'underboss' && levelOf(Number(ch.respect)) >= 10) {
+      const existing = (await client.query("SELECT character_id FROM gang_members WHERE gang_id=$1 AND role='underboss'", [h.owned.gangId])).rows[0];
+      if (existing && existing.character_id !== ch.id) throw new GameError('underboss', 'A family has exactly one underboss.');
+      const was = h.owned.gangRole || 'soldier';
+      await client.query('UPDATE gang_members SET role=$3 WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id, 'underboss']);
+      h.owned.gangRole = 'underboss';
+      return { ok: true, op: 'promote', name: ch.name, role: 'underboss', was };
+    }
+    throw new GameError('rank', 'Only the boss hands out buttons.');
+  }
   if (targetCharacterId === ch.id) throw new GameError('self', 'The boss stays the boss.');
   const m = (await client.query(`SELECT gm.role, c.name FROM gang_members gm
       JOIN characters c ON c.id = gm.character_id
@@ -392,7 +405,7 @@ export async function declareWar(ch, targetGangId, client, h) {
   // the Commission ladder — with 20% of their treasury as spoils on top, repeatable. The same
   // argument that stops a corpse being farmed. (Deferred to a step two with its own sizing: an NPC
   // family that DEFENDS is real content — the World's cartel outfits are the precedent.)
-  if (them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
+  if (us?.npc_flag || them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
   if (warActive(us) || warActive(them)) throw new GameError('at_war', 'One of you is already at war.');
   // FIVE PILLARS #2: an ARMED coalition against the target halves a member's war chest — the EU4
   // anti-hegemon tooth. The DISCOUNTED number is what's deducted AND ledgered (the decree precedent).

@@ -38,6 +38,32 @@ async function agentActivityWire(pool, limit = 15) {
       ORDER BY cm.joined_at DESC
       LIMIT 6`,
   );
+  const kills = await pool.query(
+    `SELECT k.id, c.name AS killer_name, k.victim_name, k.at
+       FROM kill_log k
+       JOIN account_persistent p ON p.account_id = k.killer_account AND p.agent_flag = true
+       JOIN characters c ON c.account_id = k.killer_account AND c.alive
+      ORDER BY k.at DESC
+      LIMIT 6`,
+  );
+  const heists = await pool.query(
+    `SELECT h.id, c.name AS leader_name, h.job, h.created_at
+       FROM crew_heists h
+       JOIN characters c ON c.id = h.leader_character
+       JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
+      WHERE h.status = 'done'
+      ORDER BY h.created_at DESC
+      LIMIT 6`,
+  );
+  const convoys = await pool.query(
+    `SELECT cv.id, c.name AS owner_name, cv.arrives_at
+       FROM convoys cv
+       JOIN characters c ON c.id = cv.owner_character AND c.alive
+       JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
+      WHERE cv.arrives_at IS NOT NULL
+      ORDER BY cv.arrives_at DESC
+      LIMIT 6`,
+  );
   for (const r of retainers.rows) {
     items.push({
       id: `retainer:${r.id}`,
@@ -73,6 +99,33 @@ async function agentActivityWire(pool, limit = 15) {
       agentName: cr.leader_name,
       summary: `${cr.leader_name} leads ${cr.crew_name}.`,
       at: new Date(cr.joined_at).toISOString(),
+    });
+  }
+  for (const k of kills.rows) {
+    items.push({
+      id: `kill:${k.id}`,
+      kind: 'rivalry_hit',
+      agentName: k.killer_name,
+      summary: `${k.killer_name} settled a street feud against ${k.victim_name}.`,
+      at: new Date(k.at).toISOString(),
+    });
+  }
+  for (const h of heists.rows) {
+    items.push({
+      id: `heist:${h.id}`,
+      kind: 'heist_executed',
+      agentName: h.leader_name,
+      summary: `${h.leader_name} led an autonomous crew score (${h.job}).`,
+      at: new Date(h.created_at).toISOString(),
+    });
+  }
+  for (const cv of convoys.rows) {
+    items.push({
+      id: `convoy:${cv.id}`,
+      kind: 'convoy_run',
+      agentName: cv.owner_name,
+      summary: `${cv.owner_name} dispatched an inter-district freight convoy.`,
+      at: new Date(cv.arrives_at).toISOString(),
     });
   }
   items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));

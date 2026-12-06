@@ -28,7 +28,7 @@ export function register(app, { pool, auth, closeSocketsOnKill }) {
     app.post('/v1/pen/break/plan', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Pen.planBreak(ch, client, h)));
     app.post('/v1/pen/break/:id/join', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Pen.joinBreak(ch, req.params.id, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Pen.joinBreak(ch, req.params.id, client, h, req.body)));
     app.post('/v1/pen/break/:id/leave', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Pen.leaveBreak(ch, req.params.id, client, h)));
     app.post('/v1/pen/break/:id/go', { preHandler: auth }, async (req) =>

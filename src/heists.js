@@ -213,7 +213,7 @@ export async function standInHeist(ch, heistId, body, client, h) {
     'INSERT INTO crew_heist_members (heist_id, character_id, role, hired, committed_until) VALUES ($1,$2,$3,true,$4)',
     [heistId, free.id, role, committedUntil],
   );
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'heist:standin' });
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'heist:standin', counterparty: heistId });
   await h.track(client, ch.account_id, 'heist_standin', { job: job.id, role, fee });
   return {
     ok: true,
@@ -238,11 +238,18 @@ export async function leaveHeist(ch, heistId, client, h) {
   if (!mine) throw new GameError('not_crew', "You're not on that job.");
   if (row.leader_character === ch.id) {
     const job = heistJobOf(row.job);
-    ch.cash = Number(ch.cash) + job.stake; // pre-execution disband: the stake comes back whole
+    const standinPaid = Number((await client.query(
+      "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE character_id=$1 AND currency='cash' AND reason='heist:standin' AND counterparty=$2",
+      [ch.id, heistId],
+    )).rows[0]?.s || 0);
+    ch.cash = Number(ch.cash) + job.stake + standinPaid; // pre-execution disband: stake + specialist stand-in escrow come back whole
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: job.stake, reason: 'heist:crew:stake' });
+    if (standinPaid > 0) {
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: standinPaid, reason: 'heist:standin', counterparty: heistId });
+    }
     await client.query("UPDATE crew_heists SET status='abandoned' WHERE id=$1", [heistId]);
     await client.query('DELETE FROM crew_heist_members WHERE heist_id=$1', [heistId]);
-    return { ok: true, op: 'heist', disbanded: true, refunded: job.stake };
+    return { ok: true, op: 'heist', disbanded: true, refunded: job.stake + standinPaid };
   }
   await client.query('DELETE FROM crew_heist_members WHERE heist_id=$1 AND character_id=$2', [heistId, ch.id]);
   return { ok: true, op: 'heist', left: true };
@@ -439,8 +446,10 @@ export async function executeHeist(ch, heistId, client, h) {
   // real-crew list is always non-empty.
   const realCrew = crewRows.filter((m) => !hiredIds.has(m.id));
   const avgRoleStat = realCrew.reduce((a, m) => a + Number(m[HEIST_ROLES[roleOf[m.id]] || 'muscle']), 0) / realCrew.length;
-  // Tier-4 §B: every cased member raises the roll a notch, capped (casing never guarantees a score)
-  const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m) => m.cased).length * HEIST_CASE_STEP);
+  // Tier-4 §B: every cased member raises the roll a notch, capped (casing never guarantees a score);
+  // paid specialist stand-ins contribute +0.02 baseline preparation per seat within the same cap.
+  const standinSeats = members.filter((m) => m.hired && m.committed_until).length;
+  const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m) => m.cased).length * HEIST_CASE_STEP + standinSeats * 0.02);
   let lockToolBonus = 0;
   for (const m of realCrew) {
     if (await hasActivePrecisionLockTool(client, m.account_id, m.id)) {
@@ -475,7 +484,8 @@ export async function executeHeist(ch, heistId, client, h) {
       const avgLvl = realCrew.reduce((a, m) => a + levelOf(Number(m.respect)), 0) / realCrew.length; // hired hands don't set the pot's caliber (roll-neutral)
       pot = Math.floor(rand(job.takePerLvl[0], job.takePerLvl[1]) * avgLvl);
     }
-    const unit = pot / (HEIST_LEADER_WEIGHT + (crewRows.length - 1));
+    const effCrew = realCrew.length + hiredIds.size * 0.25;
+    const unit = pot / (HEIST_LEADER_WEIGHT + Math.max(0, effCrew - 1));
     const shares = {};
     for (const m of crewRows) shares[m.id] = Math.floor(unit * (m.id === ch.id ? HEIST_LEADER_WEIGHT : 1));
     const reason = biz ? 'heist:inside' : 'heist:crew';
@@ -690,9 +700,17 @@ export async function sweepStaleHeists(pool) {
         if (!again) { await client.query('COMMIT'); continue; }
         const job = heistJobOf(s.job);
         if (leader && job) {
-          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [s.leader_character, job.stake]);
+          const standinPaid = Number((await client.query(
+            "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE character_id=$1 AND currency='cash' AND reason='heist:standin' AND counterparty=$2",
+            [s.leader_character, s.id],
+          )).rows[0]?.s || 0);
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [s.leader_character, job.stake + standinPaid]);
           await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
             [uid(), s.leader_character, 'cash', job.stake, 'heist:crew:stake']);
+          if (standinPaid > 0) {
+            await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+              [uid(), s.leader_character, 'cash', standinPaid, 'heist:standin', s.id]);
+          }
         } // a dead leader's stake stays sunk — no corpse refunds
         await client.query("UPDATE crew_heists SET status='abandoned' WHERE id=$1", [s.id]);
         await client.query('DELETE FROM crew_heist_members WHERE heist_id=$1', [s.id]);

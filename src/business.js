@@ -20,8 +20,21 @@ import { checkpointCasinoRakeback, casinoRakebackClaim } from './casinorakeback.
 const uid = () => crypto.randomUUID();
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 
+import { setCargo } from './economy.js';
+
 export const isTorched = (row, now = Date.now()) =>
   !!(row?.torched_until && new Date(row.torched_until).getTime() > now);
+
+export const STOCKABLE_GOODS = Object.freeze(['gin', 'shine', 'cigars', 'furs', 'silk', 'coffee']);
+export const STOCK_LOT_UNITS = 5;
+export const STOCK_DURATION_MS = 12 * 3600 * 1000;
+export const STOCK_INCOME_MULT = 1.20;
+
+export const isStocked = (row, now = Date.now()) =>
+  !!(row?.launder_at && new Date(row.launder_at).getTime() > now + 1000);
+
+export const stockedSeconds = (row, now = Date.now()) =>
+  isStocked(row, now) ? Math.max(0, Math.ceil((new Date(row.launder_at).getTime() - now) / 1000)) : 0;
 
 // accrued income for one business up to the cap, in whole dollars (exported for the heist
 // INSIDE JOB, which redirects the same bounded pending-income bucket — the shakedown argument)
@@ -30,7 +43,7 @@ export function accrued(row) {
   if (!tier) return 0;
   const now = Date.now();
   const elapsed = Math.min(now - new Date(row.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
-  const mult = isTorched(row, now) ? 0.5 : 1;
+  const mult = (isTorched(row, now) ? 0.5 : 1) * (isStocked(row, now) ? STOCK_INCOME_MULT : 1);
   return Math.floor(tier.incomePerHr * mult * Math.max(0, elapsed) / 3600000);
 }
 
@@ -57,6 +70,12 @@ export const npcPendingScale = (isNpc, pending) =>
 // 20% rate, so any legacy call is unchanged).
 export const upkeepBps = (count = 1) =>
   CONSTANTS.BUSINESS_UPKEEP_BPS + CONSTANTS.BUSINESS_UPKEEP_PROG_BPS * Math.max(0, count - 1);
+
+export const effectivePadCount = (rows = []) =>
+  Math.max(1, rows.filter((r) => (businessOf(r?.kind)?.lvl || 15) >= 15).length);
+
+export const rowPadCount = (row, rows = []) =>
+  (businessOf(row?.kind)?.lvl || 15) < 15 ? 1 : effectivePadCount(rows);
 
 // THE PAD RATE a player is SHOWN, in whole dollars an hour. ONE implementation, because the board,
 // the catalog and the upgrade reply all quote this same number and three hand-written copies of one
@@ -177,12 +196,28 @@ async function addIncomeScrutiny(row, banked, client, ch = null) {
       [ch.id, Math.max(1, Number(ch.generation || 1)), ch.loc],
     )).rows[0];
     if (inner) favorMult = 0.85;
+    const arcDone = (await client.query(
+      `SELECT 1 FROM mystery_instances
+        WHERE owner_scope='character' AND owner_id=$1 AND graph_id=$2 AND status='completed' LIMIT 1`,
+      [ch.id, `district-${ch.loc}-story`],
+    )).rows[0];
+    if (arcDone) favorMult *= 0.90;
+    const homeSolved = (await client.query(
+      `SELECT 1 FROM city_home_activity_members
+        WHERE character_id=$1 AND generation=$2 AND status='solved'
+          AND solved_at > now() - interval '4 hours' LIMIT 1`,
+      [ch.id, Math.max(1, Number(ch.generation || 1))],
+    )).rows[0];
+    if (homeSolved) favorMult *= 0.90;
   }
   const ordMult = (await activeOrdinance(client))?.scrutinyMult || 1;
   const add = CONSTANTS.BUSINESS_SCRUTINY_PER_INCOME_DAY * (banked / (t.incomePerHr * 24)) * specMult * favorMult * ordMult;
   const ns = Math.min(CONSTANTS.BUSINESS_SCRUTINY_MAX, Number(row.scrutiny) + add);
   row.scrutiny = ns;
   await client.query('UPDATE businesses SET scrutiny=$2, scrutiny_at=now() WHERE id=$1', [row.id, ns]);
+  if (ch && Number(row.tier) >= 3 && banked >= 250000 && Number(ch.heat_exposure || 0) < 240) {
+    ch.heat_exposure = Math.min(240, Number(ch.heat_exposure || 0) + Math.min(8, Math.floor(banked / 250000)));
+  }
 }
 
 // Buy a tier-1 front (one per kind per character). Level-gated ("acquired later"). Pocket cash pays.
@@ -319,7 +354,7 @@ async function settlePad(ch, rows, client, h, limits = null) {
   let paid = 0; const settled = []; let stillOwed = 0;
   const now = Date.now();
   for (const r of rows) {
-    const owed = upkeepOwed(r, rows.length, now); // L1b: the pad rate scales with the empire's front count
+    const owed = upkeepOwed(r, rowPadCount(r, rows), now); // starter fronts (< L15) never inflate premier empire pad
     if (owed <= 0) continue;
     if (Number(ch.cash) >= owed) {
       if (limits && (paid + owed > limits.maxCash || Number(ch.cash) - owed < limits.minimumReserve))
@@ -420,7 +455,7 @@ export async function upgradeBusiness(ch, businessId, client, h) {
   // take at the OLD rate first, which is a term too.
   return { ok: true, id: businessId, kind: r.kind, name: cat.name, tier: next.tier, collected: pending,
     cost: next.cost, incomePerHr: next.incomePerHr,
-    upkeepPerHr: upkeepPerHr(next, h.owned.businesses.length),
+    upkeepPerHr: upkeepPerHr(next, rowPadCount(r, h.owned.businesses)),
     ...(raid.raided ? { raid } : {}) };
 }
 
@@ -668,6 +703,60 @@ export async function specializeBusiness(ch, businessId, spec, client, h) {
   return { ok: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, spec, name: BUSINESS_EMPIRE.SPECS[spec].name, spent: BUSINESS_EMPIRE.SPEC_OMR };
 }
 
+// Stock a front with 5 units of hospitality trade goods (gin, shine, cigars, furs, silk, coffee)
+// or Kitchen stash for 12 hours of +20% stocked-venue yield. Banks any accrued pending at the
+// current rate first so stocking never applies retroactively to prior unstocked hours.
+export async function stockBusiness(ch, businessId, body, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', "You can't stock a venue from lockup.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running supplies.');
+  const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
+  if (!r) throw new GameError('not_yours', "That's not your business.");
+  if (isCold(r)) throw new GameError('cold', 'Pay the pad before stocking a cold front.');
+  let goodUsed = null;
+  const requested = body?.goodId ? String(body.goodId) : null;
+  const candidates = requested ? [requested] : STOCKABLE_GOODS;
+  for (const gid of candidates) {
+    if (!STOCKABLE_GOODS.includes(gid)) continue;
+    if ((h.owned.cargo?.[gid] || 0) >= STOCK_LOT_UNITS) {
+      goodUsed = gid;
+      break;
+    }
+  }
+  let drugEntry = null;
+  if (!goodUsed && !requested && Array.isArray(h.owned.stash)) {
+    drugEntry = h.owned.stash.find((s) => Number(s.qty) >= STOCK_LOT_UNITS) || null;
+  }
+  if (!goodUsed && !drugEntry) {
+    throw new GameError('no_stock', `Stocking a venue requires ${STOCK_LOT_UNITS} units of gin, shine, cigars, furs, silk, coffee, or cooked stash.`);
+  }
+  const raid = await resolveScrutiny(ch, r, client, h);
+  const rawPending = raid.raided ? 0 : accrued(r);
+  const banked = rawPending > 0 ? await creditFrontIncome(ch, rawPending, client, h) : 0;
+  if (rawPending > 0) await addIncomeScrutiny(r, rawPending, client, ch);
+  if (goodUsed) {
+    const left = (h.owned.cargo[goodUsed] || 0) - STOCK_LOT_UNITS;
+    h.owned.cargo[goodUsed] = left;
+    await setCargo(client, ch.id, goodUsed, left);
+  } else if (drugEntry) {
+    drugEntry.qty = Math.max(0, Number(drugEntry.qty) - STOCK_LOT_UNITS);
+  }
+  const stockedUntil = new Date(Date.now() + STOCK_DURATION_MS);
+  await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2 WHERE id=$1', [businessId, stockedUntil]);
+  h.owned.businesses = await businessesOf(client, ch.id);
+  return {
+    ok: true,
+    op: 'business_stock',
+    id: businessId,
+    kind: r.kind,
+    kindName: businessOf(r.kind)?.name || r.kind,
+    supplied: goodUsed || drugEntry?.drug_id,
+    qty: STOCK_LOT_UNITS,
+    collected: banked,
+    stockedHours: Math.round(STOCK_DURATION_MS / 3600000),
+    incomeMult: STOCK_INCOME_MULT,
+  };
+}
+
 // reset ALL mutable front state on a change of hands — a seized/bought front is never born hot/cold/
 // pending-full/specialized (the speakeasy resetClubToNewOwner precedent). takeover_cd_until is set by the
 // caller BEFORE this (win OR lose) and is deliberately NOT reset here so it survives the handover.
@@ -778,13 +867,13 @@ export async function businessesOf(pool, characterId) {
       id: r.id, kind: r.kind, name: cat?.name || r.kind, tier: Number(r.tier),
       incomePerHr: tier?.incomePerHr || 0, pending: accrued(r),
       // recurring sinks ("the pad"): what's owed, the hourly rate, and whether the front's gone cold
-      upkeepOwed: upkeepOwed(r, rows.length), upkeepPerHr: upkeepPerHr(tier, rows.length),
+      upkeepOwed: upkeepOwed(r, rowPadCount(r, rows)), upkeepPerHr: upkeepPerHr(tier, rowPadCount(r, rows)),
       cold: isCold(r), coldSeconds: coldSeconds(r),
       // THE PAD, stated rather than discovered. `padOutran` is the moment the deal turns: squaring
       // the envelope now costs more than the till can hand back, because income banks for a day and
       // the pad runs for a week. It is the front telling you it has become a liability — which is a
       // legitimate thing for a neglected front to be, but only if it SAYS so.
-      padOutran: upkeepOwed(r, rows.length) > accrued(r),
+      padOutran: upkeepOwed(r, rowPadCount(r, rows)) > accrued(r),
       shutterValue: Math.floor(businessAssessedValue(r.kind, r.tier) * (CONSTANTS.BUSINESS_SHUTTER_BPS / 10000)),
       launderCapDay: tier?.launderCapDay || 0, launderHeadroom: Math.max(0, (tier?.launderCapDay || 0) - usedToday),
       scrutiny: Math.round(decayedScrutiny(r)), raidRisk: decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
@@ -799,6 +888,8 @@ export async function businessesOf(pool, characterId) {
       torched: isTorched(r),
       torchedSeconds: r.torched_until ? Math.max(0, Math.ceil((new Date(r.torched_until).getTime() - Date.now()) / 1000)) : 0,
       repairCost: isTorched(r) ? Math.max(5000, Math.floor((tier?.cost || 50000) * 0.10)) : 0,
+      stocked: isStocked(r),
+      stockedSeconds: stockedSeconds(r),
     };
   });
 }

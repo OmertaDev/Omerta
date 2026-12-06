@@ -9,7 +9,7 @@
 // the offshore RENDEZVOUS (a consensual mid-sea handoff of an active run to a partner's boat — §10.4-neutral).
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, bumpMastery, masteryFx, gainRespect } from './game.js';
-import { PORT, COMMISSION, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, usd, art , districtName } from './rules.js';
+import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, usd, art , districtName } from './rules.js';
 import { logCollect } from './collection.js';
 import { activeDecree } from './commission.js';
 import { laneHeat, heatLane } from './notoriety.js';
@@ -177,10 +177,26 @@ export async function launchRun(ch, boatId, routeId, escort, client, h) {
   return { ok: true, boat: boat.id, route: route.id, routeName: route.name, hold, cost, escort: !!escort, escortCost, notoriety: Math.round(heat), arrivesSeconds: Math.ceil(runMsOf(route) / 1000) };
 }
 
-// POST /v1/port/collect/:boatId {warehouse} — the boat's home: roll the Coast Guard, then land the cargo
+async function hasQuietPierManifest(client, accountId, characterId) {
+  const row = (await client.query(
+    `SELECT 1 FROM item_instances
+      WHERE template_id = 'item:quiet_pier_manifest' AND state = 'active'
+        AND ((owner_scope = 'account' AND owner_id = $1)
+          OR (owner_scope = 'character' AND owner_id = $2))
+      LIMIT 1`,
+    [accountId, characterId],
+  )).rows[0];
+  return !!row;
+}
+
+// POST /v1/port/collect/:boatId {warehouse, precursors} — the boat's home: roll the Coast Guard, then land the cargo
 // or eat the bust. Step four: on a clean landing, WAREHOUSE the contraband (hold it as a commodity to fence
-// later at a drifting price) instead of fencing it to cash now — a market-timing play (the default fences now).
-export async function collectRun(ch, boatId, warehouse, client, h) {
+// later at a drifting price) or land PRECURSORS (Kitchen makings + cb crates) instead of fencing it to cash now.
+export async function collectRun(ch, boatId, warehouseOrOpts, client, h) {
+  const warehouse = typeof warehouseOrOpts === 'object' && warehouseOrOpts !== null
+    ? !!warehouseOrOpts.warehouse : !!warehouseOrOpts;
+  const precursors = typeof warehouseOrOpts === 'object' && warehouseOrOpts !== null
+    ? !!warehouseOrOpts.precursors : false;
   // (red-team R18) parity with launchRun / every other port verb — a captain in lockup or the hospital
   // can't be on the dock working a landing (collecting is a physical dockside act, like launching).
   if (jailed(ch)) throw new GameError('jailed', 'No collecting a run from lockup.');
@@ -199,6 +215,8 @@ export async function collectRun(ch, boatId, warehouse, client, h) {
   // this week (one touchpoint; the test-pinned p is left alone so the roll knob stays deterministic).
   if (process.env.PORT_INTERDICT_P == null && (await activeDecree(client))?.id === 'smugglers_moon')
     p *= COMMISSION.PORT_INTERDICT_MULT;
+  if (process.env.PORT_INTERDICT_P == null && await hasQuietPierManifest(client, ch.account_id, ch.id))
+    p *= 0.85;
   const rep = await smugglerRep(client, ch.account_id);
   if (process.env.PORT_INTERDICT_P == null) {
     // TIER C: a hot sea lane draws the Coast Guard — add the lane's NOTORIETY as extra interdiction (capped),
@@ -218,6 +236,23 @@ export async function collectRun(ch, boatId, warehouse, client, h) {
     const sale = Number(boat.run_hold) * route.sell;
     gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence
+    if (precursors) {
+      const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
+      const unlocked = DRUGS.filter((d) => d.unlock <= rankIdx);
+      const drug = unlocked[unlocked.length - 1] || DRUGS[0];
+      const makingsQty = Math.max(8, Number(boat.run_hold) * 3);
+      const crates = Math.max(2, Math.floor(Number(boat.run_hold) / 3));
+      h.owned.makings[drug.id] = (h.owned.makings[drug.id] || 0) + makingsQty;
+      ch.cb = Number(ch.cb || 0) + crates;
+      await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: 'port:crates' });
+      await clearRun();
+      await h.track(client, ch.account_id, 'port', { act: 'precursors', route: route.id, drug: drug.id, makingsQty, crates });
+      return {
+        ok: true, interdicted: false,
+        precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
+        cost: Number(boat.run_cost), route: route.id, routeName: route.name,
+      };
+    }
     if (warehouse) {
       // WAREHOUSE (step four): hold the contraband as a commodity — no cash / toll / legend yet (those fire
       // at fence). A market-timing play: fence later when the drifting price is high (or eat it if whacked).

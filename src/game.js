@@ -7,6 +7,7 @@ import { carChoiceQuote } from './car-choices.js';
 import { recordMeeting } from './contacts.js';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.js';
 import { claimQualifiedAgentReferral } from './agentreferrals.js';
+import { activeOrdinance } from './commission.js';
 import { EventEmitter } from 'node:events';
 import { CRIMES, DISTRICTS, DRUGS, GUNS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          levelOf, rankIdxOf, cityEventOf, dayOf, referralXpBonus,
@@ -2648,17 +2649,14 @@ export async function travel(ch, district, client, h) {
   if (jailed(ch)) throw new GameError('jailed', 'No travel from lockup.');
   if (Number(ch.energy) < CONSTANTS.TRAVEL_ENERGY)
     throw new GameError('energy', `A ride across town takes ${CONSTANTS.TRAVEL_ENERGY} energy.`);
-  if (Number(ch.cash) < CONSTANTS.TRAVEL_COST) throw new GameError('cash', `A ride costs ${usd(CONSTANTS.TRAVEL_COST)}.`);
+  const ord = await activeOrdinance(client);
+  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1)));
+  if (Number(ch.cash) < fare) throw new GameError('cash', `A ride costs ${usd(fare)}.`);
   ch.energy = Number(ch.energy) - CONSTANTS.TRAVEL_ENERGY;
-  ch.cash = Number(ch.cash) - CONSTANTS.TRAVEL_COST; ch.loc = district;
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -CONSTANTS.TRAVEL_COST, reason: 'travel' });
+  ch.cash = Number(ch.cash) - fare; ch.loc = district;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fare, reason: 'travel' });
   await logCollect(client, ch.account_id, 'districts', district); // THE COLLECTION — set foot everywhere
-  // Movement is private. Encounters and active surveillance supply locations, never a global feed.
-  // THE FARE. A ride is charged and the line said only where you ended up — the purchase named and
-  // the price silent, which is the bare-price catch-all inverted and just as unreadable. The figure
-  // ships rather than being restated on the client, because CONSTANTS.TRAVEL_COST is a founder lever
-  // and a second copy is how the two come to disagree.
-  return { ok: true, loc: district, cost: CONSTANTS.TRAVEL_COST };
+  return { ok: true, loc: district, cost: fare };
 }
 
 const referralOriginIp = (value) => {

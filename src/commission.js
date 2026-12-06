@@ -41,19 +41,22 @@ async function overrideWeightOf(db, week) {
 // and the parked treasury is war-lootable all the while. The buyback family split keeps the
 // LIFETIME formula (a different, signed surface — worker.js).
 // Deterministic tiebreak on id: tied families must not flap seats (or the head chair) per read.
+export const commissionStandingOf = (tribute = 0, wars = 0) => {
+  const t = Math.max(0, Number(tribute) || 0);
+  const w = Math.max(0, Number(wars) || 0);
+  const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
+  return taperedTribute + 10000 * w;
+};
+
 export async function seatedGangs(db) {
-  return (await db.query(
-    // NPC FAMILIES: never seated, EXPLICITLY. A resident-run family cannot vote, and a silent
-    // ballot is not neutral — it shrinks the effective electorate and makes deadlock likelier, on a
-    // chamber whose decrees modify signed surfaces (safehouse cost, war cost, laylow, convoy
-    // defence, the loot rate). Today it is also true by accident, since the `standing > 0` filter
-    // below excludes a family that neither pays tribute nor wins a war; the flag is what makes it a
-    // promise a test can pin, and what stops a later step (residents paying tribute) re-opening it
-    // in silence. NOTE the invariants deliberately do NOT exclude them — their treasuries are real
-    // §10.4 buckets, and filtering there would manufacture the drift the check exists to catch.
-    `SELECT id, name, tag, season_tribute + 10000 * season_wars AS standing FROM gangs
-      WHERE NOT npc_flag AND season_tribute + 10000 * season_wars > 0
-      ORDER BY season_tribute + 10000 * season_wars DESC, id ASC LIMIT ${COMMISSION.SEATS}`)).rows;
+  const rows = (await db.query(
+    `SELECT id, name, tag, season_tribute, season_wars FROM gangs
+      WHERE NOT npc_flag AND (season_tribute > 0 OR season_wars > 0)`)).rows;
+  return rows
+    .map((r) => ({ id: r.id, name: r.name, tag: r.tag, standing: commissionStandingOf(r.season_tribute, r.season_wars) }))
+    .filter((r) => r.standing > 0)
+    .sort((a, b) => b.standing - a.standing || String(a.id).localeCompare(String(b.id)))
+    .slice(0, COMMISSION.SEATS);
 }
 
 // rank week-`week` ballots by stamped standing and derive seat weights — the frozen electorate

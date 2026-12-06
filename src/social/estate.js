@@ -317,6 +317,17 @@ export async function runEstate(client, h, victim, killerName, opts = {}) {
         cand.tier = nextTier;
         willedBusiness = cand;
         willedDowngraded = true;
+      } else if (cand) {
+        const drain = Math.max(0, Math.floor(Number(victim.cash) + Number(victim.bank)));
+        if (drain > 0) {
+          const fromPocket = Math.min(drain, Math.max(0, Math.floor(Number(victim.cash))));
+          victim.cash = Number(victim.cash) - fromPocket;
+          victim.bank = Number(victim.bank) - (drain - fromPocket);
+          await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -drain, reason: 'death:will' });
+        }
+        willedBusiness = cand;
+        willedTaxPaid = drain;
+        willedDowngraded = true;
       }
     }
     const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at

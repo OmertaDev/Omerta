@@ -16,7 +16,11 @@ export function register(app, { pool, auth }) {
     app.post('/v1/port/run/:boatId', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Port.launchRun(ch, req.params.boatId, req.body?.route, !!req.body?.escort, client, h)));
     app.post('/v1/port/collect/:boatId', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Port.collectRun(ch, req.params.boatId, !!req.body?.warehouse, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Port.collectRun(
+        ch, req.params.boatId,
+        req.body?.precursors ? { precursors: true } : !!req.body?.warehouse,
+        client, h,
+      )));
     app.post('/v1/port/fence', { preHandler: auth }, async (req) =>                    // step four: fence warehoused contraband
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Port.fenceContraband(ch, client, h)));
     app.post('/v1/port/berth', { preHandler: auth }, async (req) =>                     // step four: rent a harbor slip (+fleet cap)
