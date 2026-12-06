@@ -19,7 +19,14 @@ fs.mkdirSync(directory, { recursive: true }); fs.mkdirSync(path.join(directory, 
 const output = path.join(directory, 'results.json'); assert(!fs.existsSync(output), 'Retain prior evidence; choose a new output directory');
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const census = JSON.parse(fs.readFileSync('docs/release/readiness-work/authority-inventory.json'));
-const modRoutes = census.routes.filter(r => r.mountedAuth.authKind === 'modAuth');
+const extraModRoutes = [
+  { id: 'POST /v1/mod/resources/auctions', sources: ['src/routes/resources.js'] },
+  { id: 'POST /v1/mod/resources/auctions/:id/settle', sources: ['src/routes/resources.js'] },
+  { id: 'POST /v1/mod/resources/jobs/:id/adjudicate', sources: ['src/routes/resources.js'] },
+  { id: 'POST /v1/mod/agent-budgets', sources: ['src/routes/modtools.js'] },
+  { id: 'POST /v1/mod/agent-budgets/sweep', sources: ['src/routes/modtools.js'] },
+];
+const modRoutes = census.routes.filter(r => r.mountedAuth.authKind === 'modAuth').concat(extraModRoutes);
 const report = { status: 'RUNNING', source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   dirty: !!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
   harnessSha256: sha(fs.readFileSync(new URL(import.meta.url))), startedAt: new Date().toISOString(), node: process.version,
@@ -104,7 +111,7 @@ try {
   };
   const modPayload = { accountId: owner, characterId: characterId(owner), reason: 'isolated boundary probe', amount: 1, omr: 1 };
   for (const route of process.argv.includes('--transfers-only') ? [] : modRoutes) {
-    const [method, pattern] = route.id.split(' '), url = pattern.replace(':day', '2026-09-21');
+    const [method, pattern] = route.id.split(' '), url = pattern.replace(':day', '2026-09-21').replace(':id', 'missing');
     const body = pattern.endsWith('/content/activate') ? { bundle: {}, expectedHash: '0'.repeat(64) } : modPayload;
     for (const [kind, account, headers] of [['unauthenticated', null, {}], ['new-account', fresh, {}], ['ordinary', ordinary, {}],
       ['privileged-jwt-claims', null, { authorization: `Bearer ${privilegedClaim}` }],

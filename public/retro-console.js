@@ -419,11 +419,14 @@
           key.type = 'button';
           key.textContent = label;
           key.addEventListener('click', () => {
-            if (!focus.isConnected) return;
-            if (id) target.open = true;
-            rememberFocus(tab, focus);
-            focus.focus({ preventScroll: true });
-            focus.scrollIntoView({ block: 'start' });
+            const liveTarget = id ? tab.querySelector('[data-sect="' + id + '"]') : tab.querySelector('.noir-job-card');
+            const liveFocus = id ? liveTarget?.querySelector('summary') : liveTarget;
+            if (!liveTarget || !liveFocus?.isConnected) return;
+            if (id) liveTarget.open = true;
+            else liveFocus.tabIndex = -1;
+            rememberFocus(tab, liveFocus);
+            liveFocus.focus({ preventScroll: true });
+            liveFocus.scrollIntoView({ block: 'start' });
           });
           controls.append(key);
         }

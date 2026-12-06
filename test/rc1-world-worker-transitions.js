@@ -10,14 +10,14 @@ const before = empty();
 before.tables.street_tax = [{ id: 1, pool: '95', fund: '0', last_buyback: '2026-09-23T23:00:00.000Z' }];
 before.tables.exchange_pool = [{ id: 1, balance: '12', lifetime_funded: '16', lifetime_paid: '4' }];
 const after = structuredClone(before);
-Object.assign(after.tables.street_tax[0], { pool: '0', last_buyback: '2026-09-24T11:00:00.000Z' });
-Object.assign(after.tables.exchange_pool[0], { balance: '107', lifetime_funded: '111' });
+Object.assign(after.tables.street_tax[0], { pool: '1', last_buyback: '2026-09-24T11:00:00.000Z' });
+Object.assign(after.tables.exchange_pool[0], { balance: '73', lifetime_funded: '77' });
 assert(reconcileWorkerTransitions(before, after, { identity }).exchange);
 assert(!reconcileWorldResources(before, after, { identity }).unsupported.some(row => row.table === 'exchange_pool'));
 for (const mutate of [
-  s => { s.tables.street_tax[0].pool = '1'; },
-  s => { s.tables.exchange_pool[0].balance = '106'; },
-  s => { s.tables.exchange_pool[0].lifetime_funded = '110'; },
+  s => { s.tables.street_tax[0].pool = '0'; },
+  s => { s.tables.exchange_pool[0].balance = '72'; },
+  s => { s.tables.exchange_pool[0].lifetime_funded = '76'; },
   s => { s.tables.exchange_pool[0].lifetime_paid = '5'; },
   s => { s.tables.street_tax[0].fund = '1'; },
   s => { s.tables.street_tax[0].last_buyback = '2026-09-24T11:01:00.000Z'; },

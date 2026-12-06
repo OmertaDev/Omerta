@@ -5,13 +5,14 @@ import { carMelt, carVal, carOf, CONSTANTS } from '../src/rules.js';
 
 const now = Date.parse('2026-10-22T12:00:00Z');
 const person = { alive: true, jail_until: null, hosp_until: null, safe_until: null, heist_at: null };
-assert.deepEqual(heistMemberReadiness(person, now), { ready: true, blockers: [] });
+assert.deepEqual(heistMemberReadiness(person, now), { ready: true, committed: false, blockers: [] });
+assert.deepEqual(heistMemberReadiness({ ...person, committed_until: new Date(now + 60000) }, now), { ready: true, committed: true, blockers: [] });
 for (const [field, code] of [['jail_until','jailed'], ['hosp_until','hospitalized'], ['safe_until','safehouse'], ['heist_at','cooldown']]) {
   assert.deepEqual(heistMemberReadiness({ ...person, [field]: new Date(now + 60000) }, now),
-    { ready: false, blockers: [code] }, `${field} prevents a ready claim`);
+    { ready: false, committed: false, blockers: [code] }, `${field} prevents a ready claim`);
   assert.equal(heistMemberReadiness({ ...person, [field]: new Date(now) }, now).ready, true, 'expired status does not block');
 }
-assert.deepEqual(heistMemberReadiness({ ...person, alive: false }, now), { ready: false, blockers: ['dead'] });
+assert.deepEqual(heistMemberReadiness({ ...person, alive: false }, now), { ready: false, committed: false, blockers: ['dead'] });
 assert.deepEqual(heistMemberReadiness({ ...person, jail_until: new Date(now+1), hosp_until: new Date(now+1) }, now).blockers, ['jailed','hospitalized']);
 assert.equal(recommendHeistRole(['driver','muscle'], { driver: 'speed', muscle: 'muscle' }, { speed: 25, muscle: 40 }), 'muscle');
 assert.equal(recommendHeistRole([], {}, {}), null);
