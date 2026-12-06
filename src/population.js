@@ -787,10 +787,12 @@ export async function residentAct(client, r) {
   //     resident can never read as picked-clean (the DRAINED_BPS margin holds).
   const carrying = Number((await client.query(
     'SELECT COALESCE(SUM(qty),0) n FROM character_cargo WHERE character_id=$1', [r.id])).rows[0].n);
+  let skippedExhaustedShop = false;
   if (carrying === 0) {
-    const good = pick(GOODS);
     const budget = Math.min(spendable(Number(r.cash)), bps(Number(r.cash), POPULATION.MARKS.GOODS_BPS));
     const block = priceBlock();
+    const affordable = GOODS.filter((g) => goodsBuyQuote(g.id, r.loc, 1, {}, block).total <= budget);
+    const good = pick(affordable.length ? affordable : GOODS);
     let qty = POPULATION.MARKS.GOODS_MAX_UNITS;
     while (qty > 0 && goodsBuyQuote(good.id, r.loc, qty, {}, block).total > budget) qty--;
     if (qty >= 1) {
@@ -810,6 +812,7 @@ export async function residentAct(client, r) {
         // `price_changed` must escape so the caller rolls back: the boundary can be observed only
         // after the guarded liquidity UPDATE, and committing that partial turn would burn stock.
         if (error?.code !== 'goods_stock') throw error;
+        skippedExhaustedShop = true;
       }
     }
   }
@@ -817,8 +820,8 @@ export async function residentAct(client, r) {
   // 3.6 THE EXCHANGE — seed bounded ammo lots from the resident's existing round belt so the
   //     cb/ammo Exchange order book and the `trade` Daily Contract are never empty at low concurrency.
   //     `listings` is an internal §10.4 inventory bucket (zero ledger row on list; returned on retire).
-  const openExchTotal = Number((await client.query('SELECT COUNT(*) n FROM listings')).rows[0].n);
-  if (openExchTotal < 5) {
+  const openExchTotal = !skippedExhaustedShop ? Number((await client.query('SELECT COUNT(*) n FROM listings')).rows[0].n) : 5;
+  if (!skippedExhaustedShop && openExchTotal < 5) {
     const myExch = Number((await client.query('SELECT COUNT(*) n FROM listings WHERE seller_character=$1', [r.id])).rows[0].n);
     if (!myExch) {
       const curAmmo = Number((await client.query('SELECT ammo FROM characters WHERE id=$1', [r.id])).rows[0]?.ammo || 0);
