@@ -94,13 +94,15 @@
       } catch { /* Hardware audio is optional. */ }
     }
     const groups = {
-      start: 'Character', profile: 'Character', life: 'Character', estate: 'Character',
-      streets: 'Streets', pvp: 'Streets', law: 'Streets', pen: 'Streets', wire: 'Streets',
-      map: 'City', city: 'City', world: 'City', deeds: 'City', discover: 'City', desk: 'City', fieldwork: 'City',
-      family: 'Family', crew: 'Family', scores: 'Family',
-      kitchen: 'Enterprise', empire: 'Enterprise', business: 'Enterprise', market: 'Enterprise', garage: 'Enterprise',
-      port: 'Enterprise', loans: 'Enterprise', portfolio: 'Enterprise', store: 'Enterprise',
-      speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues', den: 'Venues',
+      start: 'Core Pillars', streets: 'Core Pillars', garage: 'Core Pillars', kitchen: 'Core Pillars',
+      den: 'Core Pillars', pvp: 'Core Pillars', family: 'Core Pillars', crew: 'Core Pillars',
+      map: 'Core Pillars', profile: 'Core Pillars',
+      life: 'Streets & Law', law: 'Streets & Law', pen: 'Streets & Law', wire: 'Streets & Law',
+      city: 'City & Casework', world: 'City & Casework', deeds: 'City & Casework', discover: 'City & Casework',
+      desk: 'City & Casework', fieldwork: 'City & Casework', scores: 'City & Casework',
+      empire: 'Enterprise', business: 'Enterprise', market: 'Enterprise', port: 'Enterprise',
+      loans: 'Enterprise', portfolio: 'Enterprise', estate: 'Enterprise', store: 'Enterprise',
+      speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues',
       deck: 'Tools',
     };
     let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0;
@@ -1706,7 +1708,7 @@
         top.prepend(directory);
       }
       directory.hidden = false;
-      const WORKSPACE_ORDER = ['Character', 'Streets', 'City', 'Family', 'Enterprise', 'Venues', 'Tools', 'Other'];
+      const WORKSPACE_ORDER = ['Core Pillars', 'Streets & Law', 'City & Casework', 'Enterprise', 'Venues', 'Tools', 'Other'];
       const WORKSPACE_BRIDGES = {
         casework: { label: 'Casework Workspace', tabs: ['desk', 'fieldwork', 'world', 'deeds'] },
         enterprise: { label: 'Empire Workspace', tabs: ['empire', 'business', 'kitchen', 'market', 'loans', 'portfolio'] },
@@ -1775,12 +1777,16 @@
           bridge.remove();
         }
       }
+      const CORE_PILLAR_SCREENS = new Set(['start', 'streets', 'garage', 'kitchen', 'den', 'pvp', 'family', 'crew', 'map', 'profile']);
       const starterCue = Number(me.level || 1) <= 3;
+      const madeTierCue = Number(me.level || 1) < 20;
       for (const [id, button] of buttons) {
         if (id === currentTab) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
         if (starterCue && STARTER_SCREENS.has(id)) button.dataset.retroStarter = 'true';
         else delete button.dataset.retroStarter;
+        if (madeTierCue && !CORE_PILLAR_SCREENS.has(id)) button.dataset.retroTier = 'made';
+        else delete button.dataset.retroTier;
       }
       syncCommandDock(me, tabs, currentTab);
     }

@@ -1,7 +1,7 @@
 // Read-only decision aids. No projection grants authority or samples an outcome.
 import {
   CRIMES, M3, PACING, MARKET, ASSETS, SKILLS, SOLDIERS, PORT, NOTORIETY, COMMISSION, CONSUMABLES,
-  effStat, levelOf, rankIdxOf, gangLevelOf, roleMultOf, cityEventOf, dayOf, pathFx,
+  CRIME_SYNERGY, activeGetawayCar, effStat, levelOf, rankIdxOf, gangLevelOf, roleMultOf, cityEventOf, dayOf, pathFx,
   soldierFxOf, coolLeft, boatOf, effHold, effSpeed, interdictChance, cityHourOf,
   smuggleRepPerks, smugglerTierOf, notorietyNow, jailed, hospitalized, safeHoused,
 } from './rules.js';
@@ -56,15 +56,18 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
   const stats = Object.fromEntries(['muscle', 'cunning', 'speed'].map(stat => [stat, effStat(amount(ch[stat]), stat, h.owned.assets || [], h.owned.gear || [])]));
   const gang = h.owned.gang ? gangLevelOf(h.owned.gang.treasury) * 0.02 : 0;
   const turf = held.has('brick') ? 0.02 : 0, rankBonus = rank >= 9 ? 0.02 : 0;
+  const getawayCar = activeGetawayCar(ch, h.owned, crime.lvl);
+  const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS : 0;
   const minigameMult = minigame?.multiplier ?? 1;
-  const threshold = Math.max(0, Math.min(0.97, (crime.base + stats.cunning * M3.CRIME_STAT.CUN + stats.speed * M3.CRIME_STAT.SPD - M3.CRIME_STAT.OFFSET + gang + turf + rankBonus) * ap.successMult)) * minigameMult;
+  const threshold = Math.max(0, Math.min(0.97, (crime.base + stats.cunning * M3.CRIME_STAT.CUN + stats.speed * M3.CRIME_STAT.SPD - M3.CRIME_STAT.OFFSET + gang + turf + rankBonus + getawayBonus) * ap.successMult)) * minigameMult;
   const payMult = (held.has('canal') ? 1.1 : 1) * (rank >= 1 ? 1.05 : 1) * (rank >= 8 ? 1.10 : 1)
     * roleMultOf(h.owned.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1);
   const netTake = raw => { const gross = Math.floor(raw * payMult); return gross - (second ? Math.floor(gross * SOLDIERS.CUT_BPS / 10000) : 0); };
   const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
   const jailSeconds = Math.round(baseJail * (ev.jailMult || 1) * (rank >= 5 ? 0.8 : 1) * ap.jailMult
     * (h.owned.skills?.has('getaway') ? SKILLS.FX.JAIL_MULT : 1) * masteryFx(h, 'larceny') * pathFx(ch, 'jailStint')
-    * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1));
+    * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1)
+    * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1));
   const blockers = [];
   const streetSeconds = coolLeft(ch.street_action_at);
   if (jailed(ch)) blockers.push('In lockup.');

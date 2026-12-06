@@ -9904,3 +9904,46 @@ CREATE TABLE IF NOT EXISTS syndicate_warrants (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_syndicate_warrants_creator ON syndicate_warrants(creator_account);
+
+-- Core Loops Wave 2: crime synergy chains (getaway cars + inside tips), front arson & wills,
+-- manhunt counterplay, PvE drill combat edge, agent cash retainers, Commission ordinances, and RICO sweep.
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS getaway_car_id TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS inside_tip_district TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS inside_tip_until TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS will_business_kind TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS drill_sharp_until TIMESTAMPTZ;
+
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS rico_seals INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS rico_cleared_season INT NOT NULL DEFAULT -1;
+
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS torched_until TIMESTAMPTZ;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS torch_shield_until TIMESTAMPTZ;
+
+ALTER TABLE searches ADD COLUMN IF NOT EXISTS evaded BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE searches ADD COLUMN IF NOT EXISTS decoy_armed BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS agent_retainers (
+  id TEXT PRIMARY KEY,
+  employer_account TEXT NOT NULL,
+  employer_name TEXT NOT NULL,
+  gang_id TEXT,
+  duty TEXT NOT NULL,
+  district TEXT NOT NULL,
+  reward INT NOT NULL,
+  vig INT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  agent_account TEXT,
+  agent_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_agent_retainers_status ON agent_retainers(status, created_at);
+
+CREATE TABLE IF NOT EXISTS commission_ordinance_votes (
+  week INT NOT NULL,
+  gang_id TEXT NOT NULL,
+  ordinance TEXT NOT NULL,
+  standing NUMERIC NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (week, gang_id)
+);

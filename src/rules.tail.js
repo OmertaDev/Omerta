@@ -6189,3 +6189,62 @@ export const DEED_UPGRADES = [
   { level: 4, costOmr: 3000, bonusBps: 2000, minRenown: 80 },
   { level: 5, costOmr: 9000, bonusBps: 2500, minRenown: 120 },
 ];
+
+// Core Loops Wave 2: Crime Synergy Chains (Getaway Car + Inside Tip) & Commission Ordinances.
+export const CRIME_SYNERGY = Object.freeze({
+  GETAWAY_MIN_CRIME_LVL: 15,
+  GETAWAY_MAX_DMG: 80,
+  GETAWAY_SUCCESS_BONUS: 0.06,
+  GETAWAY_JAIL_MULT: 0.45,
+  GETAWAY_BUST_DMG: 35,
+  INSIDE_TIP_MIN_CRIME_LVL: 5,
+  INSIDE_TIP_DROP_P: 0.22,
+  INSIDE_TIP_MS: 15 * 60 * 1000,
+  INSIDE_TIP_EXTORT_ATK_MULT: 1.25,
+  INSIDE_TIP_AMBUSH_ATK_MULT: 1.15,
+});
+
+export function activeGetawayCar(ch, owned, crimeLvl = 0) {
+  if (!ch?.getaway_car_id || Number(crimeLvl) < CRIME_SYNERGY.GETAWAY_MIN_CRIME_LVL) return null;
+  const cars = owned?.cars || [];
+  return cars.find((car) => car.id === ch.getaway_car_id
+    && !car.listed && !car.pledged && Number(car.dmg || 0) < CRIME_SYNERGY.GETAWAY_MAX_DMG) || null;
+}
+
+export function hasActiveInsideTip(ch, districtId = null, now = Date.now()) {
+  if (!ch?.inside_tip_district || !ch?.inside_tip_until) return false;
+  if (new Date(ch.inside_tip_until).getTime() <= now) return false;
+  return districtId ? ch.inside_tip_district === districtId : true;
+}
+
+export const COMMISSION_ORDINANCES = Object.freeze([
+  Object.freeze({
+    id: 'prohibition_crackdown',
+    name: 'Prohibition Crackdown',
+    summary: '+20% kitchen deal payout, +20% front scrutiny heat across all districts.',
+    dealMult: 1.20,
+    scrutinyMult: 1.20,
+    searchMult: 1.0,
+    travelCostMult: 1.0,
+  }),
+  Object.freeze({
+    id: 'open_skies',
+    name: 'Open Skies Pact',
+    summary: '-20% manhunt search lock clock across the city.',
+    dealMult: 1.0,
+    scrutinyMult: 1.0,
+    searchMult: 0.80,
+    travelCostMult: 1.0,
+  }),
+  Object.freeze({
+    id: 'harbor_accord',
+    name: 'Harbor Accord',
+    summary: '-40% inter-district travel fare and +10% convoy guard defense.',
+    dealMult: 1.0,
+    scrutinyMult: 1.0,
+    searchMult: 1.0,
+    travelCostMult: 0.60,
+  }),
+]);
+
+export const ordinanceOf = (id) => COMMISSION_ORDINANCES.find((o) => o.id === id) || null;

@@ -20,6 +20,7 @@ import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_RAT_BPS, 
          HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE,
          CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, usd, businessOf , coolLeft, coolWait } from './rules.js';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.js';
+import { hasActivePrecisionLockTool } from './syndicate.js';
 import { dbCaps } from './db.js';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.js';
 
@@ -372,11 +373,18 @@ export async function executeHeist(ch, heistId, client, h) {
   const avgRoleStat = realCrew.reduce((a, m) => a + Number(m[HEIST_ROLES[roleOf[m.id]] || 'muscle']), 0) / realCrew.length;
   // Tier-4 §B: every cased member raises the roll a notch, capped (casing never guarantees a score)
   const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m) => m.cased).length * HEIST_CASE_STEP);
+  let lockToolBonus = 0;
+  for (const m of realCrew) {
+    if (await hasActivePrecisionLockTool(client, m.account_id, m.id)) {
+      lockToolBonus = 0.08;
+      break;
+    }
+  }
   // HEIST_P is a TEST-ONLY roll knob (the SHANK_P / BUSINESS_RAID_P precedent — never set in production):
   // it pins the success probability so a suite can force a score or a bust deterministically instead of
   // looping on the RNG, which flakes at the .92 clamp (P(no bust over 60 tries) ≈ 0.7%).
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
-    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus));
+    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus));
   const roll = Math.random();
   await h.rngLog(client, ch.id, `heist:${job.id}`, roll, `${roll < p ? 'score' : 'bust'} (P ${p.toFixed(3)}, crew ${crewRows.length}${caseBonus ? `, cased +${caseBonus.toFixed(2)}` : ''})`);
   // an INSIDE JOB marks the venue win or lose — the attempt is what locks the books down

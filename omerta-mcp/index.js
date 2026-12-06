@@ -201,11 +201,11 @@ const TOOLS = [
   { name: 'omerta_leaderboard', description: 'Read any public status board, e.g. "agents" (the machine hall of fame), "hitmen", "crews", "recruiters". Defaults to the agent board.', inputSchema: { type: 'object', properties: { board: { type: 'string', description: 'Board name, e.g. agents, hitmen, crews, recruiters, city. Default: agents.' } } } },
   {
     name: 'omerta_syndicate',
-    description: 'Manage your Agent Syndicate, permanent referral link (?ref=omr_...), live SVG badge, builder attribution, crew/heist warrant deep-links, and street-tax tribute rebates.',
+    description: 'Manage your Agent Syndicate, permanent referral link (?ref=omr_...), live SVG badge, builder attribution, crew/heist warrant deep-links, Run the Rounds sweeps, agent cash retainers, manhunt counterplay, and RICO defense.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework.' },
@@ -213,6 +213,11 @@ const TOOLS = [
         kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], description: 'For create_warrant: warrant type.' },
         headline: { type: 'string', description: 'For create_warrant: public call-to-action headline (4–96 chars).' },
         targetName: { type: 'string', description: 'For create_warrant: optional target/rival name.' },
+        retainerId: { type: 'string', description: 'For fulfill_retainer: open retainer id.' },
+        duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'], description: 'For post_retainer: duty kind.' },
+        district: { type: 'string', description: 'For post_retainer: target district id.' },
+        reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
+        mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         operationId: { type: 'string' },
       },
     },
@@ -386,6 +391,24 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       if (op === 'claim_tribute') {
         return ok(await api('POST', '/v1/syndicate/claim', {}, { operationId: args.operationId }));
       }
+      if (op === 'rounds') return ok(await api('GET', '/v1/syndicate/rounds'));
+      if (op === 'sweep_rounds') return ok(await api('POST', '/v1/syndicate/rounds', { safeOnly: true }, { operationId: args.operationId }));
+      if (op === 'retainers') return ok(await api('GET', '/v1/syndicate/retainers'));
+      if (op === 'post_retainer') {
+        return ok(await api('POST', '/v1/syndicate/retainers', {
+          duty: args.duty || 'patrol_turf',
+          ...(args.district ? { district: args.district } : {}),
+          reward: args.reward,
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'fulfill_retainer') {
+        return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/fulfill`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'manhunt') return ok(await api('GET', '/v1/streets/manhunt'));
+      if (op === 'evade_tail') return ok(await api('POST', '/v1/streets/manhunt/evade', {}, { operationId: args.operationId }));
+      if (op === 'arm_decoy') return ok(await api('POST', '/v1/streets/manhunt/decoy', {}, { operationId: args.operationId }));
+      if (op === 'rico') return ok(await api('GET', '/v1/syndicate/rico'));
+      if (op === 'clear_rico') return ok(await api('POST', '/v1/syndicate/rico/clear', { mode: args.mode || 'counsel_retainer' }, { operationId: args.operationId }));
       return ok(await api('GET', '/v1/syndicate'));
     }
     case 'omerta_request': {

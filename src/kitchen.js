@@ -8,7 +8,7 @@ import {
   makingsPriceOf, demandOf, effStat, crewWageOwed, crewRehireDebt, crewCold, HONOR,
   labModuleCost, kingpinRankOf, seasonModOf, pathFx, pathAdd , jailed, safeHoused, usd, art,
   REGIMEN, disciplineLvlOf, PACING } from './rules.js';
-import { activeDecree } from './commission.js';
+import { activeDecree, activeOrdinance } from './commission.js';
 import { logCollect } from './collection.js';
 import { consumeStreetActionCooldown } from './actioncooldown.js';
 
@@ -165,8 +165,9 @@ export async function deal(ch, drugId, qty, client, h, play) {
   // automatically at trade-rank 1; the sim-audited mid/endgame deal curve is untouched.
   const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
   const cornerPremium = rankIdx === 0 ? (CONSTANTS.KITCHEN_ONRAMP_BONUS || 0) : 0;
+  const ordDealMult = (await activeOrdinance(client))?.dealMult || 1;
   const unit = d.base * demandOf(drugId, ch.loc) * Number(s.quality || 1) * (ev.drugDemand || 1)
-    * (1 + TRADE_RANKS[rankIdx].bonus) * (1 + cornerPremium);
+    * (1 + TRADE_RANKS[rankIdx].bonus) * (1 + cornerPremium) * ordDealMult;
   const gross = Math.floor(unit * n);
   const fee = Math.ceil(gross * 0.01), tax = Math.ceil(gross * 0.01);
   const net = gross - fee - tax;

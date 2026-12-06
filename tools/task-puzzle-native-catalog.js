@@ -11,7 +11,7 @@ const blob=value=>crypto.createHash('sha1').update(`blob ${Buffer.byteLength(val
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 const fields=['relations','columns','constraints','indexes'];
 const shape=(value,keys)=>assert.deepEqual(Object.keys(value).sort(),[...keys].sort(),'Closed complete catalog shape');
-export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'8c6d8107d525f1d8490b613254887c81a6e4a60d',sha256:'25b1af7fc005c821594eb2b56d923f90734ecabce2e40b682af6eb5ffbdc299c'});
+export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'3145435f1f660a6af3b9495f7bf0e577f326a3bd',sha256:'0d07ff05d44ec973f2d8a57eafbbcca63373a949bb8612c59d6a000db622a95a'});
 const counterDdl=`-- A durable crime occurrence, including failed attempts. Direct SQL prevents a
 -- stale character snapshot from clobbering it; prepared answers never bind to clocks.
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS crime_puzzle_revision BIGINT NOT NULL DEFAULT 0;
@@ -98,23 +98,68 @@ CREATE TABLE IF NOT EXISTS syndicate_warrants (
 );
 CREATE INDEX IF NOT EXISTS ix_syndicate_warrants_creator ON syndicate_warrants(creator_account);
 `;
+const wave2Ddl=`
+-- Core Loops Wave 2: crime synergy chains (getaway cars + inside tips), front arson & wills,
+-- manhunt counterplay, PvE drill combat edge, agent cash retainers, Commission ordinances, and RICO sweep.
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS getaway_car_id TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS inside_tip_district TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS inside_tip_until TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS will_business_kind TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS drill_sharp_until TIMESTAMPTZ;
+
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS rico_seals INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS rico_cleared_season INT NOT NULL DEFAULT -1;
+
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS torched_until TIMESTAMPTZ;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS torch_shield_until TIMESTAMPTZ;
+
+ALTER TABLE searches ADD COLUMN IF NOT EXISTS evaded BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE searches ADD COLUMN IF NOT EXISTS decoy_armed BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS agent_retainers (
+  id TEXT PRIMARY KEY,
+  employer_account TEXT NOT NULL,
+  employer_name TEXT NOT NULL,
+  gang_id TEXT,
+  duty TEXT NOT NULL,
+  district TEXT NOT NULL,
+  reward INT NOT NULL,
+  vig INT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  agent_account TEXT,
+  agent_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_agent_retainers_status ON agent_retainers(status, created_at);
+
+CREATE TABLE IF NOT EXISTS commission_ordinance_votes (
+  week INT NOT NULL,
+  gang_id TEXT NOT NULL,
+  ordinance TEXT NOT NULL,
+  standing NUMERIC NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (week, gang_id)
+);
+`;
 export function taskPuzzleCatalogSource(input){
   assert.equal(arguments.length,1);assert.equal(typeof input,'string');const current=input.replaceAll('\r\n','\n');
   assert(!current.includes('\r')&&(input===current||input===current.replaceAll('\n','\r\n')),'Whole uniform LF/CRLF only');
-  assert.equal(sha(current),TASK_PUZZLE_CATALOG_SOURCE.sha256,'Exact complete current task-puzzle590 schema');assert.equal(blob(current),TASK_PUZZLE_CATALOG_SOURCE.blob);
+  assert.equal(sha(current),TASK_PUZZLE_CATALOG_SOURCE.sha256,'Exact complete current task-puzzle592 schema');assert.equal(blob(current),TASK_PUZZLE_CATALOG_SOURCE.blob);
   const predecessor=execFileSync('git',['--no-replace-objects','cat-file','blob',QUESTING_CATALOG_SOURCE.blob],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:32e6});
   const quest=questingCatalogSource(predecessor);
   const anchor='-- ── Indexes & integrity (audit hardening) — after all tables exist ──\n';assert.equal(predecessor.split(anchor).length,2);
-  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl,'Only the reviewed complete source hunks');
-  assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,590);
-  return freeze({current,predecessor,quest,actualTables:590,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
+  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl,'Only the reviewed complete source hunks');
+  assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,592);
+  return freeze({current,predecessor,quest,actualTables:592,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
 }
 const initial='id account_id name generation alive respect energy nerve health cash bank muscle cunning speed jail_until hosp_until loc path title streak checkin_day lc_crime ammo cb heat trade_rep gta_at gun vest shoot_cd_until busts lab crew crew_paid_at heist_at season minted season_kills honor npchit_at safe_until guard_price fade_limit poker_limit wash_used wash_at safehouse_used safehouse_at bust_used bust_at refill_used refill_at rwa_used rwa_at respec_at guarded_by guarded_until racket_credit_ms bank_credit_ms bank_intransit bank_intransit_at heat_exposure indicted_at retainer_until jury_bought witpro_until world_raid_at pen_safe_until hole_until pen_faction shank_at train_at mission_at street_action_at crew_sale_credit_ms welsher wanted_until envelope_until wire_until wire_tier disinfo_until active_at race_at port_used port_at contraband berths is_npc npc_seed last_accrued_at created_at'.split(' ');
 const trailing='shipment duel_elo duel_limit duel_at clue_at duel_style family_raid_at heist_loot lab_purity lab_yield lab_stealth path_at statuse_used statuse_at car_stolen_at trunk_robbed_at sabotaged_at paper_at lfg lfg_at seeking_mentor seeking_mentor_at bio aha_stage aha_rival aha_rival_name forged'.split(' ');
 const legacyInitial=initial.filter(name=>!['street_action_at','crew_sale_credit_ms'].includes(name));
 const pacingCols=['stim_used','stim_at','jump_at'];
-const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision',...pacingCols,'street_action_at','crew_sale_credit_ms'];
-export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols],phase2:[...legacy],director:[...legacy]});
+const wave2CharCols=['getaway_car_id','inside_tip_district','inside_tip_until','will_business_kind','drill_sharp_until'];
+const legacy=[...legacyInitial,...trailing,'crime_puzzle_revision',...pacingCols,...wave2CharCols,'street_action_at','crew_sale_credit_ms'];
+export const TASK_PUZZLE_CHARACTER_PROFILES=freeze({fresh:[...initial,'crime_puzzle_revision',...trailing,...pacingCols,...wave2CharCols],upgrade585:[...initial,...trailing,'crime_puzzle_revision',...pacingCols,...wave2CharCols],phase2:[...legacy],director:[...legacy]});
 const specs=freeze([
   ['id','text',true,null],['issue_order','bigint',true,"nextval('task_puzzles_issue_order_seq'::regclass)"],
   ['character_id','text',true,null],['scope','text',true,null],['target_id','text',true,null],['context_key','text',true,null],
@@ -125,18 +170,24 @@ const column=(table_name,column_name,ordinal,type,not_null,default_expression)=>
 const constraint=(table_name,name,type,definition,columns,flags)=>({table_name,name,type,validated:true,deferrable:false,deferred:false,definition,match_type:' ',update_action:' ',delete_action:' ',referenced_schema:null,referenced_table:null,columns,referenced_columns:[],...(flags?{no_inherit:['p','u','f'].includes(type),is_local:true,inheritance_count:0}:{})});
 const order=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.name<b.name?-1:a.name>b.name?1:0;
 const colOrder=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.ordinal-b.ordinal;
-const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at']);
-const overhaulTables=new Set(['gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants']);
+const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at',...wave2CharCols]);
+const overhaulTables=new Set(['agent_retainers','commission_ordinance_votes','gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants']);
 const extraTableCols={
-  account_persistent:new Set(['ref_code','builder_name','builder_url','agent_framework','agent_policy']),
+  account_persistent:new Set(['ref_code','builder_name','builder_url','agent_framework','agent_policy','rico_seals','rico_cleared_season']),
+  businesses:new Set(['torched_until','torch_shield_until']),
   crew_heist_members:new Set(['committed_until']),
   gangs:new Set(['open_join']),
   goods_market_liquidity:new Set(['updated_at']),
+  searches:new Set(['evaded','decoy_armed']),
 };
 const extraNotNullNames=new Set([
   'account_persistent_agent_policy_not_null',
+  'account_persistent_rico_seals_not_null',
+  'account_persistent_rico_cleared_season_not_null',
   'gangs_open_join_not_null',
   'goods_market_liquidity_updated_at_not_null',
+  'searches_evaded_not_null',
+  'searches_decoy_armed_not_null',
 ]);
 const isCounter=row=>row.table_name==='characters'&&(extraCharCols.has(row.column_name)||['characters_crime_puzzle_revision_not_null','characters_stim_used_not_null'].includes(row.name)||row.columns?.some(col=>extraCharCols.has(col)));
 const isOverhaulExisting=(field,row)=>{
@@ -149,6 +200,17 @@ const isPuzzle=(field,row)=>field==='relations'
   ?(['task_puzzles','task_puzzles_issue_order_seq'].includes(row.name)||overhaulTables.has(row.name))
   :(['task_puzzles','task_puzzles_issue_order_seq'].includes(row.table_name)||overhaulTables.has(row.table_name)||isCounter(row)||isOverhaulExisting(field,row));
 const overhaulSpecs={
+  agent_retainers:[
+    ['id','text',true,null],['employer_account','text',true,null],['employer_name','text',true,null],
+    ['gang_id','text',false,null],['duty','text',true,null],['district','text',true,null],
+    ['reward','integer',true,null],['vig','integer',true,null],['status','text',true,"'open'::text"],
+    ['agent_account','text',false,null],['agent_name','text',false,null],
+    ['created_at','timestamp with time zone',true,'now()'],['completed_at','timestamp with time zone',false,null],
+  ],
+  commission_ordinance_votes:[
+    ['week','integer',true,null],['gang_id','text',true,null],['ordinance','text',true,null],
+    ['standing','numeric',true,'0'],['updated_at','timestamp with time zone',true,'now()'],
+  ],
   gang_invites:[['gang_id','text',true,null],['character_id','text',true,null],['invited_at','timestamp with time zone',true,'now()']],
   omr_deposits:[['id','text',true,null],['ref','text',true,null],['account_id','text',true,null],['sender_address','text',true,null],['amount','numeric',true,'0'],['tx_hash','text',false,null],['real','boolean',true,'false'],['created_at','timestamp with time zone',true,'now()']],
   syndicate_tribute:[['recruiter_account','text',true,null],['pending_cash','integer',true,'0'],['lifetime_cash','integer',true,'0'],['updated_at','timestamp with time zone',true,'now()']],
@@ -158,26 +220,42 @@ function expected(version,profile,flags){
   assert(version===16||version===18);assert(Object.hasOwn(TASK_PUZZLE_CHARACTER_PROFILES,profile));assert.equal(typeof flags,'boolean');
   const colAt=name=>TASK_PUZZLE_CHARACTER_PROFILES[profile].indexOf(name)+1;
   const acctBase=['fresh','upgrade585'].includes(profile)?89:88;
+  const bizBase=['fresh','upgrade585'].includes(profile)?19:18;
   const columns=[
     column('account_persistent','ref_code',acctBase,'text',false,null),
     column('account_persistent','builder_name',acctBase+1,'text',false,null),
     column('account_persistent','builder_url',acctBase+2,'text',false,null),
     column('account_persistent','agent_framework',acctBase+3,'text',false,null),
     column('account_persistent','agent_policy',acctBase+4,'text',true,"'conservative_earner'::text"),
+    column('account_persistent','rico_seals',acctBase+5,'integer',true,'0'),
+    column('account_persistent','rico_cleared_season',acctBase+6,'integer',true,"'-1'::integer"),
+    ...overhaulSpecs.agent_retainers.map(([n,t,r,v],i)=>column('agent_retainers',n,i+1,t,r,v)),
+    column('businesses','torched_until',bizBase,'timestamp with time zone',false,null),
+    column('businesses','torch_shield_until',bizBase+1,'timestamp with time zone',false,null),
     column('characters','crime_puzzle_revision',colAt('crime_puzzle_revision'),'bigint',true,'0'),
     column('characters','stim_used',colAt('stim_used'),'numeric',true,'0'),
     column('characters','stim_at',colAt('stim_at'),'timestamp with time zone',false,null),
     column('characters','jump_at',colAt('jump_at'),'timestamp with time zone',false,null),
+    column('characters','getaway_car_id',colAt('getaway_car_id'),'text',false,null),
+    column('characters','inside_tip_district',colAt('inside_tip_district'),'text',false,null),
+    column('characters','inside_tip_until',colAt('inside_tip_until'),'timestamp with time zone',false,null),
+    column('characters','will_business_kind',colAt('will_business_kind'),'text',false,null),
+    column('characters','drill_sharp_until',colAt('drill_sharp_until'),'timestamp with time zone',false,null),
+    ...overhaulSpecs.commission_ordinance_votes.map(([n,t,r,v],i)=>column('commission_ordinance_votes',n,i+1,t,r,v)),
     column('crew_heist_members','committed_until',7,'timestamp with time zone',false,null),
     ...overhaulSpecs.gang_invites.map(([n,t,r,v],i)=>column('gang_invites',n,i+1,t,r,v)),
     column('gangs','open_join',39,'boolean',true,'true'),
     column('goods_market_liquidity','updated_at',6,'timestamp with time zone',true,'now()'),
     ...overhaulSpecs.omr_deposits.map(([n,t,r,v],i)=>column('omr_deposits',n,i+1,t,r,v)),
+    column('searches','evaded',4,'boolean',true,'false'),
+    column('searches','decoy_armed',5,'boolean',true,'false'),
     ...overhaulSpecs.syndicate_tribute.map(([n,t,r,v],i)=>column('syndicate_tribute',n,i+1,t,r,v)),
     ...overhaulSpecs.syndicate_warrants.map(([n,t,r,v],i)=>column('syndicate_warrants',n,i+1,t,r,v)),
     ...specs.map(([name,type,required,value],i)=>column('task_puzzles',name,i+1,type,required,value)),
   ].sort(colOrder);
   const constraints=[
+    constraint('agent_retainers','agent_retainers_pkey','p','PRIMARY KEY (id)',['id'],flags),
+    constraint('commission_ordinance_votes','commission_ordinance_votes_pkey','p','PRIMARY KEY (week, gang_id)',['week','gang_id'],flags),
     constraint('gang_invites','gang_invites_pkey','p','PRIMARY KEY (gang_id, character_id)',['gang_id','character_id'],flags),
     constraint('omr_deposits','omr_deposits_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('omr_deposits','omr_deposits_ref_key','u','UNIQUE (ref)',['ref'],flags),
@@ -191,6 +269,9 @@ function expected(version,profile,flags){
   const idx=(table_name,name,keys,unique,primary)=>({table_name,name,definition:`CREATE ${unique?'UNIQUE ':''}INDEX ${name} ON $self.${table_name} USING btree (${keys})`,unique,primary,valid:true,ready:true,live:true,nulls_not_distinct:false,predicate:null});
   const indexes=[
     idx('account_persistent','ux_account_persistent_ref_code','ref_code',true,false),
+    idx('agent_retainers','agent_retainers_pkey','id',true,true),
+    idx('agent_retainers','ix_agent_retainers_status','status, created_at',false,false),
+    idx('commission_ordinance_votes','commission_ordinance_votes_pkey','week, gang_id',true,true),
     idx('gang_invites','gang_invites_pkey','gang_id, character_id',true,true),
     idx('omr_deposits','omr_deposits_pkey','id',true,true),
     idx('omr_deposits','omr_deposits_ref_key','ref',true,false),
@@ -202,6 +283,8 @@ function expected(version,profile,flags){
     idx('task_puzzles','ix_task_puzzles_recent','character_id, issue_order DESC',false,false),
   ].sort(order);
   const relations=[
+    {name:'agent_retainers',kind:'r',persistence:'p'},
+    {name:'commission_ordinance_votes',kind:'r',persistence:'p'},
     {name:'gang_invites',kind:'r',persistence:'p'},
     {name:'omr_deposits',kind:'r',persistence:'p'},
     {name:'syndicate_tribute',kind:'r',persistence:'p'},
@@ -227,9 +310,12 @@ export function taskPuzzleComparisonMetadata(metadata,version,profile,flags){
   const extraOrdinals=TASK_PUZZLE_CHARACTER_PROFILES[profile].map((name,i)=>extraCharCols.has(name)?i+1:0).filter(Boolean);
   const shiftOrdinal=o=>o-extraOrdinals.filter(e=>e<o).length;
   const acctBase=['fresh','upgrade585'].includes(profile)?89:88;
-  const acctOrdinals=[acctBase,acctBase+1,acctBase+2,acctBase+3,acctBase+4];
+  const acctOrdinals=[acctBase,acctBase+1,acctBase+2,acctBase+3,acctBase+4,acctBase+5,acctBase+6];
   const shiftAcct=o=>o-acctOrdinals.filter(e=>e<o).length;
-  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'?{...row,ordinal:shiftOrdinal(row.ordinal)}:field==='columns'&&row.table_name==='account_persistent'?{...row,ordinal:shiftAcct(row.ordinal)}:row)]));
+  const bizBase=['fresh','upgrade585'].includes(profile)?19:18;
+  const bizOrdinals=[bizBase,bizBase+1];
+  const shiftBiz=o=>o-bizOrdinals.filter(e=>e<o).length;
+  return Object.fromEntries(fields.map(field=>[field,metadata[field].filter(row=>!isPuzzle(field,row)).map(row=>field==='columns'&&row.table_name==='characters'?{...row,ordinal:shiftOrdinal(row.ordinal)}:field==='columns'&&row.table_name==='account_persistent'?{...row,ordinal:shiftAcct(row.ordinal)}:field==='columns'&&row.table_name==='businesses'?{...row,ordinal:shiftBiz(row.ordinal)}:row)]));
 }
 export function taskPuzzleComparisonConstraints(rows,version,includeNotNull,profile){
   assert(Array.isArray(rows));assert.equal(typeof includeNotNull,'boolean');
@@ -373,7 +459,7 @@ async function runTaskPuzzleNativeReferences(pool,endpoint,raw,operation){
   const freshProof=taskPuzzleCatalogProjection(current,baseline,version,'fresh',true),upgradeProof=taskPuzzleCatalogProjection(upgraded,baseline,version,'upgrade585',true);
   assert.deepEqual(freshProof.projectMetadata(current),upgradeProof.projectMetadata(upgraded),'Both independently validated profiles retain every585 field');
   priorQuest.verify(baseline);
-  if(operation==='caller-reference-comparison')return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:590,baselineTables:585,version,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false,
+  if(operation==='caller-reference-comparison')return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:592,baselineTables:585,version,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false,
     scope:'independent-positive-current586-references',referenceDdl:{status:'not-run',owner:'test/enterprise-release-phase2-migration-catalog.js --postgres'}});
-  return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:590,baselineTables:585,version,puzzleDdlCausal,questDdlCausal,casinoDdlCausal,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false});
+  return freeze({current,upgraded,baseline,questBaseline,archivedBaseline,actualTables:592,baselineTables:585,version,puzzleDdlCausal,questDdlCausal,casinoDdlCausal,idempotent,priorQuestCausal:priorQuest.causal,native:true,priorResultsTransferred:false});
 }

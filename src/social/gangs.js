@@ -171,6 +171,7 @@ export async function removeMember(client, gangId, characterId) {
     // Tier-4 — its OVERRIDE ballots die with it too (a dead family can't muster against the head veto).
     // overrideWeightOf already filters by live seats so a stale row scores 0, but keep the table honest.
     await client.query('DELETE FROM commission_overrides WHERE gang_id=$1', [gangId]);
+    await client.query('DELETE FROM commission_ordinance_votes WHERE gang_id=$1', [gangId]);
     // R1 — the family's legit book dies with the family (status only, no §10.4 currency: the $OMR
     // that bought the shares was already burned 'rwa:invest', so nothing is stranded).
     await client.query('DELETE FROM gang_invites WHERE gang_id=$1', [gangId]);

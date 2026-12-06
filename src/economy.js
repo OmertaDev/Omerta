@@ -307,6 +307,28 @@ export async function fenceCar(ch, carId, client, h) {
   return { ok: true, gross, net };
 }
 
+export async function stageGetawayCar(ch, carId, client, h) {
+  const car = findCar(h, carId);
+  if (Number(car.dmg || 0) >= 80) {
+    throw new GameError('damaged', 'That ride is too beat up for a hot getaway — repair it below 80% damage first.');
+  }
+  await client.query('UPDATE characters SET getaway_car_id=$2 WHERE id=$1', [ch.id, car.id]);
+  ch.getaway_car_id = car.id;
+  return {
+    ok: true,
+    getawayCarId: car.id,
+    modelId: car.model_id,
+    name: carOf(car.model_id)?.name || car.model_id,
+    damage: Number(car.dmg || 0),
+  };
+}
+
+export async function clearGetawayCar(ch, client) {
+  await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+  ch.getaway_car_id = null;
+  return { ok: true, getawayCarId: null };
+}
+
 // ═══════════════════ THE WORKSHOP (§5.4) ═══════════════════
 export async function craft(ch, itemId, client, h) {
   const c = CONSUMABLES.find((x) => x.id === itemId);
