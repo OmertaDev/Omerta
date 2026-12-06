@@ -1011,6 +1011,11 @@ const ALLOWED_KINDS = [
   'depot_restock', 'depot_receive', 'depot_travel',
   'business_buy', 'business_upkeep', 'business_upgrade',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
+  'gym_train', 'hospital_heal', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo',
+  'garage_getaway', 'flashpoint_claim', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
+  'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'cellblock_work',
+  'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create',
+  'garage_manage', 'empire_growth',
 ];
 
 async function actionApi({ kinds = ['crime'], policy = POLICY, turnForIndex = null } = {}) {

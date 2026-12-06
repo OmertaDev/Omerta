@@ -15,6 +15,7 @@
 // legend, the seeking flag and graduation move no value. The test proves the vocabulary is closed.
 import { GameError, notify, notifyOnce } from './game.js';
 import { MENTOR, mentorRankOf, levelOf, usd , coolLeft, coolWait } from './rules.js';
+import { seekingMentorNewcomers } from './optin-directory.js';
 
 const lvlOf = (respect) => levelOf(Number(respect));
 // resolve a character id → { account_id, name, respect, agent, human }. A plain read.
@@ -198,17 +199,19 @@ export async function mentorBoard(ch, client) {
       WHERE o.protege_account=$1 ORDER BY o.at DESC LIMIT 12`, [acct]))
     .rows.map((r) => ({ name: r.from_name, charId: r.char_id, rank: mentorRankOf(Number(r.proteges_raised || 0)).name }));
   const activeCount = proteges.filter((p) => !p.graduated).length;
+  const canMentor = lvl >= MENTOR.MIN_LVL && activeCount < MENTOR.ACTIVE_MAX;
+  const seekingNewcomers = canMentor ? await seekingMentorNewcomers(client, ch) : [];
   return {
     me: {
       level: lvl,
       canSeek: !mine && lvl <= MENTOR.PROTEGE_MAX_LVL,
       seeking: !!ch.seeking_mentor,
-      canMentor: lvl >= MENTOR.MIN_LVL && activeCount < MENTOR.ACTIVE_MAX,
+      canMentor,
       atCap: activeCount >= MENTOR.ACTIVE_MAX,
       protegeMaxLvl: MENTOR.PROTEGE_MAX_LVL, minLvl: MENTOR.MIN_LVL, activeMax: MENTOR.ACTIVE_MAX,
       giftCash: MENTOR.GIFT_CASH,
     },
-    mentor, proteges, offers,
+    mentor, proteges, offers, seekingNewcomers,
     milestones: MENTOR.MILESTONES.map((m) => ({ lvl: m.lvl, cash: m.cash, graduate: !!m.graduate })),
   };
 }

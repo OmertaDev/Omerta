@@ -2,6 +2,7 @@
 // Reading a board never discovers a stranger or refreshes their whereabouts.
 import { DISCOVERY, CREW, levelOf, districtName } from './rules.js';
 import { playerIntelMap } from './playerintel.js';
+import { openLfgRecruits } from './optin-directory.js';
 
 export async function discoveryBoard(ch, client, onlineIds = [], filters = {}) {
   const district = filters.district || null;
@@ -50,10 +51,11 @@ export async function discoveryBoard(ch, client, onlineIds = [], filters = {}) {
   }
   const crews = [...byCrew.values()].filter((r) => r.members < CREW.MAX_MEMBERS)
     .sort((a, b) => b.members - a.members).slice(0, DISCOVERY.LIMIT);
+  const openRecruits = await openLfgRecruits(client, ch);
   return {
     me: { level: myLevel, lfg: !!ch.lfg, inCrew: !!myCrew, band: DISCOVERY.BAND, crewMax: CREW.MAX_MEMBERS },
     filters: { district, nofam, online: onlineOnly },
-    looking, peers, newcomers, crews,
+    looking, peers, newcomers, crews, openRecruits,
   };
 }
 // ── LFG — advertise that you're open to a crew (or take the flag down). A boolean + a freshness stamp,

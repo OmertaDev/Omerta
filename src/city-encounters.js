@@ -103,7 +103,7 @@ export async function encounterBoard(pool, accountId) {
       const scenario = CITY_ENCOUNTERS.find(value => value.id === row.scenario_id);
       if (scenario) clues.push({ scenarioId: scenario.id, title: scenario.name, text: scenario.clue });
     }
-    return { viewer: viewer(actor), mode: 'district-drill', description: 'Tactical encounters use separate drill health and stamina. Core health, resources and money do not change.',
+    return { viewer: viewer(actor), mode: 'district-drill', description: 'Tactical encounters use separate drill health and stamina. Core health, resources and money do not change; winning or negotiating passage sharpens street awareness for 2 hours (+8% jump defense and +11% next fire-shot effectiveness).',
       scenarios: CITY_ENCOUNTERS.filter(scenario => scenario.district === actor.loc).map(scenario => ({ id:scenario.id,district:scenario.district,name:scenario.name,description:scenario.description,
         action: action('start:' + scenario.id, 'Prepare encounter', '/v1/city/encounters/start', { ...viewer(actor), scenarioId: scenario.id },
           active ? [{ code: 'encounter_already_active' }] : []) })),
@@ -156,7 +156,7 @@ export function takeEncounterTurn(pool, accountId, id, body, receipt) {
     const model = modelOf(row), announced = intent(model), scenario = CITY_ENCOUNTERS.find(value => value.id === row.scenario_id);
     let status = 'active', dealt = 0, taken = 0;
     if (body.move === 'retreat') { status='retreated'; model.last='You withdraw. Core health and resources are unchanged.'; }
-    else if (body.move === 'negotiate') { status='truce'; model.last='A negotiated passage reveals the patrol rhythm.'; }
+    else if (body.move === 'negotiate') { status='truce'; model.last='A negotiated passage reveals the patrol rhythm and sharpens street awareness for 2 hours (+8% jump defense, +11% next shot).'; }
     else {
       const muscle = Math.min(4,Math.floor(Math.max(0,Number(actor.muscle)||0)/10));
       const cunning = Math.min(4,Math.floor(Math.max(0,Number(actor.cunning)||0)/10));
@@ -174,7 +174,7 @@ export function takeEncounterTurn(pool, accountId, id, body, receipt) {
         model.health=Math.max(0,model.health-taken);
         if (!model.health) status='lost';
       }
-      model.last=(body.move==='guard'?'You guard and recover stamina.':`Your ${body.move} deals ${dealt}.`) + ` The announced ${announced} deals ${taken} drill damage.`;
+      model.last=(body.move==='guard'?'You guard and recover stamina.':`Your ${body.move} deals ${dealt}.`) + ` The announced ${announced} deals ${taken} drill damage.` + (status==='won'?' Tactical sharpness active for 2 hours (+8% jump defense, +11% next shot).':'');
     }
     model.turn++;
     if (status==='active' && model.turn>=scenario.rounds) { status='stalemate'; model.last+=' The drill ends at its round limit.'; }

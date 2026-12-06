@@ -28,10 +28,18 @@ const ALLOWED_KINDS = new Set([
   'depot_restock', 'depot_receive', 'depot_travel',
   'business_buy', 'business_upkeep', 'business_upgrade',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
+  'gym_train', 'hospital_heal', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo',
+  'garage_getaway', 'flashpoint_claim', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
+  'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'cellblock_work',
+  'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create',
+  'garage_manage', 'empire_growth',
 ]);
 const ACTION_ROLES = {
   general: ALLOWED_KINDS,
-  progression: new Set(['crime', 'onboard_claim', 'daily_claim', 'career_claim']),
+  progression: new Set([
+    'crime', 'onboard_claim', 'daily_claim', 'career_claim',
+    'gym_train', 'hospital_heal', 'garage_manage', 'empire_growth', 'flashpoint_claim', 'cellblock_work',
+  ]),
   business: new Set(['depot_restock', 'depot_receive', 'depot_travel', 'business_buy', 'business_upkeep', 'business_upgrade', 'business_collect']),
   supplier: new Set(['delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver', 'market_fill']),
 };
@@ -924,8 +932,18 @@ async function ensureIdentity({ base, fetchImpl, stateStore, session, requestedN
   return session;
 }
 
+const ARCHETYPE_POLICIES = new Map([
+  ['syndicate_banker', { cashReserve: 2500, minArbitrageProfit: 25 }],
+  ['quartermaster_smuggler', { cashReserve: 500, minArbitrageProfit: 15 }],
+  ['capo_recruiter', { cashReserve: 1000, minArbitrageProfit: 25 }],
+]);
 function policyIsConservative(policy) {
-  return policy && Object.entries(POLICY).every(([key, value]) => policy[key] === value);
+  if (!policy || policy.allowPvP !== false || policy.allowBorrowing !== false) return false;
+  if (typeof policy.archetype === 'string' && ARCHETYPE_POLICIES.has(policy.archetype)) {
+    const spec = ARCHETYPE_POLICIES.get(policy.archetype);
+    return policy.cashReserve === spec.cashReserve && policy.minArbitrageProfit === spec.minArbitrageProfit;
+  }
+  return Object.entries(POLICY).every(([key, value]) => policy[key] === value);
 }
 
 function supplierContinuation(turn) {

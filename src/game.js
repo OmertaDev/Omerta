@@ -8,7 +8,7 @@ import { recordMeeting } from './contacts.js';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.js';
 import { claimQualifiedAgentReferral } from './agentreferrals.js';
 import { EventEmitter } from 'node:events';
-import { CRIMES, DISTRICTS, DRUGS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
+import { CRIMES, DISTRICTS, DRUGS, GUNS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          levelOf, rankIdxOf, cityEventOf, dayOf, referralXpBonus,
          assetEnergyCap, effStat, assetsValue, cargoCapacity, tradeRankIdx,
          gangLevelOf, roleMultOf, weekOf, familyTaskOf, M3, M4,
@@ -1777,15 +1777,20 @@ function coachLadder(ch, acct, owned) {
   // price, and it stays true at any token price. Read off the catalog so it can never fire before
   // the job it names exists.
   const freeMintMission = MISSIONS.find((m) => Number(m.reward?.mintCredit) > 0);
+  const freeMintReady = freeMintMission
+    && effStat(ch.cunning, 'cunning', owned.assets || [], owned.gear || []) >= (freeMintMission.req?.cunning || 0)
+    && (GUNS.find((g) => g.id === ch.gun)?.fp || 0) >= (freeMintMission.req?.fp || 0);
   if (freeMintMission && lvl >= (freeMintMission.req?.lvl || 14) && !acct.minted && !Number(acct.mint_credits || 0)
-    && add('Earn a mint credit', `Complete "${freeMintMission.name}" to earn a mint credit. Use it on Going Legit ▸ Extraction to mint your character without paying ETH. You can also pay ETH to mint.`, 'portfolio')) return rungs;
+    && (freeMintReady || inSocialBand(lvl, freeMintMission.req?.lvl || 14))
+    && add('Earn a mint credit', `Complete "${freeMintMission.name}" to earn a mint credit. Use it on Going Legit ▸ Extraction to mint your character without paying ETH. You can also pay ETH to mint.`, 'start')) return rungs;
   if (Number(acct.mint_credits || 0) > 0 && !acct.minted
     && add('Spend your mint credit', 'You have a mint credit. Use it on Going Legit ▸ Extraction to mint your character at no cost.', 'portfolio')) return rungs;
   // (founder: "not obvious… the steps you need to take to buy your first business") — concrete steps,
   // priced off the live catalog so the hint can never drift from what the buy button charges.
+  const starterFront = BUSINESSES.find((b) => b.kind === 'newsstand');
   const firstFront = BUSINESSES.find((b) => b.kind === 'laundromat');
-  if (lvl >= 15 && !(owned.businesses || []).length
-    && add('Open your first front', `Open The Empire ▸ The Catalog and press BUY on the ${firstFront?.name || 'Laundromat'} ($${firstFront?.tiers?.[0]?.cost?.toLocaleString?.() || '250,000'}). It earns cash around the clock. Come back daily to COLLECT and pay the pad, its upkeep cost, to keep it earning.`, 'empire')) return rungs;
+  if (lvl >= 12 && !(owned.businesses || []).length
+    && add('Open your first front', `Open The Empire ▸ The Catalog and press BUY on the ${starterFront ? `${starterFront.name} ($${starterFront.tiers?.[0]?.cost?.toLocaleString?.() || '65,000'}, L12+) or ` : ''}${firstFront?.name || 'Laundromat'} ($${firstFront?.tiers?.[0]?.cost?.toLocaleString?.() || '250,000'}). It earns cash around the clock. Come back daily to COLLECT and pay the pad, its upkeep cost, to keep it earning.`, 'empire')) return rungs;
   // D11 (2026-08-05): the paper book is retired — going legit IS the stake ladder now. Moved down
   // from 27 so the earn→spend arc keeps its lvl-15 anchor; clears on staking anything.
   if (lvl >= 15 && !Number(acct.staked || 0) && Number(acct.omr || 0) >= (MADE_LADDER.RUNGS[0]?.min || 10)
@@ -2287,7 +2292,7 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
   const cs = M3.CRIME_STAT;
   const statEdge = eff('cunning') * cs.CUN + eff('speed') * cs.SPD - cs.OFFSET;
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
-  const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS : 0;
+  const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
     + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult)) * (minigame?.multiplier ?? 1);
   const roll = Math.random();

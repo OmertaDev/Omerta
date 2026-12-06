@@ -1753,6 +1753,9 @@ async function seedLists() {
   await q("INSERT INTO mentorships (protege_account, mentor_account) VALUES ($1,$2) ON CONFLICT DO NOTHING", [acct, acct2]);
   await q("INSERT INTO mentorships (protege_account, mentor_account) VALUES ($1,$2) ON CONFLICT DO NOTHING", [acct2, acct]);
   await q("INSERT INTO mentor_offers (mentor_account, protege_account, from_name) VALUES ($1,$2,'Mirror Two') ON CONFLICT DO NOTHING", [acct2, acct]);
+  await q("INSERT INTO accounts (id, auth_provider, auth_subject) VALUES ('mirror-seeker-acct','guest','mirror-seeker-subj') ON CONFLICT DO NOTHING");
+  await q("INSERT INTO account_persistent (account_id) VALUES ('mirror-seeker-acct') ON CONFLICT DO NOTHING");
+  await q("INSERT INTO characters (id, account_id, name, season, cash, seeking_mentor, seeking_mentor_at) VALUES ('mirror-seeker-char','mirror-seeker-acct','Mirror Rookie',0,500,true,now()) ON CONFLICT DO NOTHING");
 
   // ── the family, and everything that hangs off holding turf ──
   const gid = await paramId('/v1/gangs/:p');

@@ -8,7 +8,7 @@
 // a WIN redirects the run's would-be landing to the pirate at a CUT, so port emission can only FALL), and
 // the offshore RENDEZVOUS (a consensual mid-sea handoff of an active run to a partner's boat — §10.4-neutral).
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, bumpMastery, masteryFx } from './game.js';
+import { GameError, assertStreetActor, bus, bumpMastery, masteryFx, gainRespect } from './game.js';
 import { PORT, COMMISSION, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, usd, art , districtName } from './rules.js';
 import { logCollect } from './collection.js';
 import { activeDecree } from './commission.js';
@@ -216,6 +216,7 @@ export async function collectRun(ch, boatId, warehouse, client, h) {
   if (roll >= p) {
     // CLEAN — the contraband slips the Coast Guard. Its BOOK VALUE = hold × the route's fence rate.
     const sale = Number(boat.run_hold) * route.sell;
+    gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence
     if (warehouse) {
       // WAREHOUSE (step four): hold the contraband as a commodity — no cash / toll / legend yet (those fire

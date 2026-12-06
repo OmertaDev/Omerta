@@ -259,6 +259,7 @@ async function sackEmpire(client, ch, victim, h) {
   // the most VALUABLE front the killer can actually hold (level gate + an empty kind slot)
   let best = null;
   for (const f of fronts) {
+    if (victim.will_business_kind && f.kind === victim.will_business_kind) continue;
     const cat = BUSINESSES.find((b) => b.kind === f.kind); if (!cat) continue;
     if (killerLvl < cat.lvl || killerKinds.has(f.kind)) continue;
     const income = cat.tiers[f.tier - 1]?.incomePerHr || 0;
@@ -437,7 +438,7 @@ export async function fire(ch, victim, client, h, rounds) {
     if (loot > 0) {
       victim.cash = Number(victim.cash) - pocketLoot;      // the estate now burns only the remainder
       victim.bank = Number(victim.bank) - transitLoot;
-      victim.bank_intransit = 0;
+      victim.bank_intransit = Math.max(0, inTransit - transitLoot);
       ch.cash = Number(ch.cash) + loot;
       await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: loot, reason: 'whack:loot', counterparty: victim.id });
       await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -loot, reason: 'whack:loot', counterparty: ch.id });

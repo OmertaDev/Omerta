@@ -10,7 +10,8 @@ import { planCommittedCargo } from './courierjobs.js';
 import { chooseStorefrontPurchase } from './storefrontfulfillment.js';
 import { depotState, depotPilotEnabled, DEPOT } from './depot.js';
 import { deliveryBoard, deliveryIntakeEnabled, DELIVERY } from './delivery.js';
-import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CRIMES, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, M3, PACING, UNDERWORLD, carOf, drugOf, flashpointOf, goodPriceOf, goodMinLevelOf, heistJobOf, kitchenOf, levelOf, rankIdxOf, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.js';
+import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, M3, M4, MISSIONS, OPERATIONS, PACING, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, carOf, cityEventOf, dayOf, drugOf, flashpointOf, goodPriceOf, goodMinLevelOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, skillOf, tradeRankIdx, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.js';
+import { carChoiceQuote } from './car-choices.js';
 import { healCostOf, npcMult, view } from './game.js';
 import { opportunityBoard } from './opportunities.js';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
@@ -20,10 +21,12 @@ import { territoryOf } from './territory.js';
 import { convoyBoard } from './convoy.js';
 import { loanBoard } from './loans.js';
 import { crewBoard } from './crew.js';
-import { getDaily, onboardBoard } from './growth.js';
+import { getDaily, missionReadiness, onboardBoard } from './growth.js';
 import { careerBoard } from './career.js';
 import { exploreBoard } from './explore.js';
 import { crimeRequiresMinigame } from './crime-minigame.js';
+import { REQUIRED_PUZZLE_MISSIONS } from './task-puzzle-jobs.js';
+import { manhuntBoard, ricoBoard } from './syndicate.js';
 
 const RANKING = Object.freeze({
   method: 'cash_equivalent', cashUnit: 'dollars', respectCashValue: 25,
@@ -249,10 +252,23 @@ function arbitragePlans(ch, sheet, owned, niches) {
   return { plans, actions };
 }
 
-function kitchenPlans(ch, sheet, owned) {
+function kitchenPlans(ch, sheet, owned, policy = POLICY) {
   const plans = [], actions = [], blockedActions = [];
+  const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
+  const cash = Number(ch.cash || 0);
   const batch = sheet.batch;
   const lab = kitchenOf(sheet.lab);
+  if (!lab && levelOf(Number(ch.respect)) >= 8 && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
+    const starterLab = KITCHENS[0];
+    if (starterLab && !Number(starterLab.omr || 0) && cash - starterLab.cost >= reserve + 2000) {
+      actions.push(valued({
+        id: 'kitchen:lab:buy', kind: 'empire_growth', label: `Open ${starterLab.name} Kitchen`,
+        method: 'POST', path: '/v1/kitchen/lab/upgrade', body: {}, executable: true,
+        cost: { cash: starterLab.cost }, reward: { lab: starterLab.id, batchCap: starterLab.cap }, risk: { level: 'low' },
+      }, { cash: -starterLab.cost, inventory: Math.floor(starterLab.cost * 0.85), respect: 2.5, confidence: 0.9,
+        basis: 'Opens starter Kitchen capacity from surplus cash above reserve so cooked batches and street deals unlock.' }));
+    }
+  }
   if (batch && lab) {
     const drug = drugOf(batch.drug);
     const fireChance = Number(lab.fire || 0);
@@ -290,19 +306,40 @@ function kitchenPlans(ch, sheet, owned) {
       }, estimate.ev));
     }
   } else if (!batch && lab && !jailed(ch) && !safeHoused(ch)) {
+    const crates = Math.floor(Number(ch.cb || 0));
+    const maxCookable = crates * Number(M4.BATCH_CRATE_UNITS || 20);
     const mkEntry = Object.entries(owned?.makings || {}).find(([, q]) => Number(q) > 0);
-    if (mkEntry) {
+    if (mkEntry && maxCookable > 0) {
       const [drugId, have] = mkEntry;
       const drug = drugOf(drugId);
-      const qty = Math.min(Number(have), Number(lab.cap || 10));
-      if (drug && qty > 0) {
+      const qty = Math.min(Number(have), Number(lab.cap || 10), maxCookable);
+      if (drug && qty > 0 && tradeRankIdx(Number(ch.trade_rep || 0)) >= drug.unlock) {
+        const neededCrates = Math.ceil(qty / Number(M4.BATCH_CRATE_UNITS || 20));
         const val = qty * Number(drug.base || 0) * (1 - Number(lab.fire || 0));
         actions.push(valued({
           id: `kitchen:${drugId}:cook`, kind: 'kitchen_cook', label: `Cook ${qty} ${drug.name}`,
           method: 'POST', path: '/v1/kitchen/cook', body: { drugId, qty }, executable: true,
-          cost: { makings: { [drugId]: qty } }, reward: { inventory: { drug: drugId, quantity: qty, estimatedGross: rounded(val) } },
+          cost: { makings: { [drugId]: qty }, cb: neededCrates }, reward: { inventory: { drug: drugId, quantity: qty, estimatedGross: rounded(val) } },
           risk: { level: 'low', firePct: rounded(Number(lab.fire || 0) * 100) },
-        }, { inventory: val * 0.25, confidence: 0.7, basis: 'Starts batch timer using already-purchased makings and open lab capacity.' }));
+        }, { inventory: val * 0.25, confidence: 0.7, basis: 'Starts batch timer using already-purchased makings, contraband crates, and open lab capacity.' }));
+      }
+    } else if (!mkEntry && crates >= 1 && !hospitalized(ch)) {
+      const unlockedDrug = [...DRUGS].filter((d) => tradeRankIdx(Number(ch.trade_rep || 0)) >= d.unlock).at(-1);
+      if (unlockedDrug) {
+        const unit = Math.round(makingsPriceOf(unlockedDrug.id) * (cityEventOf(dayOf()).mkMult || 1));
+        const qty = Math.min(Number(lab.cap || 10), maxCookable);
+        const totalCost = unit * qty;
+        if (qty >= 1 && totalCost > 0 && cash - totalCost >= reserve + 1500) {
+          const estBatchVal = qty * Number(unlockedDrug.base || 0) * (1 - Number(lab.fire || 0));
+          if (estBatchVal > totalCost * 1.15) {
+            actions.push(valued({
+              id: `kitchen:makings:${unlockedDrug.id}`, kind: 'empire_growth', label: `Buy ${qty} ${unlockedDrug.name} makings`,
+              method: 'POST', path: `/v1/kitchen/makings/${unlockedDrug.id}`, body: { qty }, executable: true,
+              cost: { cash: totalCost }, reward: { makings: { [unlockedDrug.id]: qty } }, risk: { level: 'low' },
+            }, { cash: -totalCost, inventory: Math.round(totalCost + (estBatchVal - totalCost) * 0.35), confidence: 0.75,
+              basis: 'Purchases raw makings sized to held contraband crates and lab capacity when expected batch value exceeds cost.' }));
+          }
+        }
       }
     }
   }
@@ -328,8 +365,39 @@ function kitchenPlans(ch, sheet, owned) {
 
 function convoyPlans(ch, sheet, owned, board) {
   const convoy = board.mine;
-  if (!convoy || jailed(ch) || safeHoused(ch))
+  if (jailed(ch) || safeHoused(ch))
     return { plans: [], actions: [], blockedActions: [] };
+  if (!convoy) {
+    const minUnits = Number(board.minUnits || CONVOY?.MIN_QTY || 20);
+    if (levelOf(Number(ch.respect)) >= 12 && !hospitalized(ch)) {
+      for (const [goodId, rawQty] of Object.entries(owned.cargo || {})) {
+        const qty = Math.floor(Number(rawQty || 0));
+        if (qty < minUnits) continue;
+        const herePrice = goodPriceOf(goodId, ch.loc);
+        const bestDest = DISTRICTS.filter((d) => d.id !== ch.loc)
+          .map((d) => ({ id: d.id, price: goodPriceOf(goodId, d.id) }))
+          .sort((a, b) => b.price - a.price)[0];
+        if (bestDest && bestDest.price > herePrice * 1.12) {
+          const gain = (bestDest.price - herePrice) * qty - CONSTANTS.TRAVEL_COST;
+          if (gain > 50) {
+            return {
+              plans: [],
+              actions: [valued({
+                id: `convoy:open:${goodId}:${bestDest.id}`, kind: 'empire_growth',
+                label: `Stage ${qty} ${goodId} convoy to ${bestDest.id}`,
+                method: 'POST', path: '/v1/convoy', body: { to: bestDest.id, goodId, qty }, executable: true,
+                cost: { goods: { [goodId]: qty } }, reward: { stagedUnits: qty, destination: bestDest.id },
+                risk: { level: 'medium' },
+              }, { inventory: Math.round(gain * 0.4), confidence: 0.7,
+                basis: 'Opens a bulk convoy from already-held trunk cargo toward the highest-paying destination.' })],
+              blockedActions: [],
+            };
+          }
+        }
+      }
+    }
+    return { plans: [], actions: [], blockedActions: [] };
+  }
   const usedCargo = Object.values(owned.cargo || {}).reduce((sum, qty) => sum + Number(qty || 0), 0);
   let room = Math.max(0, Number(sheet.cargoCap) - usedCargo);
   let inventoryValue = 0, recoverable = 0;
@@ -378,6 +446,25 @@ function convoyPlans(ch, sheet, owned, board) {
           route: [{ kind: 'depart', path: '/v1/convoy/depart' }, { kind: 'collect', path: `/v1/convoy/${convoy.id}/collect` }] }],
         actions: [action], blockedActions: [],
       };
+    }
+    if (ch.loc === convoy.origin) {
+      const trunkEntry = Object.entries(owned.cargo || {}).find(([, q]) => Math.floor(Number(q || 0)) > 0);
+      if (trunkEntry) {
+        const [goodId, haveRaw] = trunkEntry;
+        const qty = Math.floor(Number(haveRaw));
+        return {
+          plans: [],
+          actions: [valued({
+            id: `convoy:${convoy.id}:load:${goodId}`, kind: 'empire_growth',
+            label: `Load ${qty} ${goodId} onto convoy`,
+            method: 'POST', path: '/v1/convoy/load', body: { goodId, qty }, executable: true,
+            cost: { goods: { [goodId]: qty } }, reward: { manifestUnits: totalUnits + qty, minUnits },
+            risk: { level: 'low' },
+          }, { inventory: qty * 5, confidence: 0.8,
+            basis: 'Moves held trunk freight onto the loading convoy manifest toward the minimum departure threshold.' })],
+          blockedActions: [],
+        };
+      }
     }
     return { plans: [], actions: [], blockedActions: [] };
   }
@@ -602,7 +689,7 @@ function organizationPlans(board, ch, policy) {
   };
 }
 
-function progressionActions(ch, owned, policy) {
+async function progressionActions(db, ch, owned, policy, acct = null) {
   const out = [];
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cash = Number(ch.cash || 0);
@@ -630,6 +717,7 @@ function progressionActions(ch, owned, policy) {
     }
   }
   if (hospitalized(ch)) return out;
+  const lvl = levelOf(Number(ch.respect));
   const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
   if (Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
     const stat = ['cunning', 'speed', 'muscle'].sort((a, b) => Number(ch[a] || 0) - Number(ch[b] || 0))[0];
@@ -640,9 +728,21 @@ function progressionActions(ch, owned, policy) {
     }, { respect: 1.5, confidence: 0.9,
       basis: 'Spends idle gym energy on permanent stat progression (cunning/speed/muscle) so higher-tier crimes and missions unlock instead of stalling at L1.' }));
   }
+  // Garage bootstrap: boost cars, repair damaged getaway rides, and melt/fence surplus iron
+  const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(acct, 'garage');
+  const cars = owned?.cars || [];
+  const boostCool = ch.gta_at ? coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS) : 0;
+  if (Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
+    out.push(valued({
+      id: 'garage:boost', kind: 'garage_manage', label: 'Boost a car for the garage',
+      method: 'POST', path: '/v1/garage/boost', body: {}, executable: true,
+      cost: { energy: 10 }, reward: { carRoll: true }, risk: { level: 'low' },
+    }, { inventory: 450, respect: 0.8, confidence: 0.65,
+      basis: 'Spends 10 energy when boost cooldown is clear to acquire getaway iron, ammo melt stock, or fence cash.' }));
+  }
+  const unreservedCars = cars.filter((c) => !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip);
   if (!ch.getaway_car_id) {
-    const cleanRide = (owned?.cars || []).find((c) => !c.listed && !c.pledged && !c.minted_onchain
-      && c.race_limit == null && !c.pink_slip && Number(c.dmg || 0) < 80);
+    const cleanRide = unreservedCars.find((c) => Number(c.dmg || 0) < 80);
     if (cleanRide) {
       const rideName = carOf(cleanRide.model_id)?.name || cleanRide.model_id;
       out.push(valued({
@@ -651,6 +751,125 @@ function progressionActions(ch, owned, policy) {
         cost: {}, reward: { crimeSuccessBonusPct: 4, bustJailReductionPct: 35 }, risk: { level: 'low' },
       }, { respect: 1.2, confidence: 0.95,
         basis: 'Stages an unreserved garage ride as getaway car (+4% crime odds and -35% bust time on L10+ scores) at zero cash cost.' }));
+    } else {
+      const wrecked = unreservedCars.find((c) => Number(c.dmg || 0) >= 80);
+      if (wrecked) {
+        const rep = carChoiceQuote(wrecked).repair;
+        if (rep.cost > 0 && cash - rep.cost >= reserve + 1500) {
+          out.push(valued({
+            id: `garage:repair:${wrecked.id}`, kind: 'garage_manage', label: `Repair ${carOf(wrecked.model_id)?.name || wrecked.model_id}`,
+            method: 'POST', path: `/v1/garage/${wrecked.id}/repair`, body: {}, executable: true,
+            cost: { cash: rep.cost }, reward: { restoresGetawayEligibility: true }, risk: { level: 'low' },
+          }, { cash: -rep.cost, inventory: rep.cost, respect: 1.1, confidence: 0.85,
+            basis: 'Repairs a beat-up garage car below 80% damage so it can be staged as a getaway vehicle.' }));
+        }
+      }
+    }
+  }
+  const spareCars = unreservedCars.filter((c) => c.id !== ch.getaway_car_id && !c.run_id);
+  if (spareCars.length > 0 && (ch.getaway_car_id || unreservedCars.length >= 2)) {
+    const spare = spareCars[0];
+    const q = carChoiceQuote(spare, { inFamily: !!owned?.gangId });
+    if (Number(ch.ammo || 0) < 40 && q.melt.total > 0) {
+      out.push(valued({
+        id: `garage:melt:${spare.id}`, kind: 'garage_manage', label: `Melt spare ${carOf(spare.model_id)?.name || spare.model_id} for ${q.melt.total} rounds`,
+        method: 'POST', path: `/v1/garage/${spare.id}/melt`, body: {}, executable: true,
+        cost: {}, reward: { ammo: q.melt.total - q.melt.family }, risk: { level: 'none' },
+      }, { inventory: (q.melt.total - q.melt.family) * 28, respect: 0.8, confidence: 0.95,
+        basis: 'Converts a surplus unreserved car into ammunition (and family armory tithe when affiliated).' }));
+    } else if (cars.length >= Math.max(2, garageCap - 1) && q.fence.net > 0) {
+      out.push(valued({
+        id: `garage:fence:${spare.id}`, kind: 'garage_manage', label: `Fence spare ${carOf(spare.model_id)?.name || spare.model_id} (+$${q.fence.net})`,
+        method: 'POST', path: `/v1/garage/${spare.id}/fence`, body: {}, executable: true,
+        cost: {}, reward: { cash: { gross: q.fence.gross, net: q.fence.net } }, risk: { level: 'none' },
+      }, { cash: q.fence.net, inventory: -Math.round(q.fence.net * 0.75), confidence: 1,
+        basis: 'Fences a surplus car for immediate cash and frees a garage bay for fresh boosts.' }));
+    }
+  }
+  // Rackets bootstrap (L3–8 passive income before $250k fronts)
+  const incomeAssetsCount = (owned?.assets || []).filter((id) => ASSETS.find((a) => a.id === id)?.cat === OPERATIONS.INCOME_ASSET_CAT).length;
+  const freeOpSlots = opSlotsOf(lvl, !!owned?.deedSeat) - ((owned?.rackets || []).length + incomeAssetsCount);
+  if (freeOpSlots > 0) {
+    const bestRacket = RACKETS.filter((r) => r.lvl <= lvl && !(owned?.rackets || []).includes(r.id))
+      .sort((a, b) => b.income - a.income)[0];
+    if (bestRacket && cash - bestRacket.cost >= reserve + 1000) {
+      out.push(valued({
+        id: `racket:buy:${bestRacket.id}`, kind: 'empire_growth', label: `Open ${bestRacket.name} racket ($${bestRacket.income}/min)`,
+        method: 'POST', path: `/v1/rackets/${bestRacket.id}/buy`, body: {}, executable: true,
+        cost: { cash: bestRacket.cost }, reward: { incomePerHr: bestRacket.income * 60 }, risk: { level: 'none' },
+      }, { cash: -bestRacket.cost, inventory: Math.round(bestRacket.cost + bestRacket.income * 60 * 3), respect: 2, confidence: 0.95,
+        basis: 'Acquires early-game passive racket income that lazy-accrues automatically with zero upkeep risk.' }));
+    }
+  } else if ((owned?.rackets || []).length > 0) {
+    for (const rId of (owned.rackets || [])) {
+      const curLvl = Number(owned?.racketLevels?.[rId] || 0);
+      if (curLvl >= RACKET_EMPIRE.UP_MAX) continue;
+      const upCost = racketUpgradeCost(rId, curLvl);
+      const rSpec = RACKETS.find((r) => r.id === rId);
+      if (rSpec && upCost > 0 && cash - upCost >= reserve + 2500) {
+        out.push(valued({
+          id: `racket:upgrade:${rId}`, kind: 'empire_growth', label: `Upgrade ${rSpec.name} racket (Lv ${curLvl + 1})`,
+          method: 'POST', path: `/v1/rackets/${rId}/upgrade`, body: {}, executable: true,
+          cost: { cash: upCost }, reward: { nextLevel: curLvl + 1 }, risk: { level: 'none' },
+        }, { cash: -upCost, inventory: Math.round(upCost * 1.12), respect: 1, confidence: 0.9,
+          basis: 'Compounds existing racket passive accrual from surplus pocket cash.' }));
+        break;
+      }
+    }
+  }
+  // Character Path (L5+), Skills (L4+), and non-puzzle Family Missions (m1..m36)
+  if (lvl >= 5 && !ch.path && cash - CONSTANTS.PATH_FIRST_COST >= reserve + 2000) {
+    const chosenPath = policy?.archetype === 'quartermaster_smuggler' ? 'wheel'
+      : policy?.archetype === 'capo_recruiter' ? 'shadow'
+      : 'ledger';
+    out.push(valued({
+      id: `character:path:${chosenPath}`, kind: 'empire_growth', label: `Declare ${chosenPath} Path`,
+      method: 'POST', path: '/v1/path', body: { path: chosenPath }, executable: true,
+      cost: { cash: CONSTANTS.PATH_FIRST_COST }, reward: { path: chosenPath }, risk: { level: 'none' },
+    }, { cash: -CONSTANTS.PATH_FIRST_COST, inventory: CONSTANTS.PATH_FIRST_COST, respect: 3, confidence: 0.95,
+      basis: 'Declares initial character Path from surplus cash (never spends $OMR to switch).' }));
+  }
+  const skillSet = owned?.skills instanceof Set ? owned.skills : new Set(owned?.skills || []);
+  const skillSpent = [...skillSet].reduce((a, id) => a + (skillOf(id)?.cost || 0), 0);
+  const skillPts = Math.floor(lvl / SKILLS.LVL_PER_POINT)
+    + Math.min(SKILLS.PRESTIGE_POINT_MAX, Math.floor(Number(acct?.prestige || 0) / SKILLS.PRESTIGE_PER_POINT))
+    - skillSpent;
+  if (lvl >= 4 && skillPts >= 1 && skillSet.size < SKILLS.TREE.length) {
+    const prefOrder = ['pack_mule', 'fast_talker', 'bruiser', 'fence_network', ...SKILLS.TREE.map((s) => s.id)];
+    const seenIds = new Set();
+    for (const sId of prefOrder) {
+      if (seenIds.has(sId)) continue;
+      seenIds.add(sId);
+      const s = skillOf(sId);
+      if (!s || skillSet.has(s.id) || s.cost > skillPts) continue;
+      if (s.tier > 1) {
+        const prereq = SKILLS.TREE.find((x) => x.branch === s.branch && x.tier === s.tier - 1);
+        if (prereq && !skillSet.has(prereq.id)) continue;
+      }
+      out.push(valued({
+        id: `character:skill:${s.id}`, kind: 'empire_growth', label: `Learn ${s.name} skill`,
+        method: 'POST', path: `/v1/skills/${s.id}`, body: {}, executable: true,
+        cost: {}, reward: { skill: s.id }, risk: { level: 'none' },
+      }, { respect: 3.5 * s.cost, confidence: 1,
+        basis: 'Spends derived level skill points on permanent passive bonuses at zero cash cost.' }));
+      break;
+    }
+  }
+  const missionCd = Number(process.env.MISSION_CD_MS ?? PACING.MISSION_CD_MS);
+  if (lvl >= 2 && (missionCd <= 0 || coolLeft(ch.mission_at) <= 0)) {
+    const doneSet = new Set((await db.query('SELECT mission_id FROM missions_done WHERE character_id=$1', [ch.id])).rows.map((r) => r.mission_id));
+    const readyMission = MISSIONS.find((m) => !doneSet.has(m.id)
+      && !REQUIRED_PUZZLE_MISSIONS.includes(m.id)
+      && missionReadiness(ch, m, owned).available);
+    if (readyMission) {
+      const mCash = Number(readyMission.reward?.cash || 0);
+      const mRep = Math.round(Number(readyMission.reward?.respect || 0) * PACING.MISSION_RESPECT_MULT);
+      out.push(valued({
+        id: `mission:${readyMission.id}`, kind: 'empire_growth', label: `Complete mission: ${readyMission.name}`,
+        method: 'POST', path: `/v1/missions/${readyMission.id}`, body: {}, executable: true,
+        cost: {}, reward: { cash: { gross: mCash, net: mCash }, respect: mRep }, risk: { level: 'none' },
+      }, { cash: mCash, respect: mRep, confidence: 1,
+        basis: 'Guaranteed once-per-generation Family mission payout whose stat and firepower prerequisites are already met.' }));
     }
   }
   const beater = ASSETS.find((a) => a.id === 'beater');
@@ -835,6 +1054,48 @@ async function syndicateActions(db, ch, policy, acct = null, roundsSummary = {})
       }, { liability: excess * 0.08, confidence: 0.9, basis: 'Syndicate Banker archetype vaults exposed pocket cash above reserve.' }));
     }
   }
+  const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
+  const cashNow = Number(ch.cash || 0);
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && cashNow >= reserve) {
+    const mh = await manhuntBoard(db, ch.account_id);
+    if (mh?.tailDetection && (mh.activeTails || []).length > 0) {
+      const unEvaded = mh.activeTails.find((t) => !t.evaded);
+      const unDecoyed = mh.activeTails.find((t) => !t.decoyArmed);
+      if (unEvaded && Number(ch.energy) >= 15 && cashNow - 10000 >= reserve) {
+        out.push(valued({
+          id: 'defense:manhunt:evade', kind: 'empire_growth', label: 'Burn hunter tail (+45m search delay)',
+          method: 'POST', path: '/v1/streets/manhunt/evade', body: {}, executable: true,
+          cost: { cash: 10000, energy: 15 }, reward: { delaysActiveTailMinutes: 45 }, risk: { level: 'none' },
+        }, { cash: -10000, liability: 18000, confidence: 0.95,
+          basis: 'Detected active hitman tail on your street; evading pushes back the hunter clock to protect character survival.' }));
+      } else if (unDecoyed && Number(ch.energy) >= 10 && cashNow - 15000 >= reserve) {
+        out.push(valued({
+          id: 'defense:manhunt:decoy', kind: 'empire_growth', label: 'Stage decoy convoy (+25% bullets-to-kill)',
+          method: 'POST', path: '/v1/streets/manhunt/decoy', body: {}, executable: true,
+          cost: { cash: 15000, energy: 10 }, reward: { extraBulletsRequiredPct: 25 }, risk: { level: 'none' },
+        }, { cash: -15000, liability: 24000, confidence: 0.9,
+          basis: 'Detected active hitman tail; arming a decoy raises the rounds required to whack your character.' }));
+      }
+    }
+    const rico = await ricoBoard(db, ch.account_id);
+    if (rico?.canClear && rico.exposure >= 50) {
+      if (rico.hasClueLead) {
+        out.push(valued({
+          id: 'defense:rico:shred', kind: 'empire_growth', label: 'Shred clue lead to clear RICO exposure',
+          method: 'POST', path: '/v1/syndicate/rico/clear', body: { mode: 'shred_clue' }, executable: true,
+          cost: {}, reward: { exposureCleared: rico.exposure }, risk: { level: 'none' },
+        }, { liability: rico.exposure * 250, confidence: 1,
+          basis: 'Consumes held clue scroll at zero cash cost to clear elevated RICO sweep exposure.' }));
+      } else if (cashNow - 25000 >= reserve + 5000) {
+        out.push(valued({
+          id: 'defense:rico:counsel', kind: 'empire_growth', label: 'Retain RICO defense counsel',
+          method: 'POST', path: '/v1/syndicate/rico/clear', body: { mode: 'counsel_retainer' }, executable: true,
+          cost: { cash: 25000 }, reward: { exposureCleared: rico.exposure }, risk: { level: 'none' },
+        }, { cash: -25000, liability: Math.max(30000, rico.exposure * 550), confidence: 0.95,
+          basis: 'Retains counsel to defuse high RICO exposure before end-of-season forfeiture.' }));
+      }
+    }
+  }
   return out;
 }
 
@@ -1014,7 +1275,7 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
         ? { kind: 'deliver', path: `/v1/deliveries/${contract.id}/deliver`, quantity: step.quantity } : step) });
   }
   const activePolicy = policyOf(acct);
-  const kitchen = kitchenPlans(ch, sheet, owned);
+  const kitchen = kitchenPlans(ch, sheet, owned, activePolicy);
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState);
   const loans = loanPlans(ch, loanBoardState);
   const organization = organizationPlans(crewBoardState, ch, activePolicy);
@@ -1023,7 +1284,7 @@ export async function agentTurn(db, ch, acct, owned, { onlineAccounts = [] } = {
     hotFrontCount: businessState.hotFrontCount,
     safeTerritoryPending: territoryState.safeTerritoryPending,
   });
-  const progression = progressionActions(ch, owned, activePolicy);
+  const progression = await progressionActions(db, ch, owned, activePolicy, acct);
   const actions = rankActions([...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions,
     ...restock

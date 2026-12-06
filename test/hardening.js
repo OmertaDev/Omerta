@@ -374,7 +374,8 @@ assert(oa.components.securitySchemes.bearerAuth, 'the bearer scheme is declared'
 // audit F2: security is DERIVED from the real preHandler, not a URL heuristic — a keyless public
 // route reads as keyless, an authed route as bearer, purely from what the route actually mounts
 assert.deepEqual(oa.paths['/v1/catalog'].get.security, [], 'a keyless route (real preHandler) reads keyless');
-assert.deepEqual(oa.paths['/v1/opportunities'].get.security, [{ bearerAuth: [] }], 'an authed route (real preHandler) reads bearer');
+assert.deepEqual(oa.paths['/v1/opportunities'].get.security, [], 'the public discovery board reads keyless pre-auth');
+assert.deepEqual(oa.paths['/v1/agent/turn'].get.security, [{ bearerAuth: [] }], 'an authed route (real preHandler) reads bearer');
 assert(/linked EVM wallet and a minted character/.test(oa.info.description),
   'the OpenAPI entry point states both extraction prerequisites');
 const ag = await app.inject({ method: 'GET', url: '/agents' }); // markdown, not JSON — raw inject

@@ -95,6 +95,7 @@ export async function requireKnownPlayer(q, ch, targetId) {
          OR (account_a=$2 AND account_b=$1)
      UNION ALL SELECT 1 FROM consiglieri WHERE (dynasty_account=$1 AND adviser_account=$2)
          OR (dynasty_account=$2 AND adviser_account=$1)
+     UNION ALL SELECT 1 FROM characters WHERE id=$4 AND alive AND is_npc AND jail_until>now()
      UNION ALL SELECT 1 FROM characters WHERE ((id=$3 AND guarded_by=$4) OR (id=$4 AND guarded_by=$3))
          AND guarded_until>now() LIMIT 1`, [ch.account_id, target.account_id, ch.id, targetId])).rows.length)
     return true;
@@ -134,6 +135,16 @@ export async function playerIntelBoard(q, ch) {
     for (const stranger of nearby) {
       if (known.has(stranger.id)) known.get(stranger.id).nearby = true;
       else known.set(stranger.id, { id: stranger.id, name: null, npc: !!stranger.is_npc, nearby: true });
+    }
+    const jailbirds = (await q.query(
+      `SELECT id, name FROM characters
+        WHERE alive AND is_npc AND id<>$1 AND jail_until>now()
+        ORDER BY id LIMIT 4`,
+      [ch.id],
+    )).rows;
+    for (const jb of jailbirds) {
+      if (known.has(jb.id)) known.get(jb.id).jailed = true;
+      else known.set(jb.id, { id: jb.id, name: jb.name, npc: true, jailed: true, source: 'blotter', sourceName: null });
     }
   }
   return { streets: [...known.values()].map((intel) => ({

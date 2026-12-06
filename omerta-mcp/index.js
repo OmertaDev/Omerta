@@ -227,8 +227,8 @@ const TOOLS = [
   },
   {
     name: 'omerta_request',
-    description: 'The universal escape hatch: make ANY request to the OMERTÀ API (all ~279 routes). '
-      + 'Use the OpenAPI spec (GET /openapi.json) to discover routes. Mutations auto-carry an '
+    description: 'The universal escape hatch: make ANY request to the OMERTÀ API. '
+      + 'Use the compact OpenAPI slices (/openapi/core.json, /openapi/syndicate.json, /openapi/markets.json) or full GET /openapi.json to discover routes. Mutations auto-carry an '
       + 'idempotency key. Errors come back as { error: <stable code>, message }.',
     inputSchema: {
       type: 'object',
@@ -243,7 +243,7 @@ const TOOLS = [
   },
 ];
 
-const server = new Server({ name: 'omerta', version: '1.5.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'omerta', version: '1.5.1' }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
 async function handleToolCall(name, args = {}) {
