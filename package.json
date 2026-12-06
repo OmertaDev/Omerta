@@ -70,6 +70,7 @@
     "graph": "node tools/graph.js build",
     "knowledge": "node tools/knowledge.js build",
     "knowledge:check": "node tools/knowledge.js check",
+    "schema:pin": "node tools/pin-schema-catalog.js",
     "art:responsive": "node tools/responsive-art.mjs",
     "mobile": "node tools/mobile.js",
     "ui:quality": "node tools/public-ui.js",

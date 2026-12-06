@@ -640,7 +640,7 @@ export async function repairTorchedBusiness(ch, businessId, client, h) {
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'business:repair' });
   await takeHouse(client, cost);
   h.owned.businesses = await businessesOf(client, ch.id);
-  return { ok: true, id: businessId, kind: r.kind, name: cat?.name || r.kind, kindName: cat?.name || r.kind, cost };
+  return { ok: true, repaired: true, id: businessId, kind: r.kind, name: cat?.name || r.kind, kindName: cat?.name || r.kind, cost };
 }
 
 // ── Tier-4: FRONT SPECIALIZATION — a MAX-TIER front can be given ONE build-identity spec for a $OMR

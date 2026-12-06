@@ -22,7 +22,7 @@ import { CRIMES, DISTRICTS, DRUGS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
-         CRIME_SYNERGY, activeGetawayCar, hasActiveInsideTip } from './rules.js';
+         CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, activeGetawayCar, hasActiveInsideTip } from './rules.js';
 import { dbCaps } from './db.js';
 import { accrue } from './accrual.js';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.js';
@@ -2173,6 +2173,13 @@ export function view(ch, acct = {}, owned = {}) {
     stimLeft: stimLeft(ch),
     missionSeconds: ch.mission_at ? Math.max(0, Math.ceil((new Date(ch.mission_at) - Date.now()) / 1000)) : 0,
     streetActionSeconds: coolLeft(ch.street_action_at),
+    getawayCarId: ch.getaway_car_id || null,
+    willBusinessKind: ch.will_business_kind || null,
+    insideTip: hasActiveInsideTip(ch) ? {
+      districtId: ch.inside_tip_district,
+      districtName: DISTRICTS.find((d) => d.id === ch.inside_tip_district)?.name || ch.inside_tip_district,
+      expiresAt: new Date(ch.inside_tip_until).toISOString(),
+    } : null,
     prestige: Number(acct.prestige || 0), recruits: Number(acct.recruits || 0),
     // THE ESTATE — your compound at a glance (GET /v1/estate is the full house). Account-level status,
     // survives death (the heir inherits it). Null until you buy your first place.
@@ -2399,7 +2406,9 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
       } catch { /* the trail is a bonus, never a blocker */ }
       let insideTip = null;
       try {
-        const tipP = process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P;
+        const fpBonus = process.env.INSIDE_TIP_P == null && ch.loc === flashpointOf().districtId
+          ? FLASHPOINT.INSIDE_TIP_BONUS_P : 0;
+        const tipP = (process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P) + fpBonus;
         if (c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL && !hasActiveInsideTip(ch) && Math.random() < tipP) {
           const others = DISTRICTS.filter((d) => d.id !== ch.loc);
           const targetDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
@@ -2419,12 +2428,14 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
     // A WHEELMAN soldier stacks the same way (a second behind the wheel — SOLDIERS sign-off lever).
     // THE APPROACH: a loud bust does harder time (jailMult 1.4), a cased job softer (0.8).
     const baseJail = c.jail > 0 ? Math.max(c.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+    const rookieGrace = (h?.acct && !h.acct.agent_flag && lvl < FIRST_SESSION_GRACE.MAX_LEVEL) ? FIRST_SESSION_GRACE.JAIL_MULT : 1;
     const jailS = Math.round(baseJail * (ev.jailMult || 1) * (rIdx >= 5 ? 0.8 : 1) * ap.jailMult
       * skillMult(h, 'getaway', SKILLS.FX.JAIL_MULT)
       * masteryFx(h, 'larceny') // TRADES perk (pacing — stacks with getaway; flagged in BALANCE)
       * pathFx(ch, 'jailStint') // PATHS v2 — the Kitchen's handicap (the Bureau knows a cook)
       * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1)
-      * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1));
+      * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1)
+      * rookieGrace);
     let getawayUsed = null;
     if (getawayCar) {
       const nextDmg = Math.min(95, Number(getawayCar.dmg || 0) + CRIME_SYNERGY.GETAWAY_BUST_DMG);

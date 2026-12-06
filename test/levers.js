@@ -1041,6 +1041,7 @@ const SIGNED = [
   ['WORLD.UPRISING.CHANCE', 0.28],
   ['WORLD.UPRISING.REINFORCE_MIN', 10000],
   ['WORLD.UPRISING.THRESHOLD_BPS', 300],
+  ['FLASHPOINT.WINDOW_MS', 7200000],
 ];
 
 const resolve = (path) => path.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), R);

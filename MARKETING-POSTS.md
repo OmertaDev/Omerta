@@ -116,7 +116,7 @@ are two different claims, and only one of them is what a reader gets.
 read tool, not the game. It says the door opens; every claim about what is behind the door is the
 business of the suites and the harnesses, not of this table.
 
-Current candidate source: `1.4.0`, matching the version in `omerta-mcp/package.json`. The dated receipt above covers `1.3.0`; it does not verify publication or installation of the candidate version.
+Current candidate source: `1.5.0`, matching the version in `omerta-mcp/package.json`. The dated receipt above covers `1.3.0`; it does not verify publication or installation of the candidate version.
 
 ---
 

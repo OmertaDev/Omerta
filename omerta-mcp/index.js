@@ -205,7 +205,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework.' },
@@ -218,6 +218,9 @@ const TOOLS = [
         district: { type: 'string', description: 'For post_retainer: target district id.' },
         reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
+        heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
+        role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
+        openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
         operationId: { type: 'string' },
       },
     },
@@ -240,11 +243,10 @@ const TOOLS = [
   },
 ];
 
-const server = new Server({ name: 'omerta', version: '1.4.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'omerta', version: '1.5.0' }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
-server.setRequestHandler(CallToolRequestSchema, async (req) => {
-  const { name, arguments: args = {} } = req.params;
+async function handleToolCall(name, args = {}) {
   switch (name) {
     case 'omerta_start': {
       if (args.reset) {
@@ -409,6 +411,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       if (op === 'arm_decoy') return ok(await api('POST', '/v1/streets/manhunt/decoy', {}, { operationId: args.operationId }));
       if (op === 'rico') return ok(await api('GET', '/v1/syndicate/rico'));
       if (op === 'clear_rico') return ok(await api('POST', '/v1/syndicate/rico/clear', { mode: args.mode || 'counsel_retainer' }, { operationId: args.operationId }));
+      if (op === 'flashpoint') return ok(await api('GET', '/v1/streets/flashpoint'));
+      if (op === 'claim_flashpoint') return ok(await api('POST', '/v1/streets/flashpoint/claim', {}, { operationId: args.operationId }));
+      if (op === 'cellblock') return ok(await api('POST', '/v1/syndicate/cellblock', {}, { operationId: args.operationId }));
+      if (op === 'standin_heist') {
+        return ok(await api('POST', `/v1/heists/${encodeURIComponent(args.heistId || '')}/standin`, {
+          ...(args.role !== undefined ? { role: args.role } : {}),
+          ...(args.openToAgents !== undefined ? { openToAgents: args.openToAgents } : {}),
+        }, { operationId: args.operationId }));
+      }
       return ok(await api('GET', '/v1/syndicate'));
     }
     case 'omerta_request': {
@@ -417,8 +428,86 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     }
     default: return ok({ error: 'unknown_tool', name });
   }
-});
+}
 
-const transport = new StdioServerTransport();
-await server.connect(transport);
-console.error(`[omerta-mcp] connected — base ${BASE}${token ? ' (token preset)' : ''}`);
+server.setRequestHandler(CallToolRequestSchema, async (req) =>
+  handleToolCall(req.params.name, req.params.arguments || {}));
+
+function readCliFlag(argv, flag) {
+  const idx = argv.indexOf(flag);
+  if (idx === -1) return null;
+  const val = argv[idx + 1];
+  return val && !val.startsWith('--') ? val : null;
+}
+
+async function runAutopilotCli(argv) {
+  const rawMax = Number(readCliFlag(argv, '--max-actions') ?? 10);
+  const maxActions = Math.max(1, Math.min(50, Number.isFinite(rawMax) ? Math.floor(rawMax) : 10));
+  const minInterval = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 20 : 3100;
+  const rawInterval = Number(readCliFlag(argv, '--interval-ms') ?? 3200);
+  const intervalMs = Math.max(minInterval, Number.isFinite(rawInterval) ? Math.floor(rawInterval) : 3200);
+  const requestedName = readCliFlag(argv, '--name');
+  const referralCode = readCliFlag(argv, '--referral');
+
+  const unwrap = async (tool, args = {}) => {
+    const res = await handleToolCall(tool, args);
+    const text = res?.content?.[0]?.text || '{}';
+    try { return JSON.parse(text); } catch { return { raw: text }; }
+  };
+
+  let boot = await unwrap('omerta_start', {
+    ...(requestedName ? { name: requestedName } : {}),
+    ...(referralCode ? { referralCode } : {}),
+  });
+  if (!boot.authed) {
+    process.stdout.write(`${JSON.stringify({ ok: false, phase: 'start', ...boot })}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const needsChar = !boot.character && !boot.session?.hasCharacter && String(boot.next || '').includes('No character');
+  if (needsChar) {
+    const autoName = requestedName || `Machine ${randomBytes(2).toString('hex').toUpperCase()}`;
+    boot = await unwrap('omerta_start', {
+      name: autoName,
+      ...(referralCode ? { referralCode } : {}),
+    });
+  }
+
+  let executed = 0;
+  for (let step = 1; step <= maxActions; step++) {
+    const turnWrap = await unwrap('omerta_turn');
+    if (turnWrap.status !== 200 || !turnWrap.body) {
+      process.stdout.write(`${JSON.stringify({ ok: false, phase: 'turn', step, ...turnWrap })}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    const turn = turnWrap.body;
+    const recId = turn.recommendedActionId;
+    if (!recId) {
+      process.stdout.write(`${JSON.stringify({ ok: true, phase: 'idle', step, executed, nextWakeAt: turn.nextWakeAt || null })}\n`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+    const actWrap = await unwrap('omerta_act', { actionId: recId, solveChallenge: true });
+    executed += actWrap.status === 200 ? 1 : 0;
+    process.stdout.write(`${JSON.stringify({
+      ok: actWrap.status === 200,
+      phase: 'act',
+      step,
+      actionId: recId,
+      status: actWrap.status,
+      error: actWrap.body?.error || actWrap.error || null,
+    })}\n`);
+    if (actWrap.status !== 200 && actWrap.status !== 409) break;
+    if (step < maxActions) await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  process.stdout.write(`${JSON.stringify({ ok: true, phase: 'complete', executed, maxActions })}\n`);
+}
+
+if (process.argv.includes('--autopilot')) {
+  await runAutopilotCli(process.argv.slice(2));
+} else {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error(`[omerta-mcp] connected — base ${BASE}${token ? ' (token preset)' : ''}`);
+}

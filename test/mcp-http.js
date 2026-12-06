@@ -362,8 +362,8 @@ try {
   assert.equal(ricoCleared.status, 200, JSON.stringify(ricoCleared.json));
   assert.equal(ricoCleared.json.sealEarned, 1);
 
-  // Verify MCP omerta_syndicate new ops (`rounds`, `retainers`, `manhunt`, `rico`)
-  for (const op of ['rounds', 'retainers', 'manhunt', 'rico']) {
+  // Verify MCP omerta_syndicate new ops (`rounds`, `retainers`, `manhunt`, `rico`, `flashpoint`)
+  for (const op of ['rounds', 'retainers', 'manhunt', 'rico', 'flashpoint']) {
     const mcpOp = await rpc({
       jsonrpc: '2.0',
       id: 50,
@@ -373,11 +373,164 @@ try {
     assert.equal(mcpOp.body.result.isError, undefined, `MCP omerta_syndicate ${op} failed: ${JSON.stringify(mcpOp.body)}`);
   }
 
+  // ── Wave 3 End-to-End Verification ──
+  // 1. Account Recovery Code issuance + rotating redemption (revokes prior JWTs immediately)
+  const issuedRec = await callAuth(humanToken, 'POST', '/v1/auth/recovery-code', {});
+  assert.equal(issuedRec.status, 200, JSON.stringify(issuedRec.json));
+  assert.match(issuedRec.json.recoveryCode, /^OMR-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
+
+  const redeemedRecRes = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/recover',
+    payload: { code: issuedRec.json.recoveryCode.toLowerCase().replace(/-/g, ' ') },
+  });
+  assert.equal(redeemedRecRes.statusCode, 200, redeemedRecRes.body);
+  const redeemedRec = redeemedRecRes.json();
+  assert.ok(redeemedRec.token && redeemedRec.nextRecoveryCode);
+  assert.notEqual(redeemedRec.nextRecoveryCode, issuedRec.json.recoveryCode);
+
+  const oldTokenCheck = await callAuth(humanToken, 'GET', '/v1/me');
+  assert.equal(oldTokenCheck.status, 401, 'Old bearer must be revoked after recovery rotation');
+  const replayOldCode = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/recover',
+    payload: { code: issuedRec.json.recoveryCode },
+  });
+  assert.equal(replayOldCode.statusCode, 400);
+  assert.equal(replayOldCode.json().error, 'invalid_recovery_code');
+
+  const activeHumanToken = redeemedRec.token;
+
+  // 2. 2-Hour Rotating Flashpoint surge claim
+  const fpBoard0 = await callAuth(activeHumanToken, 'GET', '/v1/streets/flashpoint');
+  assert.equal(fpBoard0.status, 200);
+  if (!fpBoard0.json.inDistrict) {
+    await app.pool.query('UPDATE characters SET energy = 100 WHERE id = $1', [humanCharId]);
+    const trFp = await callAuth(activeHumanToken, 'POST', `/v1/travel/${fpBoard0.json.districtId}`, {});
+    assert.equal(trFp.status, 200, JSON.stringify(trFp.json));
+  }
+  await app.pool.query('UPDATE characters SET nerve = 20, jail_until = NULL, street_action_at = NULL WHERE id = $1', [humanCharId]);
+  const fpCrime = await callAuth(activeHumanToken, 'POST', '/v1/crimes/pick', { approach: 'standard' });
+  assert.equal(fpCrime.status, 200, JSON.stringify(fpCrime.json));
+  const fpBoard1 = await callAuth(activeHumanToken, 'GET', '/v1/streets/flashpoint');
+  assert.equal(fpBoard1.json.claimReady, true, `Expected flashpoint claimReady: ${JSON.stringify(fpBoard1.json)}`);
+  const fpClaim = await callAuth(activeHumanToken, 'POST', '/v1/streets/flashpoint/claim', {});
+  assert.equal(fpClaim.status, 200, JSON.stringify(fpClaim.json));
+  assert.equal(fpClaim.json.flashpointClaimed, true);
+  assert(fpClaim.json.surgePay >= 2500);
+  const fpDup = await callAuth(activeHumanToken, 'POST', '/v1/streets/flashpoint/claim', {});
+  assert.equal(fpDup.status, 400);
+  assert.equal(fpDup.json.error, 'already_claimed');
+
+  // 3. First-Session Rookie Grace (human lvl < 10 gets 0.5x jail vs L1 agent) + Cellblock Rumor
+  const rookieGuest = (await app.inject({ method: 'POST', url: '/v1/auth/guest' })).json().token;
+  await callAuth(rookieGuest, 'POST', '/v1/character', { name: 'Rookie Grace Kid' });
+  const rookieMe = (await callAuth(rookieGuest, 'GET', '/v1/me')).json.character;
+  const rookieAgentGuest = (await app.inject({ method: 'POST', url: '/v1/auth/guest' })).json().token;
+  const rookieAgentTok = (await callAuth(rookieAgentGuest, 'POST', '/v1/auth/agent-key', {})).json.token;
+  await callAuth(rookieAgentTok, 'POST', '/v1/character', { name: 'Rookie Bot' });
+  const origRand = Math.random;
+  let humanBust, agentBust;
+  try {
+    Math.random = () => 0.999999;
+    humanBust = await callAuth(rookieGuest, 'POST', '/v1/crimes/stereo', { approach: 'standard' });
+    agentBust = await callAuth(rookieAgentTok, 'POST', '/v1/crimes/stereo', { approach: 'standard' });
+  } finally {
+    Math.random = origRand;
+  }
+  assert.equal(humanBust.json.success, false);
+  assert.equal(agentBust.json.success, false);
+  assert(humanBust.json.jailSeconds < agentBust.json.jailSeconds,
+    `Human rookie (${humanBust.json.jailSeconds}s) must get shorter First-Session Grace jail than L1 agent (${agentBust.json.jailSeconds}s)`);
+
+  await app.pool.query("UPDATE characters SET jail_until = now() + interval '120 seconds' WHERE id = $1", [rookieMe.id]);
+  const cellRes = await callAuth(rookieGuest, 'POST', '/v1/syndicate/cellblock', {});
+  assert.equal(cellRes.status, 200, JSON.stringify(cellRes.json));
+  assert.equal(cellRes.json.cellblockWorked, true);
+  assert(cellRes.json.shavedSeconds >= 25 && cellRes.json.insideTip?.districtId);
+  const cellDup = await callAuth(rookieGuest, 'POST', '/v1/syndicate/cellblock', {});
+  assert.equal(cellDup.status, 400);
+  assert.equal(cellDup.json.error, 'already_worked_cellblock');
+
+  // 4. Heist Open-to-Agents + Agent Turn heist_join/heist_commit + Specialist Stand-In
+  const npcGuest = (await app.inject({ method: 'POST', url: '/v1/auth/guest' })).json().token;
+  await callAuth(npcGuest, 'POST', '/v1/character', { name: 'Frankie Standin' });
+  const npcCharId = (await callAuth(npcGuest, 'GET', '/v1/me')).json.character.id;
+  await app.pool.query('UPDATE characters SET is_npc = true WHERE id = $1', [npcCharId]);
+  await app.pool.query('UPDATE account_persistent SET npc_flag = true WHERE account_id = (SELECT account_id FROM characters WHERE id = $1)', [npcCharId]);
+  await app.pool.query(
+    'UPDATE characters SET respect = GREATEST(respect, 10000), jail_until = NULL, hosp_until = NULL, heist_at = NULL WHERE id IN ($1, $2)',
+    [humanCharId, agentCharId],
+  );
+  // Plan a 3-person heist ('armored' or first 3-seat non-inside job from /v1/heists)
+  const hCatalog = (await callAuth(activeHumanToken, 'GET', '/v1/heists')).json.jobs;
+  const threeSeatJob = hCatalog.find((j) => j.crew >= 3 && !j.rateBps && !j.minPulled) || hCatalog.find((j) => !j.rateBps && !j.minPulled);
+  const plannedH = await callAuth(activeHumanToken, 'POST', '/v1/heists/plan', { job: threeSeatJob.id, role: threeSeatJob.roles[0] });
+  assert.equal(plannedH.status, 200, JSON.stringify(plannedH.json));
+  const toggleOpen = await callAuth(activeHumanToken, 'POST', `/v1/heists/${plannedH.json.id}/standin`, { openToAgents: true });
+  assert.equal(toggleOpen.status, 200, JSON.stringify(toggleOpen.json));
+  assert.equal(toggleOpen.json.openToAgents, true);
+
+  const agentHeistTurn = await callAuth(agentToken, 'GET', '/v1/agent/turn');
+  const joinHeistAct = agentHeistTurn.json.actions.find((a) => a.kind === 'heist_join' && a.path.includes(plannedH.json.id));
+  assert(joinHeistAct, 'Agent Turn must surface open-to-agents Crew Heist join action');
+  const joinedHeist = await callAuth(agentToken, 'POST', '/v1/agent/act', {
+    turnId: agentHeistTurn.json.turnId,
+    actionId: joinHeistAct.id,
+  });
+  assert.equal(joinedHeist.status, 200, JSON.stringify(joinedHeist.json));
+
+  const commitTurn = joinedHeist.json.turn;
+  const commitHeistAct = commitTurn.actions.find((a) => a.kind === 'heist_commit' && a.path.includes(plannedH.json.id));
+  assert(commitHeistAct, 'Agent Turn must surface heist_commit after joining planning heist');
+  const committedHeist = await callAuth(agentToken, 'POST', '/v1/agent/act', {
+    turnId: commitTurn.turnId,
+    actionId: commitHeistAct.id,
+  });
+  assert.equal(committedHeist.status, 200, JSON.stringify(committedHeist.json));
+
+  const hAfterJoin = (await callAuth(activeHumanToken, 'GET', '/v1/heists')).json.mine;
+  if (hAfterJoin.crewNeeded > 0) {
+    const standinRes = await callAuth(activeHumanToken, 'POST', `/v1/heists/${plannedH.json.id}/standin`, { role: hAfterJoin.rolesOpen[0] });
+    assert.equal(standinRes.status, 200, JSON.stringify(standinRes.json));
+    assert.equal(standinRes.json.standinHired, true);
+  }
+
+  // 5. Agent Turn progression actions (gym_train, hospital_heal, garage_getaway) & Arena Machine Wire
+  await app.pool.query(
+    "INSERT INTO cars (id, character_id, model_id, trim_id, dmg) VALUES ('agent_clean_car', $1, 'volara', 'stock', 0) ON CONFLICT DO NOTHING",
+    [agentCharId],
+  );
+  await app.pool.query(
+    "INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1, $2, 'gta', 0.1, 'success')",
+    [crypto.randomUUID(), agentCharId],
+  );
+  await app.pool.query('UPDATE characters SET health = 60, energy = 100, train_at = NULL, getaway_car_id = NULL WHERE id = $1', [agentCharId]);
+  const progTurn = (await callAuth(agentToken, 'GET', '/v1/agent/turn')).json;
+  for (const wantKind of ['gym_train', 'hospital_heal', 'garage_getaway']) {
+    assert(progTurn.actions.some((a) => a.kind === wantKind), `Agent Turn missing ${wantKind}: ${JSON.stringify(progTurn.actions.map((a) => a.kind))}`);
+  }
+  const healAct = progTurn.actions.find((a) => a.kind === 'hospital_heal');
+  const healedViaTurn = await callAuth(agentToken, 'POST', '/v1/agent/act', { turnId: progTurn.turnId, actionId: healAct.id });
+  assert.equal(healedViaTurn.status, 200, JSON.stringify(healedViaTurn.json));
+  assert.equal(healedViaTurn.json.result.health, 100);
+
+  // Issue an agent warrant so Machine Wire showcases both completed retainers and warrants
+  await callAuth(agentToken, 'POST', '/v1/syndicate/warrants', { kind: 'heist', headline: 'Looking for wheelman on armored run' });
+  const arenaSnap = (await app.inject({ method: 'GET', url: '/v1/arena' })).json();
+  assert(Array.isArray(arenaSnap.activity) && arenaSnap.activity.length >= 2, 'Arena must publish Machine Wire activity');
+  assert(arenaSnap.activity.some((x) => x.kind === 'retainer_completed'));
+  assert(arenaSnap.activity.some((x) => x.kind === 'warrant_issued'));
+  for (const item of arenaSnap.activity) {
+    assert.equal(item.cash, undefined);
+    assert.equal(item.district, undefined);
+  }
+
   // Verify §10.4 zero-drift ledger invariants across the entire database!
   const inv = await runLedgerInvariants(app.pool, { alert: false });
   assert.deepEqual(inv.checks.filter((c) => !c.ok), [], `§10.4 ledger invariants drifted: ${JSON.stringify(inv.checks.filter((c) => !c.ok))}`);
 
-  console.log('✓ mcp-http: Streamable HTTP /mcp, P1–P5 Core Loops Wave 2, and §10.4 zero-drift invariants passed');
+  console.log('✓ mcp-http: Streamable HTTP /mcp, Waves 1–3, and §10.4 zero-drift invariants passed');
 } finally {
   await app.close();
 }

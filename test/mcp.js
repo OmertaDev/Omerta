@@ -140,7 +140,7 @@ const api = await localApi();
 let mcp, peer;
 try {
   mcp = await mcpProcess(api.base, sessionFile);
-  assert.equal(mcp.serverInfo.version, '1.4.0',
+  assert.equal(mcp.serverInfo.version, '1.5.0',
     'the MCP handshake version stays aligned with the published package version');
   const started = await mcp.call('omerta_start');
   const admission = api.requests.find(r => r.path === '/v1/auth/agent');
@@ -342,6 +342,27 @@ try {
   assert.equal((await mcp.call('omerta_start')).error, 'session_write',
     'a late admission response refuses to overwrite a session switched to another origin');
   assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')), replacement);
+
+  // Verify zero-repo CLI `--autopilot` mode runs bounded turn+act loop and exits 0 cleanly
+  const autoSession = join(dir, 'autopilot-session.json');
+  api.state.agentSignupStatus = 200;
+  api.state.agent = true;
+  const autoOut = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['index.js', '--autopilot', '--max-actions', '1', '--name', 'Autopilot One'], {
+      cwd: new URL('../omerta-mcp/', import.meta.url),
+      env: { ...process.env, OMERTA_BASE_URL: api.base, OMERTA_SESSION_FILE: autoSession, OMERTA_TOKEN: '', OMERTA_AUTOPILOT_TEST_FAST: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d.toString(); });
+    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', reject);
+    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+  });
+  assert.equal(autoOut.code, 0, `autopilot exited non-zero: ${autoOut.stderr} / ${autoOut.stdout}`);
+  const autoLines = autoOut.stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert(autoLines.some((l) => l.phase === 'act' && l.ok === true), `autopilot should execute 1 turn action: ${autoOut.stdout}`);
+  assert(autoLines.some((l) => l.phase === 'complete' && l.executed === 1), `autopilot should finish cleanly at budget: ${autoOut.stdout}`);
 } finally {
   if (peer) await peer.stop();
   if (mcp) await mcp.stop();
