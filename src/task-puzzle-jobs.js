@@ -2,12 +2,13 @@
 import { GameError } from './game.js';
 import { CRIMES, dayOf } from './rules.js';
 import { issueTaskPuzzle, readTaskPuzzle } from './task-puzzles.js';
+import { crimeRequiresMinigame } from './crime-minigame.js';
 
 export const REQUIRED_PUZZLE_MISSIONS = Object.freeze(['m2', 'm11', 'm12']);
 export const missionPuzzle = id => REQUIRED_PUZZLE_MISSIONS.includes(id)
   ? { required: true, scope: 'mission', targetId: id } : null;
 export const hustlePuzzle = () => ({ required: true, scope: 'hustle', targetId: 'legwork', step: 1 });
-export const crimePuzzle = id => ({ required: true, scope: 'crime', targetId: id, benefit: 'success_odds',
+export const crimePuzzle = id => ({ required: crimeRequiresMinigame(id), scope: 'crime', targetId: id, benefit: 'success_odds',
   kind: 'signal-lock', challengePath: `/v1/crimes/${id}/challenge` });
 const invalid = () => { throw new GameError('task_puzzle_context', 'The task context is invalid. Reopen the task to recover.'); };
 

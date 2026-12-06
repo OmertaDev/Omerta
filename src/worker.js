@@ -19,11 +19,12 @@ import { coreProgressionContent } from './content/core-progression.js';
 import { makeDb } from './db.js';
 import { testOnlyLeaks } from './preflight.js';
 import { pingDb, archiverHealth } from './dbhealth.js';
-import { levelOf, dayOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, recapTitleOf } from './rules.js';
+import { levelOf, dayOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.js';
+import { ledger } from './game.js';
 import { recordReckoning } from './season.js';
 import { runLedgerInvariants, alertDrift } from './invariants.js';
 import { runEconomyMonitor } from './economy-monitor.js';
-import { runVigInvariants, chainParity } from './vig.js';
+import { runVigInvariants, chainParity, fundEventPoolFromPrizes } from './vig.js';
 import { carveExchange, mergeLegacyYieldPools, payFamilyYield, runExchangeInvariants } from './exchange.js';
 import { runRouterInvariants } from './router.js';
 import { runFamilyBuybackInvariants } from './community.js';
@@ -136,11 +137,11 @@ export async function runBuyback(pool, opts = {}) {
     // the top-25 family split, the Phase-4 `stake_pool` carve and the protocol-owned-liquidity
     // carve. The family split's successor is the FAMILY YIELD (`payFamilyYield`), which pays $OMR
     // that reaches the pot through the exit toll and the RWA invest slice instead of through a market.
-    const toWindow = await carveExchange(client, Number(tax.pool));
-    if (toWindow <= 0) { await client.query('COMMIT'); return null; }
+    const { funded: toWindow, burned } = await carveExchange(client, Number(tax.pool));
+    if (toWindow <= 0 && burned <= 0) { await client.query('COMMIT'); return null; }
     await client.query('UPDATE street_tax SET last_buyback=$1 WHERE id=1', [now]);
     await client.query('COMMIT');
-    return { toWindow };
+    return { toWindow, burned };
   } catch (e) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
 }
@@ -175,6 +176,33 @@ export async function mergeLegacyPools(pool) {
     return { merged: moved };
   } catch (e) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
+}
+
+// Replenish street_tax.fund (backing daily:all and family:weekly $OMR awards) up to
+// M4.EVENT_FUND_TARGET_OMR using accrued exit-toll dev_fund OMR (via tax:dev:claim)
+// plus backed Vig prize headroom. Pure §10.4 transfers/backed-mints; zero unbacked supply.
+export async function refillEventFund(pool) {
+  const target = Number(M4.EVENT_FUND_TARGET_OMR || 300);
+  let fromDev = 0;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const df = (await client.query('SELECT omr FROM dev_fund WHERE id=1 FOR UPDATE')).rows[0];
+    const st = (await client.query('SELECT fund FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+    const deficit = Math.round((target - Number(st?.fund || 0)) * 1e6) / 1e6;
+    const avail = Math.round(Number(df?.omr || 0) * 0.5 * 1e6) / 1e6;
+    fromDev = Math.round(Math.min(Math.max(0, deficit), Math.max(0, avail)) * 1e6) / 1e6;
+    if (fromDev > 0) {
+      await client.query('UPDATE dev_fund SET omr = omr - $1 WHERE id=1', [fromDev]);
+      await client.query('UPDATE street_tax SET fund = fund + $1 WHERE id=1', [fromDev]);
+      await ledger(client, { currency: 'omr', amount: fromDev, reason: 'tax:dev:claim', counterparty: 'event_fund' });
+    }
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; }
+  finally { client.release(); }
+  const prize = await fundEventPoolFromPrizes(pool, target);
+  const total = Math.round((fromDev + Number(prize?.moved || 0)) * 1e6) / 1e6;
+  return total > 0 ? { moved: total, fromDev, fromPrizes: Number(prize?.moved || 0) } : null;
 }
 
 // (bulletproof audit) TELEMETRY retention — the one unbounded high-write table (a row per tracked
@@ -378,6 +406,8 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
     // cash pool being non-empty is how it never runs on a quiet server (red-team A1).
     const lm = await safe('legacy pools', () => mergeLegacyPools(pool));
     if (lm) console.log(`🔁 legacy yield pools merged: ${lm.merged.toFixed(3)} $OMR → the family pot`);
+    const ef = await safe('event fund', () => refillEventFund(pool));
+    if (ef) console.log(`🔁 event fund topped up: +${ef.moved.toFixed(3)} $OMR`);
     // THE DESK'S DAILY AUCTION (economy v3 step 3). Closing first is deliberate: an expired lot must
     // stop being sellable before a fresh one opens, and both are idempotent (the day is a unique key,
     // the close is a predicated UPDATE), so running them every hourly tick is how the auction survives

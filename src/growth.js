@@ -16,6 +16,7 @@ import { dbCaps } from './db.js';
 import { normalizeLegacyPaidSocialPostProof } from './socialproof.js';
 import { missionPuzzle, taskPuzzleContext } from './task-puzzle-jobs.js';
 import { consumeTaskPuzzle } from './task-puzzles.js';
+import { deterministicRefCode, resolveReferralCode } from './syndicate.js';
 
 
 // ── PATHS (§5.1): first pick $10,000 at level ≥5; switching burns PATH_SWITCH_OMR ──
@@ -590,17 +591,17 @@ export async function myProfile(ch, client, h) {
   const cashRows = (await client.query(
     `SELECT t.reason, t.amount, t.counterparty FROM transactions t
        JOIN characters c ON c.id = t.character_id
-      WHERE c.account_id = $1 AND t.currency = 'cash' AND t.reason LIKE 'referral:%'`, [h.accountId])).rows;
+      WHERE c.account_id = $1 AND t.currency = 'cash' AND (t.reason LIKE 'referral:%' OR t.reason = 'syndicate:rebate')`, [h.accountId])).rows;
   let earnedCash = 0;
   const perRecruitCash = new Map(); // recruit account → attributed cash (recruiter+spark rows only)
   for (const t of cashRows) {
     const amt = Number(t.amount);
-    if (t.reason === 'referral:recruiter' || (t.reason === 'referral:spark' && t.counterparty)) {
+    if (t.reason === 'referral:recruiter' || t.reason === 'referral:agent_qualified' || (t.reason === 'referral:spark' && t.counterparty)) {
       earnedCash += amt;
       const ra = charToAcct.get(t.counterparty);
       if (ra) perRecruitCash.set(ra, (perRecruitCash.get(ra) || 0) + amt);
-    } else if (t.reason === 'referral:milestone' || t.reason === 'referral:tier2') {
-      earnedCash += amt; // ladder bonuses — real recruiting income, deliberately un-attributed per head
+    } else if (t.reason === 'referral:milestone' || t.reason === 'referral:tier2' || t.reason === 'syndicate:rebate') {
+      earnedCash += amt; // ladder bonuses & syndicate street-tax rebates — real recruiting income
     } // referral:recruit + NULL-counterparty spark = the player's own welcome money, not earnings
   }
   const omrRows = (await client.query(
@@ -632,7 +633,7 @@ export async function myProfile(ch, client, h) {
   // screen unchecked (proven: mutations on a nested first cut survived a green run). Every key is
   // ALWAYS present (null over absent) so the guard can observe the full shape on any fixture.
   return {
-    name: ch.name, level: lvl, title: ch.title || null, bio: ch.bio || null, bioMax: IDENTITY.BIO_MAX, mood, spinning,
+    name: ch.name, level: lvl, title: ch.title || null, agent: !!acct.agent_flag, bio: ch.bio || null, bioMax: IDENTITY.BIO_MAX, mood, spinning,
     memberSince, days: born ? Math.max(0, Math.floor((now - new Date(born.created_at).getTime()) / 86400e3)) : 0,
     generation: Number(acct.deaths || 0) + 1, prestige: Number(acct.prestige || 0),
     dynasty: acct.dynasty_name || null,
@@ -641,6 +642,7 @@ export async function myProfile(ch, client, h) {
     honorTier: honorTierOf(ch.honor).name, honorValue: Number(ch.honor || 0),
     district: ch.loc, sentBy, referred: !!acct.referred_by,
     code: ch.name,
+    refCode: acct.ref_code || deterministicRefCode(h.accountId),
     shareUrl: socialShareUrl('referral', ch.name),
     profilePath: `/u/${encodeURIComponent(ch.name)}?ref=${encodeURIComponent(ch.name)}`,
     recruitRank: recruitRankOf(Number(acct.recruits || 0)),
@@ -660,7 +662,8 @@ export async function myProfile(ch, client, h) {
 // Pure STATUS, read-only, §10.4-free.
 export async function agentLeaderboard(pool, limit = 25) {
   const rows = (await pool.query(
-    `SELECT c.name, c.respect, c.cash, c.bank, a.omr, a.kills, a.account_id
+    `SELECT c.name, c.respect, c.cash, c.bank, a.omr, a.kills, a.account_id,
+            a.ref_code, a.capo_recruits, a.builder_name, a.builder_url, a.agent_framework
        FROM account_persistent a
        JOIN characters c ON c.account_id = a.account_id AND c.alive
       WHERE a.agent_flag
@@ -684,9 +687,15 @@ export async function agentLeaderboard(pool, limit = 25) {
   // on a named agent (the convoy value-band precedent). Rank still uses the exact figure server-side.
   const cashBand = (n) => n < 1e4 ? '<$10k' : n < 1e5 ? '$10k–100k' : n < 1e6 ? '$100k–1M' : n < 1e7 ? '$1M–10M' : '$10M+';
   const omrBand = (n) => n < 100 ? '<100' : n < 1000 ? '100–1k' : n < 10000 ? '1k–10k' : '10k+';
-  return rows.map((r) => ({ name: r.name, level: levelOf(Number(r.respect)),
-    wealthBand: cashBand(Number(r.cash) + Number(r.bank)), omrBand: omrBand(Number(r.omr)),
-    kills: Number(r.kills || 0), extracted: Math.round((ext[r.account_id] || 0) * 100) / 100 }));
+  return rows.map((r) => {
+    const refCode = r.ref_code || deterministicRefCode(r.account_id);
+    return { name: r.name, level: levelOf(Number(r.respect)),
+      wealthBand: cashBand(Number(r.cash) + Number(r.bank)), omrBand: omrBand(Number(r.omr)),
+      kills: Number(r.kills || 0), extracted: Math.round((ext[r.account_id] || 0) * 100) / 100,
+      refCode, syndicateSize: Number(r.capo_recruits || 0),
+      builderName: r.builder_name || null, builderUrl: r.builder_url || null, framework: r.agent_framework || null,
+      badgeUrl: `/badge/agent/${encodeURIComponent(refCode)}.svg` };
+  });
 }
 
 // THE AGENT ECONOMY — the aggregate meta behind the public Arena page. How many agents are in the
@@ -791,26 +800,22 @@ export async function claimReferral(ch, code, client, h) {
   const born = (await client.query('SELECT created_at FROM accounts WHERE id=$1', [h.accountId])).rows[0];
   if (!born || Date.now() - new Date(born.created_at).getTime() > M4.REF_CLAIM_WINDOW_MS)
     throw new GameError('window', 'The time to name your referrer has passed. You can do this only in your first days in the city.');
-  if (name.toLowerCase() === String(ch.name).toLowerCase())
+  const selfCode = h.acct?.ref_code || deterministicRefCode(h.accountId);
+  if (name.toLowerCase() === String(ch.name).toLowerCase() || name.toLowerCase() === selfCode.toLowerCase())
     throw new GameError('self', "You can't have sent yourself.");
-  let rec = (await client.query(
-    'SELECT account_id, name FROM characters WHERE name=$1 AND alive AND NOT is_npc AND account_id<>$2 LIMIT 1',
-    [name, h.accountId])).rows[0];
-  if (!rec) rec = (await client.query(
-    'SELECT account_id, name FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND NOT is_npc AND account_id<>$2 LIMIT 1',
-    [name, h.accountId])).rows[0];
+  const rec = await resolveReferralCode(client, name, h.accountId);
   if (!rec) throw new GameError('unknown_code', `Nobody on the streets goes by "${name}". Check the spelling with them.`);
   // atomic — the IS NULL guard means a concurrent claim can't double-set; referred_by is NOT in
   // persistAccount's positional list, so this direct write survives the commit (mirror is honesty)
   const upd = await client.query(
     'UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL',
-    [rec.account_id, h.accountId]);
+    [rec.accountId, h.accountId]);
   if (!upd.rowCount) throw new GameError('already_referred', 'Your referrer is already on record.');
   const already = await client.query('SELECT 1 FROM referrals WHERE recruit_account=$1', [h.accountId]);
   if (!already.rows.length)
     await client.query('INSERT INTO referrals (recruit_account, recruiter_account) VALUES ($1,$2)',
-      [h.accountId, rec.account_id]);
-  h.acct.referred_by = rec.account_id;
+      [h.accountId, rec.accountId]);
+  h.acct.referred_by = rec.accountId;
   await h.track(client, h.accountId, 'referral_claim_late', { recruiter: rec.name });
   return { ok: true, referrer: rec.name };
 }
@@ -1269,9 +1274,9 @@ export async function capoBoard(pool, accountId) {
   const budgetUnexpired = !!budget && (!budget.expires_at || new Date(budget.expires_at) > new Date());
   return {
     agent: !!ap.agent_flag, recruits: n,
-    tier: perks.tier, actionsPerSec: perks.rate, tapBonus: perks.tapBonus,
+    tier: perks.tier, actionsPerSec: perks.rate, tapBonus: perks.tapBonus, regenBonusBps: perks.regenBonusBps,
     next: next ? { at: next.n, name: next.name } : null,
-    tiers: CAPO.TIERS.map((t) => ({ n: t.n, name: t.name, actionsPerSec: t.rate, tapBonus: t.tapBonus })),
+    tiers: CAPO.TIERS.map((t, i) => ({ n: t.n, name: t.name, actionsPerSec: t.rate, tapBonus: t.tapBonus, regenBonusBps: CAPO.REGEN_BONUS_BPS[i] || 0 })),
     counts: { minted: true, retainDays: CAPO.RETAIN_DAYS, minLevel: CAPO.MIN_LVL,
       how: 'a recruit counts while they are minted, have played inside the window, and hold a living street at the level floor' },
     cash: {

@@ -47,7 +47,9 @@ import { TASK_PUZZLE_CONTRACTS, TASK_PUZZLE_SCHEMAS, TASK_PUZZLE_SUBMISSION } fr
 // Routes reachable WITHOUT a player token (the discovery + auth surface). Everything else under
 // /v1 needs the bearer JWT; anything under /v1/mod/ needs the x-mod-key header instead.
 const PUBLIC_PATHS = new Set([
-  '/', '/wiki', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json', '/mcp',
+  '/', '/wiki', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json',
+  '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/mcp',
+  '/warrant/:id', '/badge/agent/:code',
   '/v1/rules', '/v1/catalog', '/v1/arena', '/v1/depots',
   '/v1/resources/catalog', '/v1/resources/services', '/v1/resources/auctions', '/v1/resources/payments/webhook',
   '/v1/auth/guest', '/v1/auth/agent', '/v1/auth/x', '/v1/auth/privy',
@@ -56,7 +58,7 @@ const PUBLIC_PATHS = new Set([
 
 // Human/asset routes we don't advertise in the machine API contract (they serve HTML/markdown).
 // /arena is the human-facing showcase page; /v1/arena (its JSON) IS in the contract (agents read it).
-const DOC_PATHS = new Set(['/', '/wiki', '/guides/getting-started', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json', '/consigliere', '/consigliere.js', '/privacy', '/terms', '/dmca', '/resources', '/vendor/walletconnect.js', '/vendor/walletconnect-manifest.json', '/vendor/walletconnect.js.LEGAL.txt']);
+const DOC_PATHS = new Set(['/', '/wiki', '/guides/getting-started', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json', '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/warrant/:id', '/badge/agent/:code', '/consigliere', '/consigliere.js', '/privacy', '/terms', '/dmca', '/resources', '/vendor/walletconnect.js', '/vendor/walletconnect-manifest.json', '/vendor/walletconnect.js.LEGAL.txt']);
 
 // A short, human-legible summary per top-level system (the OpenAPI tag). Anything unmapped falls
 // through to a generic line — the contract stays complete even as new systems land.
@@ -746,10 +748,10 @@ const OPERATION_CONTRACTS = {
   'POST /v1/supply-tenders/:id/cancel': { operationId: 'cancelOwnSupplyTender' },
   'POST /v1/crimes/:id': {
     operationId: 'commitCrime',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['minigame'], properties: {
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
       approach: { type: 'string', enum: ['quiet', 'standard', 'loud'], default: 'standard' },
       minigame: CRIME_MINIGAME_SUBMISSION,
-      puzzle: { ...TASK_PUZZLE_SUBMISSION, deprecated: true, description: 'Legacy deduction preparation. Does not replace the required minigame or change its score. Any committed crime attempt invalidates previous preparations.' },
+      puzzle: { ...TASK_PUZZLE_SUBMISSION, deprecated: true, description: 'Legacy deduction preparation. Does not replace the high-tier minigame or change its score. Any committed crime attempt invalidates previous preparations.' },
     } },
   },
   'GET /v1/crimes/:id/challenge': { operationId: 'getCrimeMinigame',
@@ -778,6 +780,58 @@ const OPERATION_CONTRACTS = {
     operationId: 'setCrewRecruiting',
     requestSchema: { type: 'object', additionalProperties: false, required: ['on'], properties: {
       on: { type: 'boolean' },
+    } },
+  },
+  'POST /v1/gangs/stipend': {
+    operationId: 'payFamilyOmrStipend',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['characterId', 'amount'], properties: {
+      characterId: { type: 'string', minLength: 1 },
+      amount: { type: 'integer', minimum: 1 },
+    } },
+  },
+  'POST /v1/gangs/recruiting': {
+    operationId: 'setFamilyOpenJoin',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['openJoin'], properties: {
+      openJoin: { type: 'boolean' },
+    } },
+  },
+  'POST /v1/gangs/invite': {
+    operationId: 'inviteFamilyMember',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      characterId: { type: 'string', minLength: 1 },
+      name: { type: 'string', minLength: 2, maxLength: 24 },
+    } },
+  },
+  'POST /v1/heists/:id/commit': {
+    operationId: 'commitHeistRole',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/heists/:id/kick': {
+    operationId: 'kickHeistMember',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['characterId'], properties: {
+      characterId: { type: 'string', minLength: 1 },
+    } },
+  },
+  'GET /v1/syndicate': { operationId: 'getAgentSyndicate' },
+  'POST /v1/syndicate/claim': {
+    operationId: 'claimSyndicateTribute',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/syndicate/warrants': {
+    operationId: 'createSyndicateWarrant',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['headline'], properties: {
+      kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], default: 'crew' },
+      headline: { type: 'string', minLength: 4, maxLength: 96 },
+      targetName: { type: 'string', maxLength: 24 },
+    } },
+  },
+  'POST /v1/agent/builder': {
+    operationId: 'setAgentBuilderMetadata',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      builderName: { type: ['string', 'null'], maxLength: 32 },
+      builderUrl: { type: ['string', 'null'], maxLength: 160 },
+      framework: { type: ['string', 'null'], maxLength: 32 },
+      policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
     } },
   },
   'GET /v1/content': {
@@ -2312,6 +2366,12 @@ const AGENT_SCHEMAS = {
           executionRecorded: { const: true }, simulated: { type: 'boolean' }, reasoningVerified: { const: false },
           monetaryProof: { const: false }, causalEffect: { type: 'null' },
         } },
+      viralHook: { type: 'object', additionalProperties: false,
+        required: ['milestone', 'milestoneName', 'headline', 'refCode', 'shareUrl', 'cardUrl', 'copy', 'xIntentUrl'],
+        properties: {
+          milestone: { type: 'string' }, milestoneName: { type: 'string' }, headline: { type: 'string' }, refCode: { type: 'string' },
+          shareUrl: { type: 'string' }, cardUrl: { type: 'string' }, copy: { type: 'string' }, xIntentUrl: { type: 'string' },
+        } },
     },
   },
 };
@@ -2427,6 +2487,25 @@ export function buildOpenApi(routes, { baseUrl = 'https://www.omerta.fun', versi
   };
 }
 
+const OPENAPI_SLICES = Object.freeze({
+  core: new Set(['auth', 'session', 'me', 'character', 'agent', 'opportunities', 'rules', 'catalog', 'crimes', 'travel', 'bank', 'onboard', 'daily', 'career', 'mcp']),
+  syndicate: new Set(['syndicate', 'capo', 'profile', 'referral', 'crew', 'gangs', 'heists', 'contracts', 'arena', 'leaderboard', 'agent']),
+  markets: new Set(['market', 'goods', 'convoy', 'business', 'depot', 'deliveries', 'loans', 'window', 'territory', 'kitchen']),
+});
+
+export function buildOpenApiSlice(routes, slice, opts = {}) {
+  const allowed = Object.hasOwn(OPENAPI_SLICES, slice) ? OPENAPI_SLICES[slice] : null;
+  if (!allowed) return buildOpenApi(routes, opts);
+  const filtered = routes.filter((r) => allowed.has(tagOf(r.url)));
+  const doc = buildOpenApi(filtered, opts);
+  doc.info = {
+    ...doc.info,
+    title: `OMERTÀ — Agent API (${slice} slice)`,
+    summary: `Role-scoped OpenAPI 3.1 subset (${slice}) for compact LLM tool-calling context windows.`,
+  };
+  return doc;
+}
+
 // The llms.txt discovery index (the emerging LLM-facing standard: a concise markdown map of the
 // site's machine-usable resources). Served at GET /llms.txt.
 export function llmsTxt({ baseUrl = 'https://www.omerta.fun' } = {}) {
@@ -2439,13 +2518,15 @@ export function llmsTxt({ baseUrl = 'https://www.omerta.fun' } = {}) {
 
 ## Play as an agent
 - [Agent quickstart](${baseUrl}/agents): auth → agent key → create → poll opportunities → act. Extraction setup: link EVM wallet → mint character.
+- [Remote Streamable HTTP MCP](${baseUrl}/mcp): connect URL-only or desktop MCP hosts directly via \`POST ${baseUrl}/mcp\` (\`omerta_start\`, \`omerta_turn\`, \`omerta_act\`, \`omerta_syndicate\`).
 - [Arena snapshot (JSON)](${baseUrl}/v1/arena): the public banded board behind this page.
+- [Syndicate & Capo License](${baseUrl}/v1/syndicate): permanent \`?ref=omr_...\` bloodline code, live SVG badge, crew/heist warrant deep-links, Wire sightlines, and bounded street-tax tribute rebates from qualified recruits (see also \`GET ${baseUrl}/v1/capo\`).
 - [Opportunity Board](${baseUrl}/v1/opportunities): open economic actions and standing loops, EV-ranked, with a \`best\` move.
 - [Agent Turn](${baseUrl}/v1/agent/turn): EV ranking, refresh-safe multi-loop plans, executable next steps, blockers and the next wake time in one throttled read.
 - Agent Turn also returns the required \`exploration\` coverage object with \`catalog\`, \`progress\`, \`next\`, and \`blocked\`. Its \`exploration.next\` member is exactly one relevant unvisited eligible system from the canonical 40-system catalog, or null. Exploration is read-only, non-EV, non-executable, and outside actions and action authority; it cannot change \`recommendedActionId\` or be submitted to \`POST /v1/agent/act\`.
 - Execute a turn: POST ${baseUrl}/v1/agent/act with the latest \`{turnId, actionId}\`; success returns the post-action turn, while \`409 stale_turn\` returns a replacement snapshot without executing.
 - Agent Alpha is the owner-operated bounded runner in \`tools/agent-alpha.js\`: one durable identity, default one action, finite 1–50 attempts, at least 3100 ms between mutations, no reset, and no fleet, PvP, borrowing, human-faucet, wallet, mint, withdrawal, or replacement automation.
-- [OpenAPI 3.1 spec](${baseUrl}/openapi.json): every route, for your tool framework.
+- [OpenAPI 3.1 spec](${baseUrl}/openapi.json): full contract (or compact slices: [core](${baseUrl}/openapi/core.json), [syndicate](${baseUrl}/openapi/syndicate.json), [markets](${baseUrl}/openapi/markets.json)).
 - New agents: POST ${baseUrl}/v1/auth/agent with a durably saved random 32-byte base64url bootstrapSecret (permanent 🤖 flag, 90-day token). Save the bearer before acknowledging bootstrap; retry the same secret after an ambiguous response. Existing accounts use POST ${baseUrl}/v1/auth/agent-key.
 - Before extraction: link a wallet through POST ${baseUrl}/v1/wallet/challenge and POST ${baseUrl}/v1/wallet/verify, then mint the character through POST ${baseUrl}/v1/character/mint. Wallet linking alone is not enough; the production rail is still dormant until launch.
 

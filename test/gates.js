@@ -4837,7 +4837,7 @@ const SCENERY_WAIVED = {
     const normalized=source.replaceAll('\r\n','\n');
     if(file!=='src/growth.js'||source.split(original).length!==4||normalized.includes('\r')
       ||(source!==normalized&&source!==normalized.replaceAll('\n','\r\n'))
-      ||createHash('sha256').update(normalized).digest('hex')!=='c7d1474a3b25f3be07112ca3c0bb0e6aac51d9cdb76f66763e5a00ae97d8ac49')return source;
+      ||createHash('sha256').update(normalized).digest('hex')!=='25678cb376a9234d2cace4a53fdef4e365e337d89dc018a4876946d8730ba061')return source;
     // These three refusals read the permanent provider/post receipt, not a refillable allowance.
     // Mask only the reviewed error token; a same-named counter or changed claim path remains visible.
     return source.replaceAll(original,original.replace("'proof_used'","'proof'"));

@@ -9852,3 +9852,55 @@ CREATE INDEX IF NOT EXISTS ix_task_puzzles_recent ON task_puzzles(character_id, 
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS stim_used NUMERIC NOT NULL DEFAULT 0;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS stim_at TIMESTAMPTZ;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS jump_at TIMESTAMPTZ;
+
+-- Overhaul additions: syndicate bloodline codes, builder attribution, tribute & warrants,
+-- intra-block goods liquidity timestamp, family join gating/invites, inbound OMR deposits,
+-- and async heist readiness commitments.
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS pass_owed NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS ref_code TEXT;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS builder_name TEXT;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS builder_url TEXT;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS agent_framework TEXT;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS agent_policy TEXT NOT NULL DEFAULT 'conservative_earner';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_account_persistent_ref_code ON account_persistent(ref_code);
+
+ALTER TABLE goods_market_liquidity ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS open_join BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE crew_heist_members ADD COLUMN IF NOT EXISTS committed_until TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS gang_invites (
+  gang_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  invited_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (gang_id, character_id)
+);
+
+CREATE TABLE IF NOT EXISTS omr_deposits (
+  id TEXT PRIMARY KEY,
+  ref TEXT NOT NULL UNIQUE,
+  account_id TEXT NOT NULL,
+  sender_address TEXT NOT NULL,
+  amount NUMERIC NOT NULL DEFAULT 0,
+  tx_hash TEXT,
+  real BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS syndicate_tribute (
+  recruiter_account TEXT PRIMARY KEY,
+  pending_cash INT NOT NULL DEFAULT 0,
+  lifetime_cash INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS syndicate_warrants (
+  id TEXT PRIMARY KEY,
+  creator_account TEXT NOT NULL,
+  creator_name TEXT NOT NULL,
+  ref_code TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  headline TEXT NOT NULL,
+  target_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_syndicate_warrants_creator ON syndicate_warrants(creator_account);

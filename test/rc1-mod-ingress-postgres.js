@@ -32,7 +32,7 @@ try {
   report.postgres = (await db.pool.query('SELECT version() AS version')).rows[0].version;
   const actualRoutes = app.routes.filter(r => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(r.method) && r.authKind === 'modAuth').map(r => `${r.method} ${r.url}`).sort();
   const expectedRoutes = JSON.parse(fs.readFileSync('docs/release/readiness-work/authority-inventory.json')).routes.filter(r => r.mountedAuth.authKind === 'modAuth').map(r => r.id).sort();
-  const resourceModeratorRoutes = ['POST /v1/mod/resources/auctions', 'POST /v1/mod/resources/auctions/:id/settle', 'POST /v1/mod/resources/jobs/:id/adjudicate'];
+  const resourceModeratorRoutes = ['POST /v1/mod/resources/auctions', 'POST /v1/mod/resources/auctions/:id/settle', 'POST /v1/mod/resources/jobs/:id/adjudicate', 'POST /v1/mod/agent-budgets', 'POST /v1/mod/agent-budgets/sweep'];
   assert.deepEqual(actualRoutes, expectedRoutes.concat(resourceModeratorRoutes).sort()); report.moderatorRoutes = actualRoutes;
   // Production audits are intentionally best-effort asynchronous writes. Track
   // their real completion, rather than assuming an HTTP parser error waits for

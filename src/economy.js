@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
 import { carChoiceQuote } from './car-choices.js';
 import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.js';
+import { recordSyndicateTributeFromTax } from './syndicate.js';
 import { logCollect } from './collection.js';
 import { registerItemTransactionUndo } from './items.js';
 // (tokenomics v2 step 2) the early-exit surcharge + toll split now live only on the WITHDRAWAL
@@ -412,7 +413,8 @@ export async function buyGood(ch, goodId, qty, client, h) {
   h.owned.cargo[goodId] = have;
   await setCargo(client, ch.id, goodId, have);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -(cost + fee + tax), reason: `goods:buy:${goodId}` });
-  await takeHouse(client, tax);
+  const buyTrib = await recordSyndicateTributeFromTax(client, h.acct, tax);
+  await takeHouse(client, buyTrib.houseTax);
   await logCollect(client, ch.account_id, 'goods', goodId); // THE COLLECTION
   // Daily progress follows settled freight volume, not request count. One fresh-street trunk is one
   // lot; partial loads carry fractionally, so ten one-unit buys and one ten-unit buy are identical.
@@ -440,7 +442,8 @@ export async function sellGood(ch, goodId, qty, client, h) {
   h.owned.cargo[goodId] = left;
   await setCargo(client, ch.id, goodId, left);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: `goods:sell:${goodId}` });
-  await takeHouse(client, tax);
+  const sellTrib = await recordSyndicateTributeFromTax(client, h.acct, tax);
+  await takeHouse(client, sellTrib.houseTax);
   await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
   await bumpMastery(client, h, ch, 'commerce', 'sell', { units: n }); // THE TRADES — XP follows freight, not request count
   return { ok: true, good: goodId, unit, qty: n, earned: net, liquidity };

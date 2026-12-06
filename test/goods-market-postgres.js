@@ -16,7 +16,9 @@ const admin = new Pool({ connectionString: endpoint.toString(), max: 2 });
 const pool = new Pool({ connectionString: endpoint.toString(), max: 6,
   options: `-c search_path=${namespace} -c lock_timeout=10000 -c statement_timeout=10000` });
 const schema = fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
-const table = schema.match(/CREATE TABLE IF NOT EXISTS goods_market_liquidity\s*\([\s\S]*?\n\);/)?.[0];
+const rawTable = schema.match(/CREATE TABLE IF NOT EXISTS goods_market_liquidity\s*\([\s\S]*?\n\);/)?.[0];
+const tableAlters = [...schema.matchAll(/^ALTER TABLE goods_market_liquidity\b[^\n;]*;/gm)].map((m) => m[0]).join('\n');
+const table = rawTable ? (tableAlters ? `${rawTable}\n${tableAlters}` : rawTable) : null;
 assert(table, 'Production goods market table must exist');
 const realNow = Date.now;
 const firstBlock = Math.floor(realNow() / GOODS_MARKET.BLOCK_MS);
@@ -30,8 +32,8 @@ const snapshot = async () => (await pool.query(
 )).rows[0];
 const clear = () => pool.query('DELETE FROM goods_market_liquidity');
 const seed = (bought = 0, sold = 0) => pool.query(
-  "INSERT INTO goods_market_liquidity (good_id,district,price_block,bought,sold) VALUES ('gin','docks',$1,$2,$3)",
-  [block, bought, sold],
+  "INSERT INTO goods_market_liquidity (good_id,district,price_block,bought,sold,updated_at) VALUES ('gin','docks',$1,$2,$3,$4)",
+  [block, bought, sold, new Date(clock)],
 );
 const rejectCode = (promise, code) => assert.rejects(promise, (error) => error.code === code, code);
 async function transact(side, qty, targetBlock = block, district = 'docks') {

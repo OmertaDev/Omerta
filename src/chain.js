@@ -468,6 +468,51 @@ export async function fundReserve(pool, amount) {
   return drainQueue(pool);
 }
 
+// Inbound ERC-20 $OMR deposit into the VoucherClaim reserve contract from a SIWE-linked wallet.
+// Credits account_persistent.omr 1:1 and increments chain_reserve.funded_omr so both §10.4 and
+// the Vig two-sided reserve sandwich stay exact. Idempotent on `ref`.
+export async function recordOmrDeposit(pool, { ref, sender, amountWei, txHash = null }) {
+  const key = String(ref ?? '').trim();
+  if (!key) throw new GameError('bad_deposit_ref', 'Deposit reference required.');
+  if (!sender || !isAddress(String(sender))) throw new GameError('bad_depositor', 'Malformed depositor address.');
+  let wei;
+  try { wei = BigInt(amountWei ?? '0'); }
+  catch { throw new GameError('bad_deposit_amount', 'Malformed deposit amount.'); }
+  const omr = round6(Number(wei) / 1e18);
+  if (!Number.isFinite(omr) || !(omr > 0)) throw new GameError('bad_deposit_amount', 'Deposit amount must be positive.');
+  const real = !!txHash;
+  const addr = getAddress(String(sender));
+  const client = await pool.connect();
+  let booked = 0, accountId = null;
+  try {
+    await client.query('BEGIN');
+    const seen = (await client.query('SELECT id, account_id, amount, real FROM omr_deposits WHERE ref=$1', [key])).rows[0];
+    if (seen) {
+      await client.query('COMMIT');
+      return { recorded: false, duplicate: true, accountId: seen.account_id, amount: Number(seen.amount), real: !!seen.real };
+    }
+    const acct = (await client.query(
+      'SELECT account_id FROM account_persistent WHERE LOWER(wallet_address)=LOWER($1) FOR UPDATE',
+      [addr],
+    )).rows[0];
+    if (!acct) throw new GameError('unlinked_wallet', 'Depositor wallet is not linked to an account.');
+    accountId = acct.account_id;
+    booked = real ? omr : 0;
+    await client.query(
+      'INSERT INTO omr_deposits (id, ref, account_id, sender_address, amount, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [uid(), key, accountId, addr, booked, txHash || null, real],
+    );
+    if (booked > 0) {
+      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, booked]);
+      await ledger(client, { accountId, currency: 'omr', amount: booked, reason: 'omr:deposit', counterparty: key });
+    }
+    await client.query('COMMIT');
+  } catch (e) { await client.query('ROLLBACK'); throw e; }
+  finally { client.release(); }
+  if (booked > 0) await fundReserve(pool, booked);
+  return { recorded: true, accountId, amount: booked, real };
+}
+
 export async function reserveStatus(pool) {
   const res = (await pool.query('SELECT * FROM chain_reserve WHERE id=1')).rows[0];
   const signed = Number((await pool.query("SELECT COALESCE(SUM(amount),0) s FROM vouchers WHERE kind='omr' AND status='signed' AND NOT claimed_onchain")).rows[0].s);

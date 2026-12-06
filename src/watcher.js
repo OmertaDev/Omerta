@@ -15,7 +15,7 @@ import { recordStorePurchase, skuFromChainId } from './store.js';
 import { recordBond } from './bonds.js';
 import { recordHarvestFee } from './treasury.js';
 import { confirmStockDelivered } from './stockdeliver.js';
-import { markClaimed, reimportItem, markDeedExtracted, reimportDeed, recordDeedTransfer, recordDynastyMint, recordDynastyTransfer } from './chain.js';
+import { markClaimed, reimportItem, markDeedExtracted, reimportDeed, recordDeedTransfer, recordDynastyMint, recordDynastyTransfer, recordOmrDeposit } from './chain.js';
 
 export const DEFAULT_CONFIRMATIONS = Number(process.env.CHAIN_CONFIRMATIONS || 5);
 
@@ -40,6 +40,7 @@ const POISON = new Set([
   'min', 'discount', 'payout',                // recordBond
   'ref', 'asset', 'amount',                   // recordHarvestFee
   'delivery_id', 'tx',                        // confirmStockDelivered
+  'bad_deposit_ref', 'bad_depositor', 'bad_deposit_amount', 'unlinked_wallet', // recordOmrDeposit
 ]);
 async function isolate(label, apply) {
   try { await apply(); return true; }
@@ -135,6 +136,22 @@ export async function syncClaimedEvents(pool, source, opts = {}) {
   // good log. markClaimed has little deterministic-throw surface today, but this closes the asymmetry.
   for (const l of logs) { if (await isolate('claimed', () => markClaimed(pool, Number(l.nonce)))) processed++; }
   await setCursor(pool, 'claimed', w.to);
+  return { processed, from: w.from, to: w.to };
+}
+
+// Sync inbound ERC-20 $OMR deposits into the VoucherClaim reserve contract → recordOmrDeposit.
+// `source.omrDepositLogs(from,to)` → [{ ref, sender, amount, txHash }].
+export async function syncOmrDepositEvents(pool, source, opts = {}) {
+  if (typeof source?.omrDepositLogs !== 'function') return { processed: 0 };
+  const confirmations = opts.confirmations ?? DEFAULT_CONFIRMATIONS;
+  const w = await windowFor(pool, source, 'omr_deposits', confirmations, opts.startBlock);
+  if (!w) return { processed: 0 };
+  const logs = await source.omrDepositLogs(w.from, w.to);
+  let processed = 0;
+  for (const l of logs) {
+    if (await isolate('omr_deposit', () => recordOmrDeposit(pool, { ref: l.ref, sender: l.sender, amountWei: l.amount, txHash: l.txHash }))) processed++;
+  }
+  await setCursor(pool, 'omr_deposits', w.to);
   return { processed, from: w.from, to: w.to };
 }
 

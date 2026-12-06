@@ -8,11 +8,11 @@ import { GOODS_MARKET } from '../src/goodsmarket.js';
 import { canonicalBytes } from '../src/content/canonical.js';
 
 const db = newDb();
-db.public.none('CREATE TABLE goods_market_liquidity(good_id TEXT,district TEXT,price_block BIGINT,bought INTEGER,sold INTEGER)');
+db.public.none('CREATE TABLE goods_market_liquidity(good_id TEXT,district TEXT,price_block BIGINT,bought INTEGER,sold INTEGER,updated_at TIMESTAMPTZ NOT NULL DEFAULT now())');
 const { Pool } = db.adapters.createPg();
 const pool = new Pool();
 const start = 1760000000000, block = priceBlock(start);
-await pool.query('INSERT INTO goods_market_liquidity VALUES($1,$2,$3,$4,$5)', ['gin','docks',block,17,9]);
+await pool.query('INSERT INTO goods_market_liquidity(good_id,district,price_block,bought,sold) VALUES($1,$2,$3,$4,$5)', ['gin','docks',block,17,9]);
 const queries = [];
 const readOnly = { query: async (sql, args) => {
   assert(/^SELECT\s/.test(sql), 'Public source read never mutates or creates market buckets');

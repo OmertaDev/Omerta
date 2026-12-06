@@ -85,6 +85,20 @@ html[data-omerta-skin="retro"] .crime-lock-begin:not(:disabled) { background:var
 #retro-city-directory button[aria-current="page"] {background:var(--retro-phosphor); color:#14210c;}
 #retro-city-directory button[data-retro-starter="true"]:not([aria-current="page"]) {border-inline-start:3px solid var(--retro-phosphor);}
 #retro-city-directory button[data-retro-starter="true"]:not([aria-current="page"])::after {content:"●"; float:inline-end; color:var(--retro-phosphor); font-size:10px; line-height:1.8;}
+.retro-workspace-bridge {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 12px; padding:6px 10px;
+  border:1px solid var(--retro-chrome); border-radius:5px; background:var(--retro-metal);
+}
+.retro-workspace-tag {
+  font:700 11px/1.2 var(--retro-mono); color:var(--retro-brass); text-transform:uppercase; letter-spacing:.6px; margin-inline-end:4px;
+}
+.retro-workspace-pill {
+  min-height:36px; padding:5px 10px; border:1px solid #665c47; border-radius:4px;
+  background:var(--retro-key); color:var(--retro-fg); font:600 12.5px/1.2 var(--retro-mono); cursor:pointer;
+}
+.retro-workspace-pill[aria-current="page"] {
+  background:var(--retro-phosphor); color:#14210c; border-color:#d4edac;
+}
 html[data-omerta-skin="retro"] :is(#screen-main,.crime-minigame) :is(a,button,summary,input,select):focus-visible {
   outline:3px solid #e6f7bd; outline-offset:2px;
 }

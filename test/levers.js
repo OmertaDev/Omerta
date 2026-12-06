@@ -79,6 +79,8 @@ const SIGNED = [
   // THE CAPO'S LICENSE — agent recruiting perks (capability, never cash; BALANCE.md § THE CAPO'S LICENSE)
   ['CAPO.MIN_LVL', 8],
   ['CAPO.RETAIN_DAYS', 14],
+  ['CAPO.TRIBUTE_REBATE_BPS', 1000],
+  ['CAPO.REGEN_BONUS_BPS', [1000, 2000, 3000]],
   ['CAPO.TIERS', [{ n: 1, name: 'Street Captain', rate: 1 / 2.5, tapBonus: 0 },
     { n: 3, name: 'Capo', rate: 1 / 2, tapBonus: 1 },
     { n: 5, name: 'The Underboss', rate: 1 / 1.5, tapBonus: 2 }]],
@@ -127,7 +129,7 @@ const SIGNED = [
   ['CONSTANTS.AMM_LP_BPS', 2500],
   ['CONSTANTS.BANK_CLEAR_MS', 7200000],
   ['CONSTANTS.BANK_TAPER_ABOVE', 10000000],
-  ['CONSTANTS.BANK_TAPER_KEEP', 0.1],
+  ['CONSTANTS.BANK_TAPER_KEEP', 0],
   ['CONSTANTS.BUSINESS_CAP_MS', 86400000],
   ['CONSTANTS.BUSINESS_LAUNDER_HEAT', 8],
   ['CONSTANTS.BUSINESS_RAID_P_PER_MIN', 0.0005],
@@ -208,9 +210,14 @@ const SIGNED = [
   // same change — not a flag someone flips. FUND_BPS diverts 30% of the buyback the day it opens.
   ['EXCHANGE.OPEN', true],      // OPENED by tokenomics v2 step 2 (the interlock discharged — see BALANCE.md)
   ['EXCHANGE.RATE', 500],
+  ['EXCHANGE.DYNAMIC_ABOVE', 1000000],
+  ['EXCHANGE.DYNAMIC_STEP', 2500],
   ['EXCHANGE.MIN_OMR', 6],
   ['EXCHANGE.DAILY_CAP_OMR', 1500],
-  ['EXCHANGE.FUND_BPS', 10000], // the WHOLE street take — with the AMM retired it has nowhere else to go
+  ['EXCHANGE.FUND_BPS', 6500],
+  ['EXCHANGE.BURN_BPS', 3500],
+  ['EXCHANGE.LOAN_HOUSE_AUTO_CAP', 50000],
+  ['M4.EVENT_FUND_TARGET_OMR', 300],
   // the migration dial — 0 means the buyback splits exactly as before; raising it moves yield from
   // individuals to families and must happen as stake:reward/dividend:omr retire, or it pays twice
   ['FAMILY_YIELD.FUND_BPS', 500],   // re-homed 2026-07-29: 0 -> 500, and it now means a share of each
@@ -807,7 +814,7 @@ const SIGNED = [
   ['ACTIVITY.MIN_SCORE', 25],
   ['ACTIVITY.TAGS', ['crime', 'jump', 'shakedown', 'standover', 'fire', 'shank', 'duel',
     'cook', 'deal', 'boost', 'race', 'port', 'piracy', 'score', 'heist', 'bout', 'exhibition',
-    'cards', 'yardtale', 'primetime', 'numbers', 'trackbet']],
+    'cards', 'yardtale', 'primetime', 'numbers', 'trackbet', 'convoy', 'casket', 'hustle']],
 
   // THE BROKERS (omerta-brokers-design.md). The tier ladder is a $OMR SINK and the mults are one
   // half of the distribution key — `weight = tier.mult x activityScore`. Pinned as the whole

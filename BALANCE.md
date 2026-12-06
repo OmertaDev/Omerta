@@ -84,7 +84,7 @@ Measurements: `tools/sim.js` (honest-money simulation, §10.4 drift-0 on every r
 | `BUSINESS_CAP_MS` | 24h | Uncollected income can't hoard; raids seize pending. | **KEEP** |
 | `SHAKEDOWN_RATE` / `CD_MS` / `ENERGY` / `HEAT` | 30% / 8h / 15 / 10 | Sim: $86k stolen from a 24h-idle t1 front — an AFK tax; collect cadence is the defense. | **KEEP** |
 | RACKETS / ASSETS incomes, 12h bucket | BASELINE RULES | The baseline curve (laundro 18.9h payback measured). | locked |
-| Bank interest 2%/12h, 12h/day bucket | BASELINE RULES + B2 cap | Still ~2%/day compounding on banked wealth, PvP-untouchable after clearing. The game's only exponential. | **D5** |
+| Bank interest 2%/12h, 12h/day bucket | BASELINE RULES + B2 cap | Capped at `BANK_TAPER_ABOVE` ($10M) with `BANK_TAPER_KEEP` = 0 (0% marginal rate above $10M). `EXCHANGE.FUND_BPS` (6500) + `BURN_BPS` (3500) burns 35% of `street_tax.pool` while `DYNAMIC_ABOVE` ($1M) / `DYNAMIC_STEP` ($2,500) indexes the Window rate to pool depth, `LOAN_HOUSE_AUTO_CAP` ($50k) cold-starts the Loan House, and `EVENT_FUND_TARGET_OMR` (300) maintains `street_tax.fund`. | **SIGNED** |
 
 ## 6. Territory & war
 
@@ -5353,7 +5353,8 @@ agent cadence and extra standing-wire slots, gated on recruits who are MINTED (0
 identity — the load-bearing Sybil bound: at any sane perk value the fee exceeds the reward), RETAINED
 (telemetry inside `CAPO.RETAIN_DAYS` 14) and LEVELLED (≥ `CAPO.MIN_LVL` 8). ZERO §10.4 surface — no
 currency moves, no ledger row (test-pinned). `CAPO.TIERS` (1 → 1/2.5s · 3 → 1/2s +1 wire · 5 →
-1/1.5s +2 wires) are the sign-off levers, pinned whole in test/levers.js. The rate perk eases an
+1/1.5s +2 wires), `CAPO.REGEN_BONUS_BPS` (`[1000, 2000, 3000]`), and `CAPO.TRIBUTE_REBATE_BPS` (`1000`
+diverted out of the house trade-goods tax on qualified recruits) are the sign-off levers, pinned in test/levers.js. The rate perk eases an
 ANTI-ABUSE throttle, so the dial to watch in the alpha is whether a licensed agent's 2× cadence
 changes any contested surface (the swap/launder buckets are separate and unmoved); reverting is
 `TIERS: []`. Recomputed hourly by `sweepCapoLicense` (worker) onto `account_persistent.capo_recruits`.

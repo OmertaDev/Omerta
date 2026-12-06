@@ -14,7 +14,7 @@
 // here — the PLEX bridge, which used to burn IN-GAME $OMR, is retired; see below).
 import crypto from 'node:crypto';
 import { GameError, ledger } from './game.js';
-import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY } from './rules.js';
+import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY, M4 } from './rules.js';
 import { fundReserve, onchainParams } from './chain.js';
 
 const uid = () => crypto.randomUUID();
@@ -235,6 +235,31 @@ export async function payPrizes(pool, winners) {
   finally { client.release(); }
 }
 
+// Replenish street_tax.fund (the recurring daily:all + family:weekly event fund) from backed
+// Vig prize pool headroom when the event fund dips below M4.EVENT_FUND_TARGET_OMR. Uses the
+// exact same prize:omr + fundReserve pairing as payPrizes so both §10.4 and the Vig sandwich hold.
+export async function fundEventPoolFromPrizes(pool, maxOmr = M4.EVENT_FUND_TARGET_OMR) {
+  const client = await pool.connect();
+  let moved = 0;
+  try {
+    await client.query('BEGIN');
+    const pp = (await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE')).rows[0];
+    const st = (await client.query('SELECT fund FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+    const target = Math.max(0, Number(maxOmr || 0));
+    const deficit = round6(target - num(st?.fund));
+    const avail = round6(num(pp?.balance) * 0.25);
+    moved = round6(Math.min(Math.max(0, deficit), Math.max(0, avail)));
+    if (!(moved > 0)) { await client.query('COMMIT'); return { moved: 0 }; }
+    await client.query('UPDATE vig_prize_pool SET balance = balance - $1, paid_total = paid_total + $1 WHERE id=1', [moved]);
+    await client.query('UPDATE street_tax SET fund = fund + $1 WHERE id=1', [moved]);
+    await ledger(client, { currency: 'omr', amount: moved, reason: 'prize:omr', counterparty: 'event_fund' });
+    await client.query('COMMIT');
+    await fundReserve(pool, moved);
+    return { moved };
+  } catch (e) { await client.query('ROLLBACK'); throw e; }
+  finally { client.release(); }
+}
+
 // ── read model ──
 export async function vigStatus(pool) {
   const revenueIn = await sumEth(pool, 'vig_revenue', 'vig_eth');
@@ -371,6 +396,7 @@ export async function runVigInvariants(pool) {
   // (AUDIT-desk F1 learned this the same way, one funder earlier.)
   const cityPaid = round6(num((await pool.query(
     'SELECT COALESCE(paid_total,0) s FROM bank_city_pool WHERE id=1')).rows[0]?.s));
+  const playerDeposited = round6(await sumEth(pool, 'omr_deposits', 'amount', 'WHERE real'));
 
   const eps = 1e-6;
   // (1) the bot never spends more ETH than the Vig received — the root cap
@@ -378,16 +404,16 @@ export async function runVigInvariants(pool) {
   // (2) every bought $OMR is split to reserve + prize, nothing conjured
   push('buyback split exact', Math.abs((boughtToReserve + boughtToPrize) - omrBought) <= eps, { toReserve: boughtToReserve, toPrize: boughtToPrize, omrBought });
   // (3) the reserve holds ONLY Vig-bought $OMR — the buyback's reserve share plus any prize $OMR
-  // moved from the pool to back a prize withdrawal. No unbacked (team-charity) funding.
-  push('reserve fully backed', funded <= toReserve + prizePaid + deskToReserve + cityPaid + eps,
-    { funded, toReserve, prizePaid, deskToReserve, cityPaid });
+  // moved from the pool to back a prize withdrawal, plus verified on-chain player deposits.
+  push('reserve fully backed', funded <= toReserve + prizePaid + deskToReserve + cityPaid + playerDeposited + eps,
+    { funded, toReserve, prizePaid, deskToReserve, cityPaid, playerDeposited });
   // (3b) …and holds ALL of it: fundReserve runs post-commit (it opens its own txn), so a crash
   // between the buyback/prize COMMIT and the reserve top-up would leave the intended funding
   // recorded but never applied — winners' withdrawals queue forever with every one-sided check
   // green. Under-funding is a LOST-FUNDING alarm (re-fund the difference); over-funding stays
   // check (3)'s charity alarm. (Audit: the invariant was one-sided.)
-  push('reserve not under-funded', funded >= toReserve + prizePaid + deskToReserve + cityPaid - eps,
-    { funded, toReserve, prizePaid, deskToReserve, cityPaid });
+  push('reserve not under-funded', funded >= toReserve + prizePaid + deskToReserve + cityPaid + playerDeposited - eps,
+    { funded, toReserve, prizePaid, deskToReserve, cityPaid, playerDeposited });
   // (4) extraction never exceeds the funded reserve (the queue guarantees this live; assert it)
   push('extraction ≤ reserve', extracted <= funded + eps, { extracted, funded });
   // (5) prizes paid + still pooled never exceed what the Vig bought for prizes

@@ -21,6 +21,20 @@ export function actionTarget(name, args) {
       url: `/v1/coordination/instances/${id(args.instanceId)}/act`,
       body: { expectedRevision: args.expectedRevision, actionId: args.actionId },
     };
+    case 'prepare_trade': {
+      if (args.side === 'buy' && args.goodId && args.qty) return { url: '/v1/goods/buy', body: { goodId: args.goodId, qty: args.qty } };
+      if (args.side === 'sell' && args.goodId && args.qty) return { url: '/v1/goods/sell', body: { goodId: args.goodId, qty: args.qty } };
+      if (args.side === 'fill' && args.orderId && args.qty) return { url: `/v1/market/${id(args.orderId)}/fill`, body: { qty: args.qty } };
+      fail('invalid_arguments');
+      break;
+    }
+    case 'prepare_transaction': {
+      if (args.action === 'bank_deposit' && args.amount) return { url: '/v1/bank/deposit', body: { amount: args.amount } };
+      if (args.action === 'loan_repay' && args.loanId) return { url: `/v1/loans/${id(args.loanId)}/repay`, body: {} };
+      if (args.action === 'business_collect') return { url: '/v1/business/collect', body: {} };
+      fail('invalid_arguments');
+      break;
+    }
     case 'submit_mystery_action': {
       const base = `/v1/worldgraph/mysteries/${id(args.graphId)}`;
       if (args.action === 'start') return { url: base + '/start', body: {} };

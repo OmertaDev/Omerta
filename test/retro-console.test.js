@@ -35,7 +35,8 @@ test('a signed-in player can reach every native screen without a new action or A
  const directory=top.children[0];assert.equal(directory.id,'retro-city-directory');
  const list=directory.children.find(x=>x.tag==='nav');
  const buttons=list.children.flatMap(g=>g.children.filter(b=>b.tag==='button'));
- assert.deepEqual(buttons.map(b=>b.dataset.retroTab),ids);
+ assert.equal(buttons.length,ids.length);
+ assert.deepEqual([...buttons.map(b=>b.dataset.retroTab)].sort(),[...ids].sort());
  for(const b of buttons){b.click();assert.equal(calls.at(-1),b.dataset.retroTab);}
  assert.equal(buttons.filter(b=>b.attributes['aria-current']==='page').length,1);
  state.currentTab='map';layout.render();assert.equal(screen.dataset.retroSurface,'map');

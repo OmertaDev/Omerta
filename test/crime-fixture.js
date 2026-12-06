@@ -23,9 +23,14 @@ export async function injectWithCrimeMinigame(app, options) {
   return app.inject({ ...options, payload: { ...options.payload, minigame } });
 }
 
-export async function solveCrimeMinigame(page) {
+export async function solveCrimeMinigame(page, { required = false } = {}) {
   const dialog = page.locator('dialog.crime-minigame');
-  await dialog.waitFor({ state: 'visible' });
+  if (required) {
+    await dialog.waitFor({ state: 'visible' });
+  } else {
+    try { await dialog.waitFor({ state: 'visible', timeout: 250 }); }
+    catch { return; }
+  }
   for (let round = 0; round < 3; round++) {
     const begin = dialog.locator('[data-crime-begin]');
     await begin.waitFor({ state: 'visible' });

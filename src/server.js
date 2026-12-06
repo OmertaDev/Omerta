@@ -230,7 +230,7 @@ import { register as registerUxCommunity } from './ux-community.js';
 import { register as registerUxCoordination } from './ux-coordination.js';
 import { register as registerUxInvestigation } from './ux-investigation.js';
 import { registerTacticsRoutes, crimeWithDecisionContext } from './ux-tactics.js';
-import { crimeChallenge, verifyCrimeMinigame } from './crime-minigame.js';
+import { CRIME_MINIGAME_MIN_LEVEL, crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.js';
 import { registerNativeGarageRoutes } from './nativegarage.js';
 import { jobTaskPuzzle, missionPuzzle, crimePuzzle } from './task-puzzle-jobs.js';
 import * as Duels from './duels.js';
@@ -252,7 +252,9 @@ import * as Cards from './cards.js';
 import { renderPng } from './cardpng.js';
 import { renderPathQuizPage, renderPathResultPage } from './path-pages.js';
 import { PATH_IDS, PATH_QUIZ_QUESTIONS, scorePathQuiz } from './path-funnel.js';
-import { buildOpenApi, llmsTxt } from './agentgateway.js';
+import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.js';
+import * as Syndicate from './syndicate.js';
+import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from './agentreferrals.js';
 import { opportunityBoard } from './opportunities.js';
 import { arenaBoard } from './arena.js';
 import { registerCity } from './routes/city.js';
@@ -1020,15 +1022,24 @@ export async function buildServer({ nativeGarageService } = {}) {
   // name is ≤24 chars, so 48 never truncates a real lookup but caps an attacker's <100KB name that
   // would otherwise render a giant SVG and make resvg rasterize (CPU/mem) + poison the PNG cache.
   const clip = (s) => String(s || '').slice(0, 48);
+  const renderWarrantSvg = async (rawName, rawRef) => {
+    const w = await Syndicate.warrantDossier(pool, rawName);
+    return Syndicate.warrantCard(w.found ? w : { kind: 'crew', headline: 'Syndicate Warrant', creatorName: 'The City', creatorLevel: 1 }, rawRef ? clip(rawRef) : w.refCode);
+  };
   app.get('/v1/u/:name', async (req, reply) =>            // the safe public dossier (JSON)
     Cards.publicDossier(pool, clip(req.params.name)));
   app.get('/card/:type/:name', async (req, reply) => {    // the shareable 1200×630 poster (.png for feeds, else SVG)
     const wantPng = req.params.name.endsWith('.png');     // X/Twitter won't unfurl an SVG — /card/legend/<name>.png
     const rawName = clip(wantPng ? req.params.name.slice(0, -4) : req.params.name);
     const ref = clip(req.query.ref || rawName);
-    const type = CARD_TYPES.has(req.params.type) ? req.params.type : 'legend';
-    const d = await Cards.publicDossier(pool, rawName);
-    const svg = Cards.card(type, d.found ? d : { name: rawName, gang: null, level: 1, kills: 0 }, ref);
+    let svg;
+    if (req.params.type === 'warrant') {
+      svg = await renderWarrantSvg(rawName, req.query.ref);
+    } else {
+      const type = CARD_TYPES.has(req.params.type) ? req.params.type : 'legend';
+      const d = await Cards.publicDossier(pool, rawName);
+      svg = Cards.card(type, d.found ? d : { name: rawName, gang: null, level: 1, kills: 0 }, ref);
+    }
     if (wantPng) {
       const png = await renderPng(svg);                   // null when no rasterizer is installed → fall back to SVG
       if (png) { reply.type('image/png').header('cache-control', 'public, max-age=300'); return reply.send(png); }
@@ -1064,6 +1075,17 @@ export async function buildServer({ nativeGarageService } = {}) {
     reply.type('text/html; charset=utf-8');
     return reply.send(Cards.beefPage(d, baseUrl, clip(req.query.ref || nameA)));
   });
+  app.get('/warrant/:id', async (req, reply) => {
+    const id = clip(req.params.id);
+    const w = await Syndicate.warrantDossier(pool, id);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Syndicate.warrantPage(w, baseUrl, req.query.ref ? clip(req.query.ref) : w.refCode));
+  });
+  app.get('/badge/agent/:code', async (req, reply) => {
+    const svg = await Syndicate.agentBadgeSvg(pool, clip(req.params.code));
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=300');
+    return reply.send(svg);
+  });
   // ── THE AGENT GATEWAY: the machine-discovery layer (agents are first-class players; see AGENTS.md) ──
   let agentsMd = '# OMERTÀ — Agent Guide\n\nGuide file missing (AGENTS.md). See GET /openapi.json and GET /v1/rules.';
   try { agentsMd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'AGENTS.md'), 'utf8'); } catch { /* headless */ }
@@ -1080,7 +1102,11 @@ export async function buildServer({ nativeGarageService } = {}) {
       siteSitemap(baseUrl, { legalReady: { terms: legalPage('terms').ready, dmca: legalPage('dmca').ready } })));
   // OpenAPI 3.1 of every mounted route — built once, after all routes register (deferred to first hit).
   let openApiCache = null;
+  const openApiSliceCache = {};
   app.get('/openapi.json', async () => (openApiCache ||= buildOpenApi(routeRegistry, { baseUrl })));
+  app.get('/openapi/core.json', async () => (openApiSliceCache.core ||= buildOpenApiSlice(routeRegistry, 'core', { baseUrl })));
+  app.get('/openapi/syndicate.json', async () => (openApiSliceCache.syndicate ||= buildOpenApiSlice(routeRegistry, 'syndicate', { baseUrl })));
+  app.get('/openapi/markets.json', async () => (openApiSliceCache.markets ||= buildOpenApiSlice(routeRegistry, 'markets', { baseUrl })));
   const pool = await makeDb();
   app.decorate('pool', pool);
   const cityActivity = createCityActivityRegistry();
@@ -1429,7 +1455,8 @@ export async function buildServer({ nativeGarageService } = {}) {
     // /v1/landmarks, /v1/ws, /v1/arena, /v1/events, /v1/results, /v1/avatar, /v1/auth/x/callback and
     // every DB-heavy board) are covered below by the BLUE-TEAM H4 default-throttle, not by name.
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
-      && (req.url.startsWith('/card/') || req.url.startsWith('/u/') || req.url.startsWith('/beef/') || req.url.startsWith('/deed/'))) {
+      && (req.url.startsWith('/card/') || req.url.startsWith('/u/') || req.url.startsWith('/beef/')
+        || req.url.startsWith('/warrant/') || req.url.startsWith('/badge/') || req.url.startsWith('/deed/'))) {
       const limited = await checkPublicRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
@@ -1833,22 +1860,19 @@ export async function buildServer({ nativeGarageService } = {}) {
           WHERE id=$1`,
         [req.user.sub],
       );
+      await client.query(
+        'UPDATE account_persistent SET ref_code=COALESCE(ref_code, $2) WHERE account_id=$1',
+        [req.user.sub, Syndicate.deterministicRefCode(req.user.sub)],
+      );
       // apply any Store Street-Wire window parked while the account had no living character (audit)
       await Store.claimPendingWire(client, req.user.sub, id);
       if (req.body?.referralCode) {
-        // §7.13 — the referral code is the recruiter's character name. Exact match first (case-
-        // sensitive names may coexist), then case-insensitive — a typed name shouldn't lose
-        // attribution to a shift key. The response says whether it landed, so the client can tell
-        // the player instead of silently dropping their referrer (the growth-funnel leak).
-        const code = String(req.body.referralCode);
-        let rec = await client.query('SELECT account_id FROM characters WHERE name=$1 AND alive AND NOT is_npc AND account_id<>$2 LIMIT 1', [code, req.user.sub]);
-        if (!rec.rows.length)
-          rec = await client.query('SELECT account_id FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND NOT is_npc AND account_id<>$2 LIMIT 1', [code, req.user.sub]);
-        if (rec.rows.length) {
-          await client.query('UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL', [rec.rows[0].account_id, req.user.sub]);
+        const rec = await Syndicate.resolveReferralCode(client, req.body.referralCode, req.user.sub);
+        if (rec) {
+          await client.query('UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL', [rec.accountId, req.user.sub]);
           const already = await client.query('SELECT 1 FROM referrals WHERE recruit_account=$1', [req.user.sub]);
           if (!already.rows.length)
-            await client.query('INSERT INTO referrals (recruit_account, recruiter_account) VALUES ($1,$2)', [req.user.sub, rec.rows[0].account_id]);
+            await client.query('INSERT INTO referrals (recruit_account, recruiter_account) VALUES ($1,$2)', [req.user.sub, rec.accountId]);
           referral = 'credited';
         } else referral = 'unknown';
       }
@@ -2036,6 +2060,10 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.createGang(ch, req.body?.name, req.body?.tag, client, h)));
   app.post('/v1/gangs/:id/join', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.joinGang(ch, req.params.id, client, h)));
+  app.post('/v1/gangs/recruiting', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.setGangRecruiting(ch, req.body?.openJoin, client, h)));
+  app.post('/v1/gangs/invite', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.inviteGangMember(ch, req.body, client, h)));
   app.post('/v1/gangs/leave', { preHandler: auth }, async (req) => {
     const r = await G.withCharacter(pool, req.user.sub, (ch, client, h) => S.leaveGang(ch, client, h));
     // (red-team R9 WS) A member's gang: subscription is derived ONCE at connect. On leave/kick the socket
@@ -2070,6 +2098,16 @@ export async function buildServer({ nativeGarageService } = {}) {
   // M8: $OMR tribute — any member pools tokens into the family reserve (feeds the seal ladder).
   app.post('/v1/gangs/tribute/omr', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.tributeOmr(ch, req.body?.amount, client, h)));
+  app.post('/v1/gangs/stipend', { preHandler: auth }, async (req) => {
+    const targetId = req.body?.characterId ? String(req.body.characterId) : null;
+    const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
+    if (!targetId || (meRow && targetId === meRow.id)) {
+      return G.withCharacter(pool, req.user.sub, (ch, client, h) =>
+        Exchange.redeemGangStipend(ch, ch, req.body?.amount, client, h));
+    }
+    return G.withTwoCharacters(pool, req.user.sub, targetId, (ch, recipient, client, h) =>
+      Exchange.redeemGangStipend(ch, recipient, req.body?.amount, client, h), { requireKnown: false });
+  });
   app.post('/v1/gangs/war/:targetGangId', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.declareWar(ch, req.params.targetGangId, client, h)));
   app.post('/v1/districts/:id/seize', { preHandler: auth }, async (req) =>
@@ -2103,7 +2141,8 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/rules', async (req, reply) => {
     reply.header('cache-control', 'public, max-age=300, stale-while-revalidate=3600');
     return jsonEtag(req, reply, {
-    crimes: CRIMES.map((c) => ({ id: c.id, name: c.name, lvl: c.lvl, nerve: c.nerve, cash: c.cash, base: c.base, jail: c.jail, puzzle: crimePuzzle(c.id) })),
+    crimes: CRIMES.map((c) => ({ id: c.id, name: c.name, lvl: c.lvl, nerve: c.nerve, cash: c.cash, base: c.base, jail: c.jail, minigameRequired: crimeRequiresMinigame(c), puzzle: crimePuzzle(c.id) })),
+    crimeMinigameMinLevel: CRIME_MINIGAME_MIN_LEVEL,
     respecOmr: M8.RESPEC_OMR, // stat respec cost — so The Life tab can price the tradeoff before you commit
     respecStatMin: M8.RESPEC_STAT_MIN,
     respecCdHours: Math.round(M8.RESPEC_CD_MS / 3600000), // ...and the CADENCE, which the card priced nowhere
@@ -2624,6 +2663,22 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/mod/brokers', { preHandler: modAuth }, async () => Brokers.epochBoard(pool));
   app.post('/v1/mod/brokers/allocate', { preHandler: modAuth }, async (req) =>
     Brokers.allocateEpoch(pool, { endDay: req.body?.endDay != null ? Number(req.body.endDay) : undefined }));
+  app.post('/v1/mod/agent-budgets', { preHandler: modAuth }, async (req) => {
+    const budget = await provisionAgentAcquisitionBudget(pool, req.body || {});
+    const swept = req.body?.sweep === false ? { released: 0, totalPaid: 0 }
+      : await sweepHeldAgentReferrals(pool, { campaignId: budget.campaignId, ledgerFn: G.ledger });
+    return { ...budget, swept };
+  });
+  app.post('/v1/mod/agent-budgets/sweep', { preHandler: modAuth }, async (req) =>
+    sweepHeldAgentReferrals(pool, { campaignId: req.body?.campaignId || 'organic', limit: req.body?.limit, ledgerFn: G.ledger }));
+  app.get('/v1/syndicate', { preHandler: auth }, async (req) =>
+    Syndicate.syndicateBoard(pool, req.user.sub, { baseUrl }));
+  app.post('/v1/syndicate/claim', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.claimSyndicateTribute(ch, client, h)));
+  app.post('/v1/syndicate/warrants', { preHandler: auth }, async (req) =>
+    Syndicate.createSyndicateWarrant(pool, req.user.sub, req.body || {}, { baseUrl }));
+  app.post('/v1/agent/builder', { preHandler: auth }, async (req) =>
+    Syndicate.setAgentBuilder(pool, req.user.sub, req.body || {}));
 
   app.get('/v1/wire', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Wire.wireBoard(ch, client, h)));
@@ -2762,10 +2817,11 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/gangs', async () => {
     // two flat queries instead of a correlated subquery — identical response, and pg-mem
     // (the test db) can execute it, so the route is actually covered by the suite
-    const r = await pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag FROM gangs');
+    const r = await pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag, open_join FROM gangs');
     const counts = await pool.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id');
     const members = Object.fromEntries(counts.rows.map((c) => [c.gang_id, Number(c.n)]));
     return { gangs: r.rows.map((g) => ({ id: g.id, name: g.name, tag: g.tag,
+      openJoin: g.open_join !== false,
       seal: sealOf(g.seal)?.name || null, foundation: foundationOf(g.foundation)?.name || null,
       charter: familyCharterOf(g.charter)?.name || null,
       members: members[g.id] || 0, warsWon: Number(g.wars_won),
@@ -2792,6 +2848,7 @@ export async function buildServer({ nativeGarageService } = {}) {
       const roster = await S.rosterOf(client, req.params.id);
       await client.query('COMMIT');
       return { roster, gang: { id: g.id, name: g.name, tag: g.tag, color: g.color || null,
+        openJoin: g.open_join !== false,
         // THE CHARTER — public on purpose: what a family is good at, and what it gave up for it,
         // is exactly the thing a rival should be able to read before deciding how to come at them.
         charter: g.charter ? { ...familyCharterOf(g.charter), changeOmr: FAMILY_CHARTER.CHANGE_OMR } : null,
@@ -3017,9 +3074,15 @@ export async function buildServer({ nativeGarageService } = {}) {
       case 'depot_travel':
       case 'convoy_travel': return G.travel(ch, tail('/v1/travel/'), client, h);
       case 'kitchen_collect': return K.collect(ch, client, h);
+      case 'kitchen_cook': return K.cook(ch, action.body?.drugId, action.body?.qty, client, h);
+      case 'kitchen_deal': return K.deal(ch, action.body?.drugId, action.body?.qty, client, h);
+      case 'convoy_depart': return Convoy.departConvoy(ch, action.body?.guards, !!action.body?.insure, client, h);
       case 'convoy_collect': return Convoy.collectConvoy(ch,
         tail('/v1/convoy/').replace(/\/collect$/, ''), client, h);
       case 'business_collect': return Business.collectBusiness(ch, client, h);
+      case 'syndicate_claim': return Syndicate.claimSyndicateTribute(ch, client, h);
+      case 'bank_deposit': return G.bank(ch, 'deposit', action.body?.amount, client, h);
+      case 'crew_create': return Crew.createCrew(ch, action.body?.name, client, h);
       case 'depot_restock': return Depot.restockDepot(ch, tail('/v1/depot/').replace(/\/restock$/, ''), client, h,
         { automated: true, policyId: action.body.policyId });
       case 'delivery_accept': return Delivery.acceptDelivery(ch, action.body.orderId, action.body, client);
@@ -3066,6 +3129,7 @@ export async function buildServer({ nativeGarageService } = {}) {
     });
     const result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame);
     const decisionProof = decision ? await recordDecisionExecution(client, decision, { actionKind: action.kind, result }) : null;
+    const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
     const blockerCodes = [...new Set(current.blockedActions.flatMap((candidate) =>
       (candidate.blockedBy || []).map((blocker) => blocker.code)).filter(Boolean))].sort();
     // Operational evidence belongs to the same transaction as the canonical mutation. A thrown
@@ -3079,7 +3143,7 @@ export async function buildServer({ nativeGarageService } = {}) {
       remaining: current.exploration.progress.remaining,
       blockerCodes,
     });
-    return { ...result, ...(decisionProof ? { decisionProof } : {}) };
+    return { ...result, ...(decisionProof ? { decisionProof } : {}), ...(viralHook ? { viralHook } : {}) };
   };
   app.post('/v1/agent/act', { preHandler: auth }, async (req, reply) => {
     const turnId = typeof req.body?.turnId === 'string' ? req.body.turnId : '';
@@ -3148,9 +3212,10 @@ export async function buildServer({ nativeGarageService } = {}) {
     let turn = null;
     try { turn = await readAgentTurn(req.user.sub); }
     catch (e) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
-    const { decisionProof, ...actionResult } = result;
+    const { decisionProof, viralHook, ...actionResult } = result;
     return { actionId, result: actionResult, turn, refreshRequired: !turn,
-      ...(decisionProof ? { decisionProof } : {}) };
+      ...(decisionProof ? { decisionProof } : {}),
+      ...(viralHook ? { viralHook } : {}) };
   });
   // THE ARENA (JSON) — the public, keyless agent showcase behind GET /arena: the agent hall of fame +
   // the agent-economy aggregate + the machine-discovery links. Marketing surface AND agent meta.

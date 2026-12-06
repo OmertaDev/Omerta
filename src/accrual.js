@@ -3,7 +3,7 @@
 // staking rewards, heat decay. M4: crew sales and Bureau raids.
 import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, dayOf,
          assetIncome, assetEnergyCap, drugOf, crewCold, envelopeActive, foundationBleedMult , seasonModOf, KITCHEN, M4, PACING, pathFx, racketIncomeLeveled,
-         energyCapOf, nerveCapOf, ladderFx } from './rules.js';
+         energyCapOf, nerveCapOf, ladderFx, capoPerksOf, effectiveCapoRecruits } from './rules.js';
 
 // Apply the configured bank return as a partition-invariant time evolution. The old linear step used
 // the newly-grown balance as principal on the next touch, so splitting one eligible window across many
@@ -74,8 +74,11 @@ export function accrue(ch, acct = null, ctx = {}, now = new Date()) {
   // PACING (founder-directed): energy/nerve regen is the game's master clock — at the prototype's
   // 40/min a full tank refilled in ~75 seconds, so it paced nothing and the whole progression ran
   // as fast as a player could click. Both rates now live in PACING.
-  ch.energy = Math.min(maxEnergy, Number(ch.energy) + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * dtMin); // Runner+ regen bump
-  const nerveRate = PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0); // Capo (L80) regen bump
+  const capoRegenMult = acct?.agent_flag
+    ? 1 + capoPerksOf(effectiveCapoRecruits(acct.capo_recruits, acct.capo_recruits_at, now.getTime())).regenBonusBps / 10000
+    : 1;
+  ch.energy = Math.min(maxEnergy, Number(ch.energy) + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * capoRegenMult * dtMin); // Runner+ regen bump
+  const nerveRate = (PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0)) * capoRegenMult; // Capo (L80) regen bump
   ch.nerve = Math.min(maxNerve, Number(ch.nerve) + nerveRate * ((dtMs + cathedralBonusMs * PACING.CATHEDRAL_NERVE_BONUS) / 60000));
   ch.health = Math.min(100, Number(ch.health) + 20 * dtMin);
 

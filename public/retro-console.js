@@ -419,11 +419,14 @@
           key.type = 'button';
           key.textContent = label;
           key.addEventListener('click', () => {
-            if (!focus.isConnected) return;
-            if (id) target.open = true;
-            rememberFocus(tab, focus);
-            focus.focus({ preventScroll: true });
-            focus.scrollIntoView({ block: 'start' });
+            const liveTarget = id ? tab.querySelector('[data-sect="' + id + '"]') : tab.querySelector('.noir-job-card');
+            const liveFocus = id ? liveTarget?.querySelector('summary') : liveTarget;
+            if (!liveTarget || !liveFocus?.isConnected) return;
+            if (id) liveTarget.open = true;
+            else liveFocus.tabIndex = -1;
+            rememberFocus(tab, liveFocus);
+            liveFocus.focus({ preventScroll: true });
+            liveFocus.scrollIntoView({ block: 'start' });
           });
           controls.append(key);
         }
@@ -1703,31 +1706,73 @@
         top.prepend(directory);
       }
       directory.hidden = false;
+      const WORKSPACE_ORDER = ['Character', 'Streets', 'City', 'Family', 'Enterprise', 'Venues', 'Tools', 'Other'];
+      const WORKSPACE_BRIDGES = {
+        casework: { label: 'Casework Workspace', tabs: ['desk', 'fieldwork', 'world', 'deeds'] },
+        enterprise: { label: 'Empire Workspace', tabs: ['empire', 'business', 'kitchen', 'market', 'loans', 'portfolio'] },
+        operations: { label: 'Syndicate Ops', tabs: ['family', 'crew', 'scores', 'discover'] },
+      };
       const next = JSON.stringify(Object.entries(tabs));
       if (next !== signature) {
         signature = next;
         nav.textContent = '';
         buttons = new Map();
-        let previous, section;
-        // Keep the canonical screen order as a fallback for any newly added or translated screen.
+        const grouped = new Map();
         for (const [id, label] of Object.entries(tabs)) {
           const group = groups[id] || 'Other';
-          if (group !== previous) {
-            previous = group;
-            section = document.createElement('div');
-            const heading = document.createElement('div');
-            heading.className = 'retro-directory-group';
-            heading.textContent = group;
-            section.append(heading);
-            nav.append(section);
+          if (!grouped.has(group)) grouped.set(group, []);
+          grouped.get(group).push([id, label]);
+        }
+        for (const group of WORKSPACE_ORDER) {
+          const items = grouped.get(group);
+          if (!items || !items.length) continue;
+          const section = document.createElement('div');
+          const heading = document.createElement('div');
+          heading.className = 'retro-directory-group';
+          heading.textContent = group;
+          section.append(heading);
+          for (const [id, label] of items) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.retroTab = id;
+            button.textContent = label;
+            button.addEventListener('click', () => openScreen(id));
+            buttons.set(id, button);
+            section.append(button);
           }
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.dataset.retroTab = id;
-          button.textContent = label;
-          button.addEventListener('click', () => openScreen(id));
-          buttons.set(id, button);
-          section.append(button);
+          nav.append(section);
+        }
+      }
+      if (currentPanel && typeof currentPanel.prepend === 'function') {
+        const bridgeEntry = Object.values(WORKSPACE_BRIDGES).find((w) => w.tabs.includes(currentTab));
+        let bridge = currentPanel.querySelector(':scope > .retro-workspace-bridge');
+        if (bridgeEntry) {
+          const available = bridgeEntry.tabs.filter((id) => tabs[id]);
+          if (available.length > 1) {
+            if (!bridge) {
+              bridge = document.createElement('nav');
+              bridge.className = 'retro-workspace-bridge';
+              bridge.setAttribute('aria-label', bridgeEntry.label);
+              currentPanel.prepend(bridge);
+            }
+            bridge.textContent = '';
+            const tag = document.createElement('span');
+            tag.className = 'retro-workspace-tag';
+            tag.textContent = bridgeEntry.label;
+            bridge.append(tag);
+            for (const id of available) {
+              const pill = document.createElement('button');
+              pill.type = 'button';
+              pill.className = 'retro-workspace-pill';
+              pill.dataset.retroWorkspaceTab = id;
+              pill.textContent = tabs[id];
+              if (id === currentTab) pill.setAttribute('aria-current', 'page');
+              pill.addEventListener('click', () => openScreen(id));
+              bridge.append(pill);
+            }
+          }
+        } else if (bridge) {
+          bridge.remove();
         }
       }
       const starterCue = Number(me.level || 1) <= 3;

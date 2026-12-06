@@ -166,7 +166,7 @@ try {
   assert(api.paths['/v1/task-puzzles'].post.requestBody.content['application/json'].schema.required.includes('scope'));
   assert(api.paths['/v1/task-puzzles'].get.parameters.some(p => p.name === 'targetId' && p.required));
   assert(api.paths['/v1/missions/{id}'].post.requestBody.content['application/json'].schema.properties.puzzle);
-  assert(rules.crimes.every(crime => crime.puzzle?.scope === 'crime' && crime.puzzle.required === true && crime.puzzle.benefit === 'success_odds' && crime.puzzle.kind === 'signal-lock'));
+  assert(rules.crimes.every(crime => crime.puzzle?.scope === 'crime' && crime.puzzle.required === (crime.lvl >= 35) && crime.puzzle.benefit === 'success_odds' && crime.puzzle.kind === 'signal-lock'));
   const oldLife = solveTaskPuzzle(await issue(b, 'mission', 'm11'));
   const history = (await pool.query('SELECT * FROM task_puzzles WHERE character_id=$1 ORDER BY issue_order', [b.id])).rows;
   assert(history.some(row => row.consumed_at), 'The lifecycle fixture includes a consumed receipt.');

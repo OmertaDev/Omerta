@@ -317,6 +317,28 @@ assert.equal((await call('POST', '/v1/heists/plan', { token: boss.token, body: {
 const lb = (await call('GET', '/v1/leaderboard/heists', { token: hank.token })).body;
 assert(lb.crews.some((c) => c.name === 'Heist Hank'), 'the notorious crew is on the board');
 
+// ── ASYNC COMMIT & SLOT REPLACEMENT: commitHeistRole + kickHeistMember ──
+{
+  await reset();
+  const planRes = await call('POST', '/v1/heists/plan', { token: hank.token, body: { job: 'payroll' } });
+  const hid = planRes.body.id;
+  await call('POST', `/v1/heists/${hid}/join`, { token: cara.token, body: { role: 'wheelman' } });
+  // Leader kicks stalled member without disbanding the heist, then cara rejoins and commits
+  const kickRes = await call('POST', `/v1/heists/${hid}/kick`, { token: hank.token, body: { characterId: cara.id } });
+  assert.equal(kickRes.code, 200, JSON.stringify(kickRes.body));
+  assert.equal((await call('GET', '/v1/heists', { token: hank.token })).body.mine.crewNeeded, 1, 'slot reopened without disbanding');
+  await call('POST', `/v1/heists/${hid}/join`, { token: cara.token, body: { role: 'wheelman' } });
+  const commitRes = await call('POST', `/v1/heists/${hid}/commit`, { token: cara.token, body: {} });
+  assert.equal(commitRes.code, 200, JSON.stringify(commitRes.body));
+  // Even if cara picks up a minor jail timer after committing, her committed slot stays ready
+  await seedCh(cara.id, "jail_until = now() + interval '2 minutes'");
+  assert.equal((await call('GET', '/v1/heists', { token: hank.token })).body.mine.crewReady, true, 'committed slot holds readiness asynchronously');
+  process.env.HEIST_P = '1';
+  const execCommitted = await call('POST', `/v1/heists/${hid}/execute`, { token: hank.token });
+  delete process.env.HEIST_P;
+  assert.equal(execCommitted.code, 200, `committed crew executes cleanly: ${JSON.stringify(execCommitted.body)}`);
+}
+
 // ── §10.4: the vocabulary knows every heist reason (incl. heist:fence) ──
 const vocab = (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'reason vocabulary');
 assert(vocab.ok, `heist:crew*/heist:inside/heist:fence ride the 'heist' prefix (${JSON.stringify(vocab.unknown || [])})`);

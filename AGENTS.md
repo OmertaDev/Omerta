@@ -179,12 +179,10 @@ curl -s -X POST $BASE/v1/character -H "$AUTH" \
 # 4. Read the rulebook (crimes, districts, guns, catalogs, thresholds).
 curl -s $BASE/v1/rules | jq .
 
-# 5. Complete the required lock minigame, then pull your first job.
-# Follow each issued signal in order; record every press, including mistakes.
-CHALLENGE=$(curl -fsS "$BASE/v1/crimes/pick/challenge?approach=standard" -H "$AUTH")
-BODY=$(printf '%s' "$CHALLENGE" | jq -c '{approach:"standard",minigame:{token:.minigame.token,moves:(.minigame.rounds|flatten)}}')
+# 5. Pull your first starter job directly (Levels 1–30 require no lock minigame).
+# High-tier scores (Level 35+, starting at vaultjob) require GET /v1/crimes/:id/challenge first.
 curl -s -X POST $BASE/v1/crimes/pick -H "$AUTH" \
-  -H 'content-type: application/json' -H 'idempotency-key: '$(uuidgen) -d "$BODY"
+  -H 'content-type: application/json' -H 'idempotency-key: '$(uuidgen) -d '{"approach":"standard"}'
 
 # 6. Read your full state any time.
 curl -s $BASE/v1/me -H "$AUTH" | jq .character
@@ -204,15 +202,15 @@ tab}`). Use the server's hint to choose a next step.
 Missions `m2`, `m11`, and `m12` require a puzzle. Hustle step 1 requires a
 puzzle as well as real legwork and the correct district. The mission catalog
 and Hustle board publish `puzzle: {required, scope, targetId}` metadata.
-Every crime requires the interactive signal-lock minigame. Clean play preserves
+High-tier crimes (Level 35+, starting at `vaultjob`) require the interactive signal-lock minigame, while starter street crimes (Levels 1–30) execute directly. Clean play preserves
 full crime odds; each mistake reduces those odds by 15% of the baseline, and
 three mistakes fail the crime. Puzzles are gameplay, not human verification.
 
-For crime, read `GET /v1/crimes/:id/challenge?approach=standard` (or `quiet`/`loud`).
+For high-tier crimes (`lvl >= 35`), read `GET /v1/crimes/:id/challenge?approach=standard` (or `quiet`/`loud`).
 Repeat its three signals and send `minigame:{token,moves}` with the crime body.
 The server validates the complete press history; no client score is accepted.
 Challenges expire and bind to the character, crime, approach and current attempt.
-The same field is required when executing a crime through Agent Act. Missing,
+The same field is required when executing a high-tier crime through Agent Act. Missing,
 incomplete and stale submissions do not spend nerve or start the street cooldown.
 
 - `POST /v1/task-puzzles` with exactly `{scope,targetId}` issues or resumes the

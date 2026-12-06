@@ -85,12 +85,13 @@ export function reconcileLoanLifecycle(before, after, { label, result, logicalAt
     for (const row of state.bounty_contributors) assert(state.bounties.some(pot => pot.target_character === row.target_character && pot.kind === row.kind), 'Orphan bounty share');
   }
   const toWindow = label === 'buyback' ? result?.toWindow || 0 : 0;
+  const burned = label === 'buyback' ? result?.burned || 0 : 0;
   check('street-tax-pool', before.street_tax[0].pool, after.street_tax[0].pool,
     exactSum([net(receipts, 'bounty:wanted'), net(receipts, 'bounty:wanted:refund'), negate(net(receipts, 'loan:square')),
-      negate(net(receipts, 'loan:vig')), negate(toWindow)]));
+      negate(net(receipts, 'loan:vig')), negate(toWindow), negate(burned)]));
   check('loan-house-pool', before.loan_house[0].pool, after.loan_house[0].pool, net(receipts, 'loan:house:vig'));
   check('redemption-window', before.exchange_pool[0].balance, after.exchange_pool[0].balance, toWindow);
-  check('total-declared-cash-custody', total(before), total(after));
+  check('total-declared-cash-custody', total(before), total(after), negate(burned));
   const oldLoans = byId(before.loans), newLoans = byId(after.loans), oldCars = byId(before.cars), newCars = byId(after.cars), carMoves = [];
   assert.equal(oldCars.size, before.cars.length); assert.equal(newCars.size, after.cars.length); assert.equal(newCars.size, oldCars.size);
   const expectedCars = new Map([...oldCars].map(([id, row]) => [id, { ...row }]));

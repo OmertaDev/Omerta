@@ -580,6 +580,52 @@ try {
   assert.equal(capo.cash.budget.available, false, 'the exhausted claim cap is visible before more recruiting work');
   assert(capo.cash.excluded.includes('raw_signup') && capo.cash.excluded.includes('agent_recruits'));
 
+  // Permanent ref_code survives character rename, qualified recruit trade-goods tax diverts 10% to
+  // syndicate tribute, and Capo claims it cleanly via /v1/syndicate/claim (or /v1/agent/act).
+  const synBoard = (await call('GET', '/v1/syndicate', { token: recruiter.token })).body;
+  assert.match(synBoard.refCode, /^omr_[0-9a-f]{10}$/);
+  const codeRecruit = await mk('Permanent Code Recruit', synBoard.refCode);
+  assert.equal(
+    (await pool.query('SELECT referred_by FROM account_persistent WHERE account_id=$1', [codeRecruit.accountId])).rows[0].referred_by,
+    recruiter.accountId,
+    'immutable omr_... ref_code resolves to recruiter account on character creation',
+  );
+  await pool.query('UPDATE characters SET cash=50000 WHERE id=$1', [recruit.id]);
+  const buyRes = await call('POST', '/v1/goods/buy', { token: recruit.token, body: { goodId: 'cigars', qty: 10 } });
+  assert.equal(buyRes.code, 200, JSON.stringify(buyRes.body));
+  const synAfterBuy = (await call('GET', '/v1/syndicate', { token: recruiter.token })).body;
+  assert.ok(synAfterBuy.tribute.pendingCash > 0, 'qualified recruit goods tax diverts 10% into Capo pending tribute');
+  const recruiterBeforeTrib = Number((await meOf(recruiter.token)).cash);
+  const claimTrib = await call('POST', '/v1/syndicate/claim', { token: recruiter.token, body: {} });
+  assert.equal(claimTrib.code, 200, JSON.stringify(claimTrib.body));
+  assert.equal(Number((await meOf(recruiter.token)).cash), recruiterBeforeTrib + synAfterBuy.tribute.pendingCash);
+  assert.ok((await runLedgerInvariants(pool, { alert: false })).ok ||
+    (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'reason vocabulary')?.ok,
+    'syndicate:rebate reconciles cleanly in §10.4 reason vocabulary');
+
+  // Builder attribution, Syndicate Warrants, live SVG badge, and role-scoped OpenAPI slices.
+  const bldRes = await call('POST', '/v1/agent/builder', {
+    token: recruiter.token,
+    body: { builderName: 'DeepNoir Labs', builderUrl: 'https://example.com/deepnoir', framework: 'mcp-agent', policy: 'capo_recruiter' },
+  });
+  assert.equal(bldRes.code, 200, JSON.stringify(bldRes.body));
+  const warRes = await call('POST', '/v1/syndicate/warrants', {
+    token: recruiter.token,
+    body: { kind: 'heist', headline: 'Need a wheelman for Dockside Vault' },
+  });
+  assert.equal(warRes.code, 200, JSON.stringify(warRes.body));
+  assert.ok(warRes.body.warrant?.id);
+  const warHtml = await app.inject({ method: 'GET', url: `/warrant/${warRes.body.warrant.id}` });
+  assert.equal(warHtml.statusCode, 200);
+  assert.match(warHtml.body, /Need a wheelman for Dockside Vault/);
+  const badgeRes = await app.inject({ method: 'GET', url: `/badge/agent/${synBoard.refCode}.svg` });
+  assert.equal(badgeRes.statusCode, 200);
+  assert.match(badgeRes.body, /OMERTÀ AI CAPO/);
+  const coreSlice = await app.inject({ method: 'GET', url: '/openapi/core.json' });
+  assert.equal(coreSlice.statusCode, 200);
+  assert.ok(Object.keys(coreSlice.json().paths).length > 5 && Object.keys(coreSlice.json().paths).length < 150,
+    'role-scoped /openapi/core.json stays compact for LLM tool windows');
+
   console.log('✓ qualified agents receive bounded referral cash; exhausted/reviewed claims hold and agent recruits stay excluded');
 } finally {
   await app.close();

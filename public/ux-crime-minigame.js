@@ -19,7 +19,7 @@
     dialog.setAttribute('aria-labelledby', 'crime-lock-title');
     dialog.setAttribute('aria-describedby', 'crime-lock-rules');
     const frame = node('div', null, 'crime-lock-frame');
-    const eyebrow = node('p', 'REQUIRED · STREET JOB', 'crime-lock-eyebrow');
+    const eyebrow = node('p', 'REQUIRED · HIGH-TIER SCORE', 'crime-lock-eyebrow');
     const heading = node('h2', 'Crack the lock'); heading.id = 'crime-lock-title';
     const job = node('p', label, 'crime-lock-job');
     const rules = node('p', 'Memorize each signal, then repeat it on the pins. Each mistake cuts your crime odds by 15%. Three alarms fail the job.', 'crime-lock-rules');

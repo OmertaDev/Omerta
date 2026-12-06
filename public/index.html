@@ -1200,27 +1200,26 @@
   .hidden { display: none !important; }
   label.f { display: block; text-align: left; color: var(--dim); font-size: 12.5px; margin: 8px 0 2px; }
 
-  /* ── MY PROFILE — the MySpace treatment: blue header bands, bordered detail tables, the Top 8.
-     Kitsch on purpose, but inside the noir palette (the classic #6699cc reads as our --cold). ── */
-  #tab-profile .msp-banner { background: linear-gradient(180deg, #24435e, #17293c); border: 1px solid #3d6288;
-    color: #cfe3f5; padding: 8px 12px; font-size: 14.5px; letter-spacing: .4px; margin-bottom: 12px; border-radius: 3px; }
+  /* ── MY PROFILE — cohesive Noir / Retro Syndicate Dossier (preserves .msp-* hooks). ── */
+  #tab-profile .msp-banner { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--line2);
+    border-inline-start: 3px solid var(--neon); color: var(--ink); padding: 8px 12px; font-size: 13.5px; font-family: var(--mono); letter-spacing: .5px; margin-bottom: 12px; border-radius: 4px; }
   #tab-profile .msp-cols { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: 14px; align-items: start; }
   @media (max-width: 760px) { #tab-profile .msp-cols { grid-template-columns: 1fr; } }
-  #tab-profile .msp-h { background: linear-gradient(180deg, #2b4d6e, #1b3149); color: #dcecfa; padding: 4px 9px;
-    font-size: 12.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; border: 1px solid #3d6288; border-bottom: 0; }
-  #tab-profile .msp-box { border: 1px solid #3d6288; background: rgba(20, 32, 46, .55); padding: 9px 10px; margin-bottom: 12px; }
+  #tab-profile .msp-h { background: var(--panel2); color: var(--neon); padding: 5px 10px;
+    font-size: 12px; font-family: var(--mono); font-weight: 700; letter-spacing: .7px; text-transform: uppercase; border: 1px solid var(--line2); border-bottom: 0; border-radius: 4px 4px 0 0; }
+  #tab-profile .msp-box { border: 1px solid var(--line2); background: var(--panel); padding: 9px 10px; margin-bottom: 12px; border-radius: 0 0 4px 4px; }
   #tab-profile .msp-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  #tab-profile .msp-tbl td { border: 1px solid rgba(90, 130, 168, .35); padding: 4px 7px; vertical-align: top; }
-  #tab-profile .msp-tbl td:first-child { color: var(--dim); width: 42%; background: rgba(43, 77, 110, .22); }
+  #tab-profile .msp-tbl td { border: 1px solid var(--line); padding: 5px 8px; vertical-align: top; }
+  #tab-profile .msp-tbl td:first-child { color: var(--dim); width: 42%; background: var(--panel2); }
   #tab-profile .msp-pic { width: 110px; height: 110px; display: flex; align-items: center; justify-content: center;
-    font-size: 52px; background: radial-gradient(circle at 35% 30%, #2b4d6e, #101a26); border: 1px solid #3d6288; margin: 0 auto 8px; }
+    font-size: 52px; background: radial-gradient(circle at 35% 30%, var(--panel2), var(--bg)); border: 1px solid var(--line2); border-radius: 4px; margin: 0 auto 8px; }
   #tab-profile .msp-top8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   @media (max-width: 760px) { #tab-profile .msp-top8 { grid-template-columns: repeat(2, 1fr); } }
-  #tab-profile .msp-t8 { border: 1px solid rgba(90, 130, 168, .4); background: rgba(20, 32, 46, .5);
-    padding: 8px 6px; text-align: center; font-size: 12px; min-height: 84px; }
+  #tab-profile .msp-t8 { border: 1px solid var(--line2); background: var(--panel2);
+    padding: 8px 6px; text-align: center; font-size: 12px; min-height: 84px; border-radius: 4px; }
   #tab-profile .msp-t8 .face { font-size: 26px; }
-  #tab-profile .msp-t8.open { border-style: dashed; color: var(--dim); }
-  #tab-profile .msp-mood { color: #9fc2e0; font-size: 12.5px; }
+  #tab-profile .msp-t8.open { border-style: dashed; color: var(--dim); background: transparent; }
+  #tab-profile .msp-mood { color: var(--dim); font-size: 12.5px; }
 #go-travel{background:none;border:1px dashed var(--dim);color:inherit;font:inherit;cursor:pointer;
   padding:0 6px;border-radius:4px;line-height:1.3}
 #go-travel:hover{border-style:solid;border-color:var(--gold);color:var(--gold)}
@@ -2074,6 +2073,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     // would double-fire on the same beat (the champion moment pairs sfx('win') + haptic('big')).
     const BUZZ = { ok: [12], cash: [12, 40, 12], jail: [70, 50, 70], ring: [30, 80, 30] };
     const play = (name) => {
+      if (name === 'click' && document.documentElement.dataset.omertaSkin === 'retro') return;
       if (!enabled() || !SOUNDS[name]) return;
       try { if (!REDUCED && feedbackPreferences().haptics && BUZZ[name]) navigator.vibrate?.(BUZZ[name]); } catch { /* not supported */ }
       try { if (!ensure()) return; master.gain.value = 0.28 * feedbackPreferences().volume / 100; SOUNDS[name](ctx.currentTime); } catch { /* silence, never an error */ }
@@ -3528,6 +3528,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       return `\u{1F4B5} Bella took ${art(txt(g ? g.name : body.sold))} off you — $${fmt(body.price)}`
         + `${body.carrying ? `. You're carrying ${txt(c ? c.name : body.carrying)} now.` : '. You\'re carrying nothing now.'}`;
     }
+    if (body && body.ok && body.gangId && body.spentOmr !== undefined && body.reserveLeft !== undefined)
+      return `\u{1F3B4} family stipend paid — $${fmt(body.cash)} from ${fmt(body.spentOmr)} $OMR reserve (${fmt(body.reserveLeft)} $OMR left in the family vault)`;
     if (body && body.ok && body.gangId && body.name === undefined)
       return `\u{1F3B4} the family is founded${rules?.family?.foundCost ? ` — $${fmt(rules.family.foundCost)} out of your pocket` : ''}. You're the boss; bring people in.`;
     // …and JOINING one, which the guard above excludes by name and nothing then picked up. The
@@ -5724,9 +5726,12 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const actor = `${me?.id}:${me?.generation}`, tab = currentTab;
     const actorCurrent = () => actor === `${me?.id}:${me?.generation}`;
     const crimeAttemptKey = `${actor}:${path}:${idempotencyKey}`;
-    if (method === 'POST' && /^\/v1\/crimes\/[a-z0-9_-]+$/.test(path) && !body?.minigame && crimeMinigameAttempts.has(crimeAttemptKey))
+    const crimeMatch = method === 'POST' ? /^\/v1\/crimes\/([a-z0-9_-]+)$/.exec(path) : null;
+    const crimeRule = crimeMatch && rules?.crimes?.find((c) => c.id === crimeMatch[1]);
+    const crimeNeedsLock = crimeMatch ? (crimeRule ? (crimeRule.minigameRequired ?? (crimeRule.lvl >= (rules?.crimeMinigameMinLevel || 35))) : false) : false;
+    if (crimeNeedsLock && !body?.minigame && crimeMinigameAttempts.has(crimeAttemptKey))
       body = { ...body, minigame: crimeMinigameAttempts.get(crimeAttemptKey) };
-    if (method === 'POST' && /^\/v1\/crimes\/[a-z0-9_-]+$/.test(path) && !body?.minigame) {
+    if (crimeNeedsLock && !body?.minigame) {
       if (typeof window.playOmertaCrimeMinigame !== 'function') {
         toast('The crime minigame could not load. Refresh and try again.', true);
         return { code: 503, body: { error: 'crime_minigame_unavailable' } };
@@ -9156,7 +9161,9 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         · <b>STANDARD</b> baseline odds and take
         · <b>LOUD</b> ${loud.payMult ? `${Math.round((loud.payMult - 1) * 100)}% larger win, ` : ''}+${loud.heat || 0} heat${loud.jailMult ? `, ${Math.round((loud.jailMult - 1) * 100)}% longer jail` : ''}
       ${compact ? '<p>Pay is not guaranteed. Your roll, approach, stats and perks determine the outcome.</p>' : ''}</${compact ? 'details' : 'div'}>
-      <div class="d operation-choice-terms">Required lock minigame: mistakes lower your crime odds; three alarms fail the job.</div>
+      ${(crime.minigameRequired ?? (crime.lvl >= (rules?.crimeMinigameMinLevel || 35)))
+        ? '<div class="d operation-choice-terms">Required lock minigame: mistakes lower your crime odds; three alarms fail the job.</div>'
+        : ''}
       ${blocked ? `<div class="d operation-terms"><b>BLOCKED:</b> ${esc(blocked)}</div>` : ''}</div>`;
     const choices = [['quiet', 'case it', ''], ['standard', 'do it', 'prime'], ['loud', 'go loud', 'risk']].map(([approach, label, style]) =>
       `<button class="act ${style}" data-operation-label="${esc(crime.name)}: ${approach}" aria-describedby="${termsId}" ${compact
@@ -10544,7 +10551,7 @@ async function renderStart() {
         'Conditional: liquid and unbonding $OMR can be reduced by loot and death duty. Staked balances and surviving rewards remain on the account. Some skills can be remembered under the current prestige rules.',
         'Review your estate and current server rules before an irreversible decision. The extraction rail remains gated.'
       ])}
-      <div class="msp-banner">★ <b>${esc(p.name)}</b> is in your extended network</div>
+      <div class="msp-banner">★ SYNDICATE DOSSIER · <b>${esc(p.name)}</b>${p.agent ? ' · 🤖 AI AGENT' : ''}${p.refCode ? ` · CODE <code>${esc(p.refCode)}</code>` : ''}</div>
       <div class="msp-cols">
       <div>
         <div class="msp-h">${esc(p.name)}${p.title ? ` — “${esc(p.title)}”` : ''}</div>
@@ -10594,7 +10601,7 @@ async function renderStart() {
             <div class="row" style="margin-top:4px"><button class="act" id="prof-bio-save" style="border-color:var(--neon)">save your story</button>
               <span class="d" style="font-size:11px;color:var(--dim)">free · shows on your public page · clear it to go back to the auto-blurb</span></div></div></div>
         ${digestBox}
-        <div class="msp-h">${esc(p.name)}'s Top 8 <span style="text-transform:none;font-weight:400">— the crew you brought in${p.recruitRank ? ` · ${esc(p.recruitRank)}` : ''}</span></div>
+        <div class="msp-h">Syndicate Roster <span style="text-transform:none;font-weight:400">— associates you brought in${p.recruitRank ? ` · ${esc(p.recruitRank)}` : ''}</span></div>
         <div class="msp-box">
           ${p.recruitsTotal === 0 ? `<div class="d" style="font-size:12.5px">Nobody yet. Eight open seats — send your link and fill the row.</div>` : ''}
           <div class="msp-top8">

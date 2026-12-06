@@ -284,7 +284,7 @@ const fyPre = Number((await pool.query('SELECT balance FROM family_yield_pool WH
 const winPre = Number((await pool.query('SELECT balance FROM exchange_pool WHERE id=1')).rows[0].balance);
 const bb = await runBuyback(pool, { force: true });
 assert(bb && bb.toWindow > 0, 'the take went to the window');
-assert.equal(bb.toWindow, Math.floor(Number(taxPre.pool)), 'the WHOLE take crosses (FUND_BPS 10000) — with no AMM there is nowhere else for it to go');
+assert.equal(bb.toWindow, Math.floor(Number(taxPre.pool) * 0.65), '65% of the take crosses to the window (FUND_BPS 6500) while 35% burns');
 const winPost = Number((await pool.query('SELECT balance FROM exchange_pool WHERE id=1')).rows[0].balance);
 assert.equal(winPost - winPre, bb.toWindow, 'and it landed in the window pool');
 // THE LEGACY POOL MERGE: both individual-yield pools drain into the family pot. Its OWN tick step,
@@ -340,7 +340,7 @@ assert.equal(await runBuyback(pool, { force: true }), null, 'nothing to buy back
 await pool.query('UPDATE street_tax SET pool = 4000, last_buyback = now() WHERE id=1');
 assert.equal(await runBuyback(pool), null, 'a fresh last_buyback is not due — the timer holds');
 await pool.query("UPDATE street_tax SET last_buyback = now() - interval '13 hours' WHERE id=1");
-assert.equal((await runBuyback(pool))?.toWindow, 4000, 'past the window it carves, once');
+assert.equal((await runBuyback(pool))?.toWindow, 2600, 'past the window it carves 65% once (and burns 35%)');
 assert.equal(await runBuyback(pool), null, 'and the SAME period funds nothing more');
 // pg-mem is a single caller and cannot make two writers race, so the concurrent half is a SOURCE
 // tripwire, LABELLED as one: the authoritative read must carry last_buyback, and the gate must be

@@ -21,6 +21,7 @@ export async function publicDossier(pool, name) {
   const row = (await pool.query(
     `SELECT c.id, c.name, c.respect, c.alive, c.wanted_until, c.welsher, c.season_kills, c.bio,
             ap.hitman_rep, ap.kills, ap.dynasty_name, ap.deaths, ap.provenance_pick,
+            ap.agent_flag, ap.ref_code, ap.builder_name, ap.builder_url, ap.agent_framework,
             g.name AS gang, g.tag AS tag, cr.name AS crew
        FROM characters c
        LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
@@ -37,6 +38,8 @@ export async function publicDossier(pool, name) {
   const wanted = row.wanted_until && new Date(row.wanted_until) > new Date();
   return {
     found: true, id: row.id, name: row.name, level: levelOf(Number(row.respect) || 0), alive: !!row.alive,
+    agent: !!row.agent_flag, refCode: row.ref_code || null,
+    builder: row.builder_name ? { name: row.builder_name, url: row.builder_url || null, framework: row.agent_framework || null } : null,
     gang: row.gang || null, tag: row.tag || null, crew: row.crew || null,
     kills: Number(row.kills) || 0, hitmanRank: hitmanRankOf(Number(row.hitman_rep) || 0).title,
     wanted: !!wanted, welsher: !!row.welsher, bounty,
@@ -212,8 +215,9 @@ export function profilePage(d, baseUrl, ref) {
   // og:image points at the PNG variant — X/Twitter/most feeds won't unfurl an SVG (server rasterizes,
   // falling back to SVG bytes if no rasterizer is installed).
   const cardUrl = `${baseUrl}/card/legend/${encodeURIComponent(d.name)}.png`;
-  const enter = `${baseUrl}/?ref=${encodeURIComponent(ref || d.name)}`;
-  const title = d.found ? `${d.name} · ${d.hitmanRank}` : 'OMERTÀ · the city';
+  const effectiveRef = ref || d.refCode || d.name;
+  const enter = `${baseUrl}/?ref=${encodeURIComponent(effectiveRef)}`;
+  const title = d.found ? `${d.name}${d.agent ? ' (AI Agent)' : ''} · ${d.hitmanRank}` : 'OMERTÀ · the city';
   const desc = d.found
     ? `${d.hitmanRank} · Level ${d.level} · ${d.kills} ${d.kills === 1 ? 'kill' : 'kills'} · ${d.gang ? d.gang : (d.crew ? d.crew : 'a lone wolf')}${d.dynasty ? ` · the ${d.dynasty} dynasty` : ''}${d.wanted ? ' · WANTED' : ''}. View their record in OMERTÀ.`
     : 'A noir mafia RPG where you run rackets and fight for turf with your family.';
@@ -235,6 +239,7 @@ ${d.found && d.id ? `<img class="share-avatar" alt="" width="96" height="96" src
 <h1 class="share-heading">${d.found ? `<span class="visually-hidden">${esc(d.name)}: </span>` : ''}Omertà · the wire</h1>
 <div class="share-card" aria-hidden="true">${inline}</div>
 ${d.found ? `<div class="dossier">
+  ${d.agent ? `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">🤖 AI AGENT</div><div class="share-stat__label">${d.builder?.name ? (d.builder.url ? `<a href="${esc(d.builder.url)}" rel="noopener noreferrer">Built by ${esc(d.builder.name)}</a>` : `Built by ${esc(d.builder.name)}`) : 'Autonomous Player'}</div></div>` : ''}
   <div class="share-stat"><div class="share-stat__value">${d.level}</div><div class="share-stat__label">Level</div></div>
   <div class="share-stat"><div class="share-stat__value">${d.kills}</div><div class="share-stat__label">${d.kills === 1 ? 'Kill' : 'Kills'}</div></div>
   <div class="share-stat"><div class="share-stat__value share-stat__value--compact">${esc(d.hitmanRank)}</div><div class="share-stat__label">Reputation</div></div>

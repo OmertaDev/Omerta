@@ -240,7 +240,7 @@ export const CONSTANTS = {
   // D5 — bank interest TAPERS above a threshold: full rate on the first BANK_TAPER_ABOVE, then
   // BANK_TAPER_KEEP of the rate beyond — the game's only exponential now flattens at whale scale.
   // (An explicit founder override of the prototype's flat 2%/12h.)
-  BANK_TAPER_ABOVE: 10000000, BANK_TAPER_KEEP: 0.10,
+  BANK_TAPER_ABOVE: 10000000, BANK_TAPER_KEEP: 0,
 };
 // THE GAMBLING DEN — player-vs-house games at the Neon Mile. Every game shipped to date is
 // CASH-DENOMINATED (the old "cash only, never $OMR" hard line was RETIRED by the founder
@@ -702,6 +702,7 @@ export const M4 = {
   // Flat per deal (nerve carries the play/throughput axis); energy is regen → zero §10.4 surface.
   DEAL_ENERGY: 4,
   DAILY_ALL_OMR: 3,                           // all-three bonus from the event fund
+  EVENT_FUND_TARGET_OMR: 300,                 // target working float in street_tax.fund
   REF_RECRUITER_CASH: 10000, REF_RECRUIT_CASH: 5000,
   // Retained ONLY to keep a historical figure honest: a database that predates the retirement has
   // real `referral:fund` rows on it, and My Profile subtracts the player's own welcome bonus so it
@@ -4859,6 +4860,8 @@ export const EXCHANGE = {
   // window gets progressively less attractive in real terms. That self-limits rather than breaking,
   // but it wants a look each season — indexing it to the pool's own growth is the obvious v2.1.
   RATE: 500,
+  DYNAMIC_ABOVE: 1000000,      // pool depth above which window rate scales dynamically with cash supply
+  DYNAMIC_STEP: 2500,          // +1 cash/$OMR per $2,500 of exchange_pool depth above DYNAMIC_ABOVE
   MIN_OMR: 6,                  // no dust redemptions
   // THE INTERLOCK. The design's claim that "arbitrage is impossible by construction" holds ONLY
   // once cash → OMR is severed (design §2): while the AMM buy side is still live and spot sits
@@ -4885,7 +4888,9 @@ export const EXCHANGE = {
   // spent buying $OMR off the pool, and there is no pool. Leaving a share behind would just grow a
   // pile of dead cash and make the window needlessly thinner. So the rule is simple and honest:
   // every cut the house takes in the city is what the window pays out.
-  FUND_BPS: 10000,
+  FUND_BPS: 6500,              // 65% of street_tax.pool feeds the Window
+  BURN_BPS: 3500,              // 35% of street_tax.pool permanently burns to curb endgame cash inflation
+  LOAN_HOUSE_AUTO_CAP: 50000,  // one-time cold-start bootstrap cap from street_tax.pool into loan_house
 };
 
 // What individual staking rewards and personal RWA dividends are repurposed into. Standing already
@@ -4970,11 +4975,12 @@ export const MASTERY = {
     boost: 5, race: 15,                          // wheels — races ride a 2h cooldown
     port: 20, piracy: 25,                        // seamanship — a run is a long clock + supply-capped
     dice: 1, blackjack: 1, numbers: 1, trackbet: 1, // gambling — per resolved play AT A REAL STAKE (below)
-    sell: 2, fill: 3,                            // commerce — per freight lot sold / market lot filled
-    score: 25, heist: 60,                        // scores — 8h/daily cooldown ops
+    sell: 2, fill: 3, convoy: 15,                // commerce — per freight lot sold / market lot filled / landed convoy
+    score: 25, heist: 60, hustle: 18,            // scores — 8h/daily cooldown ops + daily 3-stop hustle
     bout: 25, exhibition: 20,                    // fists — 6h exhibition cd, bouts need a willing rival
     cards: 4, yardtale: 10,                      // PEN step six — cards with the crew / a yard war story
     primetime: 6,                                // PRIME TIME HAPPY HOUR (honor night) — a round with the crew schools the card sense (gambling)
+    casket: 20,                                  // CLUES — multi-step trail casket (2% crime drop + 8h cooldown)
   },
   // Quantity represented by one XP award for partitionable value moves. Ten units is the fresh
   // street's whole trunk, preserving the existing reward for a normal starter run while making
@@ -5778,6 +5784,8 @@ export const nftDecode = (tokenId) => {
 export const CAPO = {
   RETAIN_DAYS: 14,     // a recruit counts only while they've played inside this window
   MIN_LVL: 8,          // ...and their street has genuinely levelled (the REF_GATES.level twin)
+  TRIBUTE_REBATE_BPS: 1000, // 10% of the house trade-goods tax from qualified recruits diverted to Capo claimable tribute
+  REGEN_BONUS_BPS: [1000, 2000, 3000], // +10% / +20% / +30% energy & nerve regen across Capo tiers 1-3
   SWEEP_FRESH_MS: 48 * 3600000, // 2,000 agents/hour gives the 50k-player target a 25h cycle + outage margin
   SWEEP_CLOCK_SKEW_MS: 5 * 60000, // DB/app hosts may differ slightly; future stamps beyond this fail closed
   TIERS: [             // sequential by qualifying recruits; rate = actions/second for the agent bucket
@@ -5797,8 +5805,13 @@ export function effectiveCapoRecruits(count, sweptAt, now = Date.now()) {
 // The perk reader — null rate means "no license, use the base agent cadence". Monotone by
 // construction (TIERS is ascending), so more real recruits never reads as fewer perks.
 export function capoPerksOf(count) {
-  let out = { tier: null, rate: null, tapBonus: 0 };
-  for (const t of CAPO.TIERS) if (Number(count || 0) >= t.n) out = { tier: t.name, rate: t.rate, tapBonus: t.tapBonus };
+  let out = { tier: null, rate: null, tapBonus: 0, regenBonusBps: 0 };
+  for (let i = 0; i < CAPO.TIERS.length; i++) {
+    const t = CAPO.TIERS[i];
+    if (Number(count || 0) >= t.n) {
+      out = { tier: t.name, rate: t.rate, tapBonus: t.tapBonus, regenBonusBps: CAPO.REGEN_BONUS_BPS[i] || 0 };
+    }
+  }
   return out;
 }
 
@@ -5927,6 +5940,7 @@ export const ACTIVITY = {
     'cards', 'yardtale',                      // pen: energy; once a day
     'primetime',                              // capped at HAPPY_ROUNDS a night
     'numbers', 'trackbet',                    // the den's THROTTLED draws: one ticket/day, one bet/race/day
+    'convoy', 'casket', 'hustle',             // transit-clock convoy arrival, 8h casket trail, daily 3-stop hustle
   ],
   // DELIBERATELY ABSENT, each with its reason — this list is the audit trail for the wall above:
   //   dice, blackjack — the Madame comps their nerve, so they carry NO game throttle (verified).
@@ -5941,15 +5955,16 @@ export const ACTIVITY = {
   // scores but cannot be a static member of any one trade (counting it under a fixed track would be
   // a lie the gate then rewards).
   TRACK_OF: {
-    crime: 'larceny',
+    crime: 'larceny', casket: 'larceny',
     jump: 'muscle', shakedown: 'muscle', standover: 'muscle',
     fire: 'wetwork', shank: 'wetwork', duel: 'wetwork',
     cook: 'chemistry', deal: 'chemistry',
     boost: 'wheels', race: 'wheels',
     port: 'seamanship', piracy: 'seamanship',
-    score: 'scores', heist: 'scores',
+    score: 'scores', heist: 'scores', hustle: 'scores',
     bout: 'fists', exhibition: 'fists',
     cards: 'gambling', primetime: 'gambling', numbers: 'gambling', trackbet: 'gambling',
+    convoy: 'commerce',
   },
   // A floor purely to refuse dust rows (the ACTIVATION.MIN_OMR shape). NOT a cap and never a cap.
   MIN_SCORE: 25,

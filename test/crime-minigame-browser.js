@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
+import { CRIME_MINIGAME_MIN_LEVEL } from '../src/crime-minigame.js';
+import { PACING } from '../src/rules.js';
 
 assert(!process.env.DATABASE_URL, 'Crime browser verification uses disposable pg-mem.');
 process.env.INVITE_MODE = 'off'; process.env.RATE_LIMIT = 'off'; process.env.CLUE_DROP_P = '0';
@@ -25,11 +27,15 @@ try {
   const { token } = await api('POST', '/v1/auth/guest');
   await api('POST', '/v1/character', token, { name: 'Lock Browser Player' });
   const ch = (await app.pool.query("SELECT * FROM characters WHERE name='Lock Browser Player'")).rows[0];
+  const highRespect = (CRIME_MINIGAME_MIN_LEVEL - 1) ** 2 * PACING.LEVEL_DIVISOR;
+  let useHighRespect = false;
   const reset = async () => {
+    const targetRespect = useHighRespect ? highRespect : 0;
+    await app.pool.query('UPDATE characters SET respect=$2 WHERE id=$1', [ch.id, targetRespect]);
     // A full, valid pool stays stable when a read checkpoints lazy accrual.
     const { character } = await api('GET', '/v1/me', token);
     assert(character.maxNerve > 0, 'The fixture reads its actual nerve cap.');
-    await app.pool.query('UPDATE characters SET nerve=$2,cunning=200,speed=200,jail_until=NULL,street_action_at=NULL,last_accrued_at=$3 WHERE id=$1', [ch.id, character.maxNerve, new Date()]);
+    await app.pool.query('UPDATE characters SET respect=$4,nerve=$2,cunning=200,speed=200,jail_until=NULL,street_action_at=NULL,last_accrued_at=$3 WHERE id=$1', [ch.id, character.maxNerve, new Date(), targetRespect]);
   };
   await reset();
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -82,7 +88,7 @@ try {
       }
     } else assert.equal(await page.getByRole('region',{name:'Street Wire'}).count(),0,'Classic does not show the new console.');
   };
-  const job = () => page.locator('#tab-streets .noir-job-card .prime:enabled').first();
+  const job = () => page.locator('.prime[data-do="POST /v1/crimes/vaultjob"]:enabled').first();
   const dialog = page.locator('dialog.crime-minigame');
   const values = () => dialog.locator('[data-crime-sequence] [data-crime-value]').evaluateAll(nodes => nodes.map(node => Number(node.dataset.crimeValue)));
   const snapshot = async () => {
@@ -90,13 +96,24 @@ try {
     return { nerve: Number(row.nerve), cash: Number(row.cash), street: row.street_action_at };
   };
   await openStreets();
+  // Verify low-tier street jobs execute directly in 1 click without opening the lock modal.
+  const lowResp = page.waitForResponse(reply => reply.request().method() === 'POST' && new URL(reply.url()).pathname === '/v1/crimes/pick');
+  await page.locator('[data-do="POST /v1/crimes/pick"]:enabled').first().click();
+  assert.equal((await lowResp).status(), 200, 'Early street jobs submit directly in 1 click.');
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].minigame, undefined);
+
+  useHighRespect = true;
+  await reset();
+  await openStreets();
+  attempts.length = 0;
   const { character: baseline } = await api('GET', '/v1/me', token);
   const before = await snapshot();
   assert.equal(before.nerve, baseline.maxNerve, 'The no-spend baseline starts at the authoritative full nerve cap.');
   // Exercise the same normal accrual boundary that exposed the invalid old fixture.
   await app.pool.query('UPDATE characters SET last_accrued_at=$2 WHERE id=$1', [ch.id, new Date(Date.now() - 2000)]);
   const selectedJob = await job().getAttribute('data-do');
-  await page.locator(`#tab-streets .prime[data-do="${selectedJob}"]`).click(); await dialog.locator('[data-crime-begin]').waitFor();
+  await job().click(); await dialog.locator('[data-crime-begin]').waitFor();
   assert.equal(attempts.length, 0, 'Opening the required minigame cannot commit the crime.');
   assert.deepEqual(await snapshot(), before, 'Loading a lock spends no nerve or cash.');
   await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });

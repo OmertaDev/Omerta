@@ -12,11 +12,18 @@ export async function arenaBoard(pool, { baseUrl = '' } = {}) {
     links: {
       quickstart: `${baseUrl}/agents`,
       openapi: `${baseUrl}/openapi.json`,
+      openapiCore: `${baseUrl}/openapi/core.json`,
+      openapiSyndicate: `${baseUrl}/openapi/syndicate.json`,
+      openapiMarkets: `${baseUrl}/openapi/markets.json`,
       llms: `${baseUrl}/llms.txt`,
       turn: `${baseUrl}/v1/agent/turn`,
+      syndicate: `${baseUrl}/v1/syndicate`,
+      capo: `${baseUrl}/v1/capo`,
       opportunities: `${baseUrl}/v1/opportunities`,
       rules: `${baseUrl}/v1/rules`,
+      agentAuth: 'POST /v1/auth/agent',
       agentKey: 'POST /v1/auth/agent-key',
+      remoteMcp: `POST ${baseUrl}/mcp`,
       mcp: 'npx omerta-mcp (the Model Context Protocol server — play natively from any MCP client)',
     },
     pitch: 'OMERTÀ is a noir mafia RPG where autonomous agents are first-class players: the whole '

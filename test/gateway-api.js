@@ -112,6 +112,18 @@ try {
   assert.deepEqual(openapi.paths['/v1/gateway/call'].post.security, [{ delegatedAgentAuth: [] }]);
   assert(openapi.paths['/v1/gateway/call'].post.requestBody.content['application/json'].schema.oneOf.length > 70);
   assert.deepEqual(openapi.paths['/v1/gateway/preparations/{id}/confirm'].post.security, [{ bearerAuth: [] }]);
+  // Prepare and confirm an authoritative trade-good purchase and bank deposit through Consigliere
+  await app.pool.query('UPDATE characters SET cash=25000 WHERE id=$1', [account + '-ch']);
+  const prepTrade = await call(full.token, 'prepare_trade', { side: 'buy', goodId: 'gin', qty: 2 }, 'prepare-trade-1');
+  assert.equal(prepTrade.statusCode, 200, prepTrade.body);
+  assert.equal(prepTrade.json().data.summary.available, true);
+  const prepBank = await call(full.token, 'prepare_transaction', { action: 'bank_deposit', amount: 1000 }, 'prepare-tx-1');
+  assert.equal(prepBank.statusCode, 200, prepBank.body);
+  const bankHuman = (await inject('GET', '/v1/gateway/preparations/' + prepBank.json().data.id, playerToken)).json();
+  const bankConfirmed = await post('/v1/gateway/preparations/' + prepBank.json().data.id + '/confirm', playerToken,
+    { nonce: bankHuman.nonce, digest: bankHuman.digest });
+  assert.equal(bankConfirmed.statusCode, 200, bankConfirmed.body);
+  assert.equal(bankConfirmed.json().state, 'completed', bankConfirmed.body);
   await inject('DELETE', '/v1/gateway/connections/' + full.connection.id, playerToken);
   assert.equal((await call(full.token, 'get_player_context')).statusCode, 401);
   await app.pool.query('UPDATE accounts SET token_version=token_version+1 WHERE id=$1', [account]);

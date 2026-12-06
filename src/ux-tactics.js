@@ -11,6 +11,7 @@ import { portBoard } from './port.js';
 import { activeDecree } from './commission.js';
 import { accrue } from './accrual.js';
 import { itemEffectPreview } from './economy.js';
+import { crimeRequiresMinigame } from './crime-minigame.js';
 
 const amount = (value) => Number(value || 0);
 const remaining = (value, now = Date.now()) => value ? Math.max(0, Math.ceil((new Date(value).getTime() - now) / 1000)) : 0;
@@ -74,9 +75,11 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
     id: `${crime.id}:${ap.id}`, crimeId: crime.id, name: crime.name, approach: ap.id, approachName: ap.name,
     path: `/v1/crimes/${crime.id}`, body: { approach: ap.id }, tab: 'streets', minLevel: crime.lvl,
     cost: { nerve: crime.nerve, energy: 0, cash: 0 }, probability: threshold, threshold,
-    minigame: { required: true, kind: 'signal-lock', maxMistakes: 3,
+    minigame: { required: crimeRequiresMinigame(crime), kind: 'signal-lock', maxMistakes: 3,
       chanceMultipliers: [1, 0.85, 0.7, 0], challengePath: `/v1/crimes/${crime.id}/challenge?approach=${ap.id}`,
-      note: 'Shown odds require a perfect minigame. Each mistake reduces those odds by 15%; three mistakes fail the job.' },
+      note: crimeRequiresMinigame(crime)
+        ? 'Shown odds require a perfect minigame. Each mistake reduces those odds by 15%; three mistakes fail the job.'
+        : 'Starter street job executes directly without the signal-lock minigame.' },
     cooldown: { group: 'street', seconds: PACING.STREET_ACTION_CD_MS / 1000,
       readyAt: Date.now() + streetSeconds * 1000 },
     cashRange: { min: netTake(crime.cash[0]), upperBound: netTake(crime.cash[1]), conditional: 'Only on success; upper bound, not a guaranteed reward.' },

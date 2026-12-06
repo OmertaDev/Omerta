@@ -24,10 +24,13 @@ export function reconcileWorkerTransitions(before, after, { identity = {}, recei
     assert(equal(omit(a, ['balance', 'lifetime_funded']), omit(b, ['balance', 'lifetime_funded'])), 'Exchange funding changed another field');
     assert(equal(omit(tax, ['pool', 'last_buyback']), omit(nextTax, ['pool', 'last_buyback'])), 'Exchange funding changed another tax field');
     const pool = BigInt(exactSum([tax.pool])), take = pool * BigInt(EXCHANGE.FUND_BPS) / 10000n;
+    const burnBps = BigInt(EXCHANGE.BURN_BPS ?? (10000 - EXCHANGE.FUND_BPS));
+    const rawBurn = pool * burnBps / 10000n;
+    const burned = rawBurn > pool - take ? pool - take : rawBurn;
     assert(take > 0n, 'Exchange funding lacks a positive canonical carve');
     assert.equal(delta(a.balance, b.balance), String(take), 'Exchange balance differs from canonical tax carve');
     assert.equal(delta(a.lifetime_funded, b.lifetime_funded), String(take), 'Exchange lifetime funding differs');
-    assert.equal(delta(tax.pool, nextTax.pool), String(-take), 'Exchange tax source does not conserve');
+    assert.equal(delta(tax.pool, nextTax.pool), String(-(take + burned)), 'Exchange tax source does not conserve');
     assert.equal(Date.parse(nextTax.last_buyback), logicalAt, 'Exchange funding deadline differs from worker time');
     assert(logicalAt - Date.parse(tax.last_buyback) >= 12 * 3600000, 'Exchange funding repeated before deadline');
     result.exchange = true;
