@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { decodeFunctionData, keccak256, toHex, zeroAddress } from 'viem';
-import { validateMarketV2Manifest, planMarketV2, runMarketV2, marketV2Abi, marketV2PendingFees } from '../src/marketv2keeper.js';
+import { validateMarketV2Manifest, planMarketV2, runMarketV2, marketV2Abi, marketV2PendingFees } from '../src/marketv2keeper.ts';
 
 const address = n => `0x${n.toString(16).padStart(40, '0')}`;
 const hash = keccak256('0x60006000');

@@ -3,8 +3,8 @@ process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { BOXING, STABLE, RACES, PACING } from '../src/rules.js';
-import { sweepMainEvents } from '../src/boxing.js';
+import { BOXING, STABLE, RACES, PACING } from '../src/rules.ts';
+import { sweepMainEvents } from '../src/boxing.ts';
 
 const app = await buildServer();
 const pool = app.pool;

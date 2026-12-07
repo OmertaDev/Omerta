@@ -7,10 +7,10 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.SOCIAL_VERIFY_MODE = 'trust';
 
 import assert from 'node:assert';
-import { MISSIONS } from '../src/rules.js';
+import { MISSIONS } from '../src/rules.ts';
 const M4_OMR = MISSIONS.find((m) => m.id === 'm4').reward.omr;
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -115,7 +115,7 @@ const addsNoDrift = async (name, action, label) => {
 
 // ═══ FINDING (contract-board): post/cancel/expiry all keep the §10.4 escrow bucket exact ═══
 {
-  const { sweepExpiredBounties } = await import('../src/social.js');
+  const { sweepExpiredBounties } = await import('../src/social.ts');
   const escrowDrift = async () => (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'bounty escrow').drift;
   const P = await mk('Contractor P'); const T = await mk('Mark T');
   await seedCh(P.id, 'cash = 50000');

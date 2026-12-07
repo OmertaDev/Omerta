@@ -31,54 +31,54 @@
 // Run:  su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg -o '-p 5433 -k /tmp' start"
 //       DATABASE_URL='postgres://postgres@/wcost?host=/tmp&port=5433' node tools/workercost.js [players]
 import fs from 'node:fs';
-import { buildServer } from '../src/server.js';
-import { runBuyback, mergeLegacyPools, sweepTelemetry, runSeasonRollover } from '../src/worker.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepExpiredBounties, huntWanted, sweepContests } from '../src/social.js';
-import { sweepUncreditedFees } from '../src/fees.js';
-import { sweepGrandReferrals } from '../src/game.js';
-import { sweepSocialClaims, sweepCapoLicense } from '../src/growth.js';
-import { sweepUncreditedStore } from '../src/store.js';
-import { sweepPassStipends } from '../src/pass.js';
-import { sweepStaleHeists } from '../src/heists.js';
-import { sweepStaleBreaks } from '../src/pen.js';
-import { sweepStaleRaids, sweepUprisings } from '../src/world.js';
-import { sweepFamilyAggro, sweepNpcWars, sweepNpcAggression } from '../src/npcwar.js';
-import { sweepWire, sweepWireAlerts, sweepStandingWatches } from '../src/wire.js';
-import { sweepMarket } from '../src/market.js';
-import { sweepDiplomacy, sweepNpcDiplomacy } from '../src/diplomacy.js';
-import { settleProposals, sweepTickerBallot } from '../src/commission.js';
-import { sweepSecrets } from '../src/secrets.js';
-import { sweepRivals } from '../src/rivals.js';
-import { generateContactCalls, sweepCalls } from '../src/contacts.js';
-import { sweepFavors } from '../src/favors.js';
-import { sweepCrewInvites } from '../src/crew.js';
-import { sweepMentorOffers } from '../src/mentor.js';
-import { settlePrimeTime } from '../src/primetime.js';
-import { sweepPush } from '../src/push.js';
-import { sweepDispatch } from '../src/dispatch.js';
-import { spawnNpcConvoys, despawnArrivedNpc, sweepConvoyHauls } from '../src/convoy.js';
-import { runPopulation, runResidentBehaviour } from '../src/population.js';
-import { sweepLaw } from '../src/law.js';
-import { sweepLoans } from '../src/loans.js';
-import { sweepAuctions, sweepConsignments } from '../src/auction.js';
-import { sweepMainEvents, enforceBeltDefense } from '../src/boxing.js';
-import { sweepTournaments, sweepTrackEntries, sweepFuturity } from '../src/casino.js';
-import { stampFairness } from '../src/fairness.js';
-import { sweepRingTables } from '../src/ring.js';
-import { sweepGrandPrix } from '../src/races.js';
-import { sweepStakes } from '../src/stable.js';
-import { openAuction, closeExpired, runDeskInvariants } from '../src/desk.js';
-import { archiverHealth } from '../src/dbhealth.js';
-import { runVigInvariants } from '../src/vig.js';
-import { carveExchange, payFamilyYield, runExchangeInvariants } from '../src/exchange.js';
-import { runRouterInvariants } from '../src/router.js';
-import { runFamilyBuybackInvariants } from '../src/community.js';
-import { runBondInvariants } from '../src/bonds.js';
-import { runCityLeg, runBankInvariants } from '../src/bank.js';
-import { runTreasuryInvariants } from '../src/treasury.js';
-import { runDexBotInvariants } from '../src/dexbot.js';
-import { reclaimExpiredVouchers, sweepReimports, sweepDeedReimports, sweepDeedVouchers } from '../src/chain.js';
+import { buildServer } from '../src/server.ts';
+import { runBuyback, mergeLegacyPools, sweepTelemetry, runSeasonRollover } from '../src/worker.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepExpiredBounties, huntWanted, sweepContests } from '../src/social.ts';
+import { sweepUncreditedFees } from '../src/fees.ts';
+import { sweepGrandReferrals } from '../src/game.ts';
+import { sweepSocialClaims, sweepCapoLicense } from '../src/growth.ts';
+import { sweepUncreditedStore } from '../src/store.ts';
+import { sweepPassStipends } from '../src/pass.ts';
+import { sweepStaleHeists } from '../src/heists.ts';
+import { sweepStaleBreaks } from '../src/pen.ts';
+import { sweepStaleRaids, sweepUprisings } from '../src/world.ts';
+import { sweepFamilyAggro, sweepNpcWars, sweepNpcAggression } from '../src/npcwar.ts';
+import { sweepWire, sweepWireAlerts, sweepStandingWatches } from '../src/wire.ts';
+import { sweepMarket } from '../src/market.ts';
+import { sweepDiplomacy, sweepNpcDiplomacy } from '../src/diplomacy.ts';
+import { settleProposals, sweepTickerBallot } from '../src/commission.ts';
+import { sweepSecrets } from '../src/secrets.ts';
+import { sweepRivals } from '../src/rivals.ts';
+import { generateContactCalls, sweepCalls } from '../src/contacts.ts';
+import { sweepFavors } from '../src/favors.ts';
+import { sweepCrewInvites } from '../src/crew.ts';
+import { sweepMentorOffers } from '../src/mentor.ts';
+import { settlePrimeTime } from '../src/primetime.ts';
+import { sweepPush } from '../src/push.ts';
+import { sweepDispatch } from '../src/dispatch.ts';
+import { spawnNpcConvoys, despawnArrivedNpc, sweepConvoyHauls } from '../src/convoy.ts';
+import { runPopulation, runResidentBehaviour } from '../src/population.ts';
+import { sweepLaw } from '../src/law.ts';
+import { sweepLoans } from '../src/loans.ts';
+import { sweepAuctions, sweepConsignments } from '../src/auction.ts';
+import { sweepMainEvents, enforceBeltDefense } from '../src/boxing.ts';
+import { sweepTournaments, sweepTrackEntries, sweepFuturity } from '../src/casino.ts';
+import { stampFairness } from '../src/fairness.ts';
+import { sweepRingTables } from '../src/ring.ts';
+import { sweepGrandPrix } from '../src/races.ts';
+import { sweepStakes } from '../src/stable.ts';
+import { openAuction, closeExpired, runDeskInvariants } from '../src/desk.ts';
+import { archiverHealth } from '../src/dbhealth.ts';
+import { runVigInvariants } from '../src/vig.ts';
+import { carveExchange, payFamilyYield, runExchangeInvariants } from '../src/exchange.ts';
+import { runRouterInvariants } from '../src/router.ts';
+import { runFamilyBuybackInvariants } from '../src/community.ts';
+import { runBondInvariants } from '../src/bonds.ts';
+import { runCityLeg, runBankInvariants } from '../src/bank.ts';
+import { runTreasuryInvariants } from '../src/treasury.ts';
+import { runDexBotInvariants } from '../src/dexbot.ts';
+import { reclaimExpiredVouchers, sweepReimports, sweepDeedReimports, sweepDeedVouchers } from '../src/chain.ts';
 
 if (!process.env.DATABASE_URL) {
   console.error('workercost needs real Postgres — pg-mem is a different planner and disagrees about\n' +
@@ -178,7 +178,7 @@ const INLINE = [
   ['idempotency prune (completed)', "DELETE FROM idempotency WHERE status <> 0 AND created_at < now() - interval '24 hours'", null],
   ['idempotency prune (orphan reservations)', "DELETE FROM idempotency WHERE status = 0 AND created_at < now() - interval '7 days'", null],
 ];
-const workerSrc = fs.readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+const workerSrc = fs.readFileSync(new URL('../src/worker.ts', import.meta.url), 'utf8');
 for (const [label, sql] of INLINE) {
   if (!workerSrc.includes(sql)) {
     console.error(`restatement rotted: '${label}' times a statement the tick no longer runs:\n  ${sql}`);

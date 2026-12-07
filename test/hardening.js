@@ -16,11 +16,11 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import zlib from 'node:zlib';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants, alertDrift } from '../src/invariants.js';
-import { runSeasonRollover } from '../src/worker.js';
-import { deadlockToRetry as G_deadlockToRetry, withCharacterRead } from '../src/game.js';
-import { CONTACTS, contactRankOf, contactStandingOf } from '../src/rules.js';
-import * as Ops from '../src/ops.js';
+import { runLedgerInvariants, alertDrift } from '../src/invariants.ts';
+import { runSeasonRollover } from '../src/worker.ts';
+import { deadlockToRetry as G_deadlockToRetry, withCharacterRead } from '../src/game.ts';
+import { CONTACTS, contactRankOf, contactStandingOf } from '../src/rules.ts';
+import * as Ops from '../src/ops.ts';
 
 // audit (process): the two codices (canonical docs/WIKI.md + served public/wiki.html) drifted — a
 // system landed in one but not the other. This drift-detector fails if a system this audit re-synced
@@ -308,7 +308,7 @@ assert(Array.isArray(ov.top.players) && Array.isArray(ov.top.gangs), 'overview c
 // line must quote MINT_TRANCHES[0] — asserted against the TABLE, not against mintTierOf (a broken
 // helper that always returned the last row would satisfy a helper-vs-helper comparison).
 {
-  const { MINT_TRANCHES } = await import('../src/rules.js');
+  const { MINT_TRANCHES } = await import('../src/rules.ts');
   assert(typeof ov.mintTier.minted === 'number' && ov.mintTier.minted < MINT_TRANCHES[0].through,
     'the fixture mints fewer identities than tier 1 holds — the precondition for the next assert');
   assert.equal(ov.mintTier.tier, 1, 'the tier line reads tier 1 for a tier-1 minted count');
@@ -498,7 +498,7 @@ assert(!('/arena' in oa.paths), 'the /arena HTML page is a human doc, excluded f
 // car/boat/drug/gun/vest/good, so on a checkout with the art present nearly all of these are photos —
 // but the test accepts EITHER shape per id, because the route's contract is "an image, never a 500",
 // not "these exact bytes", and a fresh clone without the jpgs must still pass. ──
-const { CARS: ARC, PORT: ARP, DRUGS: ARD, GUNS: ARG, VESTS: ARV, GOODS: ARGD } = await import('../src/rules.js');
+const { CARS: ARC, PORT: ARP, DRUGS: ARD, GUNS: ARG, VESTS: ARV, GOODS: ARGD } = await import('../src/rules.ts');
 const artCats = { car: ARC, boat: ARP.BOATS, drug: ARD, gun: ARG, vest: ARV, good: ARGD };
 let artCount = 0, photoCount = 0;
 for (const [kind, list] of Object.entries(artCats)) {
@@ -809,7 +809,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
   await pool.query(
     `INSERT INTO characters (id, account_id, name, is_npc, season, respect, cash, muscle, cunning, speed, loc, health, energy, nerve)
      VALUES ($1,$2,'Old Mo the Grocer',true,0,1000,40000,10,10,10,'canal',100,50,10)`, [npcId, npcAcct]);
-  const { generateContactCalls, sweepCalls } = await import('../src/contacts.js');
+  const { generateContactCalls, sweepCalls } = await import('../src/contacts.ts');
   // no contact → no call (a stranger's grocer never rings you)
   r = await generateContactCalls(pool, { characterId: A.id, npcCharacterId: npcId, kind: 'freight', goodId: 'gin', qty: 2 });
   assert.equal(r.placed, 0, 'a contact you have not met never calls');
@@ -1026,7 +1026,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
     // (4) verifyPostUp semantics: transient ≠ definitive (an outage must NEVER read as "post gone")
     process.env.SOCIAL_VERIFY_MODE = 'live';
     process.env.X_BEARER_TOKEN = 'bearer-test';
-    const { verifyPostUp, verifySocial } = await import('../src/verify.js');
+    const { verifyPostUp, verifySocial } = await import('../src/verify.ts');
     const postUrl = 'https://x.com/who/status/12345678901234';
     const errOf = async (fn) => { try { await fn(); return null; } catch (e) { return e.code; } };
     const boundAcct = (await pool.query("SELECT id FROM accounts WHERE auth_provider='x' AND auth_subject='888'")).rows[0];
@@ -1148,7 +1148,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
 // either and nobody could tell. These assertions pin BOTH directions — an outage must be legible as an
 // outage, and a real bug must NOT be laundered into a reassuring "try again shortly".
 {
-  const { isDbDown } = await import('../src/dbhealth.js');
+  const { isDbDown } = await import('../src/dbhealth.ts');
   // the shapes node-pg actually produces when Postgres is gone
   for (const e of [
     Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:5432'), { code: 'ECONNREFUSED' }),
@@ -1281,7 +1281,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
   // that event, so no behavioural test here can reach the real code path — but a defect that kills the
   // process on every database bounce is worth a guard against silent deletion even so. The real proof
   // is the stop/start probe against Postgres; this is the tripwire.
-  const dbSrc = readFileSync(new URL('../src/db.js', import.meta.url), 'utf8');
+  const dbSrc = readFileSync(new URL('../src/db.ts', import.meta.url), 'utf8');
   assert(/pool\.on\(\s*['"]error['"]/.test(dbSrc),
     "src/db.js must attach a pool 'error' handler — without it a database restart kills the process");
 }
@@ -1337,10 +1337,11 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
 // serving perfectly while the ability to RESTORE it rots — invisible from inside the game, and on
 // 2026-07-25 invisible to the founder too (twice in one day, evidence only in the host's log stream).
 {
-  const { archiverHealth } = await import('../src/dbhealth.js');
-  // pg-mem has no pg_stat_archiver — the dev default must read as "can't see it", never as broken
+  const { archiverHealth } = await import('../src/dbhealth.ts');
   const dev = await archiverHealth(pool);
-  assert(dev.state === 'unsupported', `a database without pg_stat_archiver reports unsupported, got ${dev.state}`);
+  assert(['off', 'unsupported'].includes(dev.state), `dev database reports off or unsupported, got ${dev.state}`);
+  const noArchiver = await archiverHealth({ query: async () => { const e = new Error('missing'); e.code = '42P01'; throw e; } });
+  assert.equal(noArchiver.state, 'unsupported', 'a database without pg_stat_archiver reports unsupported');
 
   const fake = (rows) => ({ query: async () => ({ rows }) });
   const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString();
@@ -1511,7 +1512,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
   // 6. (red-team) The guard only protects a route that actually PASSES it. Three read routes were
   //    handing their board the raw `pool` instead — statically write-free, so no bug, but entirely
   //    outside the guard. A source-level tripwire, because that is a wiring mistake, not a runtime one.
-  const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8').split('\n');
+  const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8').split('\n');
   const leaks = [];
   for (let i = 0; i < server.length; i++) {
     const m = /app\.get\('([^']+)'/.exec(server[i]);
@@ -1546,7 +1547,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
 // payload of `{alert, failed}` meant a correctly-configured webhook delivered NOTHING, silently, forever.
 // This is the whole silent-failure class the drift monitor exists to catch, aimed at the monitor itself.
 {
-  const { webhookText } = await import('../src/invariants.js');
+  const { webhookText } = await import('../src/invariants.ts');
   const split = webhookText('split', [{ name: 'chain parity', mismatches: [
     { what: 'OmertaBond.polBps', onchain: 7500, backend: 6500 },
     { what: 'OmertaFees.mintFee', onchain: '5000000000000000', backend: '3000000000000000' },
@@ -1711,7 +1712,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
     finally { globalThis.fetch = realFetch; delete process.env.INVARIANT_WEBHOOK_URL; }
     assert(opts && opts.signal instanceof AbortSignal,
       'the drift-alarm webhook fetch carries an AbortSignal timeout — a hung endpoint must not hold the sweep');
-    for (const [f, what] of [['../src/citywire.js', 'city wire'], ['../src/dispatch.js', 'email dispatch']]) {
+    for (const [f, what] of [['../src/citywire.ts', 'city wire'], ['../src/dispatch.ts', 'email dispatch']]) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8');
       assert(/AbortSignal\.timeout\(/.test(src), `${what} fetch carries an AbortSignal timeout (source tripwire)`);
     }
@@ -1724,13 +1725,13 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
   // helper actually CONSULTS it — is a labelled source tripwire, since a real full-buffer socket
   // cannot be manufactured through pg-mem + inject.
   {
-    const { wsSendable, WS_MAX_BUFFER } = await import('../src/server.js');
+    const { wsSendable, WS_MAX_BUFFER } = await import('../src/server.ts');
     assert(WS_MAX_BUFFER > 0, 'WS_MAX_BUFFER is a positive bound');
     assert(wsSendable({ bufferedAmount: 0 }) === true, 'an empty socket buffer is sendable');
     assert(wsSendable({ bufferedAmount: WS_MAX_BUFFER - 1 }) === true, 'just under the bound is sendable');
     assert(wsSendable({ bufferedAmount: WS_MAX_BUFFER }) === false, 'AT the bound the event is dropped, not queued');
     assert(wsSendable({}) === true && wsSendable(undefined) === false, 'missing bufferedAmount → sendable; missing socket → not');
-    const srvSrc = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+    const srvSrc = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
     assert(/wsSendable\(socket\)/.test(srvSrc), 'the WS send helper consults wsSendable (source tripwire)');
   }
 
@@ -1745,7 +1746,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
     assert.equal(row.app_version, pkgVer, 'the stamp carries the build version that applied the schema');
     assert(/^[0-9a-f]{16}$/.test(row.schema_sha), 'the stamp carries the schema content hash');
     // the rollback guard: a stored version NEWER than this build is warned about and NOT overwritten
-    const { stampSchema } = await import('../src/db.js');
+    const { stampSchema } = await import('../src/db.ts');
     await pool.query("UPDATE schema_meta SET app_version='999.0.0' WHERE id=1");
     const res = await stampSchema(pool);
     assert(res.rolledBack === true, 'an older build recognises a newer stamp as a rollback in progress');
@@ -1759,7 +1760,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
   // the four funnel types feed funnelStats' lifetime tallies. Blanket retention here would silently
   // drift a §10.4 check months later — the exact class this suite exists to pin.
   {
-    const { sweepTelemetry, TELEMETRY_KEEP_EVENTS } = await import('../src/worker.js');
+    const { sweepTelemetry, TELEMETRY_KEEP_EVENTS } = await import('../src/worker.ts');
     assert(TELEMETRY_KEEP_EVENTS.includes('death'), "'death' is on the keep-list — invariants.js sums it forever");
     assert(TELEMETRY_KEEP_EVENTS.includes('first_week_step'), 'the funnel analytics are on the keep-list');
     const old = new Date(Date.now() - 200 * 86400000);
@@ -1794,8 +1795,8 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
 // DRIVEN through the real `startWorkerWatch`, not a copy: the returned `check` is the same predicate
 // the interval runs. Driven rather than slept through, so no wall clock decides whether it passes.
 {
-  const { startWorkerWatch } = await import('../src/server.js');
-  const { webhookText } = await import('../src/invariants.js');
+  const { startWorkerWatch } = await import('../src/server.ts');
+  const { webhookText } = await import('../src/invariants.ts');
   const sent = [];
   const alert = async (_pool, failed, kind) => { sent.push({ failed, kind }); };
   // everyMs deliberately enormous: the interval must never fire during the test, so every result

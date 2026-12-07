@@ -8,7 +8,7 @@
 //
 //   node tools/econ-sim.js            # console summary
 //   node tools/econ-sim.js --json     # also writes econ-sim.json for the chart artifact
-import { CRIMES, RACKETS, ASSETS, MISSIONS, CONSTANTS, levelOf, rankIdxOf } from '../src/rules.js';
+import { CRIMES, RACKETS, ASSETS, MISSIONS, CONSTANTS, levelOf, rankIdxOf } from '../src/rules.ts';
 
 const HOUR = 60; // minutes
 const avg = (lo, hi) => (lo + hi) / 2;

@@ -2,7 +2,7 @@
 // bounded discovery, actual NFT custody and the closed controller calls.
 import assert from 'node:assert/strict';
 import { decodeEventLog, decodeFunctionData, encodeAbiParameters, encodeEventTopics, keccak256, parseAbi, parseAbiParameters, zeroAddress } from 'viem';
-import { planLiquidityActions, readLiquiditySnapshot, validateLiquidityManifest } from '../src/liquiditykeeper.js';
+import { planLiquidityActions, readLiquiditySnapshot, validateLiquidityManifest } from '../src/liquiditykeeper.ts';
 
 const a=(n)=>`0x${n.toString(16).padStart(40,'0')}`;
 const CODE='0x60006000',HASH=keccak256(CODE),BLOCK=`0x${'ab'.repeat(32)}`,TX=`0x${'cd'.repeat(32)}`,ETH=10n**18n;

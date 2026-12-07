@@ -7,8 +7,8 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { ESTATE, estateTierOf } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { ESTATE, estateTierOf } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -186,7 +186,7 @@ assert(r.body.collector && r.body.collector.sunk > 0, 'the Collector legend has 
 assert.equal(r.body.collector.sunk, r.body.spent, 'the Collector legend == every $OMR the estate sank (bumped in lockstep)');
 assert(r.body.collector.rank, 'with a derived Collector rank');
 // the collectors board (survives-death legend) ranks the account + crowns the Patron
-const { collectorLeaderboard } = await import('../src/estate.js');
+const { collectorLeaderboard } = await import('../src/estate.ts');
 const clb = await collectorLeaderboard(pool);
 assert(clb.collectors.some((c) => c.steward === heir.name && c.sunk > 0 && c.rank), 'the heir tops the collectors board with a rank — the legend survived the estate\'s death');
 assert(clb.patron && clb.patron.sunk > 0, 'the Patron of the Season is crowned by this-season spend');

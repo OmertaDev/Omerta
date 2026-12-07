@@ -22,10 +22,10 @@ process.env.SEASON_PHASE = process.env.SEASON_PHASE || 'long_game';
 process.env.SHOOT_CD_MS = '0';
 import assert from 'node:assert';
 import { completeCrimeMinigame } from './crime-minigame-client.js';
-import { buildServer } from '../src/server.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
-import { runBuyback } from '../src/worker.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { buildServer } from '../src/server.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
+import { runBuyback } from '../src/worker.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 import { CRIMES, GUNS, CONSTANTS, M3, LOAN, btkOf,
          WORLD_NPCS, WORLD, BOXING, TERRITORY_RACKETS, TERRITORY_TYPES, territoryBuildCost,
          frontierTributePerHr, liberationCost, worldNpcOf, SPEAKEASY, PEN, RACES,
@@ -34,7 +34,7 @@ import { CRIMES, GUNS, CONSTANTS, M3, LOAN, btkOf,
          EXCHANGE, ESTATE, WIRE, GANG_SEALS, FOUNDATION, RIVALS, RACKETS, ASSETS, M4, DRUGS,
          MADE, MADE_LADDER, ACCESS_STAKE, OPERATIONS, opSlotsOf, SOV, DESK_AUCTION,
          TREASURY, STORE, SELL_TAX, BONDS, MISSIONS, DEEDS,
-         firstsCatalog, LIMITED_RUNS, LIMITED_RUN_P, SHIPMENT, shipmentCityCap, carVal, CASINO } from '../src/rules.js';
+         firstsCatalog, LIMITED_RUNS, LIMITED_RUN_P, SHIPMENT, shipmentCityCap, carVal, CASINO } from '../src/rules.ts';
 
 // Synthetic adult identity for throwaway harness signups; the real age gate remains enabled.
 const SYNTHETIC_ADULT_BIRTH_DATE = '1990-01-01';

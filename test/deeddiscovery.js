@@ -1,11 +1,11 @@
 // Server-authoritative primary issuance; no browser flag or atlas click awards property.
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { withCharacter } from '../src/game.js';
-import { claimDeed } from '../src/deeds.js';
-import { DEED_BUILDINGS } from '../src/deedbuildings.js';
-import { DEED_DISCOVERY, deedDiscoveryBoard, investigateDeed, deedInvestigationRoute } from '../src/deeddiscovery.js';
-import { PACING } from '../src/rules.js';
+import { withCharacter } from '../src/game.ts';
+import { claimDeed } from '../src/deeds.ts';
+import { DEED_BUILDINGS } from '../src/deedbuildings.ts';
+import { DEED_DISCOVERY, deedDiscoveryBoard, investigateDeed, deedInvestigationRoute } from '../src/deeddiscovery.ts';
+import { PACING } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -47,7 +47,7 @@ try {
   assert.equal(fresh.reason, 'level');
   assert.equal(fresh.primaryClaimed, false);
   assert(fresh.buildings.every(lot => !lot.canClaim && !lot.canInvestigate));
-  assert.equal((await pool.query('SELECT COUNT(*) n FROM street_deed_discoveries')).rows[0].n, 0,
+  assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM street_deed_discoveries')).rows[0].n), 0,
     'read-only discovery board creates no progress');
   await assert.rejects(investigate(a, building.id), error => error.code === 'level');
   await pool.query('UPDATE characters SET respect=$2,loc=$3,energy=100,cash=100000 WHERE account_id=$1',
@@ -84,7 +84,7 @@ try {
   assert.equal(first.steps, 1, 'client completion flags cannot advance more than one server step');
   assert.equal(first.qualified, false);
   assert.equal(first.energySpent, 5);
-  assert.equal((await pool.query('SELECT COUNT(*) n FROM street_deed_building_assignments')).rows[0].n, 0,
+  assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM street_deed_building_assignments')).rows[0].n), 0,
     'investigation does not reserve the global building');
   await assert.rejects(investigate(a, building.id), error => error.code === 'deed_action',
     'repeating the first click cannot advance the next objective');
@@ -131,7 +131,7 @@ try {
   await assert.rejects(investigate(a, building.id), error => error.code === 'deed_discovered');
   const won = await claim(a, building.id, 'Discovered House');
   assert.equal(won.building.id, building.id);
-  assert.equal((await pool.query('SELECT issued FROM street_deed_supply')).rows[0].issued, 1);
+  assert.equal(Number((await pool.query('SELECT issued FROM street_deed_supply')).rows[0].issued), 1);
   const receipt = (await pool.query('SELECT * FROM street_deed_primary_claims WHERE account_id=$1', [a.account_id])).rows[0];
   assert.equal(receipt.building_id, building.id);
   assert.equal(receipt.source, 'exploration');
@@ -141,7 +141,7 @@ try {
   await assert.rejects(claim(a, DEED_BUILDINGS[1].id, 'Another House'), error => error.code === 'deed_primary_claimed',
     'selling, extracting or removing a deed never refreshes primary eligibility');
   await assert.rejects(investigate(a, DEED_BUILDINGS[1].id), error => error.code === 'deed_primary_claimed');
-  assert.equal((await pool.query('SELECT issued FROM street_deed_supply')).rows[0].issued, 1);
+  assert.equal(Number((await pool.query('SELECT issued FROM street_deed_supply')).rows[0].issued), 1);
   await pool.query('UPDATE characters SET alive=false WHERE id=$1', [a.id]);
   await assert.rejects(investigateDeed({ ...a, alive: false }, { buildingId: DEED_BUILDINGS[1].id }, pool),
     error => error.code === 'no_character');

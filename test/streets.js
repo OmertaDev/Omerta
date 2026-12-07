@@ -15,8 +15,8 @@
 // handing it the request's own write-refusing client is stricter than the route it mirrors.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { STREETS_BOARDS, marketPrices } from '../src/streets.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { STREETS_BOARDS, marketPrices } from '../src/streets.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

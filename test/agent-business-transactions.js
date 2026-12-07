@@ -1,9 +1,9 @@
 // Actual AgentAct front spending. Native-only assertions prove rollback after a partial upkeep write.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { businessTierOf, energyCapOf, levelOf, nerveCapOf } from '../src/rules.js';
-import { payBusinessUpkeep, upkeepOwed, upkeepPerHr } from '../src/business.js';
-import { withCharacter } from '../src/game.js';
+import { businessTierOf, energyCapOf, levelOf, nerveCapOf } from '../src/rules.ts';
+import { payBusinessUpkeep, upkeepOwed, upkeepPerHr } from '../src/business.ts';
+import { withCharacter } from '../src/game.ts';
 
 const postgres = process.argv.includes('--postgres');
 const schema = `agent_business_${crypto.randomBytes(12).toString('hex')}`;

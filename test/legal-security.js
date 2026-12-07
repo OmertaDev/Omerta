@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { disableModalTracking } from '../tools/walletconnect-privacy.mjs';
-import { buildServer } from '../src/server.js';
-import { legalReadiness } from '../src/legal.js';
-import { preflight } from '../src/preflight.js';
-import { digestConfigured } from '../src/dispatch.js';
-import { PATH_QUIZ_QUESTIONS } from '../src/path-funnel.js';
+import { buildServer } from '../src/server.ts';
+import { legalReadiness } from '../src/legal.ts';
+import { preflight } from '../src/preflight.ts';
+import { digestConfigured } from '../src/dispatch.ts';
+import { PATH_QUIZ_QUESTIONS } from '../src/path-funnel.ts';
 
 const profile = {
   LEGAL_OPERATOR_NAME: 'Test Operator <script>', LEGAL_POSTAL_ADDRESS: '123 Test Street, Example City',

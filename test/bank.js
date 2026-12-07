@@ -1,5 +1,5 @@
 // THE CITY LEG — the Bank's profit buys $OMR and the players who PLAY receive it.
-// (`omerta-bank-protocol-design.md` §4.1–§4.3; `src/bank.js`.)
+// (`omerta-bank-protocol-design.md` §4.1–§4.3; `src/bank.ts`.)
 //
 // The assertions here are aimed at the four ways this could go wrong, not at the happy path:
 //
@@ -23,10 +23,10 @@ process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { ACTIVITY, activityScore, dayOf } from '../src/rules.js';
-import * as Bank from '../src/bank.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runVigInvariants } from '../src/vig.js';
+import { ACTIVITY, activityScore, dayOf } from '../src/rules.ts';
+import * as Bank from '../src/bank.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runVigInvariants } from '../src/vig.ts';
 
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
 

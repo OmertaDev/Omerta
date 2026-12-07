@@ -15,9 +15,9 @@
 //     property for every board that IS — a claim about all fifteen, not a comment about one.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { HOME_BOARDS } from '../src/home.js';
-import { runBoards } from '../src/aggregate.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { HOME_BOARDS } from '../src/home.ts';
+import { runBoards } from '../src/aggregate.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

@@ -22,9 +22,9 @@ import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
 import { MADE, MADE_LADDER, madeRungIdx, ACCESS_STAKE, CASINO, DESK, recyclesToDesk, estateTierOf, SPEAKEASY,
   BUSINESSES, PACING, businessTierOf, isMade, MISSIONS, CONSTANTS, CARS, TRIMS, MINT_TRANCHES,
-  mintTierOf } from '../src/rules.js';
-import { upkeepBps } from '../src/business.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+  mintTierOf } from '../src/rules.ts';
+import { upkeepBps } from '../src/business.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -328,7 +328,7 @@ assert.notEqual((await call('POST', '/v1/garage/boost', { token: holder.token })
 // upgrades), and the whole thing moves ZERO currency (no ledger rows — the lock changes what the
 // ladder READS, never the balance). The no-loot-shield wall lives in test/social.js, where a locked
 // holder is really killed and the committed rate still lands.
-const { STAKE_LOCKS, effectiveStake, stakeLockActive } = await import('../src/rules.js');
+const { STAKE_LOCKS, effectiveStake, stakeLockActive } = await import('../src/rules.ts');
 const vera = await mk('Vera Vow');
 const veraAgentKey = await call('POST', '/v1/auth/agent-key', { token: vera.token });
 assert.equal(veraAgentKey.code, 200, 'an agent key does not narrow the gameplay staking surface');

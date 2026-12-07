@@ -11,10 +11,10 @@ if (process.env.DATABASE_URL) {
   assert.ok(['localhost', '127.0.0.1'].includes(url.hostname));
   assert.equal(url.pathname, '/omerta_liquidity_policy_test', 'use the dedicated disposable database');
 }
-const { makeDb } = await import('../src/db.js');
-const { buildLiquidityPlanningContext: observe, refreshLiquidityObservation: refresh, ensureDailyBondOffering: offer } = await import('../src/liquiditypolicy.js');
-const { setBondOffering } = await import('../src/bonds.js');
-const { dayOf } = await import('../src/rules.js');
+const { makeDb } = await import('../src/db.ts');
+const { buildLiquidityPlanningContext: observe, refreshLiquidityObservation: refresh, ensureDailyBondOffering: offer } = await import('../src/liquiditypolicy.ts');
+const { setBondOffering } = await import('../src/bonds.ts');
+const { dayOf } = await import('../src/rules.ts');
 async function withPinnedManifest(manifest, run) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omerta-liquidity-policy-fixture-'));
   const file = path.join(dir, 'manifest.json'), bytes = JSON.stringify(manifest);

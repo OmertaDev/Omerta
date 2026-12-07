@@ -4,7 +4,7 @@
 // and the whole read moves no value.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const call = async (method, url, { token, body } = {}) => {

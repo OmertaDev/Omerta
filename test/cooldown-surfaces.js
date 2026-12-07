@@ -4,7 +4,7 @@ process.env.JWT_SECRET = 'test-street-cooldown-surfaces';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildServer } from './server-fixture.js';
-import { SYSTEMS, systemEligibility } from '../src/explore.js';
+import { SYSTEMS, systemEligibility } from '../src/explore.ts';
 
 const crimeSystem = SYSTEMS.find((entry) => entry.eligibility === 'always');
 const ctx = { ch: { nerve: 50, cash: 0 }, level: 1, acct: {}, owned: {}, live: {} };

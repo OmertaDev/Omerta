@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Pool } from 'pg';
-import * as auth from '../src/auth.js';
+import * as auth from '../src/auth.ts';
 
 assert(process.env.AGENT_ONBOARDING_TEST_DATABASE_URL, 'Explicit AGENT_ONBOARDING_TEST_DATABASE_URL required');
 const endpoint = new URL(process.env.AGENT_ONBOARDING_TEST_DATABASE_URL);
@@ -31,7 +31,7 @@ try {
 
   // Independent module instances have independent process-local recovery queues.
   // Hold both missing-row lookups until both contenders have observed no mapping.
-  const other = await import('../src/auth.js?agent-onboarding-pg-race');
+  const other = await import('../src/auth.ts?agent-onboarding-pg-race');
   let arrived = 0;
   let release;
   const barrier = new Promise(resolve => { release = resolve; });

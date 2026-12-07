@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {validateMarketV2Manifest} from '../src/marketv2keeper.js';
+import {validateMarketV2Manifest} from '../src/marketv2keeper.ts';
 import {loadEthReadinessCandidate} from './eth-rewards-readiness.js';
 const requireThat=(value,reason)=>{if(!value)throw Error(reason);};
 const amount=value=>{requireThat(/^[1-9]\d*$/.test(String(value??'')),'positive_upkeep_threshold_required');return BigInt(value);};

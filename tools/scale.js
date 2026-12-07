@@ -55,11 +55,11 @@ if (!process.env.DATABASE_URL) process.env.SEASON_PHASE = process.env.SEASON_PHA
 // Real PostgreSQL runs use the production calendar: startup correctly rejects
 // test-only season overrides. Do not bypass that guard to run a release proof.
 import assert from 'node:assert';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 import { completeCrimeMinigame } from './crime-minigame-client.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runPopulation, runResidentBehaviour } from '../src/population.js';
-import { HEIST_JOBS } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runPopulation, runResidentBehaviour } from '../src/population.ts';
+import { HEIST_JOBS } from '../src/rules.ts';
 
 const PLAYERS = Number(process.env.SCALE_PLAYERS || 36);
 const DAYS = Number(process.env.SCALE_DAYS || 5);

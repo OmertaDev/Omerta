@@ -19,39 +19,39 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { M4, RIVALS } from '../src/rules.js';
+import { M4, RIVALS } from '../src/rules.ts';
 
 // every sweep the worker actually calls, with the module it lives in. Kept in step with
 // src/worker.js's imports — a new sweep added there without a line here is the gap this file exists
 // to close, and `test/docs.js`/the reader could later assert the two lists agree.
-import { sweepDiplomacy } from '../src/diplomacy.js';
-import { sweepRivals } from '../src/rivals.js';
-import { capoBoard, sweepCapoLicense, sweepSocialClaims } from '../src/growth.js';
-import { sweepGrandReferrals } from '../src/game.js';
-import { sweepStaleRaids, sweepUprisings } from '../src/world.js';
-import { sweepUncreditedFees } from '../src/fees.js';
-import { sweepUncreditedStore } from '../src/store.js';
-import { sweepMarket } from '../src/market.js';
-import { sweepLoans } from '../src/loans.js';
-import { sweepAuctions, sweepConsignments } from '../src/auction.js';
-import { sweepLaw } from '../src/law.js';
-import { sweepFavors } from '../src/favors.js';
-import { sweepSecrets } from '../src/secrets.js';
-import { sweepCalls, generateContactCalls } from '../src/contacts.js';
-import { sweepConvoyHauls } from '../src/convoy.js';
-import { sweepWire, sweepWireAlerts, sweepStandingWatches } from '../src/wire.js';
-import { sweepStaleHeists } from '../src/heists.js';
-import { sweepStaleBreaks } from '../src/pen.js';
-import { sweepPassStipends } from '../src/pass.js';
-import { sweepMainEvents } from '../src/boxing.js';
-import { sweepTournaments, sweepTrackEntries, sweepFuturity } from '../src/casino.js';
-import { sweepRingTables } from '../src/ring.js';
-import { sweepGrandPrix } from '../src/races.js';
-import { sweepStakes } from '../src/stable.js';
-import { sweepExpiredBounties, sweepContests, huntWanted } from '../src/social.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { migrateSocialProofReceipts } from '../src/db.js';
-import { takeAccountDailyClaims } from '../src/accountdaily.js';
+import { sweepDiplomacy } from '../src/diplomacy.ts';
+import { sweepRivals } from '../src/rivals.ts';
+import { capoBoard, sweepCapoLicense, sweepSocialClaims } from '../src/growth.ts';
+import { sweepGrandReferrals } from '../src/game.ts';
+import { sweepStaleRaids, sweepUprisings } from '../src/world.ts';
+import { sweepUncreditedFees } from '../src/fees.ts';
+import { sweepUncreditedStore } from '../src/store.ts';
+import { sweepMarket } from '../src/market.ts';
+import { sweepLoans } from '../src/loans.ts';
+import { sweepAuctions, sweepConsignments } from '../src/auction.ts';
+import { sweepLaw } from '../src/law.ts';
+import { sweepFavors } from '../src/favors.ts';
+import { sweepSecrets } from '../src/secrets.ts';
+import { sweepCalls, generateContactCalls } from '../src/contacts.ts';
+import { sweepConvoyHauls } from '../src/convoy.ts';
+import { sweepWire, sweepWireAlerts, sweepStandingWatches } from '../src/wire.ts';
+import { sweepStaleHeists } from '../src/heists.ts';
+import { sweepStaleBreaks } from '../src/pen.ts';
+import { sweepPassStipends } from '../src/pass.ts';
+import { sweepMainEvents } from '../src/boxing.ts';
+import { sweepTournaments, sweepTrackEntries, sweepFuturity } from '../src/casino.ts';
+import { sweepRingTables } from '../src/ring.ts';
+import { sweepGrandPrix } from '../src/races.ts';
+import { sweepStakes } from '../src/stable.ts';
+import { sweepExpiredBounties, sweepContests, huntWanted } from '../src/social.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { migrateSocialProofReceipts } from '../src/db.ts';
+import { takeAccountDailyClaims } from '../src/accountdaily.ts';
 
 const app = await buildServer();
 const pool = app.pool;

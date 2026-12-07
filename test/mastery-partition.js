@@ -3,8 +3,8 @@
 process.env.STAT_USE_P = '1';
 
 import assert from 'node:assert/strict';
-import { bumpDaily, bumpMastery, masteryXpAward } from '../src/game.js';
-import { MASTERY, PATH_FX } from '../src/rules.js';
+import { bumpDaily, bumpMastery, masteryXpAward } from '../src/game.ts';
+import { MASTERY, PATH_FX } from '../src/rules.ts';
 
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
 

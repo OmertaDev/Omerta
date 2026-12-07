@@ -15,11 +15,11 @@ if (process.env.DATABASE_URL) {
   assert.ok(['localhost', '127.0.0.1'].includes(url.hostname));
   assert.equal(url.pathname, '/omerta_bond_unlimited_test', 'only the dedicated disposable database');
 }
-const { makeDb } = await import('../src/db.js');
-const { quoteBond, bondChainConfig, BOND_QUOTE_TYPES } = await import('../src/chain.js');
-const { bondBoard, setBondOffering, recordBond, outstandingBondQuoteUnits, bondQuoteBudgetAmount, bondQuoteBudgetUsage } = await import('../src/bonds.js');
-const { buildLiquidityPlanningContext: observe, ensureDailyBondOffering: offer } = await import('../src/liquiditypolicy.js');
-const { dayOf } = await import('../src/rules.js');
+const { makeDb } = await import('../src/db.ts');
+const { quoteBond, bondChainConfig, BOND_QUOTE_TYPES } = await import('../src/chain.ts');
+const { bondBoard, setBondOffering, recordBond, outstandingBondQuoteUnits, bondQuoteBudgetAmount, bondQuoteBudgetUsage } = await import('../src/bonds.ts');
+const { buildLiquidityPlanningContext: observe, ensureDailyBondOffering: offer } = await import('../src/liquiditypolicy.ts');
+const { dayOf } = await import('../src/rules.ts');
 const pool = await makeDb();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omerta-bond-unlimited-'));
 let rpcMode = 'okay';

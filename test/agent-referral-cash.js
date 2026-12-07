@@ -7,11 +7,11 @@ process.env.STANDING_CACHE_MS = '0';
 
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { maybeGrandReferral, maybeQualifyReferral, maybeSparkReferral } from '../src/game.js';
-import { migrateReferralOriginHolds } from '../src/db.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { CREW, M4 } from '../src/rules.js';
-import { sweepCapoLicense } from '../src/growth.js';
+import { maybeGrandReferral, maybeQualifyReferral, maybeSparkReferral } from '../src/game.ts';
+import { migrateReferralOriginHolds } from '../src/db.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { CREW, M4 } from '../src/rules.ts';
+import { sweepCapoLicense } from '../src/growth.ts';
 
 const app = await buildServer();
 const pool = app.pool;

@@ -1,6 +1,6 @@
 // Demonstrates exact six-decimal reserve exhaustion without touching a real account or chain.
 import assert from 'node:assert/strict';
-import { drainQueue } from '../src/chain.js';
+import { drainQueue } from '../src/chain.ts';
 process.env.CHAIN_ID = '4663';
 process.env.VOUCHER_CLAIM_ADDRESS = `0x${'11'.repeat(20)}`;
 process.env.VOUCHER_SIGNER_PK = `0x${'0'.repeat(63)}1`; // public synthetic test key, never a production credential

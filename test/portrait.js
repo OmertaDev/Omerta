@@ -9,9 +9,9 @@
 // `publicDossier` does not already return.** Add `loc` to it and this fails by name.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { portraitSvg, portraitStateOf, portraitTraits, portraitRow } from '../src/portrait.js';
-import { publicDossier } from '../src/cards.js';
-import * as Rules from '../src/rules.js';
+import { portraitSvg, portraitStateOf, portraitTraits, portraitRow } from '../src/portrait.ts';
+import { publicDossier } from '../src/cards.ts';
+import * as Rules from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;

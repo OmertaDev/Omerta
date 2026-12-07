@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { heistMemberReadiness, recommendHeistRole } from '../src/heist-readiness.js';
-import { carChoiceQuote } from '../src/car-choices.js';
-import { carMelt, carVal, carOf, CONSTANTS } from '../src/rules.js';
+import { heistMemberReadiness, recommendHeistRole } from '../src/heist-readiness.ts';
+import { carChoiceQuote } from '../src/car-choices.ts';
+import { carMelt, carVal, carOf, CONSTANTS } from '../src/rules.ts';
 
 const now = Date.parse('2026-10-22T12:00:00Z');
 const person = { alive: true, jail_until: null, hosp_until: null, safe_until: null, heist_at: null };
@@ -20,7 +20,7 @@ assert.equal(recommendHeistRole(['driver','muscle'], { driver: 'speed', muscle: 
 
 const car = { model_id: 'clio', trim_id: null, dmg: 25 };
 // Use a real catalog model to verify quotes against canonical rules.
-const { CARS } = await import('../src/rules.js');
+const { CARS } = await import('../src/rules.ts');
 car.model_id = CARS[0].id;
 const q = carChoiceQuote(car, { yieldMult: 1.25, fenceMult: 1.1, inFamily: true });
 const rounds = Math.floor(carMelt(car.model_id, null, 25) * 1.25);

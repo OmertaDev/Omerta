@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { decodeFunctionData, keccak256, parseAbi, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { liquidityKeeperConfig, makeLiquidityKeeperClients, planLiquidityActions, readLiquiditySnapshot,
-  runLiquidityKeeper, validateLiquidityManifest } from '../src/liquiditykeeper.js';
+  runLiquidityKeeper, validateLiquidityManifest } from '../src/liquiditykeeper.ts';
 
 const address=(n)=>`0x${n.toString(16).padStart(40,'0')}`;
 const CODE='0x60006000', RUNTIME=keccak256(CODE), ETH=10n**18n;
@@ -302,7 +302,7 @@ function bankBufferFixture(options={}) {
 }
 if(process.env.DATABASE_URL) {
   const {default:pg}=await import('pg');
-  const {buildLiquidityPlanningContext}=await import('../src/liquiditypolicy.js');
+  const {buildLiquidityPlanningContext}=await import('../src/liquiditypolicy.ts');
   const readonly=new pg.Pool({connectionString:process.env.DATABASE_URL,max:1,options:'-c default_transaction_read_only=on'});
   try {
     assert.equal((await readonly.query("SELECT current_setting('default_transaction_read_only') AS value")).rows[0].value,'on');

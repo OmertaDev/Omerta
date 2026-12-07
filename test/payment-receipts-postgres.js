@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { migrateSchemaUnderLock } from '../src/db.js';
-import { queuePaymentReceipt, sweepPaymentReceipts } from '../src/payment-receipts.js';
+import { migrateSchemaUnderLock } from '../src/db.ts';
+import { queuePaymentReceipt, sweepPaymentReceipts } from '../src/payment-receipts.ts';
 
 assert(process.env.COORDINATION_TEST_DATABASE_URL, 'Set a disposable COORDINATION_TEST_DATABASE_URL');
 const endpoint = new URL(process.env.COORDINATION_TEST_DATABASE_URL);

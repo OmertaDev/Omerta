@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
-import { CRIME_MINIGAME_MIN_LEVEL } from '../src/crime-minigame.js';
-import { PACING } from '../src/rules.js';
+import { CRIME_MINIGAME_MIN_LEVEL } from '../src/crime-minigame.ts';
+import { PACING } from '../src/rules.ts';
 
 assert(!process.env.DATABASE_URL, 'Crime browser verification uses disposable pg-mem.');
 process.env.INVITE_MODE = 'off'; process.env.RATE_LIMIT = 'off'; process.env.CLUE_DROP_P = '0';

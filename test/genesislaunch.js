@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { makeDb } from '../src/db.js';
-import * as Bonds from '../src/bonds.js';
-import * as Chain from '../src/chain.js';
-import * as Desk from '../src/desk.js';
+import { makeDb } from '../src/db.ts';
+import * as Bonds from '../src/bonds.ts';
+import * as Chain from '../src/chain.ts';
+import * as Desk from '../src/desk.ts';
 import {
   GENESIS_PHASES,
   assertExistingDeskFillOpen,
   assertGenesisBondsOpen,
   genesisLaunchPhase,
   genesisLaunchStatus,
-} from '../src/genesislaunch.js';
+} from '../src/genesislaunch.ts';
 
 assert.equal(genesisLaunchPhase({}), 'legacy');
 for (const phase of GENESIS_PHASES) assert.equal(genesisLaunchPhase({ GENESIS_LAUNCH_PHASE: phase }), phase);

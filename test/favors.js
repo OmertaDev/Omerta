@@ -14,10 +14,10 @@ process.env.SEARCH_MS = '0';
 process.env.SHOOT_CD_MS = '0';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepFavors } from '../src/favors.js';
-import { FAVOR } from '../src/rules.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepFavors } from '../src/favors.ts';
+import { FAVOR } from '../src/rules.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -164,7 +164,7 @@ assert.equal(await escrowDrift(), 0, 'the escrow identity holds after a fill');
     5, 'the second delivery ADDED to the three already in the trunk — never clobbered them');
 }
 {
-  const src = await (await import('node:fs/promises')).readFile(new URL('../src/favors.js', import.meta.url), 'utf8');
+  const src = await (await import('node:fs/promises')).readFile(new URL('../src/favors.ts', import.meta.url), 'utf8');
   assert(/UPDATE character_cargo SET qty = qty \+ \$3/.test(src),
     "the poster's cargo is written by an atomic increment, not a read-modify-write (pg-mem cannot exercise the race)");
 }

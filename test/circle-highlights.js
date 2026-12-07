@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { circleHighlights } from '../src/circle-highlights.js';
+import { circleHighlights } from '../src/circle-highlights.ts';
 
 if (process.env.DATABASE_URL) throw new Error('Circle highlights tests require the disposable in-memory database.');
 const app = await buildServer();

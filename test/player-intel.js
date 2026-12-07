@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { bus, withTwoCharacters } from '../src/game.js';
-import { recordContact } from '../src/contacts.js';
+import { bus, withTwoCharacters } from '../src/game.ts';
+import { recordContact } from '../src/contacts.ts';
 import { recordPlayerIntel, readPlayerIntel, playerIntelMap, playerIntelBoard,
-  requireKnownPlayer, sharePlayerIntel, meetPlayer } from '../src/playerintel.js';
+  requireKnownPlayer, sharePlayerIntel, meetPlayer } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;

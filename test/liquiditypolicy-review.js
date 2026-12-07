@@ -1,8 +1,8 @@
 // Independent adversarial policy review; retained failing run precedes fixes.
 import assert from 'node:assert/strict';
 import { parseUnits } from 'viem';
-import { buildLiquidityPlanningContext } from '../src/liquiditypolicy.js';
-import { automaticLiquidityPhase, setLiquidityObservation } from '../src/liquiditystate.js';
+import { buildLiquidityPlanningContext } from '../src/liquiditypolicy.ts';
+import { automaticLiquidityPhase, setLiquidityObservation } from '../src/liquiditystate.ts';
 
 const now = Date.now();
 const manifest = { chainId: 4663, jobs: [{ id: 'desk', kind: 'buyback', stream: 1 }] };

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { SCOPES } from '../src/gateway/security.js';
+import { SCOPES } from '../src/gateway/security.ts';
 import { adultAuthFixture } from './auth-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { withItemTransaction, createItem } from '../src/items.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { mintItem } from '../src/items.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 assert(!process.env.DATABASE_URL, 'Hosted MCP & crime-challenge cadence suite uses disposable pg-mem.');
 process.env.RATE_LIMIT = 'off';
@@ -235,8 +235,7 @@ try {
   assert.equal(staged.json.getawayCarId, carId);
 
   // P3a: Precision lock tool forgives 1 mistake on lvl >= 35 vaultjob minigame
-  await withItemTransaction(app.pool, (client) =>
-    createItem(client, { scope: 'account', id: humanAccountId }, 'item:precision_lock_tool', 'crafted', 'wave2-lock-tool'));
+  await mintItem(app.pool, { scope: 'account', id: humanAccountId }, 'item:precision_lock_tool');
   await app.pool.query('UPDATE characters SET street_action_at = NULL WHERE id = $1', [humanCharId]);
   const chalRes = await callAuth(humanToken, 'GET', '/v1/crimes/vaultjob/challenge?approach=standard');
   assert.equal(chalRes.status, 200);

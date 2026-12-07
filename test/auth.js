@@ -13,9 +13,9 @@ import { adultAuthFixture } from './auth-fixture.js';
 // it. Everything else is unit-level against a pg-mem pool: no network, no HTTP.
 import assert from 'node:assert';
 import crypto from 'node:crypto';
-import { makeDb } from '../src/db.js';
+import { makeDb } from '../src/db.ts';
 import { buildServer } from './server-fixture.js';
-import { verifyPrivy, upgradeAccount, accountForIdentity, consumeInvite, xOAuthStart, xOAuthCallback } from '../src/auth.js';
+import { verifyPrivy, upgradeAccount, accountForIdentity, consumeInvite, xOAuthStart, xOAuthCallback } from '../src/auth.ts';
 
 process.env.PRIVY_APP_ID = 'omerta-test-app';
 const APP = process.env.PRIVY_APP_ID;

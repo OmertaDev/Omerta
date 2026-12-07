@@ -28,9 +28,9 @@ process.env.MOD_KEY = 'test-mod-key';
 
 const { buildServer } = await import('./server-fixture.js');
 const { RARITY, rollRarity, rarityIdx, rarityUtilityBps, rarityBoost, nftTokenId, recyclesToDesk,
-  carPower, effHold, effSpeed, boatOf, CARS, PORT, MARKET, PACING } = await import('../src/rules.js');
-const { runLedgerInvariants } = await import('../src/invariants.js');
-const { reclaimExpiredVouchers } = await import('../src/chain.js');
+  carPower, effHold, effSpeed, boatOf, CARS, PORT, MARKET, PACING } = await import('../src/rules.ts');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
+const { reclaimExpiredVouchers } = await import('../src/chain.ts');
 
 const app = await buildServer();
 const pool = app.pool;

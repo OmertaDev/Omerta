@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
-import { PACING } from '../src/rules.js';
+import { PACING } from '../src/rules.ts';
 if (process.env.DATABASE_URL) throw new Error('Retro verification requires a disposable local database.');
 const executablePath = process.env.CHROMIUM_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',

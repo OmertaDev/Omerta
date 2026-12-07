@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { CARS, TRIMS } from '../src/rules.js';
+import { CARS, TRIMS } from '../src/rules.ts';
 const app = await buildServer();
 const call = async (method, url, token, payload) => {
   const r = await app.inject({ method, url, headers: token ? { authorization: `Bearer ${token}` } : {}, payload });

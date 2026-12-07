@@ -1,5 +1,5 @@
 import { encodeFunctionData, getAddress, parseAbi } from 'viem';
-import { readGenesisAuction, GenesisAuctionError } from '../src/genesisauction.js';
+import { readGenesisAuction, GenesisAuctionError } from '../src/genesisauction.ts';
 
 const ABI = parseAbi(['function checkpointAuction()', 'function migrate()', 'function recoverTokenDust()',
   'function recoverEthSurplus()', 'function totalOutstandingCredit() view returns(uint256)',

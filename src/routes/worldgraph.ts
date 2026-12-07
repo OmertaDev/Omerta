@@ -1,0 +1,117 @@
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+// Phase 1 world-graph HTTP routes — direct SQL transactions over conserved items and mystery journals.
+import crypto from 'node:crypto';
+import * as G from '../game.ts';
+import { inventoryBoard, transferItem } from '../items.ts';
+import {
+  ITEM_TEMPLATES,
+  decorateInventory,
+  recipeCatalogView,
+  mysteryCatalogForCharacter,
+  loadMysteryProjection,
+  startMysteryInstance,
+  completeMysteryNode,
+  cancelMysteryInstance,
+  salvageGarageCar,
+  executeCraftRecipe,
+} from '../worldgraph.ts';
+
+export const WORLD_GRAPH_CAPABILITIES = Object.freeze({
+  directOnly: true,
+  inventory: '/v1/worldgraph/inventory',
+  recipes: '/v1/worldgraph/recipes',
+  mysteries: '/v1/worldgraph/mysteries',
+  operations: '/v1/worldgraph/operations',
+});
+
+export function innerIdempotencyKey(accountId: DomainValue, externalKey: DomainValue) {
+  if (typeof externalKey !== 'string' || !externalKey.trim() || externalKey.trim() !== externalKey || externalKey.length > 200) {
+    throw new G.GameError('bad_idempotency_key', 'Idempotency-Key must be a non-empty canonical string of at most 200 characters.');
+  }
+  const digest = crypto.createHash('sha256')
+    .update(JSON.stringify(['omerta-worldgraph-http-v1', accountId, externalKey]))
+    .digest('hex');
+  return `worldgraph:http:v1:${digest}`;
+}
+
+async function requireKey(req: DomainValue) {
+  innerIdempotencyKey(req.user.sub, req.headers['idempotency-key']);
+}
+
+export function register(app: DomainValue, { pool, auth }: DomainValue) {
+  const mut = { preHandler: [auth, requireKey] };
+
+  app.get('/v1/worldgraph/inventory', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+      const account = decorateInventory(await inventoryBoard(client, { scope: 'account', id: req.user.sub }), { assignable: true });
+      const carried = decorateInventory(await inventoryBoard(client, { scope: 'character', id: ch.id }));
+      return { ...account, currentCharacterItems: carried.items, currentCharacterStacks: carried.stacks };
+    }).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/worldgraph/items/:itemId/assign-current-character', mut, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+      const row = (await client.query(
+        `SELECT template_id FROM item_instances WHERE id=$1 AND owner_scope='account' AND owner_id=$2 AND state='active'`,
+        [req.params.itemId, req.user.sub],
+      )).rows[0];
+      if (!row || !ITEM_TEMPLATES[row.template_id]?.characterAssignable) {
+        throw new G.GameError('item_assignment_unavailable', 'That item cannot be assigned to the current character.');
+      }
+      const item = await transferItem(client, { scope: 'account', id: req.user.sub }, { scope: 'character', id: ch.id }, req.params.itemId);
+      return { ok: true, kind: 'assign_current_character', item };
+    }));
+
+  app.get('/v1/worldgraph/recipes', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
+      recipes: recipeCatalogView(ch, h.owned, await inventoryBoard(client, { scope: 'account', id: req.user.sub })),
+    })).then((r: DomainValue) => ({ recipes: r.recipes })));
+
+  app.post('/v1/worldgraph/recipes/:recipeId/craft', mut, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      executeCraftRecipe(client, req.user.sub, ch, h, req.params.recipeId)));
+
+  app.post('/v1/worldgraph/recipes/:recipeId/salvage/:carId', mut, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      salvageGarageCar(client, req.user.sub, ch, h, req.params.recipeId, req.params.carId)));
+
+  app.get('/v1/worldgraph/mysteries', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => ({
+      mysteries: await mysteryCatalogForCharacter(client, req.user.sub, ch),
+      historicalInstances: [],
+    })).then((r: DomainValue) => ({ mysteries: r.mysteries, historicalInstances: r.historicalInstances })));
+
+  app.get('/v1/worldgraph/mysteries/:graphId', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      loadMysteryProjection(client, req.user.sub, ch, req.params.graphId)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/worldgraph/mysteries/:graphId/start', mut, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      startMysteryInstance(client, req.user.sub, ch, req.params.graphId)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete', mut, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      completeMysteryNode(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.interactionId)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/worldgraph/mysteries/:graphId/cancel', mut, async (req: DomainValue) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await cancelMysteryInstance(client, req.user.sub, req.params.graphId, String(req.body?.instanceId || ''));
+      await client.query('COMMIT');
+      return res;
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.get('/v1/worldgraph/operations', { preHandler: auth }, async () => ({
+    operations: [],
+    recoverableOperations: [],
+  }));
+}

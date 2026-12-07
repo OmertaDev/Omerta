@@ -11,9 +11,9 @@ process.env.CONVOY_MS = '600000';
 process.env.SEASON_MOD = 'dead_quiet'; // TEST-ONLY (the boot guard rejects it in production)
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { M3, M4, COMMISSION, FAMILY_YIELD, weekOf } from '../src/rules.js';
-import { payFamilyYield } from '../src/exchange.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { M3, M4, COMMISSION, FAMILY_YIELD, weekOf } from '../src/rules.ts';
+import { payFamilyYield } from '../src/exchange.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -165,8 +165,8 @@ assert(!r.body.amnesty && r.body.cost === M4.LAYLOW_CASH, 'FULL price — the to
 assert.equal((await call('POST', '/v1/commission/veto', { token: bosses[0].token })).body.error, 'vetoed', 'one veto a week');
 
 // ══ STEP THREE — PROPOSALS WITH DEPOSITS + THE LEVY ══
-const { settleProposals } = await import('../src/commission.js');
-const { runBuyback } = await import('../src/worker.js');
+const { settleProposals } = await import('../src/commission.ts');
+const { runBuyback } = await import('../src/worker.ts');
 await pool.query('DELETE FROM commission_vetoes'); // clear the veto record — a fresh table for step three
 const treasuryOf = async (gid) => Number((await pool.query(`SELECT treasury FROM gangs WHERE id='${gid}'`)).rows[0].treasury);
 const poolOf = async () => Number((await pool.query('SELECT pool FROM street_tax WHERE id=1')).rows[0].pool);
@@ -248,7 +248,7 @@ const vocab = (await runLedgerInvariants(pool, { alert: false })).checks.find((c
 assert(vocab.ok, `no new reasons (${JSON.stringify(vocab.unknown || [])})`);
 
 // ══════════ TIER-4 — THE STATESMAN · THE OVERRIDE · THE RECORD · 3 NEW DECREES ══════════
-const { settleProposals: settle4, statesmenLeaderboard } = await import('../src/commission.js');
+const { settleProposals: settle4, statesmenLeaderboard } = await import('../src/commission.ts');
 const statecraftOf = async (tok) => Number((await meOf(tok)).statesman.statecraft);
 const seatGangs = [bosses[0].gang, bosses[1].gang, bosses[2].gang, bosses[3].gang, bosses[5].gang]; // F1..F4,F6 (F5 dissolved)
 // clean slate for the political-capital assertions
@@ -340,9 +340,9 @@ for (const id of ['smugglers_moon', 'open_roads', 'blood_oath'])
 // §10.4-FREE BY CONSTRUCTION: a pick is a status row + a permanent record the Phase-B keeper will
 // consume — no value moves, no ledger row, no new reason (pinned below by a raw transactions COUNT).
 {
-  const { sweepTickerBallot } = await import('../src/commission.js');
-  const { dayOf, TICKER_BALLOT } = await import('../src/rules.js');
-  const { bus } = await import('../src/game.js');
+  const { sweepTickerBallot } = await import('../src/commission.ts');
+  const { dayOf, TICKER_BALLOT } = await import('../src/rules.ts');
+  const { bus } = await import('../src/game.ts');
   const day = dayOf();
 
   // the everVoted guard — no ballot has EVER been cast, so the sweep records NOTHING (a wall of
@@ -435,7 +435,7 @@ for (const id of ['smugglers_moon', 'open_roads', 'blood_oath'])
       (day,state,chain_id,registry_address,catalog_version,catalog_snapshot_hash,max_eth_wei,
        opened_by,open_details_hash,opened_at,closes_at)
      VALUES ($1,'open',4663,$2,'0',$3,'1','commission-test',$4,now(),
-       TIMESTAMPTZ '1970-01-01T00:00:00Z' + (($1::text || ' days')::interval) + interval '1 day')`,
+       TIMESTAMPTZ '1970-01-01T00:00:00Z' + ($1::int * interval '1 day') + interval '1 day')`,
     [String(day), `0x${'a'.repeat(40)}`, `0x${'0'.repeat(64)}`, `0x${'d'.repeat(64)}`],
   );
   await pool.query(
@@ -454,7 +454,7 @@ for (const id of ['smugglers_moon', 'open_roads', 'blood_oath'])
 
 // ── econ pass: the chamber re-contests every season — the rollover zeroes the ladder ──
 // (the audit's purchasable-standing fix: parked lifetime wealth no longer owns the head seat)
-const { runSeasonRollover } = await import('../src/worker.js');
+const { runSeasonRollover } = await import('../src/worker.ts');
 assert(Number((await pool.query('SELECT COALESCE(SUM(season_tribute),0) s FROM gangs')).rows[0].s) > 0, 'the season ladder is live pre-rollover');
 await runSeasonRollover(pool, { season: Math.floor(Date.now() / 86400000 / 28) + 1 }); // force the next season
 assert.equal(Number((await pool.query('SELECT COALESCE(SUM(season_tribute) + SUM(season_wars),0) s FROM gangs')).rows[0].s), 0,

@@ -11,15 +11,15 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildServer } from './server-fixture.js';
-import { opsEngagement, SYSTEMS, NON_ENGAGEMENT } from '../src/engagement.js';
-import { PATH_QUIZ_QUESTIONS } from '../src/path-funnel.js';
+import { opsEngagement, SYSTEMS, NON_ENGAGEMENT } from '../src/engagement.ts';
+import { PATH_QUIZ_QUESTIONS } from '../src/path-funnel.ts';
 
 // ── (1) the catalog covers src/, exactly ────────────────────────────────────────────────────────
 // Read the real track() call sites rather than a hand-list, so this cannot drift from the code.
 const walk = (dir, out = []) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const f = path.join(dir, e.name);
-    if (e.isDirectory()) walk(f, out); else if (f.endsWith('.js')) out.push(f);
+    if (e.isDirectory()) walk(f, out); else if (/\.(?:js|ts)$/.test(f) && !f.endsWith('.d.ts')) out.push(f);
   }
   return out;
 };

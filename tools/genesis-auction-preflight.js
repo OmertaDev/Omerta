@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createPublicClient, http, parseAbi, keccak256 } from 'viem';
 import { buildGenesisAuctionDeploymentPlan, loadGenesisAuctionArtifact } from './genesis-auction-deployment-plan.js';
-import { genesisSnapshotTransport } from '../src/genesisrpc.js';
+import { genesisSnapshotTransport } from '../src/genesisrpc.ts';
 
 const sha = code => createHash('sha256').update(Buffer.from(code.slice(2), 'hex')).digest('hex');
 const equal = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();

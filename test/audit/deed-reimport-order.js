@@ -17,9 +17,9 @@ process.env.STREET_DEED_ADDRESS = '0x3333333333333333333333333333333333333333';
 // Public fixture key only; no client sends a transaction or reads an external RPC.
 process.env.VOUCHER_SIGNER_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 
-const { makeDb } = await import('../../src/db.js');
-const { requestDeedWithdraw, sweepDeedReimports, DEED_VOUCHER_TYPES } = await import('../../src/chain.js');
-const { syncDeedExtractedEvents, syncDeedRedeemedEvents, getCursor } = await import('../../src/watcher.js');
+const { makeDb } = await import('../../src/db.ts');
+const { requestDeedWithdraw, sweepDeedReimports, DEED_VOUCHER_TYPES } = await import('../../src/chain.ts');
+const { syncDeedExtractedEvents, syncDeedRedeemedEvents, getCursor } = await import('../../src/watcher.ts');
 const pool = await makeDb();
 const postgres = Boolean(process.env.DATABASE_URL);
 

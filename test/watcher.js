@@ -8,9 +8,9 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.CHAIN_CONFIRMATIONS = '3';
 process.env.VIG_BPS = '2500';
 
-const { makeDb } = await import('../src/db.js');
+const { makeDb } = await import('../src/db.ts');
 const { buildServer } = await import('./server-fixture.js');
-const { syncFeeEvents, syncClaimedEvents, getCursor } = await import('../src/watcher.js');
+const { syncFeeEvents, syncClaimedEvents, getCursor } = await import('../src/watcher.ts');
 
 const app = await buildServer();
 const pool = app.pool;
@@ -92,18 +92,18 @@ assert.equal((await pool.query(`SELECT claimed_onchain FROM vouchers WHERE nonce
 // flag is one env var from live, so all four ways it could come back are pinned: the module export,
 // the source adapter, the worker wiring, and the ledger.
 {
-  const watcherMod = await import('../src/watcher.js');
-  const vigMod = await import('../src/vig.js');
+  const watcherMod = await import('../src/watcher.ts');
+  const vigMod = await import('../src/vig.ts');
   assert.equal(watcherMod.syncTradeFees, undefined, 'syncTradeFees must be DELETED, not left dormant');
   assert.equal(vigMod.recordTradeFee, undefined, 'recordTradeFee must be DELETED, not left dormant');
-  const wsrc = await fs.readFile(new URL('../src/watcher.js', import.meta.url), 'utf8');
+  const wsrc = await fs.readFile(new URL('../src/watcher.ts', import.meta.url), 'utf8');
   assert.ok(!/tradeFeeLogs|TradeFeePaid/.test(wsrc), 'the viem adapter must not still fetch trade-fee logs');
-  const worker = await fs.readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
+  const worker = await fs.readFile(new URL('../src/worker.ts', import.meta.url), 'utf8');
   assert.ok(!/syncTradeFees|TRADE_FEE_HOOK_ADDRESS/.test(worker), 'the worker must not still poll a retired stream');
   // The HISTORY half, and it is the half that is easy to get wrong: 'trade' stays a declared
   // VIG_SOURCE forever. Deleting a retired source from membership would make its historical rows
   // read as the router's loudest alarm — an unknown source — which is the opposite of the truth.
-  const { VIG_SOURCES } = await import('../src/router.js');
+  const { VIG_SOURCES } = await import('../src/router.ts');
   assert.ok(VIG_SOURCES.includes('trade'), "'trade' stays a declared source so history reconciles");
 }
 
@@ -111,7 +111,7 @@ assert.equal((await pool.query(`SELECT claimed_onchain FROM vouchers WHERE nonce
 // watcher books the event's ACTUAL payout + POL/Vig split (recordBond's onchain path), NOT a re-derivation
 // (the event carries no price/discount), and BYPASSES the off-chain tranche cap (the contract already
 // enforced its own), so a real bond can never stall the cursor. Idempotent on nonce; real-ETH accounting. ──
-const { syncBondEvents } = await import('../src/watcher.js');
+const { syncBondEvents } = await import('../src/watcher.ts');
 const bondLog = []; // { block, nonce, payer, principalEth, payoutOmr, polEth, devEth, rwaEth, vigEth }
 source.bondLogs = async (from, to) => bondLog.filter((l) => l.block >= from && l.block <= to)
   .map((l) => ({ nonce: l.nonce, payer: l.payer, principalEth: l.principalEth, payoutOmr: l.payoutOmr,
@@ -159,8 +159,8 @@ assert.equal(await reserveOf('committed_omr'), 2200, 'committed unchanged on the
 
 
 // ═══ THE ON-CHAIN STORE (PackagePaid → recordStorePurchase) — the paywall leg delivers ═══
-const { syncStorePaidEvents, syncDynastyMintEvents, syncDynastyTransferEvents } = await import('../src/watcher.js');
-const { skuChainId } = await import('../src/store.js');
+const { syncStorePaidEvents, syncDynastyMintEvents, syncDynastyTransferEvents } = await import('../src/watcher.ts');
+const { skuChainId } = await import('../src/store.ts');
 const storeLog = []; // { block, nonce, payer, skuId, amount }
 source.storePaidLogs = async (from, to) => storeLog.filter((l) => l.block >= from && l.block <= to)
   .map((l) => ({ nonce: l.nonce, payer: l.payer, skuId: l.skuId, amount: l.amount, txHash: '0xstore' + l.nonce, routing: { route: 'simulation' } }));
@@ -198,8 +198,8 @@ assert.equal(await getCursor(pool, 'store'), 62, 'the stream resumes once the po
 // any payment can be decoded into ledger revenue, including the sibling store stream.
 {
   const { createServer } = await import('node:http');
-  const { makeViemSource } = await import('../src/watcher.js');
-  const { VIG_BPS } = await import('../src/vig.js');
+  const { makeViemSource } = await import('../src/watcher.ts');
+  const { VIG_BPS } = await import('../src/vig.ts');
   const { toFunctionSelector } = await import('viem');
   const mintSelector = toFunctionSelector('mintDevBps()');
   const savedRpc = process.env.CHAIN_RPC_URL, savedFees = process.env.OMERTA_FEES_ADDRESS;
@@ -246,7 +246,7 @@ assert.equal(await getCursor(pool, 'store'), 62, 'the stream resumes once the po
 // Backfill two routes from one block. Each package is paired to its route by transaction,
 // OmertaFees emitter and nonce, and the router's split is recorded at wei precision.
 {
-  const { makeViemSource } = await import('../src/watcher.js');
+  const { makeViemSource } = await import('../src/watcher.ts');
   const { encodeEventTopics, encodeAbiParameters, parseAbiItem, formatEther } = await import('viem');
   const fees = '0x' + '11'.repeat(20), router = '0x' + '33'.repeat(20);
   const binding = parseAbiItem('event NonMintFeeRouted(uint256 indexed nonce, address indexed router, uint256 gross)');
@@ -362,7 +362,7 @@ dtok = (await pool.query("SELECT * FROM dynasty_tokens WHERE token_id='7'")).row
 assert.equal(dtok.frozen, true, 'the freeze is ONE-WAY — a buy-back does not resurrect a living portrait');
 assert.equal(String(dtok.owner_address), wallet.toLowerCase(), 'though the owner is tracked back');
 // A cursor rewind must replay historical transfers without rolling a later owner back.
-const { recordDynastyTransfer } = await import('../src/chain.js');
+const { recordDynastyTransfer } = await import('../src/chain.ts');
 let oldTransfer = await recordDynastyTransfer(pool, {
   tokenId: '7', from: wallet, to: STRANGER, blockNumber: 68, logIndex: 0,
 });
@@ -391,7 +391,7 @@ assert.equal(await getCursor(pool, 'dynasty_transfer'), 81, 'mint indexing lets 
 // cursor never left 0, the GOOD fee queued behind it was never booked, and the Bank's revenue (which
 // IS the city leg's budget) stopped permanently with nothing but a repeating log line.
 {
-  const { syncHarvestFees } = await import('../src/watcher.js');
+  const { syncHarvestFees } = await import('../src/watcher.ts');
   let hHead = 0;
   const hLogs = [];
   const hSource = {
@@ -434,7 +434,7 @@ assert.equal(await getCursor(pool, 'dynasty_transfer'), 81, 'mint indexing lets 
 // gone. What replaces it is asserted here rather than trusted, on a stub client (the real path needs
 // a deployed market, which is what `tools/*-e2e.js` is for).
 {
-  const { makeAssetDecimals } = await import('../src/watcher.js');
+  const { makeAssetDecimals } = await import('../src/watcher.ts');
   const reads = [];
   const stub = (dec) => ({ readContract: async ({ functionName }) => {
     reads.push(functionName);

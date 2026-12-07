@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 
 if (process.env.DATABASE_URL) throw new Error('Agent onboarding requires a disposable database.');
 process.env.RATE_LIMIT = 'off';

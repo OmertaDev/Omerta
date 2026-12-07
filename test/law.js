@@ -19,10 +19,10 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.SEASON_MOD = 'dead_quiet';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { LAW } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepLaw } from '../src/law.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { LAW } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepLaw } from '../src/law.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -74,8 +74,8 @@ assert(Number(ch.heat_exposure) < 500, `a cold street's case bleeds off (${Numbe
 // so the gain is deterministic regardless of the day's event): a 2-day gap builds no MORE than an
 // 8h one (gain capped — pre-fix it was ~6×), and a long AFK bleeds the case to nothing (bleed uncapped).
 {
-  const { accrue } = await import('../src/accrual.js');
-  const hot = (await import('../src/rules.js')).DRUGS.slice(-1)[0].id;
+  const { accrue } = await import('../src/accrual.ts');
+  const hot = (await import('../src/rules.ts')).DRUGS.slice(-1)[0].id;
   const run = (gapMs) => { const c = { respect: 2000, energy: 0, nerve: 0, health: 0, cash: 0, bank: 0, heat: 100,
     heat_exposure: 0, crew: 5, crew_paid_at: new Date(Date.now() - 3600000), racket_credit_ms: 0, bank_credit_ms: 0,
     last_accrued_at: new Date(Date.now() - gapMs), path: 'kitchen', loc: 'docks', indicted_at: null };
@@ -294,7 +294,7 @@ assert(!!(await rawCh(fresh.id)).indicted_at, 'Fred keeps his window to lawyer u
 // the gain-mult modifier: an enveloped character builds LESS of a case than a bare one from the same
 // hot state (direct accrue() check — evMult cancels in the comparison; the bleed is untouched).
 {
-  const { accrue } = await import('../src/accrual.js');
+  const { accrue } = await import('../src/accrual.ts');
   const base = () => ({ respect: 2000, energy: 0, nerve: 0, health: 0, cash: 0, bank: 0, heat: 100,
     heat_exposure: 0, crew: 0, racket_credit_ms: 0, bank_credit_ms: 0,
     last_accrued_at: new Date(Date.now() - 5 * 60000), path: null, loc: 'downtown', indicted_at: null });
@@ -308,7 +308,7 @@ assert(!!(await rawCh(fresh.id)).indicted_at, 'Fred keeps his window to lawyer u
 // STEP TWO — the accelerated BLEED: from a COLD-heat, high-exposure state (gain≈0, bleed dominates),
 // an enveloped street AND a family-foundation member both shed MORE of the case than a bare one.
 {
-  const { accrue } = await import('../src/accrual.js');
+  const { accrue } = await import('../src/accrual.ts');
   const cold = () => ({ respect: 2000, energy: 0, nerve: 0, health: 0, cash: 0, bank: 0, heat: 0,
     heat_exposure: 500, crew: 0, racket_credit_ms: 0, bank_credit_ms: 0,
     last_accrued_at: new Date(Date.now() - 60 * 60000), path: null, loc: 'downtown', indicted_at: null });

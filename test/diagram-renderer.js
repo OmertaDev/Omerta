@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { PATH_MANIFEST } from '../src/path-funnel.js';
+import { PATH_MANIFEST } from '../src/path-funnel.ts';
 
 // Catches a production regression where the renderer's discovery filter silently drops a
 // supported research-sheet family. --list exercises the real CLI without opening Chrome.

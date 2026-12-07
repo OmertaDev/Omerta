@@ -7,9 +7,9 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { LANDMARKS } from '../src/rules.js';
+import { LANDMARKS } from '../src/rules.ts';
 const DED = LANDMARKS.MIN_DEDICATE * 5; // a real flex, sized off the floor rather than restated
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

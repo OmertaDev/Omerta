@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Pool } from 'pg';
-import { checkpointCasinoRakeback, casinoRakebackClaim } from '../src/casinorakeback.js';
-import { migrateColumns } from '../src/db.js';
+import { checkpointCasinoRakeback, casinoRakebackClaim } from '../src/casinorakeback.ts';
+import { migrateColumns } from '../src/db.ts';
 
 assert(process.env.CASINO_RAKEBACK_TEST_DATABASE_URL, 'Explicit CASINO_RAKEBACK_TEST_DATABASE_URL required');
 const endpoint = new URL(process.env.CASINO_RAKEBACK_TEST_DATABASE_URL);

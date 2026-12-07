@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Public manifest + environment-only signer. The default command never asks for a key.
-import { makeDb } from '../src/db.js';
+import { makeDb } from '../src/db.ts';
 import pg from 'pg';
-import { liquidityKeeperConfig, makeLiquidityKeeperClients, runLiquidityKeeper } from '../src/liquiditykeeper.js';
-import { keeperTransactionStatus } from '../src/keepertransactions.js';
-import { bookConfirmedLiquidityAction } from '../src/liquidityaccounting.js';
-import { buildLiquidityPlanningContext } from '../src/liquiditypolicy.js';
-import { runLiquidityAutomationCycle } from '../src/liquidityautomation.js';
+import { liquidityKeeperConfig, makeLiquidityKeeperClients, runLiquidityKeeper } from '../src/liquiditykeeper.ts';
+import { keeperTransactionStatus } from '../src/keepertransactions.ts';
+import { bookConfirmedLiquidityAction } from '../src/liquidityaccounting.ts';
+import { buildLiquidityPlanningContext } from '../src/liquiditypolicy.ts';
+import { runLiquidityAutomationCycle } from '../src/liquidityautomation.ts';
 
 const command = process.argv[2] || 'plan';
 if (!['plan','status','run'].includes(command) || process.argv.length > 3) {

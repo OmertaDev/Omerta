@@ -11,8 +11,8 @@ process.env.SEARCH_MS = '0';
 process.env.SHOOT_CD_MS = '0';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { M3 } from '../src/rules.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { M3 } from '../src/rules.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;

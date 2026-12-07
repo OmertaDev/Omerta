@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { buildServer } from './server-fixture.js';
-import { inviteModeEnabled, normalizeInviteCode } from '../src/invites.js';
-import { accessCookie, readAccessCookie } from '../src/access.js';
+import { inviteModeEnabled, normalizeInviteCode } from '../src/invites.ts';
+import { accessCookie, readAccessCookie } from '../src/access.ts';
 import { makeInviteBatch, validateBatch, importBatch } from '../tools/invites.js';
 
 assert.equal(inviteModeEnabled({ NODE_ENV: 'production' }), false);

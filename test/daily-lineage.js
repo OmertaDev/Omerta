@@ -38,10 +38,10 @@ const realNow = Date.now;
 Date.now = () => Date.parse('2026-10-21T12:00:00Z');
 
 const { buildServer } = await import('./server-fixture.js');
-const { CORNER, dayOf, dailyJobsOf, cornerTasksOf, hustleOf } = await import('../src/rules.js');
-const { loadOwned } = await import('../src/game.js');
-const { takeBoundedAccountDailyClaim } = await import('../src/accountdaily.js');
-const { migrateEconomyDailyClaims } = await import('../src/db.js');
+const { CORNER, dayOf, dailyJobsOf, cornerTasksOf, hustleOf } = await import('../src/rules.ts');
+const { loadOwned } = await import('../src/game.ts');
+const { takeBoundedAccountDailyClaim } = await import('../src/accountdaily.ts');
+const { migrateEconomyDailyClaims } = await import('../src/db.ts');
 const app = await buildServer();
 const pool = app.pool;
 const today = dayOf();

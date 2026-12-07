@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { recordPlayerIntel, readPlayerIntel, sharePlayerIntel } from '../src/playerintel.js';
-import { DISCOVERY } from '../src/rules.js';
-import { contactsBoard, recordMeeting } from '../src/contacts.js';
-import { peopleBoard, pairHistory } from '../src/people.js';
-import { circleBoard } from '../src/circle.js';
-import { rivalsBoard } from '../src/rivals.js';
-import { discoveryBoard } from '../src/discovery.js';
-import { collisionBoard } from '../src/collision.js';
-import { crewBoard } from '../src/crew.js';
+import { recordPlayerIntel, readPlayerIntel, sharePlayerIntel } from '../src/playerintel.ts';
+import { DISCOVERY } from '../src/rules.ts';
+import { contactsBoard, recordMeeting } from '../src/contacts.ts';
+import { peopleBoard, pairHistory } from '../src/people.ts';
+import { circleBoard } from '../src/circle.ts';
+import { rivalsBoard } from '../src/rivals.ts';
+import { discoveryBoard } from '../src/discovery.ts';
+import { collisionBoard } from '../src/collision.ts';
+import { crewBoard } from '../src/crew.ts';
 
 const app = await buildServer();
 const pool = app.pool;

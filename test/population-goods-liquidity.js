@@ -7,10 +7,10 @@ process.env.JWT_SECRET = 'population-goods-liquidity-secret';
 process.env.MARKET_SEED = 'omerta-server-seed';
 
 const { buildServer } = await import('./server-fixture.js');
-const { spawnResident, residentAct } = await import('../src/population.js');
-const { consumeGoodsLiquidity, goodsLiquidityBoard, GOODS_MARKET } = await import('../src/goodsmarket.js');
-const { goodsBuyQuote } = await import('../src/goodsquote.js');
-const { GOODS, POPULATION, priceBlock } = await import('../src/rules.js');
+const { spawnResident, residentAct } = await import('../src/population.ts');
+const { consumeGoodsLiquidity, goodsLiquidityBoard, GOODS_MARKET } = await import('../src/goodsmarket.ts');
+const { goodsBuyQuote } = await import('../src/goodsquote.ts');
+const { GOODS, POPULATION, priceBlock } = await import('../src/rules.ts');
 
 const app = await buildServer();
 const pool = app.pool;

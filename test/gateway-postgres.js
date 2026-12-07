@@ -3,14 +3,13 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Pool } from 'pg';
-import { dbCaps } from '../src/db.js';
-import { canonical, createGatewaySecurity, SCOPES } from '../src/gateway/security.js';
-import { createAgentGateway } from '../src/gateway/service.js';
-import { createEventGateway } from '../src/gateway/events.js';
-import { CAPABILITIES } from '../src/gateway/capabilities.js';
+import { canonical, createGatewaySecurity, SCOPES } from '../src/gateway/security.ts';
+import { createAgentGateway } from '../src/gateway/service.ts';
+import { createEventGateway } from '../src/gateway/events.ts';
+import { CAPABILITIES } from '../src/gateway/capabilities.ts';
 
-const reviewedFiles = ['schema.sql', 'src/db.js', 'src/gateway/security.js', 'src/gateway/service.js',
-  'src/gateway/events.js', 'src/gateway/actions.js', 'src/gateway/capabilities.js', 'test/gateway-postgres.js'];
+const reviewedFiles = ['schema.sql', 'src/db.ts', 'src/gateway/security.ts', 'src/gateway/service.ts',
+  'src/gateway/events.ts', 'src/gateway/actions.ts', 'src/gateway/capabilities.ts', 'test/gateway-postgres.js'];
 const sourceHashes = () => Object.fromEntries(reviewedFiles.map((file) => [file,
   crypto.createHash('sha256').update(fs.readFileSync(new URL('../' + file, import.meta.url))).digest('hex')]));
 const startHashes = sourceHashes();
@@ -22,8 +21,6 @@ const base = new Pool({ connectionString: endpoint.toString() });
 await base.query(`CREATE SCHEMA ${namespace}`);
 const pool = new Pool({ connectionString: endpoint.toString(), options: `-c search_path=${namespace}`, max: 20 });
 const otherPool = new Pool({ connectionString: endpoint.toString(), options: `-c search_path=${namespace}`, max: 20 });
-const priorCaps = { ...dbCaps };
-Object.assign(dbCaps, { skipLocked: true, indexedTextArrayAny: true, timestampText: true });
 const reject = (promise, code) => assert.rejects(promise, (error) => error.code === code);
 let clock = Date.now();
 const security = createGatewaySecurity({ pool, now: () => clock });
@@ -193,7 +190,6 @@ try {
   console.log('Source SHA256: ' + JSON.stringify(startHashes));
   console.log('gateway PostgreSQL regression passed');
 } finally {
-  Object.assign(dbCaps, priorCaps);
   await otherPool.end(); await pool.end();
   await base.query(`DROP SCHEMA ${namespace} CASCADE`); await base.end();
 }

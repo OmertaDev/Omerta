@@ -4,8 +4,8 @@
 // model name, logo, or badge (the GTA playbook — period designs are unprotected; the marks are not).
 // Run:  node tools/art-prompts.js  →  writes to ./art/
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { CARS, PORT, DRUGS, GUNS, VESTS, GOODS } from '../src/rules.js';
-import { carArchetype, gunArchetype, BOAT_FORM, DRUG_FORM } from '../src/assets.js';
+import { CARS, PORT, DRUGS, GUNS, VESTS, GOODS } from '../src/rules.ts';
+import { carArchetype, gunArchetype, BOAT_FORM, DRUG_FORM } from '../src/assets.ts';
 
 // ── the LOCKED style guide — prepended to every prompt so the whole set reads as one hand ──
 const STYLE = [

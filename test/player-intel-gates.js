@@ -1,8 +1,8 @@
 // Player intel is earned before an investigation can spend or disclose facts.
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { recordPlayerIntel, readPlayerIntel } from '../src/playerintel.js';
-import { sendDm } from '../src/phone.js';
+import { recordPlayerIntel, readPlayerIntel } from '../src/playerintel.ts';
+import { sendDm } from '../src/phone.ts';
 
 const app = await buildServer();
 const pool = app.pool;

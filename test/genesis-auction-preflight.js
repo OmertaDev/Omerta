@@ -6,7 +6,7 @@ import { getAddress, keccak256 } from 'viem';
 import { buildGenesisAuctionDeploymentPlan, genesisAuctionArtifactInventory, genesisAuctionFloor, loadGenesisAuctionArtifact } from '../tools/genesis-auction-deployment-plan.js';
 import { verifyGenesisAuctionPreflight } from '../tools/genesis-auction-preflight.js';
 import { genesisSnapshotRequest } from '../public/genesis-snapshot-rpc.js';
-import { genesisSnapshotTransport } from '../src/genesisrpc.js';
+import { genesisSnapshotTransport } from '../src/genesisrpc.ts';
 import { createPublicClient, custom, parseAbi } from 'viem';
 
 // Reuse the reviewed synthetic policy fixture initializer, not its executable tests.

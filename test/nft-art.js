@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { portraitArtwork, portraitArtFilename, deedArtFilename, paintedDeedSvg } from '../src/nft-art.js';
-import { portraitSvg, portraitStateOf, portraitTraits } from '../src/portrait.js';
-import { deedPlateSvg, deedPage } from '../src/deeds.js';
+import { portraitArtwork, portraitArtFilename, deedArtFilename, paintedDeedSvg } from '../src/nft-art.ts';
+import { portraitSvg, portraitStateOf, portraitTraits } from '../src/portrait.ts';
+import { deedPlateSvg, deedPage } from '../src/deeds.ts';
 import { NFT_ART_JOBS, NFT_MODEL, NFT_PORTRAIT_MODEL, nftArtCost } from '../tools/nft-art-prompts.js';
 
 assert.equal(NFT_PORTRAIT_MODEL, 'fal-ai/flux-2/klein/4b');

@@ -3,7 +3,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { encodeAbiParameters, encodeFunctionData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { MINT_VOUCHER_TYPES } from '../src/chain.js';
+import { MINT_VOUCHER_TYPES } from '../src/chain.ts';
 import pg from 'pg';
 
 const prior = { ...process.env };

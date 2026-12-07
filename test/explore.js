@@ -4,20 +4,20 @@
 // telemetry reads, lost account-history evidence, dishonest eligibility, or a read that moves value.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { dbCaps, makeDb } from '../src/db.js';
-import * as Engagement from '../src/engagement.js';
-import * as Explore from '../src/explore.js';
-import { convoyBoard as liveConvoyBoard } from '../src/convoy.js';
-import { cornerBoard as liveCornerBoard } from '../src/corner.js';
-import { favorBoard } from '../src/favors.js';
-import { heistBoard as liveHeistBoard } from '../src/heists.js';
-import { upgradeRarity } from '../src/nft.js';
-import { vouchBoard } from '../src/vouch.js';
+import { makeDb } from '../src/db.ts';
+import * as Engagement from '../src/engagement.ts';
+import * as Explore from '../src/explore.ts';
+import { convoyBoard as liveConvoyBoard } from '../src/convoy.ts';
+import { cornerBoard as liveCornerBoard } from '../src/corner.ts';
+import { favorBoard } from '../src/favors.ts';
+import { heistBoard as liveHeistBoard } from '../src/heists.ts';
+import { upgradeRarity } from '../src/nft.ts';
+import { vouchBoard } from '../src/vouch.ts';
 import {
   auctionLotsOf, BOXING, CARS, CASINO, CLUES, CONVOY, CORNER, CRIMES, DISTRICTS, ESTATE, HEIST_JOBS, KITCHENS,
   LANDMARKS, levelOf, LOAN, MADE, MEGAPROJECT, PORT, RACKETS, RACES, SKILLS, SPEAKEASY, STABLE,
   VANITY, VOUCH, WIRE, weekOf,
-} from '../src/rules.js';
+} from '../src/rules.ts';
 
 const { SYSTEMS } = Explore;
 const ENGAGEMENT_SYSTEMS = Engagement.SYSTEMS;
@@ -947,32 +947,26 @@ const scaleCases = [
   { size: 4_350, gangs: true, expectedSocialQueries: 6, injectionHint: null },
 ];
 const scaleResults = [];
-const priorIndexedTextArrayAny = dbCaps.indexedTextArrayAny;
-dbCaps.indexedTextArrayAny = true;
-try {
-  for (const fixture of scaleCases) {
-    const scaled = scaledSocialDb(fixture.size, fixture);
-    const board = await Explore.exploreBoard(scaled.db, ch(30, { cash: 10_000 }), acct(), owned(), {
-      onlineAccounts: scaled.onlineAccounts,
-    });
-    const socialQueries = scaled.socialQueries();
-    assertIndexedSocialSql(socialQueries);
-    scaleResults.push(socialQueries.length);
-    assert.equal(board.next?.systemId, 'contracts',
-      `${fixture.size} visible humans preserve the authoritative social operation`);
-    assert.equal(Object.hasOwn(board, 'socialTargets'), false,
-      'internal social target enrichment never enters the Explore payload');
-    assert.equal(Object.hasOwn(board, 'joinableFamilyIds'), false,
-      'internal family reachability never enters the Explore payload');
-    if (fixture.injectionHint) {
-      assert.ok(socialQueries.every(({ sql }) => !sql.includes(fixture.injectionHint)),
-        'presence identifiers remain bound data, never SQL text');
-      assert.ok(socialQueries.some(({ params }) => params.some((value) => String(value).includes(fixture.injectionHint))),
-        'the injection-shaped hint reaches the database only through a bound parameter');
-    }
+for (const fixture of scaleCases) {
+  const scaled = scaledSocialDb(fixture.size, fixture);
+  const board = await Explore.exploreBoard(scaled.db, ch(30, { cash: 10_000 }), acct(), owned(), {
+    onlineAccounts: scaled.onlineAccounts,
+  });
+  const socialQueries = scaled.socialQueries();
+  assertIndexedSocialSql(socialQueries);
+  scaleResults.push(socialQueries.length);
+  assert.equal(board.next?.systemId, 'contracts',
+    `${fixture.size} visible humans preserve the authoritative social operation`);
+  assert.equal(Object.hasOwn(board, 'socialTargets'), false,
+    'internal social target enrichment never enters the Explore payload');
+  assert.equal(Object.hasOwn(board, 'joinableFamilyIds'), false,
+    'internal family reachability never enters the Explore payload');
+  if (fixture.injectionHint) {
+    assert.ok(socialQueries.every(({ sql }) => !sql.includes(fixture.injectionHint)),
+      'presence identifiers remain bound data, never SQL text');
+    assert.ok(socialQueries.some(({ params }) => params.some((value) => String(value).includes(fixture.injectionHint))),
+      'the injection-shaped hint reaches the database only through a bound parameter');
   }
-} finally {
-  dbCaps.indexedTextArrayAny = priorIndexedTextArrayAny;
 }
 assert.deepEqual(scaleResults, scaleCases.map((fixture) => fixture.expectedSocialQueries),
   'social eligibility SQL stays set-oriented and constant-round-trip at 101 and 4,350 visible users');
@@ -1041,8 +1035,8 @@ try {
   assert.equal(rowsFor(/SELECT gang_id, COUNT\(\*\) n FROM gang_members/i).length, 2,
     'indexed pg-mem executes the real family-count query for both families');
   assert.ok(actualSocialSql.filter(({ sql }) => /::text\[\]/i.test(sql))
-    .every(({ sql }) => !/=\s*ANY\s*\(/i.test(sql)),
-  'the pg-mem capability selects only the portable static overlap expressions');
+    .every(({ sql }) => /=\s*ANY\s*\(/i.test(sql)),
+  'PGlite executes indexed scalar-array ANY expressions directly');
 } finally {
   await indexedMem.end();
 }

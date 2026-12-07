@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 assert(!process.env.DATABASE_URL,'Use disposable switchboard data.');
 Object.assign(process.env,{INVITE_MODE:'off',RATE_LIMIT:'off'});

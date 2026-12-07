@@ -1,0 +1,403 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
+// Death — the estate, the grudges it settles, and the blood feuds it swears.
+import { GameError, bus, ledger, notify, npcTier, bumpStanding } from '../game.ts';
+import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
+import { rememberedSkills } from '../skills.ts';
+import { CONSTANTS, M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf } from '../rules.ts';
+import { abandonRaidsAtDeath } from '../world.ts';
+import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
+import { voidLoansAtDeath } from '../loans.ts';
+import { voidFavorsAtDeath } from '../favors.ts';
+import { wipeSpeakeasyAtDeath } from '../speakeasy.ts';
+import { wipeRingAtDeath } from '../ring.ts';
+import { wipeFighterAtDeath, cancelMainEventsAtDeath } from '../boxing.ts';
+import { recordDeath } from '../bloodline.ts';
+import { recordDeedEvent } from '../deeds.ts';
+import { checkScandal } from '../dynasty.ts';
+import { fire, huntWanted, npcHit } from './combat.ts';
+import { claimBounty, postBounty, refundPot } from './contracts.ts';
+import { bodyguardAbsorbs } from './defense.ts';
+import { removeMember } from './gangs.ts';
+import { now, uid } from './shared.ts';
+import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from '../accountdaily.ts';
+
+export async function bearGrudges(client: PoolClientLike, h: ActionContext, killerCh: DomainValue, victimNpc: DomainValue) {
+  const grudges: DomainValue[] = [];
+  for (const [npcId, s] of Object.entries(victimNpc || {})) {
+    if (npcId === 'fixer') continue;
+    if (Number(s) >= UNDERWORLD.STEP3.GRUDGE_MIN) {
+      await bumpStanding(client, h, killerCh, npcId, -UNDERWORLD.STEP3.GRUDGE_LOSS);
+      const count = Number(h.owned?.grudges?.[npcId] || 0) + 1;
+      const upd = await client.query('UPDATE npc_grudges SET count=$3, since=now() WHERE character_id=$1 AND npc_id=$2', [killerCh.id, npcId, count]);
+      if (!upd.rowCount) await client.query('INSERT INTO npc_grudges (character_id, npc_id, count) VALUES ($1,$2,$3)', [killerCh.id, npcId, count]);
+      if (h.owned?.grudges) h.owned.grudges[npcId] = count; // the cap bites within this very transaction
+      grudges.push(npcId);
+    }
+  }
+  return grudges;
+}
+
+// ═══════════════════ DEATH — THE ESTATE (§7.9, atomic) ═══════════════════
+
+// ═══════════════════ DEATH — THE ESTATE (§7.9, atomic) ═══════════════════
+
+export async function clearInboundPointers(client: PoolClientLike, charId: DomainValue, accountId: DomainValue) {
+  await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE guarded_by=$1', [charId]);
+  await client.query('DELETE FROM wiretaps WHERE watcher_character=$1 OR target_character=$1', [charId]);
+  await client.query('DELETE FROM wire_watches WHERE watcher_character=$1 OR target_character=$1', [charId]);
+  await client.query('DELETE FROM wire_informants WHERE watcher_character=$1 OR target_character=$1', [charId]);
+  await client.query('DELETE FROM family_aggro WHERE target_character=$1', [charId]);
+  await client.query('DELETE FROM searches WHERE hunter=$1 OR target=$1', [charId]);
+  await client.query(
+    'UPDATE characters SET aha_stage=0, aha_rival=NULL, aha_rival_name=NULL WHERE aha_rival=$1', [charId]);
+  await client.query('DELETE FROM secrets WHERE holder_character=$1 OR target_account=$2', [charId, accountId]);
+  await client.query('DELETE FROM npc_hits WHERE payer=$1 OR target=$1', [charId]);
+}
+
+export async function runEstate(client: PoolClientLike, h: DomainValue, victim: DomainValue, killerName: DomainValue, opts: DomainValue = {}) {
+  await checkpointCasinoOwnerRemoval(client, victim.id);
+  const originalVictim = (await client.query('SELECT account_id,alive,generation FROM characters WHERE id=$1', [victim.id])).rows[0];
+  if (!originalVictim?.alive || originalVictim.account_id !== victim.account_id) {
+    throw new GameError('estate_scope', 'Only the original living street can enter estate resolution.');
+  }
+  const acct = h.victimAcct;
+  const claimDay = dayOf();
+  const victimCheckinDay = Number(victim.checkin_day) || 0;
+  const accountCheckinDay = Number(acct.checkin_day) || 0;
+  if (victimCheckinDay > accountCheckinDay) {
+    acct.checkin_day = victimCheckinDay;
+    acct.checkin_streak = Number(victim.streak) || 0;
+  } else if (victimCheckinDay === accountCheckinDay) {
+    acct.checkin_streak = Math.max(Number(acct.checkin_streak) || 0, Number(victim.streak) || 0);
+  }
+  if (Math.max(victimCheckinDay, accountCheckinDay) === claimDay)
+    await takeAccountDailyClaim(client, victim.account_id, claimDay, 'checkin', 'claim');
+  const legacyDaily = (await client.query(
+    'SELECT claimed FROM daily_progress WHERE character_id=$1 AND day=$2', [victim.id, claimDay])).rows[0];
+  if (legacyDaily) {
+    let claimed: DomainValue[] = [];
+    try { claimed = JSON.parse(legacyDaily.claimed || '[]'); } catch { claimed = []; }
+    for (const id of claimed)
+      await takeBoundedAccountDailyClaim(client, victim.account_id, claimDay, 'daily', String(id), 3);
+    if (claimed.length >= 3)
+      await takeAccountDailyClaim(client, victim.account_id, claimDay, 'daily-envelope', 'all');
+  }
+  const legacyCorners = (await client.query(
+    'SELECT district, slot FROM corner_jobs WHERE character_id=$1 AND day=$2 AND claimed',
+    [victim.id, claimDay])).rows;
+  for (const row of legacyCorners) {
+    const kind = cornerTasksOf(row.district, claimDay).find((task: DomainValue) => task.slot === Number(row.slot))?.kind;
+    if (kind) await takeBoundedAccountDailyClaim(client, victim.account_id, claimDay, 'corner', kind, CORNER.MAX_DAY);
+  }
+  const legacyHustle = (await client.query(
+    'SELECT 1 FROM hustles WHERE character_id=$1 AND day=$2 AND step>=3', [victim.id, claimDay])).rowCount;
+  if (legacyHustle)
+    await takeAccountDailyClaim(client, victim.account_id, claimDay, 'hustle', 'payoff');
+  const legacyPenTalk = (await client.query(
+    'SELECT 1 FROM pen_talks WHERE character_id=$1 AND day=$2', [victim.id, claimDay])).rowCount;
+  if (legacyPenTalk)
+    await takeAccountDailyClaim(client, victim.account_id, claimDay, 'pen', 'talk');
+  const lvl = levelOf(Number(victim.respect));
+  const legacy = Math.floor(lvl / 2);
+  const priorPrestige = Number(acct.prestige);  // muscle memory reads the bloodline's ACCUMULATED prestige (pre-death) — a fresh line's skills still fully die
+  acct.prestige = Number(acct.prestige) + legacy;
+  acct.deaths = Number(acct.deaths) + 1;
+  const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
+  const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
+  if (deathDuty > 0) {
+    const fromLiquid = Math.min(dutyLiquid, deathDuty);
+    acct.omr = dutyLiquid - fromLiquid;
+    if (deathDuty > fromLiquid) acct.unbonding = dutyUnbond - (deathDuty - fromLiquid);
+    await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -deathDuty, reason: 'death:duty' });
+  }
+
+  const heirId = uid();
+  let willedBusiness: DomainValue = null;
+  let willedTaxPaid = 0;
+  let willedDowngraded = false;
+  let trustCarry = 0;
+  if (!victim.is_npc && victim.will_business_kind) {
+    if (victim.will_business_kind !== 'trust') {
+      const cand = (await client.query(
+        'SELECT * FROM businesses WHERE character_id=$1 AND kind=$2 FOR UPDATE',
+        [victim.id, victim.will_business_kind],
+      )).rows[0];
+      const candTier = cand ? businessTierOf(cand.kind, cand.tier) : null;
+      const tax = candTier ? Math.floor(candTier.cost * 0.25) : 0;
+      if (cand && candTier && Number(victim.cash) + Number(victim.bank) >= tax) {
+        if (tax > 0) {
+          const fromPocket = Math.min(tax, Math.max(0, Math.floor(Number(victim.cash))));
+          victim.cash = Number(victim.cash) - fromPocket;
+          victim.bank = Number(victim.bank) - (tax - fromPocket);
+          await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -tax, reason: 'death:will' });
+        }
+        willedBusiness = cand;
+        willedTaxPaid = tax;
+      } else if (cand && Number(cand.tier) > 1) {
+        const nextTier = Number(cand.tier) - 1;
+        await client.query('UPDATE businesses SET tier=$2 WHERE id=$1', [cand.id, nextTier]);
+        cand.tier = nextTier;
+        willedBusiness = cand;
+        willedDowngraded = true;
+      }
+    }
+    const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at
+      && Date.now() - new Date(victim.bank_intransit_at).getTime() < CONSTANTS.BANK_CLEAR_MS)
+      ? Math.min(Math.floor(Number(victim.bank_intransit)), Math.floor(Number(victim.bank)))
+      : 0;
+    const clearedBank = Math.max(0, Math.floor(Number(victim.bank)) - stillInTransit);
+    trustCarry = Math.min(250000, Math.floor(clearedBank * 0.30));
+    if (trustCarry > 0) {
+      victim.bank = Number(victim.bank) - trustCarry;
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -trustCarry, reason: 'death:trust', counterparty: heirId });
+    }
+  }
+  const exactCash = Number(victim.cash) + Number(victim.bank);
+  const lostCash = Math.floor(exactCash);
+  const report: DomainValue = {
+    by: killerName, legacy,
+    kept: { omr: Number(acct.omr), staked: Number(acct.staked), rewards: Number(acct.rewards),
+            gear: h.victimOwned.gear.length, prestige: acct.prestige,
+            estate: h.victimOwned.estate ? (estateTierOf(Number(h.victimOwned.estate.tier || 0))?.name || null) : null,
+            deed: h.victimOwned.deed ? h.victimOwned.deed.name : null },
+    lost: { cash: lostCash, cars: h.victimOwned.cars.length, guns: h.victimOwned.guns.length,
+            rackets: h.victimOwned.rackets.length, assets: h.victimOwned.assets.length, lvl },
+  };
+  if (opts.killerCh && killerName === opts.killerCh.name) {
+    const theirs = Number((await client.query(
+      'SELECT COUNT(*) n FROM kill_log WHERE killer_account=$1 AND victim_account=$2',
+      [opts.killerCh.account_id, victim.account_id])).rows[0].n);
+    const ours = Number((await client.query(
+      'SELECT COUNT(*) n FROM kill_log WHERE killer_account=$1 AND victim_account=$2',
+      [victim.account_id, opts.killerCh.account_id])).rows[0].n);
+    report.blood = { theirs, ours };
+  }
+
+  await recordDeath(client, victim, {
+    cause: killerName, level: lvl, kills: Number(victim.season_kills || 0), honor: Number(victim.honor || 0) });
+  await recordDeedEvent(client, victim.account_id,
+    'fell', `${victim.name} fell here — Gen ${Number(victim.generation)}, taken by ${killerName}`);
+  const scandal = opts.killerCh ? await checkScandal(client, opts.killerCh, victim) : null;
+  if (scandal) report.scandal = scandal;
+
+  if (exactCash > 0) await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -exactCash, reason: 'death:estate' });
+  if (Number(victim.cb) > 0) await h.ledger(client, { characterId: victim.id, currency: 'cb', amount: -Number(victim.cb), reason: 'death:estate' });
+  if (Number(victim.ammo) > 0) await h.ledger(client, { characterId: victim.id, currency: 'ammo', amount: -Number(victim.ammo), reason: 'death:estate' });
+
+  const remembered = Object.entries(h.victimOwned.npc || {})
+    .map(([npc, s]: DomainValue) => ({ npc, s: Math.floor(Number(s) * UNDERWORLD.STEP2.MEMORY_BPS / 10000) }))
+    .filter((r: DomainValue) => r.s >= 1);
+  const rememberedSkillIds = rememberedSkills([...(h.victimOwned.skills || [])], priorPrestige);
+  const echoedMastery = Object.entries(h.victimOwned.mastery || {})
+    .map(([t, xp]: DomainValue) => ({ t, xp: Math.floor(Number(xp)
+      * (h.victimOwned.traits?.[t] === 'dynast' ? MASTERY.TRAIT_HEIR_BPS : MASTERY.HEIR_KEEP_BPS) / 10000) }))
+    .filter((r: DomainValue) => r.xp >= 1);
+  await client.query('DELETE FROM port_intercepts WHERE boat_id IN (SELECT id FROM boats WHERE character_id=$1)', [victim.id]);
+  await client.query('UPDATE territory_rackets SET specialist=NULL, spec_power=0 WHERE specialist=$1', [victim.id]);
+  for (const t of ['cars', 'boats'])
+    await client.query(`DELETE FROM ${t} WHERE character_id=$1 AND NOT minted_onchain`, [victim.id]);
+  for (const table of ['rigs', 'character_rackets', 'character_assets', 'character_cargo', 'character_items', 'character_guns', 'makings', 'stash', 'batches', 'numbers_tickets', 'fight_bets', 'track_bets', 'racers', 'blackjack_hands', 'crew_heist_members', 'gang_invites', 'pen_break_members', 'world_raid_members', 'character_skills', 'npc_standing', 'npc_leads', 'npc_grudges', 'npc_favors', 'npc_errands', 'npc_gain', 'pen_contraband', 'convoy_ambushes', 'port_intercepts', 'route_notoriety', 'daily_progress', 'missions_done', 'wage_snapshots', 'campaign_progress', 'soldiers', 'digs', 'clue_scrolls', 'masteries', 'character_traits', 'character_disciplines', 'npc_drills', 'hustles', 'pen_talks', 'corner_jobs', 'corner_chains', 'contact_calls', 'primetime_rally', 'primetime_happy', 'shipment_takes'])
+    await client.query(`DELETE FROM ${table} WHERE character_id=$1`, [victim.id]);
+  if (willedBusiness) {
+    await client.query('DELETE FROM businesses WHERE character_id=$1 AND id<>$2', [victim.id, willedBusiness.id]);
+  } else {
+    await client.query('DELETE FROM businesses WHERE character_id=$1', [victim.id]);
+  }
+  await client.query('DELETE FROM contact_calls WHERE npc_character=$1', [victim.id]);
+  const raidOrphans = (await client.query(
+    `SELECT m.character_id FROM world_raids wr JOIN world_raid_members m ON m.raid_id = wr.id
+      WHERE wr.leader_character=$1 AND wr.status='planning' AND m.character_id != $1`, [victim.id])).rows;
+  await abandonRaidsAtDeath(client, victim.id);
+  for (const o of raidOrphans) await h.notify(client, o.character_id, 'raid_abandoned', { reason: 'leader_dead' });
+  const orphaned = (await client.query(
+    `SELECT m.character_id, ch.job FROM crew_heists ch JOIN crew_heist_members m ON m.heist_id = ch.id
+      WHERE ch.leader_character=$1 AND ch.status='planning' AND m.character_id != $1`, [victim.id])).rows;
+  await client.query("UPDATE crew_heists SET status='abandoned' WHERE leader_character=$1 AND status='planning'", [victim.id]);
+  for (const o of orphaned) await h.notify(client, o.character_id, 'heist_abandoned', { job: o.job, reason: 'leader_dead' });
+  const brOrphans = (await client.query(
+    `SELECT m.character_id FROM pen_breaks b JOIN pen_break_members m ON m.break_id = b.id
+      WHERE b.leader_character=$1 AND b.status='planning' AND m.character_id != $1`, [victim.id])).rows;
+  await client.query("UPDATE pen_breaks SET status='abandoned' WHERE leader_character=$1 AND status='planning'", [victim.id]);
+  await client.query(
+    "DELETE FROM pen_break_members WHERE break_id IN (SELECT id FROM pen_breaks WHERE leader_character=$1 AND status='abandoned')", [victim.id]);
+  for (const o of brOrphans) await h.notify(client, o.character_id, 'break_abandoned', { reason: 'leader_dead' });
+  await clearInboundPointers(client, victim.id, victim.account_id);
+  await wipeSpeakeasyAtDeath(client, victim.id);
+  await wipeRingAtDeath(client, victim.id, h);
+  await cancelMainEventsAtDeath(client, victim.id, opts.killerCh);
+  await wipeFighterAtDeath(client, victim.id);
+  await client.query("DELETE FROM convoy_cargo WHERE convoy_id IN (SELECT id FROM convoys WHERE owner_character=$1)", [victim.id]);
+  await client.query("UPDATE convoys SET status='lost' WHERE owner_character=$1 AND status IN ('loading','transit')", [victim.id]);
+  if (opts.killerCh && opts.killerCh.guarded_by === victim.id) {
+    opts.killerCh.guarded_by = null; opts.killerCh.guarded_until = null;
+  }
+  const seededByHim = (await client.query('SELECT target_character, seed FROM informants WHERE witness_character=$1', [victim.id])).rows;
+  const collapsed: DomainValue[] = [];
+  for (const s of seededByHim) {
+    const upd = await client.query(
+      `UPDATE characters SET heat_exposure = GREATEST(0, heat_exposure - $2),
+         indicted_at = CASE WHEN heat_exposure - $2 < $3 THEN NULL ELSE indicted_at END,
+         jury_bought = CASE WHEN heat_exposure - $2 < $3 THEN false ELSE jury_bought END
+       WHERE id=$1 AND alive RETURNING id`, [s.target_character, Number(s.seed), LAW.INDICT_AT]);
+    if (opts.killerCh && s.target_character === opts.killerCh.id) {
+      const ex = Math.max(0, Number(opts.killerCh.heat_exposure || 0) - Number(s.seed));
+      opts.killerCh.heat_exposure = ex;
+      if (ex < LAW.INDICT_AT) { opts.killerCh.indicted_at = null; opts.killerCh.jury_bought = false; }
+    }
+    if (upd.rowCount) collapsed.push(s.target_character); // only LIVING targets got the update (AND alive)
+  }
+  for (const tid of [...new Set(collapsed)]) await h.notify(client, tid, 'witness_down', {});
+  await client.query('DELETE FROM informants WHERE witness_character=$1 OR target_character=$1', [victim.id]);
+  const exclusive = (await client.query("SELECT kind FROM bounties WHERE target_character=$1 AND hitman IS NOT NULL AND opens_at > now()", [victim.id])).rows;
+  for (const p of exclusive) {
+    const { selfRefund } = await refundPot(client, victim.id, p.kind, opts.killerCh?.id);
+    if (opts.killerCh && selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + selfRefund;
+  }
+  await client.query('SELECT 1 FROM bounties WHERE target_character=$1 FOR UPDATE', [victim.id]);
+  const openBounty = Number((await client.query('SELECT COALESCE(SUM(amount),0) s FROM bounties WHERE target_character=$1', [victim.id])).rows[0].s);
+  if (openBounty > 0)
+    await h.ledger(client, { currency: 'cash', amount: -openBounty, reason: 'death:bounty', counterparty: victim.id });
+  await client.query('DELETE FROM bounties WHERE target_character=$1', [victim.id]);
+  await client.query('DELETE FROM bounty_contributors WHERE target_character=$1', [victim.id]);
+  await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1', [victim.id]);
+  await client.query('UPDATE bounties SET hitman=NULL, opens_at=NULL WHERE hitman=$1', [victim.id]);
+  await client.query("SELECT 1 FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') FOR UPDATE", [victim.id]);
+  const escrowed = (await client.query("SELECT item_kind, SUM(qty) q FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') GROUP BY item_kind", [victim.id])).rows;
+  for (const e of escrowed)
+    await h.ledger(client, { currency: e.item_kind, amount: -Number(e.q), reason: 'death:escrow', counterparty: victim.id });
+  await client.query('DELETE FROM listings WHERE seller_character=$1', [victim.id]);
+  const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
+  const mkt = await voidListingsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
+  if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
+  await burnBidsAtDeath(client, victim.id);
+  const ln = await voidLoansAtDeath(client, victim.id, h, opts.killerCh, estateLootRate, heirId);
+  if (opts.killerCh && ln.looted) report.loanLoot = ln.looted;
+  const fv = await voidFavorsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
+  if (opts.killerCh && fv.looted) report.favorLoot = fv.looted;
+  let inheritSoloGangId: DomainValue = null;
+  if (h.victimOwned.gangId) {
+    if (!victim.is_npc && victim.will_business_kind) {
+      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.victimOwned.gangId]);
+      const gRow = (await client.query('SELECT id, name, npc_flag FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
+      const mRows = (await client.query('SELECT character_id FROM gang_members WHERE gang_id=$1', [h.victimOwned.gangId])).rows;
+      if (gRow && !gRow.npc_flag && mRows.length === 1 && mRows[0].character_id === victim.id) {
+        inheritSoloGangId = gRow.id;
+        report.kept.family = gRow.name;
+      }
+    }
+    if (!inheritSoloGangId) {
+      await removeMember(client, h.victimOwned.gangId, victim.id);
+    }
+  }
+
+  victim.alive = false;
+  await client.query('UPDATE characters SET alive=false, cash=0, bank=0, cb=0, ammo=0, gun=NULL, vest=NULL WHERE id=$1', [victim.id]);
+
+  const stake = 500 + 100 * Number(acct.prestige);
+  await client.query(
+    'INSERT INTO characters (id, account_id, name, generation, season, cash, minted, honor, is_npc, npc_seed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+    [heirId, victim.account_id, victim.name, Number(victim.generation) + 1, Math.floor(dayOf() / 28), stake, !!acct.minted,
+     Math.round(Number(victim.honor || 0) * HONOR.HEIR_KEEP), !!victim.is_npc, victim.is_npc ? stake : 0]);
+  if (stake > 500) await h.ledger(client, { characterId: heirId, currency: 'cash', amount: stake - 500, reason: 'death:legacy' });
+  if (trustCarry > 0) {
+    await client.query('UPDATE characters SET bank=$2 WHERE id=$1', [heirId, trustCarry]);
+    await h.ledger(client, { characterId: heirId, currency: 'cash', amount: trustCarry, reason: 'death:trust', counterparty: victim.id });
+    report.kept.trustBank = trustCarry;
+  }
+  if (inheritSoloGangId) {
+    await client.query('DELETE FROM gang_members WHERE gang_id=$1 AND character_id=$2', [inheritSoloGangId, victim.id]);
+    await client.query('INSERT INTO gang_members (gang_id, character_id, role, post, post_at) VALUES ($1,$2,$3,NULL,NULL)', [inheritSoloGangId, heirId, 'boss']);
+  }
+  if (willedDowngraded) report.kept.willedDowngraded = true;
+  if (willedTaxPaid > 0) report.kept.willedTaxPaid = willedTaxPaid;
+  for (const m of remembered)
+    await client.query('INSERT INTO npc_standing (character_id, npc_id, standing) VALUES ($1,$2,$3)', [heirId, m.npc, m.s]);
+  report.kept.memory = remembered.length;
+  for (const sid of rememberedSkillIds)
+    await client.query('INSERT INTO character_skills (character_id, skill_id) VALUES ($1,$2)', [heirId, sid]);
+  report.kept.skills = rememberedSkillIds.length;
+  for (const m of echoedMastery)
+    await client.query('INSERT INTO masteries (character_id, track_id, xp) VALUES ($1,$2,$3)', [heirId, m.t, m.xp]);
+  report.kept.masteries = echoedMastery.length;
+  const keptCars = (await client.query('UPDATE cars SET character_id=$2 WHERE character_id=$1 AND minted_onchain', [victim.id, heirId])).rowCount;
+  const keptBoats = (await client.query('UPDATE boats SET character_id=$2 WHERE character_id=$1 AND minted_onchain', [victim.id, heirId])).rowCount;
+  report.kept.nft = Number(keptCars || 0) + Number(keptBoats || 0);
+  if (willedBusiness) {
+    const rake = willedBusiness.kind === 'casino' ? await checkpointCasinoOwnerRemoval(client, victim.id) : null;
+    await client.query(
+      'UPDATE businesses SET character_id=$2, last_collect_at=now(), upkeep_at=now(), scrutiny=0, scrutiny_at=now(), spec=NULL, spec_at=NULL WHERE id=$1',
+      [willedBusiness.id, heirId],
+    );
+    if (rake) {
+      await client.query('UPDATE businesses SET rake_cursor=$2, rake_index_cursor=$3 WHERE id=$1', [willedBusiness.id, rake.volume, rake.index]);
+    }
+    report.kept.willedBusiness = businessOf(willedBusiness.kind)?.name || willedBusiness.kind;
+  }
+  await h.notify(client, heirId, 'estate', report);
+  if (opts.vendetta && opts.killerCh) {
+    const prior = Number((await client.query('SELECT kills FROM vendettas WHERE avenger_account=$1 AND target_account=$2',
+      [victim.account_id, opts.killerCh.account_id])).rows[0]?.kills || 0);
+    const kills = prior + 1;
+    const tier = feudTierOf(kills);
+    const until = new Date(Date.now() + VENDETTA.TTL_MS * tier.ttlMult);
+    const upd = await client.query('UPDATE vendettas SET sworn=$3, expires_at=$4, kills=$5 WHERE avenger_account=$1 AND target_account=$2',
+      [victim.account_id, opts.killerCh.account_id, victim.name, until, kills]);
+    if (!upd.rowCount) await client.query('INSERT INTO vendettas (avenger_account, target_account, sworn, expires_at, kills) VALUES ($1,$2,$3,$4,$5)',
+      [victim.account_id, opts.killerCh.account_id, victim.name, until, kills]);
+    await client.query('DELETE FROM feud_peace_offers WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)',
+      [victim.account_id, opts.killerCh.account_id]);
+    await h.notify(client, heirId, 'vendetta', { against: killerName, for: victim.name, tier: tier.name,
+      days: Math.round(VENDETTA.TTL_MS * tier.ttlMult / 86400000) });
+  }
+  await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
+    [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: h.victimOwned.cars.length, lvl })]);
+  return { heirId, report, orderLoot: mkt.looted };
+}
+
+const acctOfTarget = async (client: PoolClientLike, targetCharId: DomainValue) =>
+  (await client.query('SELECT account_id, name FROM characters WHERE id=$1', [targetCharId])).rows[0] || null;
+
+const activeFeudBetween = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => !!(await client.query(
+  `SELECT 1 FROM vendettas WHERE ((avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1))
+     AND expires_at > now() LIMIT 1`, [a, b])).rows[0];
+
+export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const t = await acctOfTarget(client, targetId);
+  if (!t) throw new GameError('no_target', 'Nobody by that name.');
+  if (t.account_id === ch.account_id) throw new GameError('self', 'You are not at war with yourself.');
+  if (!(await activeFeudBetween(client, ch.account_id, t.account_id))) throw new GameError('no_feud', 'No blood between your lines to settle.');
+  const upd = await client.query('UPDATE feud_peace_offers SET at=now() WHERE from_account=$1 AND target_account=$2', [ch.account_id, t.account_id]);
+  if (!upd.rowCount) {
+    try { await client.query('INSERT INTO feud_peace_offers (from_account, target_account) VALUES ($1,$2)', [ch.account_id, t.account_id]); }
+    catch { /* raced to the same offer — already standing */ }
+  }
+  await h.notify(client, targetId, 'feud_peace_offer', { from: ch.name });
+  return { ok: true, proposedTo: t.name };
+}
+
+export async function acceptPeace(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const t = await acctOfTarget(client, targetId);
+  if (!t) throw new GameError('no_target', 'Nobody by that name.');
+  const offer = (await client.query('SELECT 1 FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [t.account_id, ch.account_id])).rows[0];
+  if (!offer) throw new GameError('no_offer', "They haven't offered peace.");
+  await client.query('DELETE FROM vendettas WHERE (avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1)', [ch.account_id, t.account_id]);
+  await client.query('DELETE FROM feud_peace_offers WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)', [ch.account_id, t.account_id]);
+  await h.notify(client, targetId, 'feud_peace_made', { with: ch.name });
+  bus.emit('streets', { type: 'vendetta_peace', a: ch.name, b: t.name });
+  return { ok: true, peaceWith: t.name };
+}
+
+export async function feudLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT v.avenger_account, v.target_account, v.kills, v.expires_at,
+            av.name AS avenger, tg.name AS target
+       FROM vendettas v
+       JOIN characters av ON av.account_id = v.avenger_account AND av.alive AND NOT av.is_npc
+       JOIN characters tg ON tg.account_id = v.target_account AND tg.alive AND NOT tg.is_npc
+      WHERE v.expires_at > now()
+      ORDER BY v.kills DESC, v.expires_at DESC LIMIT 15`)).rows;
+  return { feuds: rows.map((r: DomainValue) => ({ avenger: r.avenger, target: r.target, kills: Number(r.kills),
+    tier: feudTierOf(r.kills).name, expiresSeconds: Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 1000)) })) };
+}
+
+// ═══════════════════ BUSTING (§7.8) ═══════════════════

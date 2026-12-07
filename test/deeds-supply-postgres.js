@@ -1,12 +1,12 @@
-import { deedBuildingById } from '../src/deedbuildings.js';
-import { deedInvestigationRoute } from '../src/deeddiscovery.js';
+import { deedBuildingById } from '../src/deedbuildings.ts';
+import { deedInvestigationRoute } from '../src/deeddiscovery.ts';
 // Real PostgreSQL evidence for the shared lifetime-issuance lock. Uses a disposable local schema.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import pg from 'pg';
-import { claimDeed, MAX_DEED_IDENTITIES } from '../src/deeds.js';
-import { DEED_BUILDINGS } from '../src/deedbuildings.js';
+import { claimDeed, MAX_DEED_IDENTITIES } from '../src/deeds.ts';
+import { DEED_BUILDINGS } from '../src/deedbuildings.ts';
 
 assert(process.env.COORDINATION_TEST_DATABASE_URL, 'Set a disposable COORDINATION_TEST_DATABASE_URL');
 const endpoint = new URL(process.env.COORDINATION_TEST_DATABASE_URL);

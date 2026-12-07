@@ -1,0 +1,232 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+// THE LAW / RICO / INFORMANTS — the state-run PvE antagonist (design omerta-law-rico-design.md).
+import crypto from 'node:crypto';
+import { GameError, ledger, rngLog, notify, track, bus } from './game.ts';
+import { bumpHonor } from './honor.ts';
+import { LAW, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
+         cityEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, usd } from './rules.ts';
+import { spendOmr } from './vanity.ts';
+
+async function familyFoundationTier(client: PoolClientLike, characterId: DomainValue, indictedAt: DomainValue = null) {
+  const r = (await client.query(
+    'SELECT g.foundation, gm.joined_at FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id WHERE gm.character_id=$1', [characterId])).rows[0];
+  if (!r) return 0;
+  if (indictedAt && r.joined_at && new Date(r.joined_at) > new Date(indictedAt)) return 0;
+  return Number(r.foundation || 0);
+}
+
+function appliedFoundationTier(ch: CharacterRecord, h: ActionContext) {
+  const tier = Number(h.owned?.gang?.foundation || 0);
+  const joinedAt = h.owned?.gangJoinedAt;
+  if (ch.indicted_at && joinedAt && new Date(joinedAt) > new Date(ch.indicted_at)) return 0;
+  return tier;
+}
+
+// ── GET /v1/law — the public rap sheet + docket ──
+export function lawBoard(ch: CharacterRecord, h: DomainValue) {
+  const acct = h.acct || {};
+  const exposure = Number(ch.heat_exposure || 0);
+  const ev = cityEventOf(dayOf());
+  const indicted = !!ch.indicted_at;
+  const foundationTier = appliedFoundationTier(ch, h); // THE FOUNDATION: the family charity softens the trial (freeload-gated)
+  return {
+    stage: rapStageOf(exposure, ch.indicted_at),
+    exposure: Math.round(exposure),
+    thresholds: { watched: LAW.WATCHED_AT, investigation: LAW.INVESTIGATE_AT, indict: LAW.INDICT_AT },
+    watch: LAW.WATCH,                                   // heat above this feeds the case
+    bribeCost: indicted ? null : bribeCostOf(exposure), // the beat cop can't drop a filed case
+    bribeClears: LAW.BRIBE_CLEAR,
+    retainer: { cost: LAW.RETAINER_COST,
+      active: retainerActive(ch),
+      seconds: retainerActive(ch) ? Math.max(0, Math.ceil((new Date(ch.retainer_until).getTime() - Date.now()) / 1000)) : 0 },
+    envelope: { cost: LAW.ENVELOPE_OMR, gainMult: LAW.ENVELOPE_GAIN_MULT, bleedMult: LAW.ENVELOPE_BLEED_MULT,
+      active: envelopeActive(ch),
+      seconds: envelopeActive(ch) ? Math.max(0, Math.ceil((new Date(ch.envelope_until).getTime() - Date.now()) / 1000)) : 0 },
+    indicted,
+    graceSeconds: indicted ? Math.max(0, Math.ceil((new Date(ch.indicted_at).getTime() + LAW.INDICT_GRACE_MS - Date.now()) / 1000)) : 0,
+    convictionOdds: indicted ? Math.round(bustProbOf(ch, Date.now(), foundationTier) * 100) : null,
+    forfeitRate: LAW.FORFEIT_RATE,
+    plea: indicted ? { forfeitRate: LAW.PLEA_FORFEIT_RATE, jailSeconds: LAW.PLEA_JAIL_S } : null,
+    jury: { bought: !!ch.jury_bought, cost: LAW.JURY_COST_OMR, cuts: LAW.JURY_BUST_MULT },
+    rat: !!acct.rat,
+    witpro: { active: witproActive(ch),
+      seconds: witproActive(ch) ? Math.max(0, Math.ceil((new Date(ch.witpro_until).getTime() - Date.now()) / 1000)) : 0,
+      available: !!acct.rat && !ch.witpro_until },
+    cityEvent: { id: ev.id, name: ev.name, exposureMult: LAW.EXPOSURE_EVENT[ev.id] ?? 1 },
+    patrol: cityHourOf().patrol,
+  };
+}
+
+// ── Phase 1 — the bribe (knock the case down a band) ──
+export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No reaching the beat cop from lockup.');
+  if (ch.indicted_at) throw new GameError('indicted', 'The case is filed — the beat cop is off it. See a lawyer.');
+  if (safeHoused(ch)) throw new GameError('safe', "You won't meet a cop while you're to ground.");
+  const exposure = Number(ch.heat_exposure || 0);
+  if (exposure < LAW.WATCH) throw new GameError('clean', "Nothing to bribe away — you're not on anyone's radar.");
+  const cost = bribeCostOf(exposure);
+  if (Number(ch.cash) < cost) throw new GameError('cash', `The envelope needs ${usd(cost)}.`);
+  ch.cash = Number(ch.cash) - cost;
+  ch.heat_exposure = Math.max(0, exposure - LAW.BRIBE_CLEAR);
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]); // seized cash → the buyback pool
+  await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'law:bribe' });
+  return { ok: true, cost, exposure: Math.round(ch.heat_exposure), stage: rapStageOf(ch.heat_exposure, ch.indicted_at) };
+}
+
+// ── Phase 1 — the lawyer (a time-boxed retainer that softens the bust) ──
+export async function retainer(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const cost = LAW.RETAINER_COST;
+  if (Number(ch.cash) < cost) throw new GameError('cash', `The retainer is ${usd(cost)}.`);
+  ch.cash = Number(ch.cash) - cost;
+  const base = retainerActive(ch) ? new Date(ch.retainer_until).getTime() : Date.now();
+  ch.retainer_until = new Date(base + LAW.RETAINER_MS);
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]);
+  await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'law:retainer' });
+  return { ok: true, cost, retainerSeconds: Math.ceil((new Date(ch.retainer_until).getTime() - Date.now()) / 1000) };
+}
+
+// ── THE ENVELOPE — the standing graft: pay $OMR to keep the cops burying your file ──
+export async function payEnvelope(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No reaching the precinct from lockup.');
+  await spendOmr(client, h, LAW.ENVELOPE_OMR, 'law:envelope'); // gates on h.acct.omr, debits in-memory, ledgers the burn
+  const base = envelopeActive(ch) ? new Date(ch.envelope_until).getTime() : Date.now();
+  ch.envelope_until = new Date(base + LAW.ENVELOPE_MS);
+  await track(client, ch.account_id, 'envelope', { omr: LAW.ENVELOPE_OMR });
+  return { ok: true, spent: LAW.ENVELOPE_OMR, gainMult: LAW.ENVELOPE_GAIN_MULT,
+    envelopeSeconds: Math.ceil((new Date(ch.envelope_until).getTime() - Date.now()) / 1000) };
+}
+
+// ── the §10.4 heart: a conviction seizes pocket+bank into the confiscation buffer ──
+async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainValue, { forced = false }: DomainValue = {}) {
+  const foundationTier = await familyFoundationTier(client, ch.id, ch.indicted_at); // the family charity softens the trial (freeload-gated; covers the offline whale)
+  const p = process.env.LAW_BUST_P != null ? Number(process.env.LAW_BUST_P) : bustProbOf(ch, Date.now(), foundationTier);
+  const roll = Math.random();
+  const convicted = roll < p;
+  await rngLog(client, ch.id, 'rico', roll, convicted ? `convicted (P ${p.toFixed(3)})` : `acquitted (P ${p.toFixed(3)})`);
+  ch.indicted_at = null;            // the case resolves either way
+  ch.jury_bought = false;           // a bought jury is spent on this trial
+  if (!convicted) {
+    ch.heat_exposure = Math.min(Number(ch.heat_exposure || 0), LAW.ACQUIT_TO);
+    await notify(client, ch.id, 'acquitted', {});
+    await track(client, ch.account_id, 'rico', { convicted: false, forced });
+    return { convicted: false, forfeited: 0, roll, p, jailSeconds: 0 };
+  }
+  const rate = LAW.FORFEIT_RATE * (retainerActive(ch) ? LAW.RETAINER_FORFEIT_MULT : 1);
+  const want = Math.floor((Number(ch.cash) + Number(ch.bank)) * rate);
+  const fromPocket = Math.min(want, Math.floor(Number(ch.cash)));
+  const fromBank = Math.min(want - fromPocket, Math.floor(Number(ch.bank)));
+  const total = fromPocket + fromBank;
+  if (total > 0) {
+    ch.cash = Number(ch.cash) - fromPocket;
+    ch.bank = Number(ch.bank) - fromBank;
+    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank)); // marker can't exceed the balance
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [total]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:forfeit' });
+  }
+  ch.heat_exposure = 0;             // the sheet is spent (they can be built up and busted again)
+  ch.jail_until = new Date(Date.now() + LAW.BUST_JAIL_S * 1000);
+  await notify(client, ch.id, 'busted', { forfeited: total, jailSeconds: LAW.BUST_JAIL_S });
+  bus.emit('streets', { type: 'busted', who: ch.name });
+  await track(client, ch.account_id, 'rico', { convicted: true, forfeited: total, forced });
+  return { convicted: true, forfeited: total, roll, p, jailSeconds: LAW.BUST_JAIL_S };
+}
+
+// ── Phase 3 — plea: settle for a certain, smaller loss + a short stretch ──
+export async function plea(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!ch.indicted_at) throw new GameError('not_indicted', 'No case to settle.');
+  const want = Math.floor((Number(ch.cash) + Number(ch.bank)) * LAW.PLEA_FORFEIT_RATE);
+  const fromPocket = Math.min(want, Math.floor(Number(ch.cash)));
+  const fromBank = Math.min(want - fromPocket, Math.floor(Number(ch.bank))); // clamp so a fractional bank can't go negative
+  const total = fromPocket + fromBank;
+  if (total > 0) {
+    ch.cash = Number(ch.cash) - fromPocket;
+    ch.bank = Number(ch.bank) - fromBank;
+    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank));
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [total]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:plea' });
+  }
+  ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
+  ch.jail_until = new Date(Date.now() + LAW.PLEA_JAIL_S * 1000);
+  await track(client, ch.account_id, 'rico', { plea: true, forfeited: total });
+  return { ok: true, forfeited: total, jailSeconds: LAW.PLEA_JAIL_S };
+}
+
+// ── Phase 3 — buy the jury (a $OMR sink that cuts conviction odds once) ──
+export async function buyJury(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!ch.indicted_at) throw new GameError('not_indicted', 'No trial to fix.');
+  if (ch.jury_bought) throw new GameError('done', 'The jury is already seen to.');
+  const acct = h.acct;
+  if (Number(acct.omr) < LAW.JURY_COST_OMR) throw new GameError('omr', `Reaching the jury costs ${LAW.JURY_COST_OMR} $OMR.`);
+  acct.omr = Number(acct.omr) - LAW.JURY_COST_OMR;
+  ch.jury_bought = true;
+  await ledger(client, { accountId: ch.account_id, currency: 'omr', amount: -LAW.JURY_COST_OMR, reason: 'law:jury' });
+  return { ok: true, spent: LAW.JURY_COST_OMR, convictionOdds: Math.round(bustProbOf(ch, Date.now(), appliedFoundationTier(ch, h)) * 100) };
+}
+
+// ── Phase 3 — demand trial now (resolve the indictment immediately, player agency) ──
+export async function demandTrial(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!ch.indicted_at) throw new GameError('not_indicted', 'No case against you.');
+  const res = await resolveBust(client, h, ch, { forced: false });
+  return { ok: true, ...res };
+}
+
+// ── Phase 4 — the flip: turn state's evidence (two-party — names a rival) ──
+export async function flip(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!ch.indicted_at) throw new GameError('not_indicted', "You've nothing to trade — no case against you.");
+  if (h.acct.rat) throw new GameError('already_rat', "You've already turned. There's no lower to go.");
+  ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
+  ch.jail_until = new Date(Date.now() + LAW.FLIP_JAIL_S * 1000);
+  h.acct.rat = true; // the permanent badge — follows the bloodline (persistAccount)
+  await bumpHonor(client, ch, HONOR.RAT); // #1: the deepest stain there is
+  victim.heat_exposure = Number(victim.heat_exposure || 0) + LAW.FLIP_SEED;
+  let namedIndicted = false;
+  if (victim.heat_exposure >= LAW.INDICT_AT && !victim.indicted_at) {
+    victim.indicted_at = new Date(); namedIndicted = true;
+    await notify(client, victim.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
+  }
+  await client.query(
+    'INSERT INTO informants (id, witness_character, witness_account, target_character, target_account, seed) VALUES ($1,$2,$3,$4,$5,$6)',
+    [crypto.randomUUID(), ch.id, ch.account_id, victim.id, victim.account_id, LAW.FLIP_SEED]);
+  await notify(client, victim.id, 'named', { by: ch.name, seed: LAW.FLIP_SEED });
+  await notify(client, ch.id, 'flipped', { named: victim.name });
+  bus.emit('streets', { type: 'rat', who: ch.name }); // the town learns there's a rat (never the mark's name)
+  await track(client, ch.account_id, 'flip', { named: victim.id });
+  return { ok: true, named: victim.name, namedIndicted };
+}
+
+// ── Phase 4 — witness protection (a one-time untargetable relocation window) ──
+export async function enterWitpro(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!h.acct.rat) throw new GameError('not_rat', 'Witness protection is for those who talked.');
+  if (jailed(ch)) throw new GameError('jailed', 'The marshals collect you when you walk, not before.');
+  if (ch.witpro_until) throw new GameError('done', "You've already used your relocation.");
+  ch.witpro_until = new Date(Date.now() + LAW.WITPRO_MS);
+  await notify(client, ch.id, 'witpro', { hours: Math.round(LAW.WITPRO_MS / 3600000) });
+  return { ok: true, witproSeconds: Math.ceil(LAW.WITPRO_MS / 1000) };
+}
+
+// ── the worker sweep — force the bust on an indicted player past the grace window ──
+export async function sweepLaw(pool: DbPool, opts: DomainValue = {}) {
+  const now = opts.now ? new Date(opts.now) : new Date();
+  const cutoff = new Date(now.getTime() - LAW.INDICT_GRACE_MS);
+  const rows = (await pool.query(
+    'SELECT id FROM characters WHERE alive AND indicted_at IS NOT NULL AND indicted_at <= $1 ORDER BY id', [cutoff])).rows;
+  let convicted = 0, acquitted = 0, seized = 0;
+  for (const { id } of rows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const ch = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
+      if (!ch || !ch.indicted_at || new Date(ch.indicted_at) > cutoff) { await client.query('ROLLBACK'); continue; }
+      const h = { ledger, rngLog, notify, track };
+      const res = await resolveBust(client, h, ch, { forced: true });
+      await client.query(
+        `UPDATE characters SET cash=$2, bank=$3, bank_intransit=$4, jail_until=$5,
+           heat_exposure=$6, indicted_at=$7, jury_bought=$8 WHERE id=$1`,
+        [id, ch.cash, ch.bank, ch.bank_intransit ?? 0, ch.jail_until, ch.heat_exposure, ch.indicted_at, ch.jury_bought]);
+      await client.query('COMMIT');
+      if (res.convicted) { convicted++; seized += res.forfeited; } else acquitted++;
+    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLaw', id, e.message); }
+    finally { client.release(); }
+  }
+  return { convicted, acquitted, seized, cases: rows.length };
+}

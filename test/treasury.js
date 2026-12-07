@@ -16,8 +16,8 @@ process.env.ALLOW_MOD_REAL_REVENUE = 'on'; // QA: let the mod route book a REAL 
 import assert from 'node:assert';
 import { readFileSync as _readSrc } from 'node:fs';
 import { buildServer } from './server-fixture.js';
-import { allocateStock, runTreasuryInvariants, stockBudget } from '../src/treasury.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { allocateStock, runTreasuryInvariants, stockBudget } from '../src/treasury.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -198,8 +198,8 @@ assert.equal(status.spentOnStockEth, 4, 'and publishes the spend, which is why a
 // THE BUY KEEPER (step 5) — wall 4 (the root cap) and wall 3 (price continuity, fail-closed)
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 // Driven, not asserted-impossible: every refusal below is a call that really tries to buy.
-const { runStockBuyback } = await import('../src/treasury.js');
-const { TREASURY } = await import('../src/rules.js');
+const { runStockBuyback } = await import('../src/treasury.ts');
+const { TREASURY } = await import('../src/rules.ts');
 const keeperRows = async (tk) => Number((await pool.query(
   'SELECT COUNT(*) c FROM stock_buys WHERE ticker=$1', [tk])).rows[0].c);
 
@@ -344,7 +344,7 @@ assert(led.checks.find((c) => /vocabulary/i.test(c.name)).ok, 'and the reason vo
 // half. pg-mem is single-caller, so this is a labelled SOURCE tripwire (the bumpCrewObjective
 // precedent); Postgres is what exercises the serialization.
 {
-  const src = _readSrc(new URL('../src/treasury.js', import.meta.url), 'utf8');
+  const src = _readSrc(new URL('../src/treasury.ts', import.meta.url), 'utf8');
   const i = src.indexOf('export async function runStockBuyback');
   const keeper = src.slice(i, src.indexOf('async function runStockBuybackInner'));
   assert(/pg_try_advisory_lock/.test(keeper), 'runStockBuyback takes an advisory lock before reading the budget');

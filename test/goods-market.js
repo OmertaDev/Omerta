@@ -13,9 +13,9 @@ let now = Date.parse('2026-10-09T10:13:00Z');
 Date.now = () => now;
 
 const { buildServer } = await import('./server-fixture.js');
-const { priceBlock, CONSTANTS, DISTRICTS, GOODS } = await import('../src/rules.js');
-const { consumeGoodsLiquidity, goodsLiquidityBoard } = await import('../src/goodsmarket.js');
-const { goodsBuyQuote, goodsSellQuote } = await import('../src/goodsquote.js');
+const { priceBlock, CONSTANTS, DISTRICTS, GOODS } = await import('../src/rules.ts');
+const { consumeGoodsLiquidity, goodsLiquidityBoard } = await import('../src/goodsmarket.ts');
+const { goodsBuyQuote, goodsSellQuote } = await import('../src/goodsquote.ts');
 const app = await buildServer();
 const pool = app.pool;
 const block = priceBlock();
@@ -203,7 +203,7 @@ try {
   const prices = await ok('GET', '/v1/market/prices');
   const street = await ok('GET', '/v1/block', first.token);
   assert.deepEqual(street.prices.liquidity, prices.liquidity, 'aggregate and price API publish identical liquidity');
-  const reloaded = await import('../src/goodsmarket.js?durability-regression');
+  const reloaded = await import('../src/goodsmarket.ts?durability-regression');
   const freshClient = await pool.connect();
   try {
     const reread = await reloaded.goodsLiquidityBoard(freshClient, block);
@@ -344,7 +344,7 @@ try {
   assert.equal(dryTravel.body.error, 'energy', 'travel requires CONSTANTS.TRAVEL_ENERGY');
 
   // Continuous intra-block trickle regeneration + depth slippage quote helper
-  const { goodsDepthImpactBps } = await import('../src/goodsquote.js');
+  const { goodsDepthImpactBps } = await import('../src/goodsquote.ts');
   assert.equal(goodsDepthImpactBps(0), 0);
   assert.equal(goodsDepthImpactBps(100), 500);
   assert(goodsBuyQuote('ice', 'docks', 1, {}, block + 1, { depletedUnits: 100 }).unit

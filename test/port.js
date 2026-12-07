@@ -6,8 +6,8 @@
 process.env.PORT_RUN_MS = '0'; // TEST-ONLY: runs arrive instantly
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { PORT, NOTORIETY, boatOf, boatResale, fenceMultOf, rarityUtilityBps } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { PORT, NOTORIETY, boatOf, boatResale, fenceMultOf, rarityUtilityBps } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

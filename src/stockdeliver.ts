@@ -1,0 +1,398 @@
+import type { DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
+// ═══ THE STOCK DELIVERY RAIL — treasury-bought stock lands in the STREET DEED (brokers §3.4) ═══
+
+import { GameError } from './game.ts';
+import { getAddress, keccak256, toBytes } from 'viem';
+import { approvedStockTokenAddressMap } from './stockcatalog.ts';
+
+const CANONICAL_6551_REGISTRY = '0x000000006551c19487814612e58FE06813775758';
+const ZERO_SALT = '0x0000000000000000000000000000000000000000000000000000000000000000';
+const num = (n: DomainValue) => Number(n || 0);
+const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
+
+export async function deliveryIdFor(epochId: DomainValue, accountId: DomainValue, ticker: DomainValue, offset = 0) {
+  const { keccak256, toBytes } = await import('viem');
+  return BigInt(keccak256(toBytes(
+    `stockdeliver:${epochId}:${accountId}:${String(ticker).toUpperCase()}:${round6(Number(offset) || 0)}`))).toString();
+}
+
+export async function deedTbaFor(pool: DbPool, accountId: DomainValue) {
+  const mine = (await deedTargetRows(pool)).filter((r: DomainValue) => r.accountId === accountId);
+  if (!mine.length) return null;                          // no on-chain deed follows this account
+  const row = mine[0];                                    // most recent (deedTargetRows orders)
+  const tba = await resolveTba(row.tokenId);
+  return tba ? { tba, deedTokenId: row.tokenId, deedName: row.name } : null;
+}
+
+// ── THE TARGET RULE — one predicate, three consumers (deedTbaFor / the plan / the board — the
+export async function deedTargetRows(pool: DomainValue) {
+  const deeds = (await pool.query(
+    `SELECT onchain_token_id, name, extracted_by_account, extracted_at, onchain_owner
+       FROM street_deeds WHERE extracted_by_account IS NOT NULL`)).rows
+    .filter((d: DomainValue) => d.onchain_token_id != null);
+  const wallets = (await pool.query(
+    'SELECT account_id, wallet_address FROM account_persistent WHERE wallet_address IS NOT NULL')).rows;
+  const byWallet = new Map(wallets.map((w: DomainValue) => [String(w.wallet_address).toLowerCase(), w.account_id]));
+  const out: DomainValue[] = [];
+  for (const d of deeds) {
+    const accountId = d.onchain_owner
+      ? (byWallet.get(String(d.onchain_owner).toLowerCase()) || null)  // sold → the buyer (if linked), never the extractor
+      : d.extracted_by_account;                                        // no transfer observed → the extractor
+    if (accountId) out.push({
+      accountId, tokenId: String(d.onchain_token_id), name: d.name,
+      at: d.extracted_at ? new Date(d.extracted_at).getTime() : 0,
+    });
+  }
+  out.sort((a: DomainValue, b: DomainValue) => b.at - a.at);   // most recent first — the pick when an account has several
+  return out;
+}
+
+let _resolveTba = resolveTbaOnchain;
+export function __setTbaResolver(fn: DomainValue) { _resolveTba = fn || resolveTbaOnchain; }
+export async function resolveTba(tokenId: DomainValue) { return _resolveTba(tokenId); }
+
+async function resolveTbaOnchain(tokenId: DomainValue) {
+  const rpc = process.env.CHAIN_RPC_URL;
+  const deedAddr = process.env.STREET_DEED_ADDRESS;
+  const impl = process.env.ERC6551_ACCOUNT_IMPL;
+  const chainId = process.env.CHAIN_ID;
+  if (!rpc || !deedAddr || !impl || !chainId) return null;
+  const { createPublicClient, http, isAddress, getAddress } = await import('viem');
+  if (!isAddress(deedAddr) || !isAddress(impl)) return null;
+  const registry = process.env.ERC6551_REGISTRY || CANONICAL_6551_REGISTRY;
+  if (!isAddress(registry)) return null;
+  const client = createPublicClient({ transport: http(rpc) });
+  try {
+    if (Number(chainId) !== Number(await client.getChainId())) return null;   // wrong-chain guard
+    const abi = [{ type: 'function', name: 'account', stateMutability: 'view',
+      inputs: [
+        { name: 'implementation', type: 'address' }, { name: 'salt', type: 'bytes32' },
+        { name: 'chainId', type: 'uint256' }, { name: 'tokenContract', type: 'address' },
+        { name: 'tokenId', type: 'uint256' }],
+      outputs: [{ name: '', type: 'address' }] }];
+    const salt = process.env.ERC6551_SALT || ZERO_SALT;
+    const addr = await client.readContract({
+      address: getAddress(registry), abi, functionName: 'account',
+      args: [getAddress(impl), salt, BigInt(chainId), getAddress(deedAddr), BigInt(tokenId)] });
+    return addr;
+  } catch { return null; }
+}
+
+// ══ THE VAULT'S RECORD — what a street's token-bound account has RECEIVED (red-team follow-up) ══
+export async function vaultHistoryFor(client: PoolClientLike, names: DomainValue = []) {
+  const out = new Map<DomainValue, DomainValue>();
+  const uniq: DomainValue = [...new Set((names || []).filter(Boolean).map(String))];
+  if (!uniq.length) return out;
+  const { keccak256, toBytes } = await import('viem');
+  const byToken = new Map<DomainValue, DomainValue>();                              // tokenId → the street name that derives it
+  for (const n of uniq) byToken.set(BigInt(keccak256(toBytes(n))).toString(), n);
+  const ids = [...byToken.keys()];
+  const rows = (await client.query(
+    `SELECT deed_token_id, ticker, units, tba FROM stock_deliveries
+       WHERE tx_hash IS NOT NULL AND deed_token_id IN (${ids.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',')})`,
+    ids)).rows;
+  for (const r of rows) {
+    const name = byToken.get(String(r.deed_token_id));
+    if (!name) continue;
+    const v = out.get(name) || { tokenId: String(r.deed_token_id), tba: null, received: [] };
+    if (r.tba && !v.tba) v.tba = r.tba;                   // the recorded TBA — no RPC needed to publish it
+    const line = v.received.find((x: DomainValue) => x.ticker === r.ticker);
+    if (line) line.units = round6(line.units + num(r.units));
+    else v.received.push({ ticker: r.ticker, units: round6(num(r.units)) });
+    out.set(name, v);
+  }
+  for (const v of out.values()) v.received.sort((a: DomainValue, b: DomainValue) => b.units - a.units);
+  return out;
+}
+
+const DECIMALS_ABI = [{ type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] }];
+const decCache = new Map<DomainValue, DomainValue>();
+export async function tokenDecimals(client: DomainValue, address: DomainValue) {
+  const key = String(address).toLowerCase();
+  if (decCache.has(key)) return decCache.get(key);
+  const d = Number(await client.readContract({ address, abi: DECIMALS_ABI, functionName: 'decimals' }));
+  if (!Number.isInteger(d) || d < 0 || d > 18) {
+    throw new Error(`stock token ${address} reports ${d} decimals — refusing to move stock in a unit we cannot trust`);
+  }
+  decCache.set(key, d);
+  return d;
+}
+export function __clearDecimalsCache() { decCache.clear(); }   // tests only
+
+export async function vaultLiveBalances(name: DomainValue) {
+  const { keccak256, toBytes } = await import('viem');
+  const tokenId = BigInt(keccak256(toBytes(String(name)))).toString();
+  const tba = await resolveTba(tokenId);                  // null when unconfigured/unreachable/wrong-chain
+  const tokens = stockTokenAddresses();
+  if (!tba || !Object.keys(tokens).length) return { live: false, tokenId, tba: tba || null, holds: [] };
+  const { createPublicClient, http, isAddress, getAddress, formatUnits } = await import('viem');
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const abi = [{ type: 'function', name: 'balanceOf', stateMutability: 'view',
+    inputs: [{ name: 'a', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] }];
+  const holds: DomainValue[] = [];
+  for (const [ticker, addr] of Object.entries(tokens)) {
+    if (!isAddress(addr)) continue;
+    try {
+      const dec = await tokenDecimals(client, getAddress(addr));
+      const bal: DomainValue = await client.readContract({ address: getAddress(addr), abi, functionName: 'balanceOf', args: [tba] });
+      const units = Number(formatUnits(bal, dec));
+      if (units > 0) holds.push({ ticker, units: round6(units) });
+    } catch { holds.push({ ticker, units: null }); }      // unreadable ≠ empty
+  }
+  holds.sort((a: DomainValue, b: DomainValue) => (b.units || 0) - (a.units || 0));
+  return { live: true, tokenId, tba, holds };
+}
+
+export async function planStockDeliveries(pool: DbPool) {
+  const targets = await deedTargetRows(pool);
+  const best = new Map<DomainValue, DomainValue>();
+  for (const t of targets) if (!best.has(t.accountId)) best.set(t.accountId, t); // rows arrive most-recent-first
+  const rows = (await pool.query(
+    'SELECT epoch_id, account_id, ticker, units, delivered_units FROM stock_allocations WHERE units > delivered_units')).rows;
+  const seen = new Set<DomainValue>();
+  const plan: DomainValue[] = [];
+  for (const r of rows) {
+    const tgt = best.get(r.account_id);
+    if (!tgt) continue;   // owed, but no on-chain deed follows this account — it waits
+    const key = `${r.epoch_id}|${r.account_id}|${String(r.ticker).toUpperCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const done = round6(num(r.delivered_units));
+    const outstanding = round6(num(r.units) - done);
+    if (!(outstanding > 0)) continue;
+    plan.push({
+      epochId: r.epoch_id, accountId: r.account_id, ticker: String(r.ticker).toUpperCase(),
+      units: outstanding, deliveredUnits: done, deedTokenId: tgt.tokenId, deedName: tgt.name,
+    });
+  }
+  return plan;
+}
+
+export async function stageStockDelivery(pool: DbPool, { epochId, accountId, ticker, units, simulate = false }: DomainValue = {}) {
+  const tk = String(ticker || '').trim().toUpperCase();
+  if (!tk) throw new GameError('ticker', 'A delivery needs a ticker.');
+  const u = num(units);
+  if (!(Number.isFinite(u) && u > 0)) throw new GameError('units', 'units must be > 0');
+  const tgt = await deedTbaFor(pool, accountId);
+  if (!tgt) throw new GameError('no_target',
+    'No delivery target: the account has no extracted Street Deed on-chain (or the chain is unconfigured). The allocation waits until a deed is extracted.');
+  const alloc = (await pool.query(
+    'SELECT delivered_units FROM stock_allocations WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3',
+    [epochId, accountId, tk])).rows[0];
+  const offset = round6(num(alloc?.delivered_units || 0));
+  const deliveryId = await deliveryIdFor(epochId, accountId, tk, offset);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = (await client.query(
+      'SELECT status, tba, deed_token_id FROM stock_deliveries WHERE delivery_id=$1 FOR UPDATE', [deliveryId])).rows[0];
+    if (existing) {
+      if (existing.status === 'pending'
+        && (String(existing.tba || '') !== String(tgt.tba) || String(existing.deed_token_id || '') !== String(tgt.deedTokenId))) {
+        await client.query(
+          "UPDATE stock_deliveries SET tba=$2, deed_token_id=$3 WHERE delivery_id=$1 AND status='pending'",
+          [deliveryId, tgt.tba, tgt.deedTokenId]);
+      }
+      await client.query('COMMIT');
+      return { staged: false, duplicate: true, deliveryId, status: existing.status, tba: tgt.tba, deedTokenId: tgt.deedTokenId };
+    }
+    await client.query(
+      `INSERT INTO stock_deliveries (delivery_id, epoch_id, account_id, ticker, units, deed_token_id, tba, tx_hash, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8)`,
+      [deliveryId, epochId, accountId, tk, round6(u), tgt.deedTokenId, tgt.tba, simulate ? 'simulated' : 'pending']);
+    await client.query('COMMIT');
+    return { staged: true, deliveryId, tba: tgt.tba, deedTokenId: tgt.deedTokenId, units: round6(u),
+      ticker: tk, status: simulate ? 'simulated' : 'pending' };
+  } catch (e: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') return { staged: false, duplicate: true, deliveryId };
+    throw e;
+  } finally { client.release(); }
+}
+
+export async function confirmStockDelivered(pool: DbPool, { deliveryId, txHash }: DomainValue = {}) {
+  const id = String(deliveryId || '').trim();
+  if (!id) throw new GameError('delivery_id', 'confirm needs a deliveryId.');
+  if (!txHash) throw new GameError('tx', 'confirm needs the on-chain txHash.');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const row = (await client.query('SELECT * FROM stock_deliveries WHERE delivery_id=$1 FOR UPDATE', [id])).rows[0];
+    if (!row) { await client.query('COMMIT'); return { confirmed: false, unknown: true }; }
+    if (row.status === 'delivered') { await client.query('COMMIT'); return { confirmed: false, duplicate: true }; }
+    if (row.status !== 'pending') { await client.query('COMMIT'); return { confirmed: false, notPending: true, status: row.status }; }
+    await client.query("UPDATE stock_deliveries SET status='delivered', tx_hash=$2 WHERE delivery_id=$1", [id, txHash]);
+    const tkU = String(row.ticker).toUpperCase();
+    const a = (await client.query(
+      'SELECT units, delivered_units FROM stock_allocations WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3 FOR UPDATE',
+      [row.epoch_id, row.account_id, tkU])).rows[0];
+    if (a) {
+      const done = round6(num(a.delivered_units) + num(row.units));
+      await client.query(
+        'UPDATE stock_allocations SET delivered_units=$4, delivered=$5 WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3',
+        [row.epoch_id, row.account_id, tkU, done, done >= num(a.units)]);
+    }
+    await client.query('COMMIT');
+    return { confirmed: true, ticker: String(row.ticker).toUpperCase(), units: round6(num(row.units)) };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
+}
+
+export async function deliverStock(pool: DbPool, { epochId, accountId, ticker, units, txHash = null }: DomainValue = {}) {
+  const staged = await stageStockDelivery(pool, { epochId, accountId, ticker, units, simulate: !txHash });
+  if (txHash && staged.deliveryId) {
+    const c = await confirmStockDelivered(pool, { deliveryId: staged.deliveryId, txHash });
+    return { ...staged, ...c };
+  }
+  return staged;
+}
+
+// ═══ THE DELIVERY KEEPER — the tx sender that drives StockVault.deliver (chain-dormant) ═══
+const RESEND_MS = 10 * 60 * 1000;                        // a claimed-but-unconfirmed send retries after this
+
+export const DELIVERY_AUTHORIZATION_TYPES = {
+  DeliveryAuthorization: [
+    { name: 'deliveryId', type: 'uint256' },
+    { name: 'epochHash', type: 'bytes32' },
+    { name: 'accountHash', type: 'bytes32' },
+    { name: 'token', type: 'address' },
+    { name: 'to', type: 'address' },
+    { name: 'units', type: 'uint256' },
+    { name: 'deadline', type: 'uint256' },
+  ],
+};
+
+export function deliveryAuthorizationMessage({ deliveryId, epochId, accountId, token, to, units, deadline }: DomainValue) {
+  return {
+    deliveryId: BigInt(deliveryId),
+    epochHash: keccak256(toBytes(String(epochId))),
+    accountHash: keccak256(toBytes(String(accountId))),
+    token: getAddress(token),
+    to: getAddress(to),
+    units: BigInt(units),
+    deadline: BigInt(deadline),
+  };
+}
+
+let _sendDeliver = sendDeliverOnchain;                   // the test seam (the __setTbaResolver discipline)
+export function __setTxSender(fn: DomainValue) { _sendDeliver = fn || sendDeliverOnchain; }
+
+export function stockTokenAddresses() {
+  try {
+    const raw = JSON.parse(process.env.STOCK_TOKEN_ADDRESSES || '{}');
+    const map: DomainRow = {};
+    for (const [k, v] of Object.entries(raw || {})) map[String(k).toUpperCase()] = v;
+    return map;
+  } catch { return {}; }                                 // a malformed env reads as "no addresses" — every ticker skips by name
+}
+export const deliveryKeeperReady = () =>
+  !!(process.env.CHAIN_RPC_URL && process.env.STOCK_VAULT_ADDRESS && process.env.STOCK_KEEPER_PK);
+
+export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {}) {
+  const seamed = _sendDeliver !== sendDeliverOnchain;
+  if (!seamed && !deliveryKeeperReady()) return { dormant: true };
+  const tokens = opts.tokens || await approvedStockTokenAddressMap(pool);
+  const plan = await planStockDeliveries(pool);
+  const out: DomainRow = { dormant: false, sent: [], skipped: [] };
+  for (const p of plan) {
+    const token = tokens[p.ticker];
+    if (!token) { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_token_address' }); continue; }
+    let staged: DomainValue;
+    try { staged = await stageStockDelivery(pool, p); }
+    catch (e: DomainValue) {
+      if (e?.code === 'no_target') { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_target' }); continue; }
+      throw e;
+    }
+    const deliveryId = staged.deliveryId;
+    const cutoff = new Date(Date.now() - (opts.resendMs ?? RESEND_MS));
+    const claimed = await pool.query(
+      `UPDATE stock_deliveries SET sent_at=now()
+        WHERE delivery_id=$1 AND status='pending' AND (sent_at IS NULL OR sent_at < $2)
+        RETURNING tba, units, ticker`, [deliveryId, cutoff]);
+    if (!claimed.rowCount) {
+      out.skipped.push({ deliveryId, ticker: p.ticker, why: staged.status === 'simulated' ? 'simulated' : 'in_flight_or_done' });
+      continue;
+    }
+    try {
+      const txHash = await _sendDeliver({
+        deliveryId, token, to: claimed.rows[0].tba,
+        units: round6(num(claimed.rows[0].units)), ticker: p.ticker,
+        epochId: p.epochId, accountId: p.accountId,
+      });
+      out.sent.push({ deliveryId, ticker: p.ticker, accountId: p.accountId, units: p.units, txHash: txHash || null });
+    } catch (e: DomainValue) {
+      await pool.query("UPDATE stock_deliveries SET sent_at=NULL WHERE delivery_id=$1 AND status='pending'", [deliveryId]);
+      out.skipped.push({ deliveryId, ticker: p.ticker, why: 'send_failed', error: e?.message });
+    }
+  }
+  return out;
+}
+
+async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accountId }: DomainValue) {
+  const rpc = process.env.CHAIN_RPC_URL;
+  const vault = process.env.STOCK_VAULT_ADDRESS;
+  const pk: DomainValue = process.env.STOCK_KEEPER_PK;
+  if (!rpc || !vault || !pk) throw new Error('delivery keeper unconfigured');
+  const { createWalletClient, createPublicClient, http, parseUnits } = await import('viem');
+  const { privateKeyToAccount } = await import('viem/accounts');
+  const pub = createPublicClient({ transport: http(rpc) });
+  const chainId = Number(process.env.CHAIN_ID || 0);
+  if (chainId && chainId !== Number(await pub.getChainId()))
+    throw new Error('delivery keeper: RPC chain does not match CHAIN_ID — refusing to send');
+  const decimals = await tokenDecimals(pub, getAddress(token));
+  const chain = { id: chainId || Number(await pub.getChainId()), name: 'omerta-chain',
+    nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: [rpc] } } };
+  const wallet = createWalletClient({ account: privateKeyToAccount(pk), chain, transport: http(rpc) });
+  const rawUnits = parseUnits(String(units), decimals);
+  const allocationPk = process.env.STOCK_ALLOCATION_SIGNER_PK;
+  if (allocationPk) {
+    const ttl = Math.max(60, Number(process.env.STOCK_AUTH_TTL_SEC || 900));
+    const message = deliveryAuthorizationMessage({
+      deliveryId, epochId, accountId, token, to, units: rawUnits,
+      deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
+    });
+    const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
+      .signTypedData({
+        domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
+          verifyingContract: getAddress(vault) },
+        types: DELIVERY_AUTHORIZATION_TYPES,
+        primaryType: 'DeliveryAuthorization',
+        message,
+      });
+    const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
+      inputs: [
+        { name: 'auth', type: 'tuple', components: [
+          { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
+          { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
+          { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
+          { name: 'deadline', type: 'uint256' },
+        ] },
+        { name: 'signature', type: 'bytes' },
+      ], outputs: [] }];
+    return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
+      args: [message, signature] });
+  }
+  const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
+    inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
+      { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
+  return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
+    args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits] });
+}
+
+export async function stockDeliveryBoard(pool: DbPool) {
+  const owed = (await pool.query('SELECT ticker, COALESCE(SUM(units),0) u FROM stock_allocations GROUP BY ticker')).rows;
+  const del = (await pool.query("SELECT ticker, COALESCE(SUM(units),0) u FROM stock_deliveries WHERE status='delivered' GROUP BY ticker")).rows;
+  const delByTicker = new Map(del.map((r: DomainValue) => [String(r.ticker).toUpperCase(), num(r.u)]));
+  const tickers = owed.map((r: DomainValue) => {
+    const t = String(r.ticker).toUpperCase();
+    const allocated = round6(num(r.u));
+    const delivered = round6(delByTicker.get(t) || 0);
+    return { ticker: t, allocated, delivered, pending: round6(Math.max(0, allocated - delivered)) };
+  });
+  const owedAccts = (await pool.query(
+    'SELECT DISTINCT account_id FROM stock_allocations WHERE units > delivered_units')).rows.map((r: DomainValue) => r.account_id);
+  const withDeed = new Set((await deedTargetRows(pool)).map((r: DomainValue) => r.accountId));
+  const waiting = owedAccts.filter((a: DomainValue) => !withDeed.has(a)).length;
+  return { tickers, waitingOnADeed: waiting, chain: !!(process.env.CHAIN_RPC_URL && process.env.STREET_DEED_ADDRESS) };
+}

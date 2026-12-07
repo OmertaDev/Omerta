@@ -9,11 +9,11 @@ process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { buildServer } from './server-fixture.js';
-import { SOCIAL_TASKS, socialShareUrl, SOCIAL_LINKS, CONSTANTS, DISTRICTS, HUSTLE, CORNER, cornerTasksOf, dayOf, M4, levelOf, PACING, MASTERY, masteryXpFor, CRIMES, MISSIONS, M8 } from '../src/rules.js';
-import { socialRewardsLive } from '../src/growth.js';
-import { accrue } from '../src/accrual.js';
-import { sweepGrandReferrals, gainRespect, maybeSparkReferral } from '../src/game.js';
-import { GOODS_MARKET } from '../src/goodsmarket.js';
+import { SOCIAL_TASKS, socialShareUrl, SOCIAL_LINKS, CONSTANTS, DISTRICTS, HUSTLE, CORNER, cornerTasksOf, dayOf, M4, levelOf, PACING, MASTERY, masteryXpFor, CRIMES, MISSIONS, M8 } from '../src/rules.ts';
+import { socialRewardsLive } from '../src/growth.ts';
+import { accrue } from '../src/accrual.ts';
+import { sweepGrandReferrals, gainRespect, maybeSparkReferral } from '../src/game.ts';
+import { GOODS_MARKET } from '../src/goodsmarket.ts';
 import { solveTaskPuzzle } from './lib/task-puzzle-solver.js';
 
 // The City Standing / recruiters boards are CACHED in production (standing.js — they were the most
@@ -54,7 +54,7 @@ assert.equal((await call('POST', '/v1/path', { token: chef.token, body: { path: 
 // sim-audit regression: the $10k first pick ledgers cash reason 'path:<id>' — it was missing from
 // the §10.4 cash vocabulary, so EVERY production account tripped a permanent false drift alarm
 {
-  const { runLedgerInvariants } = await import('../src/invariants.js');
+  const { runLedgerInvariants } = await import('../src/invariants.ts');
   const vocab = (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'reason vocabulary');
   assert(vocab.ok, `a path pick must not trip the vocabulary alarm (${JSON.stringify(vocab.unknown || [])})`);
 }
@@ -384,7 +384,7 @@ const omrPre = (await meOf(chef.token)).omr;
 // recycle to the desk), NOT a transfer. A prod incident (drift -72) proved it had been mis-classified
 // as an uncounted transfer; assert the burn leaves $OMR conservation UNCHANGED. growth.js SQL-seeds
 // omr=300 un-ledgered, so the baseline drift is non-zero → assert a DELTA (the scale/loadtest posture).
-const { runLedgerInvariants: runInv } = await import('../src/invariants.js');
+const { runLedgerInvariants: runInv } = await import('../src/invariants.ts');
 const driftOmrPre = Number((await runInv(pool, { alert: false })).checks.find((c) => c.name === '$OMR conservation').drift);
 r = await call('POST', '/v1/kitchen/module/purity', { token: chef.token });
 assert.equal(r.code, 200); assert.equal(r.body.level, 3); assert(r.body.omr > 0, 'level 3 burns $OMR');
@@ -482,7 +482,7 @@ assert(Number((await pool.query("SELECT COUNT(*) n FROM telemetry WHERE event='r
   assert(settleRaided, 'the same fixture under a SETTLE does roll — so the preview assertion is not vacuous');
   // The wiring is a source tripwire, because neither half is unit-drivable on pg-mem: the read path
   // must pass preview, and the action wrapper must settle the clock in its OWN transaction first.
-  const gameSrc = fs.readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
+  const gameSrc = fs.readFileSync(new URL('../src/game.ts', import.meta.url), 'utf8');
   const readFn = gameSrc.slice(gameSrc.indexOf('export async function withCharacterRead('));
   assert(/accrueInMemory\([^)]*\{\s*preview:\s*true\s*\}\)/.test(readFn.slice(0, readFn.indexOf('\nexport '))), 'withCharacterRead accrues with { preview: true }');
   const actFn = gameSrc.slice(gameSrc.indexOf('export async function withCharacter('));
@@ -616,9 +616,9 @@ for (let i = 0; i < 3; i++) {
 // deliberately table-driven over the source pool: adding a contract kind without its guidance
 // fails here before it can leave the client guessing where its work lives.
 {
-  const { DAILY_POOL } = await import('../src/rules.generated.js');
-  const { dailyJobsOf: jobsForDay } = await import('../src/rules.js');
-  const { getDaily } = await import('../src/growth.js');
+  const { DAILY_POOL } = await import('../src/rules.generated.ts');
+  const { dailyJobsOf: jobsForDay } = await import('../src/rules.ts');
+  const { getDaily } = await import('../src/growth.ts');
   const expectedGuidance = {
     crime:   { how: 'Pull jobs right here on the Streets — only CLEAN (successful) ones count.', tab: 'streets' },
     gta:     { how: 'Boost a car in The Garage.', tab: 'garage' },
@@ -656,8 +656,8 @@ for (let i = 0; i < 3; i++) {
 // because waiting for the draw would leave this vacuous on 25 days in 31 — a deterministic assertion
 // must never rest on a probabilistic precondition.
 {
-  const { getDaily } = await import('../src/growth.js');
-  const { dailyJobsOf, dailyBlockedFor, dailyLiveFor } = await import('../src/rules.js');
+  const { getDaily } = await import('../src/growth.ts');
+  const { dailyJobsOf, dailyBlockedFor, dailyLiveFor } = await import('../src/rules.ts');
   let tributeDay = null;
   for (let d = dayOf(); d < dayOf() + 31 && tributeDay === null; d++) if (dailyJobsOf(d).some((j) => j.k === 'tribute')) tributeDay = d;
   assert(tributeDay !== null, 'the pool draws a tribute contract within a 31-day cycle');
@@ -942,7 +942,7 @@ await pool.query(`UPDATE businesses SET upkeep_at = now() WHERE id='cb-front-1'`
 // (floor(level/4)) long after the 12-skill tree is complete, so without this gate the rung fires
 // forever pointing at a finished tree — the same never-clearing class as (a)/(b)/(c) above.
 {
-  const { SKILLS } = await import('../src/rules.js');
+  const { SKILLS } = await import('../src/rules.ts');
   await seedCh(rook.id, `respect=${PACING.LEVEL_DIVISOR * 199 * 199}`);   // level 200 — 50 points, tree is 30
   for (const s of SKILLS.TREE) await pool.query(
     `INSERT INTO character_skills (character_id, skill_id) VALUES ('${rook.id}', '${s.id}') ON CONFLICT DO NOTHING`);
@@ -968,7 +968,7 @@ await pool.query(`UPDATE characters SET mission_at = now() WHERE id='${rook.id}'
 // not 3, on those days. Hardcoding made this a deterministic assertion resting on a seed-drawn
 // precondition: green most days, red on the ~6 in 31 the tribute is drawn (the population
 // duel-ladder / Doc-drill / kitchen-raid class — this one was live on main, found by a play session).
-const { dailyJobsOf, dailyGuidanceFor, dailyLiveFor } = await import('../src/rules.js');
+const { dailyJobsOf, dailyGuidanceFor, dailyLiveFor } = await import('../src/rules.ts');
 const cliveIds = dailyLiveFor([], { gangId: null }).map((j) => j.id);
 assert(cliveIds.length >= 2, 'the pool must always leave a solo player at least two live contracts — '
   + 'if that ever stops being true this walk is measuring nothing');
@@ -1123,7 +1123,7 @@ assert.deepEqual(funnel2.referral, funnel.referral, 'share acknowledgements do n
 // THE CAREER block — the ladder shipped with a board and a test and NO way for the founder to see
 // whether anybody climbs it. The funnel above stops at day seven; this is where the drop-off moves.
 {
-  const { CAREER } = await import('../src/rules.js');
+  const { CAREER } = await import('../src/rules.ts');
   const before = (await app.inject({ method: 'GET', url: '/v1/mod/funnel', headers: { 'x-mod-key': 'test-mod-key' } })).json().career;
   assert(before && before.reached.associate !== undefined, 'the funnel carries a career block, tier by tier');
   assert.equal(before.reached.soldier, 0, 'and nobody has opened the second tier yet');
@@ -1412,7 +1412,7 @@ assert.equal((await pool.query(`SELECT COUNT(*) n FROM transactions WHERE charac
 
 // §10.4: crew:bringone is in the cash vocabulary + the qualify txn reconciles per character
 {
-  const { runLedgerInvariants } = await import('../src/invariants.js');
+  const { runLedgerInvariants } = await import('../src/invariants.ts');
   const inv = await runLedgerInvariants(pool, { alert: false });
   assert(inv.checks.find((c) => c.name === 'reason vocabulary').ok, 'crew:bringone must not trip the vocabulary alarm');
 }
@@ -1501,7 +1501,7 @@ assert(sw.tasks[0].share.includes('x.com'), 'each task carries a prefilled share
 assert.equal(sw.tasks[0].claimed, false, 'nothing claimed yet');
 const swCashBefore = (await meOf(promoter.token)).cash;
 // THE 4-HOUR STAND: the first claim only REGISTERS the share — no cash until it matures
-r = await call('POST', '/v1/social/sw_post/claim', { token: promoter.token, body: { proof: 'https://x.com/pete/status/12345678901234' } });
+r = await call('POST', '/v1/social/sw_post/claim', { token: promoter.token, body: { proof: 'https://x.com/pete/status/12345678900001' } });
 assert.equal(r.code, 200); assert.equal(r.body.pending, true, 'the first claim registers, it does not pay');
 assert(r.body.matureSeconds > 0, 'the clock is running');
 assert.equal((await meOf(promoter.token)).cash, swCashBefore, 'no cash before the post has stood');
@@ -1801,9 +1801,8 @@ assert.equal(socialRewardsLive(), true, "'trust' stays live in the alpha (non-pr
       `SELECT 1 FROM account_daily_claims
         WHERE account_id=$1 AND day=0 AND scope='social-proof' AND claim_id='used'`,
       [`social-proof:x:${lapsingProof}`])).rowCount;
-    const { dbCaps } = await import('../src/db.js');
-    assert.equal(lapsedReceiptCount, dbCaps.skipLocked ? 0 : 1,
-      'PostgreSQL rolls the failed receipt back; pg-mem may conservatively retain it, but neither pays cash');
+    assert.equal(lapsedReceiptCount, 0,
+      'PostgreSQL rolls the failed receipt back; neither pays cash');
 
     // The proof receipt is provider/id based, not URL-string or account based. Model an X identity
     // moving to a new game account: the same tweet stays spent under a twitter.com/statuses alias.
@@ -1834,7 +1833,7 @@ assert.equal(socialRewardsLive(), true, "'trust' stays live in the alpha (non-pr
         ('legacy-social-proof-history',$1,$2,'social_task',$3)`,
       [new Date(Date.now() - 30 * 86400000), legacy.accountId,
         JSON.stringify({ task: 'sw_post', proof: 'https://mobile.twitter.com/legacy/status/00012345678901241' })]);
-    const { migrateSocialProofReceipts } = await import('../src/db.js');
+    const { migrateSocialProofReceipts } = await import('../src/db.ts');
     const repaired = await migrateSocialProofReceipts(pool);
     assert(repaired.inserted >= 5, 'upgrade repair creates permanent receipts for retained paid X proofs');
     for (const id of ['12345678901238', '12345678901239', '12345678901240', '12345678901241',
@@ -2134,12 +2133,12 @@ assert.equal(socialRewardsLive(), true, "'trust' stays live in the alpha (non-pr
     // the process and mailed every recruit into thin air; only DNS knew. So the share base now
     // prefers the server's own origin, and preflight says so when neither is set.
     {
-      const mod = await import('../src/rules.tail.js?share=' + Date.now());   // re-eval with env set
+      const mod = await import('../src/rules.tail.ts?share=' + Date.now());   // re-eval with env set
       // The fallback is now the LIVE origin (playomerta.com was unreachable — the very "into thin air"
       // failure above; the default itself was still the dead host until this was repointed).
       assert.equal(mod.SOCIAL_GAME_URL, 'https://www.omerta.fun', 'with neither var set, the live default stands');
       process.env.PUBLIC_URL = 'https://omerta.example.com';
-      const withPub = await import('../src/rules.tail.js?share=' + (Date.now() + 1));
+      const withPub = await import('../src/rules.tail.ts?share=' + (Date.now() + 1));
       assert.equal(withPub.SOCIAL_GAME_URL, 'https://omerta.example.com',
         "PUBLIC_URL alone is enough — share links follow the server's own origin");
       // socialShareUrl returns an X intent with the game link URL-encoded inside it. Pull it out of
@@ -2151,7 +2150,7 @@ assert.equal(socialRewardsLive(), true, "'trust' stays live in the alpha (non-pr
       assert.match(inner, /^https:\/\/omerta\.example\.com\/u\/Tony%20Two-Times\?ref=/,
         'and the referral deep link inside the share intent is built from it, not the built-in default');
       process.env.SOCIAL_GAME_URL = 'https://vanity.example.com';
-      const withBoth = await import('../src/rules.tail.js?share=' + (Date.now() + 2));
+      const withBoth = await import('../src/rules.tail.ts?share=' + (Date.now() + 2));
       assert.equal(withBoth.SOCIAL_GAME_URL, 'https://vanity.example.com',
         'an explicit SOCIAL_GAME_URL still wins, for a separate marketing domain');
       delete process.env.PUBLIC_URL; delete process.env.SOCIAL_GAME_URL;
@@ -2163,7 +2162,7 @@ assert.equal(socialRewardsLive(), true, "'trust' stays live in the alpha (non-pr
       DMCA_AGENT_EMAIL: 'copyright@example.test', DMCA_AGENT_ADDRESS: '123 Test Street, Test City',
       DMCA_AGENT_PHONE: '+1 202 555 0100', DMCA_AGENT_REGISTERED: 'true', PAYMENT_REFUND_POLICY: 'Test refund policy',
     };
-    const { preflight: pf0 } = await import('../src/preflight.js');
+    const { preflight: pf0 } = await import('../src/preflight.ts');
     assert(pf0({ ...socialPreflightLegalFixture, NODE_ENV: 'production', JWT_SECRET: 'a-real-jwt-secret-value-long-enough', MOD_KEY: 'y'.repeat(20),
       MARKET_SEED: 'YqB7#tR2vLx9Kp4Wm6Zn8Cf3Hj5Ds1Ge', SOCIAL_VERIFY_MODE: 'off', RENDER: 'true', TRUST_PROXY: 'on' })
       .warnings.some((w) => /PUBLIC_URL/.test(w) && /referral link/.test(w)),
@@ -2171,7 +2170,7 @@ assert.equal(socialRewardsLive(), true, "'trust' stays live in the alpha (non-pr
 
     // preflight names the missing var rather than failing the boot (a fatal error here would take a
     // running server down to fix a dormant faucet — strictly worse than the dormant faucet)
-    const { preflight } = await import('../src/preflight.js');
+    const { preflight } = await import('../src/preflight.ts');
     const pf = preflight({ ...socialPreflightLegalFixture, NODE_ENV: 'production', JWT_SECRET: 'a-real-jwt-secret-value-long-enough', MOD_KEY: 'y'.repeat(20),
       MARKET_SEED: 'YqB7#tR2vLx9Kp4Wm6Zn8Cf3Hj5Ds1Ge', SOCIAL_VERIFY_MODE: 'live', RENDER: 'true', TRUST_PROXY: 'on' });
     assert.deepEqual(pf.errors, [], 'live-without-tokens must NOT be fatal');
@@ -2824,7 +2823,7 @@ assert.equal((await call('POST', '/v1/respec', { token: chef.token, body: { musc
 
 // ── THE CAPO'S LICENSE — agent recruiting perks, gated on signals a Sybil ring can't fake ─────────
 {
-  const { sweepCapoLicense } = await import('../src/growth.js');
+  const { sweepCapoLicense } = await import('../src/growth.ts');
   // the agent recruiter + three referred humans, one per failed gate + one that passes all three
   const acctOf = async (chId) => (await pool.query('SELECT account_id FROM characters WHERE id=$1', [chId])).rows[0].account_id;
   const capo = await mk('CapoAgent'); capo.account = await acctOf(capo.id);

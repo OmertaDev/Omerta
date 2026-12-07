@@ -7,8 +7,8 @@
 // `mentor:protege` faucet.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { MENTOR } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { MENTOR } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -162,7 +162,7 @@ assert.equal(Number((await pool.query("SELECT COALESCE(SUM(amount),0) s FROM tra
 
 // ════════════ HAD MY BACK (step two) — an attack on the protégé rings the mentor ════════════
 {
-  const { alertMentor } = await import('../src/mentor.js');
+  const { alertMentor } = await import('../src/mentor.ts');
   const client = await pool.connect();
   try { await alertMentor(client, await acctOf(kid.id), 'Young Turk', 'Some Thug', 'jumped'); }
   finally { client.release(); }

@@ -1,0 +1,73 @@
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+// Casino — the Gambling Den, the tables, the tournaments and the track
+import * as Casino from '../casino.ts';
+import * as G from '../game.ts';
+import * as Ring from '../ring.ts';
+
+export function register(app: DomainValue, { pool, auth }: DomainValue) {
+    app.post('/v1/casino/dice', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.playDice(ch, req.body?.amount, client, h)));
+    app.post('/v1/casino/numbers', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.playNumbers(ch, req.body?.pick, req.body?.amount, client, h)));
+    app.post('/v1/casino/numbers/claim', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimNumbers(ch, client, h)));
+    app.post('/v1/casino/fade', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord) => Casino.setFadeLimit(ch, req.body?.limit)));
+    app.post('/v1/casino/dice/:targetId', { preHandler: auth }, async (req: DomainValue) =>
+      G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, fader: DomainValue, client: PoolClientLike, h: ActionContext) =>
+        Casino.pvpDice(ch, fader, req.body?.amount, client, h)));
+    app.post('/v1/casino/fight', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.betFight(ch, req.body?.side, req.body?.amount, client, h)));
+    app.post('/v1/casino/fight/claim', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimFight(ch, client, h)));
+    app.post('/v1/casino/fight/fix', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.fixFight(ch, req.body?.winner, client, h)));
+    app.post('/v1/casino/track', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.betTrack(ch, req.body?.race, req.body?.runner, req.body?.amount, client, h)));
+    app.post('/v1/casino/track/claim', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimTrack(ch, client, h)));
+    app.post('/v1/casino/track/enter/:racerId', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.enterTrackRace(ch, req.params.racerId, client, h)));
+    app.post('/v1/casino/futurity/nominate/:racerId', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.nominateFuturity(ch, req.params.racerId, client, h)));
+    app.post('/v1/casino/futurity/bet', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.betFuturity(ch, req.body?.racerId, req.body?.amount, client, h)));
+    app.post('/v1/casino/blackjack', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.blackjackDeal(ch, req.body?.amount, client, h)));
+    app.post('/v1/casino/blackjack/hit', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.blackjackHit(ch, client, h)));
+    app.post('/v1/casino/blackjack/stand', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.blackjackStand(ch, client, h)));
+    app.post('/v1/casino/blackjack/double', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.blackjackDouble(ch, client, h)));
+    app.post('/v1/casino/poker/deal', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord) => Casino.setPokerLimit(ch, req.body?.limit)));
+    app.post('/v1/casino/poker/:targetId', { preHandler: auth }, async (req: DomainValue) =>
+      G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, dealer: DomainValue, client: PoolClientLike, h: ActionContext) =>
+        Casino.playPoker(ch, dealer, req.body?.amount, client, h)));
+    app.post('/v1/casino/tournament', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.enterTournament(ch, client, h, { bracket: !!req.body?.bracket })));
+    app.get('/v1/casino/ring', { preHandler: auth }, async (req: DomainValue) => {
+      const ch = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
+      return Ring.ringLobby(pool, ch);
+    });
+    app.get('/v1/casino/ring/:id', { preHandler: auth }, async (req: DomainValue) => {
+      const ch = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
+      return Ring.viewOf(pool, req.params.id, ch?.id);
+    });
+    app.post('/v1/casino/ring/open', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Ring.openTable(ch, req.body, client, h)));
+    app.post('/v1/casino/ring/:id/sit', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Ring.sitAt(ch, req.params.id, req.body?.buyin, client, h)));
+    app.post('/v1/casino/ring/:id/leave', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Ring.leaveTable(ch, req.params.id, client, h)));
+    app.post('/v1/casino/ring/:id/deal', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Ring.dealHand(ch, req.params.id, client, h)));
+    app.post('/v1/casino/ring/:id/act', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Ring.actAt(ch, req.params.id, req.body, client, h)));
+    app.get('/v1/casino', { preHandler: auth }, async (req: DomainValue) => {
+      const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
+      if (!cid) throw new G.GameError('no_character', 'Create a character first.');
+      return Casino.denInfo(pool, cid);
+    });
+}

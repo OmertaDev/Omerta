@@ -6,9 +6,9 @@ import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {keccak256,toHex} from 'viem';
-import {MARKET_V2_ETH_ABI_NAMES,MARKET_V2_ETH_ABI_DIGEST,ethAbiPackDigest} from '../src/marketv2abi.js';
+import {MARKET_V2_ETH_ABI_NAMES,MARKET_V2_ETH_ABI_DIGEST,ethAbiPackDigest} from '../src/marketv2abi.ts';
 const repo=fileURLToPath(new URL('../',import.meta.url)),root=path.join(repo,'omerta-contracts');
-const dataFile=path.join(repo,'src/data/market-v2-eth-abis.json'),loaderFile=path.join(repo,'src/marketv2abi.js');
+const dataFile=path.join(repo,'src/data/market-v2-eth-abis.json'),loaderFile=path.join(repo,'src/marketv2abi.ts');
 const sources=Object.fromEntries(MARKET_V2_ETH_ABI_NAMES.map(name=>[name,`src/market-v2/${name==='OmertaPoolManagerV2'?'core/':''}${name}.sol`]));
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'

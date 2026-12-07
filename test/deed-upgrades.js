@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { allocateEpoch, brokerBoard } from '../src/brokers.js';
-import { upgradeWeights } from '../src/deed-upgrades.js';
-import { DEED_UPGRADES, dayOf } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { ledger as fixtureLedger } from '../src/game.js';
+import { allocateEpoch, brokerBoard } from '../src/brokers.ts';
+import { upgradeWeights } from '../src/deed-upgrades.ts';
+import { DEED_UPGRADES, dayOf } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { ledger as fixtureLedger } from '../src/game.ts';
 import { earnBuildingClaim } from './deed-discovery-fixture.js';
 let admin, database;
 if (process.argv.includes('--postgres')) {

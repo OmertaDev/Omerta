@@ -1,0 +1,737 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
+// Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
+import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS } from '../game.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.ts';
+import { activeDecree, activeOrdinance } from '../commission.ts';
+import { bumpHonor } from '../honor.ts';
+import { recordRival, revengeOwed } from '../rivals.ts';
+import { requireKnownPlayer } from '../playerintel.ts';
+import { rescueQuote } from '../rescue-quote.ts';
+import { settleFirstBlood } from '../firstblood.ts';   // THE AHA MOMENT — settle the scripted first rival
+import { alertMentor } from '../mentor.ts';
+import { logCarCollect } from '../collection.ts';
+import { awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
+import { bodyguardAbsorbs } from './defense.ts';
+import { bearGrudges, runEstate } from './estate.ts';
+import { resolveWarIfDue } from './gangs.ts';
+import { hospitalized, isWanted, jailed, now, rand, safeHoused, warActive } from './shared.ts';
+import { checkpointCasinoRakeback } from '../casinorakeback.ts';
+
+// ═══════════════════ JUMPS (§7.6) ═══════════════════
+export async function jump(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, intent: DomainValue) {
+  assertStreetActor(ch, { msgs: {
+    safe: "Can't throw hands while you're to ground — a safehouse is a shield, not a bunker.",
+    witpro: "You're in protective custody — the marshals didn't relocate you to work rivals. (witpro is a shield, not a free-kill window.)",
+    hosp: "You're in no shape for a fight — laid up under the Doc's care." } });
+  if (Number(ch.health) < M3.JUMP_MIN_HEALTH) throw new GameError('health', "You're in no shape for a fight.");
+  const jumpCd = Number(process.env.JUMP_CD_MS ?? M3.JUMP_CD_MS);
+  const jumpCool = jumpCd > 0 ? coolLeft(ch.jump_at) : 0;
+  if (jumpCool)
+    throw new GameError('cooldown', `Lay low a minute before another jump — ready in ${coolWait(jumpCool)}.`, { cooldownSeconds: jumpCool });
+  const it = M3.JUMP_INTENTS[intent] || M3.JUMP_INTENTS.standard;
+  const energyCost = Math.max(1, Math.round(M3.JUMP_ENERGY * (it.energyMult ?? 1)));
+  if (Number(ch.energy) < energyCost) throw new GameError('energy', `Need ${energyCost} energy for that.`);
+  if ((Number(ch.ammo) || 0) < M3.JUMP_AMMO) throw new GameError('ammo', `A jump takes ${M3.JUMP_AMMO} rounds.`);
+  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (jailed(victim)) throw new GameError('jailed', "They're in lockup — out of your reach.");
+  if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
+  if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
+  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà.");
+  if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Not you.");
+  ch.energy = Number(ch.energy) - energyCost;
+  ch.ammo = Number(ch.ammo) - M3.JUMP_AMMO;
+  if (jumpCd > 0) {
+    const jumpAt = new Date(Date.now() + jumpCd);
+    await client.query('UPDATE characters SET jump_at=$2 WHERE id=$1', [ch.id, jumpAt]);
+    ch.jump_at = jumpAt;
+  }
+  if (it.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + it.heat);
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -M3.JUMP_AMMO, reason: 'jump' });
+
+  if (h.owned.gangId) await resolveWarIfDue(client, h.owned.gangId);
+  const ev = cityEventOf(dayOf());
+  const myGang: DomainValue = h.owned.gangId ? (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0] : null;
+  const war = warActive(myGang) && myGang.war_with === h.victimOwned.gangId;
+
+  const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
+  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
+  const atk = (eff('muscle') + eff('speed') * 0.5 + (gunObjOf(ch.gun)?.fp || 0) * 0.4 + (rIdx >= 3 ? 5 : 0))
+    * (revenge ? RIVALS.REVENGE_ATK_MULT : 1)
+    * pathFx(ch, 'jumpAtk') * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT) // PATHS v2 — gun keeps 1.1; the Ledger's soft hands read 0.95
+    * masteryFx(h, 'muscle') + Math.random() * 25; // TRADES perk — the bruiser contest-mult precedent
+  const vicSharp = !!(victim.drill_sharp_until && new Date(victim.drill_sharp_until) > new Date());
+  const def = (vEff('muscle') + vEff('speed') * 0.5 + (gunObjOf(victim.gun)?.fp || 0) * 0.4) * (vicSharp ? 1.08 : 1) + Math.random() * 25;
+  await h.rngLog(client, ch.id, `jump:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
+
+  if (atk > def) {
+    const stealPct = ((war ? 0.25 : 0.15) + (ev.stealAdd || 0)) * it.stealMult;
+    const stolen = Math.min(Math.floor(Number(victim.cash) * stealPct), M3.JUMP_STEAL_CAP);
+    const crates = Math.min(Number(victim.cb) || 0, rand(1, 3));
+    const rival = !!(h.victimOwned.gangId && h.owned.gangId && h.victimOwned.gangId !== h.owned.gangId);
+    const atkLvl = levelOf(Number(ch.respect));
+    const effVicRep = Math.min(Number(victim.respect), Math.max(Number(ch.respect) * 1.5, 500));
+    let rep = Math.max(3, Math.floor(effVicRep * 0.01 * (rival ? 1.5 : 1))) + (rival ? 2 : 0);
+    if (war) rep *= 2;
+    rep = Math.max(1, Math.floor(rep * (ev.jumpRep || 1) * it.repMult));
+    rep = Math.min(rep, atkLvl * M3.JUMP_REP_MAX_PER_LVL + M3.JUMP_REP_MAX_BASE);
+    const dmg = Math.max(1, Math.round(rand(20, 40) * it.dmgMult));
+
+    ch.cash = Number(ch.cash) + stolen; ch.cb = (Number(ch.cb) || 0) + crates; gainRespect(h, ch, rep);
+    victim.cash = Number(victim.cash) - stolen; victim.cb = (Number(victim.cb) || 0) - crates;
+    victim.health = Math.max(1, Number(victim.health) - dmg);
+    const hospMs = Math.round(M3.JUMP_HOSP_MS * it.hospMult);
+    victim.hosp_until = new Date(Date.now() + hospMs);
+    if (stolen > 0) {
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: stolen, reason: 'jump:steal', counterparty: victim.id });
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -stolen, reason: 'jump:stolen', counterparty: ch.id });
+    }
+    if (crates > 0) {
+      await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: 'jump:steal', counterparty: victim.id });
+      await h.ledger(client, { characterId: victim.id, currency: 'cb', amount: -crates, reason: 'jump:stolen', counterparty: ch.id });
+    }
+    const { total: bounty } = await claimBounty(client, h, ch, victim.id, ['hospitalize']); // a jump only fulfils hospitalize contracts
+    if (war) {
+      await client.query(
+        `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN 1 ELSE 0 END,
+                          war_score_them = war_score_them + CASE WHEN id=$2 THEN 1 ELSE 0 END
+          WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId]);
+    }
+    await h.notify(client, victim.id, 'attack', { from: ch.name, stolen, cb: crates, dmg, hospMs });
+    await recordRival(client, victim.account_id, ch, 'jump', { stolen });
+    await alertMentor(client, victim.account_id, victim.name, ch.name, 'jumped'); // THE MENTOR — tell their mentor so they can settle it
+    if (revenge) await bumpHonor(client, ch, RIVALS.REVENGE_HONOR);
+    const firstBlood = await settleFirstBlood(client, ch, victim, h, { ledger, notify, gainRespect });
+    await h.bumpDaily(client, ch.id, 'jump');
+    await bumpFamilyTask(client, h, 'jump', 1);
+    await bumpMastery(client, h, ch, 'muscle', 'jump'); // THE TRADES — a won jump works the protection racketeer's craft
+    bus.emit('streets', { type: 'jump', by: ch.name, on: victim.name, war: !!war });
+    return { ok: true, win: true, intent: it.id, energy: energyCost, hospSeconds: Math.round(hospMs / 1000), stolen, crates, rep, bounty, war: !!war, revenge, firstBlood };
+  }
+  const dmg = rand(10, 25);
+  ch.health = Math.max(1, Number(ch.health) - dmg);
+  return { ok: true, win: false, intent: it.id, energy: energyCost, dmg };
+}
+
+// ═══════════════════ BOUNTIES / THE CONTRACT BOARD (§5.2, M7 Phase 1) ═══════════════════
+
+// ═══════════════════ HIT CONTRACTS (§7.7) ═══════════════════
+export async function startSearch(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (targetCharacterId === ch.id) throw new GameError('self', 'You know where you are.');
+  await requireKnownPlayer(client, ch, targetCharacterId);
+  const t = (await client.query(
+    `SELECT c.id, c.name, c.wanted_until, a.rat FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
+      WHERE c.id=$1 AND c.alive`, [targetCharacterId])).rows[0];
+  if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
+  const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
+  if (tg?.gang_id && tg.gang_id === h.owned.gangId && !t.rat && !isWanted(t)) throw new GameError('family', "They're family. Omertà.");
+  const cur = (await client.query('SELECT * FROM searches WHERE hunter=$1', [ch.id])).rows[0];
+  if (cur) throw new GameError('searching', 'Your people are already out looking. Call them off first.');
+  const ord = await activeOrdinance(client);
+  const rawSearchMs = hunterSearchMs(h, ch);
+  const searchMult = ord?.searchMult || 1;
+  const shiftMs = Number.isFinite(rawSearchMs) && searchMult !== 1
+    ? Math.floor(rawSearchMs * (1 - searchMult))
+    : 0;
+  const startedAt = new Date(Date.now() - shiftMs);
+  await client.query('INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,$3)', [ch.id, targetCharacterId, startedAt]);
+  return { ok: true, placedAt: new Date(Date.now() + rawSearchMs - shiftMs) };
+}
+
+const shootCdMs = () => Number(process.env.SHOOT_CD_MS || CONSTANTS.SHOOT_CD_MS);
+
+export async function callOffSearch(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  await client.query('DELETE FROM searches WHERE hunter=$1', [ch.id]);
+  if (h?.owned) h.owned.hunt = null; // the sheet ships in this response — don't send back a hunt we just dropped
+  return { ok: true, calledOff: 'you', name: null };
+}
+
+async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: CharacterRecord, h: ActionContext) {
+  if (!M3.SACK_ON_KILL) return null;
+  if (victim.is_npc) return null;
+  const fronts = (await client.query('SELECT id, kind, tier FROM businesses WHERE character_id=$1', [victim.id])).rows;
+  if (!fronts.length) return null;
+  const killerLvl = levelOf(Number(ch.respect));
+  const killerKinds = new Set((await client.query('SELECT kind FROM businesses WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.kind));
+  let best: DomainValue = null;
+  for (const f of fronts) {
+    if (victim.will_business_kind && f.kind === victim.will_business_kind) continue;
+    const cat = BUSINESSES.find((b: DomainValue) => b.kind === f.kind); if (!cat) continue;
+    if (killerLvl < cat.lvl || killerKinds.has(f.kind)) continue;
+    const income = cat.tiers[f.tier - 1]?.incomePerHr || 0;
+    if (!best || income > best.income) best = { id: f.id, kind: f.kind, tier: f.tier, name: cat.name, income };
+  }
+  if (!best) return null;
+  const rake = best.kind === 'casino' ? await checkpointCasinoRakeback(client) : null;
+  const denVol = rake?.volume ?? Number((await client.query('SELECT total FROM den_volume WHERE id=1')).rows[0]?.total || 0);
+  await client.query(
+    `UPDATE businesses SET character_id=$2, spec=NULL, spec_at=NULL, scrutiny=0, scrutiny_at=now(),
+       last_collect_at=now(), launder_used=0, launder_at=now(), upkeep_at=now(), shakedown_at=NULL, rake_cursor=$3, rake_index_cursor=$4
+     WHERE id=$1`, [best.id, ch.id, denVol, rake?.index ?? null]);
+  if (h.victimOwned?.businesses) h.victimOwned.businesses = h.victimOwned.businesses.filter((b: DomainValue) => b.id !== best.id);
+  return { kind: best.kind, tier: best.tier, name: best.name };
+}
+
+export async function fire(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, rounds: DomainValue) {
+  const s = (await client.query('SELECT * FROM searches WHERE hunter=$1', [ch.id])).rows[0];
+  if (!s || s.target !== victim.id) throw new GameError('no_search', 'Your people have no fix on them. Start a search.');
+  if (new Date(s.started_at).getTime() + hunterSearchMs(h, ch) > Date.now())
+    throw new GameError('searching', "They haven't been placed yet. Patience is a caliber.");
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No wet work from lockup.',
+    safe: "No wet work while you're to ground — hiding, not hunting.",
+    witpro: "No wet work from witness protection — untargetable is a shield, not a licence to kill.",
+    hosp: "You're laid up under the Doc's care — no wet work from a hospital bed. (R40: the offense action-lock every sibling enforces.)" } });
+  const triggerCool = coolLeft(ch.shoot_cd_until);
+  if (triggerCool)
+    throw new GameError('cooldown', `Your trigger's still hot — ${coolWait(triggerCool)} before the next shot.`, { cooldownSeconds: triggerCool });
+  const gun = gunObjOf(ch.gun);
+  if (!gun) throw new GameError('gun', 'You need iron equipped for this kind of work.');
+  if (Number(ch.energy) < M3.FIRE_ENERGY) throw new GameError('energy', `A hit takes ${M3.FIRE_ENERGY} energy.`);
+  const fired = Math.max(50, Math.floor(Number(rounds) || 0)); // §7.7 rounds ≥ 50
+  if ((Number(ch.ammo) || 0) < fired) throw new GameError('ammo', `Calling for ${fired} rounds with ${ch.ammo} on hand.`);
+  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't place them.");
+  if (witproActive(victim)) throw new GameError('witpro', "The marshals have them. That one's untouchable for now.");
+  if (penSafe(victim)) throw new GameError('protected', "They're covered inside — you can't get to them in the yard.");
+  if (inHole(victim)) throw new GameError('segregated', "They're in the hole — nobody reaches them there.");
+  if (jailed(victim)) throw new GameError('jailed', "They're in lockup — no reaching them on the street. Shank them inside.");
+  const callOff = async (why: DomainValue, message: DomainValue) => {
+    await client.query('DELETE FROM searches WHERE hunter=$1', [ch.id]);
+    if (h.owned) h.owned.hunt = null; // keep the loaded view honest — the sheet ships in this response
+    return { ok: true, kill: false, calledOff: why, name: victim.name, message };
+  };
+  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim))
+    return callOff('family', "They've been made family since you took the contract. It's off.");
+  if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim))
+    return callOff('crew', "They run with your crew now. The hit's off.");
+  if (victim.loc !== ch.loc) throw new GameError('district', 'Your tail lost them — get a fresh fix before firing.');
+
+  ch.energy = Number(ch.energy) - M3.FIRE_ENERGY;
+  ch.ammo = Number(ch.ammo) - fired;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + M3.FIRE_HEAT); // §7 interlock: wet work draws law heat, like a deal
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -fired, reason: 'fire' });
+  ch.shoot_cd_until = new Date(Date.now() + shootCdMs());
+  const shootCdSeconds = Math.ceil(shootCdMs() / 1000);
+
+  const vicLvl = levelOf(Number(victim.respect));
+  const btk = btkOf(vicLvl, victim.muscle, vestMultOf(victim.vest));
+  const jamRoll = Math.random();
+  const jammed = jamRoll > (gun.rel || 0.9);
+  const decoyMult = s.decoy_armed ? 0.75 : 1;
+  const sharpActive = !!(ch.drill_sharp_until && new Date(ch.drill_sharp_until) > new Date());
+  if (sharpActive) {
+    await client.query('UPDATE characters SET drill_sharp_until=NULL WHERE id=$1', [ch.id]);
+    ch.drill_sharp_until = null;
+  }
+  const effective = Math.floor(fired * (0.7 + (gun.fp || 0) / 50) * (jammed ? 0.75 : 1) * pathFx(ch, 'hitEff') * decoyMult * (sharpActive ? 1.11 : 1)); // PATHS v2 (gun keeps its exact 1.15)
+  await h.rngLog(client, ch.id, `fire:${victim.id}`, jamRoll, effective >= btk ? `kill (eff ${effective} vs btk ${btk})` : `miss (eff ${effective} vs btk ${btk})`);
+  await client.query('DELETE FROM searches WHERE hunter=$1', [ch.id]);
+  if (h.owned) h.owned.hunt = null;
+
+  if (effective >= btk) {
+    // ── THE BODYGUARD (M7 Phase 4) — the earnable shield burns BEFORE real-ETH insurance ──
+    const guard = await bodyguardAbsorbs(client, h, ch, victim);
+    if (guard) {
+      await h.notify(client, ch.id, 'target_guarded', { victim: victim.name, guard: guard.name });
+      return { ok: true, kill: false, absorbed: true, guard: guard.name, jammed, shootCdSeconds };
+    }
+    // ── PRE-PAID REVIVE INSURANCE (§11) ──
+    if (Number(h.victimAcct.respawn_tokens || 0) > 0) {
+      h.victimAcct.respawn_tokens = Number(h.victimAcct.respawn_tokens) - 1;
+      victim.health = 100;
+      await h.notify(client, victim.id, 'revived', { from: ch.name });
+      await h.notify(client, ch.id, 'target_revived', { victim: victim.name });
+      await h.track(client, victim.account_id, 'respawn', { from: ch.id });
+      bus.emit('streets', { type: 'revive', who: victim.name });
+      return { ok: true, kill: false, revived: true, jammed, shootCdSeconds };
+    }
+    // ── THE KILL ──
+    const rep = Math.max(10, vicLvl * 2);
+    const chop = Math.floor(fleetValue(h.victimOwned.cars) * M3.CHOP_RATE);
+    gainRespect(h, ch, rep);
+    if (chop > 0) {
+      ch.cash = Number(ch.cash) + chop;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: chop, reason: 'whack:chop', counterparty: victim.id });
+    }
+    const inTransit = Math.min(Math.floor(Number(victim.bank_intransit || 0)), Math.floor(Number(victim.bank)));
+    const lootable = vicLvl >= (M3.LOOT_MIN_LVL || 0);
+    const seasonLootMult = seasonModOf().lootMult || 1;
+    const bloodOath = (await activeDecree(client))?.id === 'blood_oath' ? (COMMISSION.BLOOD_OATH_LOOT_MULT || 1) : 1;
+    const cashLootRate = Math.min(0.5, M3.CASH_LOOT_RATE * seasonLootMult * bloodOath);
+    const pocketLoot = lootable ? Math.floor(Number(victim.cash) * cashLootRate) : 0;
+    const transitLoot = lootable ? Math.floor(inTransit * cashLootRate) : 0;
+    const loot = pocketLoot + transitLoot;
+    if (loot > 0) {
+      victim.cash = Number(victim.cash) - pocketLoot;      // the estate now burns only the remainder
+      victim.bank = Number(victim.bank) - transitLoot;
+      victim.bank_intransit = Math.max(0, inTransit - transitLoot);
+      ch.cash = Number(ch.cash) + loot;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: loot, reason: 'whack:loot', counterparty: victim.id });
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -loot, reason: 'whack:loot', counterparty: ch.id });
+    }
+    const liquid = Number(h.victimAcct.omr), unbonding = Number(h.victimAcct.unbonding || 0);
+    const staked = Number(h.victimAcct.staked || 0);
+    const idleRate = Math.min(1, M3.OMR_LOOT_IDLE * seasonLootMult);
+    const commRate = Math.min(1, M3.OMR_LOOT_COMMITTED * seasonLootMult);
+    const idleLoot = lootable ? Math.floor((liquid + unbonding) * idleRate) : 0;
+    const stakeLoot = lootable ? Math.floor(staked * commRate) : 0;
+    const omrLoot = idleLoot + stakeLoot;
+    if (omrLoot > 0) {
+      const fromLiquid = Math.min(idleLoot, liquid);
+      h.victimAcct.omr = liquid - fromLiquid;
+      h.victimAcct.unbonding = unbonding - (idleLoot - fromLiquid);
+      h.victimAcct.staked = staked - stakeLoot;
+      h.acct.omr = Number(h.acct.omr) + omrLoot;   // it lands LIQUID on the killer — freshly looted is idle
+      await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: omrLoot, reason: 'whack:loot', counterparty: victim.id });
+      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -omrLoot, reason: 'whack:loot', counterparty: ch.id });
+    }
+    let gearLoot: DomainValue = null;
+    const gearRoll = Math.random();
+    if (lootable && gearRoll < Number(process.env.GEAR_LOOT_CHANCE ?? M3.GEAR_LOOT_CHANCE)) {
+      const vg = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain', [victim.account_id])).rows.map((x: DomainValue) => x.gear_id);
+      const killerHas = new Set([...(h.owned.gear || []), ...(h.owned.gearOnchain || [])]);
+      const takeable = vg.filter((g: DomainValue) => !killerHas.has(g));
+      if (takeable.length) {
+        gearLoot = takeable[Math.floor(Math.random() * takeable.length)];
+        await client.query('DELETE FROM account_gear WHERE account_id=$1 AND gear_id=$2', [victim.account_id, gearLoot]);
+        await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, gearLoot]);
+        h.victimOwned.gear = (h.victimOwned.gear || []).filter((g: DomainValue) => g !== gearLoot); // keep the estate report honest
+        h.owned.gear = [...(h.owned.gear || []), gearLoot];                             // and the killer's effStat view
+      }
+    }
+    await h.rngLog(client, ch.id, `gearloot:${victim.id}`, gearRoll, gearLoot ? `looted ${gearLoot}` : 'none');
+    let contraLoot = 0;
+    const vContra = lootable ? Math.floor(Number(victim.contraband) || 0) : 0;
+    if (vContra > 0) {
+      contraLoot = Math.floor(vContra * PORT.STEP5.CONTRA_LOOT_RATE);
+      if (contraLoot > 0) {
+        await client.query('UPDATE characters SET contraband = contraband - $2 WHERE id=$1', [victim.id, contraLoot]);
+        await client.query('UPDATE characters SET contraband = contraband + $2 WHERE id=$1', [ch.id, contraLoot]);
+      }
+    }
+    let matLoot = 0;
+    const vMat = lootable ? Math.floor(Number(victim.shipment) || 0) : 0;
+    if (vMat > 0) {
+      matLoot = Math.floor(vMat * SHIPMENT.LOOT_RATE);
+      if (matLoot > 0) {
+        await client.query('UPDATE characters SET shipment = $2 WHERE id=$1', [victim.id, vMat - matLoot]);
+        ch.shipment = Number(ch.shipment || 0) + matLoot;   // persisted by the caller — never SQL here
+      }
+    }
+    let hotLoot = 0;
+    const vHot = Math.floor(Number(victim.heist_loot) || 0);
+    if (vHot > 0) {
+      hotLoot = Math.floor(vHot * HEIST_LOOT_RATE);
+      if (hotLoot > 0) {
+        await client.query('UPDATE characters SET heist_loot = heist_loot - $2 WHERE id=$1', [victim.id, hotLoot]);
+        await client.query('UPDATE characters SET heist_loot = heist_loot + $2 WHERE id=$1', [ch.id, hotLoot]);
+      }
+    }
+    const empireLoot = await sackEmpire(client, ch, victim, h);
+    if (empireLoot) {
+      await h.notify(client, ch.id, 'sacked', { kind: empireLoot.kind, name: empireLoot.name, from: victim.name });
+      bus.emit('streets', { type: 'sacked', by: ch.name, on: victim.name, front: empireLoot.name });
+    }
+    const { total: bounty, directed } = await claimBounty(client, h, ch, victim.id, ['hospitalize', 'kill']); // a kill fulfils both
+    let ammoBack = 0;
+    if (bounty > 0 && M3.CONTRACT_AMMO_REBATE > 0) {
+      ammoBack = Math.floor(fired * M3.CONTRACT_AMMO_REBATE);
+      if (ammoBack > 0) {
+        ch.ammo = Number(ch.ammo) + ammoBack;
+        await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: ammoBack, reason: 'contract:rebate', counterparty: victim.id });
+      }
+    }
+    const vend = (await client.query(
+      'SELECT sworn FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND expires_at > now()',
+      [ch.account_id, victim.account_id])).rows[0];
+    if (vend) {
+      await client.query('DELETE FROM vendettas WHERE avenger_account=$1 AND target_account=$2', [ch.account_id, victim.account_id]);
+      await bumpHonor(client, ch, HONOR.VENDETTA_SETTLE); // #1: blood answered for blood — the honorable kill
+      await h.notify(client, ch.id, 'vendetta_settled', { for: vend.sworn, killed: victim.name });
+      bus.emit('streets', { type: 'vendetta_settled', by: ch.name, on: victim.name, for: vend.sworn });
+    }
+    const hit = await awardHitmanRep(client, h, ch, victim, vicLvl, directed, !!vend);
+    await bumpMastery(client, h, ch, 'wetwork', 'fire'); // THE TRADES — a confirmed kill is the lethal art
+    await bumpCrewObjective(client, h, ch, { kills: 1 }); // THE CREW OBJECTIVE — a body feeds the crew's kill goal
+    await bumpStanding(client, h, ch, 'fixer', 5, { action: 'kill' }); // Vinnie hears about confirmed work
+    await bumpStanding(client, h, ch, 'doc', -UNDERWORLD.STEP2.RIVAL_LOSS);
+    const grudges = await bearGrudges(client, h, ch, h.victimOwned.npc);
+    let warKill = false;
+    if (h.owned.gangId && h.victimOwned.gangId) {
+      const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+      if (warActive(myGang) && myGang.war_with === h.victimOwned.gangId) {
+        await client.query(
+          `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN $3 ELSE 0 END,
+                            war_score_them = war_score_them + CASE WHEN id=$2 THEN $3 ELSE 0 END
+            WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId, M3.WAR_KILL_POINTS]);
+        warKill = true;
+      }
+    }
+    await h.notify(client, victim.id, 'whacked', { from: ch.name });
+    await recordRival(client, victim.account_id, ch, 'kill', {});
+    const wits = (await client.query('SELECT id FROM characters WHERE alive AND id<>$1 AND id<>$2 LIMIT 20', [ch.id, victim.id])).rows;
+    for (const w of wits.sort(() => Math.random() - 0.5).slice(0, 3))
+      await h.notify(client, w.id, 'witness', { killer: ch.name, victim: victim.name });
+    await h.track(client, ch.account_id, 'kill', { rounds: fired, btk, victim: victim.id, rep: hit.repGain, directed });
+    const estate = await runEstate(client, h, victim, ch.name, { killerCh: ch, vendetta: true, loot: true, bloodOathMult: bloodOath });
+    await alertMentor(client, victim.account_id, victim.name, ch.name, 'killed'); // THE MENTOR — the had-my-back moment: the protégé's mentor hears of the killing
+    bus.emit('streets', { type: 'kill', by: ch.name, victim: victim.name });
+    return { ok: true, kill: true, rep, chop, loot, omrLoot, gearLoot, gearLootName: gearLoot ? (gearOf(gearLoot)?.name || gearLoot) : null,
+      heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, lootable,
+      contraLoot, matLoot, matLootName: matLoot > 0 ? SHIPMENT.MATERIAL : null,
+      orderLoot: estate.orderLoot || 0, bounty, jammed, warKill, hitman: hit, shootCdSeconds,
+      ...(empireLoot ? { empireLoot } : {}), ...(ammoBack ? { ammoBack } : {}), vendetta: !!vend, ...(grudges.length ? { grudges } : {}), estate: { heirId: estate.heirId } };
+  }
+  // ── THE MISS ── (the trigger was cooled with the rest of the shot's cost, above)
+  const dmg = rand(5, 15);
+  victim.health = Math.max(1, Number(victim.health) - dmg);
+  await h.notify(client, victim.id, 'attempt', { from: ch.name, dmg });
+  return { ok: true, kill: false, jammed, effective, btk, heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, shootCdSeconds };
+}
+
+// ═══════════════════ SAFEHOUSE — EARNABLE DEFENSE (M7 Phase 4) ═══════════════════
+
+// ═══════════════════ NPC HITMEN FOR HIRE (M7 Phase 3) ═══════════════════
+export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, tierId: DomainValue, opts: DomainValue = {}) {
+  const tier = npcHitmanOf(tierId);
+  if (!tier) throw new GameError('bad_tier', 'No such contractor for hire.');
+  assertStreetActor(ch, { jailWaived: !!opts.fromBurner, msgs: {
+    jailed: 'No arranging wet work from lockup.',
+    safe: "You can't reach your contacts from a safehouse.",
+    witpro: "You can't run contractors from witness protection — untargetable is a shield, not a licence to kill.",
+    hosp: "You're laid up under the Doc's care — no arranging wet work from a hospital bed. (R40: the offense action-lock, symmetric with the victim gate.)" } });
+  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà."); // a rat OR a WANTED welsher forfeits family protection
+  if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew — call it off.");
+  const vicLvl = levelOf(Number(victim.respect));
+  if (vicLvl < M3.NPC_MIN_TARGET_LVL) throw new GameError('newbie', "The Commission doesn't sanction hits on nobodies.");
+  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (safeHoused(victim)) throw new GameError('safe', "The contractor can't find them — they've gone to ground.");
+  if (penSafe(victim)) throw new GameError('protected', "They're covered inside — no contractor gets to them.");
+  if (inHole(victim)) throw new GameError('segregated', "They're in the hole — nobody reaches them there.");
+  if (witproActive(victim)) throw new GameError('witpro', "The marshals have them locked away — no contractor gets near.");
+  if (jailed(victim)) throw new GameError('jailed', "They're in lockup — no contractor reaches them on the street.");
+  const contactCool = coolLeft(ch.npchit_at);
+  if (contactCool) throw new GameError('cooldown', `Your contact needs ${coolWait(contactCool)} between jobs.`, { cooldownSeconds: contactCool });
+  const pair = (await client.query('SELECT last_at FROM npc_hits WHERE payer=$1 AND target=$2', [ch.id, victim.id])).rows[0];
+  if (pair && Date.now() - new Date(pair.last_at).getTime() < M3.NPC_HIT_TARGET_CD_MS)
+    throw new GameError('target_cd', 'The contractors already went at them for you — pick another mark or wait a day.');
+  const cost = Math.floor(tier.cost * npcMult(h, 'fixer', 1, UNDERWORLD.FX.NPCHIT_MULT));
+  if (Number(ch.cash) < cost) throw new GameError('cash', `${tier.name} charges ${usd(cost)}.`);
+
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'npchit:hire', counterparty: victim.id });
+  await bumpHonor(client, ch, HONOR.NPC_HIT); // #1: paying strangers for your killing is cowards' work
+  await bumpStanding(client, h, ch, 'fixer', 4, { action: 'hire' }); // arranged work is business with the Match
+  await bumpStanding(client, h, ch, 'doc', -UNDERWORLD.STEP2.RIVAL_LOSS);
+  ch.heat = Math.min(100, Number(ch.heat || 0) + M3.NPC_HIT_HEAT);
+  ch.npchit_at = new Date(Date.now() + M3.NPC_HIT_CD_MS);
+  if (pair) await client.query('UPDATE npc_hits SET last_at=now() WHERE payer=$1 AND target=$2', [ch.id, victim.id]);
+  else await client.query('INSERT INTO npc_hits (payer, target) VALUES ($1,$2)', [ch.id, victim.id]);
+
+  const success = Math.min(M3.NPC_MAX_SUCCESS, Math.max(M3.NPC_MIN_SUCCESS, tier.base - vicLvl * M3.NPC_DEF_PER_LVL));
+  const terms = { op: 'npchit', success, cost,
+    cooldownSeconds: Math.round(M3.NPC_HIT_CD_MS / 1000),
+    targetCdSeconds: Math.round(M3.NPC_HIT_TARGET_CD_MS / 1000) };
+  const roll = Math.random();
+  await h.rngLog(client, ch.id, `npchit:${victim.id}`, roll, roll < success ? `hit (p=${success.toFixed(2)})` : `miss (p=${success.toFixed(2)})`);
+  await h.track(client, ch.account_id, 'npchit', { tier: tierId, target: victim.id, success: roll < success });
+  if (roll >= success) {
+    await h.notify(client, victim.id, 'npchit_survived', {}); // "you feel someone wants you dead" — nudge to insure
+    return { ok: true, ...terms, hit: false };
+  }
+  // ── the contractor lands the kill ──
+  const guard = await bodyguardAbsorbs(client, h, ch, victim);
+  if (guard) return { ok: true, ...terms, hit: true, absorbed: true, guard: guard.name };
+  if (Number(h.victimAcct.respawn_tokens || 0) > 0) { // pre-paid insurance absorbs it (like a player hit)
+    h.victimAcct.respawn_tokens = Number(h.victimAcct.respawn_tokens) - 1;
+    victim.health = 100;
+    await h.notify(client, victim.id, 'revived', { from: 'a hired gun' });
+    return { ok: true, ...terms, hit: true, revived: true };
+  }
+  const grudges = await bearGrudges(client, h, ch, h.victimOwned.npc);
+  const estate = await runEstate(client, h, victim, 'A HIRED GUN', { killerCh: ch });
+  await h.notify(client, victim.id, 'whacked', { from: 'a hired gun' });
+  bus.emit('streets', { type: 'kill', by: 'a hired gun', victim: victim.name });
+  return { ok: true, ...terms, hit: true, killed: true, ...(grudges.length ? { grudges } : {}),
+    estate: { heirId: estate.heirId } };
+}
+
+export async function huntWanted(pool: DbPool) {
+  const p = Number(process.env.WANTED_HUNT_P ?? LOAN.WANTED_HUNT_P);
+  const marks = (await pool.query("SELECT id FROM characters WHERE alive AND wanted_until > now()")).rows;
+  let killed = 0, absorbed = 0, revived = 0;
+  for (const m of marks) {
+    if (Math.random() >= p) continue; // no hunter came for them this tick
+    try {
+      const client = await pool.connect();
+      let outcome: DomainValue = null;
+      try {
+        await client.query('BEGIN');
+        const victim = (await client.query<CharacterRecord>('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [m.id])).rows[0];
+        if (victim && isWanted(victim) && !safeHoused(victim) && !witproActive(victim) && !penSafe(victim) && !inHole(victim) && !hospitalized(victim) && !jailed(victim)) {
+          const victimAcct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [victim.account_id])).rows[0];
+          const victimOwned = await loadOwned(client, victim);
+          const h = { ledger, notify, track, victimAcct, victimOwned };
+          const guard = await bodyguardAbsorbs(client, h, { id: null } as DomainValue, victim);
+          if (guard) {
+            await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+            outcome = { kind: 'absorbed' };
+          } else if (Number(victimAcct.respawn_tokens || 0) > 0) {
+            await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1 WHERE account_id=$1', [victim.account_id]);
+            await client.query('UPDATE characters SET health=100 WHERE id=$1', [victim.id]);
+            await notify(client, victim.id, 'revived', { from: 'a bounty hunter' });
+            outcome = { kind: 'revived' };
+          } else {
+            await runEstate(client, h, victim, 'A BOUNTY HUNTER');
+            await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
+            outcome = { kind: 'killed', name: victim.name };
+          }
+        }
+        await client.query('COMMIT');
+      } catch (txErr: DomainValue) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
+      if (outcome?.kind === 'absorbed') absorbed++;
+      if (outcome?.kind === 'revived') revived++;
+      if (outcome?.kind === 'killed') { killed++; bus.emit('streets', { type: 'kill', by: 'a bounty hunter', victim: outcome.name }); }
+    } catch (e: DomainValue) { console.error('huntWanted', m.id, e.message); }
+  }
+  return { killed, absorbed, revived, marks: marks.length };
+}
+
+// ═══════════════════ BUSTING (§7.8) ═══════════════════
+export async function bust(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', "You're in the same cage.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to spring anybody — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  const preview = rescueQuote(ch, victim);
+  if (!preview.jailed) throw new GameError('free', 'They already walked.');
+  const bustCap = M3.BUST_ATTEMPTS_DAY || 0;
+  if (bustCap > 0) {
+    const used = bustSpentToday(ch);
+    if (used + 1 > bustCap) {
+      const wait = bustRefillSeconds(ch);
+      throw new GameError('bust_cap',
+        `You've pushed your luck at the jailhouse today — the guards know your face. ${bustCap} tries a day, and the next one is ${Math.ceil(wait / 60)}m out.`,
+        { refillSeconds: wait, attemptsDay: bustCap });
+    }
+    await client.query('UPDATE characters SET bust_used=$2, bust_at=now() WHERE id=$1', [ch.id, used + 1]);
+    ch.bust_used = used + 1; ch.bust_at = new Date();
+  }
+  const { chance, reward } = preview;
+  const roll = Math.random();
+  await h.rngLog(client, ch.id, `bust:${victim.id}`, roll, roll < chance ? 'success' : 'fail');
+  if (roll < chance) {
+    ch.cash = Number(ch.cash) + reward;
+    gainRespect(h, ch, 3);
+    ch.busts = (Number(ch.busts) || 0) + 1;
+    victim.jail_until = null;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'bust:reward' });
+    await h.bumpDaily(client, ch.id, 'bust');
+    await h.notify(client, victim.id, 'busted', { from: ch.name });
+    bus.emit('streets', { type: 'bust', by: ch.name, freed: victim.name });
+    return { ok: true, bust: true, success: true, reward, busts: ch.busts, attemptsLeft: bustAttemptsLeft(ch) };
+  }
+  ch.jail_until = new Date(Date.now() + M3.BUST_FAIL_JAIL_S * 1000);
+  return { ok: true, bust: true, success: false, jailSeconds: M3.BUST_FAIL_JAIL_S, attemptsLeft: bustAttemptsLeft(ch) };
+}
+
+// ═══════════════════ THE EXCHANGE (§5.4 — escrowed order book) ═══════════════════
+
+// ══════════ THE STREET WAR — grand theft, PvP (omerta-street-rivals-design.md §2) ══════════
+export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const T = RIVALS.CAR_THEFT;
+  assertStreetActor(ch, { energy: T.ENERGY, msgs: {
+    witpro: "You're in protective custody — the marshals didn't relocate you to boost cars.",
+    energy: `Boosting takes ${T.ENERGY} energy.` } });
+  const ironCool = coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS);
+  if (ironCool)
+    throw new GameError('cooldown', `The heat's still on from the last job — lay off the iron for ${coolWait(ironCool)}.`, { cooldownSeconds: ironCool });
+  if (h.owned.cars.length >= CONSTANTS.GARAGE_CAP)
+    throw new GameError('full', `The garage holds ${CONSTANTS.GARAGE_CAP} — theft is opportunism, not a purchase. Make room first.`);
+  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection — the marshals took the cars too.');
+  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+  if (levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
+    throw new GameError('rookie', "A corner kid's beater isn't worth the heat — pick a made mark.");
+  if (victim.car_stolen_at && Date.now() - new Date(victim.car_stolen_at).getTime() < T.VICTIM_SHIELD_MS)
+    throw new GameError('shielded', 'Their block is crawling with cops after the last job — come back another night.');
+  const cars = (await client.query('SELECT * FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain ORDER BY id FOR UPDATE', [victim.id])).rows;
+  if (!cars.length) throw new GameError('no_car', 'They keep nothing on the street worth taking.');
+  const car = cars[Math.floor(Math.random() * cars.length)];
+  ch.energy = Number(ch.energy) - T.ENERGY;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + T.HEAT);
+  ch.gta_at = new Date(); // the attempt burns the window win or lose, exactly like a street boost
+  const val = carVal(car.model_id, car.trim_id);
+  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
+  const spd = effStat(ch.speed, 'speed', h.owned.assets, h.owned.gear);
+  const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
+  const p = Number(process.env.CAR_THEFT_P
+    ?? Math.min(T.MAX_P, Math.max(T.MIN_P, (T.BASE_P + (cun + spd / 2) / T.STAT_SCALE - Math.sqrt(Math.max(0, val)) / T.ALARM_DIV)
+      * (revenge ? RIVALS.REVENGE_ATK_MULT : 1))));
+  const roll = Math.random();
+  await h.rngLog(client, ch.id, `cartheft:${victim.id}`, roll, roll < p ? `stole ${car.model_id} (P ${p.toFixed(3)})` : `caught (P ${p.toFixed(3)})`);
+  if (roll < p) {
+    await client.query(
+      'UPDATE cars SET character_id=$2, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [car.id, ch.id]);
+    await client.query('UPDATE characters SET car_stolen_at=now() WHERE id=$1', [victim.id]);
+    h.owned.cars.push({ ...car, character_id: ch.id, race_limit: null, pink_slip: false, nos: 0 });
+    h.victimOwned.cars = (h.victimOwned.cars || []).filter((c: DomainValue) => c.id !== car.id); // keep the in-memory fleet honest
+    await logCarCollect(client, ch.id, car.id); // THE COLLECTION — the sixth car-transfer site
+    await h.notify(client, victim.id, 'car_stolen', { from: ch.name, model: car.model_id, name: carOf(car.model_id)?.name });
+    await recordRival(client, victim.account_id, ch, 'car_theft', { model: car.model_id });
+    if (revenge) await bumpHonor(client, ch, RIVALS.REVENGE_HONOR);
+    bus.emit('streets', { type: 'car_theft', by: ch.name, on: victim.name });
+    return { ok: true, win: true, theft: true, car: { id: car.id, model: car.model_id, name: carOf(car.model_id)?.name || car.model_id, trim: car.trim_id, dmg: Number(car.dmg) }, revenge };
+  }
+  ch.jail_until = new Date(Date.now() + T.JAIL_S * 1000);
+  await h.notify(client, victim.id, 'car_theft_failed', { from: ch.name });
+  await recordRival(client, victim.account_id, ch, 'car_theft', { failed: true });
+  return { ok: true, win: false, theft: true, jailedS: T.JAIL_S };
+}
+
+// ══════════ THE STREET WAR step two (omerta-street-rivals-design.md §4) ══════════
+
+function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, energy: DomainValue) {
+  assertStreetActor(ch, { energy });
+  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
+  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+  if (levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
+    throw new GameError('rookie', "Nothing worth taking off a corner kid — pick a made mark.");
+}
+
+function stealthContest(ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, revenge = false) {
+  const eff = (st: DomainValue) => effStat(ch[st], st, h.owned.assets, h.owned.gear);
+  const vEff = (st: DomainValue) => effStat(victim[st], st, h.victimOwned.assets, h.victimOwned.gear);
+  return { atk: (eff('cunning') + eff('speed') * 0.5 + Math.random() * 25) * (revenge ? RIVALS.REVENGE_ATK_MULT : 1),
+           def: vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25 };
+}
+
+export async function robTrunk(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const TR = RIVALS.TRUNK;
+  assertStreetCrime(ch, victim, h, TR.ENERGY);
+  if (jailed(victim)) throw new GameError('jailed', "They're in lockup — the freight went in with them.");
+  if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
+  if (victim.trunk_robbed_at && Date.now() - new Date(victim.trunk_robbed_at).getTime() < TR.SHIELD_MS)
+    throw new GameError('shielded', 'They just got turned over — the freight moved to safe hands for the night.');
+  const lines = (await client.query(
+    'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0', [victim.id])).rows;
+  if (!lines.length) throw new GameError('empty', "They're not carrying freight.");
+  const free = trunkCap(h) - Object.values(h.owned.cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
+  if (free <= 0) throw new GameError('cargo', 'Your own trunk is full — where would you even put it?');
+  ch.energy = Number(ch.energy) - TR.ENERGY;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + TR.HEAT);
+  const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
+  const { atk, def } = stealthContest(ch, victim, h, revenge);
+  await h.rngLog(client, ch.id, `trunkrob:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
+  if (atk > def) {
+    const line = lines[Math.floor(Math.random() * lines.length)];
+    const take = Math.min(Number(line.qty), free);
+    const vLeft = Number(line.qty) - take;
+    await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [victim.id, line.good_id]);
+    if (vLeft > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [victim.id, line.good_id, vLeft]);
+    const mine = (h.owned.cargo[line.good_id] || 0) + take;
+    await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, line.good_id]);
+    await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, line.good_id, mine]);
+    h.owned.cargo[line.good_id] = mine;
+    if (h.victimOwned?.cargo) h.victimOwned.cargo[line.good_id] = vLeft;
+    await client.query('UPDATE characters SET trunk_robbed_at=now() WHERE id=$1', [victim.id]);
+    await h.notify(client, victim.id, 'trunk_robbed', { from: ch.name, good: line.good_id, qty: take });
+    await recordRival(client, victim.account_id, ch, 'trunk_rob', { good: line.good_id, qty: take });
+    if (revenge) await bumpHonor(client, ch, RIVALS.REVENGE_HONOR);
+    bus.emit('streets', { type: 'trunk_rob', by: ch.name, on: victim.name });
+    return { ok: true, win: true, trunk: true, good: line.good_id, qty: take, revenge };
+  }
+  ch.jail_until = new Date(Date.now() + TR.JAIL_S * 1000);
+  await h.notify(client, victim.id, 'trunk_rob_failed', { from: ch.name });
+  await recordRival(client, victim.account_id, ch, 'trunk_rob', { failed: true });
+  return { ok: true, win: false, trunk: true, jailedS: TR.JAIL_S };
+}
+
+export async function stealBoat(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const BT = RIVALS.BOAT_THEFT, C = RIVALS.CAR_THEFT;
+  assertStreetCrime(ch, victim, h, BT.ENERGY);
+  if (ch.loc !== PORT.DISTRICT) throw new GameError('district', `Boats are stolen where they float — ${districtName(PORT.DISTRICT)}.`, { district: PORT.DISTRICT });
+  const boatCool = coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS);
+  if (boatCool)
+    throw new GameError('cooldown', `The heat's still on from the last job — lay off for ${coolWait(boatCool)}.`, { cooldownSeconds: boatCool });
+  const fleet = Number((await client.query('SELECT COUNT(*) n FROM boats WHERE character_id=$1 AND NOT minted_onchain', [ch.id])).rows[0].n);
+  if (fleet >= PORT.FLEET_MAX + (Number(ch.berths) || 0))
+    throw new GameError('fleet', 'Your berths are full — theft is opportunism, not a purchase.');
+  if (victim.car_stolen_at && Date.now() - new Date(victim.car_stolen_at).getTime() < C.VICTIM_SHIELD_MS)
+    throw new GameError('shielded', 'The harbor patrol is crawling over their berths after the last job.');
+  const boats = (await client.query(
+    'SELECT * FROM boats WHERE character_id=$1 AND (run_until IS NULL OR run_until < now()) AND NOT minted_onchain ORDER BY id FOR UPDATE',
+    [victim.id])).rows;
+  if (!boats.length) throw new GameError('no_boat', 'Nothing of theirs is tied up at the docks.');
+  const boat = boats[Math.floor(Math.random() * boats.length)];
+  ch.energy = Number(ch.energy) - BT.ENERGY;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + BT.HEAT);
+  ch.gta_at = new Date(); // the attempt burns the GTA window win or lose — the stealCar rule
+  const spec = boatOf(boat.kind);
+  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
+  const spd = effStat(ch.speed, 'speed', h.owned.assets, h.owned.gear);
+  const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
+  const p = Number(process.env.CAR_THEFT_P
+    ?? Math.min(C.MAX_P, Math.max(C.MIN_P, (C.BASE_P + (cun + spd / 2) / C.STAT_SCALE - Math.sqrt(Math.max(0, spec?.cost || 0)) / C.ALARM_DIV)
+      * (revenge ? RIVALS.REVENGE_ATK_MULT : 1))));
+  const roll = Math.random();
+  await h.rngLog(client, ch.id, `boattheft:${victim.id}`, roll, roll < p ? `stole ${boat.kind} (P ${p.toFixed(3)})` : `caught (P ${p.toFixed(3)})`);
+  if (roll < p) {
+    await client.query('UPDATE boats SET character_id=$2, rendezvous=false WHERE id=$1', [boat.id, ch.id]);
+    await client.query('DELETE FROM port_intercepts WHERE boat_id=$1', [boat.id]);
+    await client.query('UPDATE characters SET car_stolen_at=now() WHERE id=$1', [victim.id]);
+    await h.notify(client, victim.id, 'boat_stolen', { from: ch.name, kind: boat.kind, kindName: spec?.name || boat.kind });
+    await recordRival(client, victim.account_id, ch, 'boat_theft', { kind: boat.kind });
+    if (revenge) await bumpHonor(client, ch, RIVALS.REVENGE_HONOR);
+    bus.emit('streets', { type: 'boat_theft', by: ch.name, on: victim.name });
+    return { ok: true, win: true, boatTheft: true, boat: { id: boat.id, kind: boat.kind, name: spec?.name || boat.kind }, revenge };
+  }
+  ch.jail_until = new Date(Date.now() + BT.JAIL_S * 1000);
+  await h.notify(client, victim.id, 'boat_theft_failed', { from: ch.name });
+  await recordRival(client, victim.account_id, ch, 'boat_theft', { failed: true });
+  return { ok: true, win: false, boatTheft: true, jailedS: BT.JAIL_S };
+}
+
+export async function sabotage(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const SB = RIVALS.SABOTAGE;
+  assertStreetCrime(ch, victim, h, SB.ENERGY);
+  if (victim.sabotaged_at && Date.now() - new Date(victim.sabotaged_at).getTime() < SB.SHIELD_MS)
+    throw new GameError('shielded', 'Their people are on alert after the last incident.');
+  const racers = (await client.query(
+    `SELECT id, name FROM racers WHERE character_id=$1
+       AND (injured_until IS NULL OR injured_until < now()) ORDER BY id FOR UPDATE`, [victim.id])).rows;
+  const fighters = (await client.query(
+    `SELECT id, name FROM fighters WHERE character_id=$1
+       AND (injured_until IS NULL OR injured_until < now())
+       AND (booked_until IS NULL OR booked_until < now()) ORDER BY id FOR UPDATE`, [victim.id])).rows;
+  const targets = [...racers.map((r: DomainValue) => ({ ...r, what: 'racer' })), ...fighters.map((f: DomainValue) => ({ ...f, what: 'fighter' }))];
+  if (!targets.length) throw new GameError('nothing', 'They keep no stable worth wrecking.');
+  ch.energy = Number(ch.energy) - SB.ENERGY;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + SB.HEAT);
+  const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
+  const { atk, def } = stealthContest(ch, victim, h, revenge);
+  await h.rngLog(client, ch.id, `sabotage:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
+  if (atk > def) {
+    const t = targets[Math.floor(Math.random() * targets.length)];
+    const injuredUntil = new Date(Date.now() + SB.INJURY_MS);
+    if (t.what === 'racer') await client.query('UPDATE racers SET injured_until=$2 WHERE id=$1', [t.id, injuredUntil]);
+    else await client.query('UPDATE fighters SET injured_until=$2 WHERE id=$1', [t.id, injuredUntil]);
+    await client.query('UPDATE characters SET sabotaged_at=now() WHERE id=$1', [victim.id]);
+    await h.notify(client, victim.id, 'sabotaged', { from: ch.name, name: t.name, what: t.what });
+    await recordRival(client, victim.account_id, ch, 'sabotage', { name: t.name, what: t.what });
+    if (revenge) await bumpHonor(client, ch, RIVALS.REVENGE_HONOR);
+    bus.emit('streets', { type: 'sabotage', by: ch.name, on: victim.name });
+    return { ok: true, win: true, sabotage: true, what: t.what, name: t.name, revenge };
+  }
+  ch.jail_until = new Date(Date.now() + SB.JAIL_S * 1000);
+  await h.notify(client, victim.id, 'sabotage_failed', { from: ch.name });
+  await recordRival(client, victim.account_id, ch, 'sabotage', { failed: true });
+  return { ok: true, win: false, sabotage: true, jailedS: SB.JAIL_S };
+}

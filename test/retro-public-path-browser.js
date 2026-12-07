@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { PATH_QUIZ_QUESTIONS } from '../src/path-funnel.js';
+import { PATH_QUIZ_QUESTIONS } from '../src/path-funnel.ts';
 import { buildServer } from './server-fixture.js';
 
 assert(!process.env.DATABASE_URL,'Disposable fixture only');

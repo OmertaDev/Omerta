@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { keccak256, zeroAddress } from 'viem';
-import { validateLiquidityManifest } from '../src/liquiditykeeper.js';
+import { validateLiquidityManifest } from '../src/liquiditykeeper.ts';
 
 const address=(n)=>`0x${n.toString(16).padStart(40,'0')}`;
 const E=10n**18n;
