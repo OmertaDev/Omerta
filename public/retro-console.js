@@ -298,6 +298,7 @@
       classicToggle = btn;
     }
     function atlas(tab, districts) {
+      if (!tab || !districts.length || tab.querySelector('.retro-atlas')) return;
       const positions = new Map([
         ['docks',[15,22]], ['canal',[50,16]], ['neon',[85,22]],
         ['brick',[17,76]], ['foundry',[50,65]], ['cathedral',[84,76]],

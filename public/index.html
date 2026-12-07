@@ -1354,9 +1354,9 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 <link rel="stylesheet" href="/ux-coordination.css?v=20261024-2">
 <link rel="stylesheet" href="/noir-ui.css?v=20261112-copy-trim">
 <link rel="stylesheet" href="/noir-landing.css?v=20261108-1">
-<link rel="stylesheet" href="/strategy-command.css?v=20261115-1">
+<link rel="stylesheet" href="/strategy-command.css?v=20261207-1">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261204-2">
+<link rel="stylesheet" href="/retro-console.css?v=20261207-1">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -1862,8 +1862,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
 <script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261204-2"></script>
-<script src="/strategy-command.js?v=20261115-1"></script>
+<script src="/retro-console.js?v=20261207-1"></script>
+<script src="/strategy-command.js?v=20261207-1"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
 (() => {
@@ -9398,10 +9398,13 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // ── THE MAP — the visible, shared city. Six districts, coloured by who holds them; the neighbour
   // edges; the live contests and NPC occupations; and a family power ranking. The identity hook
   // ("my family holds the docks") and the board you plan turf on. Pure read (/v1/map). ──
-  const MAP_STATE = { // tile accent + label per control state
-    mine: ['var(--neon)', 'YOURS'], held: ['var(--gold)', 'HELD'], contested: ['#e0a800', 'CONTESTED'],
-    occupied: ['var(--bad)', 'OCCUPIED'], open: ['var(--line)', 'UP FOR GRABS'] };
+  const MAP_STATE = {
+    mine: ['#5ee69c', 'YOURS'], held: ['#e8be63', 'HELD'], contested: ['#ffb84d', 'CONTESTED'],
+    occupied: ['#f07167', 'OCCUPIED'], open: ['#6ed6e6', 'OPEN TURF'] };
   let _mapReadRevision = 0;
+  let _mapSelectedDistrict = null;
+  let _mapLens = 'turf';
+  let _mapActorScope = '';
 
   let _fieldwork = null, _fieldworkEpoch = 0, _fieldworkEntryView = 'inventory';
 
@@ -9608,62 +9611,649 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const t = $('#tab-map');
     const revision = ++_mapReadRevision, navigation = navigationRevision;
     const stamp = projections.snapshot(), identity = cityIdentity();
-    const reply = await api('GET', '/v1/map', undefined, { isCurrent: () => projections.current(stamp) && identity === cityIdentity() });
+    const actorKey = `${me?.id || ''}:${me?.generation || 0}`;
+    if (actorKey !== _mapActorScope) {
+      _mapActorScope = actorKey;
+      _mapSelectedDistrict = null;
+      _mapLens = 'turf';
+    }
+    const isCurrentMap = () => projections.current(stamp) && identity === cityIdentity();
+    const [reply, priceReply] = await Promise.all([
+      api('GET', '/v1/map', undefined, { isCurrent: isCurrentMap }),
+      api('GET', '/v1/market/prices', undefined, { isCurrent: isCurrentMap }),
+    ]);
     if (currentTab !== 'map' || revision !== _mapReadRevision || navigation !== navigationRevision
       || !projections.current(stamp) || identity !== cityIdentity()) return;
     const b = reply.body || {};
+    const prices = priceReply.body || {};
+    const hasPrices = priceReply.code < 400 && !!prices.goodsBuy && !!prices.goodsSell;
     const districts = b.districts || [], powers = b.powers || [], season = b.season || {}, mine = b.mine || {};
+    const travelFee = Number(b.travelFee ?? 250), travelEnergy = Number(b.travelEnergy ?? 3);
+    const flashpoint = b.flashpoint || null;
     const retroMap = document.documentElement.dataset.omertaSkin === 'retro';
-    const seasonBanner = season.reckoning
-      ? `<div class="card" style="border-color:#e0a800;background:linear-gradient(180deg,rgba(224,168,0,.08),transparent)"><span class="t">⚔ THE RECKONING</span> <span class="d">— the last week. Turf is cheap to challenge and contests settle fast — whatever you hold when the books close is what the city remembers.</span></div>`
-      : `<div class="card"><span class="t">🗺 The City</span> <span class="chip">${esc(season.name || '')}</span> <span class="d">— ${mine.gangId ? `your family holds <b>${mine.districts}</b> of ${b.total} core districts.` : 'six core districts. join a family and take some ground.'}</span></div>`;
+    if (reply.code >= 400) {
+      t.innerHTML = '<div id="map-territory-board"><div class="card"><p class="d" role="status">The territory board is temporarily unavailable. Try Refresh.</p></div></div>';
+      return;
+    }
+
+    const districtById = new Map(districts.map((d) => [d.id, d]));
+    const distNameOf = (id) => districtById.get(id)?.name || String(id || '');
+    const myLoc = b.currentDistrict || me?.loc || districts[0]?.id || '';
+    if (!_mapSelectedDistrict || !districtById.has(_mapSelectedDistrict)) {
+      _mapSelectedDistrict = districtById.has(myLoc) ? myLoc : (districts[0]?.id || null);
+    }
+
+    const ATLAS_POS = {
+      foundry: [18, 31],
+      cathedral: [50, 21],
+      neon: [82, 37],
+      brick: [18, 69],
+      canal: [49, 66],
+      docks: [82, 70],
+    };
+    const LENS_META = {
+      turf: { label: 'Turf', title: 'Control, cartels & contests' },
+      trade: { label: 'Trade', title: 'Live arbitrage, cargo & demand' },
+      hotspots: { label: 'Hotspots', title: 'Flashpoint, activity & tolls' },
+      deeds: { label: 'Deeds', title: 'Street deeds, rackets & strongholds' },
+    };
+
+    const travelBlockReason = () => {
+      if (Number(me?.jailSeconds || 0) > 0) return `In lockup (${minsTxt(me.jailSeconds)} left)`;
+      if (Number(me?.hospSeconds || 0) > 0) return `Recovering in hospital (${minsTxt(me.hospSeconds)} left)`;
+      if (Number(me?.cash || 0) < travelFee) return `Need $${fmt(travelFee)} cash (you have $${fmt(me?.cash || 0)})`;
+      if (Number(me?.energy || 0) < travelEnergy) return `Need ${travelEnergy} energy (you have ${fmt(me?.energy || 0)})`;
+      return '';
+    };
+    const travelBlocked = travelBlockReason();
+
+    const shockSignal = (s) => {
+      const n = Number(s);
+      if (!Number.isFinite(n)) return { pct: '0%', tone: 'flat', text: 'Steady' };
+      const delta = Math.round((n - 1) * 100);
+      if (delta <= -3) return { pct: `${delta}%`, tone: 'buy', text: 'Buy low' };
+      if (delta >= 4) return { pct: `+${delta}%`, tone: 'sell', text: 'Sell high' };
+      return { pct: `${delta >= 0 ? '+' : ''}${delta}%`, tone: 'flat', text: 'Balanced' };
+    };
+
+    // Build live market, arbitrage, cargo, and kitchen-demand intelligence from /v1/market/prices
+    const marketByDistrict = new Map();
+    let bestArb = null;
+    let bestCargoPlay = null;
+    let bestStashPlay = null;
+    let marketRefreshSeconds = 0;
+    if (hasPrices) {
+      const liqDist = prices.liquidity?.districts || {};
+      if (prices.liquidity?.refreshAt) {
+        const ms = Date.parse(prices.liquidity.refreshAt) - Date.now();
+        if (Number.isFinite(ms) && ms > 0) marketRefreshSeconds = Math.ceil(ms / 1000);
+      }
+      const goodsList = Array.isArray(rules?.goods) ? rules.goods : [];
+      const drugsList = Array.isArray(rules?.drugs) ? rules.drugs : [];
+      const avgBuy = new Map();
+      const avgSell = new Map();
+      for (const g of goodsList) {
+        const buys = districts.map((d) => Number(prices.goodsBuy[d.id]?.[g.id] || 0)).filter((v) => v > 0);
+        const sells = districts.map((d) => Number(prices.goodsSell[d.id]?.[g.id] || 0)).filter((v) => v > 0);
+        if (buys.length) avgBuy.set(g.id, buys.reduce((a, c) => a + c, 0) / buys.length);
+        if (sells.length) avgSell.set(g.id, sells.reduce((a, c) => a + c, 0) / sells.length);
+        let lo = null, hi = null;
+        for (const d of districts) {
+          const bp = Number(prices.goodsBuy[d.id]?.[g.id] || 0);
+          const sp = Number(prices.goodsSell[d.id]?.[g.id] || 0);
+          const st = liqDist[d.id]?.[g.id]?.stock ?? 1;
+          const by = liqDist[d.id]?.[g.id]?.buying ?? 1;
+          if (bp > 0 && st > 0 && (!lo || bp < lo.price)) lo = { district: d.id, price: bp, stock: st };
+          if (sp > 0 && by > 0 && (!hi || sp > hi.price)) hi = { district: d.id, price: sp, buying: by };
+        }
+        if (lo && hi && lo.district !== hi.district && hi.price > lo.price) {
+          const pct = Math.round((hi.price / lo.price - 1) * 100);
+          const candidate = {
+            goodId: g.id, goodName: g.name || g.id,
+            buyDist: lo.district, buyPrice: lo.price, buyStock: lo.stock,
+            sellDist: hi.district, sellPrice: hi.price, sellBuying: hi.buying,
+            pct, profit: hi.price - lo.price,
+          };
+          if (!bestArb || candidate.pct > bestArb.pct) bestArb = candidate;
+        }
+      }
+      for (const d of districts) {
+        let bestBuy = null, bestSell = null, topDrug = null, depleted = 0;
+        for (const g of goodsList) {
+          const bp = Number(prices.goodsBuy[d.id]?.[g.id] || 0);
+          const sp = Number(prices.goodsSell[d.id]?.[g.id] || 0);
+          const slot = liqDist[d.id]?.[g.id];
+          const st = slot ? Number(slot.stock ?? 0) : 1;
+          const by = slot ? Number(slot.buying ?? 0) : 1;
+          if (slot && (st === 0 || by === 0)) depleted++;
+          const ab = avgBuy.get(g.id) || bp;
+          const as = avgSell.get(g.id) || sp;
+          if (bp > 0 && st > 0 && ab > 0) {
+            const rel = bp / ab;
+            if (!bestBuy || rel < bestBuy.rel) bestBuy = { id: g.id, name: g.name || g.id, price: bp, stock: st, rel };
+          }
+          if (sp > 0 && by > 0 && as > 0) {
+            const rel = sp / as;
+            if (!bestSell || rel > bestSell.rel) bestSell = { id: g.id, name: g.name || g.id, price: sp, buying: by, rel };
+          }
+        }
+        for (const dr of drugsList) {
+          const mult = Number(prices.demand?.[d.id]?.[dr.id] || 0);
+          if (mult > 0 && (!topDrug || mult > topDrug.mult)) topDrug = { id: dr.id, name: dr.name || dr.id, mult };
+        }
+        marketByDistrict.set(d.id, { bestBuy, bestSell, topDrug, depleted });
+      }
+      for (const [gid, rawQty] of Object.entries(me?.cargo || {})) {
+        const qty = Number(rawQty || 0);
+        if (qty <= 0) continue;
+        const gObj = goodsList.find((x) => x.id === gid);
+        const localSell = Number(prices.goodsSell[myLoc]?.[gid] || 0);
+        let top = null;
+        for (const d of districts) {
+          const sp = Number(prices.goodsSell[d.id]?.[gid] || 0);
+          const by = liqDist[d.id]?.[gid]?.buying ?? qty;
+          if (sp > 0 && by > 0 && (!top || sp > top.sellPrice)) {
+            const sellable = Math.min(qty, by);
+            top = {
+              goodId: gid, goodName: gObj?.name || gid, qty, sellable,
+              sellDist: d.id, sellPrice: sp, gross: sellable * sp,
+              deltaVsHere: sellable * (sp - localSell),
+            };
+          }
+        }
+        if (top && (!bestCargoPlay || top.gross > bestCargoPlay.gross)) bestCargoPlay = top;
+      }
+      for (const [did, rawQty] of Object.entries(me?.stash || {})) {
+        const qty = Number(rawQty || 0);
+        if (qty <= 0) continue;
+        const drObj = drugsList.find((x) => x.id === did);
+        let top = null;
+        for (const d of districts) {
+          const mult = Number(prices.demand?.[d.id]?.[did] || 0);
+          if (mult > 0 && (!top || mult > top.mult)) top = { drugId: did, drugName: drObj?.name || did, qty, sellDist: d.id, mult };
+        }
+        if (top && (!bestStashPlay || top.mult > bestStashPlay.mult)) bestStashPlay = top;
+      }
+    }
+
+    const activeRoute = bestCargoPlay && bestCargoPlay.sellDist !== myLoc
+      ? { from: myLoc, to: bestCargoPlay.sellDist }
+      : bestArb
+        ? { from: bestArb.buyDist, to: bestArb.sellDist }
+        : null;
+
+    const placedIds = new Set(districts.filter((d) => Object.hasOwn(ATLAS_POS, d.id)).map((d) => d.id));
+    const edgeSeen = new Set();
+    const atlasEdges = [];
+    for (const d of districts) {
+      if (!placedIds.has(d.id)) continue;
+      for (const nb of Array.isArray(d.neighbours) ? d.neighbours : []) {
+        if (!placedIds.has(nb) || nb === d.id) continue;
+        const key = [d.id, nb].sort().join(':');
+        if (edgeSeen.has(key)) continue;
+        edgeSeen.add(key);
+        const [x1, y1] = ATLAS_POS[d.id], [x2, y2] = ATLAS_POS[nb];
+        atlasEdges.push({ key, a: d.id, b: nb, x1, y1, x2, y2 });
+      }
+    }
+
+    const lensPinInfo = (d, lens) => {
+      const sig = shockSignal(d.tradeShock);
+      const mk = marketByDistrict.get(d.id);
+      if (lens === 'trade') {
+        if (bestCargoPlay && bestCargoPlay.sellDist === d.id) return { tone: 'sell', text: `★ SELL ${bestCargoPlay.goodName.toUpperCase()}` };
+        if (bestArb && bestArb.buyDist === d.id) return { tone: 'buy', text: `BUY ${bestArb.goodName} · $${fmt(bestArb.buyPrice)}` };
+        if (bestArb && bestArb.sellDist === d.id) return { tone: 'sell', text: `SELL +${bestArb.pct}%` };
+        if (d.blockadeSeconds > 0) return { tone: 'warn', text: `TOLL ${(d.customsTollBps / 100).toFixed(0)}%` };
+        return { tone: sig.tone, text: `×${Number(d.tradeShock ?? 1).toFixed(2)} · ${sig.text}` };
+      }
+      if (lens === 'hotspots') {
+        if (d.flashpoint) return { tone: 'flash', text: '⚡ FLASHPOINT' };
+        if (me?.insideTip?.districtId === d.id) return { tone: 'tip', text: '🎯 TIP +18%' };
+        if (d.blockadeSeconds > 0) return { tone: 'warn', text: '⚓ BLOCKADE' };
+        if (d.recentActivityCount > 0) return { tone: 'active', text: `${d.recentActivityCount} ACTIVE` };
+        if (d.openRetainers > 0 || d.openB2bOrders > 0) return { tone: 'info', text: `${d.openRetainers + d.openB2bOrders} CONTRACTS` };
+        return { tone: 'quiet', text: mk?.topDrug ? `${mk.topDrug.name} ${mk.topDrug.mult.toFixed(2)}×` : 'QUIET' };
+      }
+      if (lens === 'deeds') {
+        if (d.myDeed) return { tone: 'mine', text: '🏠 YOUR STREET' };
+        if (d.sov) return { tone: 'held', text: `🏰 ${d.sov.name || 'STRONGHOLD'}` };
+        if (d.racket) return { tone: 'gold', text: `💰 ${d.racket.typeName} T${d.racket.tier}` };
+        return { tone: 'info', text: `${d.deeds || 0} DEED${d.deeds === 1 ? '' : 'S'}` };
+      }
+      if (d.state === 'occupied' && d.occupier) return { tone: 'occupied', text: `CARTEL ${d.occupier.strengthPct}%` };
+      if (d.state === 'contested' && d.contest) return { tone: 'contested', text: `BIDDING · ${d.contest.families}` };
+      if (d.state === 'mine') return { tone: 'mine', text: `YOURS${d.holder?.tag ? ' · ' + d.holder.tag : ''}` };
+      if (d.state === 'held') return { tone: 'held', text: d.holder?.tag || d.holder?.name || 'HELD' };
+      return { tone: 'open', text: 'OPEN TURF' };
+    };
+
+    const routeSvgMarkup = () => {
+      if (!activeRoute || !placedIds.has(activeRoute.from) || !placedIds.has(activeRoute.to)) return '';
+      const [x1, y1] = ATLAS_POS[activeRoute.from], [x2, y2] = ATLAS_POS[activeRoute.to];
+      const mx = (x1 + x2) / 2, my = Math.max(8, (y1 + y2) / 2 - 14);
+      return `<path class="atlas-trade-arc" data-atlas-route="${esc(activeRoute.from)}:${esc(activeRoute.to)}" d="M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}" marker-end="url(#atlas-route-arrow)"/>`;
+    };
+
+    const lensBriefHtml = (lens) => {
+      if (lens === 'trade') {
+        if (bestCargoPlay) {
+          const hereBest = bestCargoPlay.sellDist === myLoc;
+          return `<span class="atlas-brief-tag is-gold">TRUNK CARGO</span><span>Carry <b>${bestCargoPlay.qty} ${esc(bestCargoPlay.goodName)}</b> — sells best at <b>${esc(distNameOf(bestCargoPlay.sellDist))}</b> for <b>$${fmt(bestCargoPlay.gross)}</b>${bestCargoPlay.deltaVsHere > 0 ? ` (+$${fmt(bestCargoPlay.deltaVsHere)} vs local)` : ''}.</span>${hereBest ? '<button type="button" class="act prime atlas-brief-btn" data-go-tab="streets">Sell on Streets →</button>' : `<button type="button" class="act prime atlas-brief-btn" data-do="POST /v1/travel/${esc(bestCargoPlay.sellDist)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel to sell ($${fmt(travelFee)})</button>`}`;
+        }
+        if (bestArb) {
+          return `<span class="atlas-brief-tag is-buy">TOP ARBITRAGE</span><span>Buy <b>${esc(bestArb.goodName)}</b> in <b>${esc(distNameOf(bestArb.buyDist))}</b> ($${fmt(bestArb.buyPrice)}) → Sell in <b>${esc(distNameOf(bestArb.sellDist))}</b> ($${fmt(bestArb.sellPrice)}) · <b>+${bestArb.pct}%</b> (+$${fmt(bestArb.profit)}/unit).</span><button type="button" class="act atlas-brief-btn" data-atlas-focus="${esc(bestArb.buyDist)}">Inspect buy</button><button type="button" class="act atlas-brief-btn" data-atlas-focus="${esc(bestArb.sellDist)}">Inspect sell</button>`;
+        }
+        if (bestStashPlay) {
+          return `<span class="atlas-brief-tag is-gold">KITCHEN STASH</span><span>Deal <b>${esc(bestStashPlay.drugName)}</b> in <b>${esc(distNameOf(bestStashPlay.sellDist))}</b> for <b>${bestStashPlay.mult.toFixed(2)}×</b> street demand.</span><button type="button" class="act atlas-brief-btn" data-go-tab="kitchen">Open Kitchen →</button>`;
+        }
+        return '<span class="atlas-brief-tag">TRADE PULSE</span><span>Compare district goods multipliers and shop liquidity before hauling freight.</span><button type="button" class="act atlas-brief-btn" data-go-tab="streets">Trade freight →</button>';
+      }
+      if (lens === 'hotspots') {
+        const surgeEst = flashpoint ? Math.min(Number(flashpoint.surgeCap || 15000), Number(flashpoint.surgeBase || 1000) + Number(me?.level || 1) * Number(flashpoint.surgePerLevel || 150)) : 0;
+        const tipPart = me?.insideTip?.districtName ? ` · Inside Tip active in <b>${esc(me.insideTip.districtName)}</b> (+18% cash)` : '';
+        if (flashpoint) {
+          const atFp = flashpoint.districtId === myLoc;
+          return `<span class="atlas-brief-tag is-flash">⚡ FLASHPOINT</span><span><b>${esc(flashpoint.title)}</b> — up to <b>$${fmt(surgeEst)}</b> surge cut · ${minsTxt(flashpoint.remainingSeconds || 0)} left${tipPart}</span>${atFp ? '<button type="button" class="act prime atlas-brief-btn" data-go-tab="streets">Claim on Streets →</button>' : `<button type="button" class="act prime atlas-brief-btn" data-do="POST /v1/travel/${esc(flashpoint.districtId)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel to Flashpoint ($${fmt(travelFee)})</button>`}`;
+        }
+        return `<span class="atlas-brief-tag">CITY PULSE</span><span>Track active players, retainers, B2B orders, and port blockades across all six wards.${tipPart}</span>`;
+      }
+      if (lens === 'deeds') {
+        if (b.deed) {
+          return `<span class="atlas-brief-tag is-mine">YOUR STREET</span><span>You hold <b>${esc(b.deed.name)}</b> in <b>${esc(distNameOf(b.deed.district))}</b>. Select any district to inspect deeds, rackets &amp; strongholds.</span><button type="button" class="act atlas-brief-btn" data-go-tab="deeds">Manage Street Deed →</button>`;
+        }
+        return '<span class="atlas-brief-tag">REAL ESTATE</span><span>Explore district properties from Level 25 to claim a permanent named street &amp; earn corner income.</span><button type="button" class="act atlas-brief-btn" data-go-tab="deeds">Open Street Deeds →</button>';
+      }
+      if (season.reckoning) {
+        return '<span class="atlas-brief-tag is-flash">⚔ THE RECKONING</span><span>Final week of the season — turf challenges are discounted and contests settle fast.</span><button type="button" class="act prime atlas-brief-btn" data-go-tab="family">Family turf →</button>';
+      }
+      const occCount = districts.filter((d) => d.state === 'occupied').length;
+      const openCount = districts.filter((d) => d.state === 'open').length;
+      return `<span class="atlas-brief-tag is-mine">${esc(season.name || 'TURF CONTROL')}</span><span>${mine.gangId ? `Your family holds <b>${mine.districts}/${b.total}</b> wards.` : `${occCount} occupied by cartels · ${openCount} open turf.`} Click any ward to inspect, travel, raid, or explore deeds.</span><button type="button" class="act atlas-brief-btn" data-go-tab="${occCount > 0 && !mine.gangId ? 'city' : 'family'}">${occCount > 0 && !mine.gangId ? 'World raids →' : 'Family council →'}</button>`;
+    };
+
+    const lensLegendHtml = (lens) => {
+      if (lens === 'trade') {
+        return '<span data-tone="buy">Buy low / cheap stock</span><span data-tone="sell">Sell high / best payout</span><span data-tone="warn">Port toll blockade</span>';
+      }
+      if (lens === 'hotspots') {
+        return '<span data-tone="flash">Active flashpoint</span><span data-tone="active">Live player activity</span><span data-tone="tip">Inside tip bonus</span><span data-tone="warn">Port blockade</span>';
+      }
+      if (lens === 'deeds') {
+        return '<span data-tone="mine">Your street deed</span><span data-tone="gold">Territory racket</span><span data-tone="held">Family stronghold</span>';
+      }
+      return '<span data-tone="mine">Yours</span><span data-tone="held">Rival family</span><span data-tone="occupied">Cartel occupied</span><span data-tone="contested">Contested</span><span data-tone="open">Open turf</span>';
+    };
+
+    const renderDossierHtml = (d) => {
+      if (!d) return '<div class="atlas-dossier-empty">Select a district on the map to inspect its control, prices, and actions.</div>';
+      const acc = MAP_STATE[d.state] || MAP_STATE.open, accent = acc[0], label = acc[1];
+      const sig = shockSignal(d.tradeShock);
+      const mk = marketByDistrict.get(d.id);
+      const artSrc = Object.hasOwn(ATLAS_POS, d.id) ? `/art/grand-strategy/district-${d.id}.webp` : '/art/grand-strategy/city-atlas.webp';
+      const mp4Src = Object.hasOwn(ATLAS_POS, d.id) ? `/art/grand-strategy/district-${d.id}.mp4` : '';
+      const monumentLabel = d.monumentEra ? String(d.monumentEra) : '';
+      const charterLabel = d.activeConcession ? String(d.activeConcession) : '';
+      const cargoHere = bestCargoPlay && bestCargoPlay.sellDist === d.id ? bestCargoPlay : null;
+      const stashHere = bestStashPlay && bestStashPlay.sellDist === d.id ? bestStashPlay : null;
+      const canAmbience = !!mp4Src && !REDUCED && window.innerWidth >= 720;
+
+      let controlBlock = '';
+      if (d.occupier) {
+        const pct = Math.max(0, Math.min(100, Number(d.occupier.strengthPct || 0)));
+        controlBlock = `<div class="atlas-control-card is-occupied">
+          <div class="atlas-control-row"><strong>${esc(d.occupier.name)}</strong><span>${pct}% cartel strength</span></div>
+          <div class="atlas-strength-bar" role="progressbar" aria-label="Cartel strength" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+          <div class="atlas-control-sub">Liberation cost: <b>$${fmt(d.occupier.liberationCost)}</b> · raid in City Events to weaken</div>
+        </div>`;
+      } else if (d.holder) {
+        controlBlock = `<div class="atlas-control-card ${d.holder.mine ? 'is-mine' : 'is-held'}">
+          <div class="atlas-control-row"><strong>${esc(d.holder.tag ? `[${d.holder.tag}] ` : '')}${esc(d.holder.name)}</strong><span>Garrison $${fmt(d.garrison || 0)}</span></div>
+          <div class="atlas-control-sub">${d.claimFloor ? `Sealed stake floor: <b>$${fmt(d.claimFloor)}</b>` : 'Held territory'}${d.watch && d.watch.hour != null ? ` · Watch ${ptHour(d.watch.hour)}${d.watch.open ? ' (ON WATCH)' : ''}` : ''}</div>
+        </div>`;
+      } else {
+        controlBlock = `<div class="atlas-control-card is-open">
+          <div class="atlas-control-row"><strong>Unclaimed Ward</strong><span>Ready to claim</span></div>
+          <div class="atlas-control-sub">Travel here with a family boss and seize it from The Family tab.</div>
+        </div>`;
+      }
+
+      return `<div class="atlas-dossier-hero" style="--dossier-accent:${accent}">
+        <img class="atlas-dossier-img" src="${artSrc}" alt="${esc(d.name)} district view" loading="eager">
+        ${canAmbience ? `<video class="atlas-dossier-video" muted loop playsinline preload="none" hidden data-src="${mp4Src}" aria-label="${esc(d.name)} ambience"></video>
+        <button type="button" class="atlas-ambience-btn" data-atlas-ambience aria-pressed="false" title="Play muted ambient clip">▶ Ambience</button>` : ''}
+        <div class="atlas-dossier-badges">
+          <span class="atlas-state-pill" style="--pill-color:${accent}">${label}</span>
+          ${d.isHere ? '<span class="atlas-state-pill is-here">● YOU ARE HERE</span>' : ''}
+          ${d.flashpoint ? '<span class="atlas-state-pill is-flash">⚡ FLASHPOINT</span>' : ''}
+        </div>
+        <div class="atlas-dossier-heading">
+          <h3>${esc(d.name)}</h3>
+          <p class="atlas-dossier-perk">${esc(d.perk || '')}</p>
+        </div>
+      </div>
+      <div class="atlas-dossier-body">
+        ${controlBlock}
+        ${d.contest ? `<div class="atlas-alert-line is-contest">🎯 <b>${d.contest.families} famil${d.contest.families === 1 ? 'y' : 'ies'} bidding</b> — settles in ${minsTxt(d.contest.resolvesSeconds)}</div>` : ''}
+        ${cargoHere ? `<div class="atlas-alert-line is-gold">📦 <b>Best drop for your trunk:</b> sell ${cargoHere.sellable} ${esc(cargoHere.goodName)} for <b>$${fmt(cargoHere.gross)}</b>${cargoHere.deltaVsHere > 0 ? ` (+$${fmt(cargoHere.deltaVsHere)} vs local)` : ''}</div>` : ''}
+        ${stashHere ? `<div class="atlas-alert-line is-gold">🧪 <b>Peak Kitchen demand:</b> ${esc(stashHere.drugName)} pays <b>${stashHere.mult.toFixed(2)}×</b> here</div>` : ''}
+        ${me?.insideTip?.districtId === d.id ? '<div class="atlas-alert-line is-tip">🎯 <b>Inside Tip active:</b> +18% crime cash here</div>' : ''}
+        ${d.blockadeSeconds > 0 ? `<div class="atlas-alert-line is-danger">⚓ <b>Port Blockade:</b> ${(d.customsTollBps / 100).toFixed(1)}% customs toll (${minsTxt(d.blockadeSeconds)} left)</div>` : ''}
+        <dl class="atlas-intel-grid">
+          <div><dt>Trade Pulse</dt><dd><span class="atlas-tone-${sig.tone}">×${Number(d.tradeShock ?? 1).toFixed(2)} · ${sig.text}</span></dd></div>
+          <div><dt>Street Activity</dt><dd>${d.recentActivityCount > 0 ? `${d.recentActivityCount} active` : 'Quiet'}${d.openRetainers > 0 ? ` · ${d.openRetainers} ret.` : ''}${d.openB2bOrders > 0 ? ` · ${d.openB2bOrders} B2B` : ''}</dd></div>
+          ${mk?.bestBuy ? `<div><dt>Best Buy Here</dt><dd>${esc(mk.bestBuy.name)} <b>$${fmt(mk.bestBuy.price)}</b> <small>(${mk.bestBuy.stock} left)</small></dd></div>` : ''}
+          ${mk?.bestSell ? `<div><dt>Best Sell Here</dt><dd>${esc(mk.bestSell.name)} <b>$${fmt(mk.bestSell.price)}</b> <small>(${mk.bestSell.buying} cap)</small></dd></div>` : ''}
+          ${mk?.topDrug ? `<div><dt>Top Kitchen Demand</dt><dd>${esc(mk.topDrug.name)} <b>${mk.topDrug.mult.toFixed(2)}×</b></dd></div>` : ''}
+          <div><dt>Street Deeds</dt><dd>${d.deeds || 0} claimed${d.myDeed ? ` · <b class="atlas-mine-txt">${esc(d.myDeed)}</b>` : ''}</dd></div>
+          ${d.racket ? `<div><dt>Territory Racket</dt><dd>💰 ${esc(d.racket.typeName)} T${d.racket.tier}${d.racket.ownerTag ? ` · [${esc(d.racket.ownerTag)}]` : ''}</dd></div>` : ''}
+          ${d.sov ? `<div><dt>Stronghold</dt><dd>🏰 ${esc(d.sov.name || 'Stronghold')}${d.sov.ownerTag ? ` · [${esc(d.sov.ownerTag)}]` : ''}</dd></div>` : ''}
+          ${d.protectionBps > 0 ? `<div><dt>Protection Pad</dt><dd>${(d.protectionBps / 100).toFixed(1)}%</dd></div>` : ''}
+          ${monumentLabel ? `<div><dt>Monument Era</dt><dd>🏛 ${esc(monumentLabel)}</dd></div>` : ''}
+          ${charterLabel ? `<div><dt>Municipal Charter</dt><dd>📜 ${esc(charterLabel)}</dd></div>` : ''}
+        </dl>
+        ${(d.neighbours || []).length ? `<div class="atlas-neighbors"><span class="atlas-neighbors-lbl">Borders</span>${d.neighbours.map((nb) => `<button type="button" class="atlas-nb-btn" data-atlas-focus="${esc(nb)}">${esc(distNameOf(nb))}</button>`).join('')}</div>` : ''}
+        <div class="atlas-dossier-actions">
+          ${d.isHere
+            ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>'
+            : `<button type="button" class="act prime" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel here ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
+          <div class="atlas-dossier-subactions">
+            <button type="button" class="act" data-atlas-deed-district="${esc(d.id)}">Properties</button>
+            ${d.occupier
+              ? '<button type="button" class="act" data-go-tab="city">Raid cartel →</button>'
+              : '<button type="button" class="act" data-go-tab="family">Family turf →</button>'}
+            ${d.flashpoint
+              ? '<button type="button" class="act" data-go-tab="streets">Flashpoint →</button>'
+              : '<button type="button" class="act" data-go-tab="streets">Freight →</button>'}
+          </div>
+        </div>
+        ${!d.isHere && travelBlocked ? `<p class="atlas-travel-note" role="status">${esc(travelBlocked)}</p>` : ''}
+      </div>`;
+    };
+
+    const otherPins = districts.filter((d) => !placedIds.has(d.id));
+    const atlasShell = `<nav class="retro-atlas city-atlas" aria-label="District Atlas" data-lens="${esc(_mapLens)}">
+      <div class="city-atlas-bar">
+        <div class="city-atlas-titlewrap">
+          <h2>District Atlas</h2>
+          <div class="city-atlas-telemetry">
+            <span class="chip${season.reckoning ? ' bad' : ''}">${season.reckoning ? '⚔ THE RECKONING' : esc(season.name || 'Season')}</span>
+            <span class="chip good">● ${esc(distNameOf(myLoc))}</span>
+            ${flashpoint ? `<span class="chip atlas-chip-flash">⚡ ${esc(flashpoint.districtName)}</span>` : ''}
+            ${marketRefreshSeconds > 0 ? `<span class="chip">Markets ${minsTxt(marketRefreshSeconds)}</span>` : ''}
+          </div>
+        </div>
+        <div class="city-atlas-lenses" role="group" aria-label="Map lens">
+          ${Object.entries(LENS_META).map(([id, m]) => `<button type="button" class="atlas-lens-btn" data-atlas-lens="${id}" aria-pressed="${String(_mapLens === id)}" title="${esc(m.title)}">${esc(m.label)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="city-atlas-brief" id="city-atlas-brief">${lensBriefHtml(_mapLens)}</div>
+      <div class="city-atlas-stage">
+        <div class="retro-atlas-plot" id="city-atlas-plot">
+          <svg class="city-atlas-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <radialGradient id="atlas-glow-mine"><stop offset="0%" stop-color="#5ee69c" stop-opacity=".46"/><stop offset="100%" stop-color="#5ee69c" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-occupied"><stop offset="0%" stop-color="#f07167" stop-opacity=".44"/><stop offset="100%" stop-color="#f07167" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-contested"><stop offset="0%" stop-color="#ffb84d" stop-opacity=".48"/><stop offset="100%" stop-color="#ffb84d" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-held"><stop offset="0%" stop-color="#e8be63" stop-opacity=".42"/><stop offset="100%" stop-color="#e8be63" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-open"><stop offset="0%" stop-color="#6ed6e6" stop-opacity=".44"/><stop offset="100%" stop-color="#6ed6e6" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-buy"><stop offset="0%" stop-color="#52e3a8" stop-opacity=".48"/><stop offset="100%" stop-color="#52e3a8" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-sell"><stop offset="0%" stop-color="#ffae42" stop-opacity=".5"/><stop offset="100%" stop-color="#ffae42" stop-opacity="0"/></radialGradient>
+              <radialGradient id="atlas-glow-flash"><stop offset="0%" stop-color="#ffd15c" stop-opacity=".55"/><stop offset="100%" stop-color="#ffd15c" stop-opacity="0"/></radialGradient>
+              <marker id="atlas-route-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffd466"/>
+              </marker>
+            </defs>
+            <g class="atlas-glow-layer">
+              ${districts.filter((d) => placedIds.has(d.id)).map((d) => {
+                const [cx, cy] = ATLAS_POS[d.id];
+                return `<circle class="atlas-glow" data-atlas-glow="${esc(d.id)}" cx="${cx}" cy="${cy}" r="16" fill="url(#atlas-glow-${esc(d.state || 'open')})"/>`;
+              }).join('')}
+            </g>
+            <g class="atlas-edge-layer">
+              ${atlasEdges.map((e) => `<line class="atlas-edge" data-atlas-edge="${esc(e.key)}" data-edge-a="${esc(e.a)}" data-edge-b="${esc(e.b)}" x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}"/>`).join('')}
+            </g>
+            <g class="atlas-route-layer" id="city-atlas-route-layer">${routeSvgMarkup()}</g>
+          </svg>
+          ${districts.filter((d) => placedIds.has(d.id)).map((d) => {
+            const [px, py] = ATLAS_POS[d.id];
+            const info = lensPinInfo(d, _mapLens);
+            const isSel = d.id === _mapSelectedDistrict;
+            return `<button type="button" class="retro-atlas-district${isSel ? ' is-selected' : ''}" data-atlas-district="${esc(d.id)}" data-atlas-state="${esc(d.state || 'open')}" data-pin-tone="${esc(info.tone)}"${d.isHere ? ' data-atlas-here="true"' : ''}${d.flashpoint ? ' data-atlas-flash="true"' : ''} aria-pressed="${String(isSel)}" style="inset-inline-start:${px}%;inset-block-start:${py}%">
+              <span class="atlas-pin-title">${d.isHere ? '<span class="atlas-here-dot" aria-hidden="true">●</span> ' : ''}${esc(d.name)}${d.flashpoint ? ' <span class="atlas-flash-ico" aria-hidden="true">⚡</span>' : ''}</span>
+              <small class="atlas-pin-meta">${esc(info.text)}</small>
+            </button>`;
+          }).join('')}
+          <div class="city-atlas-legend" id="city-atlas-legend" aria-label="Map legend">${lensLegendHtml(_mapLens)}</div>
+        </div>
+        <aside class="atlas-dossier" id="city-atlas-dossier" aria-label="Selected district dossier" aria-live="polite">
+          ${renderDossierHtml(districtById.get(_mapSelectedDistrict))}
+        </aside>
+      </div>
+      ${otherPins.length ? `<div class="retro-atlas-other">${otherPins.map((d) => `<button type="button" class="retro-atlas-district" data-atlas-district="${esc(d.id)}" data-atlas-state="${esc(d.state || 'open')}"${d.isHere ? ' data-atlas-here="true"' : ''}>${d.isHere ? '● ' : ''}${esc(d.name)}</button>`).join('')}</div>` : ''}
+    </nav>`;
+
     // tile written INLINE (not .map(namedFn) — the mirror-guard blind spot): element reads on `d` are
     // only scoped when the map lambda is inline.
     const tiles = districts.map((d) => {
       const acc = MAP_STATE[d.state] || MAP_STATE.open, accent = acc[0], label = acc[1];
-      const who = d.holder ? `<b style="color:${d.holder.mine ? 'var(--neon)' : 'var(--gold)'}">${esc(d.holder.tag || d.holder.name)}</b>`
-        : d.occupier ? `<span style="color:var(--bad)">${esc(d.occupier.name)}</span> <span class="chip">${d.occupier.strengthPct}% strength</span>`
-        : '<span style="color:var(--dim)">nobody holds it</span>';
-      return `<div class="card" style="border-color:${d.isHere ? 'var(--neon)' : accent}"${retroMap ? ` data-atlas-card="${esc(d.id)}" tabindex="-1"` : ''}>
-        <span class="t">${esc(d.name)}</span> <span class="chip" style="border-color:${accent};color:${accent}">${label}</span>${d.isHere ? ' <span class="chip good">● YOU ARE HERE</span>' : ''}${d.flashpoint ? ' <span class="chip" style="border-color:var(--gold);color:var(--gold)">⚡ FLASHPOINT</span>' : ''}
-        <div class="d" style="margin-top:3px">${who}${d.tradeShock != null ? ` · <span class="chip">goods ×${Number(d.tradeShock).toFixed(2)}</span>` : ''}${d.protectionBps > 0 ? ` <span class="chip">pad ${(d.protectionBps / 100).toFixed(1)}%</span>` : ''}${d.blockadeSeconds > 0 ? ` <span class="chip bad">port toll ${(d.customsTollBps / 100).toFixed(1)}%</span>` : ''}</div>
-        <div class="d" style="font-size:11px;color:var(--dim);margin-top:2px">${esc(d.perk || '')}${d.recentActivityCount > 0 ? ` · ${d.recentActivityCount} recent move${d.recentActivityCount === 1 ? '' : 's'}` : ''}${d.openRetainers > 0 ? ` · ${d.openRetainers} retainer${d.openRetainers === 1 ? '' : 's'}` : ''}${d.openB2bOrders > 0 ? ` · ${d.openB2bOrders} B2B` : ''}</div>
-        ${d.monumentEra ? `<div class="d" style="color:var(--gold);margin-top:2px">🏛 Monument Era: <b>${esc(d.monumentEra.name || 'Active')}</b></div>` : ''}
-        ${d.activeConcession ? `<div class="d" style="font-size:11px;margin-top:2px">📜 Charter: ${esc(d.activeConcession.name || 'active')}</div>` : ''}
-        ${d.contest ? `<div class="d" style="color:#e0a800;margin-top:3px">🎯 ${d.contest.families} famil${d.contest.families === 1 ? 'y' : 'ies'} bidding — settles ${mins(d.contest.resolvesSeconds)}</div>` : ''}
-        ${d.occupier ? `<div class="d" style="margin-top:3px">liberate for <b>$${fmt(d.occupier.liberationCost)}</b> <span class="chip">World raid loop</span></div>` : ''}
-        ${d.claimFloor ? `<div class="d" style="margin-top:3px">a sealed stake starts at <b>$${fmt(d.claimFloor)}</b> <span class="chip">stake it on The Family</span></div>` : ''}
-        ${d.watch && d.watch.hour != null ? `<div class="d" style="font-size:11px;margin-top:2px">🕯 stands ready ${ptHour(d.watch.hour)}${d.watch.open ? ' <span class="chip good">on watch now</span>' : ''}</div>` : ''}
-        ${d.racket ? `<div class="d" style="font-size:11px;margin-top:2px">💰 ${esc(d.racket.typeName)} (t${d.racket.tier})${d.racket.ownerTag ? ' · ' + esc(d.racket.ownerTag) : ''}</div>` : ''}
-        ${d.sov ? `<div class="d" style="font-size:11px;margin-top:2px">🏰 ${esc(d.sov.name || 'stronghold')}${d.sov.ownerTag ? ' · ' + esc(d.sov.ownerTag) : ''}</div>` : ''}
-        ${d.deeds ? `<div class="d" style="font-size:11px;margin-top:2px">🏠 ${d.deeds} street${d.deeds === 1 ? '' : 's'}${d.myDeed ? ` · <b style="color:var(--neon)">${esc(d.myDeed)}</b> is yours` : ''}</div>` : ''}
-        <div class="d" style="font-size:10.5px;color:var(--dim);margin-top:3px">borders: ${d.neighbours ? d.neighbours.join(', ') : ''}</div>
-        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
-          ${d.isHere ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>' : `<button type="button" class="act" data-do="POST /v1/travel/${esc(d.id)}">Travel here${b.travelCost ? ` ($${fmt(b.travelCost)})` : ''}</button>`}
-          ${retroMap ? `<button type="button" class="act retro-map-deeds" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>` : ''}
+      const sig = shockSignal(d.tradeShock);
+      const mk = marketByDistrict.get(d.id);
+      const artSrc = Object.hasOwn(ATLAS_POS, d.id) ? `/art/grand-strategy/district-${d.id}.webp` : '/art/grand-strategy/city-atlas.webp';
+      const monumentText = d.monumentEra ? String(d.monumentEra) : '';
+      const charterText = d.activeConcession ? String(d.activeConcession) : '';
+      const who = d.holder ? `<b style="color:${d.holder.mine ? '#5ee69c' : '#e8be63'}">${esc(d.holder.tag || d.holder.name)}</b>`
+        : d.occupier ? `<span style="color:#f07167">${esc(d.occupier.name)}</span> <span class="chip">${d.occupier.strengthPct}% strength</span>`
+        : '<span style="color:#6ed6e6">Unclaimed territory</span>';
+      return `<article class="card map-district-card${d.id === _mapSelectedDistrict ? ' is-selected' : ''}" style="--card-accent:${d.isHere ? '#5ee69c' : accent}" data-atlas-card="${esc(d.id)}" tabindex="-1">
+        <div class="map-card-banner" style="background-image:url('${artSrc}')">
+          <div class="map-card-banner-top">
+            <span class="atlas-state-pill" style="--pill-color:${accent}">${label}</span>
+            ${d.isHere ? '<span class="atlas-state-pill is-here">● YOU ARE HERE</span>' : ''}
+            ${d.flashpoint ? '<span class="atlas-state-pill is-flash">⚡ FLASHPOINT</span>' : ''}
+          </div>
+          <h3 class="map-card-name">${esc(d.name)}</h3>
         </div>
-      </div>`;
+        <div class="map-card-body">
+          <div class="d">${who}${d.tradeShock != null ? ` · <span class="chip atlas-tone-${sig.tone}">goods ×${Number(d.tradeShock).toFixed(2)} (${sig.text})</span>` : ''}${d.protectionBps > 0 ? ` <span class="chip">pad ${(d.protectionBps / 100).toFixed(1)}%</span>` : ''}${d.blockadeSeconds > 0 ? ` <span class="chip bad">port toll ${(d.customsTollBps / 100).toFixed(1)}%</span>` : ''}</div>
+          ${d.occupier ? `<div class="atlas-strength-bar is-compact" aria-hidden="true"><span style="width:${Math.max(0, Math.min(100, Number(d.occupier.strengthPct || 0)))}%"></span></div>` : ''}
+          <div class="d map-card-perk">${esc(d.perk || '')}${d.recentActivityCount > 0 ? ` · ${d.recentActivityCount} active` : ''}${d.openRetainers > 0 ? ` · ${d.openRetainers} retainer${d.openRetainers === 1 ? '' : 's'}` : ''}${d.openB2bOrders > 0 ? ` · ${d.openB2bOrders} B2B` : ''}</div>
+          ${mk?.bestBuy || mk?.bestSell ? `<div class="d map-card-market">${mk?.bestBuy ? `Buy: <b>${esc(mk.bestBuy.name)}</b> $${fmt(mk.bestBuy.price)}` : ''}${mk?.bestBuy && mk?.bestSell ? ' · ' : ''}${mk?.bestSell ? `Sell: <b>${esc(mk.bestSell.name)}</b> $${fmt(mk.bestSell.price)}` : ''}</div>` : ''}
+          ${monumentText ? `<div class="d" style="color:var(--gold);margin-top:2px">🏛 Monument Era: <b>${esc(monumentText)}</b></div>` : ''}
+          ${charterText ? `<div class="d" style="font-size:11.5px;margin-top:2px">📜 Charter: ${esc(charterText)}</div>` : ''}
+          ${d.contest ? `<div class="d" style="color:#ffb84d;margin-top:3px">🎯 ${d.contest.families} famil${d.contest.families === 1 ? 'y' : 'ies'} bidding — settles ${mins(d.contest.resolvesSeconds)}</div>` : ''}
+          ${d.occupier ? `<div class="d" style="margin-top:3px">Liberate for <b>$${fmt(d.occupier.liberationCost)}</b></div>` : ''}
+          ${d.claimFloor ? `<div class="d" style="margin-top:3px">Sealed stake floor: <b>$${fmt(d.claimFloor)}</b></div>` : ''}
+          ${d.watch && d.watch.hour != null ? `<div class="d" style="font-size:11.5px;margin-top:2px">🕯 Watch ${ptHour(d.watch.hour)}${d.watch.open ? ' <span class="chip good">on watch now</span>' : ''}</div>` : ''}
+          ${d.racket ? `<div class="d" style="font-size:11.5px;margin-top:2px">💰 ${esc(d.racket.typeName)} (t${d.racket.tier})${d.racket.ownerTag ? ' · ' + esc(d.racket.ownerTag) : ''}</div>` : ''}
+          ${d.sov ? `<div class="d" style="font-size:11.5px;margin-top:2px">🏰 ${esc(d.sov.name || 'stronghold')}${d.sov.ownerTag ? ' · ' + esc(d.sov.ownerTag) : ''}</div>` : ''}
+          ${d.deeds ? `<div class="d" style="font-size:11.5px;margin-top:2px">🏠 ${d.deeds} street${d.deeds === 1 ? '' : 's'}${d.myDeed ? ` · <b style="color:#5ee69c">${esc(d.myDeed)}</b> is yours` : ''}</div>` : ''}
+          <div class="d map-card-borders">Borders: ${(d.neighbours || []).map((nb) => esc(distNameOf(nb))).join(' · ')}</div>
+          <div class="map-card-actions">
+            ${d.isHere
+              ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>'
+              : `<button type="button" class="act" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
+            <button type="button" class="act${retroMap ? ' retro-map-deeds' : ''}" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>
+            ${d.occupier
+              ? '<button type="button" class="act" data-go-tab="city">Raid cartel →</button>'
+              : '<button type="button" class="act" data-go-tab="family">Family turf →</button>'}
+          </div>
+        </div>
+      </article>`;
     }).join('');
-    const powerBoard = powers.length ? `<div class="card" style="margin-top:8px"><span class="t">Who holds the city</span>
-      ${powers.map((p, i) => `<div class="d" style="margin-top:3px">${i + 1}. <b style="color:${p.mine ? 'var(--neon)' : 'inherit'}">${esc(p.tag || p.name)}</b> — ${p.districts} district${p.districts === 1 ? '' : 's'} <span class="chip">$${fmt(p.treasury)} treasury</span></div>`).join('')}</div>`
-      : `<div class="card" style="margin-top:8px"><span class="t">Who holds the city</span> <div class="d" style="color:var(--dim);margin-top:3px">No family holds any core district yet — five are still occupied by NPC cartels. Free one through the World raid loop and plant your flag.</div></div>`;
-    t.innerHTML = '<div id="map-territory-board"></div>';
-    $('#map-territory-board').innerHTML = reply.code >= 400
-      ? '<div class="card"><p class="d" role="status">The territory board is temporarily unavailable. Try Refresh.</p></div>'
-      : `${seasonBanner}
-      <div class="grid" style="margin-top:8px">${tiles}</div>
-      ${powerBoard}
-      <div class="d" style="font-size:11px;color:var(--dim);margin-top:8px">Fight for turf from <b>The Family</b> tab — seize, declare a watch, or stake a sealed bid on contested ground.</div>`;
-    if (reply.code < 400) retroUX?.atlas?.(t, districts);
-    t.querySelectorAll('[data-go-tab]').forEach((b2) => { b2.onclick = () => setTab(b2.dataset.goTab); });
-    t.querySelectorAll('[data-retro-deed-district]').forEach(button => {
-      button.onclick = () => {
-        if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
-        if (deedPropertyActor !== me.id) { deedPropertyActor = me.id; deedPropertyNames.clear(); }
-        deedPropertyFocus = { district: button.dataset.retroDeedDistrict, buildingId: null };
-        setTab('deeds');
-      };
+
+    const controlSegments = districts.map((d) => {
+      const acc = MAP_STATE[d.state] || MAP_STATE.open;
+      const ownerText = d.holder ? (d.holder.tag || d.holder.name) : d.occupier ? d.occupier.name : 'Open';
+      return `<button type="button" class="map-power-seg" data-atlas-focus="${esc(d.id)}" style="--seg-color:${acc[0]}" title="${esc(d.name)}: ${esc(ownerText)} (${acc[1]})"><span>${esc(d.name)}</span></button>`;
+    }).join('');
+
+    const powerBoard = `<div class="card map-power-board" style="margin-top:12px">
+      <div class="map-power-head"><span class="t">Who holds the city</span><span class="d">${mine.gangId ? `Your family holds <b>${mine.districts}/${b.total}</b> wards` : `${districts.filter((d) => d.state === 'open').length} open · ${districts.filter((d) => d.state === 'occupied').length} cartel-held`}</span></div>
+      <div class="map-power-bar" role="group" aria-label="District control summary">${controlSegments}</div>
+      ${powers.length
+        ? `<div class="map-power-rows">${powers.map((p, i) => `<div class="d map-power-row">${i + 1}. <b style="color:${p.mine ? '#5ee69c' : 'inherit'}">${esc(p.tag || p.name)}</b> — ${p.districts} district${p.districts === 1 ? '' : 's'} <span class="chip">$${fmt(p.treasury)} treasury</span></div>`).join('')}</div>`
+        : '<div class="d" style="color:var(--dim);margin-top:6px">No family holds a core district yet — weaken an NPC cartel in <b>City Events</b> or claim open ground in <b>The Family</b>.</div>'}
+    </div>`;
+
+    t.innerHTML = `${atlasShell}<div id="map-territory-board"><div class="grid map-district-grid">${tiles}</div>${powerBoard}</div>`;
+
+    // Wire dynamic atlas interactivity (lens switcher, pin hover/select, dossier ambience, keyboard roving)
+    const atlasEl = t.querySelector('.city-atlas');
+    const dossierEl = t.querySelector('#city-atlas-dossier');
+    const briefEl = t.querySelector('#city-atlas-brief');
+    const legendEl = t.querySelector('#city-atlas-legend');
+    const routeLayerEl = t.querySelector('#city-atlas-route-layer');
+
+    const wireMapLinks = (rootNode) => {
+      rootNode.querySelectorAll('[data-go-tab]').forEach((btn) => { btn.onclick = () => setTab(btn.dataset.goTab); });
+      rootNode.querySelectorAll('[data-retro-deed-district], [data-atlas-deed-district]').forEach((button) => {
+        button.onclick = () => {
+          if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
+          if (deedPropertyActor !== me.id) { deedPropertyActor = me.id; deedPropertyNames.clear(); }
+          const dist = button.dataset.retroDeedDistrict || button.dataset.atlasDeedDistrict;
+          deedPropertyFocus = { district: button.dataset.retroDeedDistrict, buildingId: null };
+          if (dist) deedPropertyFocus = { district: dist, buildingId: null };
+          setTab('deeds');
+        };
+      });
+      rootNode.querySelectorAll('[data-atlas-focus]').forEach((btn) => {
+        btn.onclick = () => selectDistrict(btn.dataset.atlasFocus, { focusCard: false });
+      });
+      const ambBtn = rootNode.querySelector('[data-atlas-ambience]');
+      const ambVid = rootNode.querySelector('.atlas-dossier-video');
+      if (ambBtn && ambVid) {
+        ambBtn.onclick = async () => {
+          const playing = ambBtn.getAttribute('aria-pressed') === 'true';
+          if (playing) {
+            ambVid.pause(); ambVid.hidden = true; ambVid.removeAttribute('src'); ambVid.load();
+            ambBtn.setAttribute('aria-pressed', 'false'); ambBtn.textContent = '▶ Ambience';
+            return;
+          }
+          ambVid.src = ambVid.dataset.src || '';
+          ambVid.hidden = false;
+          ambBtn.setAttribute('aria-pressed', 'true'); ambBtn.textContent = '❚❚ Pause';
+          try { await ambVid.play(); } catch {
+            ambVid.pause(); ambVid.hidden = true; ambVid.removeAttribute('src'); ambVid.load();
+            ambBtn.setAttribute('aria-pressed', 'false'); ambBtn.textContent = '▶ Ambience';
+          }
+        };
+      }
+    };
+
+    const syncEdgeHighlights = (focusId) => {
+      if (!atlasEl) return;
+      atlasEl.querySelectorAll('[data-atlas-edge]').forEach((line) => {
+        const hit = focusId && (line.dataset.edgeA === focusId || line.dataset.edgeB === focusId);
+        line.classList.toggle('is-adjacent', !!hit);
+        line.classList.toggle('is-dimmed', !!focusId && !hit);
+      });
+    };
+
+    const syncLensVisuals = () => {
+      if (!atlasEl) return;
+      atlasEl.dataset.lens = _mapLens;
+      atlasEl.querySelectorAll('[data-atlas-lens]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.atlasLens === _mapLens));
+      });
+      if (briefEl) { briefEl.innerHTML = lensBriefHtml(_mapLens); wireMapLinks(briefEl); }
+      if (legendEl) legendEl.innerHTML = lensLegendHtml(_mapLens);
+      if (routeLayerEl) routeLayerEl.style.display = _mapLens === 'trade' ? '' : 'none';
+      for (const d of districts) {
+        const pin = atlasEl.querySelector(`[data-atlas-district="${d.id}"]`);
+        const info = lensPinInfo(d, _mapLens);
+        if (pin) {
+          pin.dataset.pinTone = info.tone;
+          const meta = pin.querySelector('.atlas-pin-meta');
+          if (meta) meta.textContent = info.text;
+        }
+        const glow = atlasEl.querySelector(`[data-atlas-glow="${d.id}"]`);
+        if (glow) {
+          const glowId = _mapLens === 'trade'
+            ? (info.tone === 'buy' ? 'buy' : info.tone === 'sell' ? 'sell' : d.state || 'open')
+            : _mapLens === 'hotspots'
+              ? (d.flashpoint ? 'flash' : d.blockadeSeconds > 0 ? 'occupied' : d.recentActivityCount > 0 ? 'open' : 'held')
+              : _mapLens === 'deeds'
+                ? (d.myDeed ? 'mine' : d.racket || d.sov ? 'held' : 'open')
+                : (d.state || 'open');
+          glow.setAttribute('fill', `url(#atlas-glow-${glowId})`);
+        }
+      }
+    };
+
+    const selectDistrict = (id, { focusCard = false } = {}) => {
+      if (!districtById.has(id)) return;
+      _mapSelectedDistrict = id;
+      if (atlasEl) {
+        atlasEl.querySelectorAll('[data-atlas-district]').forEach((btn) => {
+          const on = btn.dataset.atlasDistrict === id;
+          btn.classList.toggle('is-selected', on);
+          btn.setAttribute('aria-pressed', String(on));
+        });
+      }
+      t.querySelectorAll('[data-atlas-card]').forEach((card) => {
+        card.classList.toggle('is-selected', card.dataset.atlasCard === id);
+      });
+      if (dossierEl) {
+        dossierEl.innerHTML = renderDossierHtml(districtById.get(id));
+        wireMapLinks(dossierEl);
+      }
+      syncEdgeHighlights(id);
+      if (focusCard) {
+        const target = t.querySelector(`[data-atlas-card="${id}"]`);
+        if (target) target.focus({ preventScroll: true });
+      }
+    };
+
+    if (atlasEl) {
+      const lensButtons = [...atlasEl.querySelectorAll('[data-atlas-lens]')];
+      lensButtons.forEach((btn, idx) => {
+        btn.onclick = () => { _mapLens = btn.dataset.atlasLens; syncLensVisuals(); };
+        btn.addEventListener('keydown', (e) => {
+          let next = null;
+          if (e.key === 'ArrowRight') next = (idx + 1) % lensButtons.length;
+          else if (e.key === 'ArrowLeft') next = (idx - 1 + lensButtons.length) % lensButtons.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = lensButtons.length - 1;
+          if (next == null) return;
+          e.preventDefault();
+          lensButtons[next].focus();
+          lensButtons[next].click();
+        });
+      });
+
+      const pinButtons = [...atlasEl.querySelectorAll('[data-atlas-district]')];
+      pinButtons.forEach((btn, idx) => {
+        const id = btn.dataset.atlasDistrict;
+        btn.addEventListener('mouseenter', () => syncEdgeHighlights(id));
+        btn.addEventListener('mouseleave', () => syncEdgeHighlights(_mapSelectedDistrict));
+        btn.addEventListener('focus', () => syncEdgeHighlights(id));
+        btn.addEventListener('click', () => selectDistrict(id, { focusCard: true }));
+        btn.addEventListener('keydown', (e) => {
+          let next = null;
+          if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (idx + 1) % pinButtons.length;
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (idx - 1 + pinButtons.length) % pinButtons.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = pinButtons.length - 1;
+          if (next == null) return;
+          e.preventDefault();
+          pinButtons[next].focus();
+          selectDistrict(pinButtons[next].dataset.atlasDistrict, { focusCard: false });
+        });
+      });
+    }
+
+    t.querySelectorAll('[data-atlas-card]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target?.closest?.('button, a, input, select')) return;
+        selectDistrict(card.dataset.atlasCard, { focusCard: false });
+      });
     });
+
+    wireMapLinks(t);
+    syncLensVisuals();
+    syncEdgeHighlights(_mapSelectedDistrict);
+    if (reply.code < 400) retroUX?.atlas?.(t, districts);
   }
 
   // ── STREET DEEDS — the map as property (the Monopoly layer). Claim a named, mapped plot of the world

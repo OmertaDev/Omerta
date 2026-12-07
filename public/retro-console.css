@@ -112,18 +112,15 @@ html[data-omerta-skin="retro"] :is(#screen-main,.crime-minigame) :is(a,button,su
 
 
 html[data-omerta-skin="retro"] #screen-main #map-territory-board .grid {
-  background-color:#172117;
-  background-image:linear-gradient(#9cc97622 1px,transparent 1px),linear-gradient(90deg,#9cc97622 1px,transparent 1px);
-  background-size:20px 20px;
-  padding:12px;
-  border:1px solid #718a5a;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 html[data-omerta-skin="retro"] #screen-main .retro-map-deeds {
-  min-height:44px;
-  margin-block-start:8px;
-  color:#18200c;
-  border-color:#c8e8a1;
-  background:var(--retro-phosphor);
+  min-height: 40px;
+  color: #18200c;
+  border-color: #c8e8a1;
+  background: var(--retro-phosphor);
 }
 html[data-omerta-skin="retro"] #screen-main .retro-property-picker {
   display:flex;
@@ -204,40 +201,69 @@ html[data-omerta-skin="retro"] .retro-switchboard h2 {margin:4px 0 10px;color:#f
 }
 
 html[data-omerta-skin="retro"] .retro-atlas {
-  margin-block:4px 14px;
-  padding:10px;
-  border:1px solid #84976a;
-  background:#1a2417;
-  box-shadow:inset 0 0 0 3px #141811;
+  margin-block: 4px 14px;
+  padding: 0;
+  border: 1px solid var(--retro-chrome, #84976a);
+  background: #121814;
+  box-shadow: inset 0 0 0 1px #ffffff12, 0 14px 36px -22px #000;
 }
-html[data-omerta-skin="retro"] .retro-atlas h2 {margin:0 0 4px;}
-.retro-atlas-legend {margin:0 0 8px;color:#c2d4b4;font:12px/1.5 var(--retro-mono);}
-.retro-atlas-plot {
-  position:relative;
-  height:clamp(210px,33vw,310px);
-  isolation:isolate;
-  border:1px solid #5d734f;
-  background-color:#121d13;
-  background-image:linear-gradient(#9cc97628 1px,transparent 1px),linear-gradient(90deg,#9cc97628 1px,transparent 1px),radial-gradient(ellipse at center,#35482a,transparent 68%);
-  background-size:16px 16px,16px 16px,auto;
+html[data-omerta-skin="retro"] .retro-atlas > .retro-rack-bar {
+  margin: 0;
+  border-radius: 0;
 }
-.retro-atlas-plot svg {position:absolute;inset:0;width:100%;height:100%;z-index:-1;}
-.retro-atlas-plot line {stroke:#adc87e;stroke-width:2px;vector-effect:non-scaling-stroke;}
-.retro-atlas-district {
-  min-height:44px;
-  padding:4px 5px;
-  width:28%;
-  max-width:145px;
-  border:1px solid #96b575;
-  border-radius:4px;
-  color:#e8f3ce;
-  background:linear-gradient(#2a4324,#152513);
-  font:700 clamp(10px,2.1vw,15px)/1.25 var(--retro-mono);
-  cursor:pointer;
+html[data-omerta-skin="retro"] .retro-atlas:not(.city-atlas) {
+  padding: 10px;
+  background: #1a2417;
+  box-shadow: inset 0 0 0 3px #141811;
 }
-.retro-atlas-plot .retro-atlas-district {position:absolute;transform:translate(-50%,-50%);}
-.retro-atlas-other {display:flex;flex-wrap:wrap;gap:6px;margin-block-start:6px;}
-html[data-omerta-skin="retro"] [data-atlas-card]:focus {outline:2px solid #e6f7bd;outline-offset:2px;}
+html[data-omerta-skin="retro"] .retro-atlas h2 { margin: 0; }
+.retro-atlas-legend { margin: 0 0 8px; color: #c2d4b4; font: 12px/1.5 var(--retro-mono); }
+.retro-atlas:not(.city-atlas) .retro-atlas-plot {
+  position: relative;
+  height: clamp(210px, 33vw, 310px);
+  isolation: isolate;
+  border: 1px solid #5d734f;
+  background-color: #121d13;
+  background-image: linear-gradient(#9cc97628 1px, transparent 1px), linear-gradient(90deg, #9cc97628 1px, transparent 1px), radial-gradient(ellipse at center, #35482a, transparent 68%);
+  background-size: 16px 16px, 16px 16px, auto;
+}
+.retro-atlas:not(.city-atlas) .retro-atlas-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.retro-atlas:not(.city-atlas) .retro-atlas-plot line { stroke: #adc87e; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.retro-atlas:not(.city-atlas) .retro-atlas-district {
+  min-height: 44px;
+  padding: 4px 5px;
+  width: 28%;
+  max-width: 145px;
+  border: 1px solid #96b575;
+  border-radius: 4px;
+  color: #e8f3ce;
+  background: linear-gradient(#2a4324, #152513);
+  font: 700 clamp(10px, 2.1vw, 15px)/1.25 var(--retro-mono);
+  cursor: pointer;
+}
+.retro-atlas:not(.city-atlas) .retro-atlas-plot .retro-atlas-district { position: absolute; transform: translate(-50%, -50%); }
+.retro-atlas-other { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+html[data-omerta-skin="retro"] [data-atlas-card]:focus { outline: 2px solid var(--retro-green, #e6f7bd); outline-offset: 2px; }
+html[data-omerta-skin="retro"] #screen-main .city-atlas .atlas-lens-btn[aria-pressed="true"] {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d4edac;
+  box-shadow: none;
+}
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] .city-atlas {
+  border-color: var(--retro-chrome);
+  background: linear-gradient(165deg, #161f2b 0%, #0f151e 100%);
+}
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] .city-atlas-bar {
+  background: linear-gradient(180deg, #212c3c 0%, #151c27 100%);
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] .city-atlas {
+  border-color: var(--retro-chrome);
+  background: linear-gradient(165deg, #21190f 0%, #140f09 100%);
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] .city-atlas-bar {
+  background: linear-gradient(180deg, #2d2214 0%, #1b140c 100%);
+}
 
 html[data-omerta-skin="retro"] .retro-deed-docket {
   display:grid; gap:8px; padding:12px; margin-block:0 12px;
@@ -2084,9 +2110,9 @@ html[data-omerta-skin="retro"] #screen-auth .hero::before {
 }
 html[data-omerta-skin="retro"] .retro-atlas-plot {
   overflow: hidden;
-  box-shadow: inset 0 0 36px #071207, inset 0 0 0 1px #6e8d5544;
+  box-shadow: inset 0 0 36px #07120780;
 }
-html[data-omerta-skin="retro"] .retro-atlas-plot::after {
+html[data-omerta-skin="retro"] .retro-atlas:not(.city-atlas) .retro-atlas-plot::after {
   content: "";
   position: absolute;
   inset: -40%;
@@ -2098,7 +2124,7 @@ html[data-omerta-skin="retro"] .retro-atlas-plot::after {
 html[data-omerta-skin="retro"] .retro-atlas-plot svg {
   pointer-events: none;
 }
-html[data-omerta-skin="retro"] .retro-atlas-district {
+html[data-omerta-skin="retro"] .retro-atlas:not(.city-atlas) .retro-atlas-district {
   z-index: 2;
   box-shadow: inset 0 1px #dcf4b040, inset 0 -2px #0b1409cc, 0 3px 10px #0008;
 }
