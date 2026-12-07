@@ -92,6 +92,7 @@ export async function requireKnownPlayer(q: Queryable, ch: CharacterRecord, targ
      UNION ALL SELECT 1 FROM consiglieri WHERE (dynasty_account=$1 AND adviser_account=$2)
          OR (dynasty_account=$2 AND adviser_account=$1)
      UNION ALL SELECT 1 FROM characters WHERE id=$4 AND alive AND is_npc AND jail_until>now()
+     UNION ALL SELECT 1 FROM bounties WHERE target_character=$4 AND (expires_at IS NULL OR expires_at>now())
      UNION ALL SELECT 1 FROM characters WHERE ((id=$3 AND guarded_by=$4) OR (id=$4 AND guarded_by=$3))
          AND guarded_until>now() LIMIT 1`, [ch.account_id, target.account_id, ch.id, targetId])).rows.length)
     return true;

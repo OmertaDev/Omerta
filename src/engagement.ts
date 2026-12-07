@@ -34,7 +34,7 @@ export const SYSTEMS: DomainValue = {
   'street races': ['race'],
   'the stable': ['stable_buy', 'stable_train', 'stable_circuit', 'stable_race', 'stable_breed', 'stable_stakes'],
   'the law': ['rico', 'indicted', 'flip', 'envelope'],
-  'the pen': ['pen_break', 'pen_break_plan', 'pen_break_join', 'pen_break_rat', 'pen_coop_break', 'pen_faction_join', 'cellblock_work'],
+  'the pen': ['pen_break', 'pen_break_plan', 'pen_break_join', 'pen_break_recruit_npc', 'pen_break_rat', 'pen_coop_break', 'pen_faction_join', 'cellblock_work'],
   'the wire': ['wiretap', 'wire_sub', 'wire_sweep', 'wire_trace', 'wire_dossier', 'wire_disinfo',
     'wire_informant', 'wire_watch', 'wire_watch_cancel', 'intel_peek'],
   'secrets': ['secret_exposed', 'hush_paid'],

@@ -98,6 +98,26 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     }
   }
 
+  const retainerRows = (await pool.query(
+    `SELECT id, employer_name, duty, district, reward
+       FROM agent_retainers
+      WHERE status = 'open'
+      ORDER BY reward DESC, created_at DESC
+      LIMIT 25`,
+  )).rows;
+  for (const r of retainerRows) {
+    opportunities.push({
+      type: 'retainer', reward: Number(r.reward), risk: 'none',
+      action: 'fulfill',
+      retainerId: publicView ? null : r.id,
+      employer: publicView ? null : (r.employer_name || 'Syndicate boss'),
+      duty: r.duty,
+      district: r.district,
+      endpoint: publicView ? 'POST /v1/syndicate/retainers/:id/fulfill' : `POST /v1/syndicate/retainers/${r.id}/fulfill`,
+      note: `${r.duty} retainer in ${r.district}: pays $${Number(r.reward)}`,
+    });
+  }
+
   opportunities.sort((a: DomainValue, b: DomainValue) => (b.reward || 0) - (a.reward || 0));
 
   const niches = {
@@ -141,7 +161,8 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     counts: { contracts: opportunities.filter((o: DomainValue) => o.type === 'contract').length,
       convoys: opportunities.filter((o: DomainValue) => o.type === 'convoy').length,
       loans: opportunities.filter((o: DomainValue) => o.type === 'loan').length,
-      orders: opportunities.filter((o: DomainValue) => o.type === 'order').length },
+      orders: opportunities.filter((o: DomainValue) => o.type === 'order').length,
+      retainers: opportunities.filter((o: DomainValue) => o.type === 'retainer').length },
     opportunities,
     niches,
     note: 'Aggregated open economic actions + standing skill-loops with EV/risk signals. `best` is the single recommended move. Read-only. See GET /agents and GET /arena.',

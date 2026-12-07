@@ -23,7 +23,7 @@ export const CONSTANTS = {
   CREATE_STAT_MIN: 3, CREATE_STAT_TOTAL: 15,
   GARAGE_CAP: 12, GTA_CD_MS: 300000, MELT_TITHE: 0.25, TITHE_ROUND_VALUE: 30,
   SEARCH_MS: 3*3600*1000, SHOOT_CD_MS: 2*3600*1000, MIN_FIRE: 50,   // PRODUCTION timers
-  COOK_MULT: 12, APY: 0.14, SWAP_MIN: 500, PATH_FIRST_COST: 10000, PATH_SWITCH_OMR: 150,
+  COOK_MULT: 12, APY: 0.14, SWAP_MIN: 500, PATH_FIRST_COST: 2500, PATH_SWITCH_OMR: 150,
   ONBOARD_CAPSTONE: { cash: 5000, cb: 3, en: 25 },
   TRAVEL_COST: 250, TRAVEL_ENERGY: 3, BANK_RATE: 0.02, BANK_PERIOD_MS: 12*3600*1000, OFFLINE_CAP_MS: 8*3600*1000,
   COACH_BANK_NUDGE: 250000,
@@ -3384,6 +3384,7 @@ export const COMMISSION_ORDINANCES = Object.freeze([
     scrutinyMult: 1.20,
     searchMult: 1.0,
     travelCostMult: 1.0,
+    convoyGuardMult: 1.0,
   }),
   Object.freeze({
     id: 'open_skies',
@@ -3393,6 +3394,7 @@ export const COMMISSION_ORDINANCES = Object.freeze([
     scrutinyMult: 1.0,
     searchMult: 0.80,
     travelCostMult: 1.0,
+    convoyGuardMult: 1.0,
   }),
   Object.freeze({
     id: 'harbor_accord',
@@ -3402,6 +3404,7 @@ export const COMMISSION_ORDINANCES = Object.freeze([
     scrutinyMult: 1.0,
     searchMult: 1.0,
     travelCostMult: 0.60,
+    convoyGuardMult: 1.10,
   }),
 ]);
 

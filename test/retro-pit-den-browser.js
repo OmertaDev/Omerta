@@ -53,7 +53,7 @@ try{
    await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET respect=9000,speed=200,cash=2000000 WHERE id=$1',[id]);
    await app.pool.query("INSERT INTO cars (id,character_id,model_id,trim_id) VALUES ($1,$2,'pigeon','stock')",[car,id]);
-   await page.reload();await open('races');
+   await page.reload();await page.waitForLoadState('networkidle');await open('races');
    await pit.getByText('No cooldown',{exact:true}).waitFor();
    await pit.getByRole('button',{name:'View garage'}).press('Enter');
    assert.equal(await page.evaluate(()=>document.activeElement?.id),'retro-race-garage');
@@ -72,7 +72,7 @@ try{
    assert.equal((await actor()).cash,stake-race.fee+race.purse);
    await pit.getByText('Cooling down',{exact:true}).waitFor();
    assert(await page.locator('[data-npc="backalley"]').isDisabled());
-   await page.reload();await open('races');
+   await page.reload();await page.waitForLoadState('networkidle');await open('races');
    await page.locator('[data-tune="'+car+'"]').filter({hasText:'(1/'}).waitFor();
    const to=process.env.OMERTA_PIT_CAPTURE;
    const capture=async(region,name)=>{

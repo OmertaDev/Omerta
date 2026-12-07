@@ -7,13 +7,16 @@ import * as K from './kitchen.ts';
 import * as W from './growth.ts';
 import * as Business from './business.ts';
 import * as Career from './career.ts';
+import * as Convoy from './convoy.ts';
 import * as Crew from './crew.ts';
+import * as Heists from './heists.ts';
+import * as Loans from './loans.ts';
 import * as Market from './market.ts';
 import * as Skills from './skills.ts';
 import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
 import { agentTurn } from './agentturn.ts';
-import { DISTRICTS, dayOf, levelOf } from './rules.ts';
+import { DISTRICTS, LOAN, dayOf, jailed, levelOf, safeHoused } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -25,7 +28,7 @@ export const HOUSE_ROSTER = Object.freeze([
 const SKIP_KINDS = new Set([
   'depot_restock', 'depot_receive', 'depot_travel',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
-  'loan_repay', 'heist_join', 'heist_commit',
+  'loan_repay',
 ]);
 
 async function executeHouseAction(action: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, policy: DomainValue) {
@@ -78,6 +81,10 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
         return E.buyRacket(ch, tail('/v1/rackets/').replace(/\/buy$/, ''), client, h);
       if (action.path.startsWith('/v1/rackets/') && action.path.endsWith('/upgrade'))
         return E.upgradeRacket(ch, tail('/v1/rackets/').replace(/\/upgrade$/, ''), client, h);
+      if (action.path === '/v1/convoy')
+        return Convoy.openConvoy(ch, action.body?.to, action.body?.goodId, action.body?.qty, client, h);
+      if (action.path === '/v1/convoy/load')
+        return Convoy.loadConvoy(ch, action.body?.goodId, action.body?.qty, client, h);
       if (action.path === '/v1/path') return W.choosePath(ch, action.body?.path, client, h);
       if (action.path.startsWith('/v1/skills/')) return Skills.learnSkill(ch, tail('/v1/skills/'), client, h);
       if (action.path.startsWith('/v1/missions/')) return W.doMission(ch, tail('/v1/missions/'), client, h);
@@ -92,6 +99,16 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       return K.cook(ch, action.body?.drugId, action.body?.qty, client, h);
     case 'kitchen_deal':
       return K.deal(ch, action.body?.drugId, action.body?.qty, client, h);
+    case 'convoy_depart':
+      return Convoy.departConvoy(ch, action.body?.guards, !!action.body?.insure, client, h);
+    case 'convoy_collect':
+      return Convoy.collectConvoy(ch, tail('/v1/convoy/').replace(/\/collect$/, ''), client, h);
+    case 'heist_join':
+      return Heists.joinHeist(ch, tail('/v1/heists/').replace(/\/join$/, ''), action.body?.role, client, h);
+    case 'heist_commit':
+      return Heists.commitHeistRole(ch, tail('/v1/heists/').replace(/\/commit$/, ''), client, h);
+    case 'loan_offer':
+      return Loans.offerLoan(ch, action.body || {}, client, h);
     case 'business_buy':
       return Business.buyBusiness(ch, tail('/v1/business/').replace(/\/buy$/, ''), client, h);
     case 'business_upkeep':
@@ -118,8 +135,56 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       return Crew.createCrew(ch, action.body?.name, client, h);
     case 'crew_recruiting':
       return Crew.setRecruiting(ch, action.body?.on, client, h);
+    case 'crew_accept':
+      return Crew.acceptRequest(ch, tail('/v1/crew/request/').replace(/\/accept$/, ''), client, h);
     default:
       return null;
+  }
+}
+
+async function seedUnderworldContractIfEmpty(pool: DbPool) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const liveCount = Number((await client.query(
+      'SELECT COUNT(*) n FROM bounties WHERE expires_at IS NULL OR expires_at > now()',
+    )).rows[0]?.n || 0);
+    if (liveCount > 0) { await client.query('COMMIT'); return false; }
+    const mark = (await client.query(
+      `SELECT id FROM characters
+        WHERE is_npc AND alive
+          AND (jail_until IS NULL OR jail_until < now())
+          AND (hosp_until IS NULL OR hosp_until < now())
+          AND (safe_until IS NULL OR safe_until < now())
+        ORDER BY respect DESC, id LIMIT 1`,
+    )).rows[0];
+    if (!mark) { await client.query('COMMIT'); return false; }
+    const existing = (await client.query(
+      "SELECT 1 FROM bounties WHERE target_character=$1 AND kind='hospitalize' FOR UPDATE",
+      [mark.id],
+    )).rows[0];
+    if (existing) { await client.query('COMMIT'); return false; }
+    const bounty = 7500;
+    const poolRow = (await client.query('SELECT pool FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+    if (!poolRow || Number(poolRow.pool) < bounty + 2500) { await client.query('COMMIT'); return false; }
+    const exp = new Date(Date.now() + LOAN.WANTED_MS);
+    await client.query(
+      "INSERT INTO bounties (target_character, kind, amount, posted_by, reason, expires_at) VALUES ($1,'hospitalize',$2,'HOUSE',$3,$4)",
+      [mark.id, bounty, 'Underworld rough-up order — unsettled protection tab', exp],
+    );
+    await client.query(
+      "INSERT INTO bounty_contributors (target_character, kind, contributor, amount) VALUES ($1,'hospitalize','HOUSE',$2)",
+      [mark.id, bounty],
+    );
+    await client.query('UPDATE street_tax SET pool = pool - $1 WHERE id=1', [bounty]);
+    await G.ledger(client, { currency: 'cash', amount: -bounty, reason: 'bounty:wanted', counterparty: mark.id });
+    await client.query('COMMIT');
+    return true;
+  } catch {
+    await client.query('ROLLBACK').catch(() => {});
+    return false;
+  } finally {
+    client.release();
   }
 }
 
@@ -190,6 +255,20 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue
     accountIds.push(await ensureOneHouseAgent(pool, spec));
   }
   const out: DomainValue = { roster: accountIds.length, acted: 0, actions: {} };
+  await seedUnderworldContractIfEmpty(pool);
+  const openRetainers = Number((await pool.query(
+    "SELECT COUNT(*) n FROM agent_retainers WHERE status='open'",
+  )).rows[0]?.n || 0);
+  if (openRetainers === 0) {
+    for (const accountId of accountIds) {
+      const seeded = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (Number(ch.cash) < 15000 || jailed(ch) || safeHoused(ch)) return false;
+        await Syndicate.postAgentRetainer(ch, { duty: 'scout_market', reward: 5000, district: ch.loc }, client, h);
+        return true;
+      }).catch(() => false);
+      if (seeded) break;
+    }
+  }
   const order = [...accountIds].sort(() => Math.random() - 0.5).slice(0, maxTurns);
   for (const accountId of order) {
     try {

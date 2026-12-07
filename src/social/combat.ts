@@ -129,8 +129,13 @@ export async function startSearch(ch: CharacterRecord, targetCharacterId: Domain
   const cur = (await client.query('SELECT * FROM searches WHERE hunter=$1', [ch.id])).rows[0];
   if (cur) throw new GameError('searching', 'Your people are already out looking. Call them off first.');
   const ord = await activeOrdinance(client);
+  let warSearchMult = 1;
+  if (h.owned.gangId && tg?.gang_id) {
+    const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+    if (warActive(myGang) && myGang.war_with === tg.gang_id) warSearchMult = 0.12;
+  }
   const rawSearchMs = hunterSearchMs(h, ch);
-  const searchMult = ord?.searchMult || 1;
+  const searchMult = (ord?.searchMult || 1) * warSearchMult;
   const shiftMs = Number.isFinite(rawSearchMs) && searchMult !== 1
     ? Math.floor(rawSearchMs * (1 - searchMult))
     : 0;
@@ -162,7 +167,22 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
     const income = cat.tiers[f.tier - 1]?.incomePerHr || 0;
     if (!best || income > best.income) best = { id: f.id, kind: f.kind, tier: f.tier, name: cat.name, income };
   }
-  if (!best) return null;
+  if (!best) {
+    const willedFront = victim.will_business_kind
+      ? fronts.find((f: DomainValue) => f.kind === victim.will_business_kind)
+      : null;
+    if (willedFront) {
+      const cat = BUSINESSES.find((b: DomainValue) => b.kind === willedFront.kind);
+      const tierSpec = cat?.tiers?.[willedFront.tier - 1];
+      if (cat && tierSpec && killerLvl >= cat.lvl) {
+        const salvage = Math.min(75000, Math.max(5000, Math.floor((tierSpec.incomePerHr || 2000) * 3)));
+        ch.cash = Number(ch.cash) + salvage;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: salvage, reason: 'whack:chop', counterparty: victim.id });
+        return { kind: willedFront.kind, tier: willedFront.tier, name: cat.name, salvageOnly: true, salvage };
+      }
+    }
+    return null;
+  }
   const rake = best.kind === 'casino' ? await checkpointCasinoRakeback(client) : null;
   const denVol = rake?.volume ?? Number((await client.query('SELECT total FROM den_volume WHERE id=1')).rows[0]?.total || 0);
   await client.query(
@@ -191,7 +211,9 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   if (Number(ch.energy) < M3.FIRE_ENERGY) throw new GameError('energy', `A hit takes ${M3.FIRE_ENERGY} energy.`);
   const fired = Math.max(50, Math.floor(Number(rounds) || 0)); // §7.7 rounds ≥ 50
   if ((Number(ch.ammo) || 0) < fired) throw new GameError('ammo', `Calling for ${fired} rounds with ${ch.ammo} on hand.`);
-  if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  const hospLeftMs = victim.hosp_until ? (new Date(victim.hosp_until).getTime() - Date.now()) : 0;
+  if (hospitalized(victim) && hospLeftMs > M3.JUMP_HOSP_MS)
+    throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't place them.");
   if (witproActive(victim)) throw new GameError('witpro', "The marshals have them. That one's untouchable for now.");
   if (penSafe(victim)) throw new GameError('protected', "They're covered inside — you can't get to them in the yard.");
@@ -330,7 +352,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
       }
     }
     const empireLoot = await sackEmpire(client, ch, victim, h);
-    if (empireLoot) {
+    if (empireLoot && !empireLoot.salvageOnly) {
       await h.notify(client, ch.id, 'sacked', { kind: empireLoot.kind, name: empireLoot.name, from: victim.name });
       bus.emit('streets', { type: 'sacked', by: ch.name, on: victim.name, front: empireLoot.name });
     }

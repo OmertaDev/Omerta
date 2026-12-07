@@ -2,6 +2,7 @@ import type { CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ── THE CAST & THE STORY — the interpersonal cohesion layer ──────────────────────────────────────
 import { GameError } from './game.ts';
 import { marriageOf } from './dynasty.ts';
+import { flashpointOf } from './rules.ts';
 import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
@@ -142,7 +143,7 @@ export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, t
 
 // ── THE MORNING PAPER — the while-you-were-gone digest ───────────────────────────────────────────
 const PAPER_MAX_MS = 7 * 24 * 3600 * 1000;      // the digest window never reaches back past a week
-const PAPER_FRESH_MS = 4 * 3600 * 1000;         // under ~a sitting away there is no paper to print
+const PAPER_FRESH_MS = 30 * 60 * 1000;          // 30m away prints a digest when real activity occurred
 export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const now = Date.now();
   const marked = ch.paper_at ? new Date(ch.paper_at).getTime() : now - 24 * 3600 * 1000;
@@ -154,6 +155,16 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const rows = (await client.query(
     `SELECT reason, SUM(amount) s FROM transactions
       WHERE character_id=$1 AND at > $2 AND currency='cash' GROUP BY reason`, [ch.id, since])).rows;
+  const bizCountRow = (await client.query(
+    'SELECT COUNT(*) n FROM businesses WHERE character_id=$1', [ch.id])).rows[0];
+  const retainerRow = (await client.query(
+    `SELECT COUNT(*) n FROM agent_retainers
+      WHERE employer_account=$1 AND status='completed' AND completed_at > $2`,
+    [ch.account_id, since])).rows[0];
+  const readyBatchRow = (await client.query(
+    'SELECT 1 FROM batches WHERE character_id=$1 AND done_at <= now() LIMIT 1', [ch.id])).rows[0];
+  const readyBatch = Boolean(readyBatchRow);
+  const fp = flashpointOf(now);
   const inFold = new Map<DomainValue, DomainValue>(), outFold = new Map<DomainValue, DomainValue>();
   for (const r of rows) {
     const k = String(r.reason).split(':')[0], s = Number(r.s);
@@ -167,10 +178,17 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const totalIn = earned.reduce((a: DomainValue, e: DomainValue) => a + e.total, 0);
   const totalOut = spent.reduce((a: DomainValue, e: DomainValue) => a + e.total, 0);
   const awaySeconds = Math.floor((now - since.getTime()) / 1000);
+  const pendingBusinesses = Number(bizCountRow?.n || 0);
+  const retainersDone = Number(retainerRow?.n || 0);
   return {
     awaySeconds,
-    fresh: (now - since.getTime()) >= PAPER_FRESH_MS && (headlines.length > 0 || totalIn > 0 || totalOut > 0),
+    fresh: (now - since.getTime()) >= PAPER_FRESH_MS
+      && (headlines.length > 0 || totalIn > 0 || totalOut > 0 || retainersDone > 0 || readyBatch),
     headlines, earned, spent, totalIn, totalOut,
+    pendingBusinesses,
+    readyBatch,
+    retainersDone,
+    flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, cashMult: 1.25 } : null,
   };
 }
 export async function foldPaper(client: PoolClientLike, ch: CharacterRecord) {

@@ -15,6 +15,13 @@ async function overrideWeightOf(db: Queryable, week: DomainValue) {
   return w;
 }
 
+export const commissionStandingOf = (tribute: DomainValue = 0, wars: DomainValue = 0) => {
+  const t = Math.max(0, Number(tribute) || 0);
+  const w = Math.max(0, Number(wars) || 0);
+  const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
+  return taperedTribute + 10000 * w;
+};
+
 export async function seatedGangs(db: Queryable) {
   return (await db.query(
     `SELECT id, name, tag, season_tribute + 10000 * season_wars AS standing FROM gangs
@@ -52,7 +59,14 @@ export async function activeDecree(db: Queryable, week = weekOf()) {
   return winner;
 }
 
+async function ordinanceVotesTableExists(db: Queryable) {
+  const row = (await db.query(
+    "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='commission_ordinance_votes'")).rows[0];
+  return !!row;
+}
+
 async function rankedOrdinanceBallots(db: Queryable, week: DomainValue) {
+  if (!(await ordinanceVotesTableExists(db))) return [];
   const rows = (await db.query(
     'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
   return rows
@@ -90,7 +104,8 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   if (seatIdx < 0) {
     throw new GameError('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
   }
-  const standing = Number(seats[seatIdx].standing);
+  const gangRow = (await client.query('SELECT season_tribute, season_wars FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+  const standing = gangRow ? commissionStandingOf(gangRow.season_tribute, gangRow.season_wars) : Number(seats[seatIdx].standing);
   const week = weekOf();
   const upd = await client.query(
     'UPDATE commission_ordinance_votes SET ordinance=$3, standing=$4, updated_at=now() WHERE week=$1 AND gang_id=$2',

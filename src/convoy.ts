@@ -6,7 +6,7 @@ import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpSt
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf,
   levelOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, usd, art,
   REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip } from './rules.ts';
-import { activeDecree } from './commission.ts';
+import { activeDecree, activeOrdinance } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 
 async function haulerRep(client: PoolClientLike, accountId: DomainValue) {
@@ -178,9 +178,10 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     if (held.includes(c.origin) || held.includes(c.destination)) turfDef = CONVOY.TURF_DEF;
   }
   const lockdown = (await activeDecree(client))?.id === 'lockdown' ? COMMISSION.LOCKDOWN_DEF : 0;
+  const ord = await activeOrdinance(client);
   const qm = c.owner_gang ? await postPower(client, c.owner_gang, 'quartermaster') * M3.ROSTER_QM_GUARD_DEF : 0;
   const wear = Math.min(1, prior * CONVOY.GUARD_WEAR_BPS / 10000);
-  const guardDef = Number(c.guards) * (1 - wear);
+  const guardDef = Number(c.guards) * (1 - wear) * (ord?.convoyGuardMult ?? 1);
   const usedTip = hasActiveInsideTip(ch, ch.loc);
   if (usedTip) {
     await client.query('UPDATE characters SET inside_tip_district=NULL, inside_tip_until=NULL WHERE id=$1', [ch.id]);

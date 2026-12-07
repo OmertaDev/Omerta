@@ -288,6 +288,10 @@ const OPERATION_CONTRACTS: DomainValue = {
   'DELETE /v1/garage/getaway': { operationId: 'clearGetawayCar' },
   'POST /v1/business/:id/torch': { operationId: 'torchRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/repair': { operationId: 'repairTorchedBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/:id/stock': {
+    operationId: 'stockBusinessVenue',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { goodId: { type: 'string' } } },
+  },
   'GET /v1/commission/ordinances': { operationId: 'getCommissionOrdinances' },
   'POST /v1/commission/ordinances/vote': {
     operationId: 'voteCommissionOrdinance',
@@ -314,6 +318,7 @@ const OPERATION_CONTRACTS: DomainValue = {
         duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'] },
         district: { type: 'string', maxLength: 24 },
         reward: { type: 'integer', minimum: 5000, maximum: 500000 },
+        batches: { type: 'integer', minimum: 1, maximum: 3 },
       },
     },
   },

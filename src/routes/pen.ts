@@ -24,7 +24,7 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
     app.post('/v1/pen/break/plan', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.planBreak(ch, client, h)));
     app.post('/v1/pen/break/:id/join', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.joinBreak(ch, req.params.id, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.joinBreak(ch, req.params.id, client, h, req.body)));
     app.post('/v1/pen/break/:id/leave', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.leaveBreak(ch, req.params.id, client, h)));
     app.post('/v1/pen/break/:id/go', { preHandler: auth }, async (req: DomainValue) =>

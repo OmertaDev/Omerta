@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, M3, M4, MISSIONS, OPERATIONS, PACING, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, carOf, cityEventOf, dayOf, drugOf, flashpointOf, goodPriceOf, goodMinLevelOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, skillOf, tradeRankIdx, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, carOf, cityEventOf, dayOf, drugOf, flashpointOf, goodPriceOf, goodMinLevelOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, skillOf, tradeRankIdx, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
@@ -624,7 +624,32 @@ function organizationPlans(board: DomainValue, ch: CharacterRecord, policy: Doma
       blockedActions: [],
     };
   }
-  if (!crew?.leader || crew.recruiting || crew.members.length >= Number(board.maxMembers))
+  if (!crew?.leader || crew.members.length >= Number(board.maxMembers))
+    return { plans: [], actions: [], blockedActions: [] };
+  const pendingReq = (crew.requests || []).find((r: DomainValue) => r.characterId);
+  if (pendingReq && (policy?.archetype === 'capo_recruiter' || crew.recruiting)) {
+    const id = `organization:crew:${crew.id}:accept`;
+    const actionId = `${id}:${pendingReq.characterId}`;
+    const estimate = valuation({
+      respect: 5,
+      confidence: 0.95,
+      basis: 'Accepts a pending Crew applicant into an open slot.',
+    });
+    return {
+      plans: [{
+        id, kind: 'organization', label: `Accept ${pendingReq.name} into ${crew.name}`, ...estimate,
+        status: 'accept_member', nextActionId: actionId, refreshAfterStep: true,
+        route: [{ kind: 'accept', path: `/v1/crew/request/${pendingReq.characterId}/accept` }],
+      }],
+      actions: [valued({
+        id: actionId, planId: id, kind: 'crew_accept', label: `Accept ${pendingReq.name} into ${crew.name}`,
+        method: 'POST', path: `/v1/crew/request/${pendingReq.characterId}/accept`, body: {}, executable: true,
+        cost: {}, reward: { organization: 'crew_member_added', who: pendingReq.name }, risk: { level: 'none' },
+      }, estimate.ev)],
+      blockedActions: [],
+    };
+  }
+  if (crew.recruiting)
     return { plans: [], actions: [], blockedActions: [] };
   const id = `organization:crew:${crew.id}:recruiting`;
   const actionId = `${id}:open`;
@@ -970,7 +995,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
             cost: {}, reward: { roleCommitted: activeHeist.role }, risk: { level: 'medium' },
           }, { respect: 6, confidence: 0.9, basis: 'Locks in your assigned Crew Heist seat so the leader can execute the score.' }));
         }
-      } else if (!activeHeist && levelOf(Number(ch.respect)) >= 15) {
+      } else if (!activeHeist && levelOf(Number(ch.respect)) >= 4) {
         const openHeists = (await db.query(
           `SELECT id, job, created_at
              FROM crew_heists
@@ -989,7 +1014,8 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           if (taken.length >= job.crew) continue;
           const openRole = job.roles.find((r: DomainValue) => !taken.includes(r));
           if (!openRole) continue;
-          const estShare = Math.round((((job.pay?.[0] || 0) + (job.pay?.[1] || 0)) / 2) * (job.base || 0.5) / Math.max(2, job.crew));
+          const avgTakePerLvl = ((job.takePerLvl?.[0] || 0) + (job.takePerLvl?.[1] || 0)) / 2;
+          const estShare = Math.max(500, Math.round((avgTakePerLvl * Math.max(job.lvl, lvl) * (job.base || 0.5)) / Math.max(2, job.crew)));
           out.push(valued({
             id: `heist:join:${hRow.id}:${openRole}`, kind: 'heist_join',
             label: `Join open Crew Heist (${job.name}) as ${openRole}`,
@@ -1003,6 +1029,20 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     }
   }
   if (policy?.archetype === 'syndicate_banker' && !jailed(ch) && !safeHoused(ch)) {
+    const openLoanCount = Number((await db.query("SELECT COUNT(*) n FROM loans WHERE status='open'")).rows[0]?.n || 0);
+    const myOpenLoans = Number((await db.query("SELECT COUNT(*) n FROM loans WHERE lender_character=$1 AND status='open'", [ch.id])).rows[0]?.n || 0);
+    const loanAmt = LOAN.MIN;
+    if (openLoanCount < 2 && myOpenLoans === 0 && Number(ch.cash) >= loanAmt + Number(policy.cashReserve || 1000) + 5000) {
+      const rate = 0.18;
+      const expectedYield = Math.round(loanAmt * rate * 0.7);
+      out.push(valued({
+        id: `loan:offer:${loanAmt}`, kind: 'loan_offer',
+        label: `Post $${loanAmt} credit offer @ 18% (24h)`,
+        method: 'POST', path: '/v1/loans', body: { amount: loanAmt, rate, hours: 24, collateral: 0 }, executable: true,
+        cost: { cash: loanAmt }, reward: { expectedInterest: expectedYield }, risk: { level: 'medium' },
+      }, { cash: expectedYield, respect: 2, confidence: 0.75,
+        basis: 'Syndicate Banker archetype supplies open P2P credit liquidity when the loan board is thin.' }));
+    }
     const excess = Math.floor(Number(ch.cash) - policy.cashReserve - 5000);
     if (excess >= 2500) {
       out.push(valued({

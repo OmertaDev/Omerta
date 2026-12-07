@@ -34,7 +34,7 @@ export const CREW_FIRST_CHARACTER_LOCKS = Object.freeze({
 });
 
 export function agentActionLockHooks(actionId: DomainValue) {
-  return /^organization:crew:[^:]{1,200}:recruiting:open$/.test(String(actionId || ''))
+  return /^organization:crew:[^:]{1,200}:(?:recruiting:open|accept:[^:]{1,200})$/.test(String(actionId || ''))
     ? CREW_FIRST_CHARACTER_LOCKS : null;
 }
 

@@ -139,6 +139,7 @@ try {
   }
   assert.deepEqual(hops,['foundry','canal','docks']);
   const earned=await readCase();
+  await docket.getByText('Claim earned',{exact:true}).waitFor();
   assert.equal(await docket.getByText('Claim earned',{exact:true}).count(),1);
   assert.equal(earned.primaryClaimed,false,'Finishing the case must not automatically claim.');
   await detail.locator('#deed-property-name').fill('Relay Row');

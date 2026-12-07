@@ -2251,3 +2251,15 @@ html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-tier="mad
   color: #b7a379;
   opacity: 0.85;
 }
+
+html[data-omerta-skin="retro"] #screen-main:has(#retro-command-dock) #ux-screen-tools #ux-readiness,
+html[data-omerta-skin="retro"] #screen-main:has(#retro-command-dock) #ux-screen-tools .ux-shortcut,
+html[data-omerta-skin="retro"] #screen-main:has(#retro-command-dock) #ux-screen-tools .ux-shortcuts > .ux-kicker {
+  display: none;
+}
+
+.ux-pocketed-note {
+  font-size: 11px;
+  color: var(--dim, #9aa0a6);
+  margin-top: 6px;
+}

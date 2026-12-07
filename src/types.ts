@@ -229,9 +229,11 @@ export type AgentDispatchCommand =
   | { readonly kind: 'bank_deposit'; readonly amount: number }
   | { readonly kind: 'crew_create'; readonly name: string }
   | { readonly kind: 'crew_recruiting'; readonly on: boolean }
+  | { readonly kind: 'crew_accept'; readonly requestId: string }
   | { readonly kind: 'territory_collect' }
   | { readonly kind: 'onboard_claim'; readonly taskId: string }
   | { readonly kind: 'daily_claim'; readonly jobId: string }
   | { readonly kind: 'career_claim'; readonly milestoneId: string }
   | { readonly kind: 'house_loan_repay' }
-  | { readonly kind: 'player_loan_repay'; readonly loanId: string };
+  | { readonly kind: 'player_loan_repay'; readonly loanId: string }
+  | { readonly kind: 'loan_offer'; readonly opts: DomainRow };

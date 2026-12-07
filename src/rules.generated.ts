@@ -51,7 +51,7 @@ export const CRIMES = [
 ]
 
 export const MISSIONS = [
-  { id: "m1", name: "Prove Yourself", req: { lvl: 2, muscle: 10 }, reward: { cash: 1000, respect: 25 }, brief: "A local crew is skimming from the family's corner. Remind them whose corner it is." },
+  { id: "m1", name: "Prove Yourself", req: { lvl: 2, muscle: 5 }, reward: { cash: 1000, respect: 25 }, brief: "A local crew is skimming from the family's corner. Remind them whose corner it is." },
   { id: "m10", name: "The Message", req: { lvl: 3, speed: 12 }, reward: { cash: 2000, respect: 45 }, brief: "An envelope crosses four districts tonight. It cannot be opened, stopped, or late." },
   { id: "m2", name: "The Collection Run", req: { lvl: 4, cunning: 15 }, reward: { cash: 3500, respect: 60 }, brief: "Twelve envelopes, twelve addresses, one night. Nothing gets lost." },
   { id: "m11", name: "The Witness Problem", req: { lvl: 6, cunning: 18 }, reward: { cash: 6000, respect: 100 }, brief: "A shopkeeper saw something Tuesday. By Friday he remembers a quiet evening at home." },

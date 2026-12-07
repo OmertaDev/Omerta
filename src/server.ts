@@ -692,7 +692,7 @@ export async function buildServer() {
     reply.type('text/html; charset=utf-8').header('cache-control', 'public, max-age=120');
     return reply.send(Deeds.deedPage(d, { gameUrl: baseUrl }));
   });
-  const CARD_TYPES = new Set(['legend', 'wanted', 'whacked', 'join']);
+  const CARD_TYPES = new Set(['legend', 'wanted', 'whacked', 'join', 'arena']);
   const clip = (s: DomainValue) => String(s || '').slice(0, 48);
   const renderWarrantSvg = async (rawName: DomainValue, rawRef: DomainValue) => {
     const w = await Syndicate.warrantDossier(pool, rawName);
@@ -737,7 +737,10 @@ export async function buildServer() {
     const name = clip(req.params.name);
     const d = await Cards.publicDossier(pool, name);
     reply.type('text/html; charset=utf-8');
-    return reply.send(Cards.profilePage(d, baseUrl, clip(req.query.ref || name)));
+    return reply.send(Cards.profilePage(d, baseUrl, clip(req.query.ref || name), {
+      cardType: req.query.card === 'whacked' ? 'whacked' : 'legend',
+      killer: req.query.by ? clip(req.query.by) : '',
+    }));
   });
   app.get('/beef/:a/:b', async (req: DomainValue, reply: DomainValue) => {          // the shareable rivalry page (og:image = the beef card)
     const nameA = clip(req.params.a), nameB = clip(req.params.b);
@@ -1734,6 +1737,8 @@ export async function buildServer() {
   });
   app.post('/v1/business/:id/repair', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
+  app.post('/v1/business/:id/stock', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, req.body, client, h)));
   app.post('/v1/business/:id/specialize', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.specializeBusiness(ch, req.params.id, req.body?.spec, client, h)));
   app.post('/v1/business/:id/takeover', { preHandler: auth }, async (req: DomainValue) => {
@@ -2264,8 +2269,12 @@ export async function buildServer() {
         return path === '/v1/loans/house/repay'
           ? ok({ kind: 'house_loan_repay' })
           : ok({ kind: 'player_loan_repay', loanId: tail('/v1/loans/').replace(/\/repay$/, '') });
+      case 'loan_offer':
+        return ok({ kind: 'loan_offer', opts: action.body || {} });
       case 'crew_recruiting':
         return ok({ kind: 'crew_recruiting', on: Boolean(action.body?.on) });
+      case 'crew_accept':
+        return ok({ kind: 'crew_accept', requestId: tail('/v1/crew/request/').replace(/\/accept$/, '') });
       default:
         return err('unsupported_agent_action', 'That issued action is not supported by the turn executor. Refresh the turn.');
     }
@@ -2334,6 +2343,7 @@ export async function buildServer() {
       case 'bank_deposit': return G.bank(ch, 'deposit', cmd.amount, client, h);
       case 'crew_create': return Crew.createCrew(ch, cmd.name, client, h);
       case 'crew_recruiting': return Crew.setRecruiting(ch, cmd.on, client, h);
+      case 'crew_accept': return Crew.acceptRequest(ch, cmd.requestId, client, h);
       case 'territory_collect': return Territory.collectTerritory(ch, client, h);
       case 'onboard_claim': return W.claimOnboard(ch, cmd.taskId, client, h);
       case 'daily_claim': return W.claimDaily(ch, cmd.jobId, client, h);
@@ -2342,6 +2352,7 @@ export async function buildServer() {
       case 'player_loan_repay':
         if (!lender) throw new G.GameError('no_loan', 'No such debt to square.');
         return Loans.repayLoan(ch, lender, cmd.loanId, client, h);
+      case 'loan_offer': return Loans.offerLoan(ch, cmd.opts, client, h);
       default:
         return assertNever(cmd);
     }

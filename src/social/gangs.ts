@@ -160,8 +160,21 @@ export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainV
 }
 
 export async function promoteMember(ch: CharacterRecord, targetCharacterId: DomainValue, role: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss hands out buttons.');
   if (!['underboss', 'capo', 'soldier'].includes(role)) throw new GameError('bad_role', 'Roles: underboss, capo, soldier.');
+  if (h.owned.gangRole !== 'boss') {
+    const gRow = h.owned.gangId
+      ? (await client.query('SELECT npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
+      : null;
+    if (gRow?.npc_flag && targetCharacterId === ch.id && role === 'underboss' && levelOf(Number(ch.respect)) >= 10) {
+      const existing = (await client.query("SELECT character_id FROM gang_members WHERE gang_id=$1 AND role='underboss'", [h.owned.gangId])).rows[0];
+      if (existing && existing.character_id !== ch.id) throw new GameError('underboss', 'A family has exactly one underboss.');
+      const was = h.owned.gangRole || 'soldier';
+      await client.query('UPDATE gang_members SET role=$3 WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id, 'underboss']);
+      h.owned.gangRole = 'underboss';
+      return { ok: true, op: 'promote', name: ch.name, role: 'underboss', was };
+    }
+    throw new GameError('rank', 'Only the boss hands out buttons.');
+  }
   if (targetCharacterId === ch.id) throw new GameError('self', 'The boss stays the boss.');
   const m = (await client.query(`SELECT gm.role, c.name FROM gang_members gm
       JOIN characters c ON c.id = gm.character_id
@@ -281,7 +294,7 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!them) throw new GameError('no_gang', 'That family no longer exists.');
-  if (them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
+  if (us?.npc_flag || them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
   if (warActive(us) || warActive(them)) throw new GameError('at_war', 'One of you is already at war.');
   const coalition = await coalitionDiscountActive(client, us.id, them.id);
   const warMult = rosterMult(await postPower(client, h.owned.gangId, 'streetboss'), M3.ROSTER_STREETBOSS_WAR_PER);

@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE PORT — maritime smuggling (omerta-the-port-design.md). Boats are an ownable vessel class (bought
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { PORT, COMMISSION, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, usd, art , districtName } from './rules.ts';
+import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, usd, art , districtName } from './rules.ts';
 import { logCollect } from './collection.ts';
 import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
@@ -143,7 +143,23 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   return { ok: true, boat: boat.id, route: route.id, routeName: route.name, hold, cost, escort: !!escort, escortCost, notoriety: Math.round(heat), arrivesSeconds: Math.ceil(runMsOf(route) / 1000) };
 }
 
-export async function collectRun(ch: CharacterRecord, boatId: DomainValue, warehouse: DomainValue, client: PoolClientLike, h: ActionContext) {
+async function hasQuietPierManifest(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue) {
+  const row = (await client.query(
+    `SELECT 1 FROM item_instances
+      WHERE template_id = 'item:quiet_pier_manifest' AND state = 'active'
+        AND ((owner_scope = 'account' AND owner_id = $1)
+          OR (owner_scope = 'character' AND owner_id = $2))
+      LIMIT 1`,
+    [accountId, characterId],
+  )).rows[0];
+  return !!row;
+}
+
+export async function collectRun(ch: CharacterRecord, boatId: DomainValue, warehouseOrOpts: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const warehouse = typeof warehouseOrOpts === 'object' && warehouseOrOpts !== null
+    ? !!warehouseOrOpts.warehouse : !!warehouseOrOpts;
+  const precursors = typeof warehouseOrOpts === 'object' && warehouseOrOpts !== null
+    ? !!warehouseOrOpts.precursors : false;
   if (jailed(ch)) throw new GameError('jailed', 'No collecting a run from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work the dock.");
   if (safeHoused(ch)) throw new GameError('safe', 'The take waits for a captain on the dock, not a ghost.'); // D2 collect
@@ -158,6 +174,8 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     : interdictChance(route, { speed: effSpeed(boat, spec) }, boat.run_escort, patrolMod);
   if (process.env.PORT_INTERDICT_P == null && (await activeDecree(client))?.id === 'smugglers_moon')
     p *= COMMISSION.PORT_INTERDICT_MULT;
+  if (process.env.PORT_INTERDICT_P == null && await hasQuietPierManifest(client, ch.account_id, ch.id))
+    p *= 0.85;
   const rep = await smugglerRep(client, ch.account_id);
   if (process.env.PORT_INTERDICT_P == null) {
     const heat = await laneHeat(client, ch.id, portLaneKey(route.id), rep.decayMult);
@@ -173,6 +191,23 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     const sale = Number(boat.run_hold) * route.sell;
     gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence
+    if (precursors) {
+      const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
+      const unlocked = DRUGS.filter((d) => d.unlock <= rankIdx);
+      const drug = unlocked[unlocked.length - 1] || DRUGS[0];
+      const makingsQty = Math.max(8, Number(boat.run_hold) * 3);
+      const crates = Math.max(2, Math.floor(Number(boat.run_hold) / 3));
+      h.owned.makings[drug.id] = (h.owned.makings[drug.id] || 0) + makingsQty;
+      ch.cb = Number(ch.cb || 0) + crates;
+      await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: 'port:crates' });
+      await clearRun();
+      await h.track(client, ch.account_id, 'port', { act: 'precursors', route: route.id, drug: drug.id, makingsQty, crates });
+      return {
+        ok: true, interdicted: false,
+        precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
+        cost: Number(boat.run_cost), route: route.id, routeName: route.name,
+      };
+    }
     if (warehouse) {
       await client.query('UPDATE characters SET contraband = contraband + $2 WHERE id=$1', [ch.id, sale]);
       await clearRun();
