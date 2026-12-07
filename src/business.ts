@@ -517,10 +517,7 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     throw new GameError('rookie', 'Nothing worth taking off a corner kid — pick a made mark.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
-  const frontDist = r.district || 'docks';
-  if (ch.loc !== frontDist) {
-    throw new GameError('district', 'Be in the front\'s district to work that block.', { district: frontDist });
-  }
+  const frontDist = r.district || victim.loc || ch.loc;
   const visitCool = coolLeft(new Date(r.shakedown_at).getTime() + CONSTANTS.SHAKEDOWN_CD_MS);
   if (visitCool)
     throw new GameError('cooldown', `That front just had a visit — let the dust settle for ${coolWait(visitCool)}.`, { cooldownSeconds: visitCool });
@@ -604,7 +601,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
   const frontDist = r.district || victim.loc;
-  if (ch.loc !== frontDist) throw new GameError('district', 'Be in their district to torch a front.', { district: frontDist });
+  if (ch.loc !== frontDist && ch.loc !== victim.loc) throw new GameError('district', 'Be in their district to torch a front.', { district: frontDist });
   const holderEnforcing = await holderEnforcementActive(client, r, h.owned.gangId);
   const torchAmmo = holderEnforcing ? Math.floor(TORCH_AMMO * 0.5) : TORCH_AMMO;
   const torchCash = holderEnforcing ? Math.floor(TORCH_CASH * 0.5) : TORCH_CASH;
@@ -841,10 +838,6 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   if (!r || r.character_id !== owner.id) throw new GameError('bad_business', 'No such front on them.');
   if ((await client.query('SELECT 1 FROM businesses WHERE character_id=$1 AND kind=$2', [ch.id, r.kind])).rows[0])
     throw new GameError('have_kind', `You already run ${art(businessOf(r.kind).name, 'a')} — you can only hold one.`);
-  const frontDist = r.district || 'docks';
-  if (ch.loc !== frontDist) {
-    throw new GameError('district', 'Be in the front\'s district to run a takeover.', { district: frontDist });
-  }
   const takeCool = coolLeft(r.takeover_cd_until);
   if (takeCool)
     throw new GameError('cooldown', `That front just fought off a move — let it settle for ${coolWait(takeCool)}.`, { cooldownSeconds: takeCool });

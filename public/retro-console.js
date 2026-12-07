@@ -860,8 +860,9 @@
         + '<div><dt>Your convoy</dt><dd data-score-convoy></dd></div>'
         + '</dl><nav aria-label="Score sections"></nav>';
       const job=heists?.mine, cargo=convoys?.mine;
+      const scoreCd = Math.max(Number(me?.heistSeconds) || 0, Number(me?.crewHeistSeconds) || 0);
       panel.querySelector('[data-score-solo]').textContent=Number.isFinite(me?.heistSeconds)
-        ?me.heistSeconds>0?'On cooldown':'No cooldown':'Unavailable';
+        ?scoreCd>0?'On cooldown':'No cooldown':'Unavailable';
       panel.querySelector('[data-score-crew]').textContent=job
         ?job.expired?'Plan expired':job.crewReady?'Crew ready':job.crewNeeded>0
           ?job.crewNeeded+' crew seat'+(job.crewNeeded===1?'':'s')+' open':'Crew not ready'

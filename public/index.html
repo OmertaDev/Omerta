@@ -9865,17 +9865,17 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       } else if (m.canBuy) {
         rows.push(`<div class="d" style="color:var(--dim)">No streets are for sale right now. Explore a property and earn its deed, or wait for a seller.</div>`);
       }
-      if (!deed) {
+      if (!deed && m.canBuy) {
         rows.push(`<div class="d" style="margin-top:8px"><b>Post an Escrowed Buy-Offer</b> on any named street (48h escrow — owner can accept in 1 click):</div>
           <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <input id="deed-offer-street" placeholder="street name" size="16">
             <input id="deed-offer-amt" type="number" min="${m.minPrice || 50000}" placeholder="offer $" style="width:110px">
-            <button class="act" id="deed-offer-go"${groundOff('Escrowing a deed offer')}>escrow offer</button>
+            <button class="act" id="deed-offer-go"${typeof groundOff === 'function' ? groundOff('Escrowing a deed offer') : ''}>escrow offer</button>
           </div>`);
       }
       if ((b.offers || []).length) {
-        rows.push(`<div style="margin-top:8px">${b.offers.map((of) => `<div class="d" style="margin-top:3px">${esc(of.street)} <span class="chip">${esc(of.districtName)}</span> — <b>$${fmt(of.amount)}</b> by ${esc(of.buyer)} (${mins(of.expiresSeconds)} left)
-          ${of.incoming ? `<button class="act prime" data-deedoffer-accept="${esc(of.id)}"${groundOff('Closing a deed offer')}>accept offer</button>` : ''}
+        rows.push(`<div style="margin-top:8px">${b.offers.map((of) => `<div class="d" style="margin-top:3px">${esc(of.street)} <span class="chip">${esc(of.districtName)}</span> — <b>$${typeof fmt === 'function' ? fmt(of.amount) : Number(of.amount || 0).toLocaleString()}</b> by ${esc(of.buyer)} (${typeof mins === 'function' ? mins(of.expiresSeconds) : Math.ceil(Number(of.expiresSeconds || 0) / 60) + 'm'} left)
+          ${of.incoming ? `<button class="act prime" data-deedoffer-accept="${esc(of.id)}"${typeof groundOff === 'function' ? groundOff('Closing a deed offer') : ''}>accept offer</button>` : ''}
           ${of.mine ? `<button class="act" data-deedoffer-cancel="${esc(of.id)}">pull offer</button>` : ''}</div>`).join('')}</div>`);
       }
       if (!rows.length) return '';

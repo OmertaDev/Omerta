@@ -1172,14 +1172,18 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
   const fp = flashpointOf();
   const ch = accountId
     ? (await pool.query(
-      'SELECT id, loc, respect, jail_until, safe_until, street_action_at, flashpoint_claimed_slot FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      'SELECT id, loc, respect, jail_until, safe_until, street_action_at, crime_puzzle_revision, trade_rep, flashpoint_claimed_slot FROM characters WHERE account_id=$1 AND alive LIMIT 1',
       [accountId],
     )).rows[0]
     : null;
   const lvl = ch ? levelOf(Number(ch.respect || 0)) : 1;
   const surgePay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
   const inDistrict = Boolean(ch && ch.loc === fp.districtId);
-  const workedStreet = Boolean(ch && ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+  const workedStreet = Boolean(
+    ch && ch.street_action_at
+    && (Number(ch.crime_puzzle_revision || 0) > 0 || Number(ch.trade_rep || 0) > 0)
+    && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt),
+  );
   const alreadyClaimed = Boolean(ch && Number(ch.flashpoint_claimed_slot || 0) >= fp.slot);
   const claimReady = Boolean(ch && !jailed(ch) && !safeHoused(ch) && inDistrict && workedStreet && !alreadyClaimed);
   return {
@@ -1201,14 +1205,16 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
     throw new GameError('district', `Travel to ${fp.districtName} while the flashpoint is live.`, { district: fp.districtId });
   }
   const row = (await client.query(
-    'SELECT flashpoint_claimed_slot, street_action_at FROM characters WHERE id=$1',
+    'SELECT flashpoint_claimed_slot, street_action_at, crime_puzzle_revision, trade_rep FROM characters WHERE id=$1',
     [ch.id],
   )).rows[0] || {};
   if (Number(row.flashpoint_claimed_slot || 0) >= fp.slot) {
     throw new GameError('already_claimed', 'You already collected the surge cut for this two-hour flashpoint.');
   }
   const streetAt = row.street_action_at || ch.street_action_at;
-  if (!streetAt || new Date(streetAt).getTime() < Date.parse(fp.startsAt)) {
+  const hasStreetWork = Number(row.crime_puzzle_revision ?? ch.crime_puzzle_revision ?? 0) > 0
+    || Number(row.trade_rep ?? ch.trade_rep ?? 0) > 0;
+  if (!streetAt || !hasStreetWork || new Date(streetAt).getTime() < Date.parse(fp.startsAt)) {
     throw new GameError('work_required', `Run at least one street job in ${fp.districtName} during this flashpoint first.`);
   }
   const lvl = levelOf(Number(ch.respect || 0));

@@ -1094,7 +1094,11 @@ async function progressionActions(
   if (Number(ch.flashpoint_claimed_slot || 0) < fp.slot) {
     const lvl = levelOf(Number(ch.respect));
     const surgeCash = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
-    const workedWindow = Boolean(ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+    const workedWindow = Boolean(
+      ch.street_action_at
+      && (Number(ch.crime_puzzle_revision || 0) > 0 || Number(ch.trade_rep || 0) > 0)
+      && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt),
+    );
     if (ch.loc === fp.districtId && workedWindow) {
       out.push(valued({
         id: 'flashpoint:claim', kind: 'flashpoint_claim', label: `Claim ${fp.title} Flashpoint surge`,
