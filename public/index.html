@@ -15222,7 +15222,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           if (ev.channel === 'me' && URGENT_TYPES.has(ev.type)) maybeAskPush('The city just made a move on you.');
           // your own events refresh the sheet + re-render the open board; streets/gang events
           // (someone posted a contract, a club got raided) just re-render the open board.
-          if (ev.channel === 'me') { refresh(); if (!(currentTab === 'deeds' && ev.type === 'contact_call')) renderActive(); }
+          if (ev.channel === 'me') { refresh(); if (ev.type !== 'contact_call') renderActive(); }
           else renderActive();
         } catch { /* noise */ }
       };
