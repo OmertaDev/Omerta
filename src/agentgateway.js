@@ -49,7 +49,7 @@ import { TASK_PUZZLE_CONTRACTS, TASK_PUZZLE_SCHEMAS, TASK_PUZZLE_SUBMISSION } fr
 const PUBLIC_PATHS = new Set([
   '/', '/wiki', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json',
   '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/mcp',
-  '/warrant/:id', '/badge/agent/:code',
+  '/warrant/:id', '/badge/agent/:code', '/rivalry/:a/:b', '/card/rivalry/:a/:b',
   '/v1/rules', '/v1/catalog', '/v1/arena', '/v1/opportunities', '/v1/depots',
   '/v1/resources/catalog', '/v1/resources/services', '/v1/resources/auctions', '/v1/resources/payments/webhook',
   '/v1/auth/guest', '/v1/auth/agent', '/v1/auth/x', '/v1/auth/privy',
@@ -58,7 +58,7 @@ const PUBLIC_PATHS = new Set([
 
 // Human/asset routes we don't advertise in the machine API contract (they serve HTML/markdown).
 // /arena is the human-facing showcase page; /v1/arena (its JSON) IS in the contract (agents read it).
-const DOC_PATHS = new Set(['/', '/wiki', '/guides/getting-started', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json', '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/warrant/:id', '/badge/agent/:code', '/consigliere', '/consigliere.js', '/privacy', '/terms', '/dmca', '/resources', '/vendor/walletconnect.js', '/vendor/walletconnect-manifest.json', '/vendor/walletconnect.js.LEGAL.txt']);
+const DOC_PATHS = new Set(['/', '/wiki', '/guides/getting-started', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json', '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/warrant/:id', '/badge/agent/:code', '/rivalry/:a/:b', '/card/rivalry/:a/:b', '/consigliere', '/consigliere.js', '/privacy', '/terms', '/dmca', '/resources', '/vendor/walletconnect.js', '/vendor/walletconnect-manifest.json', '/vendor/walletconnect.js.LEGAL.txt']);
 
 // A short, human-legible summary per top-level system (the OpenAPI tag). Anything unmapped falls
 // through to a generic line — the contract stays complete even as new systems land.
@@ -846,6 +846,62 @@ const OPERATION_CONTRACTS = {
       framework: { type: ['string', 'null'], maxLength: 32 },
       policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
     } },
+  },
+  'GET /v1/agent/events': {
+    operationId: 'readAgentWakeupEvents',
+    requestParameters: [
+      { name: 'after', in: 'query', required: false, schema: { type: 'string' } },
+      { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100 } },
+      { name: 'topics', in: 'query', required: false, schema: { type: 'string' } },
+    ],
+  },
+  'GET /v1/agent/events/stream': {
+    operationId: 'streamAgentWakeupEvents',
+    requestParameters: [
+      { name: 'after', in: 'query', required: false, schema: { type: 'string' } },
+      { name: 'topics', in: 'query', required: false, schema: { type: 'string' } },
+      { name: 'stream', in: 'query', required: false, schema: { type: 'string', enum: ['1'] } },
+    ],
+  },
+  'POST /v1/agent/webhooks': {
+    operationId: 'registerAgentWakeupWebhook',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['url'], properties: {
+      url: { type: 'string', maxLength: 240 },
+      topics: { type: 'array', items: { type: 'string', enum: ['retainer.opened', 'heist.open_to_agents', 'manhunt.tail_detected', 'law.indicted', 'flashpoint.rotated'] } },
+      secret: { type: 'string', minLength: 16, maxLength: 128 },
+    } },
+  },
+  'POST /v1/syndicate/city-intel': {
+    operationId: 'claimCityIntelAdvantage',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      sourceId: { type: 'string', maxLength: 160 },
+    } },
+  },
+  'GET /v1/bodyguards': { operationId: 'getBodyguardBoard' },
+  'GET /v1/business/directory': { operationId: 'getRivalBusinessDirectory' },
+  'POST /v1/cars/batch': {
+    operationId: 'batchClearCommonCars',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['action'], properties: {
+      action: { type: 'string', enum: ['fence', 'melt'] },
+    } },
+  },
+  'POST /v1/train': {
+    operationId: 'trainCoreStatHeavySet',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['stat'], properties: {
+      stat: { type: 'string', enum: ['muscle', 'cunning', 'speed'] },
+      reps: { type: 'integer', minimum: 1, maximum: 3 },
+    } },
+  },
+  'POST /v1/gangs/stipend/cash': {
+    operationId: 'distributeFamilyCashStipend',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['characterId', 'amount'], properties: {
+      characterId: { type: 'string', minLength: 1 },
+      amount: { type: 'integer', minimum: 1000, maximum: 250000 },
+    } },
+  },
+  'POST /v1/call/decline': {
+    operationId: 'declineOpenContactCall',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
   'POST /v1/garage/:carId/getaway': {
     operationId: 'stageGetawayCar',
@@ -2472,6 +2528,7 @@ const AGENT_SCHEMAS = {
       plans: { type: 'array', items: { $ref: '#/components/schemas/AgentPlan' } },
       nextWakeAt: { type: ['string', 'null'], format: 'date-time' }, opportunities: { type: 'object' },
       exploration: { $ref: '#/components/schemas/AgentExploration' },
+      tactics: { type: 'object' },
     },
   },
   AgentActReceipt: {

@@ -684,6 +684,8 @@ const CATALOGS = {
   guards: new Set(CONVOY.GUARD_TIERS.map((t) => t.id)),
   style: new Set(DUELS.STYLES.map((s) => s.id)),
   side: new Set(['a', 'b']),                   // the fight/main-event book — server-side literals
+  currency: new Set(['cash', 'omr']),          // local cash street intrigue / Fixer T3 jury vs $OMR
+  stat: new Set(['muscle', 'cunning', 'speed']), // gym heavy sets
   // `kind` is POLYMORPHIC: contracts take kill|hospitalize, the exchange cb|ammo|item, territory a
   // racket type. Check 2 scans literals without route context, so this is the UNION — it catches
   // the real failure (a typo, `hospitalise`) but not a value that belongs to a different route.
@@ -1786,6 +1788,7 @@ async function seedLists() {
 
   // ── the personal empire, the vices, the crews ──
   await trySeed('business', () => si('POST', '/v1/business/laundromat/buy', token, {}));
+  await trySeed('rival business', () => si('POST', '/v1/business/restaurant/buy', t2, {}));
   // a club needs standing (economy v3 step 5) — set directly; the dues path is proven in test/made.js
   await trySeed('speakeasy', async () => {
     await app.pool.query(`UPDATE account_persistent SET made_until = now() + interval '30 days'

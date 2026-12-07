@@ -48,7 +48,7 @@ async function postWantedBounty(client, targetId, h) {
 // step 5 (THE LOAN HOUSE): every P2P vig now SPLITS — HOUSE_VIG_BPS → the house window (a §10.4
 // bucket, ledgered `loan:house:vig`), the rest → the buyback pool (the original `loan:vig` sink).
 // Order everywhere: street_tax THEN loan_house (payVig + fundLoanHouse agree — no AB-BA).
-async function payVig(client, hLedger, vig) {
+export async function payVig(client, hLedger, vig) {
   const houseShare = Math.floor(vig * LOAN.HOUSE_VIG_BPS / 10000);
   const poolShare = vig - houseShare;
   if (poolShare > 0) {

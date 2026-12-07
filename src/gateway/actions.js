@@ -32,6 +32,13 @@ export function actionTarget(name, args) {
       if (args.action === 'bank_deposit' && args.amount) return { url: '/v1/bank/deposit', body: { amount: args.amount } };
       if (args.action === 'loan_repay' && args.loanId) return { url: `/v1/loans/${id(args.loanId)}/repay`, body: {} };
       if (args.action === 'business_collect') return { url: '/v1/business/collect', body: {} };
+      if (args.action === 'business_upkeep') return { url: '/v1/business/upkeep', body: {} };
+      if (args.action === 'syndicate_rounds') return { url: '/v1/syndicate/rounds', body: {} };
+      if (args.action === 'heal') return { url: '/v1/heal', body: {} };
+      if (args.action === 'law_bribe') return { url: '/v1/law/bribe', body: {} };
+      if (args.action === 'post_retainer' && args.duty && args.amount) {
+        return { url: '/v1/syndicate/retainers', body: { duty: args.duty, reward: args.amount, ...(args.district ? { district: args.district } : {}), ...(args.batches ? { batches: args.batches } : {}) } };
+      }
       fail('invalid_arguments');
       break;
     }

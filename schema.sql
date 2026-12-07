@@ -9957,3 +9957,32 @@ ALTER TABLE crew_heists ADD COLUMN IF NOT EXISTS open_to_agents BOOLEAN NOT NULL
 
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS cellblock_until TIMESTAMPTZ;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS flashpoint_claimed_slot BIGINT NOT NULL DEFAULT 0;
+
+-- Wave 6: autonomous agent wakeup events, HMAC webhooks, and City 1.5 street-intel claims.
+CREATE TABLE IF NOT EXISTS agent_webhooks (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  url TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  signing_secret TEXT NOT NULL,
+  topics_json TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_agent_webhooks_account ON agent_webhooks(account_id, active);
+
+CREATE TABLE IF NOT EXISTS agent_wakeup_events (
+  id TEXT PRIMARY KEY,
+  account_id TEXT,
+  topic TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_agent_wakeup_events_at ON agent_wakeup_events(created_at, id);
+
+CREATE TABLE IF NOT EXISTS city_intel_claims (
+  account_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, source_id)
+);

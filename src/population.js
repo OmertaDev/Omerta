@@ -23,6 +23,7 @@
 // same name, generation+1 — IS the respawn. social.js needs zero changes and the population
 // self-heals. The worker only tops up headcount and retires old bloodlines.
 import crypto from 'node:crypto';
+import { payVig } from './loans.js';
 import { ledger, notify } from './game.js';
 import { wipeFighterAtDeath } from './boxing.js';
 import { residentEnterTournament, residentNominateFuturity } from './casino.js';
@@ -38,7 +39,7 @@ import { checkpointCasinoRakeback, checkpointCasinoOwnerRemoval } from './casino
 import { createGang, joinGang, removeMember } from './social/gangs.js';
 import { clearInboundPointers } from './social/estate.js';
 import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf,
-         LOAN, loanOwed, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, priceBlock,
+         LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, priceBlock,
          BOXING, STABLE, stableKindOf, FIGHTER_MONIKERS, RACER_NAMES, rollRarity, FAMILY_WAR } from './rules.js';
 
 const uid = () => crypto.randomUUID();
@@ -268,6 +269,15 @@ export async function retireResident(client, charId) {
     }
     await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
     if (l.borrower_character) await notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_gone' }).catch(() => {});
+  }
+  const activeBorrows = (await client.query(
+    "SELECT id, lender_character, collateral_car FROM loans WHERE borrower_character=$1 AND status='active' FOR UPDATE", [charId])).rows;
+  for (const l of activeBorrows) {
+    if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
+    await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
+    if (l.lender_character && l.lender_character !== 'HOUSE') {
+      await notify(client, l.lender_character, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+    }
   }
   // (F5) a pending contact call from this resident dies with them — otherwise it jams the player's
   // one-open-call slot until the TTL sweep (fulfilment would only ever find 'gone').
@@ -727,6 +737,50 @@ export async function residentAct(client, r) {
     if (joined) return joined;
   }
 
+  // 1.9 SOLVENT PLAYER-LOAN DEMAND — solvent residents take open unsecured player/agent loans (<= $25k)
+  //     when their own pre-existing seed cash comfortably covers the interest, so real Shylocks get
+  //     active borrowers without conjuring any new cash faucet. Never touches NPC-originated offers.
+  const myActiveBorrows = Number((await client.query(
+    "SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [r.id])).rows[0].n);
+  if (myActiveBorrows === 0 && spendable(cash) >= 6000) {
+    const openPlayerLoan = (await client.query(
+      `SELECT l.id, l.lender_character, l.principal, l.rate, l.hours
+         FROM loans l
+         JOIN characters lender ON lender.id = l.lender_character AND lender.alive AND NOT lender.is_npc
+        WHERE l.status = 'open'
+          AND l.collateral_min = 0
+          AND COALESCE(l.collateral_omr, 0) = 0
+          AND l.offered_to IS NULL
+          AND l.principal <= 25000
+          AND l.lender_character <> $1
+        ORDER BY l.rate ASC, l.id ASC
+        LIMIT 1
+        FOR UPDATE`,
+      [r.id],
+    )).rows[0];
+    if (openPlayerLoan) {
+      const principal = Math.floor(Number(openPlayerLoan.principal));
+      const owed = loanOwed(principal, Number(openPlayerLoan.rate));
+      const interestNeed = Math.max(0, owed - principal) + 2500;
+      if (spendable(cash) >= interestNeed) {
+        const dueAt = new Date(Date.now() + Number(openPlayerLoan.hours) * 3600 * 1000);
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [r.id, principal]);
+        await client.query(
+          "UPDATE loans SET borrower_character=$2, status='active', due_at=$3 WHERE id=$1",
+          [openPlayerLoan.id, r.id, dueAt],
+        );
+        await client.query(
+          'INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+          [uid(), r.id, 'cash', principal, 'loan:take', openPlayerLoan.lender_character],
+        );
+        await notify(client, openPlayerLoan.lender_character, 'loan_taken', {
+          by: 'a local operator', principal, collateral: false, pledgedOmr: 0,
+        }).catch(() => {});
+        return 'borrowed';
+      }
+    }
+  }
+
   // 2. THE SHYLOCK — a SECURED offer. Residents never call collectLoan, so an unsecured NPC loan
   //    would be free money for a defaulter; requiring collateral worth MORE than the debt means the
   //    audited grace-forfeit sweep seizes a car worth more than they borrowed. Recourse without
@@ -892,8 +946,60 @@ export async function residentAct(client, r) {
  * resident under a player's boot doesn't carry on trading as if nothing happened. One transaction
  * per resident: a poison row can never starve the rest.
  */
+export async function settleResidentBorrowerLoans(pool) {
+  const dueRows = (await pool.query(
+    `SELECT l.id, l.borrower_character, l.lender_character
+       FROM loans l
+       JOIN characters b ON b.id = l.borrower_character AND b.alive AND b.is_npc
+       JOIN characters s ON s.id = l.lender_character AND s.alive
+      WHERE l.status = 'active'
+        AND l.due_at <= $1
+      ORDER BY l.due_at ASC
+      LIMIT 4`,
+    [new Date(Date.now() + 4 * 3600_000)],
+  )).rows;
+  let repaid = 0;
+  for (const row of dueRows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const [firstId, secondId] = [row.borrower_character, row.lender_character].sort();
+      const first = (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
+      const second = firstId === secondId ? first
+        : (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
+      const borrower = first?.id === row.borrower_character ? first : second;
+      const lender = first?.id === row.lender_character ? first : second;
+      if (!borrower || !lender) { await client.query('COMMIT'); continue; }
+      const loan = (await client.query("SELECT * FROM loans WHERE id=$1 AND status='active' FOR UPDATE", [row.id])).rows[0];
+      if (!loan || loan.borrower_character !== borrower.id || loan.lender_character !== lender.id) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const owed = loanOwed(loan.principal, loan.rate);
+      if (Number(borrower.cash) < owed) { await client.query('COMMIT'); continue; }
+      const vig = loanVig(owed), toLender = owed - vig;
+      await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [borrower.id, owed]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
+      await client.query("UPDATE loans SET status='repaid' WHERE id=$1", [loan.id]);
+      if (loan.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [loan.collateral_car]);
+      await ledger(client, { characterId: borrower.id, currency: 'cash', amount: -owed, reason: 'loan:repay', counterparty: lender.id });
+      await ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:repay', counterparty: borrower.id });
+      await payVig(client, ledger, vig);
+      await notify(client, lender.id, 'loan_repaid', { by: 'a local operator', amount: toLender }).catch(() => {});
+      await client.query('COMMIT');
+      repaid++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return repaid;
+}
+
 export async function runResidentBehaviour(pool) {
   const out = { acted: 0, actions: {} };
+  await settleResidentBorrowerLoans(pool);
   const selection = await pool.connect();
   let turn;
   try {

@@ -1078,6 +1078,26 @@ export async function buildServer({ nativeGarageService } = {}) {
     reply.type('text/html; charset=utf-8');
     return reply.send(Cards.beefPage(d, baseUrl, clip(req.query.ref || nameA)));
   });
+  app.get('/card/rivalry/:a/:b', async (req, reply) => {
+    const wantPng = req.params.b.endsWith('.png');
+    const nameB = clip(wantPng ? req.params.b.slice(0, -4) : req.params.b);
+    const nameA = clip(req.params.a);
+    const ref = clip(req.query.ref || nameA);
+    const d = await Cards.rivalryDossier(pool, nameA, nameB);
+    const svg = Cards.rivalryCard(d, ref);
+    if (wantPng) {
+      const png = await renderPng(svg);
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=300'); return reply.send(png); }
+    }
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=300');
+    return reply.send(svg);
+  });
+  app.get('/rivalry/:a/:b', async (req, reply) => {
+    const nameA = clip(req.params.a), nameB = clip(req.params.b);
+    const d = await Cards.rivalryDossier(pool, nameA, nameB);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Cards.rivalryPage(d, baseUrl, clip(req.query.ref || nameA)));
+  });
   app.get('/warrant/:id', async (req, reply) => {
     const id = clip(req.params.id);
     const w = await Syndicate.warrantDossier(pool, id);
@@ -1934,6 +1954,8 @@ export async function buildServer({ nativeGarageService } = {}) {
     const { puzzle } = await G.readCharacter(pool, req.user.sub, (ch, client) => jobTaskPuzzle(ch, req.query, client));
     return { puzzle };
   });
+  app.post('/v1/train', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => G.train(ch, req.body?.stat, client, h, { reps: req.body?.reps })));
   app.post('/v1/train/:stat', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => G.train(ch, req.params.stat, client, h)));
   // THE REGIMEN — the expanded gym: five disciplines on the SAME train_at clock + NPC trainer drills
@@ -1989,6 +2011,8 @@ export async function buildServer({ nativeGarageService } = {}) {
   // ── M2: garage (§7.5) ──
   app.post('/v1/garage/boost', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.boostCar(ch, client, h)));
+  app.post('/v1/cars/batch', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => E.batchCars(ch, { action: req.body?.action }, client, h)));
   app.post('/v1/garage/:carId/melt', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.meltCar(ch, req.params.carId, client, h)));
   app.post('/v1/garage/:carId/repair', { preHandler: auth }, async (req) =>
@@ -2118,6 +2142,18 @@ export async function buildServer({ nativeGarageService } = {}) {
   // M8: $OMR tribute — any member pools tokens into the family reserve (feeds the seal ladder).
   app.post('/v1/gangs/tribute/omr', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.tributeOmr(ch, req.body?.amount, client, h)));
+  app.post('/v1/gangs/stipend/cash', { preHandler: auth }, async (req) => {
+    const targetId = req.body?.characterId ? String(req.body.characterId) : null;
+    const amount = req.body?.amount;
+    const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
+    if (!meRow) throw new G.GameError('no_character', 'No living street.');
+    const recipientId = targetId || meRow.id;
+    if (recipientId === meRow.id) {
+      return G.withCharacter(pool, req.user.sub, (ch, client, h) => S.distributeCashStipend(ch, ch, amount, client, h));
+    }
+    return G.withTwoCharacters(pool, req.user.sub, recipientId, (ch, recipient, client, h) =>
+      S.distributeCashStipend(ch, recipient, amount, client, h), { meet: false });
+  });
   app.post('/v1/gangs/stipend', { preHandler: auth }, async (req) => {
     const targetId = req.body?.characterId ? String(req.body.characterId) : null;
     const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
@@ -2488,6 +2524,10 @@ export async function buildServer({ nativeGarageService } = {}) {
     return G.withTwoCharacters(pool, req.user.sub, owner.character_id, (ch, victim, client, h) =>
       Business.takeoverBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
   });
+  app.get('/v1/business/directory', { preHandler: auth }, async (req) => {
+    const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id || null;
+    return Business.businessDirectory(pool, cid);
+  });
   app.get('/v1/business', { preHandler: auth }, async (req) => {
     const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
     return { businesses: cid ? await Business.businessesOf(pool, cid) : [] };
@@ -2728,8 +2768,16 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client) => Syndicate.clearUnderworldWill(ch, client)));
   app.get('/v1/syndicate/retainers', { preHandler: auth }, async (req) =>
     Syndicate.retainerBoard(pool, req.user.sub));
-  app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.postAgentRetainer(ch, req.body || {}, client, h)));
+  app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req) => {
+    const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.postAgentRetainer(ch, req.body || {}, client, h));
+    if (res?.ok && res?.id) {
+      await Syndicate.emitAgentWakeup(pool, {
+        topic: 'retainer.opened',
+        payload: { retainerId: res.id, duty: res.dutyId, district: res.districtId, reward: res.reward, batches: res.batches },
+      }, G.bus).catch(() => {});
+    }
+    return res;
+  });
   app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
   app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req) =>
@@ -2744,13 +2792,88 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.takeFlashpointSurge(ch, client, h)));
   app.post('/v1/syndicate/cellblock', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.workCellblockAngle(ch, client, h)));
+  app.post('/v1/syndicate/city-intel', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.claimCityIntelAdvantage(ch, { sourceId: req.body?.sourceId }, client, h)));
+  app.get('/v1/agent/events', { preHandler: auth }, async (req) =>
+    Syndicate.readAgentEvents(pool, req.user.sub, {
+      after: req.query?.after,
+      limit: req.query?.limit ? Number(req.query.limit) : 50,
+      topics: req.query?.topics,
+    }));
+  app.get('/v1/agent/events/stream', { preHandler: auth, exposeHeadRoute: false }, async (req, reply) => {
+    const wantsSse = String(req.headers.accept || '').includes('text/event-stream')
+      || String(req.query?.stream || '') === '1';
+    if (!wantsSse) {
+      return reply.code(400).send({
+        error: 'sse_accept_required',
+        message: 'Send Accept: text/event-stream or ?stream=1 to open an SSE wakeup stream.',
+      });
+    }
+    const initial = await Syndicate.readAgentEvents(pool, req.user.sub, {
+      after: req.query?.after,
+      limit: 25,
+      topics: req.query?.topics,
+    });
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    });
+    let cursor = initial.nextCursor;
+    let closed = false;
+    const writeEvent = (ev) => {
+      if (closed || res.writableEnded) return;
+      res.write(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
+    };
+    res.write(': ready\n\n');
+    for (const ev of initial.events) writeEvent(ev);
+    let draining = false;
+    const drain = async () => {
+      if (closed || draining || res.writableEnded) return;
+      draining = true;
+      try {
+        const page = await Syndicate.readAgentEvents(pool, req.user.sub, {
+          after: cursor,
+          limit: 25,
+          topics: req.query?.topics,
+        });
+        cursor = page.nextCursor;
+        for (const ev of page.events) writeEvent(ev);
+      } catch { /* stream closed or cursor error */ }
+      finally { draining = false; }
+    };
+    const onWake = (msg) => {
+      if (!msg?.accountId || msg.accountId === req.user.sub) void drain();
+    };
+    G.bus.on('agent:wakeup', onWake);
+    const hb = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(`: heartbeat ${Date.now()}\n\n`);
+    }, 25000);
+    hb.unref?.();
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(hb);
+      G.bus.off('agent:wakeup', onWake);
+    };
+    req.raw.on('close', cleanup);
+    res.on('close', cleanup);
+  });
+  app.post('/v1/agent/webhooks', { preHandler: auth }, async (req) =>
+    Syndicate.registerAgentWebhook(pool, req.user.sub, {
+      url: req.body?.url,
+      topics: req.body?.topics,
+      secret: req.body?.secret,
+    }));
 
   app.get('/v1/wire', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Wire.wireBoard(ch, client, h)));
   app.post('/v1/wire/tap/:targetId', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.placeTap(ch, req.params.targetId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.placeTap(ch, req.params.targetId, client, h, { currency: req.body?.currency })));
   app.post('/v1/wire/sweep', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.sweepBugs(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.sweepBugs(ch, client, h, { currency: req.body?.currency })));
   app.post('/v1/wire/subscribe', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.subscribeWire(ch, req.body?.tier, client, h)));
   // Wire step five: THE STANDING WATCH — auto-renewed taps (enroll/cancel; the worker keeps them live)
@@ -3178,6 +3301,23 @@ export async function buildServer({ nativeGarageService } = {}) {
         if (action.path === '/v1/streets/manhunt/evade') return Syndicate.evadeManhunt(ch, client, h);
         if (action.path === '/v1/streets/manhunt/decoy') return Syndicate.armManhuntDecoy(ch, client, h);
         if (action.path === '/v1/syndicate/rico/clear') return Syndicate.clearRicoExposure(ch, action.body?.mode, client, h);
+        if (action.path === '/v1/safehouse') return S.enterSafehouse(ch, client, h);
+        if (action.path === '/v1/heist') return W.heist(ch, client, h);
+        if (action.path === '/v1/territory/upkeep') return Territory.payTerritoryUpkeep(ch, client, h);
+        if (action.path.startsWith('/v1/armory/gun/') && action.path.endsWith('/equip'))
+          return E.equipGun(ch, tail('/v1/armory/gun/').replace(/\/equip$/, ''), client, h);
+        if (action.path.startsWith('/v1/armory/vest/'))
+          return E.buyVest(ch, tail('/v1/armory/vest/'), client, h);
+        if (action.path === '/v1/law/bribe') return Law.bribe(ch, client, h);
+        if (action.path === '/v1/law/retainer') return Law.retainer(ch, client, h);
+        if (action.path === '/v1/law/plea') return Law.plea(ch, client, h);
+        if (action.path.startsWith('/v1/port/boat/'))
+          return Port.buyBoat(ch, tail('/v1/port/boat/'), client, h);
+        if (action.path.startsWith('/v1/port/run/'))
+          return Port.launchRun(ch, tail('/v1/port/run/'), action.body?.route, !!action.body?.escort, client, h);
+        if (action.path.startsWith('/v1/port/collect/'))
+          return Port.collectRun(ch, tail('/v1/port/collect/'), action.body?.precursors ? { precursors: true } : !!action.body?.warehouse, client, h);
+        if (action.path === '/v1/port/fence') return Port.fenceContraband(ch, client, h);
         throw new G.GameError('unsupported_agent_action', 'Unsupported empire growth action path.');
       }
       case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
@@ -3381,7 +3521,9 @@ export async function buildServer({ nativeGarageService } = {}) {
       { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon })));
   app.post('/v1/gangs/contract/:targetId/:kind/cancel', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.cancelFamilyContract(ch, req.params.targetId, req.params.kind, client, h)));
-  // M7 Phase 4: bodyguards — list yourself for hire; hire a listed guard (two-party, ledgered transfer).
+  // M7 Phase 4: bodyguards — list yourself for hire; hire a listed guard (two-party, ledgered transfer); read active board.
+  app.get('/v1/bodyguards', { preHandler: auth }, async (req) =>
+    G.readCharacter(pool, req.user.sub, (ch, client) => S.bodyguardBoard(client, ch.id)));
   app.post('/v1/bodyguard/offer', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.offerBodyguard(ch, req.body?.price, client, h)));
   app.post('/v1/bodyguard/hire/:guardId', { preHandler: auth }, async (req) =>
@@ -3403,8 +3545,20 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => V.buyFoundation(ch, client, h)));
   app.post('/v1/gangs/charter/:id', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.chooseCharter(ch, req.params.id, client, h)));
-  app.post('/v1/streets/:targetId/search', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.startSearch(ch, req.params.targetId, client, h)));
+  app.post('/v1/streets/:targetId/search', { preHandler: auth }, async (req) => {
+    const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) => S.startSearch(ch, req.params.targetId, client, h));
+    if (res?.ok) {
+      const targetRow = (await pool.query('SELECT account_id FROM characters WHERE id=$1 AND alive', [req.params.targetId])).rows[0];
+      if (targetRow?.account_id) {
+        await Syndicate.emitAgentWakeup(pool, {
+          accountId: targetRow.account_id,
+          topic: 'manhunt.tail_detected',
+          payload: { warning: 'active_tail' },
+        }, G.bus).catch(() => {});
+      }
+    }
+    return res;
+  });
   app.delete('/v1/streets/search', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.callOffSearch(ch, client, h)));
   app.post('/v1/streets/:targetId/fire', { preHandler: auth }, async (req) => {
@@ -3751,6 +3905,8 @@ export async function buildServer({ nativeGarageService } = {}) {
     return G.withTwoCharacters(pool, req.user.sub, call.npc_character, (ch, npc, client, h) =>
       Contacts.fulfillCall(ch, npc, client, h));
   });
+  app.post('/v1/call/decline', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client) => Contacts.declineCall(ch, client)));
   // THE FAVOR (step two) — the PLAYER-posted call. Single-party throughout: the pay is escrowed on
   // the row at post, so a runner never locks the poster's character (no two-party lock surface).
   app.get('/v1/favors', { preHandler: auth }, async (req) =>
@@ -4005,7 +4161,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/secrets', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client) => Secrets.secretsBoard(ch, client)));
   app.post('/v1/wire/dig/:targetId', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Secrets.digSecret(ch, req.params.targetId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Secrets.digSecret(ch, req.params.targetId, client, h, { currency: req.body?.currency })));
   app.post('/v1/secrets/:id/extort', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Secrets.extortSecret(ch, req.params.id, req.body?.demand, client, h)));
   // the mark pays the hush — two-party (the holder is the counterparty); the holder is resolved

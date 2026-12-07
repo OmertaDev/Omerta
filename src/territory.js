@@ -216,8 +216,16 @@ export async function collectTerritory(ch, client, h) {
   // (fines don't reduce it). Each fine was already ledgered `territory:raid` inside resolveTerritoryRaid.
   await client.query('UPDATE gangs SET treasury = treasury + $2 - $3, territory_earned = territory_earned + $2 WHERE id=$1', [h.owned.gangId, total, fines]);
   if (total > 0) await h.ledger(client, { currency: 'cash', amount: total, reason: 'territory:income', counterparty: h.owned.gangId });
+  let kickback = 0;
+  if (total > 0) {
+    kickback = Math.floor(total * 0.15);
+    if (kickback > 0) {
+      ch.cash = Number(ch.cash) + kickback;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: kickback, reason: 'territory:kickback', counterparty: h.owned.gangId });
+    }
+  }
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + total - fines;
-  return { ok: true, collect: 'territory', collected: total, rackets: rackets.length, ...(cold ? { cold } : {}), ...(raids.length ? { raided: raids } : {}) };
+  return { ok: true, collect: 'territory', collected: total, kickback, rackets: rackets.length, ...(cold ? { cold } : {}), ...(raids.length ? { raided: raids } : {}) };
 }
 
 // PAY THE PAD (recurring sinks) — a boss/underboss settles the upkeep owed on every operation the

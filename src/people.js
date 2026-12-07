@@ -23,7 +23,7 @@
 //     carry amounts), and nothing here pierces anonymity — the $OMR peek/trace stay the piercers.
 import { GameError } from './game.js';
 import { marriageOf } from './dynasty.js';
-import { FLASHPOINT, flashpointOf } from './rules.js';
+import { FLASHPOINT, flashpointOf, levelOf } from './rules.js';
 import { vouchCounts } from './vouch.js';
 import { hasContact } from './contacts.js';
 import { playerIntelMap } from './playerintel.js';
@@ -238,6 +238,8 @@ export async function paperBoard(client, ch) {
   const awaySeconds = Math.floor((now - since.getTime()) / 1000);
   const pendingBusinesses = Number(bizCountRow?.n || 0);
   const retainersDone = Number(retainerRow?.n || 0);
+  const lvl = levelOf(Number(ch.respect || 0));
+  const surgePay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
   return {
     awaySeconds,
     // fresh = there is a paper worth printing: a real absence AND something in it
@@ -247,7 +249,7 @@ export async function paperBoard(client, ch) {
     pendingBusinesses,
     readyBatch,
     retainersDone,
-    flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, cashMult: FLASHPOINT.CRIME_CASH_MULT || 1.25 } : null,
+    flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, surgePay, tipBonusPct: Math.round(FLASHPOINT.INSIDE_TIP_BONUS_P * 100) } : null,
   };
 }
 // folding the paper stamps the mark — an explicit act, never a side effect of reading

@@ -16,7 +16,7 @@
 // $OMR). The Law only DRAINS — it's the counterweight to the Risk-to-Earn faucets. All numbers are
 // founder sign-off levers (ground rule #1).
 import crypto from 'node:crypto';
-import { GameError, ledger, rngLog, notify, track, bus } from './game.js';
+import { GameError, ledger, rngLog, notify, track, bus, npcTier } from './game.js';
 import { bumpHonor } from './honor.js';
 import { LAW, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
          cityEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, usd } from './rules.js';
@@ -73,7 +73,7 @@ export function lawBoard(ch, h) {
     convictionOdds: indicted ? Math.round(bustProbOf(ch, Date.now(), foundationTier) * 100) : null,
     forfeitRate: LAW.FORFEIT_RATE,
     plea: indicted ? { forfeitRate: LAW.PLEA_FORFEIT_RATE, jailSeconds: LAW.PLEA_JAIL_S } : null,
-    jury: { bought: !!ch.jury_bought, cost: LAW.JURY_COST_OMR, cuts: LAW.JURY_BUST_MULT },
+    jury: { bought: !!ch.jury_bought, cost: LAW.JURY_COST_OMR, cashCost: 75000, fixerTier: npcTier(h, 'fixer'), fixerStandingGoal: 3, cuts: LAW.JURY_BUST_MULT },
     // Phase 4 — the informant path
     rat: !!acct.rat,
     witpro: { active: witproActive(ch),
@@ -201,10 +201,23 @@ export async function plea(ch, client, h) {
   return { ok: true, forfeited: total, jailSeconds: LAW.PLEA_JAIL_S };
 }
 
-// ── Phase 3 — buy the jury (a $OMR sink that cuts conviction odds once) ──
-export async function buyJury(ch, client, h) {
+// ── Phase 3 — buy the jury (a $OMR sink, or $75,000 cash at Fixer T3, that cuts conviction odds once) ──
+const JURY_CASH_COST = 75000;
+export async function buyJury(ch, client, h, opts = {}) {
+  const useCash = opts?.currency === 'cash';
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No trial to fix.');
   if (ch.jury_bought) throw new GameError('done', 'The jury is already seen to.');
+  if (useCash) {
+    if (npcTier(h, 'fixer') < 3)
+      throw new GameError('standing', 'Cash juror tampering takes Fixer tier 3 underworld standing — earn her trust or reach the box with $OMR.');
+    if (Number(ch.cash) < JURY_CASH_COST)
+      throw new GameError('cash', `Reaching a juror through the Fixer runs ${usd(JURY_CASH_COST)} in pocket cash.`);
+    ch.cash = Number(ch.cash) - JURY_CASH_COST;
+    ch.jury_bought = true;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [JURY_CASH_COST]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -JURY_CASH_COST, reason: 'law:jury' });
+    return { ok: true, spent: 0, cashSpent: JURY_CASH_COST, convictionOdds: Math.round(bustProbOf(ch, Date.now(), appliedFoundationTier(ch, h)) * 100) };
+  }
   const acct = h.acct;
   if (Number(acct.omr) < LAW.JURY_COST_OMR) throw new GameError('omr', `Reaching the jury costs ${LAW.JURY_COST_OMR} $OMR.`);
   acct.omr = Number(acct.omr) - LAW.JURY_COST_OMR;
