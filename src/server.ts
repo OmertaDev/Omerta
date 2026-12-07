@@ -178,11 +178,12 @@ import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          RANKS,
          cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft,
          foundationOf, foundationBustMult, foundationBleedMult, CHARTERS, familyCharterOf, FAMILY_CHARTER, FOUNDATION, LAW, WIRE, STORE, PASS, PATRON, BONDS, SPEAKEASY, BOXING, RARITY,
-         RACKETS, ASSETS, MISSIONS, GANG_SEALS, VANITY, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, territoryRankOf, syndicateOf, TERRITORY_TYPES, TERRITORY_RACKETS,
+         RACKETS, ASSETS, MARKET, MISSIONS, GANG_SEALS, VANITY, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, territoryRankOf, syndicateOf, TERRITORY_TYPES, TERRITORY_RACKETS,
          worldNpcOf, liberationCost, RACES, PORT, CASINO, rollStats, feudTierOf, STABLE, NOTORIETY, MAP, DISTRICT_ADJ, districtNeighbours,
          TAX, withdrawTaxBps,
          HONOR, DIPLOMACY, SOV, CAMPAIGNS, CAMPAIGN_MIN_STANDING, MARRIAGE, SOLDIERS, SECRETS, KITCHEN, RACKET_EMPIRE, OPERATIONS, BUSINESS_EMPIRE, PACING, MASTERY,
-         PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, REGIMEN, HUSTLE, CAREER, RIVALS,
+         PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, PATH_STARTER_KIT, REGIMEN, HUSTLE, CAREER, RIVALS,
+         FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS,
          CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, jailed, hospitalized, GOODS_MIN_LVL } from './rules.ts';
 import { readFileSync, readdirSync, createReadStream, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -1645,8 +1646,36 @@ export async function buildServer() {
     travelCost: CONSTANTS.TRAVEL_COST,
     stats: ['muscle', 'cunning', 'speed'],
     paths: PATHS,
+    pathFirstCost: CONSTANTS.PATH_FIRST_COST,
+    pathStarterKit: Object.fromEntries(Object.entries(PATH_STARTER_KIT).map(([pid, gid]: DomainValue) => {
+      const g = MARKET.find((m: DomainValue) => m.id === gid);
+      return [pid, g ? { id: g.id, name: g.name, stat: g.stat, boost: g.boost } : { id: gid, name: gid, stat: null, boost: 0 }];
+    })),
     pathFx: { matrix: PATH_FX, xpHome: PATH_XP_HOME, xpRival: PATH_XP_RIVAL,
       switchCdSeconds: Math.round(PATH_SWITCH_CD_MS / 1000) },
+    firstSessionGrace: {
+      earlyMaxLvl: FIRST_SESSION_GRACE.STREET_CD_EARLY_MAX_LVL,
+      midMaxLvl: FIRST_SESSION_GRACE.STREET_CD_MID_MAX_LVL,
+      streetCdEarlySeconds: Math.round(FIRST_SESSION_GRACE.STREET_CD_EARLY_MS / 1000),
+      streetCdMidSeconds: Math.round(FIRST_SESSION_GRACE.STREET_CD_MID_MS / 1000),
+      trainCdEarlySeconds: Math.round(FIRST_SESSION_GRACE.TRAIN_CD_MS / 1000),
+      initiationMissionCdSeconds: Math.round(FIRST_SESSION_GRACE.MISSION_CD_MS / 1000),
+      noJailMaxLvl: FIRST_SESSION_GRACE.NO_JAIL_MAX_LVL,
+      rookieBailMaxLvl: FIRST_SESSION_GRACE.ROOKIE_BAIL_MAX_LVL,
+    },
+    crimeStreak: {
+      hotAt: CRIME_STREAK.HOT_AT,
+      fireAt: CRIME_STREAK.FIRE_AT,
+      hotCashMult: CRIME_STREAK.HOT_CASH_MULT,
+      hotRepBonus: CRIME_STREAK.HOT_REP_BONUS,
+      fireCashMult: CRIME_STREAK.FIRE_CASH_MULT,
+      fireRepBonus: CRIME_STREAK.FIRE_REP_BONUS,
+    },
+    socialBoosts: Object.values(SOCIAL_BOOSTS).map((b: DomainValue) => ({
+      id: b.id, name: b.name, desc: b.desc,
+      durationMinutes: Math.round(b.durationMs / 60000),
+      oncePerAccount: !!b.oncePerAccount, maxLevel: b.maxLevel || null,
+    })),
     share: { gameUrl: SOCIAL_GAME_URL, xHandle: SOCIAL_X_HANDLE }, // brag-on-X: prefilled intents carry the player's name as a referral code
     emission: { faucet: null, note: 'No $OMR is minted in game. Every $OMR in the city was bought or taken.' },
     made: { omr: MADE.OMR, days: Math.round(MADE.MS / 86400000), estateTier: MADE.ESTATE_TIER,
@@ -2112,6 +2141,8 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.takeFlashpointSurge(ch, client, h)));
   app.post('/v1/syndicate/cellblock', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.workCellblockAngle(ch, client, h)));
+  app.post('/v1/syndicate/rookie-bail', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.useRookieBail(ch, client, h)));
   app.post('/v1/syndicate/city-intel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.claimCityIntelAdvantage(ch, { sourceId: req.body?.sourceId }, client, h)));
   app.get('/v1/classifieds', { preHandler: auth }, async (req: DomainValue) =>
@@ -3401,11 +3432,13 @@ export async function buildServer() {
   app.post('/v1/onboard/:taskId/claim', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimOnboard(ch, req.params.taskId, client, h)));
   app.get('/v1/social', { preHandler: auth }, async (req: DomainValue) => {
-    const me = (await pool.query('SELECT id, name FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
+    const me = (await pool.query('SELECT id, name, respect, path FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
     return W.socialBoard(pool, req.user.sub, me);
   });
   app.post('/v1/social/:taskId/claim', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimSocial(ch, req.params.taskId, req.body?.proof, client, h)));
+  app.post('/v1/social/boost/:kind', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimSocialBoost(ch, req.params.kind, req.body?.proof, client, h)));
   app.post('/v1/wallet', { preHandler: auth }, async () => {
     throw new G.GameError('use_siwe', 'Wallet linking moved to sign-in-with-Ethereum: call POST /v1/wallet/challenge, sign it, then POST /v1/wallet/verify.');
   });

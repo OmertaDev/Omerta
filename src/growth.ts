@@ -1,12 +1,13 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // M4 — growth systems: paths, the Daily Score, missions, daily contracts, and
-import { GameError, cleanText, assignedSoldier, soldierResult, bumpMastery, masteryFx, gainRespect } from './game.ts';
+import { GameError, cleanText, assignedSoldier, soldierResult, bumpMastery, masteryFx, gainRespect, activeBoostOf, activateCharacterBoost } from './game.ts';
 import { soldierFxOf, SOLDIERS, PATH_SWITCH_CD_MS, referralXpBonus, CAPO, capoPerksOf, effectiveCapoRecruits, usd , coolLeft, coolWait } from './rules.ts';
 import {
-  PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, socialShareUrl, SOCIAL_LINKS,
+  PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, SOCIAL_BOOSTS, PATH_STARTER_KIT,
+  FIRST_SESSION_GRACE, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, MARKET, GUNS, socialShareUrl, SOCIAL_LINKS,
   levelOf, dayOf, dailyJobsOf, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
   hash01, hitmanRankOf, honorTierOf, jailed, IDENTITY } from './rules.ts';
-import { verifySocial, verifyPostUp, verifyLegacyPostUp, normalizeSocialPostProof,
+import { verifySocial, verifyPostUp, verifyLegacyPostUp, verifyGrowthTweet, normalizeSocialPostProof,
   normalizeLegacySocialPostProof, requireLinkedXIdentity,
   socialProviders, socialTaskAvailable, throttleXCheck } from './verify.ts';
 import { spendOmr } from './vanity.ts';
@@ -17,7 +18,7 @@ import { missionPuzzle, taskPuzzleContext } from './task-puzzle-jobs.ts';
 import { consumeTaskPuzzle } from './task-puzzles.ts';
 import { deterministicRefCode, resolveReferralCode } from './syndicate.ts';
 
-// ── PATHS (§5.1): first pick $10,000 at level ≥5; switching burns PATH_SWITCH_OMR ──
+// ── PATHS (§5.1): first pick free at level ≥5 (+ starter kit & Path Debut overdrive); switching burns PATH_SWITCH_OMR ──
 export async function choosePath(ch: CharacterRecord, pathId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const pt = PATHS.find((x: DomainValue) => x.id === pathId);
   if (!pt) throw new GameError('bad_path', `Pick a real career: ${PATHS.map((x: DomainValue) => x.name).join(', ')}.`);
@@ -26,10 +27,13 @@ export async function choosePath(ch: CharacterRecord, pathId: DomainValue, clien
   const pathCool = ch.path ? coolLeft(new Date(ch.path_at).getTime() + PATH_SWITCH_CD_MS) : 0;
   if (pathCool)
     throw new GameError('cooldown', `You can change your Path again in ${coolWait(pathCool)}.`, { cooldownSeconds: pathCool });
-  if (!ch.path) {
-    if (Number(ch.cash) < CONSTANTS.PATH_FIRST_COST) throw new GameError('cash', `Declaring a path costs ${usd(CONSTANTS.PATH_FIRST_COST)}.`);
-    ch.cash = Number(ch.cash) - CONSTANTS.PATH_FIRST_COST;
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -CONSTANTS.PATH_FIRST_COST, reason: `path:${pathId}` });
+  const firstPick = !ch.path;
+  if (firstPick) {
+    if (CONSTANTS.PATH_FIRST_COST > 0) {
+      if (Number(ch.cash) < CONSTANTS.PATH_FIRST_COST) throw new GameError('cash', `Declaring a path costs ${usd(CONSTANTS.PATH_FIRST_COST)}.`);
+      ch.cash = Number(ch.cash) - CONSTANTS.PATH_FIRST_COST;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -CONSTANTS.PATH_FIRST_COST, reason: `path:${pathId}` });
+    }
   } else {
     if (Number(h.acct.omr) < CONSTANTS.PATH_SWITCH_OMR) throw new GameError('omr', `Changing careers costs ${CONSTANTS.PATH_SWITCH_OMR} $OMR.`);
     h.acct.omr = Number(h.acct.omr) - CONSTANTS.PATH_SWITCH_OMR;
@@ -37,7 +41,34 @@ export async function choosePath(ch: CharacterRecord, pathId: DomainValue, clien
   }
   ch.path = pathId;
   await client.query('UPDATE characters SET path_at=now() WHERE id=$1', [ch.id]);
-  return { ok: true, path: pathId, name: pt.name };
+  let starterGear: DomainValue = null;
+  let boostRes: DomainValue = null;
+  if (firstPick) {
+    const kitId = PATH_STARTER_KIT[pathId];
+    if (kitId && await takeAccountDailyClaim(client, h.accountId, 0, 'path-starter', 'kit')) {
+      const ins = await client.query(
+        'INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+        [h.accountId, kitId],
+      );
+      if (ins.rowCount > 0) {
+        const gearObj = MARKET.find((m: DomainValue) => m.id === kitId);
+        if (!h.owned.gear.includes(kitId)) h.owned.gear.push(kitId);
+        h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
+        starterGear = gearObj ? { id: gearObj.id, name: gearObj.name, stat: gearObj.stat, boost: gearObj.boost } : { id: kitId, name: kitId };
+      }
+    }
+    if (!h.acct?.agent_flag) {
+      boostRes = await activateCharacterBoost(client, ch, 'path_debut', h);
+    }
+  }
+  return {
+    ok: true,
+    path: pathId,
+    name: pt.name,
+    firstPick,
+    ...(starterGear ? { starterGear } : {}),
+    ...(boostRes ? { boost: boostRes.boost, nerveGained: boostRes.nerveGained, ...(boostRes.bonusItem ? { bonusItem: boostRes.bonusItem } : {}) } : {}),
+  };
 }
 
 export async function respec(ch: CharacterRecord, alloc: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
@@ -109,7 +140,7 @@ export async function heist(ch: CharacterRecord, client: PoolClientLike, h: Acti
     nextScoreSeconds: Math.ceil(cdMs / 1000) };
 }
 
-export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owned: DomainValue = {}) {
+export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owned: DomainValue = {}, opts: DomainValue = {}) {
   const equippedGear = Array.isArray(owned.equippedGear) ? owned.equippedGear : activeGearOf(owned.gear || [], ch.gear_loadout, 3);
   const eff = (s: DomainValue) => effStat(ch[s], s, owned.assets || [], equippedGear);
   const gunFp = gunObjOf(ch.gun)?.fp || 0;
@@ -122,9 +153,10 @@ export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owne
     .map(([k, v]: DomainValue) => ({ k, need: v, got: have(k) }))
     .filter((s: DomainValue) => s.got < s.need);
   const lvl = levelOf(Number(ch.respect));
-  const cooldownMs = process.env.MISSION_CD_MS != null
+  const isInitiation = !opts.isAgent && FIRST_SESSION_GRACE.INITIATION_MISSION_IDS.includes(mission.id);
+  const cooldownMs = process.env.MISSION_CD_MS !== undefined
     ? Number(process.env.MISSION_CD_MS)
-    : (lvl <= 10 ? 5 * 60 * 1000 : PACING.MISSION_CD_MS);
+    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : (lvl <= 10 ? 5 * 60 * 1000 : PACING.MISSION_CD_MS));
   const cooldownSeconds = cooldownMs > 0 ? coolLeft(ch.mission_at) : 0;
   return { available: missing.length === 0 && !cooldownSeconds, missing, cooldownSeconds, cooldownMs };
 }
@@ -135,7 +167,7 @@ export async function doMission(ch: CharacterRecord, missionId: DomainValue, cli
   if (!m) throw new GameError('bad_mission', 'No such job on the books.');
   const done = (await client.query('SELECT 1 FROM missions_done WHERE character_id=$1 AND mission_id=$2', [ch.id, missionId])).rows.length;
   if (done) throw new GameError('done', 'That chapter is closed.');
-  const { missing: short, cooldownMs: missionCd, cooldownSeconds: missionCool } = missionReadiness(ch, m, h.owned);
+  const { missing: short, cooldownMs: missionCd, cooldownSeconds: missionCool } = missionReadiness(ch, m, h.owned, { isAgent: !!h.acct?.agent_flag });
   const label: DomainValue = { lvl: 'level', fp: 'a gun with', trade: 'trade reputation' };
   if (short.length) {
     const parts = short.map(({ k, need, got }: DomainValue) =>
@@ -175,8 +207,24 @@ export async function doMission(ch: CharacterRecord, missionId: DomainValue, cli
       }
     }
   }
+  let starterGun: DomainValue = null;
+  if (missionId === 'm1' && !h.owned.guns.includes('lastresort')) {
+    const gIns = await client.query(
+      "INSERT INTO character_guns (character_id, gun_id) VALUES ($1, 'lastresort') ON CONFLICT DO NOTHING",
+      [ch.id],
+    );
+    if (gIns.rowCount > 0) {
+      h.owned.guns.push('lastresort');
+      if (!ch.gun) ch.gun = 'lastresort';
+      const gObj = GUNS.find((g: DomainValue) => g.id === 'lastresort');
+      starterGun = gObj
+        ? { id: gObj.id, name: gObj.name, fp: gObj.fp, equipped: ch.gun === 'lastresort' }
+        : { id: 'lastresort', name: "Rusty .25 'Last Resort'", fp: 3, equipped: ch.gun === 'lastresort' };
+    }
+  }
   return { ok: true, mission: { id: m.id, name: m.name },
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
+    ...(starterGun ? { starterGun } : {}),
     reward: { ...m.reward, respect: missionRep, omr: omrPaid, mintCredit: creditPaid }, title: m.title || null,
     nextMissionSeconds: missionCd > 0 ? Math.ceil(missionCd / 1000) : 0 };
 }
@@ -720,6 +768,8 @@ async function socialLegacyProofBridgeOpen(client: PoolClientLike) {
   return !!marker && Date.now() < new Date(marker.applied_at).getTime() + SOCIAL_PENDING_TTL;
 }
 
+const CLAIMABLE_SOCIAL_BOOSTS = ['debut', 'buzz', 'brag'];
+
 export async function socialBoard(pool: DomainValue, accountId: DomainValue, ch: DomainValue) {
   const day = dayOf();
   const rows = accountId
@@ -727,22 +777,121 @@ export async function socialBoard(pool: DomainValue, accountId: DomainValue, ch:
         'SELECT task_id, day, posted_at, paid FROM social_claims WHERE account_id=$1 AND (day=$2 OR (NOT paid AND posted_at > $3))',
         [accountId, day, new Date(Date.now() - SOCIAL_PENDING_TTL)])).rows
     : [];
+  const ap = accountId
+    ? (await pool.query('SELECT agent_flag, ref_code FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {}
+    : {};
+  const boostClaimRows = accountId
+    ? (await pool.query(
+        "SELECT day, claim_id FROM account_daily_claims WHERE account_id=$1 AND scope='social-boost' AND day IN (0, $2)",
+        [accountId, day])).rows
+    : [];
+  const boostClaims = new Set(boostClaimRows.map((r: DomainValue) => `${Number(r.day)}:${r.claim_id}`));
+  const tacRow = ch?.id
+    ? (await pool.query(
+        'SELECT buzz_kind, buzz_until, buzz_cd_mult, buzz_rep_mult, buzz_cash_mult, buzz_success_bonus, buzz_jobs_left, buzz_nerve_mult FROM character_tactical_state WHERE actor_id=$1',
+        [String(ch.id)])).rows[0]
+    : null;
+  const activeBoost = tacRow ? activeBoostOf({
+    buzzKind: tacRow.buzz_kind,
+    buzzUntil: tacRow.buzz_until,
+    cdMult: tacRow.buzz_cd_mult,
+    repMult: tacRow.buzz_rep_mult,
+    cashMult: tacRow.buzz_cash_mult,
+    successBonus: tacRow.buzz_success_bonus,
+    nerveMult: tacRow.buzz_nerve_mult,
+    jobsLeft: tacRow.buzz_jobs_left,
+  }) : null;
   const code = ch?.name || '';
+  const lvl = ch && ch.respect !== undefined ? levelOf(Number(ch.respect || 0)) : 1;
+  const pathName = ch?.path ? (PATHS.find((p: DomainValue) => p.id === ch.path)?.name || '') : '';
   const mature = socialMatureMs();
+  const enabled = socialRewardsLive();
+  const isAgent = !!ap.agent_flag;
   const tasks = SOCIAL_TASKS.TASKS.map((t: DomainValue) => {
     const pend = rows.filter((r: DomainValue) => r.task_id === t.id && !r.paid)
       .sort((a: DomainValue, b: DomainValue) => new Date(b.posted_at).getTime() - new Date(a.posted_at).getTime())[0];
     const paidToday = rows.some((r: DomainValue) => r.task_id === t.id && Number(r.day) === day && r.paid);
     const age = pend ? Date.now() - new Date(pend.posted_at).getTime() : 0;
     const state = paidToday ? 'claimed' : pend ? (age >= mature ? 'ready' : 'pending') : 'todo';
-    return { id: t.id, name: t.name, desc: t.desc, cash: SOCIAL_TASKS.CASH,
+    return { id: t.id, name: t.name, desc: t.desc, cash: SOCIAL_TASKS.CASH, crates: SOCIAL_TASKS.STANDING_CRATE,
       claimed: paidToday, state,
       matureSeconds: state === 'pending' ? Math.ceil((mature - age) / 1000) : 0,
       share: socialShareUrl(t.kind, code) };
   });
-  return { enabled: socialRewardsLive(), code, cash: SOCIAL_TASKS.CASH, allBonus: SOCIAL_TASKS.ALL_BONUS,
+  const boosts = CLAIMABLE_SOCIAL_BOOSTS.map((kind) => {
+    const spec = SOCIAL_BOOSTS[kind];
+    const claimKey = spec.oncePerAccount ? `0:${kind}` : `${day}:${kind}`;
+    const claimed = boostClaims.has(claimKey);
+    const levelOk = !spec.maxLevel || lvl <= spec.maxLevel;
+    const eligible = enabled && !isAgent && !claimed && levelOk;
+    return {
+      id: spec.id,
+      name: spec.name,
+      desc: spec.desc,
+      durationMinutes: Math.round(spec.durationMs / 60000),
+      oncePerAccount: !!spec.oncePerAccount,
+      maxLevel: spec.maxLevel || null,
+      claimed,
+      eligible,
+      share: socialShareUrl(kind, code, { pathName }),
+    };
+  });
+  return { enabled, code, cash: SOCIAL_TASKS.CASH, standingCrate: SOCIAL_TASKS.STANDING_CRATE, allBonus: SOCIAL_TASKS.ALL_BONUS,
     matureHours: Math.round(mature / 360000) / 10,
-    tasks, allDone: tasks.length > 0 && tasks.every((t: DomainValue) => t.claimed) };
+    tasks, boosts, activeBoost, allDone: tasks.length > 0 && tasks.every((t: DomainValue) => t.claimed) };
+}
+
+export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, proof: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (!socialRewardsLive()) throw new GameError('social_off', 'Word-of-mouth boosts are not active on this server yet. You can still share the game.');
+  if (h.acct.agent_flag) throw new GameError('agent', "Agent accounts don't earn word-of-mouth boosts.");
+  const boostId = String(kind || '');
+  if (!CLAIMABLE_SOCIAL_BOOSTS.includes(boostId)) throw new GameError('bad_boost', 'Unknown social boost.');
+  const spec = SOCIAL_BOOSTS[boostId];
+  const lvl = levelOf(Number(ch.respect || 0));
+  if (spec.maxLevel && lvl > spec.maxLevel) {
+    throw new GameError('level', `${spec.name} is for newcomers up to level ${spec.maxLevel}.`);
+  }
+  const claimDay = spec.oncePerAccount ? 0 : dayOf();
+  const existing = (await client.query(
+    `SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='social-boost' AND claim_id=$3`,
+    [h.accountId, claimDay, boostId],
+  )).rowCount > 0;
+  if (existing) {
+    throw new GameError('claimed', spec.oncePerAccount
+      ? `You already claimed ${spec.name}.`
+      : `You already claimed ${spec.name} today. Try again tomorrow.`);
+  }
+  const live = (process.env.SOCIAL_VERIFY_MODE || 'off') === 'live';
+  const cleanProof = cleanText(proof).slice(0, 300);
+  if (live) {
+    const normalized = normalizeSocialPostProof(cleanProof);
+    if (!normalized) throw new GameError('need_proof', 'Paste the link to your X post so we can verify it.');
+    if (await socialProofWasUsed(client, normalized)) {
+      throw new GameError('proof_used', 'That X post has already earned a social reward.');
+    }
+    await throttleXCheck(client, h.accountId, 'post', h.pool);
+    const refCode = h.acct?.ref_code || deterministicRefCode(h.accountId);
+    await verifyGrowthTweet(cleanProof, {
+      client,
+      accountId: h.accountId,
+      characterName: ch.name,
+      refCode,
+      xHandle: SOCIAL_X_HANDLE,
+      gameUrl: SOCIAL_GAME_URL,
+    });
+    const receiptAccount = socialProofReceiptAccount(normalized);
+    if (!await takeAccountDailyClaim(client, receiptAccount, SOCIAL_PROOF_EPOCH, SOCIAL_PROOF_SCOPE, SOCIAL_PROOF_CLAIM)) {
+      throw new GameError('proof_used', 'That X post has already earned a social reward.');
+    }
+  }
+  if (!await takeAccountDailyClaim(client, h.accountId, claimDay, 'social-boost', boostId)) {
+    throw new GameError('claimed', spec.oncePerAccount
+      ? `You already claimed ${spec.name}.`
+      : `You already claimed ${spec.name} today. Try again tomorrow.`);
+  }
+  const res = await activateCharacterBoost(client, ch, boostId, h);
+  await h.track(client, h.accountId, 'social_boost', { kind: boostId, proof: cleanProof || null });
+  return { ok: true, kind: 'social_boost', boostKind: boostId, ...res };
 }
 
 export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proof: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -804,11 +953,16 @@ export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proo
       'SELECT task_id FROM social_claims WHERE account_id=$1 AND day=$2 AND paid', [h.accountId, pend.day])).rows.map((r: DomainValue) => r.task_id);
     const allDone = SOCIAL_TASKS.TASKS.every((x: DomainValue) => paidIds.includes(x.id));
     const cash = SOCIAL_TASKS.CASH + (allDone ? SOCIAL_TASKS.ALL_BONUS : 0);
+    const crates = SOCIAL_TASKS.STANDING_CRATE || 0;
     ch.cash = Number(ch.cash) + cash;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: `social:${taskId}` });
+    if (crates > 0) {
+      ch.cb = Number(ch.cb || 0) + crates;
+      await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: `social:${taskId}:cb` });
+    }
     await h.track(client, h.accountId, 'social_task', { task: taskId, allDone,
       proof: cleanText(settlementProof).slice(0, 300) });
-    return { ok: true, kind: 'social', task: taskId, cash, allDone };
+    return { ok: true, kind: 'social', task: taskId, cash, crates, allDone };
   }
   const dup = await client.query('SELECT 1 FROM social_claims WHERE account_id=$1 AND day=$2 AND task_id=$3', [h.accountId, day, taskId]);
   if (dup.rowCount) throw new GameError('claimed', 'You have already submitted this task today. Try again tomorrow.');

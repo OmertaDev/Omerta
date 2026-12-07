@@ -334,7 +334,7 @@ ${nav()}
   <section class="result-footer" aria-labelledby="result-cta-title">
     <p class="section-label">CHOOSE YOUR PATH IN-GAME</p>
     <h2 id="result-cta-title">${esc(path.promise)}</h2>
-    <p>Choose a Path in-game at level ${PATH_SELECTION_RULES.unlockLevel} for ${money(PATH_SELECTION_RULES.firstPickCash)} cash. Switching costs ${PATH_SELECTION_RULES.switchOmr} $OMR and starts a ${days(PATH_SELECTION_RULES.switchCooldownMs)}-day cooldown. Read the full rules before choosing.</p>
+    <p>Choose a Path in-game at level ${PATH_SELECTION_RULES.unlockLevel} ${Number(PATH_SELECTION_RULES.firstPickCash) > 0 ? `for ${money(PATH_SELECTION_RULES.firstPickCash)} cash` : 'for free'}. Switching costs ${PATH_SELECTION_RULES.switchOmr} $OMR and starts a ${days(PATH_SELECTION_RULES.switchCooldownMs)}-day cooldown. Read the full rules before choosing.</p>
     <div class="path-actions">
       <a class="path-button" data-path-cta="play" href="${path.links.play}">Play as a guest</a>
       <a class="path-button path-button--quiet" data-path-cta="codex" href="${path.links.codex}">Read Path rules</a>

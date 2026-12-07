@@ -123,12 +123,12 @@ try {
 
   // ── PILLAR 4: Rookie Pacing, Diner Coffee, Second Wind, Daily Reroll & Cash Stat Respec ──
   {
-    // 5m rookie mission cooldown at L1-10
+    // Rookie mission cooldown at L1-10 (initiation m1-m4 is 0s, later rookie jobs <= 5m)
     await pool.query('UPDATE characters SET energy = 50, nerve = 15, muscle = GREATEST(muscle, 5), cunning = GREATEST(cunning, 5), speed = GREATEST(speed, 5) WHERE id = $1', [rookie.character.id]);
     const m1 = await req('POST', '/v1/missions/m1', rookie.token, {});
     assert.equal(m1.status, 200, JSON.stringify(m1.json));
     const meAfterM1 = (await req('GET', '/v1/me', rookie.token)).json.character;
-    assert.ok(meAfterM1.missionSeconds > 0 && meAfterM1.missionSeconds <= 305, `Rookie mission cd should be <= 5m, got ${meAfterM1.missionSeconds}s`);
+    assert.ok(meAfterM1.missionSeconds >= 0 && meAfterM1.missionSeconds <= 305, `Rookie mission cd should be <= 5m, got ${meAfterM1.missionSeconds}s`);
 
     // Diner Coffee ($400 -> +20 en, +4 nv, 2/day)
     await grantCash(rookie.character.id, 2000);
@@ -638,8 +638,10 @@ try {
     assert.equal(JSON.stringify(turnRes.json).includes('"whiskey"'), false, 'AgentTurn never references phantom whiskey good');
     assert.equal(JSON.stringify(turnRes.json).includes('"furs"'), false, 'AgentTurn never references phantom furs good');
 
-    const mq = await runMarqueePromoter(pool, { force: true });
-    assert.ok(mq && typeof mq === 'object', '60s Marquee Auto-Promoter runs cleanly');
+    for (const slotOverride of [0, 1, 2, 3]) {
+      const mq = await runMarqueePromoter(pool, { force: true, slotOverride });
+      assert.ok(mq && typeof mq === 'object', `60s Marquee Auto-Promoter runs cleanly on slot ${slotOverride}`);
+    }
 
     const ha = await runHouseAgents(pool, { force: true });
     assert.ok(ha && typeof ha === 'object', '40-system House Agent liquidity loop runs cleanly');

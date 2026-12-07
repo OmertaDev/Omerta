@@ -56,7 +56,8 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
     ? 1 + capoPerksOf(effectiveCapoRecruits(acct.capo_recruits, acct.capo_recruits_at, now.getTime())).regenBonusBps / 10000
     : 1;
   ch.energy = Math.min(maxEnergy, Number(ch.energy) + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * capoRegenMult * dtMin); // Runner+ regen bump
-  const nerveRate = (PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0)) * capoRegenMult; // Capo (L80) regen bump
+  const boostNerveMult = Number.isFinite(Number(ctx.nerveRegenMult)) && Number(ctx.nerveRegenMult) > 0 ? Number(ctx.nerveRegenMult) : 1;
+  const nerveRate = (PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0)) * capoRegenMult * boostNerveMult; // Capo (L80) + Crew Momentum regen bump
   ch.nerve = Math.min(maxNerve, Number(ch.nerve) + nerveRate * ((dtMs + cathedralBonusMs * PACING.CATHEDRAL_NERVE_BONUS) / 60000));
   ch.health = Math.min(100, Number(ch.health) + 20 * dtMin);
 

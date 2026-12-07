@@ -528,7 +528,7 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
 
 export async function runMarqueePromoter(
   pool: DbPool,
-  { force = false, settleOnly = false }: DomainValue = {},
+  { force = false, settleOnly = false, slotOverride = null }: DomainValue = {},
 ) {
   const boxing = await Boxing.sweepMainEvents(pool);
   const poker = await Casino.sweepTournaments(pool);
@@ -584,7 +584,9 @@ export async function runMarqueePromoter(
 
   let promoted: string | null = null;
   if (!hasGp && !hasBoxing && !hasPoker && !hasStakes) {
-    const slot = Math.floor(nowDate.getUTCMinutes() / 15);
+    const slot = slotOverride !== null && slotOverride !== undefined
+      ? Number(slotOverride)
+      : Math.floor(nowDate.getUTCMinutes() / 15);
     const rotation = slot === 0
       ? ['grandprix', 'boxing', 'poker', 'stakes']
       : slot === 1
@@ -623,7 +625,7 @@ export async function runMarqueePromoter(
               AND f.bout_limit IS NOT NULL
               AND (f.injured_until IS NULL OR f.injured_until < $1)
               AND (f.booked_until IS NULL OR f.booked_until < $1)
-              AND (f.fought_at IS NULL OR f.fought_at < $2)
+              AND (f.exhib_at IS NULL OR f.exhib_at < $2)
               AND (c.jail_until IS NULL OR c.jail_until < $1)
               AND (c.hosp_until IS NULL OR c.hosp_until < $1)
             ORDER BY c.cash DESC, f.id ASC LIMIT 8`,

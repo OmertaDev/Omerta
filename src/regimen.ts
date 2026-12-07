@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE REGIMEN — the expanded training system (omerta-training-expansion-design.md,
-import { REGIMEN, UNDERWORLD, PACING, disciplineLvlOf, drillOf, dayOf, jailed, npcOf , coolLeft, coolWait } from './rules.ts';
+import { REGIMEN, UNDERWORLD, PACING, FIRST_SESSION_GRACE, levelOf, disciplineLvlOf, drillOf, dayOf, jailed, npcOf , coolLeft, coolWait } from './rules.ts';
 import { GameError } from './game.ts';
 
 const DISC_IDS = REGIMEN.DISCIPLINES.map((d: DomainValue) => d.id);
@@ -24,7 +24,10 @@ export async function trainDiscipline(ch: CharacterRecord, id: DomainValue, clie
   }
   const energyCost = REGIMEN.ENERGY * setReps;
   if (Number(ch.energy) < energyCost) throw new GameError('energy', 'Too tired to train.');
-  const baseCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
+  const lvl = levelOf(Number(ch.respect || 0));
+  const rookieGymCd = !h.acct?.agent_flag && lvl <= FIRST_SESSION_GRACE.TRAIN_CD_MAX_LVL
+    ? FIRST_SESSION_GRACE.TRAIN_CD_MS : PACING.TRAIN_CD_MS;
+  const baseCd = Number(process.env.TRAIN_CD_MS ?? rookieGymCd);
   const gymCool = baseCd > 0 ? coolLeft(ch.train_at) : 0;
   if (gymCool)
     throw new GameError('cooldown', `The body needs a minute. Back to the gym in ${coolWait(gymCool)}.`, { cooldownSeconds: gymCool });
