@@ -85,7 +85,8 @@ export async function cook(ch, drugId, qty, client, h) {
   await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -crates, reason: `cook:${drugId}` });
   // TRADES perk (chemistry): a schooled cook runs the burner faster — pacing only; throughput
   // is still nerve-bounded at the corner, so the sim-signed deal curve is untouched
-  const doneAt = new Date(Date.now() + Math.round(k.mins * CONSTANTS.COOK_MULT * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000); // §9: demo mins × 12 · PATHS v2 — the Wheel's no-patience handicap rides here
+  const tierCookScale = ({ bathtub: 4 / 12, cellar: 6 / 12, basement: 8 / 12, facility: 10 / 12, cathedral: 1 })[k.id] ?? 1;
+  const doneAt = new Date(Date.now() + Math.max(60000, Math.round(k.mins * CONSTANTS.COOK_MULT * tierCookScale * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000)); // tier-scaled cook clock (40m Bathtub → 9h Cathedral)
   const id = uid();
   await client.query('INSERT INTO batches (id, character_id, drug_id, qty, done_at) VALUES ($1,$2,$3,$4,$5)',
     [id, ch.id, drugId, n, doneAt]);

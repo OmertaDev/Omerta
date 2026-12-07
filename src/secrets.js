@@ -12,7 +12,7 @@
 // held); the worker's deadline sweep locks the mark's char row before the meter write.
 import crypto from 'node:crypto';
 import { GameError, bus, notify } from './game.js';
-import { SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, usd , coolLeft, coolWait } from './rules.js';
+import { SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, safeHoused, usd , coolLeft, coolWait } from './rules.js';
 import { spendOmr } from './vanity.js';
 import { requireKnownPlayer } from './playerintel.js';
 
@@ -34,12 +34,27 @@ async function juiciestSecret(client, target) {
   return null;
 }
 
-export async function digSecret(ch, targetId, client, h) {
+const DIG_CASH_COST = 25000;
+const DIG_CASH_NERVE = 5;
+const DIG_CASH_HEAT = 4;
+
+export async function digSecret(ch, targetId, client, h, opts = {}) {
+  const useCash = opts?.currency === 'cash';
   if (targetId === ch.id) throw new GameError('self', 'You know where your own bodies are buried.');
   await requireKnownPlayer(client, ch, targetId);
   const target = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!target) throw new GameError('gone', 'No such mark on the street.');
   if (target.account_id === ch.account_id) throw new GameError('self', 'Same house, same secrets.');
+  if (useCash) {
+    if (jailed(ch)) throw new GameError('jailed', 'No working a gumshoe trash-run from lockup.');
+    if (safeHoused(ch)) throw new GameError('safe', 'Come out of hiding before working the alleys in person.');
+    if (target.loc !== ch.loc)
+      throw new GameError('local_only', 'Street trash-runs only work when you and the mark share a district — hunt locally or pay $OMR on the Wire.');
+    if (Number(ch.nerve) < DIG_CASH_NERVE)
+      throw new GameError('nerve', `Rifling a mark's alleys in person takes ${DIG_CASH_NERVE} nerve.`);
+    if (Number(ch.cash) < DIG_CASH_COST)
+      throw new GameError('cash', `Paying off the night janitor runs ${usd(DIG_CASH_COST)} in pocket cash.`);
+  }
   const held = (await client.query(
     'SELECT target_account FROM secrets WHERE holder_character=$1 AND expires_at > now()', [ch.id])).rows;
   if (held.length >= SECRETS.MAX_HELD)
@@ -52,9 +67,18 @@ export async function digSecret(ch, targetId, client, h) {
   if (digCool)
     throw new GameError('cooldown', `You just went through their trash — ${coolWait(digCool)} before the next dig.`, { cooldownSeconds: digCool });
   // the shovel burns win or lose (the npchit-fee posture); rank discount + spymaster credit apply
-  const ops = await spyOps(client, ch.account_id);
-  const cost = intelCost(SECRETS.DIG_OMR, ops);
-  await spendOmr(client, h, cost, 'intel:dig');
+  let cost = 0;
+  if (useCash) {
+    ch.cash = Number(ch.cash) - DIG_CASH_COST;
+    ch.nerve = Number(ch.nerve) - DIG_CASH_NERVE;
+    ch.heat = Math.min(100, Number(ch.heat || 0) + DIG_CASH_HEAT);
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [DIG_CASH_COST]);
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -DIG_CASH_COST, reason: 'secret:dig' });
+  } else {
+    const ops = await spyOps(client, ch.account_id);
+    cost = intelCost(SECRETS.DIG_OMR, ops);
+    await spendOmr(client, h, cost, 'intel:dig');
+  }
   await client.query(
     `INSERT INTO digs (character_id, target_account, at) VALUES ($1,$2,now())
        ON CONFLICT (character_id, target_account) DO UPDATE SET at=now()`, [ch.id, target.account_id]);
@@ -64,13 +88,14 @@ export async function digSecret(ch, targetId, client, h) {
   // deterministic — the dig finds the mark's REAL dirt (or disinfo hides it); the audit row records
   // the outcome, not a roll (roll 0 = no randomness decided this — the AUDIT LOW-2 hygiene fix)
   await h.rngLog(client, ch.id, 'secret:dig', 0, kind ? `dug ${kind} on ${target.name} (deterministic)` : `nothing on ${target.name} (deterministic)`);
-  if (!kind) return { ok: true, found: false, spent: cost };
+  if (!kind) return { ok: true, found: false, spent: cost, ...(useCash ? { cashSpent: DIG_CASH_COST } : {}) };
   const id = uid();
   await client.query(
     `INSERT INTO secrets (id, holder_character, target_account, target_name, kind, expires_at)
      VALUES ($1,$2,$3,$4,$5,$6)`, [id, ch.id, target.account_id, target.name, kind, new Date(Date.now() + SECRETS.TTL_MS)]);
   return { ok: true, found: true, id, kind, kindName: secretKindOf(kind).name,
     hushCap: secretKindOf(kind).hushCap, on: target.name, spent: cost,
+    ...(useCash ? { cashSpent: DIG_CASH_COST } : {}),
     ttlSeconds: Math.round(SECRETS.TTL_MS / 1000) };
 }
 
@@ -148,7 +173,7 @@ export async function secretsBoard(ch, client) {
     // windowHours is what the extortion card quotes as the deadline. /v1/rules also publishes it,
     // but the Wire tab reads it off THIS board — and got undefined, so it rendered a hardcoded 24
     // and would have gone on saying "24h" whatever EXTORT_WINDOW_MS was retuned to.
-    digOmr: SECRETS.DIG_OMR, maxHeld: SECRETS.MAX_HELD, windowHours: SECRETS.EXTORT_WINDOW_MS / 3600e3,
+    digOmr: SECRETS.DIG_OMR, digCash: DIG_CASH_COST, maxHeld: SECRETS.MAX_HELD, windowHours: SECRETS.EXTORT_WINDOW_MS / 3600e3,
     kinds: Object.fromEntries(Object.entries(SECRETS.KINDS).map(([id, k]) => [id, { name: k.name, hushCap: k.hushCap, exposeHeat: k.exposeHeat }])),
     held: held.map((s) => ({
       id: s.id, on: s.target_name, kind: s.kind, kindName: secretKindOf(s.kind)?.name || s.kind,

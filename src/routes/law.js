@@ -19,7 +19,7 @@ export function register(app, { pool, auth }) {
     app.post('/v1/law/plea', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Law.plea(ch, client, h)));
     app.post('/v1/law/jury', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Law.buyJury(ch, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Law.buyJury(ch, client, h, { currency: req.body?.currency })));
     app.post('/v1/law/trial', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Law.demandTrial(ch, client, h)));
     app.post('/v1/law/witpro', { preHandler: auth }, async (req) =>

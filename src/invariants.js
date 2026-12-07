@@ -112,7 +112,7 @@ const KNOWN_REASONS = {
     // SECRETS: the hush payment is the audited taxed two-party transfer (mark −demand w/ character_id,
     // holder +98% w/ character_id — check (a) reconciles; the 1% tax rides the non-§10.4 street_tax
     // pool, the 1% dev is off-ledger — the bodyguard/speakeasy-round mechanism)
-    'secret:',
+    'secret:', 'intel:',
     // THE MEGAPROJECT: `megaproject:cash` — a character_id'd cash BURN into the monument
     // (check (a) reconciles it per character; nothing is ever paid back out — no faucet)
     'megaproject:',
@@ -304,8 +304,9 @@ async function collectLedgerChecks(pool, activationPolicy) {
   // treasury (a FAUCET, character_id NULL, counterparty=gang — the world:tribute twin; family:raid loot
   // is character_id'd and rides the per-character cash check, so it is NOT double-counted here).
   const familyTributeIn = await sum(pool, "currency='cash' AND reason='family:tribute'");
+  const familyStipendOut = -(await sum(pool, "currency='cash' AND reason='family:stipend'"));
   push('gang treasuries', treasuries,
-    tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
+    tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
 
   // COMMISSION ESCROW (step three): open proposal deposits == posted − refunded − forfeited
   // (the bounty-escrow twin on the chamber's table; a dissolved family's deposit forfeits at settle).

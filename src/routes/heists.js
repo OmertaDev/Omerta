@@ -4,6 +4,7 @@
 // authenticated moves with it; test/routes.js asserts the mounted surface is identical either way.
 import * as G from '../game.js';
 import * as Heists from '../heists.js';
+import * as Syndicate from '../syndicate.js';
 
 export function register(app, { pool, auth }) {
     // CREW HEISTS — THE BIG SCORE: plan, crew up off the board, execute together (or rat).
@@ -21,9 +22,17 @@ export function register(app, { pool, auth }) {
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.leaveHeist(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/fill', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h)));
-    app.post('/v1/heists/:id/standin', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) =>
-        Heists.standInHeist(ch, req.params.id, { role: req.body?.role, openToAgents: req.body?.openToAgents }, client, h)));
+    app.post('/v1/heists/:id/standin', { preHandler: auth }, async (req) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) =>
+        Heists.standInHeist(ch, req.params.id, { role: req.body?.role, openToAgents: req.body?.openToAgents }, client, h));
+      if (res?.openToAgents === true) {
+        await Syndicate.emitAgentWakeup(pool, {
+          topic: 'heist.open_to_agents',
+          payload: { heistId: res.id, job: res.job, name: res.name },
+        }, G.bus).catch(() => {});
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/case', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.caseJob(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req) =>

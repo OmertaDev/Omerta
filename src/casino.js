@@ -206,6 +206,8 @@ export function setFadeLimit(ch, limit) {
   return { ok: true, fadeLimit: v };
 }
 
+const HOUSE_FADE_CAP = 2500;
+
 export async function pvpDice(ch, fader, amount, client, h) {
   if (jailed(ch)) throw new GameError('jailed', 'No dice in lockup — yet.');
   // The ACTOR gate its six siblings enforce (fightBout, raceChallenge, pinkSlipRace, matchRace,
@@ -213,16 +215,17 @@ export async function pvpDice(ch, fader, amount, client, h) {
   // the ward is a place you can still take other people's money from. (red-team F2)
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the back room — see the Doc.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The back room is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
-  if (fader.id === ch.id) throw new GameError('self', "You can't fade your own action."); // defense-in-depth: withTwoCharacters already throws self (one alive char/account) — explicit like every sibling
-  const limit = fader.fade_limit != null ? Math.floor(Number(fader.fade_limit)) : 0;
+  const houseStandin = !fader;
+  if (!houseStandin && fader.id === ch.id) throw new GameError('self', "You can't fade your own action."); // defense-in-depth: withTwoCharacters already throws self (one alive char/account) — explicit like every sibling
+  const limit = houseStandin ? HOUSE_FADE_CAP : (fader.fade_limit != null ? Math.floor(Number(fader.fade_limit)) : 0);
   if (!(limit > 0)) throw new GameError('not_fading', "They're not taking action.");
-  if (jailed(fader) || hospitalized(fader) || fader.loc !== CASINO.DISTRICT)
+  if (!houseStandin && (jailed(fader) || hospitalized(fader) || fader.loc !== CASINO.DISTRICT))
     throw new GameError('unavailable', "They're not at the den right now.");
   const amt = Math.floor(Number(amount));
   if (!(amt >= CASINO.MIN_BET)) throw new GameError('min', `Table minimum is ${usd(CASINO.MIN_BET)}.`);
   if (amt > limit) throw new GameError('limit', `They'll only fade up to ${usd(limit)}.`);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket.');
-  if (Number(fader.cash) < amt) throw new GameError('their_cash', "They can't cover it right now.");
+  if (!houseStandin && Number(fader.cash) < amt) throw new GameError('their_cash', "They can't cover it right now.");
   // MADAME T1 comps the back room too — the challenger's nerve, actor-side like the standing
   if (npcTier(h, 'madame') < 1) {
     if (Number(ch.nerve) < CASINO.DICE_NERVE) throw new GameError('nerve', 'Even dice take nerve.');
@@ -234,6 +237,24 @@ export async function pvpDice(ch, fader, amount, client, h) {
   const win = mine > theirs;
   const pot = amt * 2;
   const rake = Math.ceil(pot * CASINO.PVP_RAKE_BPS / 10000);
+  if (houseStandin) {
+    ch.cash = Number(ch.cash) - amt;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'casino:bet:dice' });
+    await bumpProfit(client, amt);
+    if (win) {
+      const payout = pot - rake;
+      ch.cash = Number(ch.cash) + payout;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: 'casino:win:dice' });
+      await bumpProfit(client, -payout);
+    }
+    await takeHouse(client, h, Math.floor(rake / 2), amt);
+    await bumpVolume(client, amt);
+    if (win) await h.bumpDaily(client, ch.id, 'dice');
+    await bumpStanding(client, h, ch, 'madame', 2, { action: 'fade' });
+    await h.rngLog(client, ch.id, 'casino:pvp:fade_house', mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);
+    await h.track(client, ch.account_id, 'casino', { game: 'pvp', amt, win, houseStandin: true });
+    return { ok: true, game: 'pvp', bet: amt, you: mine, them: theirs, win, rake, net: win ? amt - rake : -amt };
+  }
   const winner = win ? ch : fader, loser = win ? fader : ch;
   loser.cash = Number(loser.cash) - amt;
   winner.cash = Number(winner.cash) + amt - rake; // their own stake never left; net +stake − rake

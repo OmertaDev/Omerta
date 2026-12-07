@@ -5,7 +5,7 @@
 import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf } from './rules.js';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.js';
 import { goodsLiquidityBoard } from './goodsmarket.js';
-import { listContracts } from './social.js';
+import { listContracts, bodyguardBoard } from './social.js';
 import { loanBoard } from './loans.js';
 import { convoyBoard } from './convoy.js';
 import { marketBoard } from './market.js';
@@ -105,7 +105,7 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
     });
   }
 
-  // 4. MARKET — WTB buy orders you could FILL from your trunk (instant cash), + live car auctions.
+  // 4. MARKET — WTB buy orders you could FILL from your trunk (instant cash), + live car auctions + fixed-price good lots.
   const market = await marketBoard(pool);
   for (const l of (market.listings || [])) {
     if (l.kind === 'order') {
@@ -116,7 +116,39 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
         endpoint: `POST /v1/market/${l.id}/fill`,
         note: `WTB ${l.wanted}× ${l.good} @ $${l.unitPrice} at ${l.district} (fill from trunk)`,
       });
+    } else if (l.kind === 'car') {
+      const nextBid = l.bid ? Math.ceil(l.bid * 1.05) : l.price;
+      opportunities.push({
+        type: 'car_auction', reward: null, risk: 'none',
+        action: 'bid', listingId: publicView ? null : l.id,
+        carName: l.car?.name || l.carId || 'car',
+        minBid: nextBid, buyNow: l.buyNow || null, expiresAt: l.expiresAt,
+        endpoint: publicView ? 'POST /v1/market/:id/bid' : `POST /v1/market/${l.id}/bid`,
+        note: `Car auction: ${l.car?.name || 'vehicle'} — next bid $${nextBid}${l.buyNow ? ` (buy-now $${l.buyNow})` : ''}`,
+      });
+    } else if (l.kind === 'good') {
+      opportunities.push({
+        type: 'good_lot', reward: null, risk: 'none',
+        action: 'buy', listingId: publicView ? null : l.id,
+        good: l.good, qty: l.qty, unitPrice: l.price, district: l.district, expiresAt: l.expiresAt,
+        endpoint: publicView ? 'POST /v1/market/:id/buy' : `POST /v1/market/${l.id}/buy`,
+        note: `For sale: ${l.qty}× ${l.good} @ $${l.price}/u at ${l.district}`,
+      });
     }
+  }
+
+  // 4a. BODYGUARDS — listed player/NPC protection contracts open for hire (`GET /v1/bodyguards`).
+  const bgBoard = await bodyguardBoard(pool, ch?.id || null);
+  for (const g of (bgBoard.guards || [])) {
+    if (g.mine) continue;
+    opportunities.push({
+      type: 'bodyguard', reward: null, risk: 'none',
+      action: 'hire', guardId: publicView ? null : g.id,
+      guard: publicView ? 'listed bodyguard' : g.name,
+      price: g.price, hitsAbsorbed: g.hitsAbsorbed, counterDamage: g.counterDamage,
+      endpoint: publicView ? 'POST /v1/bodyguard/hire/:guardId' : `POST /v1/bodyguard/hire/${g.id}`,
+      note: `Bodyguard hire${publicView ? '' : ` (${g.name}, L${g.level})`}: $${g.price} (${g.hitsAbsorbed} hit${g.hitsAbsorbed > 1 ? 's' : ''}${g.counterDamage ? `, ${g.counterDamage} counter-dmg` : ''})`,
+    });
   }
 
   // 4b. RETAINERS — escrowed Syndicate Retainer duties open to autonomous agents (`agent_flag = true`).
@@ -198,6 +230,9 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
       convoys: opportunities.filter((o) => o.type === 'convoy').length,
       loans: opportunities.filter((o) => o.type === 'loan').length,
       orders: opportunities.filter((o) => o.type === 'order').length,
+      carAuctions: opportunities.filter((o) => o.type === 'car_auction').length,
+      goodLots: opportunities.filter((o) => o.type === 'good_lot').length,
+      bodyguards: opportunities.filter((o) => o.type === 'bodyguard').length,
       retainers: opportunities.filter((o) => o.type === 'retainer').length },
     opportunities,
     niches,

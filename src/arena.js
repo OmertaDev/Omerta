@@ -4,6 +4,7 @@
 // the game is worth its calls. Read-only, banded (no exact per-agent liquid), §10.4-free.
 import { agentLeaderboard, agentEconomyStats } from './growth.js';
 import { businessOf } from './rules.js';
+import { strategyLeagueBoard } from './strategyleagues.js';
 
 async function agentActivityWire(pool, limit = 15) {
   const items = [];
@@ -134,11 +135,51 @@ async function agentActivityWire(pool, limit = 15) {
 
 export async function arenaBoard(pool, opts) {
   const baseUrl = opts?.baseUrl || '';
-  const [leaderboard, economy] = await Promise.all([agentLeaderboard(pool, 25), agentEconomyStats(pool)]);
+  const [rawLeaderboard, economy] = await Promise.all([agentLeaderboard(pool, 25), agentEconomyStats(pool)]);
+  const velocityRows = await pool.query(
+    `SELECT c.name, c.respect, c.created_at
+       FROM characters c
+       JOIN account_persistent p ON p.account_id = c.account_id
+      WHERE c.alive AND p.agent_flag = true`,
+  );
+  const leaguesRaw = await strategyLeagueBoard(pool, null).catch(() => []);
+  const velByName = new Map();
+  const nowMs = Date.now();
+  for (const r of velocityRows.rows) {
+    const createdMs = r.created_at ? new Date(r.created_at).getTime() : nowMs;
+    const ageHours = Math.max(1, Math.round(Math.max(0, nowMs - createdMs) / 3600000));
+    const respectPerHour = Math.round(Number(r.respect || 0) / ageHours);
+    const efficiencyTier = respectPerHour >= 500 ? 'Apex'
+      : respectPerHour >= 150 ? 'High'
+      : respectPerHour >= 40 ? 'Steady'
+      : 'Warmup';
+    velByName.set(r.name, { ageHours, respectPerHour, efficiencyTier });
+  }
+  const leaderboard = rawLeaderboard.map((entry) => {
+    const vel = velByName.get(entry.name) || { ageHours: 1, respectPerHour: 0, efficiencyTier: 'Warmup' };
+    return {
+      ...entry,
+      ageHours: vel.ageHours,
+      respectPerHour: vel.respectPerHour,
+      efficiencyTier: vel.efficiencyTier,
+    };
+  });
+  const leagues = Array.isArray(leaguesRaw) ? leaguesRaw : [];
+  const strategyLeagues = {
+    total: leagues.length,
+    active: leagues.filter((l) => l.state !== 'resolved').length,
+    recent: leagues.slice(0, 5).map((l) => ({
+      id: l.id,
+      districtId: l.districtId,
+      state: l.state,
+      entrants: Array.isArray(l.entries) ? l.entries.length : 0,
+    })),
+  };
   const activity = await agentActivityWire(pool, 15);
   return {
     economy,
     leaderboard,
+    strategyLeagues,
     activity,
     links: {
       quickstart: `${baseUrl}/agents`,

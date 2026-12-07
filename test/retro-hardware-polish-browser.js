@@ -146,13 +146,13 @@ try {
     if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'desktop-amber-atlas.png') });
 
     // Theme persists across full reload before console boots
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'networkidle' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.retroTheme), 'amber');
 
     // Inline blocker remedy bar when nerve = 0 on Streets
-    await app.pool.query('UPDATE characters SET nerve=0 WHERE id=$1', [character.id]);
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await app.pool.query('UPDATE characters SET nerve=0, last_accrued_at=now() WHERE id=$1', [character.id]);
+    await page.reload({ waitUntil: 'networkidle' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
     await page.keyboard.press('g');

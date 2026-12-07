@@ -796,7 +796,9 @@ export async function huntWanted(pool) {
       // guard on the mark's row directly (headless — no withCharacter to write it back).
       const guard = await bodyguardAbsorbs(client, h, { id: null }, victim);
       if (guard) {
-        await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+        if (!guard.stillStanding) {
+          await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+        }
         return { kind: 'absorbed' };
       }
       if (Number(victimAcct.respawn_tokens || 0) > 0) { // pre-paid insurance absorbs it

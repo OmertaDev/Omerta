@@ -7,8 +7,8 @@
 // action) — no lock complexity; reads filter expires_at and JOIN to `alive`, so a dead party's wire
 // goes silent, and the worker sweeps expired rows. The layered intel economy: the SUB warns you (a
 // hunter COUNT), a TAP identifies whether a SPECIFIC rival is hunting you, the peek names funders.
-import { GameError, notify, ledger } from './game.js';
-import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits } from './rules.js';
+import { GameError, notify, ledger, npcTier } from './game.js';
+import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, safeHoused, usd } from './rules.js';
 import { spendOmr } from './vanity.js';
 import { recordContact } from './contacts.js';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.js';
@@ -75,12 +75,23 @@ async function tapIntel(client, watcherId, t) {
   };
 }
 
-// POST /v1/wire/tap/:targetId — place (or refresh) a wiretap. A $OMR sink, time-boxed, capped concurrent.
-export async function placeTap(ch, targetId, client, h) {
+const STREET_TAP_CASH = 20000;
+const STREET_TAP_MS = 12 * 3600 * 1000;
+const STREET_SWEEP_CASH = 15000;
+
+// POST /v1/wire/tap/:targetId — place (or refresh) a wiretap. A $OMR sink (or local 12h cash street bug), time-boxed, capped concurrent.
+export async function placeTap(ch, targetId, client, h, opts = {}) {
+  const useCash = opts?.currency === 'cash';
   if (targetId === ch.id) throw new GameError('self', "You don't need a wire to know your own business.");
   await requireKnownPlayer(client, ch, targetId);
-  const t = (await client.query('SELECT id, account_id FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
+  const t = (await client.query('SELECT id, account_id, loc FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
+  if (useCash) {
+    if (jailed(ch)) throw new GameError('jailed', 'No planting a street bug from lockup.');
+    if (safeHoused(ch)) throw new GameError('safe', 'Surface before planting a street bug in person.');
+    if (t.loc !== ch.loc)
+      throw new GameError('local_only', 'A cash street bug has to be planted in person — share a district with the mark, or use $OMR on the Wire.');
+  }
   const ops = await spyOps(client, ch.account_id);            // step four: your spymaster tradecraft
   // THE CAPO'S LICENSE: an agent's minted+retained recruits add standing-wire slots (capability perk)
   const capoRow = (await client.query(
@@ -91,16 +102,25 @@ export async function placeTap(ch, targetId, client, h) {
     'SELECT target_character FROM wiretaps WHERE watcher_character=$1 AND expires_at > now()', [ch.id])).rows.map((r) => r.target_character);
   if (!active.includes(targetId) && active.length >= cap)
     throw new GameError('capped', `You're already running ${cap} wires — pull one before you set another.`);
-  let cost = intelCost(WIRE.TAP_OMR, ops);                     // rank discount (the discounted amount is ledgered)
-  // STREET WAR step two (rival-aware surfaces): tapping a man who WRONGED you costs less — the
-  // rivals ledger records only acts the mark already announced to you, so this discloses nothing;
-  // the DISCOUNTED number is what's burned (the tradecraft-discount discipline). Read-only check.
   const rival = (await client.query(
     'SELECT 1 FROM rival_events WHERE victim_account=$1 AND aggressor_account=$2 LIMIT 1',
     [ch.account_id, t.account_id])).rows.length > 0;
-  if (rival) cost = Math.max(1, Math.floor(cost * RIVALS.WIRE_RIVAL_MULT));
-  await spendOmr(client, h, cost, 'intel:wiretap');
-  const exp = new Date(Date.now() + WIRE.TAP_MS);
+  let cost = 0, cashCost = 0;
+  const tapMs = useCash ? STREET_TAP_MS : WIRE.TAP_MS;
+  if (useCash) {
+    const fixerMult = npcTier(h, 'fixer') >= 2 ? 0.8 : 1;
+    cashCost = Math.max(1000, Math.floor(STREET_TAP_CASH * fixerMult * (rival ? RIVALS.WIRE_RIVAL_MULT : 1)));
+    if (Number(ch.cash) < cashCost)
+      throw new GameError('cash', `Planting a local street bug runs ${usd(cashCost)} in pocket cash.`);
+    ch.cash = Number(ch.cash) - cashCost;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashCost]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cashCost, reason: 'intel:wiretap' });
+  } else {
+    cost = intelCost(WIRE.TAP_OMR, ops);                     // rank discount (the discounted amount is ledgered)
+    if (rival) cost = Math.max(1, Math.floor(cost * RIVALS.WIRE_RIVAL_MULT));
+    await spendOmr(client, h, cost, 'intel:wiretap');
+  }
+  const exp = new Date(Date.now() + tapMs);
   // reset the watchdog alert flags on a place/refresh — a fresh surveillance gives fresh alerts
   const upd = await client.query('UPDATE wiretaps SET expires_at=$3, created_at=now(), alerted_hunt=false, alerted_wanted=false, alerted_indicted=false WHERE watcher_character=$1 AND target_character=$2', [ch.id, targetId, exp]);
   if (!upd.rowCount) await client.query('INSERT INTO wiretaps (watcher_character, target_character, expires_at) VALUES ($1,$2,$3)', [ch.id, targetId, exp]);
@@ -111,17 +131,32 @@ export async function placeTap(ch, targetId, client, h) {
   // intel earns the line ONE-WAY (they don't get yours). Best-effort, never blocks the tap.
   await recordContact(client, ch.account_id, t.account_id, 'intel');
   await h.track(client, ch.account_id, 'wiretap', { target: targetId });
-  return { ok: true, target: targetId, spent: cost, rivalDiscount: rival, expiresSeconds: Math.ceil(WIRE.TAP_MS / 1000) };
+  return { ok: true, target: targetId, spent: cost, ...(useCash ? { cashSpent: cashCost } : {}),
+    rivalDiscount: rival, expiresSeconds: Math.ceil(tapMs / 1000) };
 }
 
-// POST /v1/wire/sweep — sweep your lines clean of bugs. A $OMR sink; FREE (uncharged) when you're clean.
-export async function sweepBugs(ch, client, h) {
+// POST /v1/wire/sweep — sweep your lines clean of bugs. A $OMR sink (or cash technician sweep); FREE (uncharged) when you're clean.
+export async function sweepBugs(ch, client, h, opts = {}) {
+  const useCash = opts?.currency === 'cash';
   // count only LIVE watchers' bugs (join alive — parity with the huntersCount threat read, so a dead
   // surveiller's un-swept row isn't a phantom bug the victim pays to clear)
   const bugs = Number((await client.query(
     `SELECT COUNT(*) n FROM wiretaps w JOIN characters c ON c.id = w.watcher_character AND c.alive
        WHERE w.target_character=$1 AND w.expires_at > now()`, [ch.id])).rows[0].n);
-  if (bugs === 0) return { ok: true, bugsFound: 0, clean: true, spent: 0 }; // nothing to sweep — no charge (the peek precedent)
+  if (bugs === 0) return { ok: true, bugsFound: 0, clean: true, spent: 0, ...(useCash ? { cashSpent: 0 } : {}) }; // nothing to sweep — no charge (the peek precedent)
+  if (useCash) {
+    if (jailed(ch)) throw new GameError('jailed', 'No hiring a line technician from lockup.');
+    const cashCost = Math.floor(STREET_SWEEP_CASH * (npcTier(h, 'fixer') >= 2 ? 0.8 : 1));
+    if (Number(ch.cash) < cashCost)
+      throw new GameError('cash', `Hiring a street technician to sweep your lines runs ${usd(cashCost)}.`);
+    ch.cash = Number(ch.cash) - cashCost;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashCost]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cashCost, reason: 'intel:sweep' });
+    await client.query('DELETE FROM wiretaps WHERE target_character=$1', [ch.id]);
+    await bumpIntelOps(client, ch.account_id);
+    await h.track(client, ch.account_id, 'wire_sweep', { bugs });
+    return { ok: true, spent: 0, cashSpent: cashCost, bugsFound: bugs };
+  }
   await spendOmr(client, h, WIRE.SWEEP_OMR, 'intel:sweep');
   await client.query('DELETE FROM wiretaps WHERE target_character=$1', [ch.id]);
   await bumpIntelOps(client, ch.account_id);
@@ -344,6 +379,11 @@ export async function wireBoard(ch, client, h) {
     watchSlots: tierCfg ? tierCfg.watchSlots : 0, watches,
     // step four: intel-read costs are the DISCOUNTED (rank-adjusted) prices; defensive/sub costs are flat
     costs: { tap: intelCost(WIRE.TAP_OMR, ops), sweep: WIRE.SWEEP_OMR, sub: WIRE.SUB_OMR, trace: WIRE.TRACE_OMR, dossier: intelCost(WIRE.DOSSIER_OMR, ops), disinfo: WIRE.DISINFO_OMR, informant: intelCost(WIRE.INFORMANT_OMR, ops) },
+    cashCosts: {
+      tap: Math.floor(STREET_TAP_CASH * (npcTier(h, 'fixer') >= 2 ? 0.8 : 1)),
+      sweep: Math.floor(STREET_SWEEP_CASH * (npcTier(h, 'fixer') >= 2 ? 0.8 : 1)),
+      tapHours: STREET_TAP_MS / 3600000,
+    },
     tapMax: WIRE.TAP_MAX + perks.tapBonus + capoPerk.tapBonus, informantMax: WIRE.INFORMANT_MAX,
     spymaster: { ops, rank: spyRankOf(ops).name, tapBonus: perks.tapBonus, discountBps: perks.discountBps },
     // step four THE WATCHDOG: a subscriber gets pushed 'wire_alert' notifications when a tapped mark turns hot

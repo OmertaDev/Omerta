@@ -7,7 +7,7 @@
 // there. Import from '../social.js' — it re-exports this package's public surface unchanged.
 import { GameError, bus, ledger } from '../game.js';
 import { assertItemTransaction, itemTransactionIdentity, poisonItemTransaction } from '../items.js';
-import { M3, CONSTANTS, COMMISSION, HONOR, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.js';
+import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.js';
 import { activeDecree } from '../commission.js';
 import { isMadDog } from '../honor.js';
 import { fire, npcHit } from './combat.js';
@@ -149,31 +149,71 @@ export async function hireBodyguard(ch, guard, client, h) {
 // `attacker` is the shooter (fire) or the paying client (npcHit): if the victim's own guard is
 // behind the attempt, they simply step aside — the bodyguard turning on you is the oldest move
 // in the book, and it means the contract was never protection at all.
+export async function bodyguardBoard(pool, viewerId = null) {
+  const rows = (await pool.query(
+    `SELECT id, name, respect, path, is_npc, guard_price, health
+       FROM characters
+      WHERE alive AND guard_price IS NOT NULL AND guard_price > 0
+        AND (hosp_until IS NULL OR hosp_until <= now())
+        AND (jail_until IS NULL OR jail_until <= now())
+      ORDER BY guard_price ASC, respect DESC, id ASC
+      LIMIT 40`,
+  )).rows;
+  return {
+    windowHours: M3.BODYGUARD_MS / 3600000,
+    minPrice: M3.BODYGUARD_MIN_PRICE,
+    guards: rows.map((r) => {
+      const lvl = levelOf(Number(r.respect || 0));
+      const enforcer = !r.is_npc && lvl >= 25 && r.path === 'gun';
+      const remainingHits = enforcer ? (Number(r.health || 0) > 55 ? 2 : 1) : 1;
+      return {
+        id: r.id,
+        name: r.name,
+        level: lvl,
+        path: r.path || null,
+        isNpc: !!r.is_npc,
+        price: Math.floor(Number(r.guard_price)),
+        hitsAbsorbed: remainingHits,
+        counterDamage: enforcer ? 20 : 0,
+        mine: viewerId ? r.id === viewerId : false,
+      };
+    }),
+  };
+}
+
 export async function bodyguardAbsorbs(client, h, attacker, victim) {
   if (!victim.guarded_by || !victim.guarded_until || new Date(victim.guarded_until) <= new Date()) return null;
   if (victim.guarded_by === attacker.id) return null; // the betrayal
-  // (red-team R11) The guard is a THIRD character (never a locked party — not the attacker by the
-  // betrayal check, not the victim who can't self-guard), and it was READ here UNLOCKED then written —
-  // so a guard shared across principals could absorb N simultaneous cross-victim hits for a SINGLE
-  // hospitalization (both concurrent hits saw them un-hospitalized before either committed). Claim the
-  // guard ATOMICALLY instead: the conditional UPDATE takes the guard row lock (the same lock the final
-  // write already took — no NEW lock/cycle) and its WHERE lets exactly ONE concurrent absorb win (the
-  // second blocks on the row, re-reads hosp_until in the future → no match → no absorb). Clobber-safe:
-  // no in-memory copy of the guard exists, so direct SQL is the record of truth (the refundPot rule).
+  const enforcerRespectFloor = (25 - 1) ** 2 * PACING.LEVEL_DIVISOR;
+  // Claim the guard ATOMICALLY: L25+ non-NPC Enforcer (`path = 'gun'`) bodyguards with >55 HP absorb a first
+  // lethal shot down to 45 HP and stay on post for a second hit; every other guard (or the Enforcer's second hit)
+  // drops to 10 HP in the hospital and consumes the contract.
   const g = (await client.query(
-    `UPDATE characters SET health=10, hosp_until=$2,
-            honor = LEAST($3, honor + $4) -- #1: taking the bullet is the honorable deed (set-based, NUMERIC-safe, same guarded write)
+    `UPDATE characters
+        SET health = CASE WHEN NOT is_npc AND path = 'gun' AND respect >= $5 AND health > 55 THEN 45 ELSE 10 END,
+            hosp_until = CASE WHEN NOT is_npc AND path = 'gun' AND respect >= $5 AND health > 55 THEN hosp_until ELSE $2 END,
+            honor = LEAST($3, honor + $4)
       WHERE id=$1 AND alive
-       AND (hosp_until IS NULL OR hosp_until <= now()) AND (jail_until IS NULL OR jail_until <= now())
-     RETURNING id, name`,
-    [victim.guarded_by, new Date(Date.now() + M3.BODYGUARD_HOSP_MS), HONOR.MAX, HONOR.BODYGUARD_SAVE])).rows[0];
+        AND (hosp_until IS NULL OR hosp_until <= now()) AND (jail_until IS NULL OR jail_until <= now())
+     RETURNING id, name, is_npc, respect, path, hosp_until`,
+    [victim.guarded_by, new Date(Date.now() + M3.BODYGUARD_HOSP_MS), HONOR.MAX, HONOR.BODYGUARD_SAVE, enforcerRespectFloor])).rows[0];
   if (!g) return null; // guard gone/jailed/or already took a bullet this instant — nobody between you and it
-  victim.guarded_by = null; victim.guarded_until = null; // one bullet per contract
+  const enforcer = !g.is_npc && g.path === 'gun' && levelOf(Number(g.respect || 0)) >= 25;
+  const stillStanding = !g.hosp_until || new Date(g.hosp_until) <= new Date();
+  if (!stillStanding) {
+    victim.guarded_by = null;
+    victim.guarded_until = null;
+  }
+  let counterDamage = 0;
+  if (enforcer && attacker?.id && attacker.health != null) {
+    counterDamage = 20;
+    attacker.health = Math.max(1, Number(attacker.health) - counterDamage);
+  }
   await h.notify(client, g.id, 'took_bullet', { for: victim.name });
   await h.notify(client, victim.id, 'guard_saved_you', { guard: g.name });
   await h.track(client, victim.account_id, 'bodyguard_absorb', { guard: g.id });
   bus.emit('streets', { type: 'bodyguard', guard: g.name, saved: victim.name });
-  return { name: g.name };
+  return { name: g.name, stillStanding, counterDamage };
 }
 
 // ═══════════════════ NPC HITMEN FOR HIRE (M7 Phase 3) ═══════════════════

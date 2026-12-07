@@ -1498,12 +1498,23 @@
           reason = 'Blocked: in lockup'; actionLabel = 'Open Pen'; targetTab = 'pen';
         } else if (Number(me.hospSeconds) > 0) {
           reason = 'Blocked: in hospital'; actionLabel = 'Open Life'; targetTab = 'life';
+        } else if (Number(me.streetActionSeconds) > 0) {
+          reason = 'Street cooling (' + Math.ceil(Number(me.streetActionSeconds)) + 's)';
+          actionLabel = 'Open Life';
+          targetTab = 'life';
         } else {
           const descId = disabledPrime.getAttribute('aria-describedby');
           const termsText = (descId && document.getElementById(descId)?.textContent) || card.querySelector('.operation-action-terms')?.textContent || '';
-          const nerveMatch = termsText.match(/(\d+)\s*nerve/i);
-          const energyMatch = termsText.match(/(\d+)\s*energy/i);
-          if (nerveMatch && Number.isFinite(me.nerve) && Number(me.nerve) < Number(nerveMatch[1])) {
+          const blockedMatch = termsText.match(/BLOCKED:\s*([\s\S]*)$/i);
+          const blockedText = blockedMatch ? blockedMatch[1] : termsText;
+          const lvlMatch = blockedText.match(/level\s+(\d+)/i);
+          const nerveMatch = termsText.match(/(?:COST|Needs)\s*(\d+)\s*nerve/i) || termsText.match(/(\d+)\s*nerve/i);
+          const energyMatch = termsText.match(/(?:COST|Needs)\s*(\d+)\s*energy/i) || termsText.match(/(\d+)\s*energy/i);
+          if (lvlMatch && Number.isFinite(me.level) && Number(me.level) < Number(lvlMatch[1])) {
+            reason = 'Need Level ' + lvlMatch[1];
+            actionLabel = 'Start Here';
+            targetTab = 'start';
+          } else if (nerveMatch && Number.isFinite(me.nerve) && Number(me.nerve) < Number(nerveMatch[1])) {
             const need = Number(nerveMatch[1]) - Number(me.nerve);
             reason = 'Need ' + need + ' more Nerve';
             actionLabel = 'Refill / Life';

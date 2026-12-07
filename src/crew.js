@@ -402,7 +402,12 @@ export async function crewLeaderboard(pool, limit = 20) {
 // bumpCrewObjective; completed → everyone pinged → each contributor claims a cut here). This is the
 // synchronous "log in because your crew is active" hook. ──
 
-// read the current week's objective for a crew (materialize-on-read is done by the bump; here we only
+function crewObjectiveRewardFor(lvl = 1, objectivesDone = 0) {
+  if (objectivesDone < 2) return CREW.OBJECTIVE.REWARD;
+  const lvlBonus = Math.max(0, lvl - 10) * 400;
+  const streakBonus = Math.max(0, objectivesDone - 1) * 2500;
+  return CREW.OBJECTIVE.REWARD + Math.min(20000, lvlBonus + streakBonus);
+}
 // REPORT — if nobody's acted yet the row is absent and we show the drawn goal at 0 progress). Returns
 // the goal + this member's contribution/claim + the per-member contribution texture.
 async function crewObjective(client, crewId, accountId, limit) {
@@ -426,11 +431,17 @@ async function crewObjective(client, crewId, accountId, limit) {
   if (limit !== undefined) contrib = contrib.slice(0, limit);
   const mine = limit === undefined ? contrib.find((r) => r.account_id === accountId)
     : (await client.query('SELECT n,claimed FROM crew_objective_progress WHERE crew_id=$1 AND week=$2 AND account_id=$3', [crewId, week, accountId])).rows[0];
+  const objectivesDone = Number((await client.query(
+    'SELECT COUNT(*) n FROM crew_objectives WHERE crew_id=$1 AND done', [crewId],
+  )).rows[0].n);
+  const callerRow = (await client.query('SELECT respect FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+  const callerLvl = callerRow ? levelOf(Number(callerRow.respect || 0)) : 1;
+  const effectiveReward = crewObjectiveRewardFor(callerLvl, objectivesDone);
   const meta = CREW.OBJECTIVE.KINDS.find((k) => k.id === kind) || {};
   return {
     kind, label: meta.label || kind, unit: meta.unit || '', target, progress,
     pct: target ? Math.min(100, Math.round(progress / target * 100)) : 0,
-    done, reward: CREW.OBJECTIVE.REWARD,
+    done, reward: effectiveReward,
     mine: mine ? Number(mine.n) : 0,
     claimed: !!mine?.claimed,
     claimable: done && !mine?.claimed,   // you must have contributed to claim (a progress row exists)
@@ -460,7 +471,10 @@ export async function claimObjective(ch, client, h) {
     if (!has) throw new GameError('no_share', "You didn't work this week's job — no cut to collect.");
     throw new GameError('claimed', "You already collected your cut this week.");
   }
-  const reward = CREW.OBJECTIVE.REWARD;
+  const objectivesDone = Number((await client.query(
+    'SELECT COUNT(*) n FROM crew_objectives WHERE crew_id=$1 AND done', [crewId],
+  )).rows[0].n);
+  const reward = crewObjectiveRewardFor(levelOf(Number(ch.respect || 0)), objectivesDone);
   ch.cash = Number(ch.cash) + reward;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'crew:objective' });
   return { ok: true, crew: 'objective_claimed', reward };

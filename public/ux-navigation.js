@@ -184,7 +184,7 @@
         ['gym', 'Gym', 'streets', me.trainSeconds],
         ['vehicles', 'Vehicle theft', 'garage', me.gtaSeconds],
         ['heist', 'Heist', 'scores', me.heistSeconds],
-        ...(me.gang ? [['mission', 'Family mission', 'family', me.missionSeconds]] : []),
+        ...((me.level || 1) >= 2 ? [['mission', 'Family mission', 'start', me.missionSeconds]] : []),
         ...(me.batch ? [['batch', 'Batch collection', 'kitchen', me.batch.readySeconds]] : []),
       ];
       clocks = specs.filter((c) => c[3] != null && Number.isFinite(Number(c[3]))).map(([id, label, tab, seconds]) => {
@@ -286,7 +286,7 @@
       for (const [parent, reasons] of grouped) {
         if (++count > 8) break;
         const text = reasons.slice(0, 2).join(' ');
-        const destination = /jail|lockup|sentence/i.test(text) ? 'pen' : /heat|wanted|indict/i.test(text) ? 'law' : /energy|nerve|heal|health|level/i.test(text) ? 'life' : '';
+        const destination = /jail|lockup|sentence/i.test(text) ? 'pen' : /safehouse|off the grid|surface/i.test(text) ? 'pvp' : /heat|wanted|indict/i.test(text) ? 'law' : /level\s+\d/i.test(text) ? 'streets' : /energy|nerve|heal|health/i.test(text) ? 'life' : '';
         const note = document.createElement('div'); note.className = 'ux-blocker'; note.dataset.uxBlocker = '';
         note.innerHTML = `<span>${esc(text)}</span>${destination && destination !== state().currentTab ? ` <button type="button" class="ux-text-button" data-ux-resolve="${destination}">Open ${esc(title(destination))} →</button>` : ''}`;
         note.querySelector('[data-ux-resolve]')?.addEventListener('click', () => go(destination)); parent.append(note);

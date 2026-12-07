@@ -1992,7 +1992,7 @@ export const HEIST_CASE_MAX = 0.15;    // the ceiling on the total casing bonus 
 // cash) then moved through a fence at a DRIFTING daily rate. The band is centered BELOW 1.0 — taking it
 // hot is on average WORSE than cash (so it's never a net faucet increase, §10.4-safe) but a good fence
 // day beats the cash rate: a market-timing gamble. Hot loot draws heat + a marked man's stash is loot-able.
-export const HEIST_FENCE_LO = 0.80, HEIST_FENCE_SPAN = 0.30;   // rate ∈ [0.80, 1.10], mean ~0.95
+export const HEIST_FENCE_LO = 0.80, HEIST_FENCE_SPAN = 0.55;   // rate ∈ [0.80, 1.35], mean ~1.075 (positive EV compensation for heat + lootable exposure)
 export const HEIST_FENCE_HEAT = 8;
 export const heistFenceMultOf = (day = dayOf()) => HEIST_FENCE_LO + hash01(`heistfence:${day}:${MARKET_SEED}`) * HEIST_FENCE_SPAN;
 export const HEIST_LOOT_RATE = 0.5;    // a fire-kill loots this much of the victim's HOT heist loot (P1.1 twin)
@@ -6207,6 +6207,7 @@ export const CRIME_SYNERGY = Object.freeze({
   INSIDE_TIP_MIN_CRIME_LVL: 5,
   INSIDE_TIP_DROP_P: 0.22,
   INSIDE_TIP_MS: 15 * 60 * 1000,
+  INSIDE_TIP_CASH_MULT: 1.18,
   INSIDE_TIP_EXTORT_ATK_MULT: 1.25,
   INSIDE_TIP_AMBUSH_ATK_MULT: 1.15,
 });
@@ -6228,28 +6229,28 @@ export const COMMISSION_ORDINANCES = Object.freeze([
   Object.freeze({
     id: 'prohibition_crackdown',
     name: 'Prohibition Crackdown',
-    summary: '+20% kitchen deal payout, +20% front scrutiny heat across all districts.',
+    summary: '+20% kitchen deal payout, but +25% front scrutiny heat and +15% inter-district travel fare.',
     dealMult: 1.20,
-    scrutinyMult: 1.20,
+    scrutinyMult: 1.25,
     searchMult: 1.0,
-    travelCostMult: 1.0,
+    travelCostMult: 1.15,
   }),
   Object.freeze({
     id: 'open_skies',
     name: 'Open Skies Pact',
-    summary: '-20% manhunt search lock clock across the city.',
-    dealMult: 1.0,
-    scrutinyMult: 1.0,
+    summary: '-20% manhunt search lock clock, but -8% street deal payout and +10% front scrutiny.',
+    dealMult: 0.92,
+    scrutinyMult: 1.10,
     searchMult: 0.80,
     travelCostMult: 1.0,
   }),
   Object.freeze({
     id: 'harbor_accord',
     name: 'Harbor Accord',
-    summary: '-40% inter-district travel fare and +10% convoy guard defense.',
+    summary: '-40% inter-district travel fare and +10% convoy guard defense, but +15% slower manhunt search clock.',
     dealMult: 1.0,
     scrutinyMult: 1.0,
-    searchMult: 1.0,
+    searchMult: 1.15,
     travelCostMult: 0.60,
     convoyGuardMult: 1.10,
   }),

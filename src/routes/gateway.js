@@ -35,7 +35,10 @@ export function register(app, { pool, auth, coordination, context: contextOverri
       }
       const row = (await pool.query('SELECT completed_at FROM item_mutation_guards WHERE idempotency_key=$1',
         [innerIdempotencyKey(accountId, idempotencyKey)])).rows[0];
-      return row?.completed_at ? { statusCode: 200 } : null;
+      if (row?.completed_at) return { statusCode: 200 };
+      const idem = (await pool.query('SELECT status FROM idempotency WHERE account_id=$1 AND key=$2',
+        [accountId, idempotencyKey])).rows[0];
+      return (idem && Number(idem.status) >= 200 && Number(idem.status) < 300) ? { statusCode: Number(idem.status) } : null;
     },
     dispatch: dispatchOverride || (async ({ url, body, authorization, idempotencyKey }) => {
       const response = await app.inject({ method: 'POST', url, payload: body,
@@ -94,6 +97,7 @@ export function register(app, { pool, auth, coordination, context: contextOverri
   }) }, respond((req) => security.create(req.user.sub, req.body)));
   app.delete('/v1/gateway/connections/:id', player, respond((req) => security.revoke(req.user.sub, req.params.id)));
   app.get('/v1/gateway/activity', player, respond((req) => gateway.activity(req.user.sub)));
+  app.get('/v1/gateway/preparations', player, respond((req) => gateway.preparations(req.user.sub)));
   app.get('/v1/gateway/preparations/:id', player, respond((req) => gateway.preparation(req.user.sub, req.params.id)));
   app.post('/v1/gateway/preparations/:id/confirm', player, respond((req) => gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization)));
   app.get('/v1/gateway/capabilities', delegated, observed('gateway.capabilities', async (req) => {

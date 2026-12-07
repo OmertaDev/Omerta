@@ -1,7 +1,7 @@
 // Read-only decision aids. No projection grants authority or samples an outcome.
 import {
   CRIMES, M3, PACING, MARKET, ASSETS, SKILLS, SOLDIERS, PORT, NOTORIETY, COMMISSION, CONSUMABLES,
-  CRIME_SYNERGY, FIRST_SESSION_GRACE, activeGetawayCar, effStat, levelOf, rankIdxOf, gangLevelOf, roleMultOf, cityEventOf, dayOf, pathFx,
+  CRIME_SYNERGY, FIRST_SESSION_GRACE, activeGetawayCar, hasActiveInsideTip, effStat, levelOf, rankIdxOf, gangLevelOf, roleMultOf, cityEventOf, dayOf, pathFx,
   soldierFxOf, coolLeft, boatOf, effHold, effSpeed, interdictChance, cityHourOf,
   smuggleRepPerks, smugglerTierOf, notorietyNow, jailed, hospitalized, safeHoused,
 } from './rules.js';
@@ -61,7 +61,8 @@ export function quoteCrime(ch, h, crime, approach, second = null, minigame = nul
   const minigameMult = minigame?.multiplier ?? 1;
   const threshold = Math.max(0, Math.min(0.97, (crime.base + stats.cunning * M3.CRIME_STAT.CUN + stats.speed * M3.CRIME_STAT.SPD - M3.CRIME_STAT.OFFSET + gang + turf + rankBonus + getawayBonus) * ap.successMult)) * minigameMult;
   const payMult = (held.has('canal') ? 1.1 : 1) * (rank >= 1 ? 1.05 : 1) * (rank >= 8 ? 1.10 : 1)
-    * roleMultOf(h.owned.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1);
+    * roleMultOf(h.owned.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
+    * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1);
   const netTake = raw => { const gross = Math.floor(raw * payMult); return gross - (second ? Math.floor(gross * SOLDIERS.CUT_BPS / 10000) : 0); };
   const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
   const rookieGrace = (h?.acct && !h.acct.agent_flag && lvl < FIRST_SESSION_GRACE.MAX_LEVEL) ? FIRST_SESSION_GRACE.JAIL_MULT : 1;

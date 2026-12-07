@@ -125,8 +125,8 @@ async function tallyOrdinance(db, week, { minTotalWeight = 1 } = {}) {
 export async function activeOrdinance(db, week = weekOf()) {
   const prior = await tallyOrdinance(db, week - 1);
   if (prior) return prior;
-  // Bootstrap emergency session: if no prior-week ordinance exists and a seated majority (>= 6 weight)
-  // unites behind an ordinance this week, enact it immediately for the current week.
+  // Bootstrap emergency session: if no prior-week ordinance exists and at least two seated families (>= 6 weight)
+  // unite behind an ordinance this week, enact it immediately for the current week.
   return tallyOrdinance(db, week, { minTotalWeight: 6 });
 }
 

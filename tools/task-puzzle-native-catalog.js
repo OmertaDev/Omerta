@@ -11,7 +11,7 @@ const blob=value=>crypto.createHash('sha1').update(`blob ${Buffer.byteLength(val
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 const fields=['relations','columns','constraints','indexes'];
 const shape=(value,keys)=>assert.deepEqual(Object.keys(value).sort(),[...keys].sort(),'Closed complete catalog shape');
-export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'c2884829f86d3e9e6d1883d000893afa5c259016',sha256:'8653f3a074eaeb3d1ab492849517e98b21b644a5165dd3fb80890d346548ceb5'});
+export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'452f9b1a7fd7558eaf29cb44cb2bf297df97a8f7',sha256:'9ff4a4a2137b9f6c59b5baf654a27f8e29580b0cef0e86fa0eb6d377d71fe388'});
 const counterDdl=`-- A durable crime occurrence, including failed attempts. Direct SQL prevents a
 -- stale character snapshot from clobbering it; prepared answers never bind to clocks.
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS crime_puzzle_revision BIGINT NOT NULL DEFAULT 0;
@@ -153,7 +153,37 @@ ALTER TABLE crew_heists ADD COLUMN IF NOT EXISTS open_to_agents BOOLEAN NOT NULL
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS cellblock_until TIMESTAMPTZ;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS flashpoint_claimed_slot BIGINT NOT NULL DEFAULT 0;
 `;
-export const TASK_PUZZLE_ACTUAL_TABLES=592;
+const wave6Ddl=`
+-- Wave 6: autonomous agent wakeup events, HMAC webhooks, and City 1.5 street-intel claims.
+CREATE TABLE IF NOT EXISTS agent_webhooks (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  url TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  signing_secret TEXT NOT NULL,
+  topics_json TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_agent_webhooks_account ON agent_webhooks(account_id, active);
+
+CREATE TABLE IF NOT EXISTS agent_wakeup_events (
+  id TEXT PRIMARY KEY,
+  account_id TEXT,
+  topic TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_agent_wakeup_events_at ON agent_wakeup_events(created_at, id);
+
+CREATE TABLE IF NOT EXISTS city_intel_claims (
+  account_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, source_id)
+);
+`;
+export const TASK_PUZZLE_ACTUAL_TABLES=595;
 export function taskPuzzleCatalogSource(input){
   assert.equal(arguments.length,1);assert.equal(typeof input,'string');const current=input.replaceAll('\r\n','\n');
   assert(!current.includes('\r')&&(input===current||input===current.replaceAll('\n','\r\n')),'Whole uniform LF/CRLF only');
@@ -161,7 +191,7 @@ export function taskPuzzleCatalogSource(input){
   const predecessor=execFileSync('git',['--no-replace-objects','cat-file','blob',QUESTING_CATALOG_SOURCE.blob],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:32e6});
   const quest=questingCatalogSource(predecessor);
   const anchor='-- ── Indexes & integrity (audit hardening) — after all tables exist ──\n';assert.equal(predecessor.split(anchor).length,2);
-  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl+wave3Ddl,'Only the reviewed complete source hunks');
+  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl+wave3Ddl+wave6Ddl,'Only the reviewed complete source hunks');
   assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,TASK_PUZZLE_ACTUAL_TABLES);
   return freeze({current,predecessor,quest,actualTables:TASK_PUZZLE_ACTUAL_TABLES,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
 }
@@ -184,7 +214,7 @@ const constraint=(table_name,name,type,definition,columns,flags)=>({table_name,n
 const order=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.name<b.name?-1:a.name>b.name?1:0;
 const colOrder=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.ordinal-b.ordinal;
 const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at',...wave2CharCols,...wave3CharCols]);
-const overhaulTables=new Set(['agent_retainers','commission_ordinance_votes','gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants']);
+const overhaulTables=new Set(['agent_retainers','agent_wakeup_events','agent_webhooks','city_intel_claims','commission_ordinance_votes','gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants']);
 const extraTableCols={
   account_persistent:new Set(['ref_code','builder_name','builder_url','agent_framework','agent_policy','rico_seals','rico_cleared_season']),
   accounts:new Set(['recovery_code_hash','recovery_code_issued_at']),
@@ -224,6 +254,18 @@ const overhaulSpecs={
     ['agent_account','text',false,null],['agent_name','text',false,null],
     ['created_at','timestamp with time zone',true,'now()'],['completed_at','timestamp with time zone',false,null],
   ],
+  agent_wakeup_events:[
+    ['id','text',true,null],['account_id','text',false,null],['topic','text',true,null],
+    ['payload_json','text',true,null],['created_at','timestamp with time zone',true,'now()'],
+  ],
+  agent_webhooks:[
+    ['id','text',true,null],['account_id','text',true,null],['url','text',true,null],
+    ['secret_hash','text',true,null],['signing_secret','text',true,null],['topics_json','text',true,null],
+    ['active','boolean',true,'true'],['created_at','timestamp with time zone',true,'now()'],
+  ],
+  city_intel_claims:[
+    ['account_id','text',true,null],['source_id','text',true,null],['claimed_at','timestamp with time zone',true,'now()'],
+  ],
   commission_ordinance_votes:[
     ['week','integer',true,null],['gang_id','text',true,null],['ordinance','text',true,null],
     ['standing','numeric',true,'0'],['updated_at','timestamp with time zone',true,'now()'],
@@ -250,6 +292,9 @@ function expected(version,profile,flags){
     column('accounts','recovery_code_hash',accountsBase,'text',false,null),
     column('accounts','recovery_code_issued_at',accountsBase+1,'timestamp with time zone',false,null),
     ...overhaulSpecs.agent_retainers.map(([n,t,r,v],i)=>column('agent_retainers',n,i+1,t,r,v)),
+    ...overhaulSpecs.agent_wakeup_events.map(([n,t,r,v],i)=>column('agent_wakeup_events',n,i+1,t,r,v)),
+    ...overhaulSpecs.agent_webhooks.map(([n,t,r,v],i)=>column('agent_webhooks',n,i+1,t,r,v)),
+    ...overhaulSpecs.city_intel_claims.map(([n,t,r,v],i)=>column('city_intel_claims',n,i+1,t,r,v)),
     column('businesses','torched_until',bizBase,'timestamp with time zone',false,null),
     column('businesses','torch_shield_until',bizBase+1,'timestamp with time zone',false,null),
     column('characters','crime_puzzle_revision',colAt('crime_puzzle_revision'),'bigint',true,'0'),
@@ -278,6 +323,9 @@ function expected(version,profile,flags){
   ].sort(colOrder);
   const constraints=[
     constraint('agent_retainers','agent_retainers_pkey','p','PRIMARY KEY (id)',['id'],flags),
+    constraint('agent_wakeup_events','agent_wakeup_events_pkey','p','PRIMARY KEY (id)',['id'],flags),
+    constraint('agent_webhooks','agent_webhooks_pkey','p','PRIMARY KEY (id)',['id'],flags),
+    constraint('city_intel_claims','city_intel_claims_pkey','p','PRIMARY KEY (account_id, source_id)',['account_id','source_id'],flags),
     constraint('commission_ordinance_votes','commission_ordinance_votes_pkey','p','PRIMARY KEY (week, gang_id)',['week','gang_id'],flags),
     constraint('gang_invites','gang_invites_pkey','p','PRIMARY KEY (gang_id, character_id)',['gang_id','character_id'],flags),
     constraint('omr_deposits','omr_deposits_pkey','p','PRIMARY KEY (id)',['id'],flags),
@@ -295,6 +343,11 @@ function expected(version,profile,flags){
     idx('accounts','ux_accounts_recovery_code_hash','recovery_code_hash',true,false),
     idx('agent_retainers','agent_retainers_pkey','id',true,true),
     idx('agent_retainers','ix_agent_retainers_status','status, created_at',false,false),
+    idx('agent_wakeup_events','agent_wakeup_events_pkey','id',true,true),
+    idx('agent_wakeup_events','ix_agent_wakeup_events_at','created_at, id',false,false),
+    idx('agent_webhooks','agent_webhooks_pkey','id',true,true),
+    idx('agent_webhooks','ix_agent_webhooks_account','account_id, active',false,false),
+    idx('city_intel_claims','city_intel_claims_pkey','account_id, source_id',true,true),
     idx('commission_ordinance_votes','commission_ordinance_votes_pkey','week, gang_id',true,true),
     idx('gang_invites','gang_invites_pkey','gang_id, character_id',true,true),
     idx('omr_deposits','omr_deposits_pkey','id',true,true),
@@ -308,6 +361,9 @@ function expected(version,profile,flags){
   ].sort(order);
   const relations=[
     {name:'agent_retainers',kind:'r',persistence:'p'},
+    {name:'agent_wakeup_events',kind:'r',persistence:'p'},
+    {name:'agent_webhooks',kind:'r',persistence:'p'},
+    {name:'city_intel_claims',kind:'r',persistence:'p'},
     {name:'commission_ordinance_votes',kind:'r',persistence:'p'},
     {name:'gang_invites',kind:'r',persistence:'p'},
     {name:'omr_deposits',kind:'r',persistence:'p'},

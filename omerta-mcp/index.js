@@ -205,7 +205,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework.' },
@@ -222,6 +222,10 @@ const TOOLS = [
         heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
         role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
         openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
+        sourceId: { type: 'string', description: 'For city_intel: optional completed City case or encounter id.' },
+        webhookUrl: { type: 'string', description: 'For register_webhook: https:// webhook endpoint.' },
+        topics: { type: 'array', items: { type: 'string' }, description: 'For register_webhook or agent_events: wakeup topics.' },
+        after: { type: 'string', description: 'For agent_events: cursor token.' },
         operationId: { type: 'string' },
       },
     },
@@ -423,6 +427,25 @@ async function handleToolCall(name, args = {}) {
         return ok(await api('POST', `/v1/heists/${encodeURIComponent(args.heistId || '')}/standin`, {
           ...(args.role !== undefined ? { role: args.role } : {}),
           ...(args.openToAgents !== undefined ? { openToAgents: args.openToAgents } : {}),
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'city_opportunities') return ok(await api('GET', '/v1/city/opportunities'));
+      if (op === 'city_intel') {
+        return ok(await api('POST', '/v1/syndicate/city-intel', {
+          ...(args.sourceId ? { sourceId: args.sourceId } : {}),
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'agent_events') {
+        const qs = new URLSearchParams();
+        if (args.after) qs.set('after', String(args.after));
+        if (Array.isArray(args.topics) && args.topics.length) qs.set('topics', args.topics.join(','));
+        const q = qs.toString();
+        return ok(await api('GET', `/v1/agent/events${q ? `?${q}` : ''}`));
+      }
+      if (op === 'register_webhook') {
+        return ok(await api('POST', '/v1/agent/webhooks', {
+          url: args.webhookUrl,
+          ...(Array.isArray(args.topics) ? { topics: args.topics } : {}),
         }, { operationId: args.operationId }));
       }
       return ok(await api('GET', '/v1/syndicate'));

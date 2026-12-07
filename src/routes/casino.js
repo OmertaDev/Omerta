@@ -19,8 +19,11 @@ export function register(app, { pool, auth }) {
     app.post('/v1/casino/fade', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch) => Casino.setFadeLimit(ch, req.body?.limit)));
     app.post('/v1/casino/dice/:targetId', { preHandler: auth }, async (req) =>
-      G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch, fader, client, h) =>
-        Casino.pvpDice(ch, fader, req.body?.amount, client, h)));
+      req.params.targetId === 'fade_house'
+        ? G.withCharacter(pool, req.user.sub, (ch, client, h) =>
+            Casino.pvpDice(ch, null, req.body?.amount, client, h))
+        : G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch, fader, client, h) =>
+            Casino.pvpDice(ch, fader, req.body?.amount, client, h)));
     app.post('/v1/casino/fight', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Casino.betFight(ch, req.body?.side, req.body?.amount, client, h)));
     app.post('/v1/casino/fight/claim', { preHandler: auth }, async (req) =>

@@ -452,11 +452,24 @@ export async function executeHeist(ch, heistId, client, h) {
       break;
     }
   }
+  let crewPactSynergy = false;
+  if (realCrew.length >= 2) {
+    const uniqAccts = [...new Set(realCrew.map((m) => m.account_id).filter(Boolean))];
+    if (uniqAccts.length >= 2) {
+      const paddedAccts = Array.from({ length: 5 }, (_, i) => uniqAccts[i] || uniqAccts[0]);
+      const crewRowsMatch = (await client.query(
+        'SELECT crew_id, COUNT(*) n FROM crew_members WHERE account_id IN ($1, $2, $3, $4, $5) GROUP BY crew_id',
+        paddedAccts,
+      )).rows;
+      crewPactSynergy = crewRowsMatch.some((r) => Number(r.n) >= 2);
+    }
+  }
+  const crewPactBonus = crewPactSynergy ? 0.04 : 0;
   // HEIST_P is a TEST-ONLY roll knob (the SHANK_P / BUSINESS_RAID_P precedent — never set in production):
   // it pins the success probability so a suite can force a score or a bust deterministically instead of
   // looping on the RNG, which flakes at the .92 clamp (P(no bust over 60 tries) ≈ 0.7%).
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
-    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus));
+    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + crewPactBonus));
   const roll = Math.random();
   await h.rngLog(client, ch.id, `heist:${job.id}`, roll, `${roll < p ? 'score' : 'bust'} (P ${p.toFixed(3)}, crew ${crewRows.length}${caseBonus ? `, cased +${caseBonus.toFixed(2)}` : ''})`);
   // an INSIDE JOB marks the venue win or lose — the attempt is what locks the books down
@@ -520,9 +533,17 @@ export async function executeHeist(ch, heistId, client, h) {
       // crew lock already held above; the heists_pulled twin, but per-character so it dies with them)
       await bumpMastery(client, m.id === ch.id ? h : null, m, 'scores', 'heist');
     }
+    let stakeRebate = 0;
+    if (crewPactSynergy && job.stake > 0) {
+      stakeRebate = Math.floor(job.stake * 0.25);
+      if (stakeRebate > 0) {
+        ch.cash = Number(ch.cash) + stakeRebate;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: stakeRebate, reason: 'heist:crew:stake' });
+      }
+    }
     await h.track(client, ch.account_id, 'heist_score', { job: job.id, pot, crew: crewRows.length, hot });
     bus.emit('streets', { type: 'heist_score', job: job.name, pot, crew: crewRows.length });
-    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep };
+    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep, ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}) };
   }
 
   // the bust — the whole crew goes down together (an inside-job mark hears about the attempt)

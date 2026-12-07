@@ -45,7 +45,7 @@ export const TEST_ONLY_ENV = [
   // than in an operator's hands. A test sets it to 0 to assert against a live computation.
   'STANDING_CACHE_MS',
   // QA escape hatches — these let a mod route fabricate value or bypass an auth check
-  'ALLOW_MOD_REAL_REVENUE', 'X_TRUST_USER_TOKEN',
+  'ALLOW_LOOPBACK_WEBHOOKS', 'ALLOW_MOD_REAL_REVENUE', 'X_TRUST_USER_TOKEN',
   // TOKENOMICS v2 — opens the redemption window while cash can still BUY $OMR, which is a money
   // pump (buy under RATE, redeem at RATE). The interlock exists precisely to stop that reaching
   // production, so the override must never boot there. Production opens the window via
