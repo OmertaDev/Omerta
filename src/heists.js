@@ -454,12 +454,12 @@ export async function executeHeist(ch, heistId, client, h) {
   }
   let crewPactSynergy = false;
   if (realCrew.length >= 2) {
-    const acctIds = realCrew.map((m) => m.account_id).filter(Boolean);
-    if (acctIds.length >= 2) {
-      const ph = acctIds.map((_, i) => `$${i + 1}`).join(',');
+    const uniqAccts = [...new Set(realCrew.map((m) => m.account_id).filter(Boolean))];
+    if (uniqAccts.length >= 2) {
+      const paddedAccts = Array.from({ length: 5 }, (_, i) => uniqAccts[i] || uniqAccts[0]);
       const crewRowsMatch = (await client.query(
-        `SELECT crew_id, COUNT(*) n FROM crew_members WHERE account_id IN (${ph}) GROUP BY crew_id`,
-        acctIds,
+        'SELECT crew_id, COUNT(*) n FROM crew_members WHERE account_id IN ($1, $2, $3, $4, $5) GROUP BY crew_id',
+        paddedAccts,
       )).rows;
       crewPactSynergy = crewRowsMatch.some((r) => Number(r.n) >= 2);
     }

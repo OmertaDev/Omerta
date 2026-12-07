@@ -9444,6 +9444,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   let deedPropertyActor = null;
   const deedPropertyNames = new Map();
   async function renderDeeds(propertyFocus = deedPropertyFocus) {
+    const explicitFocus = arguments.length > 0;
     const actor = me?.id || null;
     if (actor !== deedPropertyActor) {
       deedPropertyActor = actor;
@@ -9454,11 +9455,13 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (!actor) return;
     if (propertyFocus?.district) deedPropertyFocus = propertyFocus;
     const t = $('#tab-deeds');
-    t.querySelectorAll('#deed-investigate, #deed-objective-travel, #deed-property-claim, #deed-property-refresh')
-      .forEach(control => { control.disabled = true; });
+    if (explicitFocus || acting) {
+      t.querySelectorAll('#deed-investigate, #deed-objective-travel, #deed-property-claim, #deed-property-refresh')
+        .forEach(control => { control.disabled = true; });
+    }
     const navigation = navigationRevision, current = cityActorScope();
-    const valid = () => current() && currentTab === 'deeds' && navigation === navigationRevision
-      && render === deedPropertyRender && actor === me?.id;
+    const actionScope = () => current() && currentTab === 'deeds' && navigation === navigationRevision && actor === me?.id;
+    const valid = () => actionScope() && render === deedPropertyRender;
     const reply = await api('GET', '/v1/deeds', undefined, { isCurrent: valid });
     if (!valid() || reply.ignored) return;
     const b = reply.body || {};
@@ -9701,21 +9704,21 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         }
         const investigate = $('#deed-investigate');
         if (investigate) investigate.onclick = async () => {
-          if (!valid()) return;
+          if (!actionScope()) return;
           investigate.disabled = true;
-          try { await act('POST', '/v1/deeds/investigate', { buildingId: p.id, actionId: objective.actionId }, { label: objective.title, beforeDispatch: valid, retryBeforeDispatch: current, isCurrent: current, refreshBoard: false }); }
+          try { await act('POST', '/v1/deeds/investigate', { buildingId: p.id, actionId: objective.actionId }, { label: objective.title, beforeDispatch: actionScope, retryBeforeDispatch: current, isCurrent: current, refreshBoard: false }); }
           finally { if (current() && currentTab === 'deeds' && navigation === navigationRevision) await renderDeeds({ district, buildingId: p.id }); }
         };
         const travel = $('#deed-objective-travel');
         if (travel) travel.onclick = async () => {
-          if (!valid()) return;
+          if (!actionScope()) return;
           travel.disabled = true;
-          try { await travelTo(requiredDistrict, { beforeDispatch: valid, retryBeforeDispatch: current, isCurrent: current, refreshBoard: false }); }
+          try { await travelTo(requiredDistrict, { beforeDispatch: actionScope, retryBeforeDispatch: current, isCurrent: current, refreshBoard: false }); }
           finally { if (current() && currentTab === 'deeds' && navigation === navigationRevision) await renderDeeds({ district, buildingId: p.id }); }
         };
         const claim = $('#deed-property-claim');
         if (claim) claim.onclick = async () => {
-          if (!valid()) return;
+          if (!actionScope()) return;
           const name = $('#deed-property-name').value.trim();
           if (!name) { toast('Name this property first.'); return; }
           claim.disabled = true;

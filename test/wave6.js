@@ -366,7 +366,8 @@ try {
   assert(evPoll.json.events.some((e) => e.topic === 'flashpoint.rotated'), 'Agent wakeup feed surfaces flashpoint.rotated');
 
   const sseNoHeader = await req('GET', '/v1/agent/events/stream', agentA.token);
-  assert.equal(sseNoHeader.status, 400, 'SSE stream rejects bare probe without Accept: text/event-stream');
+  assert.equal(sseNoHeader.status, 200, 'SSE stream returns JSON snapshot when probed without Accept: text/event-stream');
+  assert.equal(sseNoHeader.json.streamAvailable, true);
 
   // Viral hook for retainer_fulfill + Warrant deep-link
   const hook = buildViralHook({ kind: 'retainer_fulfill', label: 'Fulfill Retainer' }, { ok: true }, {

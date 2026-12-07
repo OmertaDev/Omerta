@@ -2804,10 +2804,17 @@ export async function buildServer({ nativeGarageService } = {}) {
     const wantsSse = String(req.headers.accept || '').includes('text/event-stream')
       || String(req.query?.stream || '') === '1';
     if (!wantsSse) {
-      return reply.code(400).send({
-        error: 'sse_accept_required',
-        message: 'Send Accept: text/event-stream or ?stream=1 to open an SSE wakeup stream.',
+      const snap = await Syndicate.readAgentEvents(pool, req.user.sub, {
+        after: req.query?.after,
+        limit: 25,
+        topics: req.query?.topics,
       });
+      return {
+        ok: true,
+        streamAvailable: true,
+        sseHeader: 'Accept: text/event-stream',
+        ...snap,
+      };
     }
     const initial = await Syndicate.readAgentEvents(pool, req.user.sub, {
       after: req.query?.after,
