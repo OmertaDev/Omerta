@@ -20,6 +20,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Law.demandTrial(ch, client, h)));
     app.post('/v1/law/witpro', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Law.enterWitpro(ch, client, h)));
+    app.post('/v1/law/witpro/break', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Law.breakWitpro(ch, client)));
     app.post('/v1/law/flip/:targetId', { preHandler: auth }, async (req: DomainValue) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Law.flip(ch, victim, client, h), { requireKnown: true }));
 }

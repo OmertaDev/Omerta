@@ -15,29 +15,45 @@ export async function addXp(client: PoolClientLike, characterId: DomainValue, di
 }
 
 // ── train a discipline — the gym's fourth-through-eighth doors, on the gym's ONE clock ──
-export async function trainDiscipline(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext, { fromYard = false }: DomainValue = {}) {
+export async function trainDiscipline(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext, { fromYard = false, reps }: DomainValue = {}) {
   if (!DISC_IDS.includes(id)) throw new GameError('bad_discipline', 'No such discipline.');
   if (!fromYard && jailed(ch)) throw new GameError('jailed', 'No gym in lockup — but there\'s an iron pile in the yard.');
-  if (Number(ch.energy) < REGIMEN.ENERGY) throw new GameError('energy', 'Too tired to train.');
-  const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
-  const gymCool = trainCd > 0 ? coolLeft(ch.train_at) : 0;
+  const setReps = reps === undefined || reps === null ? 1 : Number(reps);
+  if (!Number.isInteger(setReps) || setReps < 1 || setReps > 3) {
+    throw new GameError('bad_reps', 'Pick 1, 2, or 3 training sets.');
+  }
+  const energyCost = REGIMEN.ENERGY * setReps;
+  if (Number(ch.energy) < energyCost) throw new GameError('energy', 'Too tired to train.');
+  const baseCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
+  const gymCool = baseCd > 0 ? coolLeft(ch.train_at) : 0;
   if (gymCool)
     throw new GameError('cooldown', `The body needs a minute. Back to the gym in ${coolWait(gymCool)}.`, { cooldownSeconds: gymCool });
   const cur = Number(h.owned.disciplines?.[id] || 0);
   if (disciplineLvlOf(cur) >= REGIMEN.CAP) throw new GameError('capped', 'You\'ve mastered that discipline.');
-  ch.energy = Number(ch.energy) - REGIMEN.ENERGY;
+  const tac = (await client.query('SELECT ancestor_peak_stats FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+  const peak = Number(tac?.ancestor_peak_stats || 0);
+  const curStats = Number(ch.muscle || 0) + Number(ch.cunning || 0) + Number(ch.speed || 0);
+  const ancestorCatchup = peak > 0 && curStats < Math.floor(peak * 0.60);
+  const trainCd = baseCd * setReps;
+  ch.energy = Number(ch.energy) - energyCost;
   const trainAt = new Date(Date.now() + trainCd);
   await client.query('UPDATE characters SET train_at=$2 WHERE id=$1', [ch.id, trainAt]);
   ch.train_at = trainAt;
-  const roll = Math.random();
-  const gain = REGIMEN.XP_MIN + Math.floor(roll * (REGIMEN.XP_MAX - REGIMEN.XP_MIN + 1));
+  let gain = 0;
+  let roll = 0;
+  for (let i = 0; i < setReps; i++) {
+    roll = Math.random();
+    gain += REGIMEN.XP_MIN + Math.floor(roll * (REGIMEN.XP_MAX - REGIMEN.XP_MIN + 1));
+  }
+  if (ancestorCatchup) gain *= 2;
   const before = disciplineLvlOf(cur);
   const total = await addXp(client, ch.id, id, gain);
   const after = disciplineLvlOf(total);
   await h.rngLog(client, ch.id, `regimen:${id}`, roll, `+${gain} xp (${total})`);
-  await h.bumpDaily(client, ch.id, 'train'); // a regimen session IS a gym session — the daily counts it
+  await h.bumpDaily(client, ch.id, 'train', setReps);
   if (after > before) await h.notify(client, ch.id, 'discipline_up', { discipline: id, level: after });
-  return { ok: true, discipline: id, xp: gain, total, level: after, levelUp: after > before,
+  return { ok: true, discipline: id, ...(setReps > 1 ? { reps: setReps } : {}), ...(ancestorCatchup ? { ancestorCatchup: true } : {}),
+    xp: gain, total, level: after, levelUp: after > before,
     nextTrainSeconds: trainCd > 0 ? Math.ceil(trainCd / 1000) : 0 };
 }
 

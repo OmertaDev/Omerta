@@ -1,7 +1,9 @@
 import type { DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE ROSTER — the family's made men as a scarce, assignable resource (the strategy package's
-import { M3, ROSTER_POSTS, rosterPostOf, rosterPower, rosterMult, jailed, hospitalized } from './rules.ts';
+import { M3, ROSTER_POSTS, rosterPostOf, rosterPower, rosterMult, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 
+// The power of the man holding one post for one family, or 0 if the post is empty OR its holder is
+// dead / jailed / hospitalized / bunkered in safehouse or witpro.
 export async function postPower(client: Queryable, gangId: DomainValue, postId: DomainValue) {
   const post = rosterPostOf(postId);
   if (!gangId || !post) return 0;
@@ -9,14 +11,16 @@ export async function postPower(client: Queryable, gangId: DomainValue, postId: 
     `SELECT c.muscle, c.cunning, c.speed FROM gang_members m JOIN characters c ON c.id = m.character_id
      WHERE m.gang_id = $1 AND m.post = $2 AND c.alive
        AND (c.jail_until IS NULL OR c.jail_until <= now())
-       AND (c.hosp_until IS NULL OR c.hosp_until <= now())`, [gangId, postId])).rows[0];
+       AND (c.hosp_until IS NULL OR c.hosp_until <= now())
+       AND (c.safe_until IS NULL OR c.safe_until <= now())
+       AND (c.witpro_until IS NULL OR c.witpro_until <= now())`, [gangId, postId])).rows[0];
   return r ? rosterPower(r[post.stat]) : 0;
 }
 
 export async function rosterBoard(client: PoolClientLike, gangId: DomainValue) {
   if (!gangId) return [];
   const rows = (await client.query(
-    `SELECT m.character_id, m.post, m.post_at, c.name, c.alive, c.jail_until, c.hosp_until, c.muscle, c.cunning, c.speed
+    `SELECT m.character_id, m.post, m.post_at, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.muscle, c.cunning, c.speed
      FROM gang_members m JOIN characters c ON c.id = m.character_id
      WHERE m.gang_id = $1 AND m.post IS NOT NULL`, [gangId])).rows;
   const now = Date.now();
@@ -24,7 +28,9 @@ export async function rosterBoard(client: PoolClientLike, gangId: DomainValue) {
   for (const r of rows) {
     const inCell = jailed(r, now);
     const hurt = hospitalized(r, now);
-    const away = !r.alive ? 'gone' : inCell ? 'in lockup' : hurt ? 'in the hospital' : null;
+    const bunkered = safeHoused(r, now);
+    const marshals = witproActive(r, now);
+    const away = !r.alive ? 'gone' : inCell ? 'in lockup' : hurt ? 'in the hospital' : bunkered ? 'in a safehouse' : marshals ? 'in witness protection' : null;
     held.set(r.post, { characterId: r.character_id, name: r.name, away,
       power: away ? 0 : rosterPower(r[rosterPostOf(r.post)?.stat]),
       sinceSeconds: r.post_at ? Math.max(0, Math.round((now - new Date(r.post_at).getTime()) / 1000)) : null });

@@ -1,16 +1,17 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // ── src/syndicate.js — AGENT SYNDICATES, PERMANENT REF CODES, WARRANTS & LIVE BADGES ──
 import crypto from 'node:crypto';
-import { GameError, cleanText, bus as gameBus } from './game.ts';
+import { GameError, cleanText, ledger, bus as gameBus } from './game.ts';
 import {
-  CAPO, CONSTANTS, DISTRICTS, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf,
-  effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, inHole,
+  CAPO, CONSTANTS, DISTRICTS, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
+  effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
-  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE,
+  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait,
 } from './rules.ts';
 import { esc } from './cards.ts';
 import { businessesOf, sweepSafeBusinesses, decayedScrutiny } from './business.ts';
 import { collectTerritory } from './territory.ts';
+import { marriedPartnerAccount, activeDynastyConsigliereOf } from './dynasty.ts';
 
 export const AGENT_POLICIES = Object.freeze([
   'conservative_earner',
@@ -384,6 +385,55 @@ export async function hasActivePrecisionLockTool(db: Queryable, accountId: Domai
   return rows.some((r: DomainValue) => Number(r.remaining) >= 10);
 }
 
+export async function crimeLockForgiveCount(db: Queryable, accountId: DomainValue, characterId = '') {
+  const hasTool = await hasActivePrecisionLockTool(db, accountId, characterId);
+  let hasRig = false;
+  if (characterId) {
+    const tact = (await db.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(characterId)])).rows[0];
+    hasRig = Boolean(tact?.wire_rig_until && new Date(tact.wire_rig_until).getTime() > Date.now());
+  }
+  return (hasTool ? 1 : 0) + (hasRig ? 1 : 0);
+}
+
+export async function districtKeepsakesOf(db: Queryable, accountId: DomainValue, characterId = '') {
+  if (!accountId && !characterId) return [];
+  const rows = (await db.query(
+    `SELECT DISTINCT template_id
+       FROM item_instances
+      WHERE state = 'active'
+        AND definition_hash IS NULL
+        AND template_id LIKE 'item:district_%_keepsake'
+        AND ((owner_scope = 'account' AND owner_id = $1)
+          OR (owner_scope = 'character' AND owner_id = $2))`,
+    [accountId || '', characterId || ''],
+  )).rows;
+  const out: string[] = [];
+  for (const r of rows) {
+    const m = String(r.template_id || '').match(/^item:district_([a-z0-9_]+)_keepsake$/);
+    if (m && DISTRICTS.some((d: DomainValue) => d.id === m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
+export async function unclaimedCityIntelCountOf(db: Queryable, accountId: DomainValue, ch: DomainValue) {
+  if (!accountId || !ch?.id) return 0;
+  const claimedSet = new Set(
+    (await db.query('SELECT source_id FROM city_intel_claims WHERE account_id=$1', [accountId])).rows.map((r: DomainValue) => r.source_id),
+  );
+  const mysteries = (await db.query(
+    `SELECT id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' ORDER BY updated_at DESC LIMIT 25`,
+    [accountId],
+  )).rows;
+  const encounters = (await db.query(
+    `SELECT id FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce') ORDER BY id DESC LIMIT 25`,
+    [ch.id, Number(ch.generation || 1)],
+  )).rows;
+  let count = 0;
+  for (const r of mysteries) if (!claimedSet.has(`mystery:${r.id}`)) count++;
+  for (const r of encounters) if (!claimedSet.has(`encounter:${r.id}`)) count++;
+  return count;
+}
+
 export async function innerCircleDistrictsOf(db: Queryable, ch: CharacterRecord) {
   if (!ch?.id) return [];
   const rows = (await db.query(
@@ -406,12 +456,30 @@ export async function tacticalBridgesOf(db: Queryable, ch: DomainValue, owned: D
       getawayCar: null,
       insideTip: null,
       willBusinessKind: null,
+      unclaimedCityIntelCount: 0,
+      wireRigActive: false,
+      wireRigSeconds: 0,
+      shadowCloakActive: false,
+      shadowCloakSeconds: 0,
+      crippledSeconds: 0,
+      rattledSeconds: 0,
+      ancestorPeakStats: 0,
+      districtKeepsakes: [],
     };
   }
   const precisionLockTool = await hasActivePrecisionLockTool(db, ch.account_id, ch.id);
   const innerCircleDistricts = await innerCircleDistrictsOf(db, ch);
+  const districtKeepsakes = await districtKeepsakesOf(db, ch.account_id, ch.id);
+  const unclaimedCityIntelCount = await unclaimedCityIntelCountOf(db, ch.account_id, ch);
+  const tact = (await db.query('SELECT * FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0] || null;
+  const nowMs = Date.now();
+  const secsLeft = (ts: DomainValue) => ts ? Math.max(0, Math.ceil((new Date(ts).getTime() - nowMs) / 1000)) : 0;
+  const wireRigSeconds = secsLeft(tact?.wire_rig_until);
+  const shadowCloakSeconds = secsLeft(tact?.cloak_until);
+  const crippledSeconds = secsLeft(tact?.crippled_until);
+  const rattledSeconds = secsLeft(tact?.rattled_until);
   const sharpSeconds = ch.drill_sharp_until
-    ? Math.max(0, Math.ceil((new Date(ch.drill_sharp_until).getTime() - Date.now()) / 1000))
+    ? Math.max(0, Math.ceil((new Date(ch.drill_sharp_until).getTime() - nowMs) / 1000))
     : 0;
   const cars = owned?.cars || (await db.query('SELECT * FROM cars WHERE character_id=$1 AND NOT minted_onchain', [ch.id])).rows;
   const getaway = activeGetawayCar(ch, { cars }, 999);
@@ -428,6 +496,15 @@ export async function tacticalBridgesOf(db: Queryable, ch: DomainValue, owned: D
       expiresAt: new Date(ch.inside_tip_until).toISOString(),
     } : null,
     willBusinessKind: ch.will_business_kind || null,
+    unclaimedCityIntelCount,
+    wireRigActive: wireRigSeconds > 0,
+    wireRigSeconds,
+    shadowCloakActive: shadowCloakSeconds > 0,
+    shadowCloakSeconds,
+    crippledSeconds,
+    rattledSeconds,
+    ancestorPeakStats: Number(tact?.ancestor_peak_stats || 0),
+    districtKeepsakes,
   };
 }
 
@@ -455,13 +532,14 @@ export async function syndicateRoundsQuote(pool: DbPool, accountId: DomainValue)
     tributePending,
     familyId: gm?.gang_id || null,
     territoryRackets,
-    canSweep: !jailed(ch) && !safeHoused(ch) && (safeFrontPending > 0 || tributePending > 0 || territoryRackets > 0),
+    canSweep: !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && (safeFrontPending > 0 || tributePending > 0 || territoryRackets > 0),
   };
 }
 
 export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (jailed(ch)) throw new GameError('jailed', 'No runner dispatches from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'Nobody hands the take to a ghost — surface before sending a runner.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Nobody hands the take to a ghost in witness protection.');
   const safeOnly = opts.safeOnly !== false;
   const frontRes = await sweepSafeBusinesses(ch, client, h, { safeOnly });
   const businessCollected = Number(frontRes.collected || 0);
@@ -504,13 +582,22 @@ export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClient
   };
 }
 
-async function tailDetectionSources(db: Queryable, ch: DomainValue, owned: DomainValue) {
+async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: DomainValue) {
   const sources: DomainValue[] = [];
   const cunning = effStat(Number(ch.cunning || 0), 'cunning', owned?.assets || [], owned?.gear || []);
   if (cunning >= 25) sources.push('cunning');
   if (wireActive(ch)) sources.push('wire');
   const innerDistricts = await innerCircleDistrictsOf(db, ch);
   if (innerDistricts.includes(ch.loc)) sources.push('informant');
+  if (ch.account_id) {
+    const spouseAcct = await marriedPartnerAccount(db, ch.account_id);
+    if (spouseAcct) {
+      const sp = (await db.query('SELECT loc, wire_until FROM characters WHERE account_id=$1 AND alive LIMIT 1', [spouseAcct])).rows[0];
+      if (sp && (wireActive(sp) || sp.loc === ch.loc)) sources.push('spouse_wire');
+    }
+    const adv = await activeDynastyConsigliereOf(db, ch.account_id);
+    if (adv) sources.push('consigliere');
+  }
   return sources;
 }
 
@@ -523,22 +610,33 @@ export async function manhuntBoard(pool: DomainValue, accountId: DomainValue) {
       tailDetection: false,
       sources: [],
       activeTails: [],
+      consigliereAlert: false,
       evadeCost: 10000,
       decoyCost: 15000,
-      hint: 'Reach 25 cunning, subscribe to The Wire, or earn Favor 3 with a local district resident to spot incoming tails.',
+      hint: 'Reach 25 cunning, subscribe to The Wire, appoint a Dynasty Consigliere, or earn Favor 3 with a local district resident to spot incoming tails.',
     };
   }
+  const baseSearchMs = Number.isFinite(Number(process.env.SEARCH_MS)) && Number(process.env.SEARCH_MS) > 0
+    ? Number(process.env.SEARCH_MS)
+    : CONSTANTS.SEARCH_MS;
   const rows = (await pool.query(
-    `SELECT s.hunter, s.started_at, s.evaded, s.decoy_armed
+    `SELECT s.hunter, s.started_at, s.evaded, s.decoy_armed, c.path AS hunter_path, c.respect AS hunter_respect
        FROM searches s
        JOIN characters c ON c.id = s.hunter AND c.alive
       WHERE s.target = $1
       ORDER BY s.started_at ASC`,
     [ch.id],
-  )).rows;
+  )).rows.filter((r: DomainValue) => {
+    if (r.hunter_path === 'shadow' && levelOf(Number(r.hunter_respect || 0)) >= 25) {
+      const elapsedMs = Date.now() - new Date(r.started_at).getTime();
+      if (elapsedMs < baseSearchMs * 0.65) return false;
+    }
+    return true;
+  });
   return {
     tailDetection: true,
     sources,
+    consigliereAlert: sources.includes('consigliere') && rows.length > 0,
     evadeCost: 10000,
     decoyCost: 15000,
     hint: null,
@@ -696,7 +794,7 @@ export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue =
     throw new GameError('cash', `Posting ${batches === 1 ? 'that retainer' : `${batches} standing retainers`} requires ${usd(total)} (${usd(reward * batches)} escrow + ${usd(vig * batches)} house vig).`);
   }
   ch.cash = Number(ch.cash) - total;
-  const ids = [];
+  const ids: string[] = [];
   for (let i = 0; i < batches; i++) {
     const rid = crypto.randomUUID();
     ids.push(rid);
@@ -760,7 +858,7 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
     [retainerId, h.accountId, ch.name],
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:pay' });
-  let employerEffect = null;
+  let employerEffect: string | null = null;
   const empCh = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [row.employer_account])).rows[0];
   if (empCh) {
     const distLabel = districtName(row.district);
@@ -839,6 +937,7 @@ export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
   const heat = Number(ch?.heat || 0);
   const exposure = Math.min(100, Math.round(heat * 0.6 + maxScrutiny * 0.6));
   const clearedThisSeason = Number(ap.rico_cleared_season ?? -1) >= season;
+  const consigliere = await activeDynastyConsigliereOf(pool, accountId);
   return {
     season,
     seasonDay,
@@ -851,6 +950,8 @@ export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
     ricoSeals: Number(ap.rico_seals || 0),
     counselFee: 25000,
     hasClueLead,
+    consigliereAlert: Boolean(consigliere && (inWindow || exposure >= 35)),
+    consigliereName: consigliere?.name || null,
     canClear: !!ch && !jailed(ch) && (inWindow || exposure >= 40) && (!clearedThisSeason || exposure >= 50),
   };
 }
@@ -1065,7 +1166,7 @@ function parseWebhookTopics(rawTopics: DomainValue) {
   if (rawTopics === undefined || rawTopics === null || rawTopics === '') return [...AGENT_WAKEUP_TOPICS];
   const list = Array.isArray(rawTopics)
     ? rawTopics
-    : String(rawTopics).split(',').map((s) => s.trim()).filter(Boolean);
+    : String(rawTopics).split(',').map((s: string) => s.trim()).filter(Boolean);
   if (!list.length || list.length > AGENT_WAKEUP_TOPICS.length) {
     throw new GameError('bad_topics', `Supported topics: ${AGENT_WAKEUP_TOPICS.join(', ')}.`);
   }
@@ -1206,7 +1307,7 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
   const lim = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
   const topics = parseWebhookTopics(rawTopics);
   const cursor = decodeAgentCursor(after);
-  const paddedTopics = Array.from({ length: 5 }, (_, idx) => topics[idx] ?? topics[0]);
+  const paddedTopics = Array.from({ length: 5 }, (_: unknown, idx: number) => topics[idx] ?? topics[0]);
   const rows = (await pool.query(
     `SELECT id, account_id, topic, payload_json, created_at
        FROM agent_wakeup_events
@@ -1272,7 +1373,7 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
       }
       if (!canSeeTail) continue;
     }
-    let data = {};
+    let data: DomainValue = {};
     try { data = JSON.parse(r.payload_json || '{}'); } catch { data = {}; }
     events.push({
       id: r.id,
@@ -1321,8 +1422,8 @@ export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainR
 
   const candidates = [...mysteries, ...encounters];
   const pick = wantedSource
-    ? candidates.find((c) => c.sourceId === wantedSource || c.sourceId.endsWith(`:${wantedSource}`))
-    : candidates.find((c) => !claimedSet.has(c.sourceId));
+    ? candidates.find((c: DomainValue) => c.sourceId === wantedSource || c.sourceId.endsWith(`:${wantedSource}`))
+    : candidates.find((c: DomainValue) => !claimedSet.has(c.sourceId));
 
   if (!pick) {
     throw new GameError('no_city_intel', 'Complete a City case or district patrol encounter first to extract street intel.');
@@ -1337,7 +1438,7 @@ export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainR
   );
   const heatBefore = Number(ch.heat || 0);
   ch.heat = Math.max(0, heatBefore - 8);
-  const tipDistrict = DISTRICTS.find((d) => d.id === pick.district)?.id || ch.loc;
+  const tipDistrict = DISTRICTS.find((d: DomainValue) => d.id === pick.district)?.id || ch.loc;
   const tipUntil = new Date(Date.now() + 90 * 60 * 1000);
   await client.query(
     'UPDATE characters SET heat=$2, inside_tip_district=$3, inside_tip_until=$4 WHERE id=$1',
@@ -1358,5 +1459,326 @@ export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainR
       districtName: districtName(tipDistrict),
       expiresAt: tipUntil.toISOString(),
     },
+  };
+}
+
+// Wave 7 — Shadow Path L25+ Signature: 45-minute Shadow Cloak (+35% incoming search duration, −25% crime heat).
+export async function activateShadowCloak(ch: CharacterRecord, client: PoolClientLike) {
+  if (ch.path !== 'shadow') throw new GameError('path', 'Only the Shadow path commands the Shadow Cloak.');
+  if (levelOf(Number(ch.respect)) < 25) throw new GameError('level', 'Reach level 25 on the Shadow path to unlock Shadow Cloak.');
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot cloak from inside a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  const CLOAK_NERVE = 15;
+  const CLOAK_MS = 45 * 60 * 1000;
+  const CLOAK_CD_MS = 4 * 3600 * 1000;
+  await client.query(
+    'INSERT INTO character_tactical_state (actor_id, ancestor_peak_stats) VALUES ($1, 0) ON CONFLICT (actor_id) DO NOTHING',
+    [String(ch.id)],
+  );
+  const row = (await client.query('SELECT * FROM character_tactical_state WHERE actor_id=$1 FOR UPDATE', [String(ch.id)])).rows[0];
+  const cd = coolLeft(row?.cloak_cd_until);
+  if (cd > 0) throw new GameError('cooldown', `Shadow Cloak is cooling down — ready in ${coolWait(cd)}.`, { cooldownSeconds: cd });
+  if (Number(ch.nerve) < CLOAK_NERVE) throw new GameError('nerve', `Shadow Cloak takes ${CLOAK_NERVE} nerve.`);
+  ch.nerve = Number(ch.nerve) - CLOAK_NERVE;
+  const cloakUntil = new Date(Date.now() + CLOAK_MS);
+  const cloakCdUntil = new Date(Date.now() + CLOAK_CD_MS);
+  await client.query(
+    'UPDATE character_tactical_state SET cloak_until=$2, cloak_cd_until=$3 WHERE actor_id=$1',
+    [String(ch.id), cloakUntil, cloakCdUntil],
+  );
+  return {
+    ok: true,
+    op: 'shadow_cloak',
+    nerveSpent: CLOAK_NERVE,
+    cloakSeconds: Math.round(CLOAK_MS / 1000),
+    cooldownSeconds: Math.round(CLOAK_CD_MS / 1000),
+    expiresAt: cloakUntil.toISOString(),
+  };
+}
+
+// Wave 7 — Weekly Cash Municipal Concession Auctions (late-game competitive cash sink).
+export const MUNICIPAL_CONCESSIONS = Object.freeze([
+  Object.freeze({
+    kind: 'harbor_master',
+    name: 'Harbor Master Charter',
+    district: 'docks',
+    minBid: 100000,
+    perk: '−50% convoy dispatch fee & −15% port Coast Guard interdiction',
+  }),
+  Object.freeze({
+    kind: 'police_patronage',
+    name: 'Police Precinct Patronage',
+    district: 'midtown',
+    minBid: 150000,
+    perk: '−25% street crime heat & −20% personal front Bureau scrutiny growth',
+  }),
+  Object.freeze({
+    kind: 'ward_boss',
+    name: 'Ward Boss Zoning Charter',
+    district: 'canal',
+    minBid: 125000,
+    perk: '+15 personal front defense & −15% personal front pad upkeep',
+  }),
+]);
+
+const CONCESSION_MIN_RAISE = 10000;
+
+function concessionCloseForWeek(week: DomainValue) {
+  return new Date((Number(week) + 1) * 7 * 86400000);
+}
+
+async function ensureWeeklyConcessions(db: Queryable, week: DomainValue = weekOf()) {
+  const closesAt = concessionCloseForWeek(week);
+  for (const c of MUNICIPAL_CONCESSIONS) {
+    const cid = `${week}:${c.kind}`;
+    await db.query(
+      `INSERT INTO municipal_concessions (id, week, district, kind, winning_bid, closes_at)
+       VALUES ($1, $2, $3, $4, 0, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [cid, week, c.district, c.kind, closesAt],
+    );
+  }
+}
+
+export async function settleConcessionInTxn(client: PoolClientLike, concessionId: DomainValue) {
+  const row = (await client.query('SELECT * FROM municipal_concessions WHERE id=$1 FOR UPDATE', [concessionId])).rows[0];
+  if (!row || row.settled_at || new Date(row.closes_at).getTime() > Date.now()) return null;
+  const bids = (await client.query(
+    'SELECT * FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC FOR UPDATE',
+    [concessionId],
+  )).rows;
+  if (!bids.length) {
+    await client.query('UPDATE municipal_concessions SET settled_at=now() WHERE id=$1', [concessionId]);
+    return { id: concessionId, winnerAccount: null, winningBid: 0 };
+  }
+  const top = bids[0];
+  const winAmt = Math.floor(Number(top.amount));
+  await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [concessionId, top.account_id]);
+  if (winAmt > 0) {
+    await ledger(client, { currency: 'cash', amount: -winAmt, reason: 'concession:win', counterparty: concessionId });
+  }
+  await client.query(
+    'UPDATE municipal_concessions SET holder_account=$2, holder_name=$3, winning_bid=$4, settled_at=now() WHERE id=$1',
+    [concessionId, top.account_id, top.bidder_name, winAmt],
+  );
+  return { id: concessionId, winnerAccount: top.account_id, winnerName: top.bidder_name, winningBid: winAmt };
+}
+
+export async function sweepDueConcessions(pool: DbPool) {
+  const due = (await pool.query(
+    'SELECT id FROM municipal_concessions WHERE settled_at IS NULL AND closes_at <= now() ORDER BY id ASC LIMIT 20',
+  )).rows;
+  let settled = 0;
+  for (const r of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await settleConcessionInTxn(client, r.id);
+      await client.query('COMMIT');
+      if (res) settled++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return { settled };
+}
+
+export async function activeConcessionPerksOf(db: Queryable, accountId: DomainValue) {
+  const base: { harborMaster: boolean; policePatronage: boolean; wardBoss: boolean; kinds: string[] } = {
+    harborMaster: false,
+    policePatronage: false,
+    wardBoss: false,
+    kinds: [],
+  };
+  if (!accountId) return base;
+  const w = weekOf();
+  const rows = (await db.query(
+    `SELECT DISTINCT kind
+       FROM municipal_concessions
+      WHERE holder_account = $1
+        AND settled_at IS NOT NULL
+        AND (week = $2 OR week = $3)`,
+    [accountId, w, w - 1],
+  )).rows;
+  const kinds: string[] = rows.map((r: DomainValue) => String(r.kind));
+  return {
+    harborMaster: kinds.includes('harbor_master'),
+    policePatronage: kinds.includes('police_patronage'),
+    wardBoss: kinds.includes('ward_boss'),
+    kinds,
+  };
+}
+
+export async function concessionsBoard(pool: DbPool, accountId: DomainValue = null) {
+  const week = weekOf();
+  await ensureWeeklyConcessions(pool, week);
+  await sweepDueConcessions(pool);
+  const rows = (await pool.query(
+    'SELECT * FROM municipal_concessions WHERE week=$1 OR (week=$2 AND settled_at IS NOT NULL) ORDER BY week DESC, kind ASC',
+    [week, week - 1],
+  )).rows;
+  const bids = (await pool.query(
+    'SELECT concession_id, account_id, amount, bidder_name, updated_at FROM cash_auction_bids ORDER BY amount DESC, updated_at ASC',
+  )).rows;
+  const bidsByConc: DomainRow = {};
+  for (const b of bids) {
+    if (!bidsByConc[b.concession_id]) bidsByConc[b.concession_id] = [];
+    bidsByConc[b.concession_id].push(b);
+  }
+  let refundableCash = 0;
+  if (accountId) {
+    for (const b of bids) {
+      if (b.account_id !== accountId) continue;
+      const conc = (await pool.query('SELECT settled_at FROM municipal_concessions WHERE id=$1', [b.concession_id])).rows[0];
+      const top = (bidsByConc[b.concession_id] || [])[0];
+      if (conc?.settled_at || (top && top.account_id !== accountId)) {
+        refundableCash += Math.floor(Number(b.amount));
+      }
+    }
+  }
+  const activePerks = accountId ? await activeConcessionPerksOf(pool, accountId) : { harborMaster: false, policePatronage: false, wardBoss: false, kinds: [] as string[] };
+  const current = rows.filter((r: DomainValue) => Number(r.week) === week).map((r: DomainValue) => {
+    const cat = MUNICIPAL_CONCESSIONS.find((c: DomainValue) => c.kind === r.kind) || { name: r.kind, minBid: 100000, perk: '' };
+    const cBids = bidsByConc[r.id] || [];
+    const top = cBids[0] || null;
+    const myBid = accountId ? cBids.find((b: DomainValue) => b.account_id === accountId) : null;
+    const minNextBid = top ? Math.floor(Number(top.amount)) + CONCESSION_MIN_RAISE : cat.minBid;
+    return {
+      id: r.id,
+      week: Number(r.week),
+      kind: r.kind,
+      name: cat.name,
+      district: r.district,
+      districtName: districtName(r.district),
+      perk: cat.perk,
+      minBid: cat.minBid,
+      minNextBid,
+      topBid: top ? Math.floor(Number(top.amount)) : Number(r.winning_bid || 0),
+      topBidder: top ? top.bidder_name : (r.holder_name || null),
+      myBid: myBid ? Math.floor(Number(myBid.amount)) : 0,
+      isLeading: Boolean(accountId && ((top && top.account_id === accountId) || (!top && r.holder_account === accountId))),
+      closesAt: new Date(r.closes_at).toISOString(),
+      settled: Boolean(r.settled_at),
+      holderName: r.holder_name || null,
+    };
+  });
+  const reigning = rows.filter((r: DomainValue) => r.settled_at && r.holder_account).map((r: DomainValue) => {
+    const cat = MUNICIPAL_CONCESSIONS.find((c: DomainValue) => c.kind === r.kind) || { name: r.kind, perk: '' };
+    return {
+      id: r.id,
+      week: Number(r.week),
+      kind: r.kind,
+      name: cat.name,
+      holderName: r.holder_name,
+      isMine: Boolean(accountId && r.holder_account === accountId),
+      winningBid: Number(r.winning_bid || 0),
+      perk: cat.perk,
+    };
+  });
+  return {
+    week,
+    minRaise: CONCESSION_MIN_RAISE,
+    concessions: current,
+    reigning,
+    refundableCash,
+    activePerks,
+  };
+}
+
+export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, rawAmount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No bidding on municipal charters from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before bidding on municipal charters.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No municipal charter bidding from witness protection.');
+  const week = weekOf();
+  await ensureWeeklyConcessions(client, week);
+  const key = String(rawId || '').trim();
+  const concId = key.includes(':') ? key : `${week}:${key}`;
+  await settleConcessionInTxn(client, concId);
+  const conc = (await client.query('SELECT * FROM municipal_concessions WHERE id=$1 FOR UPDATE', [concId])).rows[0];
+  if (!conc) throw new GameError('not_found', 'No such municipal concession auction.');
+  if (conc.settled_at || new Date(conc.closes_at).getTime() <= Date.now()) {
+    throw new GameError('closed', 'That municipal concession auction has already closed.');
+  }
+  const cat = MUNICIPAL_CONCESSIONS.find((c: DomainValue) => c.kind === conc.kind);
+  if (!cat) throw new GameError('not_found', 'Unknown municipal concession charter.');
+  const amount = Math.floor(Number(rawAmount));
+  if (!Number.isSafeInteger(amount) || amount < cat.minBid) {
+    throw new GameError('min_bid', `Minimum bid for ${cat.name} is ${usd(cat.minBid)}.`);
+  }
+  const bids = (await client.query(
+    'SELECT * FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC FOR UPDATE',
+    [concId],
+  )).rows;
+  const top = bids[0] || null;
+  const minNext = top ? Math.floor(Number(top.amount)) + CONCESSION_MIN_RAISE : cat.minBid;
+  if (amount < minNext) {
+    throw new GameError('outbid', `Next bid on ${cat.name} must be at least ${usd(minNext)}.`, { minNextBid: minNext });
+  }
+  const mine = bids.find((b: DomainValue) => b.account_id === h.accountId) || null;
+  const prior = mine ? Math.floor(Number(mine.amount)) : 0;
+  const delta = amount - prior;
+  if (delta <= 0) throw new GameError('outbid', 'Your new bid must exceed your existing escrowed bid.');
+  if (Number(ch.cash) < delta) {
+    throw new GameError('cash', `Raising your bid to ${usd(amount)} requires ${usd(delta)} cash on hand.`);
+  }
+  ch.cash = Number(ch.cash) - delta;
+  await client.query(
+    `INSERT INTO cash_auction_bids (concession_id, account_id, amount, bidder_name, updated_at)
+     VALUES ($1, $2, $3, $4, now())
+     ON CONFLICT (concession_id, account_id) DO UPDATE SET amount=$3, bidder_name=$4, updated_at=now()`,
+    [concId, h.accountId, amount, ch.name],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -delta, reason: 'concession:bid', counterparty: concId });
+  return {
+    ok: true,
+    op: 'concession_bid',
+    concessionId: concId,
+    kind: conc.kind,
+    name: cat.name,
+    bid: amount,
+    addedEscrow: delta,
+    closesAt: new Date(conc.closes_at).toISOString(),
+  };
+}
+
+export async function claimConcessionRefund(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const due = (await client.query(
+    'SELECT id FROM municipal_concessions WHERE settled_at IS NULL AND closes_at <= now() ORDER BY id ASC',
+  )).rows;
+  for (const r of due) await settleConcessionInTxn(client, r.id);
+  const myBids = (await client.query(
+    'SELECT concession_id FROM cash_auction_bids WHERE account_id=$1 ORDER BY concession_id ASC',
+    [h.accountId],
+  )).rows;
+  let refunded = 0;
+  const settledIds: string[] = [];
+  for (const mb of myBids) {
+    const conc = (await client.query('SELECT * FROM municipal_concessions WHERE id=$1 FOR UPDATE', [mb.concession_id])).rows[0];
+    const allBids = (await client.query(
+      'SELECT * FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC FOR UPDATE',
+      [mb.concession_id],
+    )).rows;
+    const mine = allBids.find((b: DomainValue) => b.account_id === h.accountId);
+    if (!mine) continue;
+    const top = allBids[0];
+    const isOutbidOrSettled = Boolean(conc?.settled_at) || Boolean(top && top.account_id !== h.accountId);
+    if (!isOutbidOrSettled) continue;
+    const amt = Math.floor(Number(mine.amount));
+    await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [mb.concession_id, h.accountId]);
+    if (amt > 0) {
+      refunded += amt;
+      settledIds.push(mb.concession_id);
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: amt, reason: 'concession:refund', counterparty: mb.concession_id });
+    }
+  }
+  if (refunded <= 0) throw new GameError('nothing', 'No outbid municipal charter escrow waiting for refund.');
+  ch.cash = Number(ch.cash) + refunded;
+  return {
+    ok: true,
+    op: 'concession_refund',
+    refunded,
+    concessions: settledIds,
   };
 }

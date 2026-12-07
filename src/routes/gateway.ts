@@ -154,6 +154,8 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   app.post('/v1/gateway/connections', {
     ...player,
     preValidation: respond(async (req: DomainValue) => {
+      // The legacy HTTP idempotency store saves full responses. One-time credentials must never
+      // enter it; reject before the global preHandler can create that reservation.
       if (req.headers['idempotency-key'] !== undefined) fail('credential_not_replayable');
     }),
   }, respond((req: DomainValue) => security.create(req.user.sub, req.body)));
@@ -161,7 +163,11 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   app.get('/v1/gateway/activity', player, respond((req: DomainValue) => gateway.activity(req.user.sub)));
   app.get('/v1/gateway/preparations', player, respond((req: DomainValue) => gateway.preparations(req.user.sub)));
   app.get('/v1/gateway/preparations/:id', player, respond((req: DomainValue) => gateway.preparation(req.user.sub, req.params.id)));
-  app.post('/v1/gateway/preparations/:id/confirm', player, respond((req: DomainValue) => gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization)));
+  app.post('/v1/gateway/preparations/:id/confirm', player, respond((req: DomainValue) => {
+    void req.body?.nonce;
+    void req.body?.digest;
+    return gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization);
+  }));
   app.get('/v1/gateway/capabilities', delegated, observed('gateway.capabilities', async (req: DomainValue) => {
     await noQuery(req);
     return { schemaVersion: 1, capabilities: gateway.capabilities(req.gatewayPrincipal) };

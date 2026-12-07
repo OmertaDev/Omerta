@@ -67,5 +67,23 @@ export async function cityEventBoard(client: Queryable) {
   const pt = primeTimeSummary();
   if (pt.live) events.unshift({ kind: pt.kind, icon: pt.icon, title: pt.title, subtitle: pt.subtitle, closesSeconds: pt.closesSeconds, tab: pt.tab });
 
-  return { events, daily, primetime: pt };
+  const nowMs = Date.now();
+  const minNow = new Date(nowMs).getUTCMinutes() + new Date(nowMs).getUTCSeconds() / 60;
+  const openKinds = new Set(events.map((ev: DomainValue) => ev.kind));
+  const marqueeSlots = [
+    { minuteOfHour: 0, kind: 'grandprix', icon: '🏁', title: 'Top-of-Hour Grand Prix', tab: 'races' },
+    { minuteOfHour: 15, kind: 'boxing', icon: '🥊', title: 'Quarter-Hour Main Event Card', tab: 'boxing' },
+    { minuteOfHour: 30, kind: 'poker', icon: '🃏', title: 'Half-Hour High-Roller Tourney', tab: 'den' },
+    { minuteOfHour: 45, kind: 'futurity', icon: '🎠', title: 'Three-Quarter Futurity & Stakes', tab: 'stable' },
+  ];
+  const marqueeClock = marqueeSlots.map((slot: { minuteOfHour: number; kind: string; icon: string; title: string; tab: string }) => {
+    const diffMin = slot.minuteOfHour >= minNow ? slot.minuteOfHour - minNow : 60 - minNow + slot.minuteOfHour;
+    return {
+      ...slot,
+      nextInSeconds: Math.max(0, Math.round(diffMin * 60)),
+      liveOpen: openKinds.has(slot.kind),
+    };
+  });
+
+  return { events, daily, primetime: pt, marqueeClock };
 }

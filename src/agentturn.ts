@@ -704,7 +704,15 @@ function organizationPlans(board: DomainValue, ch: CharacterRecord, policy: Doma
   };
 }
 
-async function progressionActions(db: Queryable, ch: CharacterRecord, owned: OwnedState, policy: DomainValue, acct: DomainValue = null, sheet: DomainValue = null) {
+async function progressionActions(
+  db: Queryable,
+  ch: CharacterRecord,
+  owned: OwnedState,
+  policy: DomainValue,
+  acct: DomainValue = null,
+  sheet: DomainValue = null,
+  hasTimedLoop = false,
+) {
   const out: DomainValue[] = [];
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cash = Number(ch.cash || 0);
@@ -768,9 +776,16 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
         basis: 'Clears Bureau investigation exposure before a formal RICO indictment is filed.' }));
     }
   }
-  if (cash < reserve) return out;
   if (hospitalized(ch)) return out;
   const lvl = levelOf(Number(ch.respect));
+  if ((lvl >= 8 || cash + Number(ch.bank || 0) >= 20000) && !ch.will_business_kind) {
+    out.push(valued({
+      id: 'syndicate:will:trust', kind: 'empire_growth', label: 'Seal Family Trust Underworld Will',
+      method: 'POST', path: '/v1/syndicate/will', body: { kind: 'trust' }, executable: true,
+      cost: {}, reward: { protectsHeirInheritance: true }, risk: { level: 'none' },
+    }, { liability: Math.max(2500, Math.floor((cash + Number(ch.bank || 0)) * 0.15)), respect: 1.5, confidence: 1,
+      basis: 'Seals your estate into a Family Trust at zero cash cost so an unexpected death preserves maximum heir legacy.' }));
+  }
   if (lvl >= 5 && Number(ch.health) >= 40 && coolLeft(ch.heist_at) <= 0) {
     const estScore = Math.max(800, lvl * 320);
     out.push(valued({
@@ -780,8 +795,9 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
     }, { cash: estScore * 0.75, respect: 3, confidence: 0.75,
       basis: 'Zero-nerve solo Score on an 8-hour cooldown.' }));
   }
+  const brokeZeroNerve = cash <= 0 && Number(ch.bank || 0) <= 0 && Number(ch.nerve) <= 0 && !owned?.batch && !hasTimedLoop;
   const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
-  if (Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
+  if ((cash >= reserve || brokeZeroNerve) && Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
     const stat = ['cunning', 'speed', 'muscle'].sort((a: DomainValue, b: DomainValue) => Number(ch[a] || 0) - Number(ch[b] || 0))[0];
     out.push(valued({
       id: `gym:train:${stat}`, kind: 'gym_train', label: `Train ${stat} at the gym`,
@@ -793,7 +809,7 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
   const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(acct, 'garage');
   const cars = owned?.cars || [];
   const boostCool = ch.gta_at ? coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS) : 0;
-  if (Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
+  if ((cash >= reserve || brokeZeroNerve) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
     out.push(valued({
       id: 'garage:boost', kind: 'garage_manage', label: 'Boost a car for the garage',
       method: 'POST', path: '/v1/garage/boost', body: {}, executable: true,
@@ -1116,6 +1132,73 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       cost: {}, reward: { cash: { gross: pending, net: pending } }, risk: { level: 'none' },
     }, { cash: pending, confidence: 1, basis: 'Exact accrued street-tax rebate from qualified recruits.' }));
   }
+  if (Number(roundsSummary.unclaimedCityIntelCount || 0) > 0 && !jailed(ch)) {
+    out.push(valued({
+      id: 'syndicate:city-intel', kind: 'empire_growth', label: 'Extract City 1.5 Intel (−8 Heat + Inside Tip)',
+      method: 'POST', path: '/v1/syndicate/city-intel', body: {}, executable: true,
+      cost: {}, reward: { heatCleared: 8, insideTipMinutes: 30 }, risk: { level: 'none' },
+    }, { liability: 1200, respect: 2.5, confidence: 1,
+      basis: 'Converts completed City 1.5 case or encounter intel into -8 Heat and a 30-minute Inside Tip crime boost.' }));
+  }
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
+    const b2bRows = (await db.query(
+      `SELECT id, item_kind, qty, price FROM business_b2b_orders
+        WHERE status='open' AND district=$1 AND buyer_account <> $2
+        ORDER BY price DESC LIMIT 5`,
+      [ch.loc, ch.account_id],
+    )).rows;
+    const ownedCargo = roundsSummary.cargo || {};
+    for (const ord of b2bRows) {
+      const qty = Number(ord.qty || 0);
+      const canFill = ord.item_kind === 'stock_any'
+        ? ['gin', 'cigars', 'watches', 'silk'].some((g: string) => Number(ownedCargo[g] || 0) >= qty)
+        : Number(ownedCargo[ord.item_kind] || 0) >= qty;
+      if (!canFill) continue;
+      const net = Number(ord.price) - Math.ceil(Number(ord.price) * 0.03);
+      out.push(valued({
+        id: `b2b:fill:${ord.id}`, kind: 'empire_growth', label: `Fill B2B front supply order (+$${net})`,
+        method: 'POST', path: `/v1/business/b2b/${ord.id}/fill`, body: {}, executable: true,
+        cost: {}, reward: { cash: { gross: Number(ord.price), net } }, risk: { level: 'none' },
+      }, { cash: net, confidence: 1, basis: 'Delivers held trunk cargo into an escrowed local B2B front supply order.' }));
+      break;
+    }
+    if (Number(ch.energy) >= 8) {
+      const esc = (await db.query(
+        `SELECT cc.convoy_id, cc.escort_reward, cv.destination
+           FROM convoy_contracts cc
+           JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit'
+          WHERE cv.origin = $1 AND cc.escort_reward > 0 AND cc.escort_id IS NULL AND cc.shipper_id <> $2
+          ORDER BY cc.escort_reward DESC LIMIT 1`,
+        [ch.loc, ch.id],
+      )).rows[0];
+      if (esc) {
+        const net = Number(esc.escort_reward) - Math.ceil(Number(esc.escort_reward) * 0.02);
+        out.push(valued({
+          id: `convoy:escort:${esc.convoy_id}`, kind: 'empire_growth', label: `Ride escort on convoy to ${esc.destination} (+$${net})`,
+          method: 'POST', path: `/v1/convoy/${esc.convoy_id}/escort`, body: {}, executable: true,
+          cost: { energy: 8 }, reward: { cash: { gross: Number(esc.escort_reward), net } }, risk: { level: 'low' },
+        }, { cash: net, respect: 1.5, confidence: 0.95, basis: 'Claims an escrowed outrider escort bounty on a departing convoy in your district.' }));
+      }
+    }
+    const conc = (await db.query(
+      `SELECT id, kind, winning_bid, holder_account FROM municipal_concessions
+        WHERE district=$1 AND closes_at > now() AND settled_at IS NULL
+        ORDER BY winning_bid ASC LIMIT 1`,
+      [ch.loc],
+    )).rows[0];
+    const rsv = Number(policy?.cashReserve || POLICY.cashReserve);
+    if (conc && conc.holder_account !== ch.account_id && levelOf(Number(ch.respect)) >= 15) {
+      const minNext = Number(conc.winning_bid || 0) > 0 ? Math.ceil(Number(conc.winning_bid) * 1.1) : 25000;
+      if (minNext <= 150000 && Number(ch.cash) - minNext >= rsv + 50000) {
+        out.push(valued({
+          id: `concession:bid:${conc.id}`, kind: 'empire_growth', label: `Bid $${minNext} on ${conc.kind.replace(/_/g, ' ')} charter`,
+          method: 'POST', path: `/v1/concessions/${conc.id}/bid`, body: { amount: minNext }, executable: true,
+          cost: { cash: minNext }, reward: { districtCharter: conc.kind }, risk: { level: 'low' },
+        }, { cash: -Math.round(minNext * 0.15), respect: 4, confidence: 0.8,
+          basis: 'Places a bounded surplus-cash bid on an open weekly district municipal concession charter.' }));
+      }
+    }
+  }
   if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && Number(ch.energy) >= 4) {
     const safeFront = Math.max(0, Math.floor(Number(roundsSummary.safeFrontPending || 0)));
     const safeTerr = Math.max(0, Math.floor(Number(roundsSummary.safeTerritoryPending || 0)));
@@ -1281,6 +1364,27 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
   }
+  // Wave 7: PvE street race circuit for smuggler/wheel builds with a clean unreserved car
+  if (
+    policy?.archetype === 'quartermaster_smuggler'
+    && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)
+    && levelOf(Number(ch.respect)) >= 3
+    && coolLeft(ch.race_at) <= 0
+    && cashNow - 2000 >= reserve + 5000
+  ) {
+    const raceCar = (await db.query(
+      'SELECT id FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain AND dmg < 40 ORDER BY created_at ASC LIMIT 1',
+      [ch.id],
+    )).rows[0];
+    if (raceCar) {
+      out.push(valued({
+        id: `race:npc:${raceCar.id}`, kind: 'empire_growth', label: 'Run Back-Alley Sprint on the street circuit',
+        method: 'POST', path: '/v1/races/npc', body: { car: raceCar.id, tier: 'backalley', nos: false }, executable: true,
+        cost: { cash: 2000 }, reward: { purse: 3200 }, risk: { level: 'low' },
+      }, { cash: 600, respect: 2, confidence: 0.7,
+        basis: 'Runs an unreserved garage car on the Back-Alley Sprint circuit when the race cooldown is clear.' }));
+    }
+  }
   return out;
 }
 
@@ -1370,8 +1474,11 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     safeFrontPending: businessState.safeFrontPending,
     hotFrontCount: businessState.hotFrontCount,
     safeTerritoryPending: territoryState.safeTerritoryPending,
+    unclaimedCityIntelCount: tactics?.unclaimedCityIntelCount || 0,
+    cargo: owned?.cargo || {},
   });
-  const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet);
+  const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
+  const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop);
   const actions = rankActions([...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, crime]

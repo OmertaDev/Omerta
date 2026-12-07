@@ -1,4 +1,4 @@
-import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
+﻿import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // M1 core + shared transaction machinery. Every formula cites spec §7 / prototype v24.
 import crypto from 'node:crypto';
 import { newClueSalt, cluePuzzleOf } from './clue-puzzles.ts';
@@ -326,10 +326,10 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     kind: openCallRow.kind,
     kindName: openCallRow.kind === 'freight' ? 'Freight Drop' : 'Corner Visit',
     good: openCallRow.good_id || null,
-    goodName: openCallRow.good_id ? (GOODS.find((g) => g.id === openCallRow.good_id)?.name || openCallRow.good_id) : null,
+    goodName: openCallRow.good_id ? (GOODS.find((g: DomainValue) => g.id === openCallRow.good_id)?.name || openCallRow.good_id) : null,
     qty: openCallRow.qty != null ? Number(openCallRow.qty) : null,
     district: openCallRow.district,
-    districtName: DISTRICTS.find((d) => d.id === openCallRow.district)?.name || openCallRow.district,
+    districtName: DISTRICTS.find((d: DomainValue) => d.id === openCallRow.district)?.name || openCallRow.district,
     pay: Math.floor(Number(openCallRow.pay || 0)),
     expiresAt: new Date(openCallRow.expires_at).toISOString(),
   } : null;
@@ -1105,11 +1105,14 @@ const COACH_RULES = [
   (s: DomainValue) => s.work.clue && [`You're carrying a clue scroll (step ${s.work.clue.step} of ${s.work.clue.steps})`, 'Follow the clue trail to collect the casket at the end. You pay no fee to follow it; you just need to travel.', 'streets'],
   (s: DomainValue) => (s.work.drillsTaken || 0) < 2 && s.lvl >= 3 && ['The trainers have work for you', 'Each fixture sets a daily job. Complete one to earn free discipline XP and raise your caps.', 'life'],
   (s: DomainValue) => s.nearMastery && [`One level off a ${s.nearMastery.t.name} perk`, `Keep working ${s.nearMastery.t.name} to reach L${s.nearMastery.at} and gain ${MASTERY.PERKS[s.nearMastery.t.id]?.what || 'a lasting bonus'}. The Trades board on The Life tab shows your progress in each track.`, 'life'],
+  (s: DomainValue) => s.flashpointReady && ['Collect your Flashpoint surge cut', 'You worked the active District Flashpoint block. Claim your surge cash and Inside Tip on Streets before the window rotates.', 'streets'],
   (s: DomainValue) => Number(s.ch.cash) > CONSTANTS.COACH_BANK_NUDGE && Number(s.ch.cash) > Number(s.ch.bank) && ['You\'re carrying too much', 'Deposit your pocket cash at the bank to protect it from a jump.', 'streets'],
   (s: DomainValue) => Number(s.ch.energy) >= s.maxEnergy * 0.75 && ['Full tank', 'You have plenty of energy to spend at the gym, boosting cars, or on heist crews, cartel raids, convoy ambushes, and shakedowns. Crimes spend nerve instead.', 'streets'],
   (s: DomainValue) => s.lvl > 9 + M3.COACH_SOCIAL_BAND_LVLS && !Number(s.acct.heists_pulled || 0) && ['Find a crew', 'Open Big Scores ▸ Crew Heists to plan or join your first crew score. It needs at least two players and pays more than a solo job.', 'scores'],
   (s: DomainValue) => s.lvl > 22 + M3.COACH_SOCIAL_BAND_LVLS && !Number(s.owned.mastery?.wetwork || 0) && ['No blood on your ledger', 'You have yet to take a contract. Start in Wet Work on the Dueling Circuit when a rival is listed.', 'pvp'],
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && ['Still running solo', 'A family gives you access to shared turf, tribute, wars, and backup. You can also keep playing solo.', 'family'],
+  (s: DomainValue) => !s.ch.will_business_kind && (s.lvl >= 6 || Number(s.ch.cash) + Number(s.ch.bank) >= 25000 || (s.owned.businesses || []).length > 0) && ['Seal your Underworld Will', 'Seal a Bloodline Trust (30% bank shielded up to $250k) or name an owned front in your Will on My Profile or Streets so your heir starts ahead.', 'profile'],
+  (s: DomainValue) => !s.ch.getaway_car_id && s.lvl >= 8 && (s.owned.cars || []).some((c: DomainValue) => !c.listed && !c.pledged && Number(c.dmg || 0) < 90) && ['Stage a getaway car', 'Assign a clean garage car as your staged getaway car in The Garage to boost street crime odds and cut bust time.', 'garage'],
 ];
 
 function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState) {
@@ -1165,6 +1168,11 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
     nearMastery: MASTERY.TRACKS
       .map((t: DomainValue) => { const l = masteryLvlOf(Number(owned.mastery?.[t.id] || 0)); return MASTERY.MILESTONES.includes(l + 1) ? { t, at: l + 1 } : null; })
       .find(Boolean) || null,
+    flashpointReady: (() => {
+      const fp = flashpointOf();
+      const fpWorked = Boolean(ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+      return ch.loc === fp.districtId && fpWorked && Number(ch.flashpoint_claimed_slot || 0) < fp.slot;
+    })(),
   };
   const rungs: DomainValue[] = [];
   for (const rule of COACH_RULES) {
@@ -1395,7 +1403,27 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   await client.query('UPDATE characters SET crime_puzzle_revision=crime_puzzle_revision+1 WHERE id=$1', [ch.id]);
   const ap = M3.CRIME_APPROACHES[approach] || M3.CRIME_APPROACHES.standard;
   ch.nerve = Number(ch.nerve) - c.nerve;
-  if (ap.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + ap.heat);
+  const nowMs = Date.now();
+  const tactRow = (await client.query('SELECT rattled_until, wire_rig_until, cloak_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+  const rattledActive = Boolean(tactRow?.rattled_until && new Date(tactRow.rattled_until).getTime() > nowMs);
+  const wireRigActive = Boolean(tactRow?.wire_rig_until && new Date(tactRow.wire_rig_until).getTime() > nowMs);
+  const cloakActive = Boolean(tactRow?.cloak_until && new Date(tactRow.cloak_until).getTime() > nowMs);
+  const curWeek = weekOf();
+  const policeConc = (await client.query(
+    `SELECT 1 FROM municipal_concessions
+      WHERE holder_account=$1 AND kind='police_patronage' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+      LIMIT 1`,
+    [ch.account_id, curWeek, curWeek - 1],
+  )).rows[0];
+  const keepsakeRow = (await client.query(
+    `SELECT 1 FROM item_instances
+      WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+        AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+      LIMIT 1`,
+    [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
+  )).rows[0];
+  const heatMult = (wireRigActive ? 0.85 : 1) * (cloakActive ? 0.75 : 1) * (policeConc ? 0.75 : 1);
+  if (ap.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + Math.max(0, Math.round(ap.heat * heatMult)));
   const ev = cityEventOf(dayOf());
   const rIdx = rankIdxOf(lvl);
   const held = [...(h.owned?.held || []), ...(h.owned?.deedPerk || [])];
@@ -1406,7 +1434,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
   const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult)) * (minigame?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigame?.multiplier ?? 1);
   const roll = Math.random();
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
@@ -1424,7 +1452,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       : `${SOLDIERS.FIRST[Math.floor(roll * 1000) % SOLDIERS.FIRST.length]} ${SOLDIERS.LAST[Math.floor(roll * 100000) % SOLDIERS.LAST.length]}`;
     if (roll < chance) {
       const payM = ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
-        * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1);
+        * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1)
+        * (keepsakeRow ? 1.05 : 1);
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
@@ -1523,12 +1552,16 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       * rookieGrace);
     let getawayUsed: DomainValue = null;
     if (getawayCar) {
-      const nextDmg = Math.min(95, Number(getawayCar.dmg || 0) + CRIME_SYNERGY.GETAWAY_BUST_DMG);
+      const prevDmg = Number(getawayCar.dmg || 0);
+      const wheelSave = ch.path === 'wheel' && lvl >= 25 && prevDmg < 70;
+      const nextDmg = Math.min(95, prevDmg + (wheelSave ? 25 : CRIME_SYNERGY.GETAWAY_BUST_DMG));
       await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [getawayCar.id, nextDmg]);
       getawayCar.dmg = nextDmg;
-      await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
-      ch.getaway_car_id = null;
-      getawayUsed = { carId: getawayCar.id, name: carOf(getawayCar.model_id)?.name || getawayCar.model_id, damage: nextDmg };
+      if (!wheelSave) {
+        await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+        ch.getaway_car_id = null;
+      }
+      getawayUsed = { carId: getawayCar.id, name: carOf(getawayCar.model_id)?.name || getawayCar.model_id, damage: nextDmg, ...(wheelSave ? { wheelSaved: true } : {}) };
     }
     if (jailS > 0) ch.jail_until = new Date(Date.now() + jailS * 1000);
     await h.rngLog(client, ch.id, `crime:${c.id}`, roll, 'fail');
@@ -1574,14 +1607,23 @@ export async function train(ch: CharacterRecord, stat: DomainValue, client: Pool
   const trainAt = new Date(Date.now() + totalCd);
   await client.query('UPDATE characters SET train_at=$2 WHERE id=$1', [ch.id, trainAt]);
   ch.train_at = trainAt;
+  const tactTrain = (await client.query('SELECT ancestor_peak_stats FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+  const ancestorPeak = Number(tactTrain?.ancestor_peak_stats || 0);
+  const catchupCeiling = Math.floor(ancestorPeak * 0.6);
   let totalGain = 0;
+  let ancestorCatchup = false;
   for (let i = 0; i < reps; i++) {
-    const gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
+    let gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
+    const curTotal = Number(ch.muscle || 0) + Number(ch.cunning || 0) + Number(ch.speed || 0);
+    if (ancestorPeak > 0 && curTotal < catchupCeiling) {
+      gain *= 2;
+      ancestorCatchup = true;
+    }
     ch[stat] += gain;
     totalGain += gain;
     await h.bumpDaily(client, ch.id, 'train');
   }
-  return { ok: true, stat, gain: totalGain, ...(reps > 1 ? { reps } : {}), nextTrainSeconds: totalCd > 0 ? Math.ceil(totalCd / 1000) : 0 };
+  return { ok: true, stat, gain: totalGain, ...(reps > 1 ? { reps } : {}), ...(ancestorCatchup ? { ancestorCatchup: true } : {}), nextTrainSeconds: totalCd > 0 ? Math.ceil(totalCd / 1000) : 0 };
 }
 
 // ── §5.1 HEAL ──

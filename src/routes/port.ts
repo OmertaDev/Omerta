@@ -28,7 +28,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/port/intercept/:boatId', { preHandler: auth }, async (req: DomainValue) =>        // step two: PIRACY — run down a rival at sea
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.interceptRun(ch, req.params.boatId, client, h)));
     app.post('/v1/port/boat/:boatId/rendezvous', { preHandler: auth }, async (req: DomainValue) =>  // step two: flag a docked boat open to a handoff
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.setRendezvous(ch, req.params.boatId, req.body?.open !== false, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.setRendezvous(ch, req.params.boatId, req.body?.open !== false, client, h, { fee: req.body?.fee })));
     app.post('/v1/port/rendezvous/:boatId', { preHandler: auth }, async (req: DomainValue) =>       // step two: hand your run to a partner's boat
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.rendezvous(ch, req.params.boatId, req.body?.to, client, h)));
 }

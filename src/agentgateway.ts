@@ -78,7 +78,8 @@ const TAG_DESC: DomainValue = {
   daily: 'Daily contracts + the Daily Score.',
   missions: 'One-time scripted jobs.',
   skills: 'The three-branch skill tree.',
-  dynasty: 'Dynastic marriages + the consigliere.',
+  dynasty: 'Dynastic marriages, heirlooms + the consigliere.',
+  concessions: 'Weekly district municipal concession charters (cash auctions + outbid refunds).',
   landmarks: 'Dedicate a district plaque ($OMR flex).',
   safehouse: 'Go to ground (survival shield).',
   bodyguard: 'The two-party protection market.',
@@ -242,7 +243,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/gangs/recruiting': {
     operationId: 'setFamilyOpenJoin',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['openJoin'], properties: { openJoin: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, properties: { openJoin: { type: 'boolean' }, probationJoin: { type: 'boolean' } } },
   },
   'POST /v1/gangs/invite': {
     operationId: 'inviteFamilyMember',
@@ -251,11 +252,11 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/heists/:id/commit': { operationId: 'commitHeistRole', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/heists/:id/join': {
     operationId: 'joinHeistRole',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] }, commit: { type: 'boolean' } } },
   },
   'POST /v1/heists/:id/standin': {
     operationId: 'standInHeistRole',
-    requestSchema: { type: 'object', additionalProperties: false, properties: { role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] }, openToAgents: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, properties: { role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] }, openToAgents: { type: 'boolean' }, autoGoWhenReady: { type: 'boolean' } } },
   },
   'POST /v1/heists/:id/kick': {
     operationId: 'kickHeistMember',
@@ -356,7 +357,134 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/business/:id/repair': { operationId: 'repairTorchedBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/stock': {
     operationId: 'stockBusinessVenue',
-    requestSchema: { type: 'object', additionalProperties: false, properties: { goodId: { type: 'string' } } },
+    requestSchema: { type: 'object', additionalProperties: false, properties: { goodId: { type: 'string' }, drugId: { type: 'string' } } },
+  },
+  'POST /v1/business/sweep': {
+    operationId: 'sweepSafeBusinesses',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/business/:id/stock-ally': {
+    operationId: 'stockAlliedBusinessVenue',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      goodId: { type: 'string' },
+      drugId: { type: 'string' },
+    } },
+  },
+  'POST /v1/business/:id/produce': {
+    operationId: 'produceAtBusinessWorkshop',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      recipe: { type: 'string', enum: ['crates', 'precursor', 'special', 'materials', 'lock_tool', 'pier_manifest', 'parts', 'steel', 'wire'] },
+    } },
+  },
+  'GET /v1/business/b2b': {
+    operationId: 'getBusinessB2bOrders',
+  },
+  'POST /v1/business/b2b': {
+    operationId: 'postBusinessB2bOrder',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['qty', 'price'], properties: {
+      district: { type: 'string', maxLength: 24 },
+      itemKind: { type: 'string', maxLength: 32 },
+      qty: { type: 'integer', minimum: 1, maximum: 50 },
+      price: { type: 'integer', minimum: 1000, maximum: 5000000 },
+    } },
+  },
+  'POST /v1/business/b2b/:id/fill': {
+    operationId: 'fillBusinessB2bOrder',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/business/b2b/:id/cancel': {
+    operationId: 'cancelBusinessB2bOrder',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/garage/:carId/salvage': {
+    operationId: 'salvageGarageCarForMaterials',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/wire/rig': {
+    operationId: 'craftWireBypassRig',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/law/witpro/break': {
+    operationId: 'breakWitnessProtection',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/gangs/armory/draw': {
+    operationId: 'drawFamilyArmoryRounds',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      rounds: { type: 'integer', minimum: 1, maximum: 500 },
+    } },
+  },
+  'POST /v1/gangs/war/truce': {
+    operationId: 'proposeOrAcceptFamilyWarTruce',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      action: { type: 'string', enum: ['propose', 'accept', 'decline'] },
+      reparationsBps: { type: 'integer', minimum: 0, maximum: 1500 },
+    } },
+  },
+  'POST /v1/convoy/:id/escort': {
+    operationId: 'claimConvoyEscortBounty',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/loans/request': {
+    operationId: 'requestCollateralLoan',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      principal: { type: 'integer', minimum: 5000 },
+      amount: { type: 'integer', minimum: 5000 },
+      rate: { type: 'number', minimum: 0.01, maximum: 0.5 },
+      maxVigBps: { type: 'integer', minimum: 100, maximum: 5000 },
+      hours: { type: 'integer', minimum: 1, maximum: 72 },
+      dueHours: { type: 'integer', minimum: 1, maximum: 72 },
+      carId: { type: 'string' },
+      collateralOmr: { type: 'integer', minimum: 0 },
+    } },
+  },
+  'POST /v1/loans/requests/:id/fund': {
+    operationId: 'fundCollateralLoanRequest',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/loans/requests/:id/cancel': {
+    operationId: 'cancelCollateralLoanRequest',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'GET /v1/chat/district': {
+    operationId: 'getDistrictChat',
+  },
+  'POST /v1/chat/district': {
+    operationId: 'postDistrictChat',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['text'], properties: {
+      text: { type: 'string', minLength: 1, maxLength: 240 },
+    } },
+  },
+  'POST /v1/path/cloak': {
+    operationId: 'activateShadowCloak',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'GET /v1/concessions': {
+    operationId: 'getMunicipalConcessionsBoard',
+  },
+  'POST /v1/concessions/:id/bid': {
+    operationId: 'bidMunicipalConcession',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: {
+      amount: { type: 'integer', minimum: 25000 },
+    } },
+  },
+  'POST /v1/concessions/claim-refund': {
+    operationId: 'claimConcessionOutbidRefund',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'GET /v1/dynasty/heirlooms': {
+    operationId: 'getDynastyHeirloomVault',
+  },
+  'POST /v1/dynasty/vault-annex': {
+    operationId: 'buyDynastyCashVaultAnnex',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/dynasty/heirlooms': {
+    operationId: 'setDynastyHeirlooms',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      gun: { type: ['string', 'null'] },
+      carId: { type: ['string', 'null'] },
+    } },
   },
   'GET /v1/commission/ordinances': { operationId: 'getCommissionOrdinances' },
   'POST /v1/commission/ordinances/vote': {

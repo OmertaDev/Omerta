@@ -91,7 +91,32 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       dueSeconds: Math.ceil((new Date(marker.due_at).getTime() - Date.now()) / 1000),
       overdue: new Date(marker.due_at) <= new Date() } : null,
   };
-  return { offers, active, paper, house, terms: { min: LOAN.MIN, max: LOAN.MAX, rateMax: LOAN.RATE_MAX, termMaxHours: LOAN.TERM_MAX_H, vigBps: LOAN.VIG_BPS, paperTakeBps: LOAN.PAPER_TAKE_BPS, collateralOmrMax: LOAN.COLLATERAL_OMR_MAX } };
+  const requests = (await pool.query(
+    `SELECT r.*, cr.model_id, cr.trim_id, cr.dmg
+       FROM collateral_loan_requests r
+       LEFT JOIN cars cr ON cr.id = r.collateral_car_id
+      WHERE r.status='open' AND r.expires_at > now()
+      ORDER BY r.created_at DESC LIMIT 30`,
+  )).rows.map((r: DomainValue) => {
+    const rate = Number(r.max_vig_bps) / 10000;
+    const principal = Number(r.principal);
+    return {
+      id: r.id,
+      borrowerId: r.borrower_id,
+      borrower: r.borrower_name,
+      mine: r.borrower_id === ch.id,
+      district: r.district,
+      principal,
+      rate,
+      owed: loanOwed(principal, rate),
+      hours: Number(r.due_hours),
+      collateralCarId: r.collateral_car_id || null,
+      collateralCarVal: r.model_id ? carCollateralValue(r.model_id, r.trim_id, r.dmg) : 0,
+      collateralOmr: Number(r.collateral_omr) || 0,
+      expiresSeconds: Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 1000)),
+    };
+  });
+  return { offers, active, paper, requests, house, terms: { min: LOAN.MIN, max: LOAN.MAX, rateMax: LOAN.RATE_MAX, termMaxHours: LOAN.TERM_MAX_H, vigBps: LOAN.VIG_BPS, paperTakeBps: LOAN.PAPER_TAKE_BPS, collateralOmrMax: LOAN.COLLATERAL_OMR_MAX } };
 }
 
 export async function loanExactAvailability(pool: DomainValue, ch: CharacterRecord, acct: DomainValue = {}, owned: DomainValue = {}) {
@@ -253,6 +278,148 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
   return { ok: true, id, principal: amount, owed: loanOwed(amount, rate), hours, directed: !!offeredTo, collateralMin, collateralOmr };
 }
 
+// Wave 7 — Collateralized Borrower Loan Requests: borrowers post a secured credit request pledging
+// an unencumbered car and/or liquid $OMR upfront; any liquid lender can fund it in 1 click.
+export async function requestCollateralLoan(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No posting loan requests from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No pledging collateral from a safehouse — come out first.');
+  if (ch.welsher) throw new GameError('welsher', 'Nobody funds a welsher — square your name first.');
+  const principal = Math.floor(Number(body?.principal ?? body?.amount) || 0);
+  const rawRate = body?.rate != null ? Number(body.rate) : (Number(body?.maxVigBps) || 0) / 10000;
+  const maxVigBps = Math.round(rawRate * 10000);
+  const rate = maxVigBps / 10000;
+  const hours = Math.floor(Number(body?.hours ?? body?.dueHours ?? 48) || 0);
+  const collateralOmr = Math.max(0, Math.floor(Number(body?.collateralOmr) || 0));
+  const carId = body?.carId ? String(body.carId) : null;
+  if (principal < LOAN.MIN || principal > LOAN.MAX) throw new GameError('amount', `A loan request runs ${usd(LOAN.MIN)}–${usd(LOAN.MAX)}.`);
+  if (!(rate > 0) || rate > LOAN.RATE_MAX) throw new GameError('rate', `The vig runs up to ${Math.round(LOAN.RATE_MAX * 100)}%.`);
+  if (hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
+  if (collateralOmr > LOAN.COLLATERAL_OMR_MAX) throw new GameError('collateral_omr', `A $OMR pledge tops out at ${LOAN.COLLATERAL_OMR_MAX} $OMR.`);
+  if (!carId && collateralOmr <= 0) throw new GameError('collateral', 'Pledge a garage car or liquid $OMR to post a secured loan request.');
+  const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0].n);
+  if (active >= LOAN.MAX_ACTIVE) throw new GameError('maxed', 'Clear the debt you have before requesting another.');
+  const openReq = Number((await client.query("SELECT COUNT(*) n FROM collateral_loan_requests WHERE borrower_id=$1 AND status='open'", [ch.id])).rows[0].n);
+  if (openReq >= 1) throw new GameError('max_open', 'You already have an open collateralized loan request on the board.');
+
+  let pledgedCar: DomainValue = null;
+  let carVal = 0;
+  if (carId) {
+    const car = (h.owned.cars || []).find((c: DomainValue) => c.id === carId);
+    if (!car) throw new GameError('no_car', 'Pledge a car from your garage.');
+    if (car.listed) throw new GameError('listed', "That car's on the block — cancel the listing before pledging it.");
+    if (car.pledged) throw new GameError('pledged', 'That car is already pledged.');
+    if (car.onchain_token_id) throw new GameError('extracted', 'Extracted cars cannot secure an in-city loan.');
+    const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+    if (hl?.heirloom_car_id === car.id) throw new GameError('heirloom', 'Heirloom vehicles cannot be pledged as loan collateral.');
+    carVal = carCollateralValue(car.model_id, car.trim_id, car.dmg);
+    const minVal = Math.ceil(principal * 0.5);
+    if (carVal < minVal) throw new GameError('collateral', `Car collateral must book at least ${usd(minVal)} — that car books at ${usd(carVal)}.`);
+    pledgedCar = car.id;
+  }
+  if (collateralOmr > 0) {
+    if (Math.floor(Number(h.acct.omr)) < collateralOmr)
+      throw new GameError('omr', `You need ${collateralOmr} liquid $OMR to pledge — you hold ${Math.floor(Number(h.acct.omr))}.`);
+    h.acct.omr = Number(h.acct.omr) - collateralOmr;
+    await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: -collateralOmr, reason: 'loan:pledge', counterparty: ch.id });
+  }
+  if (pledgedCar) {
+    await client.query('UPDATE cars SET pledged=true WHERE id=$1', [pledgedCar]);
+    const c = (h.owned.cars || []).find((x: DomainValue) => x.id === pledgedCar);
+    if (c) c.pledged = true;
+  }
+  const id = uid();
+  const expiresAt = new Date(Date.now() + LOAN.OFFER_TTL_MS);
+  await client.query(
+    `INSERT INTO collateral_loan_requests
+      (id, borrower_id, borrower_account, borrower_name, district, principal, max_vig_bps, due_hours, collateral_car_id, collateral_omr, status, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11)`,
+    [id, ch.id, ch.account_id, ch.name, ch.loc, principal, maxVigBps, hours, pledgedCar, collateralOmr, expiresAt],
+  );
+  await h.track(client, ch.account_id, 'loan_request', { principal, collateralCar: !!pledgedCar, collateralOmr });
+  return {
+    ok: true,
+    loanRequest: 'posted',
+    id,
+    principal,
+    rate,
+    owed: loanOwed(principal, rate),
+    hours,
+    collateralCarId: pledgedCar,
+    collateralCarVal: carVal,
+    collateralOmr,
+  };
+}
+
+export async function fundLoanRequest(lender: CharacterRecord, borrower: CharacterRecord, requestId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(lender)) throw new GameError('jailed', 'No funding loans from a cell.');
+  if (safeHoused(lender)) throw new GameError('safe', 'No fronting capital from a safehouse.');
+  if (lender.id === borrower.id) throw new GameError('own', "You can't fund your own loan request.");
+  const reqRow = (await client.query('SELECT * FROM collateral_loan_requests WHERE id=$1 FOR UPDATE', [requestId])).rows[0];
+  if (!reqRow || reqRow.status !== 'open' || new Date(reqRow.expires_at) <= new Date())
+    throw new GameError('gone', 'That loan request is no longer open.');
+  if (reqRow.borrower_id !== borrower.id) throw new GameError('gone', 'Borrower no longer matches request.');
+  if (borrower.welsher) throw new GameError('welsher', 'Borrower was marked a welsher.');
+  const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [borrower.id])).rows[0].n);
+  if (active >= LOAN.MAX_ACTIVE) throw new GameError('maxed', 'Borrower already holds an active debt.');
+  const principal = Math.floor(Number(reqRow.principal));
+  if (Number(lender.cash) < principal) throw new GameError('cash', `Funding that request requires ${usd(principal)} in pocket.`);
+  if (reqRow.collateral_car_id) {
+    const carRow = (await client.query('SELECT id, character_id, pledged FROM cars WHERE id=$1 FOR UPDATE', [reqRow.collateral_car_id])).rows[0];
+    if (!carRow || carRow.character_id !== borrower.id || !carRow.pledged)
+      throw new GameError('collateral', 'Pledged car is no longer held by the borrower.');
+  }
+  const rate = Number(reqRow.max_vig_bps) / 10000;
+  const hours = Number(reqRow.due_hours);
+  const dueAt = new Date(Date.now() + hours * 3600 * 1000);
+  const loanId = uid();
+  const pledgeOmr = Math.floor(Number(reqRow.collateral_omr) || 0);
+  lender.cash = Number(lender.cash) - principal;
+  borrower.cash = Number(borrower.cash) + principal;
+  await client.query("UPDATE collateral_loan_requests SET status='funded' WHERE id=$1", [requestId]);
+  await client.query(
+    `INSERT INTO loans (id, lender_character, borrower_character, principal, rate, hours, status, due_at, collateral_car, collateral_omr)
+     VALUES ($1,$2,$3,$4,$5,$6,'active',$7,$8,$9)`,
+    [loanId, lender.id, borrower.id, principal, rate, hours, dueAt, reqRow.collateral_car_id || null, pledgeOmr],
+  );
+  await h.ledger(client, { characterId: lender.id, currency: 'cash', amount: -principal, reason: 'loan:offer', counterparty: borrower.id });
+  await h.ledger(client, { characterId: borrower.id, currency: 'cash', amount: principal, reason: 'loan:take', counterparty: lender.id });
+  await h.notify(client, borrower.id, 'loan_taken', { by: lender.name, principal, collateral: !!reqRow.collateral_car_id, pledgedOmr: pledgeOmr });
+  await h.track(client, lender.account_id, 'loan_request_fund', { principal, collateral: !!reqRow.collateral_car_id, pledgedOmr: pledgeOmr });
+  return {
+    ok: true,
+    loanRequest: 'funded',
+    loanId,
+    principal,
+    owed: loanOwed(principal, rate),
+    hours,
+    borrower: borrower.name,
+    collateral: !!reqRow.collateral_car_id,
+    pledgedOmr: pledgeOmr,
+  };
+}
+
+export async function cancelLoanRequest(ch: CharacterRecord, requestId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const reqRow = (await client.query('SELECT * FROM collateral_loan_requests WHERE id=$1 FOR UPDATE', [requestId])).rows[0];
+  if (!reqRow) throw new GameError('no_request', 'No such loan request.');
+  if (reqRow.borrower_id !== ch.id) throw new GameError('not_yours', 'Not your loan request.');
+  if (reqRow.status !== 'open') throw new GameError('gone', 'That loan request is already settled.');
+  await client.query("UPDATE collateral_loan_requests SET status='cancelled' WHERE id=$1", [requestId]);
+  if (reqRow.collateral_car_id) {
+    await client.query('UPDATE cars SET pledged=false WHERE id=$1', [reqRow.collateral_car_id]);
+    const c = (h.owned.cars || []).find((x: DomainValue) => x.id === reqRow.collateral_car_id);
+    if (c) c.pledged = false;
+  }
+  const pledgeOmr = Math.floor(Number(reqRow.collateral_omr) || 0);
+  if (pledgeOmr > 0) {
+    h.acct.omr = Number(h.acct.omr) + pledgeOmr;
+    await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: pledgeOmr, reason: 'loan:pledge:return', counterparty: ch.id });
+  }
+  return { ok: true, loanRequest: 'cancelled', returnedOmr: pledgeOmr, releasedCar: !!reqRow.collateral_car_id };
+}
+
+// POST /v1/loans/:id/take — a borrower takes an open offer (escrow → borrower). step 2: a DIRECTED
+// offer is takeable only by its named borrower; a SECURED offer requires pledging a car (carId) worth
+// ≥ collateral_min — the car locks (`cars.pledged`) and is seized to the lender on default.
 export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No taking a loan from lockup.');
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
@@ -523,6 +690,32 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
     }
   }
   await client.query("DELETE FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active'", [victimId]);
+  const openReqs = (await client.query(
+    "SELECT * FROM collateral_loan_requests WHERE borrower_id=$1 AND status='open' FOR UPDATE", [victimId],
+  )).rows;
+  for (const rq of openReqs) {
+    if (rq.collateral_car_id) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [rq.collateral_car_id]);
+    const pomr = Math.floor(Number(rq.collateral_omr) || 0);
+    if (pomr > 0) {
+      const loot = killerCh && lootRate > 0 && h.acct ? Math.floor(pomr * Math.min(1, M3.OMR_LOOT_IDLE)) : 0;
+      if (loot > 0) {
+        h.acct.omr = Number(h.acct.omr) + loot;
+        await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: loot, reason: 'loan:pledge:loot', counterparty: victimId });
+      }
+      const rest = pomr - loot;
+      if (rest > 0) {
+        if (h.victimAcct && rq.borrower_account !== h.accountId) {
+          h.victimAcct.omr = Number(h.victimAcct.omr) + rest;
+        } else if (h.acct && h.accountId === rq.borrower_account) {
+          h.acct.omr = Number(h.acct.omr) + rest;
+        } else {
+          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [rq.borrower_account, rest]);
+        }
+        await h.ledger(client, { accountId: rq.borrower_account, currency: 'omr', amount: rest, reason: 'loan:pledge:return', counterparty: victimId });
+      }
+    }
+    await client.query("UPDATE collateral_loan_requests SET status='cancelled' WHERE id=$1", [rq.id]);
+  }
   return { looted, inherited };
 }
 
@@ -548,6 +741,34 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
     } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLoans offer', id, e.message); }
     finally { client.release(); }
   }
+  // expired collateralized loan requests
+  const staleReqs = (await pool.query(
+    "SELECT id, borrower_id, borrower_account FROM collateral_loan_requests WHERE status='open' AND expires_at < $1 ORDER BY id",
+    [now],
+  )).rows;
+  for (const sr of staleReqs) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [sr.borrower_id]);
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [sr.borrower_account]);
+      const rq = (await client.query("SELECT * FROM collateral_loan_requests WHERE id=$1 AND status='open' FOR UPDATE", [sr.id])).rows[0];
+      if (!rq) { await client.query('ROLLBACK'); continue; }
+      if (rq.collateral_car_id) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [rq.collateral_car_id]);
+      const pomr = Math.floor(Number(rq.collateral_omr) || 0);
+      if (pomr > 0) {
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [rq.borrower_account, pomr]);
+        await ledger(client, { accountId: rq.borrower_account, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: sr.borrower_id });
+      }
+      await client.query("UPDATE collateral_loan_requests SET status='cancelled' WHERE id=$1", [sr.id]);
+      await client.query('COMMIT');
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans request', sr.id, e.message); }
+    finally { client.release(); }
+  }
+  // overdue debts → the borrower is branded a welsher AND goes WANTED (the underworld posts a pool
+  // bounty on their head). Per-borrower txn so the bounty posts atomically; each re-checks under the
+  // character lock that a STILL-active overdue loan exists (audit TOCTOU: repay has no due gate, so a
+  // borrower who squared up after `due_at` but before this pass must keep a clean name).
   const overdue = (await pool.query(
     "SELECT DISTINCT borrower_character FROM loans WHERE status='active' AND due_at < $1", [now])).rows;
   for (const { borrower_character } of overdue) {

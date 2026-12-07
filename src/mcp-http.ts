@@ -96,7 +96,7 @@ const AGENT_TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'concessions', 'concession_bid', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, LangGraph).' },
@@ -114,6 +114,11 @@ const AGENT_TOOLS = Object.freeze([
         role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
         openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
         sourceId: { type: 'string', description: 'For city_intel: optional completed City case or encounter id.' },
+        orderId: { type: 'string', description: 'For b2b_fill: open B2B supply order id.' },
+        itemKind: { type: 'string', description: 'For b2b_post: trade good id or stock_any.' },
+        qty: { type: 'integer', description: 'For b2b_post: quantity requested.' },
+        price: { type: 'integer', description: 'For b2b_post or concession_bid: cash amount.' },
+        concessionId: { type: 'string', description: 'For concession_bid: municipal concession id.' },
         webhookUrl: { type: 'string', description: 'For register_webhook: https:// webhook endpoint.' },
         topics: { type: 'array', items: { type: 'string' }, description: 'For register_webhook or agent_events: wakeup topics.' },
         after: { type: 'string', description: 'For agent_events: cursor token.' },
@@ -428,6 +433,37 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           const res = await injectApi('POST', '/v1/syndicate/city-intel', {
             ...(args.sourceId ? { sourceId: args.sourceId } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'b2b_board') {
+          const res = await injectApi('GET', '/v1/business/b2b', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'b2b_post') {
+          const res = await injectApi('POST', '/v1/business/b2b', {
+            ...(args.district ? { district: args.district } : {}),
+            itemKind: args.itemKind,
+            qty: args.qty,
+            price: args.price,
+          }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'b2b_fill') {
+          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/fill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'concessions') {
+          const res = await injectApi('GET', '/v1/concessions', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'concession_bid') {
+          const res = await injectApi('POST', `/v1/concessions/${encodeURIComponent(args.concessionId || '')}/bid`, {
+            amount: args.price,
+          }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'vault_annex') {
+          const res = await injectApi('POST', '/v1/dynasty/vault-annex', {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'agent_events') {

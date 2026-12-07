@@ -20,16 +20,16 @@ import { missionReadiness } from '../growth.ts';
 import { missionPuzzle } from '../task-puzzle-jobs.ts';
 import { dynastyBoard } from '../dynasty.ts';
 import { diplomacyBoard } from '../diplomacy.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, goodPriceOf, priceBlock } from '../rules.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, goodPriceOf, priceBlock, businessOf } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
 
 const pick = (value: DomainValue, keys: DomainValue) => Object.fromEntries(keys.filter((key: DomainValue) => value?.[key] !== undefined).map((key: DomainValue) => [key, value[key]]));
 const unavailable = (reason: DomainValue) => ({ available: false, reason });
-const fail = (code = 'gateway_unavailable', message = 'That capability or entity is unavailable.') => {
+function fail(code = 'gateway_unavailable', message = 'That capability or entity is unavailable.'): never {
   const error: DomainValue = new G.GameError(code, message);
   error.statusCode = code === 'gateway_scope_required' ? 403 : 404;
   throw error;
-};
+}
 const safeNode = (node: DomainValue) => pick(node, ['id', 'type', 'title', 'status', 'available', 'completedAt']);
 const safeInventory = (board: DomainValue) => ({
   stacks: board.stacks.slice(0, 100).map((row: DomainValue) => pick(row, ['templateId', 'quality', 'qty', 'createdAt', 'updatedAt'])),
@@ -608,6 +608,39 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const batches = Number(args.batches || 1);
           const totalOutlay = Math.ceil(args.amount * batches * 1.05);
           return { available: args.amount >= 5000 && Number(ch.cash) >= totalOutlay, action: name, kind: 'post_retainer', duty: args.duty, district: args.district || ch.loc, reward: args.amount, batches, totalOutlay };
+        }
+        if (args.action === 'safehouse') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'safehouse takes no extra parameters.');
+          const inSafe = Boolean(ch.safe_until && new Date(ch.safe_until).getTime() > Date.now());
+          return { available: !inSafe && !ch.jail_until, action: name, kind: 'safehouse', alreadySafe: inSafe };
+        }
+        if (args.action === 'travel') {
+          if (!args.district || args.amount || args.loanId) fail('gateway_bad_input', 'Provide district for travel.');
+          const validDist = DISTRICTS.find((d: DomainValue) => d.id === args.district);
+          if (!validDist) fail();
+          return { available: ch.loc !== validDist.id && Number(ch.energy) >= 5 && Number(ch.cash) >= 250, action: name, kind: 'travel', from: ch.loc, to: validDist.id, districtName: validDist.name };
+        }
+        if (args.action === 'business_buy') {
+          if (!args.businessKind || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessKind for business_buy.');
+          const existing = (await pool.query('SELECT 1 FROM businesses WHERE character_id=$1 AND kind=$2', [ch.id, args.businessKind])).rows[0];
+          return { available: !existing, action: name, kind: 'business_buy', businessKind: args.businessKind };
+        }
+        if (args.action === 'business_upgrade') {
+          if (!args.businessId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessId for business_upgrade.');
+          const biz = (await pool.query('SELECT id, kind, tier FROM businesses WHERE id=$1 AND character_id=$2', [args.businessId, ch.id])).rows[0];
+          if (!biz) fail();
+          return { available: Number(biz.tier) < 5, action: name, kind: 'business_upgrade', businessId: biz.id, businessKind: biz.kind, businessKindName: businessOf(biz.kind)?.name || biz.kind, currentTier: Number(biz.tier) };
+        }
+        if (args.action === 'heist_plan') {
+          if (!args.jobId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide jobId for heist_plan.');
+          const active = (await pool.query("SELECT 1 FROM crew_heist_members m JOIN crew_heists h ON h.id=m.heist_id WHERE m.character_id=$1 AND h.status='planning'", [ch.id])).rows[0];
+          return { available: !active, action: name, kind: 'heist_plan', jobId: args.jobId, role: args.role || 'driver' };
+        }
+        if (args.action === 'heist_join') {
+          if (!args.heistId || !args.role || args.amount || args.loanId) fail('gateway_bad_input', 'Provide heistId and role for heist_join.');
+          const plan = (await pool.query("SELECT id, job FROM crew_heists WHERE id=$1 AND status='planning'", [args.heistId])).rows[0];
+          if (!plan) fail();
+          return { available: true, action: name, kind: 'heist_join', heistId: plan.id, job: plan.job, role: args.role };
         }
         fail();
       }

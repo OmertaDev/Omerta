@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, notify } from './game.ts';
 import { DIPLOMACY, HONOR, DISTRICTS } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
+import { commissionStandingOf } from './commission.ts';
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
@@ -31,15 +32,30 @@ export async function coalitionDiscountActive(client: Queryable, gangId: DomainV
   return false;
 }
 
-export async function dominanceOf(client: PoolClientLike, gangId: DomainValue) {
-  const gangs = (await client.query('SELECT id, lifetime_tribute, wars_won FROM gangs')).rows
-    .map((g: DomainValue) => ({ id: g.id, standing: Number(g.lifetime_tribute) + 10000 * Number(g.wars_won) }))
+export async function dominanceOf(client: Queryable, gangId: DomainValue) {
+  const distRows = (await client.query(
+    'SELECT holder_gang, COUNT(*) AS c FROM districts WHERE holder_gang IS NOT NULL GROUP BY holder_gang',
+  )).rows;
+  const sovRows = (await client.query(
+    'SELECT gang_id, COUNT(*) AS c FROM sov_structures GROUP BY gang_id',
+  )).rows;
+  const distMap: Record<string, number> = Object.fromEntries(distRows.map((r: DomainValue) => [String(r.holder_gang), Number(r.c)]));
+  const sovMap: Record<string, number> = Object.fromEntries(sovRows.map((r: DomainValue) => [String(r.gang_id), Number(r.c)]));
+  const gangs = (await client.query('SELECT id, season_tribute, lifetime_tribute, season_wars, wars_won FROM gangs')).rows
+    .map((g: DomainValue) => ({
+      id: g.id,
+      standing: commissionStandingOf(
+        Math.max(Number(g.season_tribute || 0), Number(g.lifetime_tribute || 0)),
+        Math.max(Number(g.season_wars || 0), Number(g.wars_won || 0)),
+        distMap[String(g.id)] || 0,
+        sovMap[String(g.id)] || 0,
+      ),
+    }))
     .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing);
   const mine = gangs.find((g: DomainValue) => g.id === gangId);
   if (!mine) return { dominant: false, districts: 0, standing: 0 };
   const runnerUp = gangs.filter((g: DomainValue) => g.id !== gangId)[0];
-  const held = (await client.query('SELECT COUNT(*) c FROM districts WHERE holder_gang=$1', [gangId])).rows[0];
-  const districts = Number(held.c);
+  const districts = distMap[String(gangId)] || 0;
   const byTurf = districts >= DIPLOMACY.DOMINANCE_DISTRICTS;
   const byStanding = mine.standing > 0 && (!runnerUp || mine.standing >= DIPLOMACY.DOMINANCE_STANDING_MULT * Math.max(1, runnerUp.standing));
   return { dominant: byTurf || byStanding, districts, standing: mine.standing, byTurf, byStanding };

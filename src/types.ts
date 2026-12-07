@@ -181,6 +181,12 @@ export type GatewayPreparedAction =
   | { readonly kind: 'heal' }
   | { readonly kind: 'law_bribe' }
   | { readonly kind: 'post_retainer'; readonly duty: string; readonly amount: number; readonly district?: string; readonly batches?: number }
+  | { readonly kind: 'safehouse' }
+  | { readonly kind: 'travel'; readonly district: string }
+  | { readonly kind: 'business_buy'; readonly businessKind: string }
+  | { readonly kind: 'business_upgrade'; readonly businessId: string }
+  | { readonly kind: 'heist_plan'; readonly jobId: string; readonly role?: string }
+  | { readonly kind: 'heist_join'; readonly heistId: string; readonly role: string }
   | { readonly kind: 'craft'; readonly recipeId: string }
   | { readonly kind: 'salvage'; readonly recipeId: string; readonly carId: string }
   | { readonly kind: 'mystery_start'; readonly graphId: string }
@@ -216,7 +222,7 @@ export type AgentDispatchCommand =
   | { readonly kind: 'business_collect' }
   | { readonly kind: 'convoy_open'; readonly to: string; readonly goodId: string; readonly qty: number }
   | { readonly kind: 'convoy_load'; readonly goodId: string; readonly qty: number }
-  | { readonly kind: 'convoy_depart'; readonly guards: number; readonly insure: boolean }
+  | { readonly kind: 'convoy_depart'; readonly guards: string | number; readonly insure: boolean }
   | { readonly kind: 'convoy_collect'; readonly convoyId: string }
   | { readonly kind: 'choose_path'; readonly pathId: string }
   | { readonly kind: 'learn_skill'; readonly skillId: string }
@@ -253,4 +259,11 @@ export type AgentDispatchCommand =
   | { readonly kind: 'career_claim'; readonly milestoneId: string }
   | { readonly kind: 'house_loan_repay' }
   | { readonly kind: 'player_loan_repay'; readonly loanId: string }
-  | { readonly kind: 'loan_offer'; readonly opts: DomainRow };
+  | { readonly kind: 'loan_offer'; readonly opts: DomainRow }
+  | { readonly kind: 'syndicate_will'; readonly willKind: string }
+  | { readonly kind: 'syndicate_city_intel' }
+  | { readonly kind: 'b2b_fill'; readonly orderId: string }
+  | { readonly kind: 'convoy_escort'; readonly convoyId: string }
+  | { readonly kind: 'concession_bid'; readonly concessionId: string; readonly amount: number }
+  | { readonly kind: 'race_npc'; readonly carId: string; readonly tier: string; readonly nos: boolean }
+  | { readonly kind: 'favor_run'; readonly favorId: string };

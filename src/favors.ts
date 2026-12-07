@@ -88,19 +88,24 @@ export async function postFavor(ch: CharacterRecord, opts: DomainValue, client: 
   ch.cash = Number(ch.cash) - pay;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pay, reason: 'favor:post' });
   const id = uid();
+  const isPublic = opts?.public === true;
   const note = String(opts.note || '').replace(/[<>]/g, '').slice(0, FAVOR.NOTE_MAX) || null;
   await client.query(
     `INSERT INTO favors (id, poster_character, good_id, qty, pay, district, note, expires_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [id, ch.id, good.id, qty, pay, district, note, new Date(Date.now() + FAVOR.TTL_MS)]);
+  if (isPublic) {
+    await client.query('INSERT INTO public_favors (favor_id) VALUES ($1) ON CONFLICT (favor_id) DO NOTHING', [id]);
+  }
+  // tell the people who hold your number — that is what the black book BUYS you
   const holders = (await client.query(
     `SELECT c.id FROM contacts ct
        JOIN characters c ON c.account_id = ct.owner_account AND c.alive AND NOT c.is_npc
       WHERE ct.contact_account = $1 LIMIT 50`, [ch.account_id])).rows;
   for (const holder of holders)
     await notify(client, holder.id, 'favor_posted', { from: ch.name, good: good.id, qty, pay, district }).catch(() => {});
-  bus.emit('streets', { type: 'favor', by: ch.name, good: good.id, qty, district });
-  return { ok: true, favor: 'posted', id, good: good.id, qty, pay, district,
+  bus.emit('streets', { type: 'favor', by: ch.name, good: good.id, qty, district, public: isPublic });
+  return { ok: true, favor: 'posted', id, good: good.id, qty, pay, district, public: isPublic,
     expiresSeconds: Math.floor(FAVOR.TTL_MS / 1000) };
 }
 
@@ -108,16 +113,19 @@ export async function postFavor(ch: CharacterRecord, opts: DomainValue, client: 
 export async function favorBoard(ch: CharacterRecord, client: Queryable, h: DomainValue = null) {
   const acct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [ch.id])).rows[0]?.account_id;
   const open = (await client.query(
-    `SELECT f.*, c.name AS poster_name, c.loc AS poster_loc FROM favors f
+    `SELECT f.*, c.name AS poster_name, c.loc AS poster_loc, pf.favor_id AS public_id FROM favors f
        JOIN characters c ON c.id = f.poster_character AND c.alive
-       JOIN contacts ct ON ct.contact_account = c.account_id AND ct.owner_account = $1
+       LEFT JOIN contacts ct ON ct.contact_account = c.account_id AND ct.owner_account = $1
+       LEFT JOIN public_favors pf ON pf.favor_id = f.id
       WHERE f.status='open' AND f.expires_at > now() AND f.poster_character <> $2
+        AND (ct.owner_account IS NOT NULL OR pf.favor_id IS NOT NULL)
       ORDER BY f.pay DESC LIMIT 40`, [acct, ch.id])).rows;
   const mine = (await client.query(
-    "SELECT * FROM favors WHERE poster_character=$1 AND status='open' ORDER BY posted_at DESC", [ch.id])).rows;
+    `SELECT *, (SELECT favor_id FROM public_favors pf WHERE pf.favor_id = favors.id) AS public_id
+       FROM favors WHERE poster_character=$1 AND status='open' ORDER BY posted_at DESC`, [ch.id])).rows;
   const shape = (f: DomainValue) => ({
     id: f.id, good: f.good_id, qty: Number(f.qty), pay: Number(f.pay), district: f.district,
-    districtName: districtName(f.district), note: f.note || null,
+    districtName: districtName(f.district), note: f.note || null, public: Boolean(f.public_id),
     expiresSeconds: Math.max(0, Math.ceil((new Date(f.expires_at).getTime() - Date.now()) / 1000)),
   });
   const canRun = await runnableFavorRows(ch, client, h, open);
@@ -141,10 +149,12 @@ export async function favorExactAvailability(ch: CharacterRecord, client: Querya
     `SELECT f.poster_character, f.good_id, f.qty, f.district, c.loc AS poster_loc
        FROM favors f
        JOIN characters c ON c.id=f.poster_character AND c.alive
-       JOIN contacts ct ON ct.contact_account=c.account_id AND ct.owner_account=$1
+       LEFT JOIN contacts ct ON ct.contact_account=c.account_id AND ct.owner_account=$1
+       LEFT JOIN public_favors pf ON pf.favor_id=f.id
        JOIN character_cargo cargo ON cargo.character_id=$2
         AND cargo.good_id=f.good_id AND cargo.qty >= f.qty
       WHERE f.status='open' AND f.expires_at > now() AND f.poster_character <> $2
+        AND (ct.owner_account IS NOT NULL OR pf.favor_id IS NOT NULL)
         AND f.district=$3 AND c.loc=f.district`, [ch.account_id, ch.id, ch.loc])).rows;
   return { canRun: (await runnableFavorRows(ch, client, h, rows)).size > 0 };
 }
@@ -185,6 +195,7 @@ export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client
 
   const { net, take } = await payRunner(client, h, ch, Number(f.pay));
   await client.query("UPDATE favors SET status='filled', runner_character=$2 WHERE id=$1", [f.id, ch.id]);
+  await client.query('DELETE FROM public_favors WHERE favor_id=$1', [f.id]);
   await notify(client, f.poster_character, 'favor_filled', { by: ch.name, good: f.good_id, qty, pay: Number(f.pay) }).catch(() => {});
   await h.track(client, ch.account_id, 'favor_run', { good: f.good_id, qty, pay: Number(f.pay) });
   return { ok: true, favor: 'ran', good: f.good_id, qty, pay: Number(f.pay), net, take, for: f.poster_character };
@@ -199,6 +210,7 @@ export async function cancelFavor(ch: CharacterRecord, favorId: DomainValue, cli
   ch.cash = Number(ch.cash) + Number(f.pay);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: Number(f.pay), reason: 'favor:refund' });
   await client.query("UPDATE favors SET status='cancelled' WHERE id=$1", [f.id]);
+  await client.query('DELETE FROM public_favors WHERE favor_id=$1', [f.id]);
   return { ok: true, favor: 'pulled', refund: Number(f.pay) };
 }
 
@@ -219,6 +231,7 @@ export async function sweepFavors(pool: DbPool) {
         'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
         [uid(), poster_character, 'cash', Number(f.pay), 'favor:refund']);
       await client.query("UPDATE favors SET status='expired' WHERE id=$1", [id]);
+      await client.query('DELETE FROM public_favors WHERE favor_id=$1', [id]);
       await notify(client, poster_character, 'favor_expired', { refund: Number(f.pay) }).catch(() => {});
       await client.query('COMMIT');
       refunded++;
@@ -248,6 +261,7 @@ export async function voidFavorsAtDeath(client: PoolClientLike, victimId: Domain
     if (burn > 0) await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,NULL,$2,$3,$4,$5)',
       [uid(), 'cash', -burn, 'favor:death', victimId]);
     await client.query("UPDATE favors SET status='cancelled' WHERE id=$1", [f.id]);
+    await client.query('DELETE FROM public_favors WHERE favor_id=$1', [f.id]);
   }
   return { looted };
 }

@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ── THE CAST & THE STORY — the interpersonal cohesion layer ──────────────────────────────────────
 import { GameError } from './game.ts';
 import { marriageOf } from './dynasty.ts';
-import { FLASHPOINT, flashpointOf, levelOf } from './rules.ts';
+import { FLASHPOINT, flashpointOf, levelOf, districtName } from './rules.ts';
 import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
@@ -182,6 +182,56 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const retainersDone = Number(retainerRow?.n || 0);
   const lvl = levelOf(Number(ch.respect || 0));
   const surgePay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
+  const chronicle: DomainValue[] = [];
+  const dayAgo = new Date(now - 24 * 3600 * 1000);
+  const evRows = (await client.query(
+    'SELECT kind, icon, headline, resolved_at FROM event_results WHERE resolved_at > $1 ORDER BY resolved_at DESC LIMIT 5',
+    [dayAgo],
+  )).rows;
+  for (const r of evRows) {
+    chronicle.push({ kind: r.kind, icon: r.icon || '🏆', headline: r.headline, at: r.resolved_at });
+  }
+  const warRows = (await client.query(
+    `SELECT ga.name AS gang_a, gb.name AS gang_b, ga.war_score_us, ga.war_score_them, ga.war_until
+       FROM gangs ga
+       JOIN gangs gb ON gb.id = ga.war_with
+      WHERE ga.war_with IS NOT NULL AND ga.war_until > now() AND ga.id < ga.war_with
+      LIMIT 3`,
+  )).rows;
+  for (const w of warRows) {
+    chronicle.push({
+      kind: 'war',
+      icon: '⚔️',
+      headline: `${w.gang_a} and ${w.gang_b} are at war (${Number(w.war_score_us)}–${Number(w.war_score_them)})`,
+      at: new Date(now).toISOString(),
+    });
+  }
+  const concRows = (await client.query(
+    `SELECT kind, district, holder_name, settled_at FROM municipal_concessions
+      WHERE holder_name IS NOT NULL AND settled_at > $1 ORDER BY settled_at DESC LIMIT 3`,
+    [dayAgo],
+  )).rows;
+  for (const c of concRows) {
+    chronicle.push({
+      kind: 'concession',
+      icon: '🏛',
+      headline: `${c.holder_name} secured the ${c.kind.replace(/_/g, ' ')} charter in ${districtName(c.district)}`,
+      at: c.settled_at,
+    });
+  }
+  const obits = (await client.query(
+    'SELECT victim_name, at FROM kill_log WHERE at > $1 ORDER BY at DESC LIMIT 3',
+    [dayAgo],
+  )).rows;
+  for (const o of obits) {
+    chronicle.push({
+      kind: 'obituary',
+      icon: '🕯',
+      headline: `${o.victim_name} was found laid out on the pavement`,
+      at: o.at,
+    });
+  }
+  chronicle.sort((a: DomainValue, b: DomainValue) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return {
     awaySeconds,
     fresh: (now - since.getTime()) >= PAPER_FRESH_MS
@@ -190,6 +240,7 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
     pendingBusinesses,
     readyBatch,
     retainersDone,
+    chronicle: chronicle.slice(0, 10),
     flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, surgePay, tipBonusPct: Math.round(FLASHPOINT.INSIDE_TIP_BONUS_P * 100) } : null,
   };
 }

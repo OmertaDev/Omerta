@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, OwnerRef, PoolClientLike } from './types.ts';
 // M2 economy — garage, workshop, goods, rackets/assets, exchange, swap, staking, gear.
 import crypto from 'node:crypto';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
@@ -6,7 +6,8 @@ import { carChoiceQuote } from './car-choices.ts';
 import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.ts';
 import { recordSyndicateTributeFromTax } from './syndicate.ts';
 import { logCollect } from './collection.ts';
-import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify } from './game.ts';
+import { grantMaterial } from './items.ts';
+import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
 import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -168,7 +169,16 @@ export async function consumeOwnedCarForItemMutation(
   };
 }
 
+async function assertNotHeirloomCar(client: PoolClientLike, accountId: DomainValue, carId: DomainValue) {
+  if (!accountId || !carId) return;
+  const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
+  if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(carId)) {
+    throw new GameError('heirloom', 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before fencing, melting, or salvaging.');
+  }
+}
+
 export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   const quote = carChoiceQuote(car, { yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT),
     skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)], inFamily: !!h.owned.gangId });
@@ -215,6 +225,7 @@ export async function repairCar(ch: CharacterRecord, carId: DomainValue, client:
 }
 
 export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   const { gross, tax, net } = carChoiceQuote(car, {
     yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)],
@@ -231,10 +242,12 @@ export async function batchCars(ch: CharacterRecord, body: DomainValue, client: 
   const action = body?.action === 'melt' ? 'melt' : body?.action === 'fence' ? 'fence' : null;
   if (!action) throw new GameError('bad_action', "Choose 'fence' or 'melt' to clear common untuned cars.");
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+  const heirloomCarId = hlRow?.heirloom_car_id ? String(hlRow.heirloom_car_id) : null;
   const eligible = [...(h.owned.cars || [])].filter((c: DomainValue) =>
     !c.listed && !c.pledged && !c.minted_onchain && !c.pink_slip && c.race_limit == null
     && !c.run_id && (c.rarity || 'common') === 'common' && Number(c.tune || 0) === 0
-    && c.id !== ch.getaway_car_id && !(carOf(c.model_id)?.rare));
+    && c.id !== ch.getaway_car_id && String(c.id) !== heirloomCarId && !(carOf(c.model_id)?.rare));
   if (!eligible.length) {
     throw new GameError('none', 'No common untuned cars to clear — rare, tuned, limited-run, staged, and listed rides stay untouched.');
   }
@@ -280,6 +293,59 @@ export async function clearGetawayCar(ch: CharacterRecord, client: PoolClientLik
   await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
   ch.getaway_car_id = null;
   return { ok: true, getawayCarId: null };
+}
+
+// Wave 7 — Universal Garage Salvage: break down ANY unencumbered non-NFT car in the garage into
+// conserved Phase 1 materials (`mat:scrap_steel`, `mat:wire`, `mat:salvage_parts`) without requiring
+// a model-locked WorldGraph recipe discovery. Preserves exact `worldgraph:salvage` §10.4 car conservation.
+export async function salvageGarageCar(pool: DbPool, accountId: DomainValue, carId: DomainValue, _idempotencyKey?: DomainValue) {
+  const acct = String(accountId || '').trim();
+  const targetCarId = String(carId || '').trim();
+  if (!acct || !targetCarId) throw new GameError('bad_request', 'Select a garage car to salvage.');
+  const owner: OwnerRef = { scope: 'account', id: acct };
+  return withCharacter(pool, acct, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+    if (jailed(ch)) throw new GameError('jailed', 'No salvaging cars from lockup.');
+    await assertNotHeirloomCar(client, ch.account_id, targetCarId);
+    if (ch.getaway_car_id && String(ch.getaway_car_id) === targetCarId) {
+      ch.getaway_car_id = null;
+      await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+    }
+    const removed = await client.query(
+      `DELETE FROM cars
+        WHERE id=$1 AND character_id=$2 AND NOT listed AND NOT pledged AND NOT minted_onchain
+          AND race_limit IS NULL AND NOT pink_slip
+        RETURNING id, model_id, trim_id`,
+      [targetCarId, ch.id],
+    );
+    const row = removed.rows[0];
+    if (!row) throw new GameError('no_car', 'No eligible car in your garage.');
+    if (h?.owned?.cars) h.owned.cars = h.owned.cars.filter((c: DomainValue) => c.id !== row.id);
+    await client.query(
+      `INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1, $2, 'worldgraph:salvage', 0, 'salvage')`,
+      [uid(), ch.id],
+    );
+    const cat = carOf(row.model_id);
+    const isRare = Boolean(cat?.rare);
+    const scrapQty = isRare ? 3 : 2;
+    const wireQty = isRare ? 2 : 1;
+    const partsQty = isRare ? 2 : 1;
+    await grantMaterial(client, owner, 'mat:scrap_steel', scrapQty);
+    await grantMaterial(client, owner, 'mat:wire', wireQty);
+    await grantMaterial(client, owner, 'mat:salvage_parts', partsQty);
+    return {
+      ok: true,
+      kind: 'salvage_car',
+      car: { id: row.id, modelId: row.model_id },
+      carName: cat?.name || row.model_id,
+      inputs: [{ assetType: 'car', quantity: 1, id: row.id }],
+      outputs: [
+        { templateId: 'mat:scrap_steel', quantity: scrapQty, quality: 'standard' },
+        { templateId: 'mat:wire', quantity: wireQty, quality: 'standard' },
+        { templateId: 'mat:salvage_parts', quantity: partsQty, quality: 'standard' },
+      ],
+      cashCost: 0,
+    };
+  });
 }
 
 // ═══════════════════ THE WORKSHOP (§5.4) ═══════════════════

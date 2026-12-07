@@ -5,6 +5,7 @@ import * as G from './game.ts';
 import * as E from './economy.ts';
 import * as K from './kitchen.ts';
 import * as W from './growth.ts';
+import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
 import * as Career from './career.ts';
 import * as Convoy from './convoy.ts';
@@ -14,13 +15,15 @@ import * as Law from './law.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
 import * as Port from './port.ts';
+import * as Races from './races.ts';
 import * as S from './social/defense.ts';
 import * as Skills from './skills.ts';
+import * as Speakeasy from './speakeasy.ts';
 import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
 import { agentTurn } from './agentturn.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
-import { DISTRICTS, LOAN, carVal, dayOf, jailed, levelOf, loanOwed, safeHoused } from './rules.ts';
+import { BOXING, DISTRICTS, LOAN, SPEAKEASY, carVal, dayOf, jailed, levelOf, loanOwed, safeHoused } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -32,7 +35,6 @@ export const HOUSE_ROSTER = Object.freeze([
 const SKIP_KINDS = new Set([
   'depot_restock', 'depot_receive', 'depot_travel',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
-  'loan_repay',
 ]);
 
 async function executeHouseAction(action: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, policy: DomainValue) {
@@ -44,7 +46,7 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       let minigameResult = null;
       if (crimeRequiresMinigame(crimeId)) {
         const { minigame } = crimeChallenge(ch, crimeId, approach);
-        const forgiveMistake = await Syndicate.hasActivePrecisionLockTool(client, ch.account_id, ch.id);
+        const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
         minigameResult = verifyCrimeMinigame(ch, crimeId, approach, {
           token: minigame.token,
           moves: minigame.rounds.flat(),
@@ -124,6 +126,16 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       if (action.path.startsWith('/v1/port/collect/'))
         return Port.collectRun(ch, tail('/v1/port/collect/'), action.body?.precursors ? { precursors: true } : !!action.body?.warehouse, client, h);
       if (action.path === '/v1/port/fence') return Port.fenceContraband(ch, client, h);
+      if (action.path === '/v1/syndicate/will') return Syndicate.setUnderworldWill(ch, action.body?.kind, client, h);
+      if (action.path === '/v1/syndicate/city-intel') return Syndicate.claimCityIntelAdvantage(ch, {}, client, h);
+      if (action.path.startsWith('/v1/business/b2b/') && action.path.endsWith('/fill'))
+        return Business.fillB2bOrder(ch, tail('/v1/business/b2b/').replace(/\/fill$/, ''), client, h);
+      if (action.path.startsWith('/v1/convoy/') && action.path.endsWith('/escort'))
+        return Convoy.claimConvoyEscort(ch, tail('/v1/convoy/').replace(/\/escort$/, ''), client, h);
+      if (action.path.startsWith('/v1/concessions/') && action.path.endsWith('/bid'))
+        return Syndicate.bidConcession(ch, tail('/v1/concessions/').replace(/\/bid$/, ''), action.body?.amount, client, h);
+      if (action.path === '/v1/races/npc')
+        return Races.raceNpc(ch, action.body?.car, action.body?.tier, !!action.body?.nos, client, h);
       return null;
     }
     case 'kitchen_collect':
@@ -142,6 +154,9 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       return Heists.commitHeistRole(ch, tail('/v1/heists/').replace(/\/commit$/, ''), client, h);
     case 'loan_offer':
       return Loans.offerLoan(ch, action.body || {}, client, h);
+    case 'loan_repay':
+      if (action.path === '/v1/loans/house/repay') return Loans.repayHouseLoan(ch, client, h);
+      return null;
     case 'business_buy':
       return Business.buyBusiness(ch, tail('/v1/business/').replace(/\/buy$/, ''), client, h);
     case 'business_upkeep':
@@ -355,6 +370,56 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
         if (taken?.ok) { filled++; continue; }
       }
     }
+    // 5. Collateralized borrower loan requests — Syndicate Banker funds secured requests
+    if (chRow.agent_policy === 'syndicate_banker' && cash >= 20000) {
+      const reqRow = (await pool.query(
+        `SELECT id, borrower_id, principal FROM collateral_loan_requests
+          WHERE status = 'open' AND expires_at > now() AND borrower_id <> $1 AND principal <= $2
+          ORDER BY created_at ASC LIMIT 1`,
+        [chRow.id, Math.max(5000, cash - 10000)],
+      )).rows[0];
+      if (reqRow) {
+        const funded = await G.withTwoCharacters(pool, accountId, reqRow.borrower_id, (lender: CharacterRecord, borrower: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Loans.fundLoanRequest(lender, borrower, reqRow.id, client, h), { meet: false }).catch(() => null);
+        if (funded?.ok) { filled++; continue; }
+      }
+    }
+    // 6. Booked Boxing Main Events — place a bounded parimutuel bet to seed live crowd pools
+    if (cash >= 15000) {
+      const bout = (await pool.query(
+        `SELECT id, a_fighter, b_fighter FROM boxing_bouts
+          WHERE status = 'booked' AND resolves_at > now() AND a_char <> $1 AND b_char <> $1
+          ORDER BY resolves_at ASC LIMIT 1`,
+        [chRow.id],
+      )).rows[0];
+      if (bout) {
+        const already = (await pool.query('SELECT 1 FROM boxing_bets WHERE bout_id=$1 AND bettor_char=$2', [bout.id, chRow.id])).rows[0];
+        if (!already) {
+          const fighter = Math.random() < 0.5 ? bout.a_fighter : bout.b_fighter;
+          const betRes = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            Boxing.placeBoutBet(ch, bout.id, { fighter, amount: BOXING.BET_MIN }, client, h)).catch(() => null);
+          if (betRes?.ok) { filled++; continue; }
+        }
+      }
+    }
+    // 7. Player-owned Speakeasy in the agent's district — buy a round for social patronage
+    const roundSpec = SPEAKEASY.ROUNDS?.[0];
+    if (roundSpec && cash >= roundSpec.cost + 15000) {
+      const club = (await pool.query(
+        `SELECT s.district_id, s.owner_character FROM speakeasies s
+           JOIN characters c ON c.id = s.owner_character AND c.alive AND NOT c.is_npc
+          WHERE s.district_id = (SELECT loc FROM characters WHERE id=$1)
+            AND s.owner_character <> $1
+            AND (s.shut_until IS NULL OR s.shut_until <= now())
+          LIMIT 1`,
+        [chRow.id],
+      )).rows[0];
+      if (club) {
+        const visited = await G.withTwoCharacters(pool, accountId, club.owner_character, (ch: CharacterRecord, owner: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Speakeasy.visitSpeakeasy(ch, owner, club.district_id, roundSpec.id, client, h), { meet: false }).catch(() => null);
+        if (visited?.ok) { filled++; continue; }
+      }
+    }
   }
   return filled;
 }
@@ -396,6 +461,22 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue
         a.executable === true && !SKIP_KINDS.has(a.kind),
       );
       if (!candidate) continue;
+      if (candidate.kind === 'loan_repay' && candidate.path !== '/v1/loans/house/repay') {
+        const loanId = candidate.path.slice('/v1/loans/'.length).replace(/\/repay$/, '');
+        const lenderRow = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanId])).rows[0];
+        if (lenderRow?.lender_character && lenderRow.lender_character !== 'HOUSE') {
+          const repaid = await G.withTwoCharacters(pool, accountId, lenderRow.lender_character, async (ch: CharacterRecord, lender: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+            await Loans.repayLoan(ch, lender, loanId, client, h);
+            return { kind: 'loan_repay' };
+          }, { meet: false }).catch(() => null);
+          if (repaid?.kind) {
+            out.acted += 1;
+            out.actions.loan_repay = (out.actions.loan_repay || 0) + 1;
+            continue;
+          }
+        }
+        continue;
+      }
       const locks = Crew.agentActionLockHooks(candidate.id);
       const ran = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
         const fresh = await agentTurn(client, ch, h.acct, h.owned);

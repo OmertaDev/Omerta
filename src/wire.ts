@@ -1,11 +1,12 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, PoolClientLike, Queryable } from './types.ts';
 // THE WIRE — the intelligence terminal (design omerta-the-wire-and-revenue-design.md). Information as
-import { GameError, notify, ledger, npcTier } from './game.ts';
+import { GameError, notify, ledger, npcTier, withCharacter } from './game.ts';
 import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { recordContact } from './contacts.ts';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.ts';
 import { queuePaymentReceipt } from './payment-receipts.ts';
+import { consumeMaterial } from './items.ts';
 
 const spyOps = async (client: PoolClientLike, accountId: DomainValue) =>
   Number((await client.query('SELECT intel_ops FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.intel_ops || 0);
@@ -414,4 +415,32 @@ export async function sweepWireAlerts(pool: DbPool) {
     if (indicted && await claim(w, 'alerted_indicted')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'indicted' }); fired++; }
   }
   return { fired };
+}
+
+// Wave 7 — Active Utility for `mat:wire`: consume 2x `mat:wire` to rig a 6-hour Wire Bypass Rig
+// (−15% street crime heat & +1 high-tier signal-lock alarm mistake buffer).
+export async function craftWireBypassRig(pool: DbPool, accountId: DomainValue, _idempotencyKey?: DomainValue) {
+  const acct = String(accountId || '').trim();
+  if (!acct) throw new GameError('bad_request', 'Authenticated account required.');
+  const owner: OwnerRef = { scope: 'account', id: acct };
+  return withCharacter(pool, acct, async (ch: CharacterRecord, client: PoolClientLike) => {
+    if (jailed(ch)) throw new GameError('jailed', 'Cannot rig a signal bypass from lockup.');
+    await consumeMaterial(client, owner, 'mat:wire', 2);
+    const rigUntil = new Date(Date.now() + 6 * 3600 * 1000);
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, wire_rig_until, ancestor_peak_stats)
+       VALUES ($1, $2, 0)
+       ON CONFLICT (actor_id) DO UPDATE SET wire_rig_until = $2`,
+      [String(ch.id), rigUntil],
+    );
+    return {
+      ok: true,
+      op: 'wire_rig',
+      wireConsumed: 2,
+      rigSeconds: 6 * 3600,
+      heatDiscountPct: 15,
+      lockAlarmBuffer: 1,
+      expiresAt: rigUntil.toISOString(),
+    };
+  });
 }

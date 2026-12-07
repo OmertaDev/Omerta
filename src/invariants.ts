@@ -15,6 +15,7 @@ export const KNOWN_REASONS = {
     'underworld:', 'law:', 'world:', 'pen:', 'loan:', 'speakeasy:', 'boxing:', 'race:', 'port:', 'stable:', 'family:',
     'sov:', 'campaign:', 'npc:', 'dynasty:', 'soldier:', 'secret:', 'intel:', 'megaproject:', 'duel:', 'clue:', 'hustle:',
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
+    'feud:', 'concession:', 'b2b:', 'vault:',
   ],
   omr: [
     'swap:', 'stake:reward', 'gear:mint:', 'vest:', 'lab:', 'cleanpapers', 'path:', 'mission:',
@@ -23,7 +24,7 @@ export const KNOWN_REASONS = {
     'dividend:', 'emission:', 'tax:', 'megaproject:', 'kitchen:', 'bond:', 'business:spec', 'death:duty', 'loan:',
     'window:', 'yield:', 'desk:', 'made:', 'rarity:', 'brokers:', 'deed:upgrade', 'drop:', 'omr:deposit',
   ],
-  cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:', 'port:'],
+  cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:', 'port:', 'business:'],
   ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:', 'business:torch'],
 };
 
@@ -126,6 +127,7 @@ async function collectLedgerChecks(pool: DomainValue) {
     + await one(pool, 'SELECT COALESCE(SUM(balance),0) s FROM family_yield_pool')
     + await one(pool, 'SELECT COALESCE(SUM(balance),0) s FROM desk_inventory')
     + await one(pool, "SELECT COALESCE(SUM(collateral_omr),0) s FROM loans WHERE status='active'")
+    + await one(pool, "SELECT COALESCE(SUM(collateral_omr),0) s FROM collateral_loan_requests WHERE status='open'")
     + auctionEscrow;
   const omrMints = await sum(pool, "currency='omr' AND (reason LIKE 'mission:%' OR reason='prize:omr' OR reason LIKE 'emission:%' OR reason='desk:buyback' OR reason='yield:buyback' OR reason='drop:claim' OR reason='omr:deposit')");
   const omrBurns = -(await sum(pool, burnSql()));
@@ -207,7 +209,8 @@ async function collectLedgerChecks(pool: DomainValue) {
   const loanLoot = -(await sum(pool, "currency='cash' AND reason='loan:loot'"));
   push('loan escrow', loanEscrow, loanOffered - loanTaken - loanRefunded - loanDeath - loanLoot);
 
-  const omrPledged = await one(pool, "SELECT COALESCE(SUM(collateral_omr),0) s FROM loans WHERE status='active'");
+  const omrPledged = await one(pool, "SELECT COALESCE(SUM(collateral_omr),0) s FROM loans WHERE status='active'")
+    + await one(pool, "SELECT COALESCE(SUM(collateral_omr),0) s FROM collateral_loan_requests WHERE status='open'");
   const plIn = -(await sum(pool, "currency='omr' AND reason='loan:pledge'"));
   const plBack = await sum(pool, "currency='omr' AND reason='loan:pledge:return'");
   const plSeized = await sum(pool, "currency='omr' AND reason='loan:seize:omr'");
@@ -226,6 +229,44 @@ async function collectLedgerChecks(pool: DomainValue) {
   const fvDeath = -(await sum(pool, "currency='cash' AND reason='favor:death'"));
   const fvLoot = -(await sum(pool, "currency='cash' AND reason='favor:loot'"));
   push('favor escrow', favorEscrow, fvPosted - fvPaid - fvTakes - fvRefunded - fvDeath - fvLoot);
+
+  // Wave 7 §10.4 escrow checks: blood-money feud truces, municipal cash concessions, front B2B supply orders, convoy escorts, and port rendezvous handoffs.
+  const feudEscrow = await one(pool, 'SELECT COALESCE(SUM(tribute_cash),0) s FROM feud_tribute_escrow');
+  const feudPosted = -(await sum(pool, "currency='cash' AND reason='feud:escrow'"));
+  const feudPaid = await sum(pool, "currency='cash' AND reason='feud:pay'");
+  const feudTakes = -(await sum(pool, "currency='cash' AND reason='feud:take'"));
+  const feudRefunded = await sum(pool, "currency='cash' AND reason='feud:refund'");
+  const feudForfeited = -(await sum(pool, "currency='cash' AND reason='feud:forfeit'"));
+  push('feud peace escrow', feudEscrow, feudPosted - feudPaid - feudTakes - feudRefunded - feudForfeited);
+
+  const concEscrow = await one(pool, 'SELECT COALESCE(SUM(amount),0) s FROM cash_auction_bids');
+  const concBid = -(await sum(pool, "currency='cash' AND reason='concession:bid'"));
+  const concRefund = await sum(pool, "currency='cash' AND reason='concession:refund'");
+  const concWin = -(await sum(pool, "currency='cash' AND reason='concession:win'"));
+  push('concession auction escrow', concEscrow, concBid - concRefund - concWin);
+
+  const b2bEscrow = await one(pool, "SELECT COALESCE(SUM(price),0) s FROM business_b2b_orders WHERE status='open'");
+  const b2bPosted = -(await sum(pool, "currency='cash' AND reason='b2b:post'"));
+  const b2bPaid = await sum(pool, "currency='cash' AND reason='b2b:pay'");
+  const b2bTakes = -(await sum(pool, "currency='cash' AND reason='b2b:take'"));
+  const b2bRefunded = await sum(pool, "currency='cash' AND reason='b2b:refund'");
+  push('b2b order escrow', b2bEscrow, b2bPosted - b2bPaid - b2bTakes - b2bRefunded);
+
+  const ceEscrow = await one(pool, 'SELECT COALESCE(SUM(escort_reward),0) s FROM convoy_contracts');
+  const cePosted = -(await sum(pool, "currency='cash' AND reason='convoy:escort:post'"));
+  const cePaid = await sum(pool, "currency='cash' AND reason='convoy:escort:pay'");
+  const ceTakes = -(await sum(pool, "currency='cash' AND reason='convoy:escort:take'"));
+  const ceRefunded = await sum(pool, "currency='cash' AND reason='convoy:escort:refund'");
+  const ceDeath = -(await sum(pool, "currency='cash' AND reason='convoy:escort:death'"));
+  push('convoy escort escrow', ceEscrow, cePosted - cePaid - ceTakes - ceRefunded - ceDeath);
+
+  const prEscrow = await one(pool, 'SELECT COALESCE(SUM(fee),0) s FROM port_rendezvous_offers');
+  const prPosted = -(await sum(pool, "currency='cash' AND reason='port:rendezvous:escrow'"));
+  const prPaid = await sum(pool, "currency='cash' AND reason='port:rendezvous:pay'");
+  const prTakes = -(await sum(pool, "currency='cash' AND reason='port:rendezvous:take'"));
+  const prRefunded = await sum(pool, "currency='cash' AND reason='port:rendezvous:refund'");
+  const prDeath = -(await sum(pool, "currency='cash' AND reason='port:rendezvous:death'"));
+  push('port rendezvous escrow', prEscrow, prPosted - prPaid - prTakes - prRefunded - prDeath);
 
   const contestEscrow = await one(pool, 'SELECT COALESCE(SUM(amount),0) s FROM district_bids');
   const claimStaked = -(await sum(pool, "currency='cash' AND reason='turf:claim'"));

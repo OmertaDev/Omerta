@@ -52,6 +52,28 @@ function parseGatewayPreparedAction(name: string, args: DomainRow): GatewayPrepa
           ...(args.batches ? { batches: Number(args.batches) } : {}),
         };
       }
+      if (args.action === 'safehouse') {
+        return { kind: 'safehouse' };
+      }
+      if (args.action === 'travel' && args.district) {
+        return { kind: 'travel', district: String(args.district) };
+      }
+      if (args.action === 'business_buy' && args.businessKind) {
+        return { kind: 'business_buy', businessKind: String(args.businessKind) };
+      }
+      if (args.action === 'business_upgrade' && args.businessId) {
+        return { kind: 'business_upgrade', businessId: String(args.businessId) };
+      }
+      if (args.action === 'heist_plan' && args.jobId) {
+        return {
+          kind: 'heist_plan',
+          jobId: String(args.jobId),
+          ...(args.role ? { role: String(args.role) } : {}),
+        };
+      }
+      if (args.action === 'heist_join' && args.heistId && args.role) {
+        return { kind: 'heist_join', heistId: String(args.heistId), role: String(args.role) };
+      }
       return fail('invalid_arguments');
     case 'submit_mystery_action':
       if (args.action === 'start') {
@@ -111,6 +133,21 @@ export function actionTarget(name: string, args: DomainRow): { url: string; body
           ...(action.batches ? { batches: action.batches } : {}),
         },
       };
+    case 'safehouse':
+      return { url: '/v1/safehouse', body: {} };
+    case 'travel':
+      return { url: `/v1/travel/${id(action.district)}`, body: {} };
+    case 'business_buy':
+      return { url: `/v1/business/${id(action.businessKind)}/buy`, body: {} };
+    case 'business_upgrade':
+      return { url: `/v1/business/${id(action.businessId)}/upgrade`, body: {} };
+    case 'heist_plan':
+      return {
+        url: '/v1/heists/plan',
+        body: { job: action.jobId, ...(action.role ? { role: action.role } : {}) },
+      };
+    case 'heist_join':
+      return { url: `/v1/heists/${id(action.heistId)}/join`, body: { role: action.role } };
     case 'mystery_start':
       return { url: `/v1/worldgraph/mysteries/${id(action.graphId)}/start`, body: {} };
     case 'mystery_cancel':

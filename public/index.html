@@ -108,6 +108,15 @@
     background: color-mix(in srgb, var(--panel) 82%, transparent);
     -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   /* Let the dashboard header scroll away on phones so it cannot cover gameplay controls. */
+  @media (max-width: 960px) {
+    #screen-main #top { flex-wrap: wrap; }
+    #screen-main .game-header-actions { flex-wrap: wrap; max-width: 100%; min-width: 0; row-gap: 4px; }
+  }
+  @media (max-width: 860px) {
+    #screen-main #btn-arena-top { display: none; }
+    #screen-main #btn-consigliere-drawer .hdr-lbl { display: none; }
+    #screen-main #btn-consigliere-drawer:has(#consigliere-badge.hidden) { display: none; }
+  }
   @media (max-width: 760px) {
     #top { position: relative; }
   }
@@ -482,6 +491,7 @@
   #installbar .act { padding: 6px 11px; font-size: 12.5px; }
   #installbar #install-x { border-color: transparent; color: var(--dim); padding: 6px 8px; }
   @media (max-width: 760px) { #installbar { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } }
+  body:has(#game-menu[open]) #installbar { display: none !important; }
   #toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%;
     display: flex; align-items: center; gap: 9px; max-width: min(70vw, 520px); z-index: 10;
     background: linear-gradient(180deg, var(--raise), var(--panel2)); border: 1px solid var(--neon);
@@ -1644,8 +1654,10 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     <span id="whoami"></span>
     <div class="game-header-actions">
       <button class="act" id="btn-jump" aria-label="Jump to a screen" title="Find an operation (press /)"><svg class="ic" aria-hidden="true"><use href="#i-glass"/></svg><span>Find</span></button>
+      <a href="/arena" target="_blank" class="act" id="btn-arena-top" title="Live public agent and syndicate arena">Arena ↗</a>
+      <button class="act" id="btn-consigliere-drawer" type="button" aria-label="Open Consigliere proposals" title="Review and approve Consigliere proposals" style="position:relative">⚖<span class="hdr-lbl"> Consigliere</span><span id="consigliere-badge" class="hidden" style="margin-left:5px;background:var(--gold,#c9a227);color:#120d06;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700"></span></button>
       <button class="act" id="btn-phone" aria-label="Open phone and messages" title="Your phone and messages" style="position:relative"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg><span id="phone-badge" class="hidden"></span></button>
-      <button class="act" id="city-feed-toggle" type="button" aria-expanded="false" aria-controls="wirepanel">The wire</button>
+      <button class="act" id="city-feed-toggle" type="button" aria-expanded="false" aria-controls="wirepanel">The wire<span id="wire-badge" class="hidden" style="margin-left:5px;background:var(--neon);color:#0b110d;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700"></span></button>
       <details id="game-menu">
         <summary>Menu</summary>
         <div id="game-menu-content">
@@ -1657,6 +1669,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           <button class="act hidden" id="btn-alerts" aria-label="Enable notifications" title="Get an alert while you are away"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg> Notifications</button>
           <button class="act" id="btn-sfx" aria-label="Toggle sound effects" title="Toggle sound effects"></button>
           <button class="act help" id="btn-help" type="button" aria-label="Open help and glossary">Help &amp; glossary</button>
+          <a href="/arena" target="_blank" class="act" title="Live public agent and syndicate arena">Agent Arena ↗</a>
+          <button class="act" id="btn-menu-consigliere" type="button" title="Review and approve Consigliere proposals">Consigliere proposals</button>
           <a href="/privacy" class="act">Privacy</a><a href="/terms" class="act">Terms</a><a href="/resources" class="act">Resources</a>
           <button class="act" id="btn-logout" title="Sign out of this account">Sign out</button>
         </div>
@@ -1710,6 +1724,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       <div id="wiretabs" role="tablist" aria-label="Street communications">
         <button class="wtab on" id="wtab-feed" role="tab" aria-selected="true" aria-controls="feed" data-wtab="feed" data-i18n="w_feed">LIVE FEED</button>
         <button class="wtab" id="wtab-city" role="tab" tabindex="-1" aria-selected="false" aria-controls="chat-city" data-wtab="city" data-i18n="w_city">CITY CHAT</button>
+        <button class="wtab" role="tab" tabindex="-1" aria-selected="false" aria-controls="chat-district" id="wtab-district" data-wtab="district">DISTRICT</button>
+        <button class="wtab" role="tab" tabindex="-1" aria-selected="false" aria-controls="chat-crew" id="wtab-crew" data-wtab="crew">CREW</button>
         <button class="wtab" role="tab" tabindex="-1" aria-selected="false" aria-controls="chat-family" id="wtab-family" data-wtab="family" data-i18n="w_family">FAMILY</button>
       </div>
       <div id="feedfilter" title="mute a category — the wire remembers">
@@ -1721,6 +1737,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       </div>
       <div id="feed" class="wpane" role="tabpanel" aria-labelledby="wtab-feed"></div>
       <div id="chat-city" class="wpane hidden" role="tabpanel" aria-labelledby="wtab-city"></div>
+      <div id="chat-district" class="wpane hidden" role="tabpanel" aria-labelledby="wtab-district"></div>
+      <div id="chat-crew" class="wpane hidden" role="tabpanel" aria-labelledby="wtab-crew"></div>
       <div id="chat-family" class="wpane hidden" role="tabpanel" aria-labelledby="wtab-family"></div>
       <form id="chatform" class="hidden" autocomplete="off">
         <input id="chatinput" maxlength="240" aria-label="Message to city chat" placeholder="say it to the city…" data-i18n-ph="w_sayit" />
@@ -1806,6 +1824,15 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   <h2 id="phone-title">📱 THE CELL</h2>
   <div id="phone-main"></div>
   <div style="margin-top:12px;text-align:right"><button class="act" id="phone-close" style="padding:9px 18px">hang up</button></div>
+</div></div>
+
+<div id="consigliere-modal" class="modal-bg hidden" data-modal-close="#consigliere-close" aria-hidden="true"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="consigliere-modal-title" tabindex="-1" style="max-width:640px">
+  <h2 id="consigliere-modal-title">🎩 CONSIGLIERE PROPOSALS</h2>
+  <div id="consigliere-main"></div>
+  <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <a href="/consigliere" target="_blank" class="act">Manage adviser tokens (/consigliere) ↗</a>
+    <button class="act" id="consigliere-close" type="button" style="padding:9px 18px">close</button>
+  </div>
 </div></div>
 
 <div id="toast" role="status" aria-live="polite" aria-atomic="true" inert></div>
@@ -2742,6 +2769,60 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       .map((item) => `${fmt(item.quantity || 0)}× ${txt(item.title || item.itemId || 'material')}`).join(', ');
     if (body?.ok && body.op === 'intel_meet' && body.met) return `you met ${txt(body.met.name || 'them')} — their number and this sighting are in your notebook`;
     if (body?.ok && body.op === 'intel_share' && body.intel) return `you passed on what you know about ${txt(body.intel.name || 'them')} — the original sighting time stays with it`;
+    if (!body?.error && body?.op === 'salvage_car')
+      return `Stripped ${txt(body.carName || 'car')} into workshop salvage: ${(body.materials || []).map((m) => `${m.qty}× ${txt(m.templateId)}`).join(', ') || 'scrap, vehicle parts & wire'}.`;
+    if (!body?.error && body?.op === 'wire_rig')
+      return `Wire bypass rig active for 6h (−15% crime heat & +1 signal-lock mistake buffer; ${body.consumed || 2}× mat:wire consumed).`;
+    if (!body?.error && body?.op === 'business_produce')
+      return `Front workshop produced ${body.qty || 1}× ${txt(body.output || body.recipe || 'lot')} ($${fmt(body.cost || 0)} input).`;
+    if (!body?.error && body?.op === 'b2b_post')
+      return `Posted B2B supply order: ${body.qty}× ${txt(body.itemKind)} for $${fmt(body.price)} escrowed.`;
+    if (!body?.error && body?.op === 'b2b_fill')
+      return `Filled B2B supply order (${body.qty}× ${txt(body.itemKind)}) — netted $${fmt(body.net)}${body.autoStocked ? ' · auto-stocked buyer front' : ''}.`;
+    if (!body?.error && body?.op === 'b2b_cancel')
+      return `Cancelled B2B supply order — $${fmt(body.refunded)} returned from escrow.`;
+    if (!body?.error && body?.op === 'business_stock_ally')
+      return `Stocked ${txt(body.allyName)}'s ${txt(body.kindName || 'front')} for ${body.stockedHours || 12}h (+20% take).`;
+    if (!body?.error && body?.brokeWitpro)
+      return `Left witness protection early — you are targetable again (heat now ${body.heatNow}).`;
+    if (!body?.error && body?.op === 'armory_draw')
+      return `Drew ${fmt(body.rounds)} rounds from the family armory (${fmt(body.ammoBank)} left in the family reserve).`;
+    if (!body?.error && body?.gangId && body?.openJoin !== undefined)
+      return `Family recruitment updated — walk-in join ${body.openJoin ? 'OPEN' : 'CLOSED'}${body.probationJoin ? ' (probationary associate rank)' : ''}.`;
+    if (!body?.error && body?.op === 'war_truce_proposed')
+      return `Offered war truce to ${txt(body.rival)} (${(body.reparationsBps || 0) / 100}% treasury reparations, ~$${fmt(body.quotedReparations || 0)}).`;
+    if (!body?.error && body?.op === 'war_truce_settled')
+      return `War truce signed with ${txt(body.rival)}${body.reparations ? ` — $${fmt(body.reparations)} reparations transferred` : ''}.`;
+    if (!body?.error && body?.op === 'war_truce_withdraw')
+      return `Withdrew war truce offer to ${txt(body.rival)}.`;
+    if (!body?.error && body?.vaultAnnex)
+      return `Built the Family Vault Annex ($${fmt(body.cost)}) — designate 1 heirloom gun and 1 heirloom car to survive death.`;
+    if (!body?.error && body?.op === 'heirlooms_set')
+      return `Updated Compound Vault heirlooms (gun: ${txt(body.heirloomGun || 'none')} · car: ${body.heirloomCarId ? 'locked' : 'none'}).`;
+    if (!body?.error && body?.op === 'shadow_cloak')
+      return `Shadow Cloak active for 45m (−50% incoming search progress, −15% crime heat).`;
+    if (!body?.error && body?.op === 'concession_bid')
+      return `Escrowed $${fmt(body.bid)} bid on ${txt(body.name)} (+$${fmt(body.addedEscrow)} from pocket).`;
+    if (!body?.error && body?.op === 'concession_refund')
+      return `Reclaimed $${fmt(body.refunded)} from settled/outbid municipal charter bids.`;
+    if (!body?.error && body?.op === 'convoy_escort_claimed')
+      return `Signed on as armed escort for ${txt(body.ownerName || 'convoy')} (+${body.defBoost} defense, $${fmt(body.escortReward)} escrowed on arrival).`;
+    if (!body?.error && body?.loanRequest === 'posted')
+      return `Posted collateralized loan request for $${fmt(body.principal)} (owe $${fmt(body.owed)} in ${body.hours}h).`;
+    if (!body?.error && body?.loanRequest === 'funded')
+      return `Funded ${txt(body.borrower || 'borrower')}'s secured loan request — $${fmt(body.principal)} advanced, $${fmt(body.owed)} owed.`;
+    if (!body?.error && body?.loanRequest === 'cancelled')
+      return `Cancelled collateralized loan request${body.returnedOmr ? ` (${fmt(body.returnedOmr)} $OMR returned)` : ''}${body.releasedCar ? ' (car pledge released)' : ''}.`;
+    if (!body?.error && body?.proposedTo && body?.tributeCash > 0)
+      return `Offered peace sit-down to ${txt(body.proposedTo)} with $${fmt(body.tributeCash)} escrowed blood money.`;
+    if (!body?.error && body?.peaceWith && body?.tributeReceived > 0)
+      return `Accepted sit-down with ${txt(body.peaceWith)} — feud cleared and $${fmt(body.tributeReceived)} blood money collected.`;
+    if (!body?.error && body?.capability && body?.confirmationRequired)
+      return body.state === 'completed'
+        ? `Approved & executed Consigliere proposal (${txt(body.capability.replaceAll('_', ' '))}).`
+        : `Consigliere proposal status: ${txt(body.state)}.`;
+    if (!body?.error && body?.duty === 'guard' && body?.soldier)
+      return `${txt(body.name || 'Your soldier')} posted on personal & front guard duty (+front defense, intercepts one lethal shot).`;
     if (!body?.error && body?.cellblockWorked)
       return `Cellblock angle worked — shaved ${body.shavedSeconds}s off your stretch${body.insideTip ? ` and picked up a 15m tip on ${txt(body.insideTip.districtName)}` : ''}.`;
     if (!body?.error && body?.flashpointClaimed)
@@ -2752,6 +2833,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         : (body.openToAgents ? 'Crew Heist opened to autonomous agents.' : 'Crew Heist closed to autonomous agents.');
     if (!body?.error && body?.collect === 'rounds')
       return `Rounds complete — netted $${fmt(body.netPersonal)} personal${body.territoryCollected ? ` + $${fmt(body.territoryCollected)} to family treasury` : ''}${body.runnerFee ? ` ($${fmt(body.runnerFee)} runner fee)` : ''}${body.skippedHot ? ` · skipped ${body.skippedHot} raid-hot front${body.skippedHot === 1 ? '' : 's'}` : ''}.`;
+    if (!body?.error && body?.skippedHot !== undefined && body?.collected !== undefined && !body?.collect)
+      return `Swept safe fronts — collected $${fmt(body.collected)}${body.skippedHot ? ` · skipped ${body.skippedHot} raid-hot front${body.skippedHot === 1 ? '' : 's'}` : ''}${body.cold ? ` · ${body.cold} cold` : ''}.`;
     if (!body?.error && body?.evaded === true && body?.delayedSeconds !== undefined)
       return `Tail burned — delayed tracker by ${minsTxt(body.delayedSeconds)} ($${fmt(body.cost)}).`;
     if (!body?.error && body?.decoyArmed === true)
@@ -4676,6 +4759,10 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       bits.push(`🏷 on the block — bidding opens at $${fmt(body.minBid)}${body.buyNow ? `, buy-now $${fmt(body.buyNow)}` : ''}${body.reserve ? ' (reserve set)' : ''}. Listing fee $${fmt(body.fee)}; it runs ${minsTxt(body.expiresSeconds)}, then comes back to you.`);
     if (body.kind === 'good' && body.qty !== undefined && body.price !== undefined)
       bits.push(`🏷 ${body.qty} × ${txt(goodName(body.good))} up at $${fmt(body.price)} a unit in ${$dist(body.district)} — buyers collect in person. Fee $${fmt(body.fee)}; it runs ${minsTxt(body.expiresSeconds)}.`);
+    if (body.kind === 'precursor' && body.qty !== undefined && body.price !== undefined)
+      bits.push(`🏷 ${body.qty} × ${txt(body.drugName || body.drug)} precursors up at $${fmt(body.price)} a lot in ${$dist(body.district)}. Fee $${fmt(body.fee)}; it runs ${minsTxt(body.expiresSeconds)}.`);
+    if (body.kind === 'contraband' && body.qty !== undefined && body.price !== undefined)
+      bits.push(`🏷 ${body.qty} × bonded contraband lot ($${fmt(body.lotBookValue || 2500)} book ea) up at $${fmt(body.price)} a lot in ${$dist(body.district)}. Fee $${fmt(body.fee)}; it runs ${minsTxt(body.expiresSeconds)}.`);
     if (body.kind === 'order' && body.wanted !== undefined)
       bits.push(`📇 WANTED: ${body.wanted} × ${txt(goodName(body.good))} at $${fmt(body.price)} in ${$dist(body.district)} — $${fmt(body.escrow)} is ESCROWED out of your pocket until it fills or you pull it (fee $${fmt(body.fee)}). Sellers deliver to that dock; you claim it from there.`);
     if (body.delivered !== undefined && body.earned !== undefined)
@@ -7002,17 +7089,18 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       <div class="card" style="margin-top:8px"><span class="t">THE FAVOR — work on the wire</span>
         <div class="d" style="color:var(--dim);font-size:11.5px">Somebody you know needs freight moved and is holding the money up front. Deliver it where they want it and the pay is yours (minus the house's ${(favorBoard.takeBps ?? 200) / 100}%).</div>
         ${favorBoard.open?.length ? favorBoard.open.map((x) => `<div class="fv-row">
-            <span class="nm">${esc(x.from)} wants <b>${x.qty} ${esc(x.good)}</b> at ${esc(x.districtName || x.district)}${x.note ? ` — <i>${esc(x.note)}</i>` : ''}</span>
+            <span class="nm">${esc(x.from)} wants <b>${x.qty} ${esc(x.good)}</b> at ${esc(x.districtName || x.district)}${x.public ? ' <span class="chip">PUBLIC</span>' : ''}${x.note ? ` — <i>${esc(x.note)}</i>` : ''}</span>
             <span class="lp">$${fmt(x.pay)} · ${mins(x.expiresSeconds)}
               ${x.here ? `<button class="act" data-do="POST /v1/favors/${x.id}/run"${x.canRun !== false ? '' : ' disabled'}>run it</button>`
                 : `<button class="act" data-do="POST /v1/travel/${x.district}">travel there</button>`}</span>
-          </div>`).join('') : '<div class="d">nothing on the wire. Favors only reach people whose number you hold.</div>'}
+          </div>`).join('') : '<div class="d">nothing on the wire. Post a contact or public favor below.</div>'}
         <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center">
           <span class="d" style="font-size:11px">put work out:</span>
           <select id="fv-good">${(rules?.goods || []).map((g) => `<option value="${g.id}">${esc(g.name || g.id)}</option>`).join('')}</select>
           <input id="fv-qty" type="number" min="1" max="${favorBoard.maxQty || 20}" value="1" style="width:64px" placeholder="qty">
           <input id="fv-pay" type="number" min="${favorBoard.minPay || 500}" value="${favorBoard.minPay || 500}" style="width:88px" placeholder="pay">
           <select id="fv-dist">${(rules?.districts || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)}</option>`).join('')}</select>
+          <label class="d" style="font-size:11px"><input type="checkbox" id="fv-public"> open to public &amp; agents</label>
           <button class="act" id="fv-post"${favorBoard.canPost !== false ? '' : ' disabled'}>put the word out</button>
         </div>
         ${favorBoard.mine?.length ? `<div style="margin-top:8px"><span class="d" style="font-size:11px">your open favors — the pay is held up front:</span>
@@ -7064,7 +7152,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       act('POST', '/v1/call/decline', {}).then(() => { renderPhone(); refresh(); }); }
     { const fp = $('#fv-post'); if (fp) fp.onclick = () =>
       act('POST', '/v1/favors', { goodId: $('#fv-good').value, qty: Number($('#fv-qty').value),
-        pay: Number($('#fv-pay').value), district: $('#fv-dist').value, note: '' }).then(() => renderPhone()); }
+        pay: Number($('#fv-pay').value), district: $('#fv-dist').value, note: '', public: Boolean($('#fv-public')?.checked) }).then(() => renderPhone()); }
     $('#ph-intel-share').onclick = () =>
       act('POST', `/v1/intel/share/${$('#ph-intel-to').value}`, { targetId: $('#ph-intel-about').value }).then(() => renderPhone());
     m.querySelectorAll('.ph-thread').forEach((row) => { row.onclick = () => {
@@ -8766,8 +8854,19 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         { v: String(g.warsWon), label: 'wars won' },
         { v: String(g.held.length), label: 'turf held', sub: g.held.length ? g.held.join(', ') : 'none' },
       ])}
-      ${g.war ? `<div class="card" style="border-color:var(--blood);margin-top:8px"><span class="t" style="color:var(--bad)">AT WAR</span>
-        <div class="d">score us ${g.war.us} — them ${g.war.them}</div></div>` : ''}
+      ${g.war ? `<div class="card" style="border-color:var(--blood);margin-top:8px"><span class="t" style="color:var(--bad)">AT WAR${g.war.ops?.mode === 'campaign' ? ' · CAMPAIGN WAR' : ''}</span>
+        <div class="d">kills us ${g.war.us} — them ${g.war.them}${g.war.ops ? ` · infra pts us ${g.war.ops.infraUs || 0} — them ${g.war.ops.infraThem || 0} (racket raids, torching, sieges &amp; takeovers score campaign points)` : ''}</div>
+        ${boss ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          ${g.war.ops?.truceBy && g.war.ops.truceBy !== me.gang.id ? `<button class="act prime" id="war-truce-accept">accept truce (${((g.war.ops.truceBps || 0) / 100).toFixed(0)}% reparations)</button>` : ''}
+          <input id="war-truce-bps" type="number" min="0" max="2500" step="100" value="500" style="width:92px" placeholder="rep bps">
+          <button class="act" id="war-truce-offer">propose war truce (0–2500 bps)</button>
+        </div>` : ''}</div>` : ''}
+      <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <span class="t">Armory &amp; Recruiting</span>
+        <span class="d">Armory reserve: <b>${fmt(g.ammoBank || 0)}</b> rounds · Door: <b>${g.openJoin ? (g.probationJoin ? 'open (probationary associates)' : 'open') : 'invite-only'}</b></span>
+        ${(boss || me.gang.role !== 'associate') ? `<span style="display:inline-flex;gap:4px;align-items:center"><input id="fam-ammo-draw" type="number" min="25" max="500" value="100" style="width:76px" placeholder="rounds"><button class="act" id="fam-ammo-go">draw ammo</button></span>` : '<span class="chip">associates promote after 3 tributes/war ops</span>'}
+        ${boss ? `<span style="display:inline-flex;gap:6px;align-items:center"><label class="d" style="font-size:11.5px"><input type="checkbox" id="fam-openjoin"${g.openJoin ? ' checked' : ''}> open join</label><label class="d" style="font-size:11.5px"><input type="checkbox" id="fam-probjoin"${g.probationJoin ? ' checked' : ''}> probation associates</label><button class="act" id="fam-recruiting-save">save door policy</button></span>` : ''}
+      </div>
 
       ${sect('fam-members', `Made Men (${g.members.length})`, 'the roster', `<div class="grid">${g.members.map((m) => `
         <div class="card"><span class="t">${esc(m.name)}</span><div class="d">${m.role}${(rost.posts || []).find((p) => p.holder && p.holder.characterId === m.id) ? ` · ${esc((rost.posts || []).find((p) => p.holder && p.holder.characterId === m.id).name)}` : ''}</div></div>`).join('')}</div>`)}
@@ -8797,16 +8896,16 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         <div class="card"><span class="t">${op.district}: ${esc(op.name || op.tier)}</span>${op.raidRisk ? ' <span class="chip bad">FEDS WATCHING</span>' : ''}${op.fortitude ? ` <span class="chip">🛡️ ${op.fortitude}/${op.fortMax}</span>` : ''}${op.specialist ? ` <span class="chip good">specialist +${op.specFortBonus}🛡️</span>` : ''}${op.ghostSeconds > 0 ? ' <span class="chip">👻 ghosted</span>' : ''}
           <div class="d">$${fmt(op.incomePerHr || 0)}/hr · pending $${fmt(op.pending || 0)} · <span style="color:var(--warn)">the pad $${fmt(op.upkeepPerHr || 0)}/hr</span>${op.upkeepOwed ? `, owed $${fmt(op.upkeepOwed)}` : ''}${op.cold ? ' · COLD (pay the upkeep)' : ''}</div>
           ${op.scrutiny > 0 ? `<div class="d" style="color:var(--dim)">Bureau heat ${op.scrutiny}/${op.raidThreshold} — a crackdown seizes the pending + fines the treasury</div>` : ''}
-          ${boss && op.nextTier ? `<button class="act" data-do="POST /v1/territory/${op.district}/upgrade">move up to ${esc(art(op.nextTier.name))} ($${fmt(op.nextTier.cost)} → $${fmt(op.nextTier.incomePerHr)}/hr)</button>` : (boss && op.tier ? '<span class="d" style="color:var(--dim)">running at full strength</span>' : '')}
-          ${boss && op.fortCost != null ? `<button class="act" data-do="POST /v1/territory/${op.district}/fortify">fortify → lvl ${op.fortitude + 1} ($${fmt(op.fortCost)})</button>` : ''}
-          ${boss ? `<div style="margin-top:4px">
-            ${op.specialist
+          ${(boss || me.gang.role === 'capo') && op.nextTier ? `<button class="act" data-do="POST /v1/territory/${op.district}/upgrade">move up to ${esc(art(op.nextTier.name))} ($${fmt(op.nextTier.cost)} → $${fmt(op.nextTier.incomePerHr)}/hr)</button>` : ((boss || me.gang.role === 'capo') && op.tier ? '<span class="d" style="color:var(--dim)">running at full strength</span>' : '')}
+          ${(boss || me.gang.role === 'capo') && op.fortCost != null ? `<button class="act" data-do="POST /v1/territory/${op.district}/fortify">fortify → lvl ${op.fortitude + 1} ($${fmt(op.fortCost)})</button>` : ''}
+          ${(boss || me.gang.role === 'capo') ? `<div style="margin-top:4px">
+            ${boss ? (op.specialist
               ? `<button class="act" data-do="DELETE /v1/territory/${op.district}/specialist">pull specialist</button>`
-              : `<select id="spec-${op.district}">${(g.members || []).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select> <button class="act" data-spec="${op.district}">assign specialist</button>`}
+              : `<select id="spec-${op.district}">${(g.members || []).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select> <button class="act" data-spec="${op.district}">assign specialist</button>`) : ''}
             <button class="act" data-terrop="${op.district}" ${op.opReady ? '' : 'disabled'}>${op.opId === 'show_of_force' ? 'Show of Force' : op.opId === 'ghost_route' ? 'Ghost the Route' : 'Cook the Books'}${op.opReady ? '' : ` (${Math.ceil((op.opCdSeconds || 0) / 60)}m)`}</button>
           </div>` : ''}</div>`).join('')}</div>`
-        : '<span class="d" style="color:var(--dim)">no operations — a boss can establish one on held turf</span>'}
-      ${boss ? `<div style="margin-top:6px">
+        : '<span class="d" style="color:var(--dim)">no operations — a boss, underboss or capo can establish one on held turf</span>'}
+      ${(boss || me.gang.role === 'capo') ? `<div style="margin-top:6px">
         <button class="act" data-do="POST /v1/territory/collect"${groundOff('The operations\' take')}>collect income → treasury</button>
         <button class="act" data-do="POST /v1/territory/upkeep">pay the upkeep${(() => { const o = (g.territory || []).reduce((a, t2) => a + (Number(t2.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()} (treasury)</button>
         <select id="terr-kind"><option value="numbers">Numbers Game (safe ×1.0)</option><option value="protection">Protection Racket (×1.15)</option><option value="loansharking">Loansharking Book (×1.20)</option><option value="chop_shop">Chop Shop (×1.25)</option><option value="smuggling">Smuggling Ring (×1.35, hot)</option><option value="counterfeiting">Counterfeiting Plant (×1.45, hottest)</option></select>
@@ -8850,7 +8949,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
               ? `<div style="margin-top:4px"><span class="d" style="color:var(--bad)">somebody is coming for this. Answer it or lose it.</span><br><input id="cl-${d.id}" type="number" placeholder="${d.claimFloor}" style="width:130px"> <button class="act risk" data-claim="${d.id}">defend it</button></div>`
               : '')}
           ${boss && d.id === me.loc && !d.holder ? `<button class="act" data-do="POST /v1/districts/${d.id}/seize" style="${d.occupiedBy ? 'border-color:var(--blood)' : ''}">${d.occupiedBy ? 'liberate' : 'claim'} (stand here)</button>` : (boss && d.id !== me.loc && (!d.holder || d.holder.tag !== g.tag) ? '<span class="d" style="color:var(--dim)">travel here to take it</span>' : '')}</div>`).join('')}</div>
-      ${boss ? `<div style="margin-top:8px">${rivalOpts ? `<select id="war-gang">${rivalOpts}</select> <button class="act risk" id="war-go">declare war</button> <span class="d" style="color:var(--dim)">the war chest scales with their treasury — you ante a cut of the spoils</span>` : '<span class="d" style="color:var(--dim)">no rival family to fight yet</span>'}</div>` : '<span class="d" style="color:var(--dim)">wars and turf are the boss’s to call</span>'}`, !!g.war)}
+      ${boss ? `<div style="margin-top:8px">${rivalOpts ? `<select id="war-gang">${rivalOpts}</select> <select id="war-mode" aria-label="War mode"><option value="campaign">Campaign War (kills + raids + sieges)</option><option value="skirmish">Blood Skirmish (kills only)</option></select> <button class="act risk" id="war-go">declare war</button> <span class="d" style="color:var(--dim)">the war chest scales with their treasury — you ante a cut of the spoils</span>` : '<span class="d" style="color:var(--dim)">no rival family to fight yet</span>'}</div>` : '<span class="d" style="color:var(--dim)">wars and turf are the boss’s to call</span>'}`, !!g.war)}
 
       ${sect('fam-diplomacy', 'Diplomacy', 'sworn PACTS block war between families; a COALITION of the small ganging up on a DOMINANT family fights it at a discount', `
       ${dip.oathbreaker ? `<div class="card" style="border-color:var(--blood)"><span class="t" style="color:var(--bad)">OATHBREAKER</span> <span class="d">you broke a sworn treaty — marked for ${mins(dip.oathbreaker.seconds)}</span></div>` : ''}
@@ -9013,7 +9112,15 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       act('DELETE', `/v1/roster/${b.dataset.unpost}`, {}).then(() => renderFamily()));
     const warBtn = t.querySelector('#war-go');
     if (warBtn) warBtn.onclick = () =>
-      act('POST', `/v1/gangs/war/${t.querySelector('#war-gang').value.trim()}`, {}).then(() => renderFamily());
+      act('POST', `/v1/gangs/war/${t.querySelector('#war-gang').value.trim()}`, { mode: t.querySelector('#war-mode')?.value }).then(() => renderFamily());
+    { const wto = t.querySelector('#war-truce-offer'); if (wto) wto.onclick = () =>
+      act('POST', '/v1/gangs/war/truce', { action: 'propose', reparationsBps: Number(t.querySelector('#war-truce-bps')?.value || 0) }).then(() => renderFamily()); }
+    { const wta = t.querySelector('#war-truce-accept'); if (wta) wta.onclick = () =>
+      act('POST', '/v1/gangs/war/truce', { action: 'accept' }).then(() => renderFamily()); }
+    { const fad = t.querySelector('#fam-ammo-go'); if (fad) fad.onclick = () =>
+      act('POST', '/v1/gangs/armory/draw', { rounds: Number(t.querySelector('#fam-ammo-draw')?.value || 100) }).then(() => renderFamily()); }
+    { const frs = t.querySelector('#fam-recruiting-save'); if (frs) frs.onclick = () =>
+      act('POST', '/v1/gangs/recruiting', { openJoin: Boolean(t.querySelector('#fam-openjoin')?.checked), probationJoin: Boolean(t.querySelector('#fam-probjoin')?.checked) }).then(() => renderFamily()); }
     const propBtn = t.querySelector('#com-propose');
     if (propBtn) propBtn.onclick = () =>
       act('POST', '/v1/commission/propose', { decree: t.querySelector('#com-decree').value }).then(() => renderFamily());
@@ -9293,18 +9400,100 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 
   function destroyFieldwork() { _fieldworkEpoch++; _fieldwork?.destroy(); _fieldwork = null; _fieldworkEntryView = 'inventory'; }
 
+  async function mountFieldworkCity15Drawer(host) {
+    if (!host || host.querySelector('#fieldwork-city15-drawer')) return;
+    const drawer = document.createElement('div');
+    drawer.id = 'fieldwork-city15-drawer';
+    drawer.style.marginTop = '12px';
+    drawer.innerHTML = `
+      <div class="card" style="border-color:var(--neon)">
+        <span class="t">🕵️ City 1.5 Intelligence Bridge</span>
+        <div class="d">Turn completed district investigations, PvE drills and resident favors into core-game leverage: <b>−8 Heat</b> plus a <b>90-minute +18% Inside Tip</b> in your current district.</div>
+        <div class="row" style="margin-top:6px"><button type="button" class="act prime" id="fw-city-intel-go">Extract City Intel (−8 Heat + Inside Tip)</button></div>
+      </div>
+      <details class="card" id="fw-city-adventures-details" style="margin-top:8px">
+        <summary style="cursor:pointer;font-weight:700">🎭 District Adventures, PvE Drills &amp; Resident Favors</summary>
+        <div id="fw-city-adventures-root" style="margin-top:8px"><p class="d">Open to load your district's tactical PvE drills and NPC story favors…</p></div>
+      </details>`;
+    host.append(drawer);
+    drawer.querySelector('#fw-city-intel-go').onclick = () =>
+      act('POST', '/v1/syndicate/city-intel', {}).then(() => renderFieldwork());
+    const det = drawer.querySelector('#fw-city-adventures-details');
+    const advRoot = drawer.querySelector('#fw-city-adventures-root');
+    const cityGet = (m, p) => api(m, p);
+    const cityAct = (m, p, b) => act(m, p, b);
+    const state = { encounters: null, index: null, detail: null, pending: false };
+    const paint = () => {
+      if (!window.CityAdventureUi || !advRoot.isConnected) return;
+      advRoot.replaceChildren();
+      window.CityAdventureUi.render(advRoot, {
+        encounters: state.encounters, index: state.index, detail: state.detail, pending: state.pending,
+        onBind: (el, ev, fn) => el.addEventListener(ev, fn),
+        onCrew: () => setTab('crew'),
+        onRead: async (kind, input = {}) => {
+          if (kind === 'encounters') {
+            const r = await cityGet('GET', '/v1/city/encounters');
+            if (r.code < 400) state.encounters = r.body;
+          } else if (kind === 'opportunities') {
+            const r = await cityGet('GET', '/v1/city/opportunities');
+            if (r.code < 400) state.index = r.body;
+          } else if (kind === 'opportunity-detail' && input.npcId && input.graphRef) {
+            const r = await cityGet('GET', `/v1/city/opportunities/npcs/${encodeURIComponent(input.npcId)}/graphs/${encodeURIComponent(input.graphRef)}`);
+            if (r.code < 400) state.detail = r.body;
+          }
+          paint();
+        },
+        onAction: async (issued) => {
+          if (!issued?.path || state.pending) return;
+          state.pending = true; paint();
+          try {
+            const r = await cityAct(issued.method || 'POST', issued.path, issued.body || {});
+            if (r.code < 400) {
+              const eR = await cityGet('GET', '/v1/city/encounters');
+              const oR = await cityGet('GET', '/v1/city/opportunities');
+              if (eR.code < 400) state.encounters = eR.body;
+              if (oR.code < 400) state.index = oR.body;
+              if (state.detail?.npc?.id && state.detail?.graph?.id) {
+                const dR = await cityGet('GET', `/v1/city/opportunities/npcs/${encodeURIComponent(state.detail.npc.id)}/graphs/${encodeURIComponent(state.detail.graph.id)}`);
+                if (dR.code < 400) state.detail = dR.body;
+              }
+            }
+          } finally { state.pending = false; paint(); }
+        },
+      });
+    };
+    let loaded = false;
+    det.addEventListener('toggle', async () => {
+      if (!det.open || loaded) return;
+      loaded = true;
+      try {
+        await loadGameScript('/city-adventure-ui.js?v=20261207-1', () => !!window.CityAdventureUi);
+        const eR = await cityGet('GET', '/v1/city/encounters');
+        const oR = await cityGet('GET', '/v1/city/opportunities');
+        if (eR.code < 400) state.encounters = eR.body;
+        if (oR.code < 400) state.index = oR.body;
+        paint();
+      } catch {
+        advRoot.innerHTML = '<p class="d">District adventures could not be loaded right now.</p>';
+        loaded = false;
+      }
+    });
+  }
+
   async function renderFieldwork() {
     const host = $('#tab-fieldwork');
     if (!host || currentTab !== 'fieldwork') return;
     const options = { api, act, refresh, confirm: ask, character: { ...me }, onNavigate: navigateGameTab, initialView: _fieldworkEntryView,
       isActive: () => currentTab === 'fieldwork' && !$('#screen-main').classList.contains('hidden') };
-    if (_fieldwork) { _fieldwork.update(options); return; }
+    if (_fieldwork) { _fieldwork.update(options); mountFieldworkCity15Drawer(host); return; }
     const epoch = ++_fieldworkEpoch, identity = cityIdentity();
-    host.innerHTML = '<div class="card" role="status">Opening your inventory and quest journal…</div>';
+    host.innerHTML = '<div id="fieldwork-world-host"><div class="card" role="status">Opening your inventory and quest journal…</div></div>';
     try {
       await loadGameScript('/world-fieldwork.js?v=20261016-refinements-1', () => !!window.OmertaFieldwork);
       if (epoch !== _fieldworkEpoch || currentTab !== 'fieldwork' || identity !== cityIdentity()) return;
-      _fieldwork = window.OmertaFieldwork.mount(host, options);
+      const worldHost = host.querySelector('#fieldwork-world-host') || host;
+      _fieldwork = window.OmertaFieldwork.mount(worldHost, options);
+      mountFieldworkCity15Drawer(host);
     } catch {
       if (epoch !== _fieldworkEpoch || currentTab !== 'fieldwork') return;
       host.innerHTML = '<div class="card"><p role="status">Your journal could not open. Your other game screens are still available.</p><button class="act" id="fieldwork-retry">Try again</button></div>';
@@ -9411,6 +9600,100 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // and build a legend on it. Phase 1 is pure status: the deed is yours forever (survives death, the heir
   // inherits it), and its value is the RECORD of what happened on it. Rent + turf CONTROL are earned
   // in-game (a later phase); this screen is the deed + its legend + the map's build-up. ──
+  function wireDeedHomeDrawer(t) {
+    const det = t.querySelector('#deed-home-keepsakes-drawer');
+    if (!det || det.dataset.wired === '1') return;
+    det.dataset.wired = '1';
+    const cityGet = (m, p) => api(m, p);
+    const cityAct = (m, p, b) => act(m, p, b);
+    const state = { board: null, invitations: null, recovery: null, history: null, homes: null, actors: [], pending: false };
+    const paintHome = () => {
+      const root = det.querySelector('#deed-city-home-root');
+      if (!root || !window.CityHomeUi) return;
+      root.replaceChildren();
+      window.CityHomeUi.render(root, {
+        board: state.board, invitations: state.invitations, recovery: state.recovery,
+        history: state.history, homes: state.homes, actors: state.actors, pending: state.pending,
+        onBind: (el, ev, fn) => el.addEventListener(ev, fn),
+        onRead: async (kind, input = {}) => {
+          if (kind === 'home-list') {
+            const r = await cityGet('GET', `/v1/city/homes?district=${encodeURIComponent(me?.loc || 'docks')}`);
+            if (r.code < 400) state.homes = r.body;
+          } else if (kind === 'home-interior' && input.homeKey) {
+            const r = await cityGet('GET', `/v1/city/home/interior?homeKey=${encodeURIComponent(input.homeKey)}`);
+            if (r.code < 400) state.board = r.body;
+          } else if (kind === 'home-invitations') {
+            const r = await cityGet('GET', '/v1/city/home/invitations');
+            if (r.code < 400) state.invitations = r.body;
+          } else if (kind === 'home-recovery') {
+            const r = await cityGet('GET', '/v1/city/home/recovery');
+            if (r.code < 400) state.recovery = r.body;
+          } else if (kind === 'home-history') {
+            const r = await cityGet('GET', '/v1/city/home/activity-history');
+            if (r.code < 400) state.history = r.body;
+          }
+          paintHome();
+        },
+        onAction: async (issued, fields = {}) => {
+          if (!issued?.path || state.pending) return;
+          state.pending = true; paintHome();
+          try {
+            const r = await cityAct(issued.method || 'POST', issued.path, { ...(issued.body || {}), ...(fields || {}) });
+            if (r.code < 400) {
+              if (state.board?.home?.key) {
+                const bR = await cityGet('GET', `/v1/city/home/interior?homeKey=${encodeURIComponent(state.board.home.key)}`);
+                if (bR.code < 400) state.board = bR.body;
+              }
+              const iR = await cityGet('GET', '/v1/city/home/invitations');
+              const recR = await cityGet('GET', '/v1/city/home/recovery');
+              const hR = await cityGet('GET', '/v1/city/home/activity-history');
+              if (iR.code < 400) state.invitations = iR.body;
+              if (recR.code < 400) state.recovery = recR.body;
+              if (hR.code < 400) state.history = hR.body;
+            }
+          } finally { state.pending = false; paintHome(); }
+        },
+      });
+    };
+    let loaded = false;
+    det.addEventListener('toggle', async () => {
+      if (!det.open || loaded) return;
+      loaded = true;
+      const ksBox = det.querySelector('#deed-keepsakes-box');
+      try {
+        const invR = await cityGet('GET', '/v1/worldgraph/inventory');
+        const items = [...(invR.body?.currentCharacterItems || invR.body?.items || []), ...(invR.body?.currentCharacterStacks || invR.body?.stacks || [])];
+        const keepsakes = items.filter((it) => /^item:district_[a-z0-9_]+_keepsake$/.test(String(it.templateId || it.template_id || '')));
+        if (ksBox) {
+          ksBox.innerHTML = keepsakes.length
+            ? keepsakes.map((k) => {
+                const tid = String(k.templateId || k.template_id || '');
+                const dist = tid.replace(/^item:district_/, '').replace(/_keepsake$/, '');
+                return `<span class="chip good">🏆 ${esc(dist)} keepsake (−10% front upkeep · +5% crime cash)</span>`;
+              }).join(' ')
+            : '<span class="d" style="color:var(--dim)">Complete District Story Arcs in Fieldwork to earn permanent district keepsakes (−10% front upkeep &amp; +5% crime cash in that district).</span>';
+        }
+        await loadGameScript('/city-home-ui.js?v=20261207-1', () => !!window.CityHomeUi);
+        const hmR = await cityGet('GET', `/v1/city/homes?district=${encodeURIComponent(me?.loc || 'docks')}`);
+        const invsR = await cityGet('GET', '/v1/city/home/invitations');
+        const recR = await cityGet('GET', '/v1/city/home/recovery');
+        const histR = await cityGet('GET', '/v1/city/home/activity-history');
+        const stR = await cityGet('GET', '/v1/streets');
+        if (hmR.code < 400) state.homes = hmR.body;
+        if (invsR.code < 400) state.invitations = invsR.body;
+        if (recR.code < 400) state.recovery = recR.body;
+        if (histR.code < 400) state.history = histR.body;
+        if (stR.code < 400) state.actors = stR.body?.streets || [];
+        if (state.homes?.myHome?.key) {
+          const bR = await cityGet('GET', `/v1/city/home/interior?homeKey=${encodeURIComponent(state.homes.myHome.key)}`);
+          if (bR.code < 400) state.board = bR.body;
+        }
+        paintHome();
+      } catch {
+        loaded = false;
+      }
+    });
+  }
   let deedPropertyFocus = null;
   let deedPropertyRender = 0;
   let deedPropertyActor = null;
@@ -9581,6 +9864,14 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           </div>`}
       ${cornerCard(b.corner)}
       ${marketCard(b.market)}
+      <details class="card" id="deed-home-keepsakes-drawer" style="margin-top:10px">
+        <summary style="cursor:pointer;font-weight:700">🛋️ Deed Home Room, Storage, Workbench &amp; District Keepsakes</summary>
+        <div style="margin-top:8px">
+          <div class="t">District Story Keepsakes</div>
+          <div id="deed-keepsakes-box" class="d" style="margin-top:4px">Loading keepsake trophies…</div>
+          <div id="deed-city-home-root" style="margin-top:10px"><p class="d">Loading deed home room tools…</p></div>
+        </div>
+      </details>
       ${cityBanner}
       ${districtCards}
       <div class="d" style="margin-top:8px"><a href="#" id="streets-lb-link">the great streets of the city →</a></div>
@@ -9726,6 +10017,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     };
     $('#deed-atlas-open').onclick = () => openPropertyDistrict(me.loc);
     $('#deed-quests-open').onclick = () => navigateGameTab('fieldwork', { initialView: 'mysteries' });
+    if (typeof wireDeedHomeDrawer === 'function') wireDeedHomeDrawer(t);
     t.querySelectorAll('[data-deed-district]').forEach(el => el.onclick = () => openPropertyDistrict(el.dataset.deedDistrict));
     if (deedPropertyFocus?.district) await openPropertyDistrict(deedPropertyFocus.district, deedPropertyFocus.buildingId);
     if (!valid()) return;
@@ -9954,17 +10246,23 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         ${l.seller !== me.name ? `${l.district === me.loc ? `<label>Sell quantity <input data-fqty="${l.id}" inputmode="numeric" size="6" aria-describedby="quote-${l.id}"></label>
           <button class="act" data-fill="${l.id}" disabled>fill from trunk</button><p class="d" id="quote-${l.id}" aria-live="polite">Enter a quantity for the proceeds.</p>` : `<span class="chip cold">deliver at ${esc(l.district)}</span>`}`
         : `<button class="act" data-claim="${l.id}">claim delivered</button> <button class="act" data-cancel="${l.id}">pull it</button>`}</div>`;
+    const specialCard = (l) => `
+      <div class="card"><span class="t">${l.kind === 'precursor' ? `🧪 Precursor (${esc(l.good || 'batch')}) × ${fmt(l.qty)}` : `📦 Bonded Contraband × ${fmt(l.qty)}`}</span>
+        ${l.seller === me.name ? '<span class="chip">yours</span>' : ''}
+        <div class="d">$${fmt(l.unitPrice)}/unit at ${esc(l.district)} · ${esc(l.seller)} · ${mins(l.expiresSeconds)} left</div>
+        ${l.seller !== me.name ? `${l.district === me.loc ? `<input data-spqty="${l.id}" type="number" min="1" max="${l.qty}" value="1" size="5"> <button class="act" data-spbuy="${l.id}">buy</button>` : `<span class="chip cold">stand at ${esc(l.district)} to buy</span>`}`
+        : `<button class="act" data-cancel="${l.id}">pull it</button>`}</div>`;
     const myCars = (me.cars || []).filter((c) => !c.listed && !c.pledged);
     const myCargo = Object.entries(me.cargo || {}).filter(([, q]) => q > 0);
     t.innerHTML = `
       ${!allListings.length ? coachCard('Trade with other players', 'Auction cars or buy and sell goods at a fixed price. Pick up goods at the seller\'s dock. There are no listings right now; post one below or check back.') : ''}
       <div class="row" style="flex-wrap:wrap"><label>Direction <select id="market-direction"><option value="all">All listings</option><option value="buy">Buy</option><option value="sell">Sell to orders</option></select></label>
-        <label>Kind <select id="market-kind"><option value="all">All kinds</option><option value="good">Goods</option><option value="order">Buy orders</option><option value="car">Cars</option></select></label>
+        <label>Kind <select id="market-kind"><option value="all">All kinds</option><option value="good">Goods</option><option value="order">Buy orders</option><option value="car">Cars</option><option value="precursor">Lab precursors</option><option value="contraband">Contraband lots</option></select></label>
         <label>District <select id="market-district"><option value="">All districts</option>${[...new Set(allListings.map(l=>l.district).filter(Boolean))].map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></label>
         <label>Sort <select id="market-sort"><option value="price">Unit price: low first</option><option value="expiry">Expires first</option></select></label></div>
       <h2 data-retro-market-target="listings">The Board <span class="d" style="font-size:11px">(take ${(board.levers?.takeBps ?? 200) / 100}% · list fee ${(board.levers?.listFeeBps ?? 100) / 100}% · max ${board.levers?.maxListings} listings)</span></h2>
       ${listings.length ? `<div class="grid">${listings.map((l) =>
-        l.kind === 'car' ? carCard(l) : l.kind === 'good' ? goodCard(l) : orderCard(l)).join('')}</div>`
+        l.kind === 'car' ? carCard(l) : l.kind === 'good' ? goodCard(l) : (l.kind === 'precursor' || l.kind === 'contraband') ? specialCard(l) : orderCard(l)).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">No listings match these filters.</span>'}
 
       <h2 style="margin-top:14px">Put Iron on the Block</h2>
@@ -9988,7 +10286,16 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       <select id="mk-ogood">${(rules?.goods || []).map((g) => `<option value="${g.id}">${esc(g.name)} (ask $${fmt(hereAsk[g.id] ?? '?')} · bid $${fmt(hereBid[g.id] ?? '?')})</option>`).join('')}</select>
       <input id="mk-oqty" placeholder="qty" size="6">
       <input id="mk-oprice" placeholder="$/unit" size="8">
-      <button class="act" id="mk-order">post it</button>`;
+      <button class="act" id="mk-order">post it</button>
+
+      <h2 style="margin-top:12px">List Lab Precursors or Bonded Contraband <span class="d" style="font-size:11px">(pinned to ${me.loc} — Port/Workshop supply chain)</span></h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select id="mk-sp-kind"><option value="precursor">Kitchen precursor</option><option value="contraband">Warehoused contraband ($1k book/unit)</option></select>
+        <select id="mk-sp-drug">${(rules?.drugs || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)}</option>`).join('')}</select>
+        <input id="mk-sp-qty" type="number" min="1" value="1" placeholder="qty" style="width:68px">
+        <input id="mk-sp-price" type="number" min="100" placeholder="$/unit" style="width:90px">
+        <button class="act" id="mk-listspecial">list supply lot</button>
+      </div>`;
     if (currentTab === 'market') retroUX?.market?.(t, board, listings, me);
     const rerender = () => { if(current()) return renderMarket(filters); };
     for(const field of ['direction','kind','district','sort']) {
@@ -10027,6 +10334,17 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       act('POST', '/v1/market', { goodId: t.querySelector('#mk-good').value, qty: Number(t.querySelector('#mk-gqty').value), price: Number(t.querySelector('#mk-gprice').value) }).then(rerender);
     t.querySelector('#mk-order').onclick = () =>
       act('POST', '/v1/market/order', { goodId: t.querySelector('#mk-ogood').value, qty: Number(t.querySelector('#mk-oqty').value), price: Number(t.querySelector('#mk-oprice').value) }).then(rerender);
+    t.querySelectorAll('[data-spbuy]').forEach((b) => b.onclick = () => {
+      const qty = Math.max(1, Number(t.querySelector(`[data-spqty="${b.dataset.spbuy}"]`)?.value) || 1);
+      act('POST', `/v1/market/${b.dataset.spbuy}/buy`, { qty }).then(rerender);
+    });
+    const listSp = t.querySelector('#mk-listspecial');
+    if (listSp) listSp.onclick = () => {
+      const kind = t.querySelector('#mk-sp-kind').value;
+      const body = { kind, qty: Number(t.querySelector('#mk-sp-qty').value) || 1, price: Number(t.querySelector('#mk-sp-price').value) || 0 };
+      if (kind === 'precursor') body.drugId = t.querySelector('#mk-sp-drug').value;
+      act('POST', '/v1/market', body).then(rerender);
+    };
   }
 
   function deepCityMarkup(explore) {
@@ -10067,6 +10385,7 @@ async function renderStart() {
     // WRITES (it materialises the week's snapshot) and the read path refuses writes — 16 becomes 2,
     // not 1, and that is the honest number. Every route it folds in is still mounted for agents.
     const [hmR, blR] = await Promise.all([api('GET', '/v1/home'), api('GET', '/v1/bulletin')]);
+    refreshConsigliereDrawer(false).catch(() => {});
     const hm = hmR.body || {};
     const bl = blR.body || {};
     // One `const X = hm.<board>` per board — the shape the client mirror resolves one level deep, so
@@ -10089,6 +10408,16 @@ async function renderStart() {
     const lv = hm.live || {};
     const qf = hm.qualification || {};
     const DAY_ICON = { done: '<span style="color:var(--dim)">✓</span>', ready: '<span style="color:var(--neon)">●</span>', todo: '<span style="color:var(--dim)">○</span>' };
+    const alertsList = dy.alerts || [];
+    const alertsCard = alertsList.length ? `
+      <div class="card" style="margin-bottom:12px;border-color:var(--gold)">
+        <span class="t">⚡ Operations &amp; Alerts</span> <span class="chip">${alertsList.length} active</span>
+        <div style="margin-top:6px">${alertsList.map((a) => `
+          <div class="row" style="padding:4px 0;border-bottom:1px solid #1a1a22;gap:8px">
+            <span>${esc(a.icon || '•')} <b style="color:${a.severity === 'critical' ? 'var(--bad)' : a.severity === 'warn' ? 'var(--warn)' : 'var(--fg)'}">${esc(a.label)}</b></span>
+            <button type="button" class="act${a.severity === 'ready' ? ' prime' : ''}" data-alert-id="${esc(a.id)}" data-alert-tab="${esc(a.tab)}">${esc(a.cta)}</button>
+          </div>`).join('')}</div>
+      </div>` : '';
     const dayCard = (dy.items && dy.items.length) ? `
       <div class="card" style="margin-bottom:12px"><span class="t">📋 Today</span> <span class="chip ${dy.ready ? 'good' : ''}">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
         <div style="margin-top:6px">${dy.items.map((it) => `
@@ -10143,13 +10472,16 @@ async function renderStart() {
     // clocked events, so "there's always something to bet" is visible even when no big event is booked.
     const dailyLine = daily.length ? `<div class="d" style="margin-bottom:12px">Also today: ${daily.map((d) =>
       `<span data-go-tab="${d.tab}" style="color:var(--gold);cursor:pointer">${d.icon || '🎲'} ${esc(d.title)}</span>`).join(' · ')}</div>` : '';
+    const mClock = ev.marqueeClock || [];
+    const marqueeClockLine = mClock.length ? `<div class="d" style="margin-bottom:12px;font-size:11.5px">⏱ <b>Hourly Marquee Schedule:</b> ${mClock.map((mc) =>
+      `<span data-go-tab="${mc.tab}" style="cursor:pointer;color:${mc.liveOpen ? 'var(--neon)' : 'var(--fg)'}">${mc.icon} :${String(mc.minuteOfHour).padStart(2, '0')} ${esc(mc.title)} (${mc.liveOpen ? 'LIVE' : mins(mc.nextInSeconds)})</span>`).join(' · ')}</div>` : '';
     const eventStrip = (evs.length ? `
       <h2>Tonight in the City <span class="d" style="font-size:11.5px">— what's on right now, and closing soon</span></h2>
       <div class="grid" style="margin-bottom:12px">${evs.map((e) => `
         <div class="card" style="border-color:var(--gold)"><span class="t">${e.icon || '🎟'} ${esc(e.title)}</span>
           ${e.closesSeconds != null ? `<span class="chip">closes ${mins(e.closesSeconds)}</span>` : e.pct != null ? `<span class="chip good">${e.pct}% built</span>` : ''}
           <div class="d">${esc(e.subtitle || '')}</div>
-          <div class="row"><button class="act" data-go-tab="${e.tab}">${e.closesSeconds != null ? 'get in →' : 'chip in →'}</button></div></div>`).join('')}</div>` : '') + dailyLine;
+          <div class="row"><button class="act" data-go-tab="${e.tab}">${e.closesSeconds != null ? 'get in →' : 'chip in →'}</button></div></div>`).join('')}</div>` : '') + marqueeClockLine + dailyLine;
     // ── THE RESULTS SHOW — the payoff companion to TONIGHT: how the marquee events actually fell. The
     // shared "did you see what happened last night" surface (a personal "your bet paid $X" beat rides the
     // wire + a win toast). Hidden when nothing's resolved yet (the empty-state honesty rule).
@@ -10245,6 +10577,11 @@ async function renderStart() {
       pr.retainersDone ? `${pr.retainersDone} retainer${pr.retainersDone === 1 ? '' : 's'} fulfilled` : '',
       pr.flashpoint?.districtName ? `Flashpoint live in ${esc(pr.flashpoint.districtName)} ($${fmt(pr.flashpoint.surgePay || 2500)} surge + ${pr.flashpoint.tipBonusPct || 20}% tip odds)` : '',
     ].filter(Boolean);
+    const chronList = pr.chronicle || [];
+    const chronicleCard = chronList.length ? `
+      <div class="card" style="margin-bottom:12px"><span class="t">🗞️ The Underworld Chronicle <span class="d" style="font-size:11px">(last 24h across the city)</span></span>
+        <div class="d" style="margin-top:4px">${chronList.slice(0, 6).map((ch) => `<div style="padding:2px 0">${esc(ch.icon || '•')} <b>[${esc(ch.kind)}]</b> ${esc(ch.headline)} <span style="color:var(--dim);font-size:10.5px">(${new Date(ch.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})</span></div>`).join('')}</div>
+      </div>` : '';
     const paperCard = pr.fresh ? `
       <div class="card" style="border-color:var(--gold)"><span class="t" style="color:var(--gold)">📰 WHILE YOU WERE GONE <span class="d" style="font-size:11px">(${away(pr.awaySeconds)})</span></span>
         ${pr.totalIn || pr.totalOut ? `<div class="d">the books: <b style="color:var(--neon)">+${fmt(pr.totalIn)}</b> in${pr.totalOut ? ` · <b style="color:var(--bad)">−${fmt(pr.totalOut)}</b> out` : ''}${(pr.earned || []).length ? ` — mostly ${pr.earned.slice(0, 3).map((e) => `${esc(e.what)} ${fmt(e.total)}`).join(', ')}` : ''}</div>` : ''}
@@ -10466,9 +10803,9 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${ob.allDone ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${alertsCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
-      ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${eventStrip}${resultsStrip}${!ob.allDone ? situation : ''}`)}
+      ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!ob.allDone ? situation : ''}`)}
       ${careerMarkup.trim() ? sect('start-career', 'The Career', 'Your permanent climb through five ranks', careerMarkup) : ''}
       ${sect('start-outreach', 'Your crew starts with a name', `Referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-qualification', 'Genesis qualification passport', `${qf.qualifyingDays || 0}/${qf.windowDays || 5} UTC play days · ${esc(qf.statusLabel || 'Prelaunch tracker')}`, qualificationMarkup)}
@@ -10572,6 +10909,14 @@ async function renderStart() {
     wireStory(t); // THE SITUATION's nemesis card
     bindDeepCity(t, ex.next || null);
     t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.goTab));
+    t.querySelectorAll('[data-alert-id]').forEach((b) => b.onclick = () => {
+      const aid = b.dataset.alertId;
+      if (aid === 'fronts_sweep' && !toGround()) return act('POST', '/v1/business/sweep', {}).then(() => renderStart());
+      if (aid === 'kitchen_ready' && !toGround()) return act('POST', '/v1/kitchen/collect', {}).then(() => renderStart());
+      if (aid === 'city_intel') return act('POST', '/v1/syndicate/city-intel', {}).then(() => renderStart());
+      if (aid === 'will_unsealed') return act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderStart());
+      setTab(b.dataset.alertTab || 'streets');
+    });
     const pf = t.querySelector('#paper-fold');
     if (pf) pf.onclick = () => act('POST', '/v1/paper/read', {}).then(() => renderStart());
   }
@@ -10649,11 +10994,17 @@ async function renderStart() {
     const blurb = `Generation ${p.generation} of ${art(esc(p.dynasty || p.name))} line. ${p.days < 1 ? 'Stepped off the bus today' : `${p.days} day${p.days === 1 ? '' : 's'} in the city`}, level ${p.level}${p.kills ? `, ${p.kills} ${p.kills === 1 ? 'body' : 'bodies'} on the account` : ''}. ${famLine} ${p.honorTier}.${p.recruitsTotal ? ` Brought ${p.recruitsTotal} soul${p.recruitsTotal === 1 ? '' : 's'} to the city.` : ''}`;
     t.innerHTML = `
       ${decisionCard('Death and inheritance', [
-        'Lost: pocket cash, bank cash, character assets, cargo and most street progress. Cleared bank cash is protected from the killer’s cut, but does not survive death.',
-        'Kept at account level: the bloodline, prestige and mastery legend. Account gear can be looted. Extracted on-chain gear is outside game loot.',
-        'Conditional: liquid and unbonding $OMR can be reduced by loot and death duty. Staked balances and surviving rewards remain on the account. Some skills can be remembered under the current prestige rules.',
+        'Seal a free Bloodline Trust Will below to pass 30% of cleared bank cash (up to $250,000) to your heir, re-seat your heir as a soldier in a surviving Family (or Boss of a solo Family), and carry 25% of your Regimen training + 2× Ancestor Muscle Memory.',
+        'Kept at account level: the bloodline, prestige, mastery legend, Street Deeds, Estate wings, and any gun/car locked inside a Compound Family Vault Annex ($5M cash on The Estate).',
+        'Conditional: liquid and unbonding $OMR can be reduced by loot and death duty. Staked balances and surviving rewards remain on the account. At lvl 20+ (or Made), your Will can also designate one owned business front.',
         'Review your estate and current server rules before an irreversible decision. The extraction rail remains gated.'
       ])}
+      <div class="card" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <span class="t">📜 Bloodline Trust &amp; Will</span>
+        ${me?.willBusinessKind ? `<span class="chip good">sealed: ${esc(me.willBusinessKind === 'trust' ? 'Bloodline Trust (30% cleared bank + Family continuity)' : me.willBusinessKind)}</span>` : '<span class="chip warn">unsealed — cleared bank cash unprotected on death</span>'}
+        <button class="act prime" id="prof-will-trust">${me?.willBusinessKind === 'trust' ? 'refresh Bloodline Trust' : 'seal free Bloodline Trust ($0)'}</button>
+        ${me?.willBusinessKind ? '<button class="act" id="prof-will-clear">clear will</button>' : ''}
+      </div>
       <div class="msp-banner">★ SYNDICATE DOSSIER · <b>${esc(p.name)}</b>${p.agent ? ' · 🤖 AI AGENT' : ''}${p.refCode ? ` · CODE <code>${esc(p.refCode)}</code>` : ''}</div>
       <div class="msp-cols">
       <div>
@@ -10783,6 +11134,8 @@ async function renderStart() {
     }; }
     t.querySelectorAll('[data-retcancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/syndicate/retainers/${b.dataset.retcancel}/cancel`, {}).then(() => renderProfile()));
+    { const pwt = t.querySelector('#prof-will-trust'); if (pwt) pwt.onclick = () => act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderProfile()); }
+    { const pwc = t.querySelector('#prof-will-clear'); if (pwc) pwc.onclick = () => act('DELETE', '/v1/syndicate/will', {}).then(() => renderProfile()); }
   }
 
   let _streetsRenderSeq = 0;
@@ -10797,6 +11150,7 @@ async function renderStart() {
     const blk = (await api('GET', '/v1/block')).body || {};
     const fp = (await api('GET', '/v1/streets/flashpoint')).body || {};
     const mh = (await api('GET', '/v1/streets/manhunt')).body || {};
+    const stRoster = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me?.id);
     if (seq !== _streetsRenderSeq) return;
     const prices = blk.prices || {};
     const buySpot = (prices.goodsBuy || prices.goods)?.[me?.loc] || {};
@@ -10843,7 +11197,8 @@ async function renderStart() {
           <div class="d">${esc(d.desc)}</div>
           <div class="bar" style="margin-top:4px"><i style="width:${d.pct}%"></i></div>
           <div class="d" style="font-size:11px">${d.level >= d.cap ? 'nothing left to teach' : `${d.xp} xp · next level at ${d.nextXp}`}</div>
-          <button class="act" data-disc="${d.id}"${regCd > 0 || d.level >= d.cap ? ' disabled' : ''}>train</button></div>`).join('')}</div>
+          <button class="act" data-disc="${d.id}"${regCd > 0 || d.level >= d.cap ? ' disabled' : ''}>train</button>
+          <button class="act" data-discheavy="${d.id}"${regCd > 0 || d.level >= d.cap || Number(me?.energy || 0) < Number(gym.energy || 10) * 3 ? ' disabled' : ''} title="3× energy for 2.7× XP in one gym window">3× heavy</button></div>`).join('')}</div>
       ${regCd > 0 ? `<div class="d" style="color:var(--dim);font-size:12px">gym reopens in ${mins(regCd)}</div>` : ''}
       <div class="d" style="margin-top:10px"><b>Trainer drills</b> — each fixture sets one job a day. Do it anywhere in the city, then collect the schooling here (+${rules?.regimen?.drillXp ?? 25} xp, no gym clock):</div>
       <div class="grid" style="margin-top:4px">${gym.drills.map((d) => `
@@ -10857,7 +11212,8 @@ async function renderStart() {
       const fx = rules?.pathFx?.matrix?.[me.path];
       const tn = (id) => (rules?.mastery?.tracks || []).find((t) => t.id === id)?.name || id;
       pathBlock = `<h2 style="margin-top:14px">Your Path</h2><div class="card"><span class="t" style="color:var(--neon)">${p ? esc(p.name) : esc(me.path)}</span><div class="d">${p ? p.desc : 'Chosen. It shapes how you earn.'}</div>
-        ${fx ? `<div class="d" style="margin-top:4px"><span style="color:var(--ok)">home trades ×${rules.pathFx.xpHome}:</span> ${fx.home.map(tn).join(', ')} · <span style="color:var(--bad)">rival ×${rules.pathFx.xpRival}:</span> ${fx.rival.map(tn).join(', ')}</div>` : ''}</div>`;
+        ${fx ? `<div class="d" style="margin-top:4px"><span style="color:var(--ok)">home trades ×${rules.pathFx.xpHome}:</span> ${fx.home.map(tn).join(', ')} · <span style="color:var(--bad)">rival ×${rules.pathFx.xpRival}:</span> ${fx.rival.map(tn).join(', ')}</div>` : ''}
+        ${me.path === 'shadow' && (me.level || 0) >= 25 ? `<div style="margin-top:6px"><button class="act" id="path-shadow-cloak"${(me.jailSeconds || 0) > 0 ? ' disabled' : ''}>🕶 Shadow Cloak (20 en → 4h stealth vs new searches · 12h cd)</button></div>` : ''}</div>`;
     } else if (me && me.level >= 5) {
       pathBlock = `<h2 style="margin-top:14px">Declare Your Path <span class="d" style="color:var(--dim);font-size:12.5px">— permanent, shapes how you earn</span></h2><div class="grid">` +
         (rules?.paths || []).map((p) => { const fx = rules?.pathFx?.matrix?.[p.id];
@@ -10955,7 +11311,7 @@ async function renderStart() {
         <div class="card"><span class="t">${esc(s.name)}</span> <span class="chip">${esc(s.rank || '')}</span> <span class="chip ${s.onJob ? 'good' : ''}">${s.injuredSeconds > 0 ? `laid up ${mins(s.injuredSeconds)}` : s.onJob ? 'ON THE JOB' : 'benched'}</span>
           <div class="d">${s.traitName} — ${esc(s.desc)} · lvl ${s.level} (${s.xp} xp)</div>
           ${s.onJob ? '<button class="act" data-do="POST /v1/soldiers/unassign">bench him</button>'
-            : s.injuredSeconds > 0 ? '' : `<button class="act" data-soldassign="${s.id}">take him along</button>`}
+            : s.injuredSeconds > 0 ? '' : `<button class="act" data-soldassign="${s.id}" data-soldduty="job">take on jobs</button> <button class="act" data-soldassign="${s.id}" data-soldduty="guard" title="Intercepts 30% of lethal PvP fire shots">stand bodyguard</button>`}
           <button class="act" data-solddismiss="${s.id}" style="font-size:11px;padding:2px 6px">cut him loose</button></div>`).join('')}
         ${(sq.roster || []).length < (sq.max || 3) ? `<div class="card"><span class="t">Hire muscle</span>
           <div class="d">$${fmt(sq.hireCost || 25000)} — a name, one talent, no guarantees they come home</div>
@@ -11016,12 +11372,32 @@ async function renderStart() {
     const manhuntRadarCard = !activeTails.length ? `<div class="card" style="margin-top:8px">
       <span class="t">📡 Street Counter-Surveillance</span> ${mh.tailDetection ? `<span class="chip good">LIVE (${(mh.sources || []).join(', ')})</span>` : '<span class="chip">BLIND</span>'}
       <div class="d">${mh.tailDetection ? 'No hunters currently locked onto your trail. Evade ($' + fmt(mh.evadeCost || 10000) + ') and Decoy ($' + fmt(mh.decoyCost || 15000) + ') unlock automatically if a tail starts.' : esc(mh.hint || 'Raise cunning to 25+, tap The Wire, or earn Favor 3 locally to spot incoming tails.')}</div>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+        <button class="act" id="st-post-recon"${groundOff('Posting a recon retainer')}>🤖 post $5,000 AI Recon Retainer (2h Inside Tip)</button>
+        ${!me?.willBusinessKind ? '<button class="act" id="st-seal-trust">📜 seal free Bloodline Trust Will</button>' : ''}
+      </div>
+    </div>` : '';
+    const lowNervePivotCard = Number(me?.nerve || 0) < 2 ? `<div class="card" style="border-color:var(--gold);margin-bottom:8px">
+      <span class="t" style="color:var(--gold)">⚡ Out of Nerve — 0-Nerve Moves Ready Now</span>
+      <div class="d">Nerve refills on its own clock. Spend zero nerve right now on training, cooking, trading, or extracting City 1.5 case intel:</div>
+      <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">
+        <button class="act prime" type="button" id="st-pivot-gym">🏋️ Train Gym / Regimen</button>
+        <button class="act" type="button" data-dailygo="kitchen">🧪 Run Kitchen</button>
+        <button class="act" type="button" data-dailygo="market">📦 Trade Market</button>
+        <button class="act" type="button" data-dailygo="fieldwork">🗺️ Fieldwork &amp; Drills</button>
+        <button class="act" type="button" id="st-pivot-intel">🕵️ Extract City Intel (−8 Heat)</button>
+      </div></div>` : '';
+    const nearbyHere = stRoster.filter((s) => s.nearby).sort((a, b) => Number(Boolean(a.npc)) - Number(Boolean(b.npc)) || Number(Boolean(b.name)) - Number(Boolean(a.name))).slice(0, 8);
+    const onYourBlockCard = nearbyHere.length ? `<div class="card" style="margin-top:8px;border-color:var(--neon)">
+      <span class="t">👥 On Your Block (${esc(me?.loc || 'here')})</span> <span class="chip good">${nearbyHere.length} nearby</span>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${nearbyHere.map((s) => `<span class="chip" style="display:inline-flex;align-items:center;gap:5px">${s.name ? `<b>${esc(s.name)}</b>` : 'Unintroduced face'}${s.level != null ? ` L${s.level}` : ''}${s.gangTag ? ` [${esc(s.gangTag)}]` : ''}${s.npc ? ' · resident' : ''}${s.jailed ? ' · lockup' : ''}${s.hospitalized ? ' · hosp' : ''}${!s.name ? ` <button type="button" class="act" data-meetstreet="${esc(s.id)}" style="padding:1px 6px;font-size:10.5px">Introduce yourself</button>` : ''}</span>`).join('')}</div>
     </div>` : '';
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
-      ${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${streetActionClock()}
+      ${lowNervePivotCard}${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${streetActionClock()}
       <div class="grid noir-job-grid">${crimes || restCrimes && '<span class="d" style="color:var(--dim)">no jobs at your level yet — open the full book below</span>' || ''}</div>
       ${rest.length ? sect('crimes-all', 'The Full Book', `every job in the city (${allCrimes.length})`, `<div class="grid noir-job-grid">${restCrimes}</div>`) : ''}
+      ${onYourBlockCard}
       ${flashpointCard}
       ${manhuntRadarCard}
 
@@ -11089,7 +11465,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${sect('streets-second', 'Your Second', `named muscle who rides along on jobs, takes ${(sq.cutBps ?? 500) / 100}% of the take… and can DIE for good`, soldierBlock, (sq.roster || []).length > 0)}`;
     wireSects(t);
     t.querySelectorAll('[data-soldassign]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, {}).then(() => renderStreets()));
+      act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, b.dataset.soldduty === 'guard' ? { duty: 'guard' } : {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
       act('DELETE', `/v1/soldiers/${b.dataset.solddismiss}`, {}).then(() => renderStreets()));
     if (currentTab === 'streets') retroUX?.streets?.(t, me);
@@ -11135,6 +11511,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // THE REGIMEN — wire the discipline sessions + drill claims built into the Train drawer above
     t.querySelectorAll('[data-disc]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/regimen/${b.dataset.disc}`, {}).then(() => renderStreets()));
+    t.querySelectorAll('[data-discheavy]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/regimen/${b.dataset.discheavy}`, { reps: 3 }).then(() => renderStreets()));
+    t.querySelectorAll('[data-meetstreet]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/streets/${b.dataset.meetstreet}/meet`, {}).then(() => renderStreets()));
+    { const psc = t.querySelector('#path-shadow-cloak'); if (psc) psc.onclick = () => act('POST', '/v1/path/cloak', {}).then(() => renderStreets()); }
+    { const prc = t.querySelector('#st-post-recon'); if (prc) prc.onclick = () => act('POST', '/v1/syndicate/retainers', { duty: 'recon', district: me?.loc, reward: 5000, batches: 1 }).then(() => renderStreets()); }
+    { const sst = t.querySelector('#st-seal-trust'); if (sst) sst.onclick = () => act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderStreets()); }
+    { const spg = t.querySelector('#st-pivot-gym'); if (spg) spg.onclick = () => { const det = t.querySelector('details[data-sect="streets-train"]'); if (det) det.open = true; spotlight('[data-sect="streets-train"]'); }; }
+    { const spi = t.querySelector('#st-pivot-intel'); if (spi) spi.onclick = () => act('POST', '/v1/syndicate/city-intel', {}).then(() => renderStreets()); }
     t.querySelectorAll('[data-drill]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/regimen/drill/${b.dataset.drill}`, {}).then(() => renderStreets()));
     { const fc = t.querySelector('#fp-claim'); if (fc) fc.onclick = () => act('POST', '/v1/streets/flashpoint/claim', {}).then(() => renderStreets()); }
@@ -11152,6 +11537,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // stays its own fetch: it is keyless and already cached for everybody, which no per-player
     // aggregate can beat. Every route folded in here is still mounted and still answers on its own.
     const cw = (await api('GET', '/v1/citywide')).body || {};
+    const conc = (await api('GET', '/v1/concessions')).body || {};
     const w = cw.world || {};
     const rd = cw.raids || { raids: [] };
     const bw = cw.npcfamily || { families: [] };
@@ -11309,6 +11695,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${bw.you && !f.heldBy?.mine && cityBoss ? (f.pact?.active ? `<button class="act" data-do="DELETE /v1/diplomacy/pact/${f.id}" data-confirm="Breaking a sworn peace marks your family OATHBREAKER and costs the boss honor.">break the peace (oathbreak)</button>` : (!f.pact?.pending && !f.atWar ? `<button class="act" data-do="POST /v1/diplomacy/pact/${f.id}" data-confirm="Sue this outfit for peace — while the pact stands they won't open hostilities on your family, and you agree not to raid them.">sue for peace (a pact)</button>` : '')) : ''}
           ${!f.atWar && !f.heldBy?.mine && !f.pact?.active && bw.you && bw.you.activeWars === 0 && cityBoss ? `<button class="act" data-do="POST /v1/npcfamily/${f.id}/war" data-confirm="A war chest of $${fmt(bw.you.warCost)} comes out of the family treasury. Land ${bw.you.warWinScore} raids on them inside a day to win a campaign trophy.">declare a family war ($${fmt(bw.you.warCost)})</button>` : ''}</div>`).join('') || '<span class="d" style="color:var(--dim)">no rival families on the map yet</span>'}</div>
       ${bw.you && !cityBoss ? '<div class="d" style="color:var(--dim);margin-top:6px">Treaties and war declarations are the boss\'s call — you can raid them, but suing for peace or opening a campaign takes the boss or underboss.</div>' : ''}
+      <h2 style="margin-top:12px">🏛 Weekly Municipal Concessions <span class="d" style="font-size:11px">(week ${conc.week ?? '—'} · cash-escrow charters — outbid cash is refundable any time)</span></h2>
+      ${(conc.refundableCash || 0) > 0 ? `<div class="card" style="border-color:var(--neon);margin-bottom:6px"><span class="t">Outbid Escrow Ready: $${fmt(conc.refundableCash)}</span> <button class="act prime" id="conc-refund"${groundOff('Claiming concession refund')}>claim refund</button></div>` : ''}
+      ${(conc.reigning || []).length ? `<div class="d" style="margin-bottom:6px">Reigning charter holders: ${(conc.reigning || []).map((rc) => `<span class="chip${rc.isMine ? ' good' : ''}">${esc(rc.name)} — <b>${esc(rc.holderName)}</b> ($${fmt(rc.winningBid)})</span>`).join(' ')}</div>` : ''}
+      <div class="grid">${(conc.concessions || []).map((cc) => `<div class="card"${cc.isLeading ? ' style="border-color:var(--neon)"' : ''}>
+        <span class="t">${esc(cc.name)}</span> <span class="chip">${esc(cc.districtName)}</span>${cc.isLeading ? ' <span class="chip good">YOU LEAD</span>' : ''}
+        <div class="d">${esc(cc.perk)}</div>
+        <div class="d">top bid: <b>$${fmt(cc.topBid || 0)}</b>${cc.topBidder ? ` (${esc(cc.topBidder)})` : ''} · next ≥ $${fmt(cc.minNextBid || cc.minBid || 50000)}${cc.myBid ? ` · your bid $${fmt(cc.myBid)}` : ''}</div>
+        ${cc.settled ? `<span class="chip">settled · ${esc(cc.holderName || 'closed')}</span>` : `<div style="margin-top:4px;display:flex;gap:6px;align-items:center"><input data-concamt="${esc(cc.id)}" type="number" min="${cc.minNextBid || 50000}" value="${cc.minNextBid || 50000}" style="width:110px"><button class="act" data-concbid="${esc(cc.id)}">bid cash</button></div>`}
+      </div>`).join('')}</div>
       <h2 style="margin-top:12px">Landmarks <span class="d" style="font-size:11px">(one dedicable plaque per district — the biggest $OMR flex holds it)</span></h2>
       <div id="landmark-slot"></div>`;
     { const gc = t.querySelector('#mg-give-cash');
@@ -11326,6 +11721,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         const r = (await api('GET', '/v1/leaderboard/family-build')).body?.families || [];
         t.querySelector('#builder-lb').innerHTML = `<div class="grid" style="margin-top:4px">${r.map((k) => `<div class="card"><span class="t">#${k.pos} [${esc(k.tag)}] ${esc(k.name)}</span><div class="d">$${fmt(k.built)} for the city</div></div>`).join('') || '<span class="d">no families ranked yet</span>'}</div>`; }; }
     t.querySelectorAll('[data-raid]').forEach((b) => b.onclick = () => act('POST', `/v1/world/${b.dataset.raid}/raid`, {}).then(() => renderCity()));
+    t.querySelectorAll('[data-concbid]').forEach((b) => b.onclick = () => {
+      const amt = Number(t.querySelector(`[data-concamt="${b.dataset.concbid}"]`)?.value) || 0;
+      act('POST', `/v1/concessions/${b.dataset.concbid}/bid`, { amount: amt }).then(() => renderCity());
+    });
+    { const crf = t.querySelector('#conc-refund'); if (crf) crf.onclick = () => act('POST', '/v1/concessions/claim-refund', {}).then(() => renderCity()); }
     t.querySelectorAll('[data-familyraid]').forEach((b) => b.onclick = () => act('POST', `/v1/npcfamily/${b.dataset.familyraid}/raid`, {}).then(() => renderCity()));
     const fwlb = $('#fw-lb'); if (fwlb) fwlb.onclick = async (e) => { e.preventDefault();
       const d = (await api('GET', '/v1/leaderboard/family-wars')).body?.chiefs || [];
@@ -12059,18 +12459,24 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <button class="act" data-no>let the blood stand</button>
             <button class="act prime" data-yes>${esc(yesLabel)}</button></div>`);
         bg.querySelector('[data-no]').onclick = close;
-        bg.querySelector('[data-yes]').onclick = async () => { close(); await go(); };
+        bg.querySelector('[data-yes]').onclick = async () => {
+          const trib = Math.max(0, Math.floor(Number(bg.querySelector('#feud-tribute-cash')?.value || 0)));
+          close();
+          await go(trib);
+        };
       };
       if (f.peace?.theyOffered) {
-        feudCard('<p class="dim" style="margin-top:10px">🕊 They have offered a sit-down. Accept and both lines are wiped clean.</p>',
+        const tribLine = (f.peace?.theirTribute || 0) > 0 ? ` — including <b>$${fmt(f.peace.theirTribute)}</b> escrowed blood money` : '';
+        feudCard(`<p class="dim" style="margin-top:10px">🕊 They have offered a sit-down${tribLine}. Accept and both lines are wiped clean.</p>`,
           'take the sit-down', () => act('POST', `/v1/feud/${b.dataset.feud}/peace/accept`, {}));
         return;
       }
       if ((f.myVendetta || f.theirVendetta) && !f.peace?.iOffered) {
-        feudCard('', 'sue for peace', () => act('POST', `/v1/feud/${b.dataset.feud}/peace`, {}));
+        feudCard('<label class="d" style="display:block;margin-top:10px">Optional blood-money tribute ($0–$2,000,000 escrowed until accepted): <input id="feud-tribute-cash" type="number" min="0" max="2000000" step="1000" value="0" style="width:120px"></label>',
+          'sue for peace', (tributeCash) => act('POST', `/v1/feud/${b.dataset.feud}/peace`, tributeCash > 0 ? { tributeCash } : {}));
         return;
       }
-      sheetModal(`Blood feud with ${f.bloodline}`, body + (f.peace?.iOffered ? '<p class="dim">🕊 your peace offer stands — waiting on them.</p>' : ''));
+      sheetModal(`Blood feud with ${f.bloodline}`, body + (f.peace?.iOffered ? `<p class="dim">🕊 your peace offer stands${(f.peace?.myTribute || 0) > 0 ? ` ($${fmt(f.peace.myTribute)} escrowed)` : ''} — waiting on them.</p>` : ''));
     });
     t.querySelectorAll('[data-fire]').forEach((b) => b.onclick = async () => {
       // A kill ends someone's street for good and swears their bloodline against yours for a week.
@@ -12184,7 +12590,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <select id="flip-target"></select>
         <button class="act" id="flip-go" style="border-color:var(--blood)">flip on them</button>
         ${L.witpro.available ? '<button class="act" data-do="POST /v1/law/witpro">enter witness protection</button>' : ''}
-        ${L.witpro.active ? `<span class="chip cold">WITPRO — untargetable ${mins(L.witpro.seconds)}</span>` : ''}
+        ${L.witpro.active ? `<span class="chip cold">WITPRO — untargetable ${mins(L.witpro.seconds)}</span> <button class="act" data-do="POST /v1/law/witpro/break">break witpro early (resume combat)</button>` : ''}
       </div>`;
     const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
     if (currentTab === 'law') retroUX?.law?.(t,L);
@@ -12293,6 +12699,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <button class="act" data-do="POST /v1/wire/sweep">sweep (${W.bugsOnYou ? W.costs.sweep + ' $OMR' : 'free'})</button>
         <button class="act" data-do="POST /v1/wire/sweep" data-body='{"currency":"cash"}'${(me.jailSeconds || 0) > 0 ? ' disabled' : ''}>sweep w/ tech (${W.bugsOnYou ? '$' + fmt(W.cashCosts?.sweep || 15000) : 'free'})</button>
         <button class="act" id="wire-trace">trace / name them (${W.bugsOnYou ? W.costs.trace + ' $OMR' : 'free'})</button>
+        <button class="act" id="wire-rig-craft">craft wire bypass rig (2 × mat:wire → 6h −15% crime heat &amp; +1 lock buffer)</button>
       </div>
 
       <h2 style="margin-top:12px">The Dossier</h2>
@@ -12402,6 +12809,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       sheetModal('THE SPYMASTER — busiest intel operators',
         rankRows((d.spies || []).map((x) => ({ name: x.name, note: x.rank, val: `${fmt(x.ops)} ops` })),
           'nobody\'s been listening yet')); };
+    { const wrc = $('#wire-rig-craft'); if (wrc) wrc.onclick = () => act('POST', '/v1/wire/rig', {}).then(() => renderWire()); }
     if (currentTab === "wire") retroUX?.wire?.(t,W, SEC);
   }
 
@@ -12552,6 +12960,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${c.listed || c.pledged ? '' : `<button class="act" data-cardo="repair:${c.id}" title="a repair can botch on badly-damaged iron — you pay either way">repair${c.dmg > 50 ? ' ⚠' : ''}</button>
           <button class="act" data-cardo="fence:${c.id}">fence</button>
           <button class="act" data-cardo="melt:${c.id}">melt</button>
+          <button class="act" data-cardo="salvage:${c.id}" title="Dismantle into World Graph steel, wire &amp; parts">salvage parts</button>
           ${me.getawayCarId === c.id
             ? '<button class="act" data-do="DELETE /v1/garage/getaway">clear getaway</button>'
             : `<button class="act" data-cardo="getaway:${c.id}"${c.dmg >= 80 ? ' disabled' : ''}>stage getaway (+6–9% L15+ odds, -55% jail)</button>`}`}</div>`).join('')}</div>`
@@ -12632,8 +13041,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-cardo]').forEach((b) => b.onclick = async () => {
       const [what, id] = b.dataset.cardo.split(':');
       const car = (me.cars || []).find(c=>c.id===id);
-      if ((what==='melt' || what==='fence') && !await ask(`${what==='melt'?'Melt':'Fence'} this car?`,
-        `This removes the car from your garage.${car?.run && what==='melt' ? ' Melting permanently reduces the limited run.' : ''} Values are checked again when you act.`, { yes:what==='melt'?'Melt car':'Fence car', no:'Keep car', danger:true })) return;
+      if ((what==='melt' || what==='fence' || what==='salvage') && !await ask(`${what==='melt'?'Melt':what==='salvage'?'Salvage':'Fence'} this car?`,
+        `This removes the car from your garage.${car?.run && what==='melt' ? ' Melting permanently reduces the limited run.' : ''} Values are checked again when you act.`, { yes:what==='melt'?'Melt car':what==='salvage'?'Salvage car':'Fence car', no:'Keep car', danger:true })) return;
       act('POST', `/v1/garage/${id}/${what}`, {}).then(() => renderGarage());
     });
     for (const [btnId, batchAct, verbLabel] of [['#cars-batch-fence', 'fence', 'Fence'], ['#cars-batch-melt', 'melt', 'Melt']]) {
@@ -12677,6 +13086,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const cat = (await api('GET', '/v1/catalog')).body?.businesses || [];
     const rnd = (await api('GET', '/v1/syndicate/rounds')).body || {};
     const dir = (await api('GET', '/v1/business/directory')).body || {};
+    const b2b = (await api('GET', '/v1/business/b2b')).body || {};
     const ownedKinds = new Set(owned.map((b) => b.kind));
     const emp = rules?.empire || {};
     // THE HERO BAND — the two numbers that matter on this screen: what the empire earns, and what's
@@ -12710,7 +13120,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
       <div class="card" style="margin-bottom:8px;border-color:var(--neon)">
         <span class="t">💼 Run the Rounds</span> <span class="d">— one sweep across ${rnd.safeFrontCount ?? 0} safe front${(rnd.safeFrontCount ?? 0) === 1 ? '' : 's'} ($${fmt(rnd.safeFrontPending || 0)}), syndicate tribute ($${fmt(rnd.tributePending || 0)}), and ${rnd.territoryRackets ?? 0} family turf op${(rnd.territoryRackets ?? 0) === 1 ? '' : 's'} (${(rnd.runnerFeeBps || 500) / 100}% runner fee ~$${fmt(rnd.estimatedRunnerFee || 0)}; skips ${rnd.hotFrontCount ?? 0} raid-hot front${(rnd.hotFrontCount ?? 0) === 1 ? '' : 's'}${rnd.familyId ? '' : ' · no family'})</span>
-        <div style="margin-top:6px"><button class="act prime" id="emp-rounds-go"${rnd.canSweep ? '' : ' disabled'}${groundOff('Running the rounds')}>run safe rounds</button></div>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+          <button class="act prime" id="emp-rounds-go"${rnd.canSweep ? '' : ' disabled'}${groundOff('Running the rounds')}>run safe rounds</button>
+          <button class="act" id="emp-post-patrol"${groundOff('Posting a patrol retainer')}>🤖 post $5,000 AI Patrol Retainer (6h front shield)</button>
+        </div>
       </div>
       ${owned.length ? `<div class="grid">${owned.map((b) => `
         <div class="card">${aart('business', b.kind)}<span class="t">${esc(b.name)} · tier ${b.tier}</span>
@@ -12718,6 +13131,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">$${fmt(b.incomePerHr)}/hr · pending $${fmt(b.pending)} · the pad $${fmt(b.upkeepPerHr)}/hr, owed $${fmt(b.upkeepOwed)}</div>
           ${b.torched ? `<div style="margin:4px 0"><button class="act" data-bizrepair="${b.id}">repair scorched front ($${fmt(b.repairCost || 5000)})</button></div>` : ''}
           ${!b.cold ? `<div style="margin:4px 0"><button class="act" data-bizstock="${b.id}">${b.stocked ? 'restock venue (+20% · 5 goods)' : 'stock venue (+20% take · 5 goods)'}</button></div>` : ''}
+          ${!b.cold && b.tier >= 2 ? `<div style="margin:4px 0;display:flex;flex-wrap:wrap;gap:4px"><button class="act" data-bizid="${b.id}" data-bizprod="crates">workshop: crates (3 goods + 10 en)</button><button class="act" data-bizid="${b.id}" data-bizprod="precursor">workshop: precursor (4 goods + 10 en)</button><button class="act" data-bizid="${b.id}" data-bizprod="special">workshop: specialty (10 en)</button></div>` : ''}
           ${!b.cold && b.coldSeconds ? `<div class="d" style="color:${b.padOutran ? 'var(--warn)' : 'var(--dim)'}">the boys come for the envelope in ${mins(b.coldSeconds)} — miss it and the place goes cold</div>` : ''}
           ${b.padOutran ? `<div class="d" style="color:var(--warn)">Upkeep exceeds the till by $${fmt(b.upkeepOwed - b.pending)}.
             The till holds one day's income, while unpaid upkeep keeps accruing until its cap.
@@ -12731,6 +13145,16 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
           ${b.maxed ? `<div class="d" style="margin-top:4px">specialize (${b.specOmr} $OMR): <button class="act" data-bizspec="${b.id}:fortress">${(rules?.empire?.specs?.fortress?.name) || 'The Fortress'}</button> <button class="act" data-bizspec="${b.id}:accountant">${(rules?.empire?.specs?.accountant?.name) || 'The Accountant'}</button> <button class="act" data-bizspec="${b.id}:fixer">${(rules?.empire?.specs?.fixer?.name) || 'The Fixer'}</button> <span style="color:var(--dim);font-size:11px">(takeover defence · half the Bureau heat · half the fine + cools 2×)</span></div>` : '<div class="d" style="font-size:11px;color:var(--dim)">max the tier to specialize</div>'}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no fronts yet — the catalog is below</span>'}
+      <div class="card" style="margin-top:6px"><span class="t">📦 B2B Front Supply Book &amp; Allied Stocking</span> <span class="d">(escrowed orders auto-stock matching fronts for +20% 12h yield · ${((b2b.takeBps ?? 200) / 100).toFixed(0)}% house vig)</span>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <select id="b2b-good">${(b2b.stockableGoods || ['gin', 'cigars', 'watches']).map((gid) => `<option value="${esc(gid)}">${esc(goodName(gid))}</option>`).join('')}</select>
+          <input id="b2b-qty" type="number" min="5" max="50" value="5" style="width:68px" placeholder="qty">
+          <input id="b2b-price" type="number" min="1000" max="500000" value="2500" style="width:94px" placeholder="lot pay $">
+          <button class="act" id="b2b-post">post B2B buy order</button>
+        </div>
+        ${(b2b.open || []).length ? `<div style="margin-top:6px">${b2b.open.slice(0, 8).map((o) => `<div class="d" style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>${esc(o.buyerName)}</b> wants <b>${o.qty} × ${esc(goodName(o.itemKind))}</b> in ${esc(o.districtName)} for $${fmt(o.price)}</span>${o.isMine ? `<button class="act" data-b2bcancel="${esc(o.id)}">cancel</button>` : `<button class="act" data-b2bfill="${esc(o.id)}">deliver from trunk</button>`}</div>`).join('')}</div>` : '<div class="d" style="color:var(--dim);margin-top:4px">No open B2B supply orders right now.</div>'}
+        ${(dir.fronts || []).length ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="d">Stock spouse / family ally front (5 goods):</span><select id="ally-front-id">${(dir.fronts || []).map((f) => `<option value="${f.id}">${esc(f.name)} — ${esc(f.owner)}</option>`).join('')}</select><button class="act" id="ally-front-stock">stock ally front</button></div>` : ''}
+      </div>
       <div class="card" style="margin-top:6px"><span class="t">Hostile Takeover</span>
         <div class="d">force a rival's front to sell to you ($${fmt(rules?.empire?.takeover?.fee || 0)} base fee, burns win or lose; distressed cold/scorched/raid-hot fronts −35% buyout &amp; −50% fee, war rivals −20% buyout &amp; −50% fee; lvl ${rules?.empire?.takeover?.minLevel || 20}+, you can't already run that kind)</div>
         <select id="biz-takeover-id" aria-label="Rival front to take over">${(dir.fronts || []).map((f) => `<option value="${f.id}">${esc(f.name)} T${f.tier} — ${esc(f.owner)} · $${fmt(f.buyoutPrice)} buyout + $${fmt(f.takeoverFee)} fee${f.distressed ? ' [DISTRESSED −35%]' : f.atWar ? ' [WAR −20%]' : ''}</option>`).join('') || '<option value="">no rival fronts on the board</option>'}</select>
@@ -12819,6 +13243,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/business/${b.dataset.bizrepair}/repair`, {}).then(() => renderEmpire()));
     t.querySelectorAll('[data-bizstock]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/business/${b.dataset.bizstock}/stock`, {}).then(() => renderEmpire()));
+    t.querySelectorAll('[data-bizprod]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/business/${b.dataset.bizid}/produce`, { recipe: b.dataset.bizprod }).then(() => renderEmpire()));
+    { const bp = t.querySelector('#b2b-post'); if (bp) bp.onclick = () =>
+      act('POST', '/v1/business/b2b', { district: me?.loc, itemKind: t.querySelector('#b2b-good').value, qty: Number(t.querySelector('#b2b-qty').value) || 5, price: Number(t.querySelector('#b2b-price').value) || 500 }).then(() => renderEmpire()); }
+    t.querySelectorAll('[data-b2bfill]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/business/b2b/${b.dataset.b2bfill}/fill`, {}).then(() => renderEmpire()));
+    t.querySelectorAll('[data-b2bcancel]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/business/b2b/${b.dataset.b2bcancel}/cancel`, {}).then(() => renderEmpire()));
+    { const afs = t.querySelector('#ally-front-stock'); if (afs) afs.onclick = () =>
+      act('POST', `/v1/business/${t.querySelector('#ally-front-id').value}/stock-ally`, {}).then(() => renderEmpire()); }
+    { const epp = t.querySelector('#emp-post-patrol'); if (epp) epp.onclick = () =>
+      act('POST', '/v1/syndicate/retainers', { duty: 'patrol', district: me?.loc, reward: 5000, batches: 1 }).then(() => renderEmpire()); }
     { const ws = t.querySelector('#will-save'); if (ws) ws.onclick = () =>
       act('POST', '/v1/syndicate/will', { kind: t.querySelector('#will-kind').value }).then(() => renderEmpire()); }
     { const wc = t.querySelector('#will-clear'); if (wc) wc.onclick = () =>
@@ -12856,12 +13292,16 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const canOpenHere = !mine && b.open?.includes(me.loc);
     const styles = sp.decorStyles || {};                                    // { id: displayName }
     const store = (await api('GET', '/v1/store')).body || {};               // for owned cosmetics
+    const spStreets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me?.id);
+    const spNearby = spStreets.filter((s) => s.nearby).slice(0, 8);
     const ownedDecor = store.owned?.cosmetics || [];
     const rn = b.yourRenown || { renown: 0, rank: 'Nobody' };
     t.innerHTML = `
       ${!mine && !(b.clubs || []).length ? coachCard('Open a speakeasy', 'Run the nightclub in your district at level ' + (sp.minLevel || 15) + '+. Each district has one club. It earns cash while you are away, with a cut from rounds and bottle service. Busy clubs climb the nightlife board. Your club is lost when your street dies.') : ''}
       <div class="card" style="border-color:var(--gold)"><span class="t">Your renown: ${rn.rank} <span class="chip">${fmt(rn.renown)}</span></span>
         <div class="d">The nightlife legend — earned by being seen (rounds + bottles) and running a room. <a href="#" id="sp-nl">the leaderboard →</a></div></div>
+      ${spNearby.length ? `<div class="card" style="border-color:var(--neon);margin-top:8px"><span class="t">🥃 At the Bar in ${esc(distName(me.loc))}</span> <span class="chip good">${spNearby.length} here</span>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${spNearby.map((s) => `<span class="chip" style="display:inline-flex;align-items:center;gap:5px">${s.name ? `<b>${esc(s.name)}</b>` : 'Stranger at the bar'}${s.level != null ? ` L${s.level}` : ''}${s.gangTag ? ` [${esc(s.gangTag)}]` : ''}${s.npc ? ' · regular' : ''}${s.jailed ? ' · lockup' : ''}${s.hospitalized ? ' · hosp' : ''}${!s.name ? ` <button type="button" class="act" data-spmeet="${esc(s.id)}" style="padding:1px 6px;font-size:10.5px">Introduce yourself</button>` : ''}</span>`).join('')}</div></div>` : ''}
       <h2>You're at: ${esc(distName(me.loc))}</h2>
       ${mine ? `
       <div class="card" style="border-color:var(--neon)">${aart('club', mine.tier)}<span class="t">${esc(mine.name || mine.tierName)} <span class="chip good">YOUR HOUSE</span></span>
@@ -12916,6 +13356,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const li = $('#sp-list'); if (li) li.onclick = () => act('POST', '/v1/speakeasy/list', { price: Number($('#sp-sale').value) }).then(() => renderSpeakeasy());
     const ul = $('#sp-unlist'); if (ul) ul.onclick = () => act('POST', '/v1/speakeasy/unlist', {}).then(() => renderSpeakeasy());
     t.querySelectorAll('[data-buy]').forEach((x) => x.onclick = () => act('POST', `/v1/speakeasy/${x.dataset.buy}/buy`, {}).then(() => renderSpeakeasy()));
+    t.querySelectorAll('[data-spmeet]').forEach((x) => x.onclick = () => act('POST', `/v1/streets/${x.dataset.spmeet}/meet`, {}).then(() => renderSpeakeasy()));
     t.querySelectorAll('[data-standover]').forEach((x) => x.onclick = async () => {
       if (!await ask('Stand over the club?', 'The fee burns win or lose. A win forces the owner to sell at the assessed value — you must carry the whole price.', { yes: 'lean on them', no: 'not tonight', danger: true })) return;
       act('POST', `/v1/speakeasy/${x.dataset.standover}/standover`, {}).then(() => renderSpeakeasy()); });
@@ -13199,7 +13640,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             ${f.status === 'docked' ? `<div class="row" style="margin-top:2px"><select class="pt-route" data-for="${f.id}">${routeOpts}</select><label style="font-size:.8em"><input type="checkbox" class="pt-esc" data-for="${f.id}"> escort +$${fmt((b.escort || {}).cost || 0)}</label><button class="act" data-run="${f.id}"${b.atDocks && anyRoute ? '' : ' disabled'}>run it</button>${anyRoute ? '' : `<span class="chip">no lane open to you yet — the first runs at lvl ${routes[0] ? routes[0].minLvl : 6}</span>`}</div>
             <div class="row" style="margin-top:2px;font-size:.85em"><span class="chip">hull ${f.hull}/${(b.upgrade||{}).max||5}</span>${f.hullCost ? `<button class="act" data-up="${f.id}" data-part="hull">+cargo $${fmt(f.hullCost)}</button>` : ''}
               <span class="chip">engine ${f.engine}/${(b.upgrade||{}).max||5}</span>${f.engineCost ? `<button class="act" data-up="${f.id}" data-part="engine">+knots $${fmt(f.engineCost)}</button>` : ''}
-              <label style="font-size:.9em"><input type="checkbox" class="pt-rdv" data-for="${f.id}" ${f.rendezvous ? 'checked' : ''}> ready for a handoff</label></div>` : ''}
+              <label style="font-size:.9em"><input type="checkbox" class="pt-rdv" data-for="${f.id}" ${f.rendezvous ? 'checked' : ''}> ready for a handoff</label>
+              <input class="pt-rdv-fee" data-for="${f.id}" type="number" min="0" max="250000" placeholder="handoff fee $" style="width:92px"></div>` : ''}
             ${f.status === 'at_sea' ? `<div class="row" style="margin-top:2px;font-size:.85em"><span class="d">hand off to a partner's boat:</span><input class="pt-to" data-for="${f.id}" placeholder="partner boat id" style="flex:1"><button class="act" data-rdv="${f.id}">rendezvous</button></div>` : ''}`).join('') : '<div class="d">No boats. Buy one below.</div>'}
         </div>
         <div class="card"><span class="t" data-retro-port-target="yard">The Boatyard</span>
@@ -13229,7 +13671,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         rankRows(d.map((x) => ({ name: x.name, note: x.rank, val: `$${fmt(x.smuggled || 0)}` })), 'nothing has come ashore yet')); }; }
     t.querySelectorAll('[data-up]').forEach((x) => x.onclick = () => act('POST', `/v1/port/upgrade/${x.dataset.up}`, { part: x.dataset.part }).then(() => renderPort()));
     t.querySelectorAll('[data-pirate]').forEach((x) => x.onclick = () => act('POST', `/v1/port/intercept/${x.dataset.pirate}`, null).then(() => renderPort()));
-    t.querySelectorAll('.pt-rdv').forEach((x) => x.onchange = () => act('POST', `/v1/port/boat/${x.dataset.for}/rendezvous`, { open: x.checked }).then(() => renderPort()));
+    t.querySelectorAll('.pt-rdv').forEach((x) => x.onchange = () => {
+      const fee = Math.max(0, Math.floor(Number((t.querySelector(`.pt-rdv-fee[data-for="${x.dataset.for}"]`) || {}).value || 0)));
+      act('POST', `/v1/port/boat/${x.dataset.for}/rendezvous`, { open: x.checked, ...(fee > 0 ? { fee } : {}) }).then(() => renderPort());
+    });
     t.querySelectorAll('[data-rdv]').forEach((x) => x.onclick = () => {
       const to = (t.querySelector(`.pt-to[data-for="${x.dataset.rdv}"]`) || {}).value;
       act('POST', `/v1/port/rendezvous/${x.dataset.rdv}`, { to }).then(() => renderPort());
@@ -13270,8 +13715,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             ${my.job !== 'inside' ? `<button class="act" data-agentopenheist="${my.id}" data-nextopen="${my.openToAgents ? '0' : '1'}">${my.openToAgents ? '🤖 close AI seats' : '🤖 open seats to AI agents'}</button>` : ''}
           </div>` : ''}
           <button class="act" data-heistdo="case:${my.id}">case the joint (${hb.caseEnergy} energy — raises the odds)</button>
+          <button class="act" data-heistdo="commit:${my.id}">lock ready commit</button>
           ${my.leader ? `<button class="act" data-heistdo="execute:${my.id}" ${my.crewReady ? '' : 'disabled'}>EXECUTE</button>
-            <button class="act" data-heistdo="leave:${my.id}">disband</button>` : `<button class="act" data-heistdo="leave:${my.id}">walk away</button>`}
+            <button class="act" data-heistdo="leave:${my.id}">disband</button>` : `<button class="act" data-heistdo="execute:${my.id}" ${my.crewReady ? '' : 'disabled'} title="Committed deputy can trigger if leader is away 15m">deputy GO</button> <button class="act" data-heistdo="leave:${my.id}">walk away</button>`}
           <button class="act" data-heistdo="rat:${my.id}" style="opacity:.55">…talk to the badges</button></div>` : `
         <div class="d" style="color:var(--dim);font-size:13.5px;margin-bottom:4px">plan one (you front the stake) or crew up off the board:</div>
         <img id="hj-preview" class="ico wide" alt="" src="/v1/art/heist/${(hb.jobs || [])[0]?.id || ''}" style="max-width:420px">
@@ -13286,6 +13732,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <select id="hj-role">${(hb.jobs?.[0]?.roles || []).map((ro) => `<option>${ro}</option>`).join('')}</select>
         <input id="hj-biz" placeholder="mark's business id (inside job)" size="24" style="display:none">
         <label id="hj-fencelbl" style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-fence"> 🔥 take it HOT (fence later — a gamble, loot-able)</label>
+        <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-autogo" checked> ⚡ auto-go when crew commits</label>
         <button class="act" id="hj-plan">plan it</button>
         <div class="d" style="font-size:11.5px;margin-top:2px">🏆 <a href="#" id="hj-lb">the most notorious crews →</a></div>`}
       ${(hb.open || []).length ? `<div class="grid" style="margin-top:6px">${[...hb.open].sort((a,b)=>Number(b.canJoin)-Number(a.canJoin)||a.crewNeeded-b.crewNeeded).map((o) => { const lvlOk = (me?.level || 0) >= o.lvl;
@@ -13298,6 +13745,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${!my && o.rolesOpen.length ? (!lvlOk ? `<span class="chip">🔒 you need level ${o.lvl}</span>`
             : o.canJoin === false ? '<span class="chip">not available to your street</span>'
               : `<select aria-label="Role for ${esc(o.name)}" data-joinrole="${o.id}">${o.rolesOpen.map((ro) => `<option value="${esc(ro)}"${ro===o.recommendedRole?' selected':''}>${esc(PX.roleLabel(ro,hb.roleStats || {}))}</option>`).join('')}</select>
+          <label style="font-size:12px;color:var(--dim)"><input type="checkbox" data-joincommit="${o.id}" checked> commit ready</label>
           <button class="act" data-joinheist="${o.id}">crew up</button>`) : ''}</div>`; }).join('')}</div>` : ''}
 
       <h2 data-retro-scores-target="convoys" style="margin-top:12px">Smuggling Convoys</h2>
@@ -13319,21 +13767,26 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <select id="cv-good">${Object.entries(me.cargo || {}).filter(([, q]) => q > 0).map(([id, q]) => `<option value="${id}">${esc(goodName(id))} (${q})</option>`).join('')}</select>
             <input id="cv-qty" placeholder="qty" size="5"> <button class="act" id="cv-load">load</button>
             <select id="cv-guards">${(cb.guardTiers || []).map((gt) => `<option value="${gt.id}">${gt.id} guards ($${fmt(gt.fee)})</option>`).join('')}</select>
+            <select id="cv-leadcar"><option value="">no lead car</option>${(me.cars || []).filter((c) => !c.listed && !c.pledged && c.dmg < 80).map((c) => `<option value="${c.id}">lead car: ${esc(c.model)}</option>`).join('')}</select>
+            <input id="cv-escreward" type="number" min="0" max="250000" placeholder="escort bounty $" style="width:116px">
             <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="cv-insure"> insure (${(cb.insureBps || 0) / 100}%)</label>
             <button class="act" id="cv-depart">DEPART (30 min road)</button>
             <button class="act" data-do="POST /v1/convoy/cancel">cancel</button>`
           : cv.status === 'arrived' ? `<button class="act" data-convoy-collect="${cv.id}"${groundOff('The freight')}>collect at the dock (trunk-load at a time)</button>`
           : `<span class="chip cold">on the road — ${mins(cv.arrivesSeconds || 0)}</span>`}</div>` : `
-        <div class="d" style="color:var(--dim);font-size:13.5px">open a shipment FROM ${me.loc} with a first load from the trunk (bulk beats the trunk cap — refill from the market between loads):</div>
+        <div class="d" style="color:var(--dim);font-size:13.5px">open a shipment FROM ${me.loc} with trunk goods or cooked lab stash (bulk beats the trunk cap):</div>
         <select id="cv-to">${(rules?.districts || []).filter((d) => (d.id || d) !== me.loc).map((d) => `<option value="${d.id || d}">${d.id || d}</option>`).join('')}</select>
+        <select id="cv-cargokind"><option value="goods">trunk goods</option><option value="stash">cooked lab stash</option></select>
         <select id="cv-good0">${Object.entries(me.cargo || {}).filter(([, q]) => q > 0).map(([id, q]) => `<option value="${id}">${esc(goodName(id))} (${q})</option>`).join('')}</select>
+        <select id="cv-drug0">${(rules?.drugs || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)} (${Number(me?.stash?.[d.id] || 0)})</option>`).join('')}</select>
         <input id="cv-qty0" placeholder="qty" size="5">
         <button class="act" id="cv-open">open a shipment</button>
-        ${Object.values(me.cargo || {}).every((q) => !q) ? '<span class="d" style="color:var(--dim);font-size:12.5px"> (trunk empty — buy goods on the Streets first)</span>' : ''}`}
+        ${Object.values(me.cargo || {}).every((q) => !q) ? '<span class="d" style="color:var(--dim);font-size:12.5px"> (trunk empty — buy goods on the Streets or switch to lab stash)</span>' : ''}`}
       ${(cb.inTransit || []).length ? `<div class="grid" style="margin-top:6px">${cb.inTransit.map((c) => `
         <div class="card"><span class="t">${c.npc ? '🚚 An unmarked truck' : `${c.owner}'s convoy`}${c.npc ? ' <span class="chip">NPC</span>' : ''}</span>
           <div class="d">${c.from} → ${c.to} · value ${c.band} · arrives ${mins(c.arrivesSeconds)} · ${c.ambushesLeft} ambush${c.ambushesLeft === 1 ? '' : 'es'} left</div>
-          <button class="act" data-ambush="${c.id}"${c.canAmbush !== false ? '' : ' disabled'}>AMBUSH (energy + ammo + heat)</button></div>`).join('')}</div>`
+          <button class="act" data-ambush="${c.id}"${c.canAmbush !== false ? '' : ' disabled'}>AMBUSH (energy + ammo + heat)</button>
+          ${!c.npc ? ` <button class="act" data-escort="${c.id}"${groundOff('Signing on as convoy escort')}>🛡 sign on as armed escort</button>` : ''}</div>`).join('')}</div>`
         : '<div class="d" style="color:var(--dim);font-size:12.5px;margin-top:4px">no freight on the roads</div>'}`;
     if (currentTab === 'scores') retroUX?.scores?.(t,hb,cb,me);
     const jobSel = t.querySelector('#hj-job');
@@ -13351,6 +13804,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         const body = { job: jobSel.value, role: t.querySelector('#hj-role').value };
         const biz = t.querySelector('#hj-biz').value.trim(); if (biz) body.businessId = biz;
         if (t.querySelector('#hj-fence').checked) body.fence = true;
+        if (t.querySelector('#hj-autogo')?.checked) body.autoGoWhenReady = true;
         act('POST', '/v1/heists/plan', body).then(() => renderScores());
       };
       const lb = t.querySelector('#hj-lb');
@@ -13363,7 +13817,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/heists/${id}/${what}`, {}).then(() => renderScores());
     });
     t.querySelectorAll('[data-joinheist]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/heists/${b.dataset.joinheist}/join`, { role: t.querySelector(`[data-joinrole="${b.dataset.joinheist}"]`).value }).then(() => renderScores()));
+      act('POST', `/v1/heists/${b.dataset.joinheist}/join`, { role: t.querySelector(`[data-joinrole="${b.dataset.joinheist}"]`).value, commit: Boolean(t.querySelector(`[data-joincommit="${b.dataset.joinheist}"]`)?.checked) }).then(() => renderScores()));
     t.querySelectorAll('[data-hireheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.hireheist}/fill`, { role: t.querySelector(`[data-hirerole="${b.dataset.hireheist}"]`).value }).then(() => renderScores()));
     t.querySelectorAll('[data-standinheist]').forEach((b) => b.onclick = () =>
@@ -13371,19 +13825,31 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-agentopenheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.agentopenheist}/standin`, { openToAgents: b.dataset.nextopen === '1' }).then(() => renderScores()));
     const cvOpen = t.querySelector('#cv-open');
-    if (cvOpen) cvOpen.onclick = () =>
-      act('POST', '/v1/convoy', { to: t.querySelector('#cv-to').value, goodId: t.querySelector('#cv-good0').value,
-        qty: Number(t.querySelector('#cv-qty0').value) || 1 }).then(() => renderScores());
+    if (cvOpen) cvOpen.onclick = () => {
+      const cargoKind = t.querySelector('#cv-cargokind')?.value || 'goods';
+      const body = { to: t.querySelector('#cv-to').value, qty: Number(t.querySelector('#cv-qty0').value) || 1, cargoKind };
+      if (cargoKind === 'stash') body.drugId = t.querySelector('#cv-drug0')?.value;
+      else body.goodId = t.querySelector('#cv-good0')?.value;
+      act('POST', '/v1/convoy', body).then(() => renderScores());
+    };
     const cvLoad = t.querySelector('#cv-load');
     if (cvLoad) cvLoad.onclick = () =>
       act('POST', '/v1/convoy/load', { goodId: t.querySelector('#cv-good').value, qty: Number(t.querySelector('#cv-qty').value) || 1 }).then(() => renderScores());
     const cvDep = t.querySelector('#cv-depart');
-    if (cvDep) cvDep.onclick = () =>
-      act('POST', '/v1/convoy/depart', { guards: t.querySelector('#cv-guards').value, insure: t.querySelector('#cv-insure').checked }).then(() => renderScores());
+    if (cvDep) cvDep.onclick = () => {
+      const leadCarId = t.querySelector('#cv-leadcar')?.value || '';
+      const escortReward = Math.max(0, Math.floor(Number(t.querySelector('#cv-escreward')?.value || 0)));
+      act('POST', '/v1/convoy/depart', {
+        guards: t.querySelector('#cv-guards').value, insure: t.querySelector('#cv-insure').checked,
+        ...(leadCarId ? { leadCarId } : {}), ...(escortReward > 0 ? { escortReward } : {}),
+      }).then(() => renderScores());
+    };
     t.querySelectorAll('[data-convoy-collect]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/convoy/${b.dataset.convoyCollect}/collect`, {}).then(() => renderScores()));
     t.querySelectorAll('[data-ambush]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/convoy/${b.dataset.ambush}/ambush`, {}).then(() => renderScores()));
+    t.querySelectorAll('[data-escort]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/convoy/${b.dataset.escort}/escort`, {}).then(() => renderScores()));
     t.querySelectorAll('[data-rigbuy]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/convoy/rig/${b.dataset.rigbuy}`, {}).then(() => renderScores()));
     t.querySelectorAll('[data-rigup]').forEach((b) => b.onclick = () =>
@@ -13454,6 +13920,21 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <button class="act" id="ln-offer">escrow it</button>
       <div class="d" style="color:var(--dim);font-size:12.5px">the escrow leaves your pocket now — a defaulter gets leg-broken, branded a WELSHER, and goes WANTED</div>
 
+      <h2 style="margin-top:12px">Collateralized Borrower Requests <span class="d" style="font-size:11px">(borrowers pledge a car or $OMR escrow — any shylock can fund)</span></h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+        <input id="lrq-amt" type="number" placeholder="principal $" style="width:105px">
+        <input id="lrq-rate" placeholder="rate (0.2)" style="width:92px">
+        <input id="lrq-hours" type="number" placeholder="term hrs" value="24" style="width:82px">
+        <select id="lrq-car"><option value="">— no car pledged —</option>${(me.cars || []).filter((c) => !c.listed && !c.pledged).map((c) => `<option value="${c.id}">${esc(c.model || 'car')} ($${fmt(c.value || 0)})</option>`).join('')}</select>
+        <input id="lrq-omr" type="number" min="0" placeholder="$OMR pledge" style="width:105px">
+        <button class="act" id="lrq-post">post loan request</button>
+      </div>
+      ${(b.requests || []).length ? `<div class="grid">${b.requests.map((rq) => `<div class="card">
+        <span class="t">$${fmt(rq.principal)} @ ${Math.round(rq.rate * 100)}%</span> ${rq.mine ? '<span class="chip">your request</span>' : ''}
+        <div class="d">${esc(rq.borrower)} · repays $${fmt(rq.owed)} in ${rq.hours}h · ${mins(rq.expiresSeconds)} left${rq.collateralCarVal ? ` · car collateral $${fmt(rq.collateralCarVal)}` : ''}${rq.collateralOmr ? ` · ${fmt(rq.collateralOmr)} $OMR escrowed` : ''}</div>
+        ${rq.mine ? `<button class="act" data-lrqcancel="${rq.id}">cancel request</button>` : `<button class="act prime" data-lrqfund="${rq.id}">fund loan ($${fmt(rq.principal)})</button>`}
+      </div>`).join('')}</div>` : '<span class="d" style="color:var(--dim)">no borrower requests open right now</span>'}
+
       <h2 data-retro-loan-target="book" style="margin-top:12px">Your Book</h2>
       ${(b.active || []).length ? `<div class="grid">${b.active.map((l) => `
         <div class="card"><span class="t">${l.role === 'lender' ? 'they owe you' : 'YOU OWE'} $${fmt(l.owed)}</span>
@@ -13498,6 +13979,16 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     });
     t.querySelectorAll('[data-loansell]').forEach((btn) => btn.onclick = () =>
       act('POST', `/v1/loans/${btn.dataset.loansell}/sell`, { price: Number(t.querySelector(`[data-loanask="${btn.dataset.loansell}"]`).value) }).then(() => renderLoans()));
+    { const lrp = t.querySelector('#lrq-post'); if (lrp) lrp.onclick = () => {
+      const body = { principal: Number(t.querySelector('#lrq-amt').value), rate: Number(t.querySelector('#lrq-rate').value), hours: Number(t.querySelector('#lrq-hours').value) || 24 };
+      const carId = t.querySelector('#lrq-car').value; if (carId) body.carId = carId;
+      const collateralOmr = Number(t.querySelector('#lrq-omr').value) || 0; if (collateralOmr > 0) body.collateralOmr = collateralOmr;
+      act('POST', '/v1/loans/request', body).then(() => renderLoans());
+    }; }
+    t.querySelectorAll('[data-lrqfund]').forEach((btn) => btn.onclick = () =>
+      act('POST', `/v1/loans/requests/${btn.dataset.lrqfund}/fund`, {}).then(() => renderLoans()));
+    t.querySelectorAll('[data-lrqcancel]').forEach((btn) => btn.onclick = () =>
+      act('POST', `/v1/loans/requests/${btn.dataset.lrqcancel}/cancel`, {}).then(() => renderLoans()));
   }
 
   // ── GOING LEGIT: the Portfolio — earned $OMR into legit, death-proof RWA holdings ──
@@ -14091,6 +14582,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const auc = (await api('GET', '/v1/auction')).body || {};
     const col = (await api('GET', '/v1/collection')).body || {};
     const fst = (await api('GET', '/v1/firsts')).body || {};
+    const hv = (await api('GET', '/v1/dynasty/heirlooms')).body || {};
     const tr = e.trophies || {};
     t.innerHTML = `
       ${e.tier === 0 ? coachCard('Build your estate', 'Spend $OMR to buy and furnish an estate. Display your rare cars, financial record, and kills there. The estate belongs to your account, so your heir inherits it.') : ''}
@@ -14139,6 +14631,20 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${f.owned ? '<span class="chip good">built</span>' : f.locked ? `<span class="chip cold">needs tier ${f.minTier}</span>` : ''}
           <div class="d">${esc(f.blurb)}</div>
           ${f.owned ? '' : f.locked ? '' : `<button class="act" data-estfeat="${f.id}">build (${fmt(f.omr)} $OMR)</button>`}</div>`).join('')}</div>
+
+      <h2 style="margin-top:12px">🏦 Compound Heirloom Vault <span class="d" style="font-size:11px">(pass 1 non-NFT gun &amp; 1 unencumbered car across character death)</span></h2>
+      <div class="card" style="border-color:var(--gold)">
+        <span class="t">${hv.unlocked ? 'Heirloom Vault Unlocked' : 'Family Vault Annex'}</span>
+        ${hv.unlocked ? '<span class="chip good">ACTIVE</span>' : `<span class="chip">$${fmt(hv.annexCost || 5000000)} cash sink</span>`}
+        <div class="d">${hv.unlocked
+          ? `Locked heirlooms survive death directly to your heir (shielded from killer loot): gun <b>${esc(hv.heirloomGun || 'none')}</b> · car <b>${esc(hv.heirloomCarId || 'none')}</b>.`
+          : `Unlock the Family Vault Annex for $${fmt(hv.annexCost || 5000000)} street cash (or build the Compound Vault + Showroom wings above) to preserve 1 gun and 1 car for your heir.`}</div>
+        ${!hv.unlocked ? `<div style="margin-top:6px"><button class="act prime" id="hv-buy-annex">build Family Vault Annex ($${fmt(hv.annexCost || 5000000)} cash)</button></div>` : `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <select id="hv-gun"><option value="">— no heirloom gun —</option>${(me.guns || []).map((gid) => `<option value="${esc(gid)}"${hv.heirloomGun === gid ? ' selected' : ''}>${esc(gid)}</option>`).join('')}</select>
+          <select id="hv-car"><option value="">— no heirloom car —</option>${(me.cars || []).filter((c) => !c.listed && !c.pledged && !c.run).map((c) => `<option value="${esc(c.id)}"${hv.heirloomCarId === c.id ? ' selected' : ''}>${esc(c.model || 'car')}${c.rarity && c.rarity !== 'common' ? ` (${c.rarity})` : ''}</option>`).join('')}</select>
+          <button class="act prime" id="hv-save">lock heirlooms</button>
+        </div>`}
+      </div>
 
       <h2 data-retro-estate-target="auction" style="margin-top:14px">The Auction Block <span class="d" style="font-size:11px">(this week's lots — highest $OMR bid wins, and burns · closes ${auc.closesInSeconds ? mins(auc.closesInSeconds) : 'soon'})</span></h2>
       <div class="grid">${(auc.lots || []).map((l) => `
@@ -14195,6 +14701,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (nb) nb.onclick = () => act('POST', '/v1/estate/name', { name: $('#est-name').value }).then(() => renderEstate());
     t.querySelectorAll('[data-estfeat]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/estate/feature/${b.dataset.estfeat}`, {}).then(() => renderEstate()));
+    { const hba = $('#hv-buy-annex'); if (hba) hba.onclick = () => act('POST', '/v1/dynasty/vault-annex', {}).then(() => renderEstate()); }
+    { const hvs = $('#hv-save'); if (hvs) hvs.onclick = () => act('POST', '/v1/dynasty/heirlooms', { gun: $('#hv-gun')?.value || null, carId: $('#hv-car')?.value || null }).then(() => renderEstate()); }
     t.querySelectorAll('[data-esthire]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/estate/staff/${b.dataset.esthire}`, {}).then(() => renderEstate()));
     t.querySelectorAll('[data-galago]').forEach((b) => b.onclick = () =>
@@ -14806,10 +15314,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       port_bust: () => `the Coast Guard took your haul on ${d.routeName || d.route} — ${$c(d.fine)} fine${d.sunk ? ' and they impounded the boat' : ''}`,
       port_pirated: () => `pirates took ${d.taken} off your run on ${d.routeName || d.route}`,
       port_defended: () => `somebody came at your run on ${d.routeName || d.route} — your guns saw them off`,
-      port_handoff: () => `a run on ${d.routeName || d.route} came over the side to you — ${d.hold} in the hold`,
-      // ── the convoy
-      convoy_hit: () => `your ${d.from}→${d.to} shipment was hijacked — ${d.taken} off the back`,
+      port_handoff: () => `a run on ${d.routeName || d.route} came over the side to you — ${d.hold} in the hold${d.feePaid ? ` (${$c(d.feePaid)} fee)` : ''}`,
+      // ── the convoy & b2b supply
+      convoy_hit: () => `your ${d.from}→${d.to} shipment was hijacked — ${d.taken}${d.cargoKind === 'stash' ? ' stash units' : ''} off the back`,
       convoy_defended: () => `somebody hit your ${d.from}→${d.to} shipment and your guards held`,
+      convoy_escorted: () => `${d.escort} signed on as armed escort for your convoy (+${d.defBoost} defense${d.reward ? `, ${$c(d.reward)} escrowed` : ''})`,
+      convoy_escort_paid: () => `your ${d.from}→${d.to} convoy escort arrived clean — ${$c(d.net)} paid`,
+      b2b_filled: () => `${d.seller} filled your B2B supply order (${d.qty} × ${goodName(d.goodId)})${d.autoStockedKind ? ` — stocked straight into your ${d.autoStockedKind}` : ''}`,
+      front_stocked_ally: () => `${d.from} stocked your ${d.kindName || d.kind} for ${d.stockedHours || 12}h`,
       // ── the market
       market_outbid: () => (d.buyNow ? `somebody bought it outright — your bid is off the lot`
         : d.cancelled ? `the seller pulled the lot — your bid came back`
@@ -14906,7 +15418,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       // the other could not.)
       whacked: () => `${d.from} PUT YOU IN THE GROUND — your line goes on without you`,
       attack: () => `${d.from} jumped you${d.stolen ? ` — took ${$c(d.stolen)}` : ''}${d.cb ? ` and ${d.cb} crates` : ''}`,
-      attempt: () => `${d.from} came at you and got nothing but knuckles`,
+      attempt: () => (d.soldier ? `${d.from} came for your life — your guard soldier ${d.soldier} intercepted the shot${d.kia ? ' and fell in the line of duty' : ''}`
+        : d.criticalWound ? `${d.from} shot you — CRITICAL WOUND (${d.dmg} dmg, ${minsTxt(d.hospSeconds || 1200)} in hospital)`
+        : `${d.from} came at you and got nothing but knuckles`),
       took_bullet: () => `you took the bullet meant for ${d.for}`,
       guard_saved_you: () => `${d.guard} stepped in front of it — you're still standing`,
       target_guarded: () => `${d.victim} had ${d.guard} on them — the shot went into the bodyguard`,
@@ -14923,8 +15437,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       post_given: () => `you're the family's ${d.name} now`,
       contest_resolved: () => (d.won ? `you took ${$d(d.district)} — ${$c(d.staked)} staked`
         : `${d.winner || 'another family'} took ${$d(d.district)} — ${$c(d.back)} of your ${$c(d.staked)} came back`),
-      feud_peace_offer: () => `${d.from}'s line is suing for peace`,
-      feud_peace_made: () => `the blood between you and ${d.with}'s line is settled`,
+      feud_peace_offer: () => `${d.from}'s line is suing for peace${d.tributeCash ? ` — offering ${$c(d.tributeCash)} blood money` : ''}`,
+      feud_peace_made: () => `the blood between you and ${d.with}'s line is settled${d.tributePaid ? ` — ${$c(d.tributePaid)} blood money changed hands` : ''}`,
       wire_alert: () => `your wire on ${d.name} — ${d.event === 'hunting_you' ? "they're hunting YOU" : d.event === 'wanted' ? "they've gone WANTED" : 'the Bureau indicted them'}`,
       heist_abandoned: () => `the ${d.job} is off — ${d.reason === 'leader_dead' ? 'the man running it is dead' : 'it fell apart'}`,
       break_abandoned: () => `the break is off — ${d.reason === 'leader_dead' ? 'the man running it is dead' : 'it fell apart'}`,
@@ -14975,12 +15489,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         toast(feedText(ev));
       }
     }
-    if (channel === 'chat' || (channel === 'gang' && ev.type === 'chat')) { chatLine(channel === 'chat' ? 'city' : 'family', ev); return; }
+    if (channel === 'chat' || ((channel === 'gang' || channel === 'crew' || channel === 'district') && ev.type === 'chat')) {
+      chatLine(channel === 'chat' ? 'city' : channel === 'gang' ? 'family' : channel, ev);
+      bumpWireUnread();
+      return;
+    }
     const f = $('#feed');
     const cat = channel === 'gang' ? 'family' : catOf(ev);
     const color = FEED_COLOR[cat] || 'var(--dim)';
     const mine = channel === 'me';
     const urgent = mine && URGENT_TYPES.has(ev.type);
+    if (mine || urgent) bumpWireUnread();
     const line = el(`<div class="ev fresh ${mine ? 'me' : ''}${urgent ? ' urgent' : ''}" data-cat="${cat}"><span class="dot" style="color:${urgent ? 'var(--bad)' : color}">●</span> ` +
       `<span style="color:${mine ? 'var(--fg)' : color}">${esc(feedText(ev))}</span></div>`);
     f.prepend(line);
@@ -15035,31 +15554,45 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     f.prepend(el(`<div class="ev" style="color:var(--dim)">${esc(text)}</div>`));
   }
 
-  // ── the troll box (public city chat + the family room) ──
-  let wtab = 'feed';
-  const chatDrafts = { city: '', family: '' };
+  // ── the troll box (public city chat + district + crew + the family room) ──
+  let wtab = 'feed', wireUnreadCount = 0;
+  function bumpWireUnread() {
+    const panel = $('#wirepanel'), badge = $('#wire-badge');
+    if (!panel || !badge || !panel.hidden) return;
+    wireUnreadCount = Math.min(99, wireUnreadCount + 1);
+    badge.textContent = String(wireUnreadCount);
+    badge.classList.remove('hidden');
+  }
+  const chatDrafts = { city: '', district: '', crew: '', family: '' };
   let chatSending = false;
+  const chatPaneSelector = (room) => room === 'family' ? '#chat-family' : room === 'crew' ? '#chat-crew' : room === 'district' ? '#chat-district' : '#chat-city';
   function chatLine(room, ev) {
-    const pane = $(room === 'city' ? '#chat-city' : '#chat-family');
+    const pane = $(chatPaneSelector(room));
     if (!pane) return;
     // Stay with the reader when they scroll back; only follow new lines from the bottom.
     const follow = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48;
     pane.querySelector('[data-chat-state]')?.remove();
-    pane.append(el(`<div class="ev"><b style="color:${room === 'family' ? 'var(--gold, #d4af37)' : 'var(--neon)'}">${esc(ev.who)}</b> <span>${esc(ev.text)}</span></div>`));
+    const color = room === 'family' ? 'var(--gold, #d4af37)' : room === 'crew' ? 'var(--ok, #7bd88f)' : 'var(--neon)';
+    pane.append(el(`<div class="ev"><b style="color:${color}">${esc(ev.who)}</b> <span>${esc(ev.text)}</span></div>`));
     while (pane.childElementCount > 120) pane.firstElementChild.remove();
     if (follow) pane.scrollTop = pane.scrollHeight;
   }
   async function loadChat(room) {
-    const pane = $(room === 'city' ? '#chat-city' : '#chat-family');
+    const pane = $(chatPaneSelector(room));
     if (!pane) return;
     pane.setAttribute('aria-busy', 'true');
     if (!pane.childElementCount) pane.innerHTML = '<p class="dim" data-chat-state>Opening the line…</p>';
-    const r = await api('GET', room === 'family' ? '/v1/gangs/chat' : '/v1/chat');
+    const r = room === 'family' ? await api('GET', '/v1/gangs/chat')
+      : room === 'crew' ? await api('GET', '/v1/crew/chat')
+      : room === 'district' ? await api('GET', '/v1/chat/district')
+      : await api('GET', '/v1/chat');
     pane.setAttribute('aria-busy', 'false');
     if (r.code >= 400 || !Array.isArray(r.body?.messages)) {
       if (!pane.querySelector('.ev')) {
         pane.innerHTML = r.body?.error === 'no_gang'
           ? '<p class="dim" data-chat-state>Join a family to use the family room.</p>'
+          : r.body?.error === 'no_crew'
+          ? '<p class="dim" data-chat-state>Join or form a crew to use the crew room.</p>'
           : '<div data-chat-state><p class="dim" role="status">The line could not be loaded. Try opening it again.</p><button type="button" class="act" data-chat-retry>retry</button></div>';
         pane.querySelector('[data-chat-retry]')?.addEventListener('click', () => loadChat(room));
       }
@@ -15082,10 +15615,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     });
     $('#feed').classList.toggle('hidden', wtab !== 'feed');
     $('#chat-city').classList.toggle('hidden', wtab !== 'city');
+    $('#chat-district')?.classList.toggle('hidden', wtab !== 'district');
+    $('#chat-crew')?.classList.toggle('hidden', wtab !== 'crew');
     $('#chat-family').classList.toggle('hidden', wtab !== 'family');
     $('#chatform').classList.toggle('hidden', wtab === 'feed');
-    $('#chatinput').placeholder = wtab === 'family' ? T('w_famonly') : T('w_sayit');
-    $('#chatinput').setAttribute('aria-label', wtab === 'family' ? 'Message to family chat' : 'Message to city chat');
+    $('#chatinput').placeholder = wtab === 'family' ? T('w_famonly') : wtab === 'crew' ? 'crew only — coordinate the job…' : wtab === 'district' ? `talk to ${me?.loc || 'this district'}…` : T('w_sayit');
+    $('#chatinput').setAttribute('aria-label', wtab === 'family' ? 'Message to family chat' : wtab === 'crew' ? 'Message to crew chat' : wtab === 'district' ? 'Message to district chat' : 'Message to city chat');
     $('#chatinput').value = chatDrafts[wtab] || '';
     if (wtab !== 'feed') loadChat(wtab);
   });
@@ -15107,8 +15642,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     chatSending = true;
     form.setAttribute('aria-busy', 'true'); send.disabled = true; send.textContent = 'sending…';
     try {
-      const r = await api('POST', room === 'family' ? '/v1/gangs/chat' : '/v1/chat', { text });
+      const r = room === 'family' ? await api('POST', '/v1/gangs/chat', { text })
+        : room === 'crew' ? await api('POST', '/v1/crew/chat', { text })
+        : room === 'district' ? await api('POST', '/v1/chat/district', { text })
+        : await api('POST', '/v1/chat', { text });
       if (r.code === 400 && r.body?.error === 'no_gang') toast('join a family before using its room — your draft is saved', true);
+      else if (r.code === 400 && r.body?.error === 'no_crew') toast('join a crew before using its room — your draft is saved', true);
       else if (r.body?.error === 'slow_down' || r.code === 429) toast('wait a moment before sending again — your draft is saved', true);
       else if (r.code >= 400) toast('the message was not confirmed — your draft is saved; check the line before retrying', true);
       else {
@@ -15235,9 +15774,62 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const wire = $('#wirepanel');
     wire.hidden = !open;
     $('#city-feed-toggle').setAttribute('aria-expanded', String(open));
-    if (open) $('#wire-close').focus();
-    else if (focus) $('#city-feed-toggle').focus();
+    if (open) {
+      wireUnreadCount = 0;
+      $('#wire-badge')?.classList.add('hidden');
+      $('#wire-close').focus();
+    } else if (focus) $('#city-feed-toggle').focus();
   }
+  async function refreshConsigliereDrawer(renderBody = false) {
+    if (!token || !me) { $('#consigliere-badge')?.classList.add('hidden'); return; }
+    const r = await api('GET', '/v1/gateway/preparations');
+    const preps = r.body?.preparations || [];
+    const badge = $('#consigliere-badge');
+    if (badge) {
+      badge.textContent = preps.length ? String(preps.length) : '';
+      badge.classList.toggle('hidden', preps.length === 0);
+    }
+    if (!renderBody) return;
+    const host = $('#consigliere-main');
+    if (!host) return;
+    if (r.code >= 400) {
+      host.innerHTML = '<div class="d">Consigliere proposals are available for player sessions only.</div>';
+      return;
+    }
+    if (!preps.length) {
+      host.innerHTML = '<div class="card"><span class="t">No pending adviser proposals</span><div class="d">Connect Claude, ChatGPT or an MCP adviser with a scoped <code>ogw_...</code> token from <b>/consigliere</b>. Any prepared move appears here for 1-click review and execution.</div></div>';
+      return;
+    }
+    host.innerHTML = preps.map((p) => `<div class="card" style="margin-bottom:8px;border-color:var(--gold,#c9a227)">
+      <span class="t">${esc(String(p.capability || 'proposal').replaceAll('_', ' '))}</span>
+      <span class="chip">${esc(p.state || 'pending')}</span>
+      <div class="d" style="margin-top:4px">${esc(typeof p.summary === 'string' ? p.summary : JSON.stringify(p.summary || {}))}</div>
+      <div class="d" style="font-size:11px;color:var(--dim);margin-top:3px">Args: <code>${esc(JSON.stringify(p.arguments || {}))}</code> · expires ${esc(new Date(p.expiresAt).toLocaleTimeString())}</div>
+      <div class="row" style="margin-top:6px"><button type="button" class="act prime" data-consigliere-approve="${esc(p.id)}">Approve &amp; Execute</button></div>
+    </div>`).join('');
+    host.querySelectorAll('[data-consigliere-approve]').forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.consigliereApprove;
+        btn.disabled = true;
+        const full = (await api('GET', `/v1/gateway/preparations/${pid}`)).body || {};
+        if (!full.nonce || !full.digest) {
+          toast('Proposal expired or unavailable — refresh proposals.', true);
+          await refreshConsigliereDrawer(true);
+          return;
+        }
+        await act('POST', `/v1/gateway/preparations/${pid}/confirm`, { nonce: full.nonce, digest: full.digest });
+        await refreshConsigliereDrawer(true);
+      };
+    });
+  }
+  const openConsigliereModal = () => {
+    closeGameMenu();
+    $('#consigliere-modal')?.classList.remove('hidden');
+    refreshConsigliereDrawer(true);
+  };
+  $('#btn-consigliere-drawer')?.addEventListener('click', openConsigliereModal);
+  $('#btn-menu-consigliere')?.addEventListener('click', openConsigliereModal);
+  $('#consigliere-close')?.addEventListener('click', () => $('#consigliere-modal')?.classList.add('hidden'));
   $('#city-feed-toggle').onclick = () => toggleWire($('#wirepanel').hidden);
   $('#wire-close').onclick = () => toggleWire(false, true);
   gameMenu.addEventListener('toggle', () => { if (gameMenu.open) toggleWire(false); });

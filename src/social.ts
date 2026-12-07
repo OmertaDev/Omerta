@@ -4,4 +4,4 @@ export { cancelBounty, cancelFamilyContract, claimBounty, hitmanLeaderboard, lis
 export { bodyguardBoard, enterSafehouse, hireBodyguard, offerBodyguard } from './social/defense.ts';
 export { acceptPeace, feudLeaderboard, proposePeace, runEstate } from './social/estate.ts';
 export { buyListing, cancelListing, listItem } from './social/exchange.ts';
-export { createGang, declareWar, distributeCashStipend, joinGang, setGangRecruiting, inviteGangMember, kickMember, leaveGang, promoteMember, removeMember, resolveWarIfDue, seizeDistrict, setWatch, onWatch, watchMult, stakeClaim, resolveContest, sweepContests, turfQuote, chooseCharter, assignPost, vacatePost, rosterOf, tribute, tributeOmr } from './social/gangs.ts';
+export { createGang, declareWar, distributeCashStipend, drawArmory, joinGang, setGangRecruiting, inviteGangMember, kickMember, leaveGang, promoteMember, proposeOrAcceptWarTruce, removeMember, resolveWarIfDue, seizeDistrict, setWatch, onWatch, watchMult, stakeClaim, resolveContest, sweepContests, turfQuote, chooseCharter, assignPost, vacatePost, rosterOf, tribute, tributeOmr } from './social/gangs.ts';

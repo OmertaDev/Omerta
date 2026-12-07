@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, SKILLS, UNDERWORLD , jailed, safeHoused, usd, carOf , districtName } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, SKILLS, UNDERWORLD , drugOf, jailed, safeHoused, usd, carOf , districtName } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 
 const uid = () => crypto.randomUUID();
@@ -47,6 +47,10 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
   const id = uid();
 
   if (opts.carId) { // ── a car goes to AUCTION ──
+    const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+    if (hlRow?.heirloom_car_id && String(hlRow.heirloom_car_id) === String(opts.carId)) {
+      throw new GameError('heirloom', 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before listing.');
+    }
     const car = h.owned.cars.find((c: DomainValue) => c.id === opts.carId);
     if (!car) throw new GameError('no_car', 'Not your iron.');
     if (car.listed) throw new GameError('listed', "It's already on the block.");
@@ -70,6 +74,56 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     await bumpStanding(client, h, ch, 'harbor', 1, { action: 'list' }); // moving iron through the docks
     await h.track(client, ch.account_id, 'market_list', { kind: 'car' });
     return { ok: true, id, kind: 'car', minBid, buyNow, reserve, fee, expiresSeconds: hours * 3600 };
+  }
+
+  const CONTRABAND_LOT_BOOK = 2500;
+  if (opts.kind === 'precursor' || (opts.drugId && !opts.goodId)) {
+    const drug = drugOf(opts.drugId || opts.goodId);
+    if (!drug) throw new GameError('bad_drug', 'No such precursor line.');
+    const have = Number(h.owned.makings?.[drug.id] || 0);
+    const qty = Math.floor(Number(opts.qty) || 0);
+    if (qty < 1 || qty > have) throw new GameError('qty', 'Not that many precursors on your shelf.');
+    const price = Math.floor(Number(opts.price) || 0);
+    if (price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+    if (qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
+    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce')));
+    if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
+    ch.cash = Number(ch.cash) - fee;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
+    h.owned.makings[drug.id] = have - qty;
+    await client.query(
+      'INSERT INTO market_listings (id, seller_character, kind, good_id, qty, district, price, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [id, ch.id, 'precursor', drug.id, qty, ch.loc, price, expiresAt],
+    );
+    await bumpStanding(client, h, ch, 'harbor', 1, { action: 'list' });
+    await h.track(client, ch.account_id, 'market_list', { kind: 'precursor', drug: drug.id });
+    return { ok: true, id, kind: 'precursor', drug: drug.id, drugName: drug.name, qty, price, district: ch.loc, fee, expiresSeconds: hours * 3600 };
+  }
+
+  if (opts.kind === 'contraband') {
+    const curBook = Math.floor(Number(ch.contraband || 0));
+    const haveLots = Math.floor(curBook / CONTRABAND_LOT_BOOK);
+    const qty = Math.floor(Number(opts.qty) || 0);
+    if (qty < 1 || qty > haveLots) {
+      throw new GameError('qty', `Each bonded contraband lot represents ${usd(CONTRABAND_LOT_BOOK)} book value (${haveLots} lots available).`);
+    }
+    const price = Math.floor(Number(opts.price) || 0);
+    if (price < 1) throw new GameError('min_price', 'Lot price must be at least $1.');
+    if (qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
+    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce')));
+    if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
+    ch.cash = Number(ch.cash) - fee;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
+    const nextBook = curBook - qty * CONTRABAND_LOT_BOOK;
+    ch.contraband = nextBook;
+    await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, nextBook]);
+    await client.query(
+      'INSERT INTO market_listings (id, seller_character, kind, good_id, qty, district, price, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [id, ch.id, 'contraband', 'contraband', qty, ch.loc, price, expiresAt],
+    );
+    await bumpStanding(client, h, ch, 'harbor', 1, { action: 'list' });
+    await h.track(client, ch.account_id, 'market_list', { kind: 'contraband', qty });
+    return { ok: true, id, kind: 'contraband', qty, lotBookValue: CONTRABAND_LOT_BOOK, price, district: ch.loc, fee, expiresSeconds: hours * 3600 };
   }
 
   // ── goods go FIXED-PRICE, pinned to this dock ──
@@ -251,6 +305,47 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
     return { ok: true, bought: 'car', carId: l.car_id, paid: price };
   }
 
+  if (l.kind === 'precursor' || l.kind === 'contraband') {
+    if (ch.loc !== l.district) throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
+    const want = Math.max(1, Math.floor(Number(qty) || Number(l.qty)));
+    const n = Math.min(want, Number(l.qty));
+    if (n <= 0) throw new GameError('qty', 'Nothing left on that lot.');
+    const gross = n * Number(l.price);
+    if (Number(ch.cash) < gross) throw new GameError('cash', `${n} lots run ${usd(gross)}.`);
+    ch.cash = Number(ch.cash) - gross;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -gross, reason: 'market:bid' });
+    const { net } = await paySeller(client, h, l.seller_character, gross);
+    if (l.kind === 'precursor') {
+      h.owned.makings[l.good_id] = (h.owned.makings[l.good_id] || 0) + n;
+    } else {
+      const addBook = n * 2500;
+      const nextBook = Math.floor(Number(ch.contraband || 0)) + addBook;
+      ch.contraband = nextBook;
+      await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, nextBook]);
+    }
+    const left = Number(l.qty) - n;
+    if (left > 0) await client.query('UPDATE market_listings SET qty=$2 WHERE id=$1', [listingId, left]);
+    else await client.query("UPDATE market_listings SET qty=0, status='sold' WHERE id=$1", [listingId]);
+    const isPrecursor = l.kind === 'precursor';
+    const saleKind = isPrecursor ? 'precursor' : 'contraband';
+    const bought = isPrecursor ? l.good_id : 'contraband';
+    const boughtName = isPrecursor ? `${drugOf(l.good_id)?.name || l.good_id} Precursor` : 'Bonded Contraband Lot';
+    const kindName = isPrecursor ? 'Precursor Lot' : 'Bonded Contraband Lot';
+    await h.notify(client, l.seller_character, 'market_sold', { listing: l.id, kind: saleKind, qty: n, net });
+    await h.track(client, ch.account_id, 'market_buy', { kind: saleKind, drug: l.good_id, qty: n, paid: gross });
+    bus.emit('streets', { type: 'market_sale', kind: saleKind });
+    return {
+      ok: true,
+      bought,
+      boughtName,
+      listingKind: saleKind,
+      kindName,
+      qty: n,
+      ...(isPrecursor ? { precursorBonusReady: true } : { contrabandBookAdded: n * 2500 }),
+      paid: gross,
+      remaining: left,
+    };
+  }
   if (l.kind !== 'good') throw new GameError('not_for_sale', "That's a buy-order — fill it at the dock, you don't buy it.");
   if (ch.loc !== l.district) throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
   const want = Math.max(1, Math.floor(Number(qty) || Number(l.qty)));
@@ -297,6 +392,12 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
     }
     await client.query("UPDATE market_listings SET qty=0, status='cancelled' WHERE id=$1", [listingId]);
     return { ok: true, cancelled: l.id, refunded: remaining, awaiting: Number(l.filled_qty), good: l.good_id };
+  } else if (l.kind === 'precursor') {
+    h.owned.makings[l.good_id] = (h.owned.makings[l.good_id] || 0) + Number(l.qty);
+  } else if (l.kind === 'contraband') {
+    const nextBook = Math.floor(Number(ch.contraband || 0)) + Number(l.qty) * 2500;
+    ch.contraband = nextBook;
+    await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, nextBook]);
   } else {
     const back = (h.owned.cargo[l.good_id] || 0) + Number(l.qty);
     if (cargoCount(h.owned.cargo) + Number(l.qty) > trunkCap(h))
@@ -307,7 +408,7 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
   await client.query("UPDATE market_listings SET status='cancelled', bid=NULL, bidder=NULL WHERE id=$1", [listingId]);
   const cn = l.kind === 'car' ? (await client.query('SELECT model_id FROM cars WHERE id=$1', [l.car_id])).rows[0] : null;
   return { ok: true, cancelled: l.id,
-    ...(l.kind === 'good' ? { good: l.good_id, qty: Number(l.qty) }
+    ...(l.kind === 'good' || l.kind === 'precursor' || l.kind === 'contraband' ? { good: l.good_id, kind: l.kind, qty: Number(l.qty) }
       : { car: l.car_id, carName: cn ? (carOf(cn.model_id)?.name || cn.model_id) : null }) };
 }
 
@@ -332,6 +433,8 @@ export async function marketBoard(pool: DomainValue) {
         reserveMet: l.reserve == null ? null : (l.bid != null && Number(l.bid) >= Number(l.reserve)),
       } : {}),
       ...(l.kind === 'good' ? { good: l.good_id, qty: Number(l.qty), unitPrice: Number(l.price), district: l.district } : {}),
+      ...(l.kind === 'precursor' ? { drug: l.good_id, drugName: drugOf(l.good_id)?.name || l.good_id, qty: Number(l.qty), unitPrice: Number(l.price), district: l.district } : {}),
+      ...(l.kind === 'contraband' ? { lotBookValue: 2500, qty: Number(l.qty), unitPrice: Number(l.price), district: l.district } : {}),
       ...(l.kind === 'order' ? { good: l.good_id, wanted: Math.max(0, Number(l.qty)), reserved: 0, unitPrice: Number(l.price), district: l.district } : {}),
       expiresAt: new Date(l.expires_at).toISOString(),
       expiresSeconds: Math.max(0, Math.ceil((new Date(l.expires_at).getTime() - Date.now()) / 1000)),
@@ -394,7 +497,7 @@ export function marketAvailability(ch: CharacterRecord, h: DomainValue = {}, boa
   const canCancel = exact?.canCancel ?? (!jailed(ch) && ownRows.some((row: DomainValue) => {
     if (row.depot_id) return false;
     if (!['live', 'expired'].includes(row.status)) return false;
-    if (row.kind === 'order') return true;
+    if (row.kind === 'order' || row.kind === 'precursor' || row.kind === 'contraband') return true;
     if (row.kind === 'good') return load + Number(row.qty || 0) <= trunkCap(h);
     if (row.kind !== 'car') return false;
     const bidder = row.bidder != null;

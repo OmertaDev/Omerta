@@ -405,7 +405,7 @@ export const labModuleCost = (modId: DomainValue, curLevel: DomainValue, labIdx:
 };
 export const M3: DomainValue = {
   GANG_FOUND_COST: 25000, GANG_FOUND_LEVEL: 5, GANG_MAX_MEMBERS: 20, TRIBUTE_MIN: 100,
-  WAR_COST: 10000, WAR_MS: 30*60*1000, WAR_SPOILS: 0.20,      // §5.5 (30 min pending design call, spec §9)
+  WAR_COST: 10000, WAR_MS: 30*60*1000, WAR_CAMPAIGN_MS: 12*3600*1000, WAR_SPOILS: 0.20,      // §5.5 (30 min skirmish, 12h campaign)
   WAR_COST_BPS: 200,                                          // 2% of the target family's treasury, floored at WAR_COST
   SEIZE_BASE: 30000, SEIZE_OUTBID: 1.5,
   JUMP_ENERGY: 25, JUMP_AMMO: 5, JUMP_MIN_HEALTH: 20, JUMP_HOSP_MS: 3*60*1000, JUMP_STEAL_CAP: 25000,
@@ -2278,7 +2278,20 @@ export const MEGAPROJECT = {
     { at: 5000000000,    name: 'The Founder' },
   ],
 };
-export const megaMonumentAt = (seq: DomainValue) => MEGAPROJECT.MONUMENTS[seq] || null;
+export const megaMonumentAt = (seq: DomainValue): DomainValue => {
+  const s = Number(seq);
+  if (!Number.isInteger(s) || s < 0) return null;
+  const len = MEGAPROJECT.MONUMENTS.length;
+  if (s < len) return MEGAPROJECT.MONUMENTS[s] || null;
+  const epoch = Math.floor(s / len) + 1;
+  const base = MEGAPROJECT.MONUMENTS[s % len];
+  return {
+    ...base,
+    name: `${base.name} — Epoch ${epoch}`,
+    target: Math.round(base.target * Math.pow(1.5, epoch - 1)),
+    epoch,
+  };
+};
 export const megaTierOf = (rank: DomainValue) => (MEGAPROJECT.TIERS.find((t: DomainValue) => rank <= t.rank) || MEGAPROJECT.TIERS[MEGAPROJECT.TIERS.length - 1]).title;
 export const builderRankOf = (built = 0) => {
   const b = Number(built) || 0;
