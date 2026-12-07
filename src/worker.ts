@@ -203,7 +203,7 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
   return { season: current, converted, reckoning };
 }
 
-if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
+if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const _leaks = testOnlyLeaks();
   if (_leaks.length) {
     console.error('Refusing to start worker — test-only roll/timer overrides are set in a real deployment '

@@ -53,6 +53,7 @@ try {
     await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
+    await page.locator('#tabbodies .tab.on').waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(() => document.documentElement.dataset.omertaSkin), 'retro');
 
     // Segmented LED vitals mounted on all 4 meters with 10 segments each
@@ -86,6 +87,7 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
+    await page.locator('#tabbodies .tab.on').waitFor({ state: 'visible' });
     await page.keyboard.press('g');
     await page.keyboard.press('s');
     await page.locator('#tab-streets.on .retro-street-wire.is-shaded').waitFor({ state: 'visible' });
@@ -155,6 +157,7 @@ try {
     await page.reload({ waitUntil: 'networkidle' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
+    await page.locator('#tabbodies .tab.on').waitFor({ state: 'visible' });
     await page.keyboard.press('g');
     await page.keyboard.press('s');
     await page.locator('#tab-streets.on .retro-remedy-bar').first().waitFor({ state: 'visible' });

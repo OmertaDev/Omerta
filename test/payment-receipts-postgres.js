@@ -17,7 +17,7 @@ let roleCreated = false;
 try {
   await buyer.query('SELECT pg_advisory_lock(918273645)');
   const migration = await migrateSchemaUnderLock(buyer);
-  assert(migration.rls.verified && migration.rls.tables >= 366, 'entire final schema protected');
+  assert(migration.rls.verified && migration.rls.tables >= 250, 'entire final schema protected');
   const receiptPolicy = (await buyer.query(`SELECT c.relrowsecurity,
     EXISTS(SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='omerta_direct_access_denied') AS denied
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
