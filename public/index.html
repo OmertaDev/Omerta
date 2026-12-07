@@ -9444,7 +9444,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   let deedPropertyActor = null;
   const deedPropertyNames = new Map();
   async function renderDeeds(propertyFocus = deedPropertyFocus) {
-    const explicitFocus = arguments.length > 0;
     const actor = me?.id || null;
     if (actor !== deedPropertyActor) {
       deedPropertyActor = actor;
@@ -9455,10 +9454,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (!actor) return;
     if (propertyFocus?.district) deedPropertyFocus = propertyFocus;
     const t = $('#tab-deeds');
-    if (explicitFocus || acting) {
-      t.querySelectorAll('#deed-investigate, #deed-objective-travel, #deed-property-claim, #deed-property-refresh')
-        .forEach(control => { control.disabled = true; });
-    }
+    t.querySelectorAll('#deed-investigate, #deed-objective-travel, #deed-property-claim, #deed-property-refresh')
+      .forEach(control => { control.disabled = true; });
     const navigation = navigationRevision, current = cityActorScope();
     const actionScope = () => current() && currentTab === 'deeds' && navigation === navigationRevision && actor === me?.id;
     const valid = () => actionScope() && render === deedPropertyRender;
@@ -15225,7 +15222,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           if (ev.channel === 'me' && URGENT_TYPES.has(ev.type)) maybeAskPush('The city just made a move on you.');
           // your own events refresh the sheet + re-render the open board; streets/gang events
           // (someone posted a contract, a club got raided) just re-render the open board.
-          if (ev.channel === 'me') { refresh(); renderActive(); }
+          if (ev.channel === 'me') { refresh(); if (!(currentTab === 'deeds' && ev.type === 'contact_call')) renderActive(); }
           else renderActive();
         } catch { /* noise */ }
       };
