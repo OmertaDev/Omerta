@@ -31,25 +31,21 @@ export const commissionStandingOf = (
 
 export async function seatedGangs(db: Queryable) {
   const rows = (await db.query(
-    `SELECT id, name, tag, season_tribute, season_wars,
-            (season_tribute + 10000 * season_wars)::text AS raw_standing
-       FROM gangs
-      WHERE NOT npc_flag`,
+    `SELECT g.id, g.name, g.tag, g.season_tribute, g.season_wars,
+            (g.season_tribute + 10000 * g.season_wars)::text AS raw_standing,
+            (SELECT COUNT(*) FROM districts d WHERE d.holder_gang = g.id) AS districts_held,
+            (SELECT COUNT(*) FROM sov_structures s WHERE s.gang_id = g.id) AS strongholds_held
+       FROM gangs g
+      WHERE NOT g.npc_flag`,
   )).rows;
-  const distRows = (await db.query(
-    'SELECT holder_gang, COUNT(*) AS c FROM districts WHERE holder_gang IS NOT NULL GROUP BY holder_gang',
-  )).rows;
-  const sovRows = (await db.query(
-    'SELECT gang_id, COUNT(*) AS c FROM sov_structures GROUP BY gang_id',
-  )).rows;
-  const distMap: Record<string, number> = Object.fromEntries(distRows.map((r: DomainValue) => [String(r.holder_gang), Number(r.c)]));
-  const sovMap: Record<string, number> = Object.fromEntries(sovRows.map((r: DomainValue) => [String(r.gang_id), Number(r.c)]));
   return rows
     .map((r: DomainValue) => {
-      const districts = distMap[String(r.id)] || 0;
-      const strongholds = sovMap[String(r.id)] || 0;
-      const rawStanding = String(r.raw_standing ?? '0').replace(/\..*$/, '');
-      const standing = commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds);
+      const districts = Number(r.districts_held || 0);
+      const strongholds = Number(r.strongholds_held || 0);
+      const rawStanding = String(r.raw_standing ?? r.standing ?? '0').replace(/\..*$/, '');
+      const standing = r.season_tribute === undefined && r.standing !== undefined
+        ? Number(r.standing)
+        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds);
       return {
         id: r.id,
         name: r.name,

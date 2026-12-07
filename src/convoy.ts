@@ -666,7 +666,11 @@ async function topWeek(pool: DbPool, kind: DomainValue) {
 
 export async function convoyBoard(pool: DomainValue, characterId: DomainValue, actor: DomainValue = null) {
   const rows = (await pool.query(
-    `SELECT c.*, ch.name AS owner FROM convoys c JOIN characters ch ON ch.id = c.owner_character
+    `SELECT c.*, ch.name AS owner,
+            ct.cargo_kind, ct.drug_id, ct.drug_qty, ct.drug_quality, ct.escort_reward, ct.escort_id
+       FROM convoys c
+       JOIN characters ch ON ch.id = c.owner_character
+       LEFT JOIN convoy_contracts ct ON ct.convoy_id = c.id
       WHERE c.status='transit' AND NOT c.is_npc ORDER BY c.arrives_at ASC LIMIT 30`)).rows;
   const npc = (await pool.query(
     "SELECT * FROM convoys WHERE is_npc AND status='transit' ORDER BY arrives_at ASC LIMIT 30")).rows;
@@ -684,21 +688,18 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
     `SELECT ca.convoy_id FROM convoy_ambushes ca
        JOIN convoys c ON c.id=ca.convoy_id AND c.status='transit'
       WHERE ca.character_id=$1`, [characterId])).rows.map((r: DomainValue) => r.convoy_id) : []);
-  const contracts = (await pool.query('SELECT * FROM convoy_contracts')).rows;
-  const contractByConvoy: DomainRow = Object.fromEntries(contracts.map((r: DomainValue) => [r.convoy_id, r]));
   const byConvoy: DomainRow = {};
   for (const r of cargo) (byConvoy[r.convoy_id] = byConvoy[r.convoy_id] || []).push(r);
   const mapConvoy = (c: DomainValue, owner: DomainValue) => {
-    const ct = contractByConvoy[c.id] || null;
-    const estVal = ct?.cargo_kind === 'stash'
-      ? Math.floor((drugOf(ct.drug_id)?.base || 120) * (Number(ct.drug_quality || 100) / 100) * Number(ct.drug_qty || 0))
+    const estVal = c.cargo_kind === 'stash'
+      ? Math.floor((drugOf(c.drug_id)?.base || 120) * (Number(c.drug_quality || 100) / 100) * Number(c.drug_qty || 0))
       : manifestValue(byConvoy[c.id] || [], c.destination);
     return {
       id: c.id, owner, npc: !!c.is_npc, from: c.origin, to: c.destination,
-      cargoKind: ct?.cargo_kind || 'goods',
+      cargoKind: c.cargo_kind || 'goods',
       band: valueBand(estVal),
-      escortReward: Number(ct?.escort_reward || 0),
-      escortOpen: Number(ct?.escort_reward || 0) > 0 && !ct?.escort_id && !arrived(c),
+      escortReward: Number(c.escort_reward || 0),
+      escortOpen: Number(c.escort_reward || 0) > 0 && !c.escort_id && !arrived(c),
       ambushed: c.ambushed, ambushes: Number(c.ambushes || 0), ambushesLeft: Math.max(0, CONVOY.MAX_AMBUSHES - Number(c.ambushes || 0)),
       canAmbush: actorCanAmbush && c.owner_character !== characterId && (!c.owner_gang || c.owner_gang !== myGang)
         && !arrived(c) && Number(c.ambushes || 0) < CONVOY.MAX_AMBUSHES && !tried.has(c.id),

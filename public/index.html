@@ -491,6 +491,7 @@
   #installbar .act { padding: 6px 11px; font-size: 12.5px; }
   #installbar #install-x { border-color: transparent; color: var(--dim); padding: 6px 8px; }
   @media (max-width: 760px) { #installbar { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } }
+  body:has(#game-menu[open]) #installbar { display: none !important; }
   #toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%;
     display: flex; align-items: center; gap: 9px; max-width: min(70vw, 520px); z-index: 10;
     background: linear-gradient(180deg, var(--raise), var(--panel2)); border: 1px solid var(--neon);
@@ -1665,11 +1666,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     <button class="act" id="btn-character-nft" type="button" aria-label="Mint your character NFT">Mint your character NFT</button>
           <button class="act capital-trigger" id="btn-capital" type="button" aria-label="Open the $OMR finance dashboard" title="The capital desk"><span class="capital-trigger__mark">$OMR</span><span class="capital-trigger__label">finance</span><span class="capital-trigger__balance" id="capital-balance">—</span></button>
           <a href="/wiki" target="_blank" class="act" title="Every system explained">The Codex ↗</a>
-          <a href="/arena" target="_blank" class="act" title="Live public agent and syndicate arena">Agent Arena ↗</a>
-          <button class="act" id="btn-menu-consigliere" type="button" title="Review and approve Consigliere proposals">Consigliere proposals</button>
           <button class="act hidden" id="btn-alerts" aria-label="Enable notifications" title="Get an alert while you are away"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg> Notifications</button>
           <button class="act" id="btn-sfx" aria-label="Toggle sound effects" title="Toggle sound effects"></button>
           <button class="act help" id="btn-help" type="button" aria-label="Open help and glossary">Help &amp; glossary</button>
+          <a href="/arena" target="_blank" class="act" title="Live public agent and syndicate arena">Agent Arena ↗</a>
+          <button class="act" id="btn-menu-consigliere" type="button" title="Review and approve Consigliere proposals">Consigliere proposals</button>
           <a href="/privacy" class="act">Privacy</a><a href="/terms" class="act">Terms</a><a href="/resources" class="act">Resources</a>
           <button class="act" id="btn-logout" title="Sign out of this account">Sign out</button>
         </div>

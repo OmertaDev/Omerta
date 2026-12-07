@@ -770,7 +770,7 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
   }
   if (hospitalized(ch)) return out;
   const lvl = levelOf(Number(ch.respect));
-  if ((lvl >= 8 || cash + Number(ch.bank || 0) >= 20000) && !acct?.will_beneficiary) {
+  if ((lvl >= 8 || cash + Number(ch.bank || 0) >= 20000) && !ch.will_business_kind) {
     out.push(valued({
       id: 'syndicate:will:trust', kind: 'empire_growth', label: 'Seal Family Trust Underworld Will',
       method: 'POST', path: '/v1/syndicate/will', body: { kind: 'trust' }, executable: true,
@@ -788,7 +788,7 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
       basis: 'Zero-nerve solo Score on an 8-hour cooldown.' }));
   }
   const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
-  if ((cash >= reserve || Number(ch.nerve) > 0) && Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
+  if ((cash >= reserve || Number(ch.nerve) <= 0) && Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
     const stat = ['cunning', 'speed', 'muscle'].sort((a: DomainValue, b: DomainValue) => Number(ch[a] || 0) - Number(ch[b] || 0))[0];
     out.push(valued({
       id: `gym:train:${stat}`, kind: 'gym_train', label: `Train ${stat} at the gym`,
@@ -800,7 +800,7 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
   const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(acct, 'garage');
   const cars = owned?.cars || [];
   const boostCool = ch.gta_at ? coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS) : 0;
-  if ((cash >= reserve || Number(ch.nerve) > 0) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
+  if ((cash >= reserve || Number(ch.nerve) <= 0) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
     out.push(valued({
       id: 'garage:boost', kind: 'garage_manage', label: 'Boost a car for the garage',
       method: 'POST', path: '/v1/garage/boost', body: {}, executable: true,

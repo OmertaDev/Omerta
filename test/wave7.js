@@ -398,6 +398,10 @@ try {
   const turnRes = await req('GET', '/v1/agent/turn', brokeAgent.token);
   assert.equal(turnRes.status, 200);
   assert(turnRes.json.actions.some((a) => a.executable === true), 'Cash-poor below-reserve agent still receives executable 0-cost actions');
+  await pool.query('UPDATE characters SET nerve = 0, energy = 100 WHERE id = $1', [brokeAgent.character.id]);
+  const zeroNerveTurn = await req('GET', '/v1/agent/turn', brokeAgent.token);
+  assert.equal(zeroNerveTurn.status, 200);
+  assert(zeroNerveTurn.json.actions.some((a) => a.executable === true && (a.kind === 'gym_train' || a.kind === 'garage_manage')), '0-nerve below-reserve agent recovers via gym/boost instead of stalling');
 
   const inv = await runLedgerInvariants(pool, { alert: false });
   const failed = (inv.checks || []).filter((c) => !c.ok);

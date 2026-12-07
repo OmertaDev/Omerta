@@ -121,9 +121,8 @@ export async function favorBoard(ch: CharacterRecord, client: Queryable, h: Doma
         AND (ct.owner_account IS NOT NULL OR pf.favor_id IS NOT NULL)
       ORDER BY f.pay DESC LIMIT 40`, [acct, ch.id])).rows;
   const mine = (await client.query(
-    `SELECT f.*, pf.favor_id AS public_id FROM favors f
-       LEFT JOIN public_favors pf ON pf.favor_id = f.id
-      WHERE f.poster_character=$1 AND f.status='open' ORDER BY f.posted_at DESC`, [ch.id])).rows;
+    `SELECT *, (SELECT favor_id FROM public_favors pf WHERE pf.favor_id = favors.id) AS public_id
+       FROM favors WHERE poster_character=$1 AND status='open' ORDER BY posted_at DESC`, [ch.id])).rows;
   const shape = (f: DomainValue) => ({
     id: f.id, good: f.good_id, qty: Number(f.qty), pay: Number(f.pay), district: f.district,
     districtName: districtName(f.district), note: f.note || null, public: Boolean(f.public_id),
