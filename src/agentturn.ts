@@ -704,7 +704,15 @@ function organizationPlans(board: DomainValue, ch: CharacterRecord, policy: Doma
   };
 }
 
-async function progressionActions(db: Queryable, ch: CharacterRecord, owned: OwnedState, policy: DomainValue, acct: DomainValue = null, sheet: DomainValue = null) {
+async function progressionActions(
+  db: Queryable,
+  ch: CharacterRecord,
+  owned: OwnedState,
+  policy: DomainValue,
+  acct: DomainValue = null,
+  sheet: DomainValue = null,
+  hasTimedLoop = false,
+) {
   const out: DomainValue[] = [];
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cash = Number(ch.cash || 0);
@@ -787,8 +795,9 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
     }, { cash: estScore * 0.75, respect: 3, confidence: 0.75,
       basis: 'Zero-nerve solo Score on an 8-hour cooldown.' }));
   }
+  const brokeZeroNerve = cash <= 0 && Number(ch.bank || 0) <= 0 && Number(ch.nerve) <= 0 && !owned?.batch && !hasTimedLoop;
   const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
-  if ((cash >= reserve || Number(ch.nerve) <= 0) && Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
+  if ((cash >= reserve || brokeZeroNerve) && Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
     const stat = ['cunning', 'speed', 'muscle'].sort((a: DomainValue, b: DomainValue) => Number(ch[a] || 0) - Number(ch[b] || 0))[0];
     out.push(valued({
       id: `gym:train:${stat}`, kind: 'gym_train', label: `Train ${stat} at the gym`,
@@ -800,7 +809,7 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
   const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(acct, 'garage');
   const cars = owned?.cars || [];
   const boostCool = ch.gta_at ? coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS) : 0;
-  if ((cash >= reserve || Number(ch.nerve) <= 0) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
+  if ((cash >= reserve || brokeZeroNerve) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
     out.push(valued({
       id: 'garage:boost', kind: 'garage_manage', label: 'Boost a car for the garage',
       method: 'POST', path: '/v1/garage/boost', body: {}, executable: true,
@@ -1468,7 +1477,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     unclaimedCityIntelCount: tactics?.unclaimedCityIntelCount || 0,
     cargo: owned?.cargo || {},
   });
-  const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet);
+  const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
+  const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop);
   const actions = rankActions([...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, crime]
