@@ -126,7 +126,7 @@ try {
     'playerIntelBoard projects locked-up NPC jailbirds on the public blotter');
 
   const richResidents = (await pool.query(
-    'SELECT * FROM characters WHERE is_npc AND alive AND (jail_until IS NULL OR jail_until < now()) ORDER BY (cash - COALESCE(seed_cash, 0) * 0.6) DESC, cash DESC LIMIT 4',
+    'SELECT * FROM characters WHERE is_npc AND alive AND (jail_until IS NULL OR jail_until < now()) ORDER BY cash DESC LIMIT 6',
   )).rows;
   assert(richResidents.length >= 1, 'active NPC resident exists');
   const npcClient = await pool.connect();
