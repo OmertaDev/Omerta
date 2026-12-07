@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE PEN — the prison meta-game (design omerta-the-pen-design.md). Turns `jail_until` dead time
 import crypto from 'node:crypto';
 import { GameError, bus, bumpMastery } from './game.ts';
-import { PEN, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, effStat, witproActive,
+import { PEN, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, effStat, activeGearOf, witproActive,
          yardEventOf, yardEventById, dayOf, yardCharacterOf, MASTERY, disciplineLvlOf, usd , coolLeft, coolWait } from './rules.ts';
 import { trainDiscipline, addXp } from './regimen.ts';
 import { runEstate, claimBounty, npcHit } from './social.ts';
@@ -211,10 +211,20 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
   const held = await contrabandOf(client, ch.id);
   if (!(held.cutkit > 0)) throw new GameError('no_kit', 'You need a hacksaw and rope — see the guard at the commissary.');
   if (Number(ch.energy) < PEN.BREAK_ENERGY) throw new GameError('energy', `Going over the wall takes ${PEN.BREAK_ENERGY} energy.`);
+  const remainingJailSec = jailSecondsLeft(ch);
   ch.energy = Number(ch.energy) - PEN.BREAK_ENERGY;
   await setContraband(client, ch.id, 'cutkit', held.cutkit - 1); // the kit is spent whether you make it or not
-  const p = process.env.PEN_BREAK_P != null ? Number(process.env.PEN_BREAK_P)
-    : Math.max(0.05, Math.min(0.9, PEN.BREAK_P + (ev.shankAdd || 0)));
+  let p: number;
+  if (process.env.PEN_BREAK_P != null) {
+    p = Number(process.env.PEN_BREAK_P);
+  } else {
+    const equippedGear = Array.isArray(h?.owned?.equippedGear) ? h.owned.equippedGear : activeGearOf(h?.owned?.gear || [], ch.gear_loadout, 3);
+    const cun = effStat(Number(ch.cunning || 0), 'cunning', h?.owned?.assets || [], equippedGear);
+    const spd = effStat(Number(ch.speed || 0), 'speed', h?.owned?.assets || [], equippedGear);
+    const cov = await factionCover(client, ch);
+    const statEdge = Math.min(0.20, Math.max(0, (cun + spd - 10) * 0.002));
+    p = Math.max(0.05, Math.min(0.9, PEN.BREAK_P + (ev.shankAdd || 0) + statEdge + cov.cover * 0.5));
+  }
   const roll = Math.random();
   const made = roll < p;
   await h.rngLog(client, ch.id, 'pen:break', roll, made ? 'over the wall' : 'caught at the fence');
@@ -229,12 +239,15 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
       holeSeconds: Math.max(0, Math.ceil((new Date(ch.hole_until).getTime() - Date.now()) / 1000)), sentenceSeconds: jailSecondsLeft(ch) };
   }
   ch.jail_until = null;
-  const fug = Date.now() + PEN.FUGITIVE_MS;
+  const wantedMs = process.env.PEN_BREAK_P != null
+    ? PEN.FUGITIVE_MS
+    : Math.min(PEN.FUGITIVE_MS, Math.max(30 * 60 * 1000, remainingJailSec * 12 * 1000));
+  const fug = Date.now() + wantedMs;
   ch.wanted_until = new Date(Math.max(fug, ch.wanted_until ? new Date(ch.wanted_until).getTime() : 0));
-  await h.notify(client, ch.id, 'escaped', { wantedHours: Math.round(PEN.FUGITIVE_MS / 3600000) });
+  await h.notify(client, ch.id, 'escaped', { wantedHours: Math.max(1, Math.round(wantedMs / 3600000)) });
   bus.emit('streets', { type: 'escape', who: ch.name });
   await h.track(client, ch.account_id, 'pen_break', { made: true });
-  return { ok: true, escaped: true, wantedSeconds: Math.ceil(PEN.FUGITIVE_MS / 1000) };
+  return { ok: true, escaped: true, wantedSeconds: Math.ceil(wantedMs / 1000) };
 }
 
 // ── STEP FOUR — THE CO-OP BREAKOUT (the crew-heist pattern, inside) ──
@@ -479,8 +492,10 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
   await client.query('UPDATE characters SET shank_at=$2 WHERE id=$1', [ch.id, shankUntil]);
   ch.shank_at = shankUntil;
   await setContraband(client, ch.id, 'shiv', held.shiv - 1); // the shiv is spent whether it lands or not
-  const km = effStat(Number(ch.muscle), 'muscle', h.owned.assets || [], h.owned.gear || []);
-  const vm = effStat(Number(victim.muscle), 'muscle', h.victimOwned.assets || [], h.victimOwned.gear || []);
+  const myEquipped = Array.isArray(h.owned.equippedGear) ? h.owned.equippedGear : activeGearOf(h.owned.gear || [], ch.gear_loadout, 3);
+  const vicEquipped = Array.isArray(h.victimOwned.equippedGear) ? h.victimOwned.equippedGear : activeGearOf(h.victimOwned.gear || [], victim.gear_loadout, 3);
+  const km = effStat(Number(ch.muscle), 'muscle', h.owned.assets || [], myEquipped);
+  const vm = effStat(Number(victim.muscle), 'muscle', h.victimOwned.assets || [], vicEquipped);
   const cov = await factionCover(client, victim);
   const p = process.env.SHANK_P != null ? Number(process.env.SHANK_P)
     : Math.max(PEN.SHANK_MIN, Math.min(PEN.SHANK_MAX, PEN.SHANK_BASE + (km - vm) / PEN.SHANK_SCALE + (ev.shankAdd || 0) - cov.cover)); // a riot makes blood cheap; a crew makes it dear

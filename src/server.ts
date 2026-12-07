@@ -1401,6 +1401,8 @@ export async function buildServer() {
     E.salvageGarageCar(pool, req.user.sub, req.params.carId, req.headers['idempotency-key']));
   app.post('/v1/garage/:carId/getaway', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.stageGetawayCar(ch, req.params.carId, client, h)));
+  app.post('/v1/garage/:carId/armor-kit', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.applyChassisArmorKit(ch, req.params.carId, client, h)));
   app.delete('/v1/garage/getaway', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => E.clearGetawayCar(ch, client)));
 
@@ -1457,6 +1459,11 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.claimRewards(ch, client, h)));
   app.post('/v1/gear/:id/mint', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.mintGear(ch, req.params.id, client, h)));
+  app.post('/v1/gear/loadout', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      E.setGearLoadout(ch, { gearIds: req.body?.gearIds, auto: req.body?.auto }, client, h)));
+  app.post('/v1/gear/:id/craft', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.craftSalvageGear(ch, req.params.id, client, h)));
 
   // ── M3: armory (§5.2) ──
   app.post('/v1/armory/gun/:id/buy', { preHandler: auth }, async (req: DomainValue) =>
@@ -1811,6 +1818,10 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.cancelB2bOrder(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/specialize', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.specializeBusiness(ch, req.params.id, req.body?.spec, client, h)));
+  app.post('/v1/business/:id/relocate', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.relocateBusiness(ch, req.params.id, req.body?.district, client, h)));
+  app.post('/v1/business/:id/defiance', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.setBusinessDefiance(ch, req.params.id, req.body?.refuse, client, h)));
   app.post('/v1/business/:id/takeover', { preHandler: auth }, async (req: DomainValue) => {
     const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
     if (!owner) throw new G.GameError('bad_business', 'No such front.');
@@ -1851,6 +1862,15 @@ export async function buildServer() {
   app.get('/v1/commission/ordinances', { preHandler: auth }, async () => Commission.ordinanceBoard(pool));
   app.post('/v1/commission/ordinances/vote', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castOrdinanceVote(ch, req.body?.ordinance, client, h)));
+  app.get('/v1/commission/lobby', { preHandler: auth }, async () => Commission.lobbyBoard(pool));
+  app.post('/v1/commission/lobby', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Commission.postLobbyPot(ch, {
+        motionKind: req.body?.motionKind,
+        motionId: req.body?.motionId,
+        amount: req.body?.amount,
+        fromTreasury: req.body?.fromTreasury,
+      }, client, h)));
 
   app.get('/v1/skills', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.skillsBoard(ch, h)));
@@ -1859,11 +1879,11 @@ export async function buildServer() {
   app.post('/v1/mastery/trait/:trackId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.chooseTrait(ch, req.params.trackId, req.body?.trait, client, h)));
   app.post('/v1/skills/respec', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.respecSkills(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.respecSkills(ch, client, h, { currency: req.body?.currency })));
   app.post('/v1/skills/active/:ability', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.useActive(ch, req.params.ability, client, h)));
   app.post('/v1/skills/respec/:id', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.respecOne(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.respecOne(ch, req.params.id, client, h, { currency: req.body?.currency })));
   app.post('/v1/skills/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.learnSkill(ch, req.params.id, client, h)));
 
@@ -2010,11 +2030,20 @@ export async function buildServer() {
   app.get('/v1/syndicate/retainers', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.retainerBoard(pool, req.user.sub));
   app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req: DomainValue) => {
-    const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.postAgentRetainer(ch, req.body || {}, client, h));
+    const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Syndicate.postAgentRetainer(ch, {
+        ...(req.body || {}),
+        duty: req.body?.duty,
+        district: req.body?.district,
+        reward: req.body?.reward,
+        batches: req.body?.batches,
+        targetAgent: req.body?.targetAgent,
+      }, client, h));
     if (res?.ok && res?.id) {
       await Syndicate.emitAgentWakeup(pool, {
+        accountId: res.targetAgentAccount || null,
         topic: 'retainer.opened',
-        payload: { retainerId: res.id, duty: res.dutyId, district: res.districtId, reward: res.reward, batches: res.batches },
+        payload: { retainerId: res.id, duty: res.dutyId, district: res.districtId, reward: res.reward, batches: res.batches, directed: Boolean(res.targetAgentAccount) },
       }, G.bus).catch(() => {});
     }
     return res;
@@ -2023,6 +2052,20 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
   app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, req.params.id, client, h)));
+  app.get('/v1/syndicate/directives', { preHandler: auth }, async (req: DomainValue) =>
+    Syndicate.capoDirectivesBoard(pool, req.user.sub));
+  app.post('/v1/syndicate/directives', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Syndicate.setCapoDirectives(ch, {
+        ...(req.body || {}),
+        autoSafeRounds: req.body?.autoSafeRounds,
+        minRoundsTake: req.body?.minRoundsTake,
+        autoPadUpkeep: req.body?.autoPadUpkeep,
+        autoRepayMarker: req.body?.autoRepayMarker,
+        preferredDistrict: req.body?.preferredDistrict,
+        priorityLoop: req.body?.priorityLoop,
+        dailySpendCap: req.body?.dailySpendCap,
+      }, client, h)));
   app.get('/v1/syndicate/rico', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.ricoBoard(pool, req.user.sub));
   app.post('/v1/syndicate/rico/clear', { preHandler: auth }, async (req: DomainValue) =>
@@ -2344,6 +2387,23 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.peekContracts(ch, client, h)));
   app.post('/v1/contracts/:targetId/:kind/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.cancelBounty(ch, req.params.targetId, req.params.kind, client, h)));
+  app.post('/v1/contracts/:kind/buyout', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.buyoutContract(ch, req.params.kind, client, h)));
+  app.get('/v1/contracts/sabotage', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.sabotageBoard(client, ch.id, h.owned?.gangId)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+  app.post('/v1/contracts/sabotage', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.postSabotageContract(ch, {
+        targetKind: req.body?.targetKind,
+        targetId: req.body?.targetId,
+        reward: req.body?.reward,
+        fromTreasury: req.body?.fromTreasury,
+      }, client, h)));
+  app.post('/v1/contracts/sabotage/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.cancelSabotageContract(ch, req.params.id, client, h)));
   app.get('/v1/opportunities', async (req: DomainValue, reply: DomainValue) => {
     if (!req.headers.authorization) {
       return opportunityBoard(pool, null, {}, { publicView: true });
@@ -2443,6 +2503,7 @@ export async function buildServer() {
         if (path.startsWith('/v1/business/b2b/') && path.endsWith('/fill')) return ok({ kind: 'b2b_fill', orderId: tail('/v1/business/b2b/').replace(/\/fill$/, '') });
         if (path.startsWith('/v1/convoy/') && path.endsWith('/escort')) return ok({ kind: 'convoy_escort', convoyId: tail('/v1/convoy/').replace(/\/escort$/, '') });
         if (path.startsWith('/v1/concessions/') && path.endsWith('/bid')) return ok({ kind: 'concession_bid', concessionId: tail('/v1/concessions/').replace(/\/bid$/, ''), amount: Number(action.body?.amount) });
+        if (path === '/v1/concessions/claim-refund') return ok({ kind: 'concession_refund' });
         if (path === '/v1/races/npc') return ok({ kind: 'race_npc', carId: String(action.body?.car || ''), tier: String(action.body?.tier || ''), nos: Boolean(action.body?.nos) });
         if (path.startsWith('/v1/favors/') && path.endsWith('/run')) return ok({ kind: 'favor_run', favorId: tail('/v1/favors/').replace(/\/run$/, '') });
         return err('unsupported_agent_action', 'Unsupported empire growth action path.');
@@ -2591,6 +2652,7 @@ export async function buildServer() {
       case 'b2b_fill': return Business.fillB2bOrder(ch, cmd.orderId, client, h);
       case 'convoy_escort': return Convoy.claimConvoyEscort(ch, cmd.convoyId, client, h);
       case 'concession_bid': return Syndicate.bidConcession(ch, cmd.concessionId, cmd.amount, client, h);
+      case 'concession_refund': return Syndicate.claimConcessionRefund(ch, client, h);
       case 'race_npc': return Races.raceNpc(ch, cmd.carId, cmd.tier, cmd.nos, client, h);
       case 'favor_run': return Favors.runFavor(ch, cmd.favorId, client, h);
       default:
@@ -2706,7 +2768,7 @@ export async function buildServer() {
   app.post('/v1/bodyguard/offer', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.offerBodyguard(ch, req.body?.price, client, h)));
   app.post('/v1/bodyguard/hire/:guardId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withTwoCharacters(pool, req.user.sub, req.params.guardId, (ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext) => S.hireBodyguard(ch, guard, client, h), { requireKnown: true }));
+    G.withTwoCharacters(pool, req.user.sub, req.params.guardId, (ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext) => S.hireBodyguard(ch, guard, client, h, { hazardBonus: req.body?.hazardBonus }), { requireKnown: true }));
   app.post('/v1/vanity/name', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.changeName(ch, req.body?.name, client, h)));
   app.post('/v1/vanity/title', { preHandler: auth }, async (req: DomainValue) =>
@@ -2828,6 +2890,14 @@ export async function buildServer() {
         ['activity', send('activity')], ['chat', send('chat')]]; // the public wire: town-wide action ticker + the troll box
       if (gm?.gang_id) subs.push([`gang:${gm.gang_id}`, privateSend('family', gm.gang_id, 'gang')]);
       if (cm?.crew_id) subs.push([`crew:${cm.crew_id}`, privateSend('crew', cm.crew_id, 'crew')]); // THE CREW ROOM — the small-group live feed
+      for (const d of DISTRICTS) {
+        subs.push([`district:${d.id}`, async (event: DomainValue) => {
+          try {
+            const cur = (await pool.query('SELECT loc FROM characters WHERE id=$1 AND alive', [me.id])).rows[0];
+            if (cur?.loc === d.id) send('district')(event);
+          } catch { /* transient DB blip: drop live frame */ }
+        }]);
+      }
       for (const [ev, fn] of subs) G.bus.on(ev, fn);
       let set = wsClients.get(accountId); if (!set) wsClients.set(accountId, set = new Set()); set.add(socket);
       wsCoverage.set(accountId, { accountId, characterId: me.id, loc: me.loc, gangId: gm?.gang_id || null,
@@ -2963,6 +3033,7 @@ export async function buildServer() {
     const ev = { type: 'chat', who: ch.name, text: body, at: Date.now() };
     if (room === 'family') G.bus.emit(`gang:${ch.gang_id}`, ev);
     else if (room === 'crew') G.bus.emit(`crew:${ch.crew_id}`, ev);
+    else if (room === 'district') G.bus.emit(`district:${ch.loc}`, { ...ev, district: ch.loc });
     else G.bus.emit('chat', ev);
     return { ok: true };
   };
@@ -3252,6 +3323,8 @@ export async function buildServer() {
     return G.withTwoCharacters(pool, req.user.sub, mark.id,
       (ch: CharacterRecord, markCh: DomainValue, client: PoolClientLike, h: ActionContext) => Secrets.exposeSecret(ch, markCh, req.params.id, client, h), { meet: false, requireKnown: true });
   });
+  app.post('/v1/secrets/:id/sell', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.sellSecretToBroker(ch, req.params.id, client, h)));
   app.get('/v1/collection', { preHandler: auth }, async (req: DomainValue) => Collection.collectionBoard(pool, req.user.sub));
   app.get('/v1/firsts', { preHandler: auth }, async (req: DomainValue) => Firsts.firstsBoard(pool, req.user.sub));
   app.get('/v1/shipment', { preHandler: auth }, async (req: DomainValue) =>
@@ -3419,6 +3492,8 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mega.giveGoods(ch, req.body?.goodId, req.body?.qty, client, h)));
   app.post('/v1/megaproject/omr', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mega.giveOmr(ch, req.body?.amount, client, h)));
+  app.post('/v1/megaproject/treasury', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mega.giveTreasury(ch, req.body?.amount, client, h)));
   // ── THE MEGAPROJECT → Tier 4 ──
 
   // ── THE DUELING LADDER (slate #5) — ranked ELO PvP on the audited casino:pvp transfer ──

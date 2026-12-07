@@ -83,9 +83,12 @@ export async function claimDrill(ch: CharacterRecord, npc: DomainValue, client: 
   const disc = h.owned.disciplines || {};
   const target = trainerDiscipline(npc, disc);
   const total = await addXp(client, ch.id, target, REGIMEN.DRILL_XP);
+  const sharpUntil = new Date(Date.now() + 6 * 3600_000);
+  await client.query('UPDATE characters SET drill_sharp_until = $2 WHERE id = $1', [ch.id, sharpUntil]);
+  ch.drill_sharp_until = sharpUntil;
   const nm = npcOf(npc)?.name || npc;
   await h.notify(client, ch.id, 'drill_done', { npc, npcName: nm, discipline: target, xp: REGIMEN.DRILL_XP });
-  return { ok: true, npc, npcName: nm, discipline: target, xp: REGIMEN.DRILL_XP, total, level: disciplineLvlOf(total) };
+  return { ok: true, npc, npcName: nm, discipline: target, xp: REGIMEN.DRILL_XP, total, level: disciplineLvlOf(total), drillSharpUntil: sharpUntil.toISOString() };
 }
 
 // ── the board: your disciplines + today's six drills with live progress ──

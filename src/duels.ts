@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 // THE DUELING LADDER (slate #5 — the ranked ELO circuit; design
 import crypto from 'crypto';
 import { GameError, notify, bumpMastery } from './game.ts';
-import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
+import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, activeGearOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
 
 const rand = (lo: DomainValue, hi: DomainValue) => lo + Math.random() * (hi - lo);
 
@@ -87,16 +87,22 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not enough pocket cash for the stake.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover that stake right now.");
 
-  const eff = (c: DomainValue, owned: OwnedState) => ['muscle', 'cunning', 'speed']
-    .reduce((s: DomainValue, st: DomainValue) => s + effStat(c[st], st, owned?.assets || [], owned?.gear || []), 0);
+  const eff = (c: DomainValue, owned: OwnedState) => {
+    const equipped = Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], c?.gear_loadout, 3);
+    return ['muscle', 'cunning', 'speed']
+      .reduce((s: DomainValue, st: DomainValue) => s + effStat(c[st], st, owned?.assets || [], equipped), 0);
+  };
+  const gunEdge = (c: DomainValue) => c?.gun
+    ? (Number(gunObjOf(c.gun)?.fp || 0) * 0.25 + Number(gunConcealOf(c.gun) || 0) * 0.5)
+    : 0;
   const myStyle = duelStyleOf(ch.duel_style), theirStyle = duelStyleOf(opponent.duel_style);
   const myEdge = myStyle && theirStyle && myStyle.beats === theirStyle.id ? DUELS.STYLE_EDGE : 1;
   const theirEdge = myStyle && theirStyle && theirStyle.beats === myStyle.id ? DUELS.STYLE_EDGE : 1;
   const marks = (owned: OwnedState) => (disciplineLvlOf(Number(owned?.disciplines?.marksmanship || 0)) - 1) * REGIMEN.DUEL_ADD;
   let mine: DomainValue, theirs: DomainValue;
   do {
-    mine = (eff(ch, h.owned) + marks(h.owned) + rand(0, DUELS.VARIANCE)) * myEdge * pathFx(ch, 'contest');       // PATHS v2 — the Ring's edge /
-    theirs = (eff(opponent, h.victimOwned) + marks(h.victimOwned) + rand(0, DUELS.VARIANCE)) * theirEdge * pathFx(opponent, 'contest'); // the Shadow's aversion
+    mine = (eff(ch, h.owned) + marks(h.owned) + gunEdge(ch) + rand(0, DUELS.VARIANCE)) * myEdge * pathFx(ch, 'contest');       // PATHS v2 — the Ring's edge /
+    theirs = (eff(opponent, h.victimOwned) + marks(h.victimOwned) + gunEdge(opponent) + rand(0, DUELS.VARIANCE)) * theirEdge * pathFx(opponent, 'contest'); // the Shadow's aversion
   } while (mine === theirs);
   const win = mine > theirs;
   const styleClash = myEdge > 1 ? 'you had the style edge' : theirEdge > 1 ? 'they had the style edge' : null;
@@ -129,7 +135,7 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   await client.query('UPDATE characters SET duel_at=$2 WHERE id=$1', [ch.id, new Date(Date.now() + cdMs)]);
   ch.duel_at = new Date(Date.now() + cdMs);
   await bumpMastery(client, win ? h : null, winner, 'wetwork', 'duel');
-  if (winner.career_path === 'ring' && levelOf(Number(winner.respect)) >= 25 && !loser.is_npc) {
+  if (winner.path === 'ring' && levelOf(Number(winner.respect)) >= 25 && !loser.is_npc) {
     const rattledUntil = new Date(Date.now() + 30 * 60 * 1000);
     await client.query(
       `INSERT INTO character_tactical_state (actor_id, rattled_until) VALUES ($1, $2)

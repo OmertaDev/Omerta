@@ -16,6 +16,7 @@ export const KNOWN_REASONS = {
     'sov:', 'campaign:', 'npc:', 'dynasty:', 'soldier:', 'secret:', 'intel:', 'megaproject:', 'duel:', 'clue:', 'hustle:',
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
     'feud:', 'concession:', 'b2b:', 'vault:',
+    'respec:', 'protection:', 'sabotage:', 'lobby:', 'war_book:', 'directive:', 'season:',
   ],
   omr: [
     'swap:', 'stake:reward', 'gear:mint:', 'vest:', 'lab:', 'cleanpapers', 'path:', 'mission:',
@@ -95,9 +96,21 @@ async function collectLedgerChecks(pool: DomainValue) {
   const worldReinforceOut = -(await sum(pool, "currency='cash' AND reason='world:reinforce'"));
   const familyTributeIn = await sum(pool, "currency='cash' AND reason='family:tribute'");
   const familyStipendOut = -(await sum(pool, "currency='cash' AND reason='family:stipend'"));
+  const protectionIn = -(await sum(pool, "currency='cash' AND reason='protection:pad'"));
+  const monumentTollIn = -(await sum(pool, "currency='cash' AND reason='megaproject:patronage'"));
+  const megaTreasuryOut = -(await sum(pool, "currency='cash' AND reason='megaproject:treasury'"));
+  const sabotageGangOut = -(await sum(pool, "currency='cash' AND reason='sabotage:gang:post'"));
+  const sabotageGangRefund = await sum(pool, "currency='cash' AND reason='sabotage:gang:refund'");
+  const lobbyGangOut = -(await sum(pool, "currency='cash' AND reason='lobby:gang:post'"));
+  const lobbyGangRefund = await sum(pool, "currency='cash' AND reason='lobby:gang:refund'");
+  const lobbyGangWin = await sum(pool, "currency='cash' AND reason='lobby:gang:pay'");
+  const seasonCharterOut = -(await sum(pool, "currency='cash' AND reason='season:charter'"));
+  const warBookPurseIn = await sum(pool, "currency='cash' AND reason='war_book:purse'");
   push('gang treasuries', treasuries,
     tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn
+    + protectionIn + monumentTollIn + lobbyGangWin + warBookPurseIn
     - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
+    - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
 
   const commissionEscrow = await one(pool, "SELECT COALESCE(SUM(deposit),0) s FROM commission_proposals WHERE status='open'");
@@ -267,6 +280,48 @@ async function collectLedgerChecks(pool: DomainValue) {
   const prRefunded = await sum(pool, "currency='cash' AND reason='port:rendezvous:refund'");
   const prDeath = -(await sum(pool, "currency='cash' AND reason='port:rendezvous:death'"));
   push('port rendezvous escrow', prEscrow, prPosted - prPaid - prTakes - prRefunded - prDeath);
+
+  // Wave 8 §10.4 escrow checks: bodyguard hazard escrows, infrastructure sabotage contracts, commission lobby pots, street deed buy offers, and parimutuel war/turf books.
+  const bgEscrow = await one(pool, 'SELECT COALESCE(SUM(bonus),0) s FROM bodyguard_escrow');
+  const bgPosted = -(await sum(pool, "currency='cash' AND reason='bodyguard:escrow:post'"));
+  const bgPaid = await sum(pool, "currency='cash' AND reason='bodyguard:escrow:pay'");
+  const bgTakes = -(await sum(pool, "currency='cash' AND reason='bodyguard:escrow:take'"));
+  const bgRefunded = await sum(pool, "currency='cash' AND reason='bodyguard:escrow:refund'");
+  const bgDeath = -(await sum(pool, "currency='cash' AND reason='bodyguard:escrow:death'"));
+  push('bodyguard hazard escrow', bgEscrow, bgPosted - bgPaid - bgTakes - bgRefunded - bgDeath);
+
+  const sabEscrow = await one(pool, "SELECT COALESCE(SUM(reward),0) s FROM sabotage_contracts WHERE status='open'");
+  const sabPosted = -(await sum(pool, "currency='cash' AND reason IN ('sabotage:post','sabotage:gang:post')"));
+  const sabPaid = await sum(pool, "currency='cash' AND reason='sabotage:pay'");
+  const sabTakes = -(await sum(pool, "currency='cash' AND reason='sabotage:take'"));
+  const sabRefunded = await sum(pool, "currency='cash' AND reason IN ('sabotage:refund','sabotage:gang:refund')");
+  const sabDeath = -(await sum(pool, "currency='cash' AND reason='sabotage:death'"));
+  push('sabotage contract escrow', sabEscrow, sabPosted - sabPaid - sabTakes - sabRefunded - sabDeath);
+
+  const lobEscrow = await one(pool, "SELECT COALESCE(SUM(amount),0) s FROM commission_lobby_pots WHERE status='open'");
+  const lobPosted = -(await sum(pool, "currency='cash' AND reason IN ('lobby:post','lobby:gang:post')"));
+  const lobPaid = await sum(pool, "currency='cash' AND reason='lobby:gang:pay'");
+  const lobTakes = -(await sum(pool, "currency='cash' AND reason='lobby:take'"));
+  const lobRefunded = await sum(pool, "currency='cash' AND reason IN ('lobby:refund','lobby:gang:refund')");
+  const lobDeath = -(await sum(pool, "currency='cash' AND reason='lobby:death'"));
+  push('commission lobby escrow', lobEscrow, lobPosted - lobPaid - lobTakes - lobRefunded - lobDeath);
+
+  const doEscrow = await one(pool, "SELECT COALESCE(SUM(amount),0) s FROM street_deed_offers WHERE status='open'");
+  const doPosted = -(await sum(pool, "currency='cash' AND reason='deed:offer:post'"));
+  const doPaid = await sum(pool, "currency='cash' AND reason='deed:offer:pay'");
+  const doTakes = -(await sum(pool, "currency='cash' AND reason='deed:offer:take'"));
+  const doRefunded = await sum(pool, "currency='cash' AND reason='deed:offer:refund'");
+  const doDeath = -(await sum(pool, "currency='cash' AND reason='deed:offer:death'"));
+  push('deed offer escrow', doEscrow, doPosted - doPaid - doTakes - doRefunded - doDeath);
+
+  const wbEscrow = await one(pool, "SELECT COALESCE(SUM(b.amount),0) s FROM war_book_bets b JOIN war_book_pools p ON p.id=b.pool_id WHERE p.status='open'");
+  const wbPosted = -(await sum(pool, "currency='cash' AND reason='war_book:bet'"));
+  const wbWins = await sum(pool, "currency='cash' AND reason='war_book:win'");
+  const wbPurse = await sum(pool, "currency='cash' AND reason='war_book:purse'");
+  const wbRefunds = await sum(pool, "currency='cash' AND reason='war_book:refund'");
+  const wbTakes = -(await sum(pool, "currency='cash' AND reason='war_book:take'"));
+  const wbDeath = -(await sum(pool, "currency='cash' AND reason='war_book:death'"));
+  push('war book escrow', wbEscrow, wbPosted - wbWins - wbPurse - wbRefunds - wbTakes - wbDeath);
 
   const contestEscrow = await one(pool, 'SELECT COALESCE(SUM(amount),0) s FROM district_bids');
   const claimStaked = -(await sum(pool, "currency='cash' AND reason='turf:claim'"));

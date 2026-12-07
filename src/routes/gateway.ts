@@ -109,6 +109,14 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       try { result = response.json(); } catch { /* ignore non-JSON */ }
       return { statusCode: response.statusCode, ...(typeof result?.error === 'string' ? { error: result.error } : {}) };
     }),
+    onPreparation: async (evt: DomainValue) => {
+      const accountId = evt?.accountId;
+      if (!accountId) return;
+      const row = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+      if (row?.id) {
+        bus.emit(`me:${row.id}`, { type: 'consigliere_proposal', ...evt });
+      }
+    },
   });
   const events = createEventGateway({ pool, bus, authorize: security.revalidate });
   const muse = createConsigliereAdapter({ gateway, capabilities: CAPABILITIES });

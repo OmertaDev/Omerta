@@ -1,5 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // WORD ON THE STREET (STREET LIFE, task #318 — founder-directed "more tasks located in each area
+import crypto from 'node:crypto';
 import { GameError, dailyCounterAdvanced, gainRespect } from './game.ts';
 import { CORNER, DISTRICTS, cornerTasksOf, dayOf , jailed, districtName } from './rules.ts';
 import { accountDailyClaims, takeBoundedAccountDailyClaim } from './accountdaily.ts';
@@ -130,6 +131,22 @@ export async function claimCorner(ch: CharacterRecord, slot: DomainValue, client
     'UPDATE corner_jobs SET claimed=true WHERE character_id=$1 AND day=$2 AND district=$3 AND slot=$4',
     [ch.id, day, ch.loc, t.slot]);
   const chain = await advanceChain(client, ch, day);
+  if (chain?.done && DISTRICTS.some((d: DomainValue) => d.id === ch.loc)) {
+    await client.query(
+      `INSERT INTO city_encounters
+         (id, owner_character_id, owner_generation, scenario_id, district, revision, status, model_json, completed_at)
+       VALUES ($1, $2, $3, $4, $5, 1, 'won', $6, $7)`,
+      [
+        crypto.randomUUID(),
+        ch.id,
+        Math.max(1, Math.floor(Number(ch.generation || 1))),
+        `${ch.loc}-patrol`,
+        ch.loc,
+        JSON.stringify({ source: 'corner_chain', district: ch.loc }),
+        new Date(),
+      ],
+    );
+  }
   const cash = CORNER.CASH + (chain?.done ? chain.cash : 0);
   const respect = CORNER.RESPECT + (chain?.done ? chain.respect : 0);
   ch.cash = Number(ch.cash) + cash;

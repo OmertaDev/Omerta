@@ -31,6 +31,15 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/deeds/buy/:sellerCharacterId', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.sellerCharacterId, (ch: CharacterRecord, seller: DomainValue, client: PoolClientLike, h: ActionContext) =>
       Deeds.buyDeed(ch, seller, client, h)));
+  app.post('/v1/deeds/offers', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Deeds.postDeedOffer(ch, { streetName: req.body?.streetName, amount: req.body?.amount }, client, h)));
+  app.post('/v1/deeds/offers/:offerId/cancel', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Deeds.cancelDeedOffer(ch, req.params.offerId, client, h)));
+  app.post('/v1/deeds/offers/:offerId/accept', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Deeds.acceptDeedOffer(ch, req.params.offerId, client, h)));
   app.get('/v1/deeds/vault/:sellerCharacterId', { preHandler: auth }, async (req: DomainValue) => {
     const rec = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       Deeds.deedVaultRecord(client, ch, req.params.sellerCharacterId));

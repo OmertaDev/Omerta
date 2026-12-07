@@ -8,7 +8,7 @@ import { testOnlyLeaks } from './preflight.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
 import { levelOf, dayOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.ts';
 import { ledger } from './game.ts';
-import { recordReckoning } from './season.ts';
+import { recordReckoning, applySeasonDecompression } from './season.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
 import { runEconomyMonitor } from './economy-monitor.ts';
 import { runVigInvariants, chainParity, fundEventPoolFromPrizes } from './vig.ts';
@@ -19,7 +19,9 @@ import { runBondInvariants, syncLpDepth, __setLpReader } from './bonds.ts';
 import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
-import { sweepExpiredBounties, huntWanted, sweepContests } from './social.ts';
+import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, settleWars, huntWanted, sweepContests } from './social.ts';
+import { sweepCapoDirectives } from './syndicate.ts';
+import { sweepExpiredDeedOffers } from './deeds.ts';
 import { sweepUncreditedFees } from './fees.ts';
 import { sweepGrandReferrals } from './game.ts';
 import { sweepSocialClaims, sweepCapoLicense } from './growth.ts';
@@ -196,9 +198,17 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
   }
   const sg = await pool.connect();
   try {
-    const gs = (await sg.query('SELECT id FROM gangs WHERE season < $1 ORDER BY id', [current])).rows;
+    await sg.query('BEGIN');
+    const gs = (await sg.query('SELECT id FROM gangs WHERE season < $1 ORDER BY id FOR UPDATE', [current])).rows;
     for (const { id } of gs)
       await sg.query('UPDATE gangs SET season_tribute=0, season_wars=0, season=$1 WHERE id=$2 AND season < $1', [current, id]);
+    if (rows.length > 0 || gs.length > 0) {
+      await applySeasonDecompression(sg, current);
+    }
+    await sg.query('COMMIT');
+  } catch (e: DomainValue) {
+    await sg.query('ROLLBACK').catch(() => {});
+    throw e;
   } finally { sg.release(); }
   return { season: current, converted, reckoning };
 }
@@ -263,6 +273,11 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     if (fy?.paid > 0) console.log(`👑 family yield: ${fy.paid} $OMR split across ${fy.families.length} famil${fy.families.length === 1 ? 'y' : 'ies'}`);
     const sw = await safe('bounty sweep', () => sweepExpiredBounties(pool));
     if (sw?.pots > 0) console.log(`📜 contracts: refunded ${sw.pots} expired pot(s) → $${sw.refunded}`);
+    await safe('bodyguard escrow sweep', () => sweepExpiredBodyguardEscrow(pool));
+    await safe('sabotage sweep', () => sweepExpiredSabotage(pool));
+    await safe('deed offer sweep', () => sweepExpiredDeedOffers(pool));
+    await safe('family pvp war settle', () => settleWars(pool));
+    await safe('capo directives', () => sweepCapoDirectives(pool));
     const fs = await safe('fee reconcile', () => sweepUncreditedFees(pool));
     if (fs?.credited > 0) console.log(`💳 fees: reconciled ${fs.credited} stranded payment(s) to linked wallets`);
     const st = await safe('store reconcile', () => sweepUncreditedStore(pool));

@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE GAMBLING DEN — player-vs-house games at the Neon Mile (design: omerta-gambling-den-design.md).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
@@ -62,28 +62,74 @@ function gateBet(ch: CharacterRecord, amount: DomainValue, min: DomainValue, max
   return amt;
 }
 
+const VELVET_PASS_COST = 1_000_000;
+const VELVET_PASS_MS = 7 * 86400 * 1000;
+const velvetPassCache = new Map<string, number>();
+
+export async function hasVelvetPass(db: Queryable, accountId: DomainValue): Promise<boolean> {
+  if (!accountId) return false;
+  const row = (await db.query('SELECT expires_at FROM casino_velvet_passes WHERE account_id=$1', [String(accountId)])).rows[0];
+  const expMs = row?.expires_at ? new Date(row.expires_at).getTime() : 0;
+  const active = expMs > Date.now();
+  if (active) velvetPassCache.set(String(accountId), expMs);
+  else velvetPassCache.delete(String(accountId));
+  return active;
+}
+
+export async function buyVelvetRopePass(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No buying into the Velvet Rope room from lockup.');
+  if (Number(ch.cash) < VELVET_PASS_COST) {
+    throw new GameError('cash', `A 7-day Velvet Rope VIP pass runs ${usd(VELVET_PASS_COST)}.`);
+  }
+  const cur = (await client.query(
+    'SELECT expires_at FROM casino_velvet_passes WHERE account_id=$1 FOR UPDATE',
+    [ch.account_id],
+  )).rows[0];
+  const baseMs = cur?.expires_at ? Math.max(Date.now(), new Date(cur.expires_at).getTime()) : Date.now();
+  const expiresAt = new Date(baseMs + VELVET_PASS_MS);
+  ch.cash = Number(ch.cash) - VELVET_PASS_COST;
+  await client.query(
+    `INSERT INTO casino_velvet_passes (account_id, expires_at, updated_at)
+     VALUES ($1, $2, now())
+     ON CONFLICT (account_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, updated_at = now()`,
+    [ch.account_id, expiresAt],
+  );
+  velvetPassCache.set(String(ch.account_id), expiresAt.getTime());
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -VELVET_PASS_COST, reason: 'casino:velvet' });
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(VELVET_PASS_COST * 0.5)]);
+  return {
+    ok: true,
+    op: 'casino_velvet',
+    active: true,
+    cost: VELVET_PASS_COST,
+    expiresAt: expiresAt.toISOString(),
+    expiresSeconds: Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000)),
+  };
+}
+
 // ── STREET CRAPS: the pass line, one call per round ──
-function tableMax(ch: CharacterRecord, h: ActionContext) {
+function tableMax(ch: CharacterRecord, h: ActionContext, velvetActive = false) {
   const seat = levelOf(Number(ch.respect)) >= CASINO.HIGH_LVL || npcTier(h, 'madame') >= 2;
-  const staked = Number(h?.acct?.staked || 0) >= ACCESS_STAKE.HIGH_OMR;
+  const staked = velvetActive || Number(h?.acct?.staked || 0) >= ACCESS_STAKE.HIGH_OMR;
   return Math.floor((seat && staked ? CASINO.HIGH_MAX : CASINO.MAX_BET) * masteryFx(h, 'gambling'));
 }
-function highRoomTerms(ch: CharacterRecord, h: ActionContext) {
+function highRoomTerms(ch: CharacterRecord, h: ActionContext, velvetActive = false) {
   const seat = levelOf(Number(ch.respect)) >= CASINO.HIGH_LVL || npcTier(h, 'madame') >= 2;
   const have = Math.floor(Number(h?.acct?.staked || 0));
-  const staked = have >= ACCESS_STAKE.HIGH_OMR;
+  const staked = velvetActive || have >= ACCESS_STAKE.HIGH_OMR;
   if (seat && staked) return null;
   return {
     text: seat
-      ? ` The high-stakes room takes ${ACCESS_STAKE.HIGH_OMR} $OMR STAKED — you hold ${have}.`
+      ? ` The high-stakes room takes ${ACCESS_STAKE.HIGH_OMR} $OMR STAKED (or a Velvet Rope VIP pass) — you hold ${have}.`
       : ` The high-stakes room seats level ${CASINO.HIGH_LVL}+ (or the Madame's velvet rope)${staked ? '' : `, holding ${ACCESS_STAKE.HIGH_OMR} $OMR staked`}.`,
     data: { needStaked: ACCESS_STAKE.HIGH_OMR, haveStaked: have, seat, staked },
   };
 }
 
 export async function playDice(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const max = tableMax(ch, h);
-  const amt = gateBet(ch, amount, CASINO.MIN_BET, max, highRoomTerms(ch, h));
+  const velvetActive = await hasVelvetPass(client, ch.account_id);
+  const max = tableMax(ch, h, velvetActive);
+  const amt = gateBet(ch, amount, CASINO.MIN_BET, max, highRoomTerms(ch, h, velvetActive));
   if (npcTier(h, 'madame') < 1) {
     if (Number(ch.nerve) < CASINO.DICE_NERVE) throw new GameError('nerve', 'Even dice take nerve.');
     ch.nerve = Number(ch.nerve) - CASINO.DICE_NERVE;
@@ -126,10 +172,14 @@ export async function playDice(ch: CharacterRecord, amount: DomainValue, client:
 }
 
 // ── BACK-ROOM DICE (PvP, runs under withTwoCharacters) ──
-export function setFadeLimit(ch: CharacterRecord, limit: DomainValue) {
+export async function setFadeLimit(ch: CharacterRecord, limit: DomainValue, client?: Queryable) {
+  const velvetActive = client
+    ? await hasVelvetPass(client, ch.account_id)
+    : (velvetPassCache.get(String(ch.account_id)) || 0) > Date.now();
+  const maxCap = velvetActive ? CASINO.HIGH_MAX : CASINO.MAX_BET;
   const v = limit == null || Number(limit) === 0 ? null : Math.floor(Number(limit));
-  if (v != null && !(v >= CASINO.MIN_BET && v <= CASINO.MAX_BET))
-    throw new GameError('limit', `Fade limits run ${usd(CASINO.MIN_BET)}–${usd(CASINO.MAX_BET)} (0 clears).`);
+  if (v != null && !(v >= CASINO.MIN_BET && v <= maxCap))
+    throw new GameError('limit', `Fade limits run ${usd(CASINO.MIN_BET)}–${usd(maxCap)} (0 clears).`);
   ch.fade_limit = v;
   return { ok: true, fadeLimit: v };
 }
@@ -211,7 +261,8 @@ async function fightResultOf(client: PoolClientLike, week: DomainValue) {
 export async function betFight(ch: CharacterRecord, side: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (levelOf(Number(ch.respect)) < CASINO.FIGHT_BET_MIN_LVL)
     throw new GameError('rookie', `The book doesn't take action from rookies — reach level ${CASINO.FIGHT_BET_MIN_LVL} first.`);
-  const amt = gateBet(ch, amount, CASINO.MIN_BET, CASINO.FIGHT_MAX);
+  const velvetActive = await hasVelvetPass(client, ch.account_id);
+  const amt = gateBet(ch, amount, CASINO.MIN_BET, velvetActive ? 50000 : CASINO.FIGHT_MAX);
   if (side !== 'a' && side !== 'b') throw new GameError('side', "Back 'a' (the favorite) or 'b' (the dog).");
   const week = weekOf();
   const existing = (await client.query('SELECT 1 FROM fight_bets WHERE character_id=$1 AND week=$2', [ch.id, week])).rows[0];
@@ -753,8 +804,9 @@ async function resolveDealer(ch: CharacterRecord, client: PoolClientLike, h: Act
 }
 
 export async function blackjackDeal(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const max = tableMax(ch, h);
-  const amt = gateBet(ch, amount, CASINO.MIN_BET, max, highRoomTerms(ch, h));
+  const velvetActive = await hasVelvetPass(client, ch.account_id);
+  const max = tableMax(ch, h, velvetActive);
+  const amt = gateBet(ch, amount, CASINO.MIN_BET, max, highRoomTerms(ch, h, velvetActive));
   if ((await client.query('SELECT 1 FROM blackjack_hands WHERE character_id=$1', [ch.id])).rows[0])
     throw new GameError('hand', "Finish the hand you're in first.");
   if (npcTier(h, 'madame') < 1) {
@@ -884,10 +936,14 @@ function dealPoker() { // a real 52-card shuffle — distinct cards matter for p
   return { a: [deck[0], deck[1]], b: [deck[2], deck[3]], board: deck.slice(4, 9) };
 }
 
-export function setPokerLimit(ch: CharacterRecord, limit: DomainValue) {
+export async function setPokerLimit(ch: CharacterRecord, limit: DomainValue, client?: Queryable) {
+  const velvetActive = client
+    ? await hasVelvetPass(client, ch.account_id)
+    : (velvetPassCache.get(String(ch.account_id)) || 0) > Date.now();
+  const maxCap = velvetActive ? CASINO.HIGH_MAX : CASINO.MAX_BET;
   const v = limit == null || Number(limit) === 0 ? null : Math.floor(Number(limit));
-  if (v != null && !(v >= CASINO.POKER_MIN && v <= CASINO.MAX_BET))
-    throw new GameError('limit', `Poker limits run ${usd(CASINO.POKER_MIN)}–${usd(CASINO.MAX_BET)} (0 clears).`);
+  if (v != null && !(v >= CASINO.POKER_MIN && v <= maxCap))
+    throw new GameError('limit', `Poker limits run ${usd(CASINO.POKER_MIN)}–${usd(maxCap)} (0 clears).`);
   ch.poker_limit = v;
   return { ok: true, pokerLimit: v };
 }
@@ -1216,11 +1272,24 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
       ? Number((await pool.query('SELECT COUNT(*) n FROM poker_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.tournament_id=$1 AND NOT e.eliminated', [tr.id])).rows[0].n) : null,
     buyin: CASINO.TOURNEY.BUYIN, payouts: CASINO.TOURNEY.PAYOUTS, minEntrants: CASINO.TOURNEY.MIN_ENTRANTS,
   } : { buyin: CASINO.TOURNEY.BUYIN, payouts: CASINO.TOURNEY.PAYOUTS, minEntrants: CASINO.TOURNEY.MIN_ENTRANTS, open: false };
+  const vpRow = (await pool.query(
+    `SELECT vp.expires_at FROM characters c
+       LEFT JOIN casino_velvet_passes vp ON vp.account_id = c.account_id
+      WHERE c.id=$1`,
+    [characterId],
+  )).rows[0];
+  const vpExpMs = vpRow?.expires_at ? new Date(vpRow.expires_at).getTime() : 0;
+  const vpActive = vpExpMs > Date.now();
   return {
     district: CASINO.DISTRICT,
+    velvetRope: {
+      active: vpActive,
+      expiresSeconds: vpActive ? Math.max(0, Math.ceil((vpExpMs - Date.now()) / 1000)) : 0,
+      cost: VELVET_PASS_COST,
+    },
     dice: { minBet: CASINO.MIN_BET, maxBet: CASINO.MAX_BET, pays: '1:1 pass line',
       highStakes: { level: CASINO.HIGH_LVL, maxBet: CASINO.HIGH_MAX,
-        stakeOmr: ACCESS_STAKE.HIGH_OMR, staked: myStake, stakeMet: myStake >= ACCESS_STAKE.HIGH_OMR } },
+        stakeOmr: ACCESS_STAKE.HIGH_OMR, staked: myStake, stakeMet: vpActive || myStake >= ACCESS_STAKE.HIGH_OMR } },
     numbers: { min: CASINO.NUMBERS_MIN, max: CASINO.NUMBERS_MAX, pays: `${CASINO.NUMBERS_PAYOUT}:1`,
       nearBand: CASINO.NUMBERS_NEAR_BAND, nearMult: CASINO.NUMBERS_NEAR_MULT,
       yesterday: numbersDrawOf(today - 1) },
@@ -1228,7 +1297,7 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
     jackpot: { pot: Math.floor(Number((await pool.query('SELECT jackpot FROM den_volume WHERE id=1')).rows[0]?.jackpot || 0)),
       feedBps: CASINO.JACKPOT_BPS, winBps: CASINO.JACKPOT_WIN_BPS },
     tickets,
-    fight: { ...boutOf(week), max: CASINO.FIGHT_MAX, myBets: bet },
+    fight: { ...boutOf(week), max: vpActive ? 50000 : CASINO.FIGHT_MAX, myBets: bet },
     track: { ...(await trackCard(pool, today)), minBet: CASINO.TRACK.MIN_BET, maxBet: CASINO.TRACK.MAX_BET, edgeBps: Math.round(CASINO.TRACK.EDGE * 10000),
       playerSlots: CASINO.TRACK.PLAYER_SLOTS, entryFee: CASINO.TRACK.ENTRY_FEE, myBets: trackBets, myEntries: myTrackEntries },
     backroom: { rakeBps: CASINO.PVP_RAKE_BPS, faders },
@@ -1236,5 +1305,257 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
     poker: { min: CASINO.POKER_MIN, maxBet: CASINO.MAX_BET, rakeBps: CASINO.PVP_RAKE_BPS, tables: pokerTables },
     tournament: tourney,
     futurity: await futurityInfo(pool, characterId),
+  };
+}
+
+export const casinoBoard = denInfo;
+
+// ══════════ PARIMUTUEL SYNDICATE WAR & TURF BOOK (Wave 8 Pillar 8) ══════════
+export interface WarBookPoolSpec {
+  readonly eventKind: string;
+  readonly refId: string;
+  readonly sideA: string;
+  readonly sideAName: string;
+  readonly sideB: string;
+  readonly sideBName: string;
+  readonly closesAt: Date;
+}
+
+export async function openWarBookPool(client: PoolClientLike, spec: WarBookPoolSpec) {
+  const existing = (await client.query(
+    "SELECT * FROM war_book_pools WHERE ref_id=$1 AND status='open' LIMIT 1",
+    [String(spec.refId)],
+  )).rows[0];
+  if (existing) {
+    return {
+      id: String(existing.id),
+      eventKind: String(existing.event_kind),
+      refId: String(existing.ref_id),
+      sideA: String(existing.side_a),
+      sideAName: String(existing.side_a_name),
+      sideB: String(existing.side_b),
+      sideBName: String(existing.side_b_name),
+      closesAt: new Date(existing.closes_at),
+    };
+  }
+  const id = 'wb_' + crypto.randomUUID().replace(/-/g, '').slice(0, 14);
+  await client.query(
+    `INSERT INTO war_book_pools (id, event_kind, ref_id, side_a, side_a_name, side_b, side_b_name, status, closes_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8)`,
+    [id, spec.eventKind, spec.refId, spec.sideA, spec.sideAName, spec.sideB, spec.sideBName, spec.closesAt],
+  );
+  return { id, ...spec };
+}
+
+export async function settleWarBookPool(
+  client: PoolClientLike,
+  refId: DomainValue,
+  winnerSide: DomainValue = null,
+  inMemoryActor: CharacterRecord | null = null,
+) {
+  const pools = (await client.query(
+    "SELECT * FROM war_book_pools WHERE ref_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [String(refId || '')],
+  )).rows;
+  if (!pools.length) return { settled: 0 };
+  let settled = 0;
+  for (const p of pools) {
+    const bets = (await client.query(
+      'SELECT b.*, c.alive FROM war_book_bets b LEFT JOIN characters c ON c.id = b.character_id WHERE b.pool_id=$1 ORDER BY b.id FOR UPDATE OF b',
+      [p.id],
+    )).rows;
+    const liveBets: DomainRow[] = [];
+    for (const b of bets) {
+      const amt = Math.max(0, Math.floor(Number(b.amount || 0)));
+      if (!b.alive) {
+        if (amt > 0) {
+          await ledger(client, { characterId: null, currency: 'cash', amount: -amt, reason: 'war_book:death', counterparty: p.id });
+        }
+      } else if (amt > 0) {
+        liveBets.push(b);
+      }
+    }
+    const creditBettor = async (charId: string, amt: number, reason: string) => {
+      if (amt <= 0) return;
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, amt]);
+      if (inMemoryActor && inMemoryActor.id === charId) {
+        inMemoryActor.cash = Number(inMemoryActor.cash) + amt;
+      }
+      await ledger(client, { characterId: charId, currency: 'cash', amount: amt, reason, counterparty: p.id });
+    };
+
+    const winSide = (winnerSide && (String(winnerSide) === String(p.side_a) || String(winnerSide) === String(p.side_b)))
+      ? String(winnerSide)
+      : null;
+    const winBets = winSide ? liveBets.filter((b: DomainRow) => String(b.side) === winSide) : [];
+
+    if (!winSide || winBets.length === 0) {
+      for (const b of liveBets) {
+        await creditBettor(String(b.character_id), Math.floor(Number(b.amount)), 'war_book:refund');
+      }
+      await client.query(
+        'UPDATE war_book_pools SET status=$2, winner_side=$3, settled_at=now() WHERE id=$1',
+        [p.id, winSide ? 'settled' : 'refunded', winSide],
+      );
+      settled++;
+      continue;
+    }
+
+    const totalPool = liveBets.reduce((s: number, b: DomainRow) => s + Math.floor(Number(b.amount)), 0);
+    const winPool = winBets.reduce((s: number, b: DomainRow) => s + Math.floor(Number(b.amount)), 0);
+    const rake = Math.floor(totalPool * 0.05);
+    const distributable = totalPool - rake;
+    const purseWanted = Math.floor(totalPool * 0.01);
+    let pursePaid = 0;
+    if (purseWanted > 0) {
+      const gUpd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [winSide, purseWanted]);
+      if (gUpd.rowCount) {
+        pursePaid = purseWanted;
+        await ledger(client, { characterId: null, currency: 'cash', amount: pursePaid, reason: 'war_book:purse', counterparty: winSide });
+      }
+    }
+    let winsPaid = 0;
+    for (const b of winBets) {
+      const share = Math.floor(distributable * Math.floor(Number(b.amount)) / winPool);
+      if (share > 0) {
+        await creditBettor(String(b.character_id), share, 'war_book:win');
+        winsPaid += share;
+      }
+    }
+    const take = totalPool - winsPaid - pursePaid;
+    if (take > 0) {
+      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+      await ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'war_book:take', counterparty: p.id });
+    }
+    await client.query(
+      "UPDATE war_book_pools SET status='settled', winner_side=$2, settled_at=now() WHERE id=$1",
+      [p.id, winSide],
+    );
+    settled++;
+  }
+  return { settled };
+}
+
+export async function warBookBoard(db: Queryable, ch: CharacterRecord | null = null) {
+  const pools = (await db.query(
+    `SELECT * FROM war_book_pools
+      ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, created_at DESC
+      LIMIT 25`,
+  )).rows;
+  const poolIds = pools.map((p: DomainRow) => String(p.id));
+  const totalsByPoolSide = new Map<string, number>();
+  const myBetsByPool = new Map<string, Array<{ id: string; side: string; amount: number }>>();
+  if (poolIds.length) {
+    const ph = poolIds.map((_: string, i: number) => `$${i + 1}`).join(',');
+    const sumRows = (await db.query(
+      `SELECT pool_id, side, COALESCE(SUM(amount), 0) AS total
+         FROM war_book_bets
+        WHERE pool_id IN (${ph})
+        GROUP BY pool_id, side`,
+      poolIds,
+    )).rows;
+    for (const r of sumRows) {
+      totalsByPoolSide.set(`${r.pool_id}:${r.side}`, Math.floor(Number(r.total)));
+    }
+    if (ch?.id) {
+      const ph2 = poolIds.map((_: string, i: number) => `$${i + 2}`).join(',');
+      const myRows = (await db.query(
+        `SELECT id, pool_id, side, amount
+           FROM war_book_bets
+          WHERE character_id = $1 AND pool_id IN (${ph2})
+          ORDER BY created_at DESC`,
+        [ch.id, ...poolIds],
+      )).rows;
+      for (const r of myRows) {
+        const list = myBetsByPool.get(String(r.pool_id)) || [];
+        list.push({ id: String(r.id), side: String(r.side), amount: Math.floor(Number(r.amount)) });
+        myBetsByPool.set(String(r.pool_id), list);
+      }
+    }
+  }
+  const nowMs = Date.now();
+  return {
+    minBet: CASINO.MIN_BET,
+    maxBet: CASINO.MAX_BET,
+    velvetMaxBet: CASINO.HIGH_MAX,
+    rakeBps: 500,
+    pools: pools.map((p: DomainRow) => {
+      const totalA = totalsByPoolSide.get(`${p.id}:${p.side_a}`) || 0;
+      const totalB = totalsByPoolSide.get(`${p.id}:${p.side_b}`) || 0;
+      return {
+        id: p.id,
+        eventKind: p.event_kind,
+        refId: p.ref_id,
+        sideA: p.side_a,
+        sideAName: p.side_a_name,
+        sideB: p.side_b,
+        sideBName: p.side_b_name,
+        status: p.status,
+        winnerSide: p.winner_side || null,
+        closesSeconds: p.status === 'open' ? Math.max(0, Math.ceil((new Date(p.closes_at).getTime() - nowMs) / 1000)) : 0,
+        totalA,
+        totalB,
+        totalPool: totalA + totalB,
+        myBets: myBetsByPool.get(String(p.id)) || [],
+      };
+    }),
+  };
+}
+
+export async function placeWarBookBet(
+  ch: CharacterRecord,
+  poolId: DomainValue,
+  side: DomainValue,
+  amount: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No betting the war book from lockup.');
+  const p = (await client.query('SELECT * FROM war_book_pools WHERE id=$1 FOR UPDATE', [String(poolId || '')])).rows[0];
+  if (!p || p.status !== 'open') throw new GameError('closed', 'That war book pool is no longer open.');
+  if (new Date(p.closes_at).getTime() <= Date.now()) {
+    throw new GameError('closed', 'Betting on that war has closed.');
+  }
+  const rawSide = String(side || '').trim();
+  const chosenSide = rawSide === 'a' ? String(p.side_a) : rawSide === 'b' ? String(p.side_b) : rawSide;
+  if (chosenSide !== String(p.side_a) && chosenSide !== String(p.side_b)) {
+    throw new GameError('bad_side', 'Back one of the two belligerents in this pool.');
+  }
+  const myGang = h.owned?.gangId || null;
+  if (myGang && (myGang === String(p.side_a) || myGang === String(p.side_b)) && chosenSide !== myGang) {
+    throw new GameError('conflict', 'Made family members cannot bet against their own family in a syndicate war.');
+  }
+  const oppositeBet = (await client.query(
+    'SELECT 1 FROM war_book_bets WHERE pool_id=$1 AND account_id=$2 AND side<>$3 LIMIT 1',
+    [p.id, ch.account_id, chosenSide],
+  )).rows[0];
+  if (oppositeBet) {
+    throw new GameError('conflict', 'You already hold tickets on the opposing side of this war.');
+  }
+  const velvet = await hasVelvetPass(client, ch.account_id);
+  const maxBet = velvet ? CASINO.HIGH_MAX : CASINO.MAX_BET;
+  const amt = Math.floor(Number(amount));
+  if (!Number.isSafeInteger(amt) || amt < CASINO.MIN_BET) {
+    throw new GameError('min', `Minimum war book ticket is ${usd(CASINO.MIN_BET)}.`);
+  }
+  if (amt > maxBet) {
+    throw new GameError('max', `Maximum war book ticket is ${usd(maxBet)}.`);
+  }
+  if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket.');
+  ch.cash = Number(ch.cash) - amt;
+  const betId = 'wbb_' + crypto.randomUUID().replace(/-/g, '').slice(0, 14);
+  await client.query(
+    'INSERT INTO war_book_bets (id, pool_id, character_id, account_id, side, amount) VALUES ($1, $2, $3, $4, $5, $6)',
+    [betId, p.id, ch.id, ch.account_id, chosenSide, amt],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'war_book:bet', counterparty: p.id });
+  return {
+    ok: true,
+    op: 'war_book_bet',
+    betId,
+    poolId: p.id,
+    side: chosenSide,
+    sideName: chosenSide === String(p.side_a) ? p.side_a_name : p.side_b_name,
+    amount: amt,
   };
 }

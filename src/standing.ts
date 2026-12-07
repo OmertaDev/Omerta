@@ -1,4 +1,4 @@
-import type { DbPool, DomainRow, DomainValue } from './types.ts';
+import type { DbPool, DomainRow, DomainValue, Queryable } from './types.ts';
 // THE CITY STANDING — the unifying "who's winning" spine over the 35 status axes.
 import { levelOf } from './rules.ts';
 import { memo } from './memo.ts';
@@ -67,4 +67,50 @@ export async function myStanding(pool: DbPool, accountId: DomainValue) {
   const me = scored[idx];
   return { standing: me.standing, title: rankTitle(me.standing), rank: idx + 1, of: scored.length, pillars: me.pillars,
     pillarNames: Object.fromEntries(STANDING_PILLARS.map((p: DomainValue) => [p.key, p.name])) };
+}
+
+export async function captureSeasonSnapshots(pool: Queryable, nextSeason: number) {
+  const season = Math.floor(Number(nextSeason));
+  const sel = ALL_COLS.map((c: DomainValue) => `COALESCE(${c},0) AS ${c}`).join(', ');
+  const rows = (await pool.query(`SELECT account_id, ${sel} FROM account_persistent`)).rows;
+  let captured = 0;
+  for (const r of rows) {
+    const snap: DomainRow = {};
+    for (const col of ALL_COLS) snap[col] = num(r[col]);
+    const ins = await pool.query(
+      `INSERT INTO account_season_snapshots (season, account_id, pillars_json)
+       VALUES ($1, $2, $3) ON CONFLICT (season, account_id) DO NOTHING`,
+      [season, r.account_id, JSON.stringify(snap)],
+    );
+    captured += ins.rowCount || 0;
+  }
+  return { season, captured };
+}
+
+export async function seasonStanding(pool: DbPool, season: number, limit = 25) {
+  const s = Math.floor(Number(season));
+  const pop = await population(pool);
+  const snapRows = (await pool.query(
+    'SELECT account_id, pillars_json FROM account_season_snapshots WHERE season=$1',
+    [s],
+  )).rows;
+  const snaps = new Map<string, DomainRow>();
+  for (const sr of snapRows) {
+    try {
+      const parsed = typeof sr.pillars_json === 'string' ? JSON.parse(sr.pillars_json) : sr.pillars_json;
+      if (parsed && typeof parsed === 'object') snaps.set(String(sr.account_id), parsed as DomainRow);
+    } catch { /* ignore malformed snapshot */ }
+  }
+  const deltaRows = pop.map((r: DomainValue) => {
+    const snap = snaps.get(String(r.account_id));
+    if (!snap) return r;
+    const out: DomainRow = { ...r };
+    for (const col of ALL_COLS) out[col] = Math.max(0, num(r[col]) - num(snap[col]));
+    return out;
+  });
+  const scored = scoreAll(deltaRows);
+  return scored.slice(0, limit).map((r: DomainValue, i: DomainValue) => ({
+    rank: i + 1, accountId: r.accountId, name: r.name, level: r.level, standing: r.standing,
+    title: rankTitle(r.standing), pillars: r.pillars,
+  }));
 }

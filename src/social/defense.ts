@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // What a marked man can buy — the safehouse and the bodyguard market.
 import { GameError, bus, ledger } from '../game.ts';
 import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.ts';
@@ -52,14 +52,30 @@ export async function offerBodyguard(ch: CharacterRecord, price: DomainValue, cl
   return { ok: true, offering: true, price: p };
 }
 
-export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   const price = guard.guard_price != null ? Math.floor(Number(guard.guard_price)) : 0;
   if (!(price > 0)) throw new GameError('not_offering', "They're not in the protection business.");
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No guard alive steps in front of a mad dog. Earn some honor first.');
   if (ch.guarded_by && ch.guarded_until && new Date(ch.guarded_until) > new Date())
     throw new GameError('guarded', 'You already have a shadow. One bullet-catcher at a time.');
   if (jailed(guard) || hospitalized(guard)) throw new GameError('unavailable', "They can't watch your back from where they are.");
-  if (Number(ch.cash) < price) throw new GameError('cash', `Their rate is ${usd(price)}.`);
+  const rawBonus = opts?.hazardBonus != null ? Number(opts.hazardBonus) : 0;
+  if (!Number.isFinite(rawBonus) || rawBonus < 0 || rawBonus > 5_000_000) {
+    throw new GameError('amount', `Hazard escrow bonus must run ${usd(0)} to ${usd(5_000_000)}.`);
+  }
+  const hazardBonus = Math.max(0, Math.floor(rawBonus));
+  const priorEsc = (await client.query('SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE', [ch.id])).rows[0];
+  const priorBonus = Math.max(0, Math.floor(Number(priorEsc?.bonus || 0)));
+  if (Number(ch.cash) + priorBonus < price + hazardBonus) {
+    throw new GameError('cash', `Their rate is ${usd(price)}${hazardBonus > 0 ? ` + ${usd(hazardBonus)} hazard escrow` : ''}.`);
+  }
+  if (priorEsc) {
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [ch.id]);
+    if (priorBonus > 0) {
+      ch.cash = Number(ch.cash) + priorBonus;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: priorBonus, reason: 'bodyguard:escrow:refund' });
+    }
+  }
   const fee = Math.ceil(price * 0.01), tax = Math.ceil(price * 0.01);
   const net = price - fee - tax;
   ch.cash = Number(ch.cash) - price;
@@ -69,9 +85,24 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
   ch.guarded_by = guard.id;
   ch.guarded_until = new Date(Date.now() + M3.BODYGUARD_MS);
-  await h.notify(client, guard.id, 'bodyguard_hired', { by: ch.name, price, hours: M3.BODYGUARD_MS / 3600000 });
+  if (hazardBonus > 0) {
+    ch.cash = Number(ch.cash) - hazardBonus;
+    await client.query(
+      'INSERT INTO bodyguard_escrow (principal_id, guard_id, bonus, expires_at) VALUES ($1,$2,$3,$4)',
+      [ch.id, guard.id, hazardBonus, ch.guarded_until],
+    );
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -hazardBonus, reason: 'bodyguard:escrow:post', counterparty: guard.id });
+  }
+  await h.notify(client, guard.id, 'bodyguard_hired', { by: ch.name, price, ...(hazardBonus > 0 ? { hazardBonus } : {}), hours: M3.BODYGUARD_MS / 3600000 });
   await h.track(client, ch.account_id, 'bodyguard_hire', { guard: guard.id, price });
-  return { ok: true, guard: guard.id, price, until: ch.guarded_until, guardSeconds: Math.ceil((ch.guarded_until.getTime() - Date.now()) / 1000) };
+  return {
+    ok: true,
+    guard: guard.id,
+    price,
+    ...(hazardBonus > 0 ? { hazardBonus } : {}),
+    until: ch.guarded_until,
+    guardSeconds: Math.ceil((ch.guarded_until.getTime() - Date.now()) / 1000),
+  };
 }
 
 export async function bodyguardBoard(pool: Queryable, viewerId: DomainValue = null) {
@@ -131,9 +162,69 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
     counterDamage = 20;
     attacker.health = Math.max(1, Number(attacker.health) - counterDamage);
   }
-  await h.notify(client, g.id, 'took_bullet', { for: victim.name });
-  await h.notify(client, victim.id, 'guard_saved_you', { guard: g.name });
+  let hazardPaid = 0;
+  const esc = (await client.query(
+    'SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 AND guard_id=$2 FOR UPDATE',
+    [victim.id, g.id],
+  )).rows[0];
+  if (esc) {
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [victim.id]);
+    const bonus = Math.max(0, Math.floor(Number(esc.bonus || 0)));
+    if (bonus > 0) {
+      const take = Math.ceil(bonus * 0.02);
+      const net = bonus - take;
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [g.id, net]);
+      await h.ledger(client, { characterId: g.id, currency: 'cash', amount: net, reason: 'bodyguard:escrow:pay', counterparty: victim.id });
+      if (take > 0) {
+        await h.ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'bodyguard:escrow:take', counterparty: victim.id });
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+      }
+      hazardPaid = net;
+    }
+  }
+  await h.notify(client, g.id, 'took_bullet', { for: victim.name, ...(hazardPaid > 0 ? { hazardPaid } : {}) });
+  await h.notify(client, victim.id, 'guard_saved_you', { guard: g.name, ...(hazardPaid > 0 ? { hazardPaid } : {}) });
   await h.track(client, victim.account_id, 'bodyguard_absorb', { guard: g.id });
   bus.emit('streets', { type: 'bodyguard', guard: g.name, saved: victim.name });
-  return { name: g.name, stillStanding, counterDamage };
+  return { name: g.name, stillStanding, counterDamage, ...(hazardPaid > 0 ? { hazardPaid } : {}) };
+}
+
+export async function sweepExpiredBodyguardEscrow(pool: DbPool) {
+  const due = (await pool.query('SELECT principal_id FROM bodyguard_escrow WHERE expires_at <= now()')).rows;
+  let swept = 0;
+  let refunded = 0;
+  for (const r of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const p = (await client.query('SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE', [r.principal_id])).rows[0];
+      const esc = (await client.query(
+        'SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 AND expires_at <= now() FOR UPDATE',
+        [r.principal_id],
+      )).rows[0];
+      if (!esc) {
+        await client.query('COMMIT');
+        continue;
+      }
+      await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [r.principal_id]);
+      const bonus = Math.max(0, Math.floor(Number(esc.bonus || 0)));
+      if (bonus > 0) {
+        if (p?.alive) {
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [p.id, bonus]);
+          await ledger(client, { characterId: p.id, currency: 'cash', amount: bonus, reason: 'bodyguard:escrow:refund' });
+          refunded += bonus;
+        } else {
+          await ledger(client, { characterId: null, currency: 'cash', amount: -bonus, reason: 'bodyguard:escrow:death', counterparty: r.principal_id });
+        }
+      }
+      swept++;
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[sweepExpiredBodyguardEscrow]', r.principal_id, e?.code || e?.message || e);
+    } finally {
+      client.release();
+    }
+  }
+  return { swept, refunded };
 }

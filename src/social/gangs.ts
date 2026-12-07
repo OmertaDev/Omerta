@@ -11,6 +11,7 @@ import { sovGarrisonBonus, razeSov, dissolveSov, windowOpen } from '../sov.ts';
 import { runEstate } from './estate.ts';
 import { canCommand, canFieldCommand, now, recordInfrastructureWarPoints, uid, warActive, warPairId } from './shared.ts';
 import { postPower, rosterBoard, rosterEffects } from '../roster.ts';
+import { openWarBookPool, settleWarBookPool } from '../casino.ts';
 
 // ═══════════════════ GANGS (§5.5) ═══════════════════
 export async function createGang(ch: DomainValue, name: DomainValue, tag: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -109,7 +110,26 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
       if (Number(g.ammo_bank) > 0) await ledger(client, { currency: 'ammo', amount: -Number(g.ammo_bank), reason: 'gang:dissolved', counterparty: gangId });
       if (g.war_with) await client.query('DELETE FROM family_war_ops WHERE war_id=$1', [warPairId(gangId, g.war_with)]);
     }
-    await client.query('UPDATE districts SET holder_gang=NULL, garrison=0, watch_hour=NULL WHERE holder_gang=$1', [gangId]);
+    await client.query(
+      'UPDATE districts SET holder_gang=NULL, garrison=0, watch_hour=NULL, protection_bps=0, customs_toll_bps=500, customs_blockade_until=NULL WHERE holder_gang=$1',
+      [gangId],
+    );
+    await client.query('DELETE FROM bounty_immunities WHERE poster_key=$1', [gangId]);
+    await client.query("SELECT 1 FROM sabotage_contracts WHERE status='open' AND poster_gang=$1 FOR UPDATE", [gangId]);
+    const sabGangBurn = Number((await client.query(
+      "SELECT COALESCE(SUM(reward),0) s FROM sabotage_contracts WHERE status='open' AND poster_gang=$1",
+      [gangId],
+    )).rows[0].s);
+    if (sabGangBurn > 0) await ledger(client, { characterId: null, currency: 'cash', amount: -sabGangBurn, reason: 'sabotage:death', counterparty: gangId });
+    await client.query("UPDATE sabotage_contracts SET status='dead' WHERE status='open' AND poster_gang=$1", [gangId]);
+
+    await client.query("SELECT 1 FROM commission_lobby_pots WHERE status='open' AND funder_gang=$1 FOR UPDATE", [gangId]);
+    const lobGangBurn = Number((await client.query(
+      "SELECT COALESCE(SUM(amount),0) s FROM commission_lobby_pots WHERE status='open' AND funder_gang=$1",
+      [gangId],
+    )).rows[0].s);
+    if (lobGangBurn > 0) await ledger(client, { characterId: null, currency: 'cash', amount: -lobGangBurn, reason: 'lobby:death', counterparty: gangId });
+    await client.query("UPDATE commission_lobby_pots SET status='dead' WHERE status='open' AND funder_gang=$1", [gangId]);
     await releaseTerritoryRackets(client, gangId); // Phase 3: the operations die with the family (turf released)
     await releaseFrontierHolds(client, gangId);    // World step three: the frontier flags drop (the house takes its turf back)
     await releaseFamilyHolds(client, gangId);       // BLOOD WAR conquest: a dead family's NPC vassals go unheld
@@ -249,7 +269,7 @@ export async function tribute(ch: CharacterRecord, amount: DomainValue, client: 
   const amt = Math.floor(Number(amount) || 0);
   if (amt < M3.TRIBUTE_MIN) throw new GameError('min', `Minimum tribute is ${usd(M3.TRIBUTE_MIN)}.`);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket.');
-  await resolveWarIfDue(client, h.owned.gangId);
+  await resolveWarIfDue(client, h.owned.gangId, ch);
   ch.cash = Number(ch.cash) - amt;
   await client.query('UPDATE gangs SET treasury = treasury + $2, lifetime_tribute = lifetime_tribute + $2, season_tribute = season_tribute + $2 WHERE id=$1', [h.owned.gangId, amt]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'gang:tribute', counterparty: h.owned.gangId });
@@ -341,7 +361,7 @@ export async function drawArmory(ch: CharacterRecord, rounds: DomainValue, clien
 
 // ═══════════════════ WARS (§5.5) ═══════════════════
 
-export async function resolveWarIfDue(client: PoolClientLike, gangId: DomainValue) {
+export async function resolveWarIfDue(client: PoolClientLike, gangId: DomainValue, inMemoryActor: CharacterRecord | null = null) {
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1', [gangId])).rows[0];
   if (!g || !g.war_with || new Date(g.war_until) > new Date()) return null;
   const [id1, id2] = [g.id, g.war_with].sort();
@@ -365,9 +385,50 @@ export async function resolveWarIfDue(client: PoolClientLike, gangId: DomainValu
   }
   await client.query('UPDATE gangs SET war_with=NULL, war_until=NULL, war_score_us=0, war_score_them=0 WHERE id=$1 OR id=$2', [us.id, them?.id || us.id]);
   await client.query('DELETE FROM family_war_ops WHERE war_id=$1', [wid]);
+  await settleWarBookPool(client, wid, winner, inMemoryActor);
   bus.emit(`gang:${us.id}`, { type: 'war_over', winner, spoils });
   if (them) bus.emit(`gang:${them.id}`, { type: 'war_over', winner, spoils });
   return { winner, spoils };
+}
+
+export async function settleWars(pool: DbPool) {
+  const due = (await pool.query('SELECT id FROM gangs WHERE war_with IS NOT NULL AND war_until <= now()')).rows;
+  let settled = 0;
+  for (const r of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await resolveWarIfDue(client, r.id);
+      await client.query('COMMIT');
+      if (res) settled++;
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[settleWars]', r.id, e?.message || e);
+    } finally {
+      client.release();
+    }
+  }
+  const openPools = (await pool.query("SELECT ref_id, side_a, side_b FROM war_book_pools WHERE status='open' AND event_kind='war'")).rows;
+  for (const op of openPools) {
+    const gA = (await pool.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_a])).rows[0];
+    if (!gA || gA.war_with !== op.side_b) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const recheck = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_a])).rows[0];
+        if (!recheck || recheck.war_with !== op.side_b) {
+          await settleWarBookPool(client, op.ref_id, null);
+        }
+        await client.query('COMMIT');
+      } catch (e: DomainValue) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('[settleWars:orphanPool]', op.ref_id, e?.message || e);
+      } finally {
+        client.release();
+      }
+    }
+  }
+  return { settled };
 }
 
 export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
@@ -377,8 +438,8 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
     throw new GameError('pax', 'The Commission has declared the Pax — no new wars this week.');
   if (await pactActive(client, h.owned.gangId, targetGangId))
     throw new GameError('pact', 'A sworn treaty stands between the families — break it first (and wear the mark).');
-  await resolveWarIfDue(client, h.owned.gangId);
-  await resolveWarIfDue(client, targetGangId);
+  await resolveWarIfDue(client, h.owned.gangId, ch);
+  await resolveWarIfDue(client, targetGangId, ch);
   const [id1, id2] = [h.owned.gangId, targetGangId].sort();
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
@@ -392,7 +453,9 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
   const warCost = Math.floor((coalition ? warBase * DIPLOMACY.COALITION_WAR_MULT : warBase) * warMult);
   if (Number(us.treasury) < warCost) throw new GameError('treasury', `War takes a ${usd(warCost)} war chest in the treasury.`);
   const mode = opts?.mode === 'campaign' ? 'campaign' : 'skirmish';
-  const until = new Date(Date.now() + (mode === 'campaign' ? M3.WAR_CAMPAIGN_MS : M3.WAR_MS));
+  const warDurMs = mode === 'campaign' ? M3.WAR_CAMPAIGN_MS : M3.WAR_MS;
+  const until = new Date(Date.now() + warDurMs);
+  const wid = warPairId(id1, id2);
   await client.query('UPDATE gangs SET treasury = treasury - $2, war_with=$3, war_until=$4, war_score_us=0, war_score_them=0 WHERE id=$1',
     [us.id, warCost, them.id, until]);
   await client.query('UPDATE gangs SET war_with=$2, war_until=$3, war_score_us=0, war_score_them=0 WHERE id=$1', [them.id, us.id, until]);
@@ -400,11 +463,20 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
     `INSERT INTO family_war_ops (war_id, mode, pts_a, pts_b, truce_by, truce_bps, updated_at)
      VALUES ($1, $2, 0, 0, NULL, 0, now())
      ON CONFLICT (war_id) DO UPDATE SET mode=$2, pts_a=0, pts_b=0, truce_by=NULL, truce_bps=0, updated_at=now()`,
-    [warPairId(id1, id2), mode],
+    [wid, mode],
   );
   await h.ledger(client, { currency: 'cash', amount: -warCost, reason: 'gang:war', counterparty: us.id });
+  const wbPool = await openWarBookPool(client, {
+    eventKind: 'war',
+    refId: wid,
+    sideA: us.id,
+    sideAName: us.name,
+    sideB: them.id,
+    sideBName: them.name,
+    closesAt: new Date(Date.now() + Math.floor(warDurMs * 0.5)),
+  });
   bus.emit(`gang:${them.id}`, { type: 'war_declared', by: us.name, mode });
-  return { ok: true, rival: them.name, cost: warCost, until, spoilsPct: M3.WAR_SPOILS, mode };
+  return { ok: true, rival: them.name, cost: warCost, until, spoilsPct: M3.WAR_SPOILS, mode, warBookPoolId: wbPool.id };
 }
 
 // Wave 7 — Negotiated Reparations Truce: an active war can be settled early by two-party
@@ -414,7 +486,7 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
 export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss negotiates a war truce.');
-  await resolveWarIfDue(client, h.owned.gangId);
+  await resolveWarIfDue(client, h.owned.gangId, ch);
   const g0 = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
   if (!warActive(g0)) throw new GameError('not_at_war', 'Your family is not currently at war.');
   const [id1, id2] = [h.owned.gangId, g0.war_with].sort();
@@ -449,6 +521,7 @@ export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolC
     }
     await client.query('UPDATE gangs SET war_with=NULL, war_until=NULL, war_score_us=0, war_score_them=0 WHERE id=$1 OR id=$2', [us.id, them.id]);
     await client.query('DELETE FROM family_war_ops WHERE war_id=$1', [wid]);
+    await settleWarBookPool(client, wid, null, ch);
     bus.emit(`gang:${us.id}`, { type: 'war_truce', rival: them.name, reparations });
     bus.emit(`gang:${them.id}`, { type: 'war_truce', rival: us.name, reparations: -reparations });
     return { ok: true, op: 'war_truce_settled', rival: them.name, reparations, reparationsBps: bps };
@@ -461,6 +534,10 @@ export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolC
   const quoted = Math.floor(Number(us.treasury) * bps / 10000);
   bus.emit(`gang:${them.id}`, { type: 'war_truce_offered', by: us.name, reparationsBps: bps, quoted });
   return { ok: true, op: 'war_truce_proposed', rival: them.name, reparationsBps: bps, quotedReparations: quoted };
+}
+
+export async function acceptWarTruce(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  return proposeOrAcceptWarTruce(ch, client, h, { ...(opts && typeof opts === 'object' ? opts : {}), action: 'accept' });
 }
 
 // ═══════════════════ TURF (§5.5) ═══════════════════

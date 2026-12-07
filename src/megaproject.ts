@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE MEGAPROJECT (founder pick #1 — the WoW Ahn'Qiraj-gate server event, design
 import { GameError, bus, notify } from './game.ts';
 import { recordEventResult } from './events.ts';
@@ -44,9 +44,16 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
       bus.emit('streets', { type: 'megaproject_milestone', monument: mon.name, pct: Math.round(m * 100) });
   }
   let completed = false;
+  let eraUntil: Date | null = null;
+  let leadGang: DomainValue = null;
   if (after >= Number(p.target)) {
     completed = true;
-    await client.query(`UPDATE megaprojects SET status='complete', completed_at=now() WHERE id=$1`, [p.id]);
+    eraUntil = new Date(Date.now() + 14 * 86400 * 1000);
+    leadGang = gangId || null;
+    await client.query(
+      `UPDATE megaprojects SET status='complete', completed_at=now(), era_until=$2, lead_gang=$3 WHERE id=$1`,
+      [p.id, eraUntil, leadGang],
+    );
     const top = (await client.query(
       'SELECT account_id FROM megaproject_contributions WHERE project_id=$1 ORDER BY contributed DESC, account_id LIMIT 1',
       [p.id])).rows[0];
@@ -56,11 +63,11 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
     const archName = arch?.name
       || (top && (await nameAccounts(client, [top.account_id])).get(top.account_id))
       || 'an unknown hand';
-    await recordEventResult(client, { kind: 'megaproject', icon: '🏛', headline: `The city finished ${mon.name} — ${archName} laid the most`, winnerName: archName, pool: Number(p.target), detail: { monument: mon.name } });
-    bus.emit('streets', { type: 'megaproject_complete', monument: mon.name, architect: archName });
+    await recordEventResult(client, { kind: 'megaproject', icon: '🏛', headline: `The city finished ${mon.name} — ${archName} laid the most`, winnerName: archName, pool: Number(p.target), detail: { monument: mon.name, leadGang } });
+    bus.emit('streets', { type: 'megaproject_complete', monument: mon.name, architect: archName, leadGang });
   }
   return { credited: value, progress: after, target: Number(p.target), completed,
-    yourTotal: total, monument: mon.name };
+    yourTotal: total, monument: mon.name, ...(completed ? { eraUntil, leadGang } : {}) };
 }
 
 // ── the three contribution rails ──
@@ -76,7 +83,31 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   ch.cash = Number(ch.cash) - give;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'cash', value: give });
-  return credit(client, ch, p, give, h.owned.gang?.id);
+  return credit(client, ch, p, give, h.owned.gangId || h.owned.gang?.id || null);
+}
+
+export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No writing checks from lockup.');
+  const gangId = h.owned.gangId || h.owned.gang?.id || null;
+  if (!gangId) throw new GameError('no_gang', 'Join or found a family first.');
+  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
+  const amt = Math.floor(Number(amount));
+  if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
+    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+  const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
+  const p = await lockProject(client);
+  const need = Number(p.target) - Number(p.progress);
+  const give = Math.min(amt, Math.ceil(need));
+  if (give < MEGAPROJECT.MIN_CASH && give < Math.ceil(need))
+    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+  if (give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
+  if (Number(g.treasury) < give) throw new GameError('treasury', 'Not enough in the family treasury.');
+  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, give]);
+  await h.ledger(client, { characterId: null, currency: 'cash', amount: -give, reason: 'megaproject:treasury', counterparty: gangId });
+  await h.track(client, ch.account_id, 'megaproject_give', { kind: 'treasury', value: give, gangId });
+  return { ok: true, op: 'megaproject_treasury', ...(await credit(client, ch, p, give, gangId)), gangId };
 }
 
 export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -99,7 +130,7 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
   await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, goodId]);
   if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, goodId, left]);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'goods', good: goodId, qty: n, value });
-  return { ...(await credit(client, ch, p, value, h.owned.gang?.id)), qty: n, unit: g.base, good: goodId };
+  return { ...(await credit(client, ch, p, value, h.owned.gangId || h.owned.gang?.id || null)), qty: n, unit: g.base, good: goodId };
 }
 
 export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -113,7 +144,34 @@ export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: 
   await spendOmr(client, h, give, 'megaproject:omr'); // the audited burn primitive (balance-gated)
   const value = Math.min(round6(give * MEGAPROJECT.OMR_RATE), Math.ceil(need));
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'omr', omr: give, value });
-  return { ...(await credit(client, ch, p, value, h.owned.gang?.id)), omr: give };
+  return { ...(await credit(client, ch, p, value, h.owned.gangId || h.owned.gang?.id || null)), omr: give };
+}
+
+export async function activeMonumentEras(db: Queryable) {
+  const rows = (await db.query(
+    `SELECT m.id, m.monument, m.seq, m.target, m.completed_at, m.era_until, m.lead_gang,
+            g.name AS gang_name, g.tag AS gang_tag
+       FROM megaprojects m
+       LEFT JOIN gangs g ON g.id = m.lead_gang
+      WHERE m.status='complete' AND m.era_until IS NOT NULL AND m.era_until > now()
+      ORDER BY m.completed_at DESC`,
+  )).rows;
+  const now = Date.now();
+  return rows.map((r: DomainValue) => {
+    const mon = megaMonumentAt(Number(r.seq)) || { id: r.monument, name: r.monument, district: '?' };
+    return {
+      projectId: r.id,
+      monument: mon.id || r.monument,
+      name: mon.name,
+      district: mon.district,
+      leadGang: r.lead_gang || null,
+      leadFamily: r.gang_name || null,
+      leadTag: r.gang_tag || null,
+      completedAt: r.completed_at,
+      eraUntil: r.era_until,
+      remainingSeconds: Math.max(0, Math.ceil((new Date(r.era_until).getTime() - now) / 1000)),
+    };
+  });
 }
 
 // ── the board (authed read): the monument, the plaque, your share, the skyline ──
@@ -154,7 +212,8 @@ export async function megaBoard(pool: DomainValue, accountId: DomainValue) {
   }
   const built = Number((await pool.query('SELECT monument_built FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.monument_built || 0);
   const architected = (await architectTally(pool)).get(accountId) || 0;
-  return { current, skyline: await skylineOf(pool),
+  const activeEras = await activeMonumentEras(pool);
+  return { current, skyline: await skylineOf(pool), activeEras,
     builder: { built, rank: builderRankOf(built).name, architected } };
 }
 

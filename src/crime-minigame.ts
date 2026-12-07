@@ -55,7 +55,7 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
     : (opts?.forgiveMistake ? 1 : 0);
   eligible(ch, crimeId);
   if (!submission) {
-    if (crimeRequiresMinigame(crimeId)) {
+    if (opts?.strict && crimeRequiresMinigame(crimeId)) {
       throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
     }
     return null;

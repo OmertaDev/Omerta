@@ -1,10 +1,35 @@
-import type { DomainValue } from '../types.ts';
+import type { DomainRow, DomainValue } from '../types.ts';
 // Intelligence orchestration and confirmation. All game authority stays in existing services.
 import crypto from 'node:crypto';
 import { GatewayError, canonical, fail, hash, identifier, validate, object } from './security.ts';
 import { actionTarget } from './actions.ts';
 
-export function createAgentGateway({ pool, security, context, capabilities, dispatch, resolveReceipt, now = Date.now }: DomainValue) {
+function resolveGatewayTarget(name: DomainValue, args: DomainValue): { url: string; body: DomainRow } {
+  if (name === 'prepare_transaction' && args && typeof args === 'object') {
+    const enc = encodeURIComponent;
+    if (args.action === 'concession_bid') {
+      if (!args.concessionId || !args.amount) return fail('invalid_arguments');
+      return { url: `/v1/concessions/${enc(String(args.concessionId))}/bid`, body: { amount: Number(args.amount) } };
+    }
+    if (args.action === 'concession_refund') {
+      return { url: '/v1/concessions/claim-refund', body: {} };
+    }
+    if (args.action === 'b2b_fill') {
+      if (!args.orderId) return fail('invalid_arguments');
+      return { url: `/v1/business/b2b/${enc(String(args.orderId))}/fill`, body: {} };
+    }
+    if (args.action === 'convoy_escort') {
+      if (!args.convoyId) return fail('invalid_arguments');
+      return { url: `/v1/convoy/${enc(String(args.convoyId))}/escort`, body: {} };
+    }
+    if (args.action === 'city_intel') {
+      return { url: '/v1/syndicate/city-intel', body: args.sourceId ? { sourceId: String(args.sourceId) } : {} };
+    }
+  }
+  return actionTarget(name, args);
+}
+
+export function createAgentGateway({ pool, security, context, capabilities, dispatch, resolveReceipt, onPreparation, now = Date.now }: DomainValue) {
   const registry = new Map(capabilities.map((capability: DomainValue) => [capability.name, capability]));
   function allowed(principal: DomainValue, capability: DomainValue) {
     if (!capability) fail('unknown_capability', 404);
@@ -31,7 +56,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       WHERE connection_id=$1 AND request_id=$2`, [principal.connectionId, requestId])).rows[0];
     if (prior && prior.state !== 'pending') return { id: prior.id, state: prior.state,
       confirmationRequired: true, confirmationUrl: '/consigliere?preparation=' + encodeURIComponent(prior.id) };
-    const target = actionTarget(name, args);
+    const target = resolveGatewayTarget(name, args);
     const preview = await context.prepare(name, principal.accountId, args, { scopes: principal.scopes });
     if (preview.available === false) fail('action_not_available', 409);
     if (prior) {
@@ -48,7 +73,11 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     [id, principal.connectionId, principal.accountId, requestId, name, canonical(args), canonical(preview), canonical(target), digest, nonce, expiresAt]);
     const row = (await pool.query(`SELECT * FROM agent_gateway_preparations
       WHERE connection_id=$1 AND request_id=$2`, [principal.connectionId, requestId])).rows[0];
-    return previewView(row);
+    const view = previewView(row);
+    if (typeof onPreparation === 'function') {
+      try { await onPreparation({ accountId: principal.accountId, event: 'created', state: view.state, preparation: view }); } catch { /* ignore WS notify blip */ }
+    }
+    return view;
   }
   async function execute(rawPrincipal: DomainValue, name: DomainValue, args: DomainValue, { requestId }: DomainValue = {}) {
     const principal = await security.revalidate(rawPrincipal);
@@ -90,13 +119,17 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     const principal = await security.revalidate({ accountId, connectionId: row.connection_id });
     allowed(principal, registry.get(row.capability));
     if (row.state === 'completed') return previewView(row, true);
-    const args = JSON.parse(row.arguments_json), target = actionTarget(row.capability, args);
+    const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
     if (resolveReceipt) {
       const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: 'gateway-' + row.id });
       if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {
         await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1
           WHERE id=$2 AND state<>'completed'`, [canonical({ status: receipt.statusCode, ok: true, deepLink: '/' }), row.id]);
-        return previewView(await loadPreparation(accountId, row.id), true);
+        const updatedRow = await loadPreparation(accountId, row.id);
+        if (typeof onPreparation === 'function') {
+          Promise.resolve(onPreparation({ accountId, event: 'confirmed', state: updatedRow.state, preparation: previewView(updatedRow, false) })).catch(() => {});
+        }
+        return previewView(updatedRow, true);
       }
     }
     if (!['pending', 'executing'].includes(row.state)) fail('preparation_unavailable', 409);
@@ -117,7 +150,11 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
         [canonical(result), row.id]);
     } else await pool.query(`UPDATE agent_gateway_preparations SET state=$1,result_json=$2 WHERE id=$3 AND state='executing'`,
       [state, canonical(result), row.id]);
-    return previewView(await loadPreparation(accountId, row.id), true);
+    const finalRow = await loadPreparation(accountId, row.id);
+    if (typeof onPreparation === 'function') {
+      Promise.resolve(onPreparation({ accountId, event: 'confirmed', state: finalRow.state, preparation: previewView(finalRow, false) })).catch(() => {});
+    }
+    return previewView(finalRow, true);
   }
   async function activity(accountId: DomainValue) {
     const rows = (await pool.query(`SELECT r.*,c.provider,c.scopes_json,p.state AS confirmation_state

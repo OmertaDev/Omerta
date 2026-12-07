@@ -12,8 +12,9 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { dailyLiveFor, flashpointOf, levelOf, usd } from './rules.ts';
+import { CONSTANTS, dailyLiveFor, flashpointOf, levelOf, pathFx, usd } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
+import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 
 export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
   const streak = await streakBoard(ch, client);
@@ -69,10 +70,10 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     alerts.push({
       id: 'manhunt', severity: 'critical', icon: '🎯',
       label: `${activeHunts} active gunman search${activeHunts === 1 ? '' : 'es'} on your trail`,
-      cta: 'Go to Ground', tab: 'life', actionMethod: 'POST', actionPath: '/v1/safehouse', actionBody: { tier: 'motel' },
+      cta: 'Go to Ground', tab: 'pvp', actionMethod: 'POST', actionPath: '/v1/safehouse', actionBody: {},
     });
   }
-  if (ch.indicted_until && new Date(ch.indicted_until).getTime() > nowMs) {
+  if (ch.indicted_at) {
     alerts.push({
       id: 'indicted', severity: 'critical', icon: '⚖️',
       label: 'Federal RICO indictment active — fronts frozen until cleared',
@@ -100,12 +101,12 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     });
   }
   const bizRows = (await client.query(
-    'SELECT * FROM businesses WHERE character_id=$1',
+    'SELECT kind, tier, spec, scrutiny, scrutiny_at, last_collect_at, torched_until, launder_at, upkeep_at FROM businesses WHERE character_id=$1',
     [ch.id],
   )).rows;
   if (bizRows.length > 0) {
-    const coldN = bizRows.filter((b: DomainValue) => b.upkeep_at && (nowMs - new Date(b.upkeep_at).getTime()) > 24 * 3600 * 1000).length;
-    const torchedN = bizRows.filter((b: DomainValue) => b.torched_until && new Date(b.torched_until).getTime() > nowMs).length;
+    const coldN = bizRows.filter((b: DomainValue) => isCold(b, nowMs)).length;
+    const torchedN = bizRows.filter((b: DomainValue) => isTorched(b, nowMs)).length;
     if (coldN > 0 || torchedN > 0) {
       alerts.push({
         id: 'fronts_alert', severity: 'warn', icon: '🏢',
@@ -113,11 +114,21 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         cta: 'Triage Empire', tab: 'empire',
       });
     } else {
-      alerts.push({
-        id: 'fronts_sweep', severity: 'ready', icon: '💼',
-        label: `${bizRows.length} front${bizRows.length === 1 ? '' : 's'} banking passive take`,
-        cta: 'Sweep Safe Fronts', tab: 'empire', actionMethod: 'POST', actionPath: '/v1/business/sweep', actionBody: {},
-      });
+      const safeRows = bizRows.filter((b: DomainValue) =>
+        !isCold(b, nowMs)
+        && !isTorched(b, nowMs)
+        && Number(b.scrutiny || 0) < CONSTANTS.BUSINESS_RAID_THRESHOLD
+        && decayedScrutiny(b, nowMs) < CONSTANTS.BUSINESS_RAID_THRESHOLD);
+      const safePending = Math.floor(
+        safeRows.reduce((sum: number, b: DomainValue) => sum + accrued(b), 0) * pathFx(ch, 'frontIncome'),
+      );
+      if (safePending >= 100) {
+        alerts.push({
+          id: 'fronts_sweep', severity: 'ready', icon: '💼',
+          label: `${safeRows.length} front${safeRows.length === 1 ? '' : 's'} banking ${usd(safePending)} safe take`,
+          cta: 'Sweep Safe Fronts', tab: 'empire', actionMethod: 'POST', actionPath: '/v1/business/sweep', actionBody: {},
+        });
+      }
     }
   }
   const readyBatches = Number((await client.query(
@@ -138,7 +149,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     alerts.push({
       id: 'convoy_arrived', severity: 'ready', icon: '🚚',
       label: `Freight convoy arrived in ${arrivedConvoy.destination}`,
-      cta: 'Unload Convoy', tab: 'trade',
+      cta: 'Unload Convoy', tab: 'scores',
       ...(ch.loc === arrivedConvoy.destination
         ? { actionMethod: 'POST', actionPath: `/v1/convoy/${arrivedConvoy.id}/collect`, actionBody: {} }
         : {}),
@@ -153,7 +164,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     });
   }
   const lvl = levelOf(Number(ch.respect || 0));
-  if ((lvl >= 8 || Number(ch.cash || 0) + Number(ch.bank || 0) >= 20000) && !h.acct?.will_beneficiary) {
+  if ((lvl >= 8 || Number(ch.cash || 0) + Number(ch.bank || 0) >= 20000) && !ch.will_business_kind) {
     alerts.push({
       id: 'will_unsealed', severity: 'warn', icon: '📜',
       label: `Estate unsealed (${usd(Number(ch.cash || 0) + Number(ch.bank || 0))} exposed on death)`,

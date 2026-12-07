@@ -20,7 +20,9 @@ import { missionReadiness } from '../growth.ts';
 import { missionPuzzle } from '../task-puzzle-jobs.ts';
 import { dynastyBoard } from '../dynasty.ts';
 import { diplomacyBoard } from '../diplomacy.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, goodPriceOf, priceBlock, businessOf } from '../rules.ts';
+import { accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } from '../business.ts';
+import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, unclaimedCityIntelCountOf } from '../syndicate.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, loanOwed, weekOf } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
 
 const pick = (value: DomainValue, keys: DomainValue) => Object.fromEntries(keys.filter((key: DomainValue) => value?.[key] !== undefined).map((key: DomainValue) => [key, value[key]]));
@@ -36,7 +38,7 @@ const safeInventory = (board: DomainValue) => ({
   items: board.items.slice(0, 100).map((row: DomainValue) => pick(row, ['id', 'templateId', 'state', 'escrowed', 'createdAt', 'updatedAt'])),
   truncated: { stacks: board.stacks.length > 100, items: board.items.length > 100 },
 });
-const playerKeys = ['id', 'name', 'generation', 'level', 'respect', 'energy', 'nerve', 'health', 'loc', 'path', 'title', 'stats', 'eff', 'jailSeconds', 'hospSeconds'];
+const playerKeys = ['id', 'name', 'generation', 'level', 'respect', 'energy', 'nerve', 'health', 'loc', 'path', 'title', 'stats', 'eff', 'jailSeconds', 'hospSeconds', 'heat', 'heatExposure', 'indictedAt', 'safeSeconds', 'willBusinessKind'];
 const economyKeys = ['cash', 'bank', 'bankInTransit', 'bankClearSeconds', 'omr', 'staked', 'rewards', 'unbonding', 'unbondSeconds'];
 const inventoryKeys = ['ammo', 'gun', 'vest', 'guns', 'items', 'gear', 'gearOnchain', 'cars', 'nftCars', 'cargo', 'makings', 'stash'];
 
@@ -63,7 +65,13 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       if (!ch) fail('no_character', 'Create a character first.');
       const acct = (await pool.query('SELECT * FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
       const owned = await G.loadOwned(pool, ch);
-      return { ch, acct, owned, view: G.view(ch, acct, owned) };
+      const view = {
+        ...G.view(ch, acct, owned),
+        heatExposure: Math.round(Number(ch.heat_exposure || 0)),
+        indictedAt: ch.indicted_at ? new Date(ch.indicted_at).toISOString() : null,
+        willBusinessKind: ch.will_business_kind || null,
+      };
+      return { ch, acct, owned, view };
     });
 
     const inventory = () => once('inventory', async () => {
@@ -532,6 +540,224 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         case 'get_liquidity_turf_context': return { protocol: await protocol(), territoryLinkage: unavailable('No authoritative liquidity-range-to-Family territory projection is registered.') };
         case 'get_bond_context': return bonds();
         case 'get_rbs_context': return unavailable('No authoritative RBS player projection is registered.');
+        case 'get_syndicate_operations': {
+          const { ch } = await snapshot();
+          const nowMs = Date.now();
+          const bizRows = (await pool.query(
+            'SELECT id, kind, tier, district, scrutiny, scrutiny_at, last_collect_at, upkeep_at, torched_until, launder_at FROM businesses WHERE character_id=$1 ORDER BY acquired_at ASC LIMIT 20',
+            [ch.id],
+          )).rows;
+          const fronts = bizRows.map((b: DomainValue) => {
+            const scr = decayedScrutiny(b, nowMs);
+            return {
+              id: b.id,
+              kind: b.kind,
+              name: businessOf(b.kind)?.name || b.kind,
+              tier: Number(b.tier),
+              district: b.district || ch.loc,
+              pendingIncome: accrued(b),
+              padDue: upkeepOwed(b, rowPadCount(b, bizRows), nowMs),
+              scrutiny: Math.round(scr),
+              padWarm: !isCold(b, nowMs),
+              torched: isTorched(b, nowMs),
+              raidRisk: scr >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
+            };
+          });
+          const markerRows = (await pool.query(
+            "SELECT id, lender_character, borrower_character, principal, rate, due_at FROM loans WHERE (borrower_character=$1 OR lender_character=$1) AND status='active' ORDER BY due_at ASC LIMIT 20",
+            [ch.id],
+          )).rows;
+          const markers = markerRows.map((l: DomainValue) => ({
+            id: l.id,
+            role: l.borrower_character === ch.id ? 'borrower' : 'lender',
+            isHouseMarker: l.lender_character === 'HOUSE',
+            principal: Number(l.principal),
+            owed: loanOwed(l.principal, l.rate),
+            dueAt: l.due_at,
+          }));
+          const blk = priceBlock(nowMs);
+          const liqRows = (await pool.query(
+            'SELECT good_id, district, bought, sold FROM goods_market_liquidity WHERE price_block=$1',
+            [blk],
+          )).rows;
+          const liqMap = new Map<string, { stock: number; buying: number }>();
+          for (const lr of liqRows) {
+            liqMap.set(`${lr.district}:${lr.good_id}`, {
+              stock: Math.max(0, 250 - Number(lr.bought || 0)),
+              buying: Math.max(0, 250 - Number(lr.sold || 0)),
+            });
+          }
+          const arbitrage: DomainValue[] = [];
+          for (const g of GOODS) {
+            let lo: DomainValue = null;
+            let hi: DomainValue = null;
+            for (const d of DISTRICTS) {
+              const avail = liqMap.get(`${d.id}:${g.id}`) || { stock: 250, buying: 250 };
+              const ref = goodPriceOf(g.id, d.id, blk);
+              if (avail.stock > 0 && (!lo || ref < lo.price)) lo = { district: d.id, price: ref, stock: avail.stock };
+              if (avail.buying > 0 && (!hi || ref > hi.price)) hi = { district: d.id, price: ref, buying: avail.buying };
+            }
+            if (!lo || !hi) continue;
+            const spread = hi.price - lo.price;
+            arbitrage.push({
+              goodId: g.id,
+              name: g.name,
+              minLevel: goodMinLevelOf(g.id),
+              priceBlock: blk,
+              buyIn: lo.district,
+              buyPrice: lo.price,
+              stock: lo.stock,
+              sellIn: hi.district,
+              sellPrice: hi.price,
+              buying: hi.buying,
+              spread,
+              spreadPct: Math.round((spread / Math.max(1, lo.price)) * 1000) / 10,
+            });
+          }
+          arbitrage.sort((a: DomainValue, b: DomainValue) => b.spread - a.spread);
+
+          const openHeists = (await pool.query(
+            `SELECT h.id, h.job, h.open_to_agents, h.created_at, c.name AS leader_name, c.loc AS district
+               FROM crew_heists h
+               JOIN characters c ON c.id = h.leader_character AND c.alive
+              WHERE h.status = 'planning'
+              ORDER BY h.created_at DESC
+              LIMIT 15`,
+          )).rows.map((h: DomainValue) => ({
+            id: h.id,
+            job: h.job,
+            leaderName: h.leader_name,
+            district: h.district,
+            openToAgents: Boolean(h.open_to_agents),
+            createdAt: h.created_at,
+          }));
+
+          const localBuyOrders = (await pool.query(
+            `SELECT id, good_id, qty, price, district, expires_at
+               FROM market_listings
+              WHERE kind = 'order' AND status = 'live' AND expires_at > $3 AND seller_character <> $1
+              ORDER BY (CASE WHEN district = $2 THEN 0 ELSE 1 END), price DESC
+              LIMIT 20`,
+            [ch.id, ch.loc, new Date(nowMs)],
+          )).rows.map((o: DomainValue) => ({
+            id: o.id,
+            goodId: o.good_id,
+            qty: Number(o.qty),
+            unitPrice: Number(o.price),
+            district: o.district,
+            isLocal: o.district === ch.loc,
+            expiresAt: o.expires_at,
+          }));
+
+          const b2bOrders = (await pool.query(
+            `SELECT id, buyer_account, buyer_name, district, item_kind, qty, price, created_at
+               FROM business_b2b_orders
+              WHERE status = 'open'
+              ORDER BY price DESC, created_at DESC
+              LIMIT 20`,
+          )).rows.map((b: DomainValue) => ({
+            id: b.id,
+            buyerName: b.buyer_name,
+            isMine: b.buyer_account === accountId,
+            district: b.district,
+            isLocal: b.district === ch.loc,
+            itemKind: b.item_kind,
+            qty: Number(b.qty),
+            price: Number(b.price),
+            createdAt: b.created_at,
+          }));
+
+          const curWeek = weekOf();
+          const concRows = (await pool.query(
+            'SELECT id, week, district, kind, holder_account, holder_name, winning_bid, closes_at, settled_at FROM municipal_concessions WHERE week IN ($1, $2) ORDER BY week DESC, kind ASC',
+            [curWeek, curWeek - 1],
+          )).rows;
+          const bidRows = (await pool.query(
+            'SELECT concession_id, account_id, amount, bidder_name, updated_at FROM cash_auction_bids ORDER BY amount DESC, updated_at ASC',
+          )).rows;
+          const bidsByConc = new Map<string, DomainValue[]>();
+          for (const br of bidRows) {
+            const cid = String(br.concession_id);
+            const arr = bidsByConc.get(cid) || [];
+            arr.push(br);
+            bidsByConc.set(cid, arr);
+          }
+          const concById = new Map<string, DomainValue>(concRows.map((cr: DomainValue) => [String(cr.id), cr]));
+          let refundableCash = 0;
+          for (const br of bidRows) {
+            if (br.account_id !== accountId) continue;
+            const cRow = concById.get(String(br.concession_id));
+            const top = (bidsByConc.get(String(br.concession_id)) || [])[0];
+            const closed = Boolean(cRow?.settled_at) || Boolean(cRow?.closes_at && new Date(cRow.closes_at).getTime() <= nowMs);
+            if (closed || (top && top.account_id !== accountId)) {
+              refundableCash += Math.floor(Number(br.amount || 0));
+            }
+          }
+          const openConcessions = MUNICIPAL_CONCESSIONS.map((cat: DomainValue) => {
+            const cid = `${curWeek}:${cat.kind}`;
+            const row = concById.get(cid) || null;
+            const cBids = bidsByConc.get(cid) || [];
+            const top = cBids[0] || null;
+            const mine = cBids.find((b: DomainValue) => b.account_id === accountId) || null;
+            const minNextBid = top ? Math.floor(Number(top.amount)) + CONCESSION_MIN_RAISE : cat.minBid;
+            return {
+              id: cid,
+              week: curWeek,
+              kind: cat.kind,
+              name: cat.name,
+              district: cat.district,
+              perk: cat.perk,
+              minBid: cat.minBid,
+              minNextBid,
+              topBid: top ? Math.floor(Number(top.amount)) : Number(row?.winning_bid || 0),
+              topBidder: top ? top.bidder_name : (row?.holder_name || null),
+              myBid: mine ? Math.floor(Number(mine.amount)) : 0,
+              isLeading: Boolean((top && top.account_id === accountId) || (!top && row?.holder_account === accountId)),
+              settled: Boolean(row?.settled_at),
+              closesAt: row?.closes_at ? new Date(row.closes_at).toISOString() : new Date((curWeek + 1) * 7 * 86400000).toISOString(),
+            };
+          });
+
+          const retainers = (await pool.query(
+            `SELECT id, employer_account, employer_name, duty, district, reward, target_agent_account, target_agent_name, created_at
+               FROM agent_retainers
+              WHERE status = 'open'
+                AND (target_agent_account IS NULL OR target_agent_account = $1 OR employer_account = $1 OR created_at <= $2)
+              ORDER BY reward DESC, created_at DESC
+              LIMIT 20`,
+            [accountId, new Date(nowMs - 30 * 60 * 1000)],
+          )).rows.map((r: DomainValue) => ({
+            id: r.id,
+            employerName: r.employer_name,
+            isMine: r.employer_account === accountId,
+            duty: r.duty,
+            district: r.district,
+            reward: Number(r.reward),
+            targetAgentName: r.target_agent_name || null,
+            createdAt: r.created_at,
+          }));
+
+          const directives = await capoDirectivesBoard(pool, accountId);
+
+          return {
+            district: ch.loc,
+            fronts,
+            markers,
+            arbitrage: arbitrage.slice(0, 12),
+            openHeists,
+            localBuyOrders,
+            b2bOrders,
+            concessions: {
+              week: curWeek,
+              minRaise: CONCESSION_MIN_RAISE,
+              refundableCash,
+              open: openConcessions,
+            },
+            retainers,
+            directives,
+            source: 'persisted_syndicate_operations_projection',
+          };
+        }
         default: fail();
       }
     }
@@ -573,6 +799,15 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'loan_repay') {
           if (!args.loanId || args.amount) fail('gateway_bad_input', 'Provide loanId for loan_repay.');
+          if (args.loanId === 'house') {
+            const marker = (await pool.query(
+              "SELECT id, principal, rate FROM loans WHERE borrower_character=$1 AND status='active' AND lender_character='HOUSE'",
+              [ch.id],
+            )).rows[0];
+            if (!marker) return { available: false, action: name, kind: 'loan_repay', loanId: 'house', owed: 0 };
+            const owed = Math.ceil(Number(marker.principal) * (1 + Number(marker.rate)));
+            return { available: Number(ch.cash) >= owed, action: name, kind: 'loan_repay', loanId: 'house', owed };
+          }
           const loan = (await pool.query(
             "SELECT id, principal, rate FROM loans WHERE id=$1 AND borrower_character=$2 AND status='active' AND lender_character<>'HOUSE'",
             [args.loanId, ch.id],
@@ -641,6 +876,92 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const plan = (await pool.query("SELECT id, job FROM crew_heists WHERE id=$1 AND status='planning'", [args.heistId])).rows[0];
           if (!plan) fail();
           return { available: true, action: name, kind: 'heist_join', heistId: plan.id, job: plan.job, role: args.role };
+        }
+        if (args.action === 'concession_bid') {
+          if (!args.concessionId || !args.amount || args.loanId) fail('gateway_bad_input', 'Provide concessionId and amount for concession_bid.');
+          const curWeek = weekOf();
+          const rawKey = String(args.concessionId);
+          const concId = rawKey.includes(':') ? rawKey : `${curWeek}:${rawKey}`;
+          const kindKey = rawKey.includes(':') ? rawKey.split(':')[1] : rawKey;
+          const cat = MUNICIPAL_CONCESSIONS.find((c: DomainValue) => c.kind === kindKey);
+          if (!cat) fail();
+          const conc = (await pool.query('SELECT settled_at, closes_at FROM municipal_concessions WHERE id=$1', [concId])).rows[0] || null;
+          const bids = (await pool.query(
+            'SELECT account_id, amount FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC',
+            [concId],
+          )).rows;
+          const top = bids[0] || null;
+          const mine = bids.find((b: DomainValue) => b.account_id === accountId) || null;
+          const minNext = top ? Math.floor(Number(top.amount)) + CONCESSION_MIN_RAISE : cat.minBid;
+          const prior = mine ? Math.floor(Number(mine.amount)) : 0;
+          const delta = Number(args.amount) - prior;
+          const closed = Boolean(conc && (conc.settled_at || new Date(conc.closes_at).getTime() <= Date.now()));
+          const available = !closed && !ch.jail_until && Number(args.amount) >= minNext && delta > 0 && Number(ch.cash) >= delta;
+          return { available, action: name, kind: 'concession_bid', concessionId: concId, charterName: cat.name, amount: args.amount, addedEscrow: Math.max(0, delta), minNextBid: minNext };
+        }
+        if (args.action === 'concession_refund') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'concession_refund takes no extra parameters.');
+          const myBids = (await pool.query(
+            `SELECT b.concession_id, b.amount, m.settled_at, m.closes_at
+               FROM cash_auction_bids b
+               LEFT JOIN municipal_concessions m ON m.id = b.concession_id
+              WHERE b.account_id = $1`,
+            [accountId],
+          )).rows;
+          let refundable = 0;
+          for (const mb of myBids) {
+            const closed = Boolean(mb.settled_at) || Boolean(mb.closes_at && new Date(mb.closes_at).getTime() <= Date.now());
+            if (closed) {
+              refundable += Math.floor(Number(mb.amount || 0));
+              continue;
+            }
+            const top = (await pool.query(
+              'SELECT account_id FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC LIMIT 1',
+              [mb.concession_id],
+            )).rows[0];
+            if (top && top.account_id !== accountId) refundable += Math.floor(Number(mb.amount || 0));
+          }
+          return { available: refundable > 0, action: name, kind: 'concession_refund', refundableCash: refundable };
+        }
+        if (args.action === 'b2b_fill') {
+          if (!args.orderId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide orderId for b2b_fill.');
+          const { owned } = await snapshot();
+          const ord = (await pool.query(
+            'SELECT id, buyer_account, district, item_kind, qty, price, status FROM business_b2b_orders WHERE id=$1',
+            [args.orderId],
+          )).rows[0];
+          if (!ord) fail();
+          const qty = Number(ord.qty || 0);
+          const haveCargo = ord.item_kind === 'stock_any'
+            ? ['gin', 'shine', 'cigars', 'bearer', 'silk', 'coffee'].some((g: string) => Number(owned.cargo?.[g] || 0) >= qty)
+            : Number(owned.cargo?.[ord.item_kind] || 0) >= qty;
+          const available = ord.status === 'open' && ord.buyer_account !== accountId && ch.loc === ord.district && haveCargo;
+          return { available, action: name, kind: 'b2b_fill', orderId: ord.id, district: ord.district, itemKind: ord.item_kind, qty, price: Number(ord.price) };
+        }
+        if (args.action === 'convoy_escort') {
+          if (!args.convoyId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide convoyId for convoy_escort.');
+          const esc = (await pool.query(
+            `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cc.escort_id, cv.origin, cv.destination, cv.status
+               FROM convoy_contracts cc
+               JOIN convoys cv ON cv.id = cc.convoy_id
+              WHERE cc.convoy_id = $1`,
+            [args.convoyId],
+          )).rows[0];
+          if (!esc) fail();
+          const available = esc.status === 'transit' && !esc.escort_id && Number(esc.escort_reward) > 0
+            && esc.shipper_id !== ch.id && ch.loc === esc.origin && Number(ch.energy) >= 8;
+          return { available, action: name, kind: 'convoy_escort', convoyId: esc.convoy_id, from: esc.origin, to: esc.destination, reward: Number(esc.escort_reward) };
+        }
+        if (args.action === 'city_intel') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'city_intel takes optional sourceId only.');
+          const unclaimed = await unclaimedCityIntelCountOf(pool, accountId, ch);
+          return {
+            available: !ch.jail_until && !ch.hosp_until && unclaimed > 0,
+            action: name,
+            kind: 'city_intel',
+            unclaimedCount: unclaimed,
+            ...(args.sourceId ? { sourceId: args.sourceId } : {}),
+          };
         }
         fail();
       }

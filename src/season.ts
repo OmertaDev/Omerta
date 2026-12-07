@@ -1,8 +1,8 @@
-import type { DbPool, DomainValue } from './types.ts';
+import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 28-day season.
 import { SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, DISTRICTS } from './rules.ts';
-import { cityStanding } from './standing.ts';
+         seasonIdxOf, seasonModOf, DISTRICTS, M3 } from './rules.ts';
+import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import crypto from 'node:crypto';
 
 // ── THE CLOCK, published ──────────────────────────────────────────────────────────────────────
@@ -45,9 +45,9 @@ export async function seasonRecaps(pool: DbPool, accountId: DomainValue, limit =
 
 // ── THE RECKONING ─────────────────────────────────────────────────────────────────────────────
 export async function recordReckoning(pool: DbPool, season: DomainValue) {
-  const top = (await cityStanding(pool, 1))[0] || null;
-  let championAccount: DomainValue = null;
-  if (top) {
+  const top = (await seasonStanding(pool, Number(season), 1))[0] || null;
+  let championAccount: DomainValue = top?.accountId || null;
+  if (top && !championAccount) {
     const r = (await pool.query(
       'SELECT account_id FROM characters WHERE name=$1 AND alive LIMIT 1', [top.name])).rows[0];
     championAccount = r ? r.account_id : null;
@@ -81,7 +81,7 @@ export async function recordReckoning(pool: DbPool, season: DomainValue) {
     await client.query('BEGIN');
     const claim = (await client.query(
       `UPDATE season_records SET crowned = true WHERE season=$1 AND NOT crowned
-       RETURNING champion_account, champion_name, champion_standing, family_name, family_districts`, [season])).rows[0];
+       RETURNING champion_account, champion_name, champion_standing, family_gang, family_name, family_districts`, [season])).rows[0];
     if (!claim) { await client.query('COMMIT'); return null; }
 
     if (claim.champion_account) {
@@ -90,8 +90,65 @@ export async function recordReckoning(pool: DbPool, season: DomainValue) {
       if (liv) await client.query('INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
         [crypto.randomUUID(), liv.id, 'season_crown', JSON.stringify({ season, standing: claim.champion_standing })]);
     }
+    const familyGang = claim.family_gang || fam?.id || null;
+    if (familyGang) {
+      await client.query('UPDATE gangs SET season_crowns = season_crowns + 1 WHERE id=$1', [familyGang]);
+    }
     await client.query('COMMIT');
     return { season, champion: claim.champion_name, family: claim.family_name, districts: claim.family_districts };
   } catch (error: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw error; }
   finally { client.release(); }
+}
+
+const CHARTER_EXEMPT_TREASURY = 10_000_000;
+const CHARTER_TAX_RATE = 0.15;
+
+export async function applySeasonDecompression(client: PoolClientLike, season: number) {
+  const nextSeason = Math.floor(Number(season));
+  const base = Number(M3.SEIZE_BASE || 350_000);
+  // Lock districts BEFORE gangs per canonical lock order.
+  const heldDistricts = (await client.query(
+    'SELECT id, garrison FROM districts WHERE holder_gang IS NOT NULL ORDER BY id FOR UPDATE',
+  )).rows;
+  let garrisonsDecayed = 0;
+  for (const d of heldDistricts) {
+    const curGarrison = Number(d.garrison || 0);
+    if (curGarrison > base) {
+      const decayed = Math.max(base, Math.floor((curGarrison + base) / 2));
+      await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [d.id, decayed]);
+      garrisonsDecayed++;
+    }
+  }
+
+  const richGangs = (await client.query(
+    'SELECT id, treasury FROM gangs WHERE NOT npc_flag AND treasury > $1 ORDER BY id FOR UPDATE',
+    [CHARTER_EXEMPT_TREASURY],
+  )).rows;
+  let gangsTaxed = 0;
+  let totalCharterTax = 0;
+  if (richGangs.length) {
+    await client.query('SELECT 1 FROM street_tax WHERE id=1 FOR UPDATE');
+    for (const g of richGangs) {
+      const tax = Math.floor((Number(g.treasury) - CHARTER_EXEMPT_TREASURY) * CHARTER_TAX_RATE);
+      if (tax <= 0) continue;
+      await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, tax]);
+      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
+      await client.query(
+        `INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty)
+         VALUES ($1, NULL, 'cash', $2, 'season:charter', $3)`,
+        [crypto.randomUUID(), -tax, g.id],
+      );
+      gangsTaxed++;
+      totalCharterTax += tax;
+    }
+  }
+
+  const snapshots = await captureSeasonSnapshots(client, nextSeason);
+  return {
+    season: nextSeason,
+    garrisonsDecayed,
+    gangsTaxed,
+    totalCharterTax,
+    snapshotsCaptured: snapshots.captured,
+  };
 }

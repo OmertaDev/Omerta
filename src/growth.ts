@@ -4,7 +4,7 @@ import { GameError, cleanText, assignedSoldier, soldierResult, bumpMastery, mast
 import { soldierFxOf, SOLDIERS, PATH_SWITCH_CD_MS, referralXpBonus, CAPO, capoPerksOf, effectiveCapoRecruits, usd , coolLeft, coolWait } from './rules.ts';
 import {
   PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, socialShareUrl, SOCIAL_LINKS,
-  levelOf, dayOf, dailyJobsOf, dailyGuidanceFor, dailyBlockedFor, effStat, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
+  levelOf, dayOf, dailyJobsOf, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
   hash01, hitmanRankOf, honorTierOf, jailed, IDENTITY } from './rules.ts';
 import { verifySocial, verifyPostUp, verifyLegacyPostUp, normalizeSocialPostProof,
   normalizeLegacySocialPostProof, requireLinkedXIdentity,
@@ -66,7 +66,7 @@ export async function respec(ch: CharacterRecord, alloc: DomainValue, client: Po
 export async function heist(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "The Score doesn't wait for jailbirds.");
   if (Number(ch.health) < 20) throw new GameError('health', 'Not in your condition. See the Doc.');
-  const scoreCool = coolLeft(ch.heist_at);
+  const scoreCool = !ch.heist_at ? 0 : ch.solo_heist_at ? coolLeft(ch.solo_heist_at) : ch.crew_heist_at ? 0 : coolLeft(ch.heist_at);
   if (scoreCool)
     throw new GameError('cooldown', `The next job lines up in ${coolWait(scoreCool)}.`, { cooldownSeconds: scoreCool });
   const lvl = levelOf(Number(ch.respect));
@@ -80,7 +80,13 @@ export async function heist(ch: CharacterRecord, client: PoolClientLike, h: Acti
   const cdMs = Math.round(M4.HEIST_CD_MS
     * masteryFx(h, 'scores') // TRADES perk — pacing (the safecracker axis, unpaid)
     * (second?.trait === 'safecracker' ? Math.max(0, 1 - soldierFxOf(second)) : 1));
-  ch.heist_at = new Date(Date.now() + cdMs);
+  const nextAt = new Date(Date.now() + cdMs);
+  const keepCrewAt = ch.heist_at && ch.crew_heist_at && new Date(ch.crew_heist_at).getTime() > Date.now()
+    ? new Date(ch.crew_heist_at) : null;
+  ch.solo_heist_at = nextAt;
+  ch.crew_heist_at = keepCrewAt;
+  ch.heist_at = keepCrewAt && keepCrewAt.getTime() > nextAt.getTime() ? keepCrewAt : nextAt;
+  await client.query('UPDATE characters SET solo_heist_at=$2, crew_heist_at=$3 WHERE id=$1', [ch.id, nextAt, keepCrewAt]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take, reason: 'heist' });
   await h.bumpDaily(client, ch.id, 'heist');
   await bumpMastery(client, h, ch, 'scores', 'score');
@@ -90,7 +96,8 @@ export async function heist(ch: CharacterRecord, client: PoolClientLike, h: Acti
 }
 
 export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owned: DomainValue = {}) {
-  const eff = (s: DomainValue) => effStat(ch[s], s, owned.assets || [], owned.gear || []);
+  const equippedGear = Array.isArray(owned.equippedGear) ? owned.equippedGear : activeGearOf(owned.gear || [], ch.gear_loadout, 3);
+  const eff = (s: DomainValue) => effStat(ch[s], s, owned.assets || [], equippedGear);
   const gunFp = gunObjOf(ch.gun)?.fp || 0;
   const have = (k: DomainValue) =>
     k === 'lvl' ? levelOf(Number(ch.respect))

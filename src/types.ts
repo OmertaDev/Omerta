@@ -265,5 +265,6 @@ export type AgentDispatchCommand =
   | { readonly kind: 'b2b_fill'; readonly orderId: string }
   | { readonly kind: 'convoy_escort'; readonly convoyId: string }
   | { readonly kind: 'concession_bid'; readonly concessionId: string; readonly amount: number }
+  | { readonly kind: 'concession_refund' }
   | { readonly kind: 'race_npc'; readonly carId: string; readonly tier: string; readonly nos: boolean }
   | { readonly kind: 'favor_run'; readonly favorId: string };

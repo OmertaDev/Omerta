@@ -6,9 +6,9 @@ import { carChoiceQuote } from './car-choices.ts';
 import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.ts';
 import { recordSyndicateTributeFromTax } from './syndicate.ts';
 import { logCollect } from './collection.ts';
-import { grantMaterial } from './items.ts';
+import { grantMaterial, consumeMaterial } from './items.ts';
 import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
+import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -50,8 +50,9 @@ export async function boostCar(ch: CharacterRecord, client: PoolClientLike, h: A
   const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(h.acct, 'garage');
   if (h.owned.cars.length >= garageCap) throw new GameError('full', `The garage holds ${garageCap}. Melt or fence one first.`);
   if (Number(ch.energy) < 10) throw new GameError('energy', 'Boosting takes 10 energy.');
-  const speed = effStat(ch.speed, 'speed', h.owned.assets, h.owned.gear);
-  const cunning = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
+  const equippedGear = Array.isArray(h.owned.equippedGear) ? h.owned.equippedGear : activeGearOf(h.owned.gear, ch.gear_loadout, 3);
+  const speed = effStat(ch.speed, 'speed', h.owned.assets, equippedGear);
+  const cunning = effStat(ch.cunning, 'cunning', h.owned.assets, equippedGear);
   const chance = Math.min(0.9, 0.35 + speed * 0.01 + cunning * 0.005 + (cityEventOf(dayOf()).boostAdd || 0));
   const roll = Math.random();
   ch.energy = Number(ch.energy) - 10;
@@ -700,6 +701,118 @@ export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client:
   h.acct.omr = Number(h.acct.omr) - g.price;
   await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, gearId]);
   h.owned.gear.push(gearId);
+  h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
   await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -g.price, reason: `gear:mint:${gearId}` });
   return { ok: true, gear: gearId, stat: g.stat, boost: g.boost };
+}
+
+export async function setGearLoadout(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const raw = Array.isArray(body) ? body : (body?.gearIds !== undefined ? body.gearIds : body?.loadout);
+  if (raw === null || body?.auto === true) {
+    await client.query('UPDATE characters SET gear_loadout=NULL WHERE id=$1', [ch.id]);
+    ch.gear_loadout = null;
+    h.owned.equippedGear = activeGearOf(h.owned.gear, null, 3);
+    return { ok: true, op: 'gear_loadout', loadout: h.owned.equippedGear, gearSlots: 3 };
+  }
+  if (!Array.isArray(raw)) {
+    throw new GameError('bad_request', 'Provide gearIds as an array of 0 to 3 owned gear IDs.');
+  }
+  if (raw.length > 3) {
+    throw new GameError('loadout_cap', 'You can equip at most 3 gear pieces at once.');
+  }
+  const clean: string[] = [];
+  for (const item of raw) {
+    const id = String(item || '').trim();
+    if (!id || !gearOf(id)) throw new GameError('bad_gear', 'No such gear piece.');
+    if (!h.owned.gear.includes(id)) throw new GameError('none', "You don't hold that gear piece in play.");
+    if (clean.includes(id)) throw new GameError('duplicate_gear', 'Each gear piece can occupy only one loadout slot.');
+    clean.push(id);
+  }
+  const serialized = JSON.stringify(clean);
+  await client.query('UPDATE characters SET gear_loadout=$2 WHERE id=$1', [ch.id, serialized]);
+  ch.gear_loadout = serialized;
+  h.owned.equippedGear = activeGearOf(h.owned.gear, serialized, 3);
+  return { ok: true, op: 'gear_loadout', loadout: h.owned.equippedGear, gearSlots: 3 };
+}
+
+const SALVAGE_GEAR_IDS = Object.freeze(['hshoe', 'loupe', 'blade']);
+const SALVAGE_GEAR_CASH = 15000;
+
+export async function craftSalvageGear(ch: CharacterRecord, gearId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No forging gear from lockup.');
+  const id = String(typeof gearId === 'object' && gearId !== null ? (gearId.gearId ?? gearId.id ?? '') : (gearId ?? '')).trim();
+  if (!SALVAGE_GEAR_IDS.includes(id)) {
+    throw new GameError('bad_gear', 'Only starter salvage gear (hshoe, loupe, blade) can be forged from scrap.');
+  }
+  const g = gearOf(id);
+  if (!g) throw new GameError('bad_gear', 'No such gear.');
+  if (h.owned.gear.includes(id)) throw new GameError('owned', 'You already hold that piece.');
+  if ((h.owned.gearOnchain || []).includes(id)) {
+    throw new GameError('extracted', 'You took that piece on-chain — it left play, and the slot went with it.');
+  }
+  const existing = (await client.query('SELECT 1 FROM account_gear WHERE account_id=$1 AND gear_id=$2', [h.accountId, id])).rows[0];
+  if (existing) throw new GameError('owned', 'You already hold that piece.');
+  if (Number(ch.cash) < SALVAGE_GEAR_CASH) {
+    throw new GameError('cash', `Forging ${g.name} costs ${usd(SALVAGE_GEAR_CASH)} plus scrap materials.`);
+  }
+  const owner: OwnerRef = { scope: 'account', id: String(h.accountId || ch.account_id) };
+  await consumeMaterial(client, owner, 'mat:scrap_steel', 2);
+  await consumeMaterial(client, owner, 'mat:salvage_parts', 1);
+  ch.cash = Number(ch.cash) - SALVAGE_GEAR_CASH;
+  await takeHouse(client, SALVAGE_GEAR_CASH);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -SALVAGE_GEAR_CASH, reason: 'craft:gear' });
+  await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, id]);
+  h.owned.gear.push(id);
+  h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
+  await h.bumpDaily(client, ch.id, 'craft');
+  return {
+    ok: true,
+    op: 'gear_craft_salvage',
+    gear: id,
+    name: g.name,
+    stat: g.stat,
+    boost: g.boost,
+    cost: SALVAGE_GEAR_CASH,
+    loadout: h.owned.equippedGear,
+  };
+}
+
+export async function applyChassisArmorKit(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  const targetId = String(typeof carId === 'object' && carId !== null ? (carId.carId ?? carId.id ?? '') : (carId ?? '')).trim();
+  const car = findCar(h, targetId);
+  const prevDmg = Number(car.dmg || 0);
+  if (prevDmg <= 0) throw new GameError('clean', 'Not a scratch on it.');
+  const accountId = String(h.accountId || ch.account_id);
+  const kitRow = (await client.query(
+    `SELECT id FROM item_instances
+      WHERE template_id = 'item:chassis_armor_kit'
+        AND state = 'active'
+        AND definition_hash IS NULL
+        AND ((owner_scope = 'account' AND owner_id = $1)
+          OR (owner_scope = 'character' AND owner_id = $2))
+      ORDER BY created_at ASC, id ASC
+      LIMIT 1 FOR UPDATE`,
+    [accountId, ch.id],
+  )).rows[0];
+  if (kitRow) {
+    await client.query(
+      `UPDATE item_instances SET state='consumed', consumed_at=now(), updated_at=now() WHERE id=$1 AND state='active'`,
+      [kitRow.id],
+    );
+  } else {
+    const owner: OwnerRef = { scope: 'account', id: accountId };
+    await consumeMaterial(client, owner, 'mat:scrap_steel', 2);
+    await consumeMaterial(client, owner, 'mat:salvage_parts', 1);
+  }
+  await client.query('UPDATE cars SET dmg=0 WHERE id=$1', [car.id]);
+  car.dmg = 0;
+  return {
+    ok: true,
+    op: 'garage_armor_kit',
+    carId: car.id,
+    previousDamage: prevDmg,
+    dmg: 0,
+    usedKit: Boolean(kitRow),
+  };
 }

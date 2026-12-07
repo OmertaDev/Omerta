@@ -6,6 +6,7 @@ import { bumpHonor } from './honor.ts';
 import { LAW, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
          cityEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
+import { decayedScrutiny } from './business.ts';
 
 async function familyFoundationTier(client: PoolClientLike, characterId: DomainValue, indictedAt: DomainValue = null) {
   const r = (await client.query(
@@ -29,9 +30,19 @@ export function lawBoard(ch: CharacterRecord, h: DomainValue) {
   const ev = cityEventOf(dayOf());
   const indicted = !!ch.indicted_at;
   const foundationTier = appliedFoundationTier(ch, h); // THE FOUNDATION: the family charity softens the trial (freeload-gated)
+  const ricoSeals = Number(acct.rico_seals || 0);
+  const sealCut = 0.03 * Math.min(5, Math.max(0, ricoSeals));
+  const rawConvictionP = indicted ? bustProbOf(ch, Date.now(), foundationTier) : 0;
+  const effConvictionP = indicted ? (sealCut > 0 ? Math.max(0.05, rawConvictionP - sealCut) : rawConvictionP) : 0;
+  const maxFrontScrutiny = (h.owned?.businesses || []).reduce(
+    (mx: number, b: DomainValue) => Math.max(mx, Math.round(decayedScrutiny(b))),
+    0,
+  );
   return {
     stage: rapStageOf(exposure, ch.indicted_at),
     exposure: Math.round(exposure),
+    ricoSeals,
+    maxFrontScrutiny,
     thresholds: { watched: LAW.WATCHED_AT, investigation: LAW.INVESTIGATE_AT, indict: LAW.INDICT_AT },
     watch: LAW.WATCH,                                   // heat above this feeds the case
     bribeCost: indicted ? null : bribeCostOf(exposure), // the beat cop can't drop a filed case
@@ -44,7 +55,7 @@ export function lawBoard(ch: CharacterRecord, h: DomainValue) {
       seconds: envelopeActive(ch) ? Math.max(0, Math.ceil((new Date(ch.envelope_until).getTime() - Date.now()) / 1000)) : 0 },
     indicted,
     graceSeconds: indicted ? Math.max(0, Math.ceil((new Date(ch.indicted_at).getTime() + LAW.INDICT_GRACE_MS - Date.now()) / 1000)) : 0,
-    convictionOdds: indicted ? Math.round(bustProbOf(ch, Date.now(), foundationTier) * 100) : null,
+    convictionOdds: indicted ? Math.round(effConvictionP * 100) : null,
     forfeitRate: LAW.FORFEIT_RATE,
     plea: indicted ? { forfeitRate: LAW.PLEA_FORFEIT_RATE, jailSeconds: LAW.PLEA_JAIL_S } : null,
     jury: { bought: !!ch.jury_bought, cost: LAW.JURY_COST_OMR, cashCost: 75000, fixerTier: npcTier(h, 'fixer'), fixerStandingGoal: 3, cuts: LAW.JURY_BUST_MULT },
@@ -99,7 +110,12 @@ export async function payEnvelope(ch: CharacterRecord, client: PoolClientLike, h
 // ── the §10.4 heart: a conviction seizes pocket+bank into the confiscation buffer ──
 async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainValue, { forced = false }: DomainValue = {}) {
   const foundationTier = await familyFoundationTier(client, ch.id, ch.indicted_at); // the family charity softens the trial (freeload-gated; covers the offline whale)
-  const p = process.env.LAW_BUST_P != null ? Number(process.env.LAW_BUST_P) : bustProbOf(ch, Date.now(), foundationTier);
+  const ricoSeals = h?.acct && 'rico_seals' in h.acct
+    ? Number(h.acct.rico_seals || 0)
+    : Number((await client.query('SELECT rico_seals FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.rico_seals || 0);
+  const sealCut = 0.03 * Math.min(5, Math.max(0, ricoSeals));
+  const rawP = bustProbOf(ch, Date.now(), foundationTier);
+  const p = process.env.LAW_BUST_P != null ? Number(process.env.LAW_BUST_P) : (sealCut > 0 ? Math.max(0.05, rawP - sealCut) : rawP);
   const roll = Math.random();
   const convicted = roll < p;
   await rngLog(client, ch.id, 'rico', roll, convicted ? `convicted (P ${p.toFixed(3)})` : `acquitted (P ${p.toFixed(3)})`);

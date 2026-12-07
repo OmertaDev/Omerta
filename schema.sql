@@ -5152,3 +5152,161 @@ CREATE TABLE IF NOT EXISTS soldier_guard_duties (
   soldier_id TEXT NOT NULL,
   assigned_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Wave 8: directed agent retainers, gear loadouts, dual heist clocks, cracked crime patterns, physical front districts & protection pads, living district pulse & customs blockades, bodyguard hazard escrows, sabotage contracts, seasonal delta snapshots, monument eras, commission lobby pots, street deed bid books, velvet rope VIP passes, parimutuel syndicate war/turf books, bounty immunities, and capo standing directives.
+ALTER TABLE agent_retainers ADD COLUMN IF NOT EXISTS target_agent_account TEXT;
+
+ALTER TABLE agent_retainers ADD COLUMN IF NOT EXISTS target_agent_name TEXT;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS gear_loadout TEXT;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS crew_heist_at TIMESTAMPTZ;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS solo_heist_at TIMESTAMPTZ;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS tier2_active_at TIMESTAMPTZ;
+
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS district TEXT NOT NULL DEFAULT 'docks';
+
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS refuse_protection BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE districts ADD COLUMN IF NOT EXISTS protection_bps INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE districts ADD COLUMN IF NOT EXISTS customs_blockade_until TIMESTAMPTZ;
+
+ALTER TABLE districts ADD COLUMN IF NOT EXISTS customs_toll_bps INTEGER NOT NULL DEFAULT 500;
+
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS season_crowns INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE megaprojects ADD COLUMN IF NOT EXISTS lead_gang TEXT;
+
+ALTER TABLE megaprojects ADD COLUMN IF NOT EXISTS era_until TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS crime_cracked_patterns (
+  account_id TEXT NOT NULL,
+  crime_id TEXT NOT NULL,
+  clean_wins INTEGER NOT NULL DEFAULT 0,
+  cracked_until TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, crime_id)
+);
+
+CREATE TABLE IF NOT EXISTS district_pulse (
+  district TEXT NOT NULL,
+  price_block BIGINT NOT NULL,
+  freight_landed INTEGER NOT NULL DEFAULT 0,
+  contraband_landed INTEGER NOT NULL DEFAULT 0,
+  drug_dealt INTEGER NOT NULL DEFAULT 0,
+  b2b_filled INTEGER NOT NULL DEFAULT 0,
+  war_heat INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (district, price_block)
+);
+
+CREATE TABLE IF NOT EXISTS bodyguard_escrow (
+  principal_id TEXT PRIMARY KEY,
+  guard_id TEXT NOT NULL,
+  bonus BIGINT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sabotage_contracts (
+  id TEXT PRIMARY KEY,
+  poster_character TEXT,
+  poster_gang TEXT,
+  target_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  district TEXT NOT NULL,
+  reward BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  claimed_by TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS account_season_snapshots (
+  season INTEGER NOT NULL,
+  account_id TEXT NOT NULL,
+  pillars_json TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (season, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS commission_lobby_pots (
+  id TEXT PRIMARY KEY,
+  week INTEGER NOT NULL,
+  motion_kind TEXT NOT NULL,
+  motion_id TEXT NOT NULL,
+  funder_character TEXT,
+  funder_gang TEXT,
+  amount BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS street_deed_offers (
+  id TEXT PRIMARY KEY,
+  buyer_character TEXT NOT NULL,
+  buyer_account TEXT NOT NULL,
+  buyer_name TEXT NOT NULL,
+  street_name_lc TEXT NOT NULL,
+  district TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS casino_velvet_passes (
+  account_id TEXT PRIMARY KEY,
+  expires_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS war_book_pools (
+  id TEXT PRIMARY KEY,
+  event_kind TEXT NOT NULL,
+  ref_id TEXT NOT NULL,
+  side_a TEXT NOT NULL,
+  side_a_name TEXT NOT NULL,
+  side_b TEXT NOT NULL,
+  side_b_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  closes_at TIMESTAMPTZ NOT NULL,
+  winner_side TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  settled_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS war_book_bets (
+  id TEXT PRIMARY KEY,
+  pool_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  side TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS capo_directives (
+  account_id TEXT PRIMARY KEY,
+  auto_safe_rounds BOOLEAN NOT NULL DEFAULT false,
+  min_rounds_take BIGINT NOT NULL DEFAULT 5000,
+  auto_pad_upkeep BOOLEAN NOT NULL DEFAULT false,
+  auto_repay_marker BOOLEAN NOT NULL DEFAULT false,
+  preferred_district TEXT,
+  priority_loop TEXT,
+  daily_spend_cap BIGINT NOT NULL DEFAULT 100000,
+  spent_today BIGINT NOT NULL DEFAULT 0,
+  spent_day INTEGER NOT NULL DEFAULT 0,
+  last_run_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS bounty_immunities (
+  target_character TEXT NOT NULL,
+  poster_key TEXT NOT NULL,
+  until TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (target_character, poster_key)
+);

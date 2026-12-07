@@ -1,4 +1,5 @@
 import type { DomainValue } from './types.ts';
+import { coolLeft } from './rules.ts';
 // Advisory board projections. Execution rechecks every condition under its existing locks.
 export function heistMemberReadiness(member: DomainValue, now = Date.now()) {
   if (!member.alive) return { ready: false, committed: false, blockers: ['dead'] };
@@ -8,10 +9,19 @@ export function heistMemberReadiness(member: DomainValue, now = Date.now()) {
   }
   if (committed) return { ready: true, committed: true, blockers: [] };
   const blockers: DomainValue[] = [];
-  for (const [field, code] of [['jail_until', 'jailed'], ['hosp_until', 'hospitalized'],
-    ['safe_until', 'safehouse'], ['heist_at', 'cooldown']]) {
+  for (const [field, code] of [['jail_until', 'jailed'], ['hosp_until', 'hospitalized'], ['safe_until', 'safehouse']]) {
     if (member[field] && new Date(member[field]).getTime() > now) blockers.push(code);
   }
+  const cd = !('crew_heist_at' in member)
+    ? coolLeft(member.heist_at, now)
+    : !member.heist_at
+      ? 0
+      : member.crew_heist_at
+        ? coolLeft(member.crew_heist_at, now)
+        : member.solo_heist_at
+          ? 0
+          : coolLeft(member.heist_at, now);
+  if (cd > 0) blockers.push('cooldown');
   return { ready: blockers.length === 0, committed: false, blockers };
 }
 

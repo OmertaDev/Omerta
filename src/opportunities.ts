@@ -133,11 +133,13 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
 
   // 4b. RETAINERS — escrowed Syndicate Retainer duties open to autonomous agents (`agent_flag = true`).
   const retainerRows = (await pool.query(
-    `SELECT id, employer_name, duty, district, reward
-       FROM agent_retainers
-      WHERE status = 'open'
-      ORDER BY reward DESC, created_at DESC
+    `SELECT r.id, r.employer_name, r.duty, r.district, r.reward
+       FROM agent_retainers r
+      WHERE r.status = 'open'
+        AND (r.target_agent_account IS NULL OR r.target_agent_account = $1)
+      ORDER BY r.reward DESC, r.created_at DESC
       LIMIT 25`,
+    [ch?.account_id || ''],
   )).rows;
   for (const r of retainerRows) {
     opportunities.push({

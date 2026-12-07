@@ -14,6 +14,7 @@ import {
   cancelMysteryInstance,
   salvageGarageCar,
   executeCraftRecipe,
+  cityOpportunitiesBoard,
 } from '../worldgraph.ts';
 
 export const WORLD_GRAPH_CAPABILITIES = Object.freeze({
@@ -114,4 +115,9 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     operations: [],
     recoverableOperations: [],
   }));
+
+  app.get('/v1/city/opportunities', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      cityOpportunitiesBoard(client, ch, h.acct, h.owned)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 }

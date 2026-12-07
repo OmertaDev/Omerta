@@ -1,7 +1,7 @@
 import type { DomainValue, PoolClientLike, Queryable } from './types.ts';
 // TONIGHT IN THE CITY (omerta-first-contact-and-events-design.md, MOVE 2) — the live-events aggregator.
 import crypto from 'node:crypto';
-import { megaMonumentAt } from './rules.ts';
+import { HEIST_PLAN_TTL_MS, districtName, heistJobOf, megaMonumentAt } from './rules.ts';
 import { primeTimeSummary } from './primetime.ts';   // events.js → primetime.js → game.js is acyclic (game.js imports neither)
 
 const secsTo = (ts: DomainValue) => Math.max(0, Math.floor((new Date(ts).getTime() - Date.now()) / 1000));
@@ -44,6 +44,41 @@ export async function cityEventBoard(client: Queryable) {
   for (const f of await q("SELECT id, pool, resolves_at FROM futurities WHERE status='open' AND resolves_at > now() ORDER BY resolves_at LIMIT 2")) {
     events.push({ kind: 'futurity', icon: '🎠', title: 'The Futurity',
       subtitle: `$${Number(f.pool || 0).toLocaleString()} on the field — bet a runner`, closesSeconds: secsTo(f.resolves_at), tab: 'stable' });
+  }
+  for (const d of await q("SELECT id, contest_until FROM districts WHERE contest_until > now() ORDER BY contest_until LIMIT 3")) {
+    const closesSeconds = secsTo(d.contest_until);
+    if (closesSeconds > 0) {
+      events.push({ kind: 'turf_contest', icon: '🗺', title: 'Turf Contest',
+        subtitle: `${districtName(d.id)} is contested — sealed stakes closing`, closesSeconds, tab: 'map' });
+    }
+  }
+  for (const w of await q("SELECT name, war_until FROM gangs WHERE war_with IS NOT NULL AND war_until > now() ORDER BY war_until LIMIT 2")) {
+    const closesSeconds = secsTo(w.war_until);
+    if (closesSeconds > 0) {
+      events.push({ kind: 'family_war', icon: '⚔', title: 'Syndicate War',
+        subtitle: `${w.name} at war on the streets`, closesSeconds, tab: 'family' });
+    }
+  }
+  for (const c of await q("SELECT origin, destination, arrives_at FROM convoys WHERE status='transit' AND arrives_at > now() ORDER BY arrives_at LIMIT 2")) {
+    const closesSeconds = secsTo(c.arrives_at);
+    if (closesSeconds > 0) {
+      events.push({ kind: 'convoy_transit', icon: '🚚', title: 'Freight Convoy Rolling',
+        subtitle: `${districtName(c.origin)} → ${districtName(c.destination)} shipment in transit`, closesSeconds, tab: 'scores' });
+    }
+  }
+  for (const h of await q("SELECT job, created_at FROM crew_heists WHERE status='planning' AND created_at > now() - interval '2 hours' ORDER BY created_at ASC LIMIT 2")) {
+    const closesSeconds = secsTo(new Date(h.created_at).getTime() + HEIST_PLAN_TTL_MS);
+    if (closesSeconds > 0) {
+      events.push({ kind: 'crew_heist', icon: '🎭', title: 'Crew Heist Forming',
+        subtitle: `${heistJobOf(h.job)?.name || h.job} — open seats at Big Scores`, closesSeconds, tab: 'scores' });
+    }
+  }
+  for (const m of await q("SELECT m.district, m.kind, m.closes_at FROM municipal_concessions m WHERE m.closes_at > now() AND m.settled_at IS NULL AND EXISTS (SELECT 1 FROM cash_auction_bids b WHERE b.concession_id = m.id) ORDER BY m.closes_at LIMIT 2")) {
+    const closesSeconds = secsTo(m.closes_at);
+    if (closesSeconds > 0) {
+      events.push({ kind: 'concession', icon: '🏛', title: 'Charter Auction',
+        subtitle: `${districtName(m.district)} ${String(m.kind || '').replace(/_/g, ' ')} under live bidding`, closesSeconds, tab: 'city' });
+    }
   }
   events.sort((a: DomainValue, b: DomainValue) => a.closesSeconds - b.closesSeconds);
 

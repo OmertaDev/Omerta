@@ -123,12 +123,26 @@ export async function mintItem(
 ): Promise<ItemInstanceView> {
   const o = checkOwner(owner);
   const id = crypto.randomUUID();
+  const guardKey = `mint:${id}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
   const row = (await client.query(
     `INSERT INTO item_instances (id, template_id, owner_scope, owner_id, state)
      VALUES ($1, $2, $3, $4, 'active')
      RETURNING id, template_id, state, created_at, updated_at`,
     [id, templateId, o.scope, o.id],
   )).rows[0];
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'create_item', $2, $3, $4, $5, '{}', now())`,
+    [guardKey, o.scope, o.id, reqHash, id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'created:0', 'created', 'crafted', $2, $3, 'standard', $4, $5, 'mint_item', $6)`,
+    [crypto.randomUUID(), id, templateId, o.scope, o.id, guardKey],
+  );
   return {
     id: String(row.id),
     templateId: String(row.template_id),
@@ -137,6 +151,52 @@ export async function mintItem(
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
   };
+}
+
+export async function wearItemDurability(
+  client: Queryable,
+  owner: OwnerRef,
+  templateId: string,
+  wear: number,
+  initial = 100,
+): Promise<{ worn: boolean; remaining: number | null }> {
+  const o = checkOwner(owner);
+  const w = Math.max(0, Math.floor(Number(wear) || 0));
+  const init = Math.max(0, Math.min(150, Math.floor(Number(initial) || 100)));
+  const minUsable = Math.min(10, Math.max(1, w));
+  const row = (await client.query(
+    `SELECT i.id, s.remaining
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE i.owner_scope = $1 AND i.owner_id = $2 AND i.template_id = $3
+        AND i.state = 'active' AND COALESCE(s.remaining, $5) >= $4
+      ORDER BY CASE WHEN COALESCE(s.remaining, $5) >= $6 THEN 0 ELSE 1 END, i.created_at ASC, i.id ASC
+      LIMIT 1`,
+    [o.scope, o.id, templateId, minUsable, init, Math.max(1, w)],
+  )).rows[0];
+  if (!row) return { worn: false, remaining: null };
+  if (row.remaining == null) {
+    const ev = (await client.query(
+      `SELECT id FROM item_events WHERE item_id = $1 AND event_kind = 'created' ORDER BY sequence ASC LIMIT 1`,
+      [row.id],
+    )).rows[0];
+    if (!ev) return { worn: false, remaining: init };
+    const nextRem = Math.max(0, Math.min(150, init - w));
+    await client.query(
+      `INSERT INTO item_durability_states (item_id, creation_event, remaining, revision) VALUES ($1, $2, $3, 1)`,
+      [row.id, ev.id, nextRem],
+    );
+    return { worn: true, remaining: nextRem };
+  }
+  const nextRem = Math.max(0, Math.min(150, Number(row.remaining) - w));
+  await client.query(
+    `UPDATE item_durability_states
+        SET remaining = CASE WHEN remaining > $2 THEN remaining - $2 ELSE 0 END,
+            revision = revision + 1
+      WHERE item_id = $1`,
+    [row.id, w],
+  );
+  return { worn: true, remaining: nextRem };
 }
 
 export async function transferItem(

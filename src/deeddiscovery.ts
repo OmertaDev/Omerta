@@ -117,7 +117,8 @@ export async function deedDiscoveryBoard(client: Queryable, ch: CharacterRecord,
     const row = progress.get(building.id);
     const state = progressFor(row, building);
     const explored = state.steps === DEED_DISCOVERY.stepsRequired && !!row?.qualified_at;
-    const qualified = !!questSource || explored;
+    const questMatchesBuilding = !!questSource && building.district === 'docks';
+    const qualified = questMatchesBuilding || explored;
     const step = deedInvestigationRoute(building)[state.steps] || null;
     const open = !receipt && !reason && !building.claimed && building.issuanceKind === 'gameplay';
     const blockedReason = !open ? receipt ? 'deed_primary_claimed' : reason
@@ -126,7 +127,7 @@ export async function deedDiscoveryBoard(client: Queryable, ch: CharacterRecord,
         : Number(ch.energy) < DEED_DISCOVERY.energyPerStep ? 'energy' : null;
     const objective = step ? { ...step, canAct: !blockedReason && !qualified, blockedReason } : null;
     return { ...building, steps: state.steps, qualified, legacyReset: state.legacyReset,
-      source: explored ? 'exploration' : questSource ? 'quest' : row?.source || null,
+      source: explored ? 'exploration' : questMatchesBuilding ? 'quest' : row?.source || null,
       nextInvestigateAt: null, objective,
       canInvestigate: !!objective?.canAct,
       canClaim: !!(open && qualified && !owned && ch.loc === building.district),
@@ -210,7 +211,9 @@ export async function prepareDiscoveredDeedClaim(client: PoolClientLike, ch: Cha
     [ch.account_id, building.id])).rows[0];
   if (record?.qualified_at && progressFor(record, building).steps === DEED_DISCOVERY.stepsRequired)
     return { building, source: 'exploration', record };
-  const quest = await verifiedQuestDeedEligibility(client, { accountId: ch.account_id, characterId: ch.id });
+  const quest = building.district === 'docks'
+    ? await verifiedQuestDeedEligibility(client, { accountId: ch.account_id, characterId: ch.id })
+    : null;
   if (!quest) throw new GameError('deed_not_discovered', 'Investigate this building, or finish its approved quest, before claiming it.');
   return { building, source: 'quest', sourceRef: JSON.stringify(quest), record };
 }

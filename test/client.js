@@ -688,7 +688,7 @@ const CATALOGS = {
   side: new Set(['a', 'b']),                   // the fight/main-event book — server-side literals
   currency: new Set(['cash', 'omr']),          // local cash street intrigue / Fixer T3 jury vs $OMR
   stat: new Set(['muscle', 'cunning', 'speed']), // gym heavy sets
-  duty: new Set(['patrol', 'rounds', 'recon', 'guard', 'job']),
+  duty: new Set(['patrol', 'rounds', 'recon', 'guard', 'job', 'scout_market', 'patrol_turf', 'supply_makings', 'stock_front', 'deal_stash']),
   mode: new Set(['skirmish', 'campaign', 'counsel_retainer', 'shred_clue']),
   recipe: new Set(['crates', 'precursor', 'special']),
   cargoKind: new Set(['goods', 'stash']),
@@ -2104,6 +2104,37 @@ async function seedLists() {
     await q('UPDATE account_persistent SET omr=GREATEST(omr, 500) WHERE account_id=$1', [acctW7Loan]);
     await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, cash=GREATEST(cash, 500000) WHERE id=$1", [cW7Loan]);
     await si('POST', '/v1/loans/request', tW7Loan, { principal: 5000, rate: 0.2, hours: 24, collateralOmr: 50 });
+  });
+  await trySeed('wave 8 boards', async () => {
+    const tW8 = (await si('POST', '/v1/auth/guest')).body.token;
+    await si('POST', '/v1/character', tW8, { name: 'Mirror Bidder ' + Math.random().toString(36).slice(2, 6) });
+    const cW8 = (await si('GET', '/v1/me', tW8)).body.character.id;
+    await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, respect=200000, cash=2000000 WHERE id=$1", [cW8]);
+    // 1) Street deed offer against any existing off-chain street deed
+    const deedRow = (await q('SELECT name FROM street_deeds WHERE onchain_token_id IS NULL LIMIT 1')).rows[0];
+    if (deedRow?.name) {
+      await si('POST', '/v1/deeds/offers', tW8, { streetName: deedRow.name, amount: 75000 });
+    }
+    // 2) Infrastructure sabotage contract against t2's front
+    await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, respect=GREATEST(respect, 200000), cash=GREATEST(cash, 500000) WHERE id=$1", [two]);
+    let rivalFrontId = (await q('SELECT id FROM businesses WHERE character_id=$1 LIMIT 1', [two])).rows[0]?.id;
+    if (!rivalFrontId) {
+      const bk = (await si('GET', '/v1/catalog', t2)).body?.businesses?.[0]?.kind || 'laundromat';
+      await si('POST', `/v1/business/${bk}/buy`, t2, {});
+      rivalFrontId = (await q('SELECT id FROM businesses WHERE character_id=$1 LIMIT 1', [two])).rows[0]?.id;
+    }
+    if (rivalFrontId) {
+      await si('POST', '/v1/contracts/sabotage', tW8, { targetKind: 'front', targetId: rivalFrontId, reward: 25000 });
+    }
+    // 3) Syndicate War Book pool + real parimutuel wager
+    const wbPoolId = 'war:mirror_w8';
+    await q(
+      `INSERT INTO war_book_pools (id, event_kind, ref_id, side_a, side_a_name, side_b, side_b_name, status, closes_at)
+       VALUES ($1, 'family_war', 'mirror_war', 'gang_a', 'Corleone', 'gang_b', 'Tattaglia', 'open', now() + interval '12 hours')
+       ON CONFLICT (id) DO NOTHING`,
+      [wbPoolId],
+    );
+    await si('POST', `/v1/casino/war-book/${wbPoolId}/bet`, tW8, { side: 'a', amount: 5000 });
   });
   // Warm the LAZY single-use param fixtures before the jail below — they memoize at first use,
   // which is now after seedLists, and a jailed fixture can't open a ring table or place a call.

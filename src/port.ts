@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE PORT — maritime smuggling (omerta-the-port-design.md). Boats are an ownable vessel class (bought
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art , districtName } from './rules.ts';
+import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, priceBlock, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art , districtName } from './rules.ts';
 import { logCollect } from './collection.ts';
 import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
@@ -18,9 +18,23 @@ const bumpSmuggled = (client: PoolClientLike, accountId: DomainValue, amt: Domai
 const fleetCapOf = (ch: CharacterRecord) => PORT.FLEET_MAX + (Number(ch.berths) || 0);   // step four: rented berths raise the cap
 
 async function harborToll(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, sale: DomainValue, tollMult = 1) {
-  const holder = (await client.query('SELECT holder_gang FROM districts WHERE id=$1', [PORT.DISTRICT])).rows[0]?.holder_gang;
+  const dRow = (await client.query(
+    'SELECT holder_gang, customs_toll_bps, customs_blockade_until FROM districts WHERE id=$1',
+    [PORT.DISTRICT],
+  )).rows[0];
+  const holder = dRow?.holder_gang;
   if (!holder || holder === h.owned.gangId || sale <= 0) return 0;
-  const toll = Math.min(Math.floor(sale * PORT.STEP3.TOLL_BPS / 10000 * tollMult), Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
+  let tollBps = PORT.STEP3.TOLL_BPS;
+  if (dRow?.customs_blockade_until && new Date(dRow.customs_blockade_until) > new Date()) {
+    tollBps = Number(dRow.customs_toll_bps ?? PORT.STEP3.TOLL_BPS);
+    if (h.owned.gangId) {
+      const sg = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+      if (sg && sg.war_with === holder && sg.war_until && new Date(sg.war_until) > new Date()) {
+        tollBps = Math.min(1200, tollBps * 2);
+      }
+    }
+  }
+  const toll = Math.min(Math.floor(sale * tollBps / 10000 * tollMult), Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
   if (toll <= 0) return 0;
   const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [holder, toll]);
   if (!upd.rowCount) return 0;   // holder dissolved between the read and the credit — no charge, no orphan
@@ -152,16 +166,41 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   return { ok: true, boat: boat.id, route: route.id, routeName: route.name, hold, cost, escort: !!escort, escortCost, notoriety: Math.round(heat), arrivesSeconds: Math.ceil(runMsOf(route) / 1000) };
 }
 
-async function hasQuietPierManifest(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue) {
+async function findQuietPierManifest(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue) {
   const row = (await client.query(
-    `SELECT 1 FROM item_instances
-      WHERE template_id = 'item:quiet_pier_manifest' AND state = 'active'
-        AND ((owner_scope = 'account' AND owner_id = $1)
-          OR (owner_scope = 'character' AND owner_id = $2))
+    `SELECT i.id, s.remaining, s.revision,
+            (SELECT e.id FROM item_events e WHERE e.item_id = i.id ORDER BY e.sequence ASC LIMIT 1) AS creation_event
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE i.template_id = 'item:quiet_pier_manifest' AND i.state = 'active'
+        AND i.definition_hash IS NULL
+        AND ((i.owner_scope = 'account' AND i.owner_id = $1)
+          OR (i.owner_scope = 'character' AND i.owner_id = $2))
+        AND COALESCE(s.remaining, 100) >= 20
+      ORDER BY i.created_at ASC
       LIMIT 1`,
     [accountId, characterId],
   )).rows[0];
-  return !!row;
+  return row || null;
+}
+
+async function consumeQuietPierManifestDurability(client: PoolClientLike, item: DomainValue) {
+  if (!item?.id) return;
+  if (item.revision != null) {
+    await client.query(
+      'UPDATE item_durability_states SET remaining = GREATEST(0, remaining - 20), revision = revision + 1 WHERE item_id = $1',
+      [item.id],
+    );
+  } else if (item.creation_event) {
+    await client.query(
+      `INSERT INTO item_durability_states (item_id, creation_event, remaining, revision)
+       VALUES ($1, $2, 80, 1)
+       ON CONFLICT (item_id) DO UPDATE
+         SET remaining = GREATEST(0, item_durability_states.remaining - 20),
+             revision = item_durability_states.revision + 1`,
+      [item.id, item.creation_event],
+    );
+  }
 }
 
 export async function collectRun(ch: CharacterRecord, boatId: DomainValue, warehouseOrOpts: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -183,8 +222,13 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     : interdictChance(route, { speed: effSpeed(boat, spec) }, boat.run_escort, patrolMod);
   if (process.env.PORT_INTERDICT_P == null && (await activeDecree(client))?.id === 'smugglers_moon')
     p *= COMMISSION.PORT_INTERDICT_MULT;
-  if (process.env.PORT_INTERDICT_P == null && await hasQuietPierManifest(client, ch.account_id, ch.id))
+  const usedManifest = process.env.PORT_INTERDICT_P == null
+    ? await findQuietPierManifest(client, ch.account_id, ch.id)
+    : null;
+  if (usedManifest) {
     p *= 0.85;
+    await consumeQuietPierManifestDurability(client, usedManifest);
+  }
   if (process.env.PORT_INTERDICT_P == null && ch.account_id) {
     const curWeek = weekOf();
     const hmConc = (await client.query(
@@ -207,6 +251,13 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     await clearIntercepts(client, boat.id);
   };
   if (roll >= p) {
+    await client.query(
+      `INSERT INTO district_pulse (district, price_block, contraband_landed, updated_at)
+       VALUES ($1, $2, 1, now())
+       ON CONFLICT (district, price_block)
+       DO UPDATE SET contraband_landed = district_pulse.contraband_landed + 1, updated_at = now()`,
+      [PORT.DISTRICT, priceBlock()],
+    );
     const sale = Number(boat.run_hold) * route.sell;
     gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence

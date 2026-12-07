@@ -96,7 +96,7 @@ const AGENT_TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'concessions', 'concession_bid', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'set_will', 'convoy_escort', 'directives', 'set_directives', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, LangGraph).' },
@@ -109,6 +109,16 @@ const AGENT_TOOLS = Object.freeze([
         district: { type: 'string', description: 'For post_retainer: target district id.' },
         reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
         batches: { type: 'integer', description: 'For post_retainer: standing order shifts (1–3).' },
+        targetAgent: { type: 'string', description: 'For post_retainer: optional agent name, refCode, or accountId to reserve for 30m.' },
+        willKind: { type: 'string', description: 'For set_will: "trust", an owned front kind, or "clear".' },
+        convoyId: { type: 'string', description: 'For convoy_escort: in-transit convoy id.' },
+        autoSafeRounds: { type: 'boolean', description: 'For set_directives: auto-run safe syndicate rounds.' },
+        minRoundsTake: { type: 'integer', description: 'For set_directives: minimum pending take ($1,000–$1,000,000).' },
+        autoPadUpkeep: { type: 'boolean', description: 'For set_directives: auto-pay personal front pad upkeep.' },
+        autoRepayMarker: { type: 'boolean', description: 'For set_directives: auto-repay active house marker.' },
+        preferredDistrict: { type: 'string', description: 'For set_directives: preferred operating district id.' },
+        priorityLoop: { type: 'string', description: 'For set_directives: priority loop focus.' },
+        dailySpendCap: { type: 'integer', description: 'For set_directives: daily automated spend cap ($10,000–$5,000,000).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
         role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
@@ -375,6 +385,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
             ...(args.district ? { district: args.district } : {}),
             reward: args.reward,
             ...(args.batches !== undefined ? { batches: args.batches } : {}),
+            ...(args.targetAgent ? { targetAgent: args.targetAgent } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
@@ -452,6 +463,10 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/fill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
+        if (op === 'b2b_cancel') {
+          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
         if (op === 'concessions') {
           const res = await injectApi('GET', '/v1/concessions', undefined, { bearer, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
@@ -459,6 +474,37 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         if (op === 'concession_bid') {
           const res = await injectApi('POST', `/v1/concessions/${encodeURIComponent(args.concessionId || '')}/bid`, {
             amount: args.price,
+          }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'concession_refund') {
+          const res = await injectApi('POST', '/v1/concessions/claim-refund', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'set_will') {
+          const targetKind = args.willKind ?? args.kind ?? 'trust';
+          const res = targetKind === 'clear' || targetKind === ''
+            ? await injectApi('DELETE', '/v1/syndicate/will', undefined, { bearer, operationId: args.operationId, ...ipCtx })
+            : await injectApi('POST', '/v1/syndicate/will', { kind: targetKind }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'convoy_escort') {
+          const res = await injectApi('POST', `/v1/convoy/${encodeURIComponent(args.convoyId || '')}/escort`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'directives') {
+          const res = await injectApi('GET', '/v1/syndicate/directives', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'set_directives') {
+          const res = await injectApi('POST', '/v1/syndicate/directives', {
+            ...(args.autoSafeRounds !== undefined ? { autoSafeRounds: args.autoSafeRounds } : {}),
+            ...(args.minRoundsTake !== undefined ? { minRoundsTake: args.minRoundsTake } : {}),
+            ...(args.autoPadUpkeep !== undefined ? { autoPadUpkeep: args.autoPadUpkeep } : {}),
+            ...(args.autoRepayMarker !== undefined ? { autoRepayMarker: args.autoRepayMarker } : {}),
+            ...(args.preferredDistrict !== undefined ? { preferredDistrict: args.preferredDistrict } : {}),
+            ...(args.priorityLoop !== undefined ? { priorityLoop: args.priorityLoop } : {}),
+            ...(args.dailySpendCap !== undefined ? { dailySpendCap: args.dailySpendCap } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
