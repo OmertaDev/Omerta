@@ -1,9 +1,9 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Death — the estate, the grudges it settles, and the blood feuds it swears.
-import { GameError, bus, ledger, notify, npcTier, bumpStanding } from '../game.ts';
+import { GameError, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
-import { CONSTANTS, M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, jailed, safeHoused, witproActive, usd } from '../rules.ts';
+import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath } from '../loans.ts';
@@ -98,19 +98,23 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   if (legacyPenTalk)
     await takeAccountDailyClaim(client, victim.account_id, claimDay, 'pen', 'talk');
   const lvl = levelOf(Number(victim.respect));
-  const legacy = Math.floor(lvl / 2);
+  const isVoluntaryRetire = Boolean(opts.voluntaryRetire);
+  const legacy = Math.floor(lvl / 2) + (isVoluntaryRetire ? 5 : 0);
   const priorPrestige = Number(acct.prestige);  // muscle memory reads the bloodline's ACCUMULATED prestige (pre-death) — a fresh line's skills still fully die
   acct.prestige = Number(acct.prestige) + legacy;
-  acct.deaths = Number(acct.deaths) + 1;
-  const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
-  const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
-  if (deathDuty > 0) {
-    const fromLiquid = Math.min(dutyLiquid, deathDuty);
-    acct.omr = dutyLiquid - fromLiquid;
-    if (deathDuty > fromLiquid) acct.unbonding = dutyUnbond - (deathDuty - fromLiquid);
-    await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -deathDuty, reason: 'death:duty' });
+  if (!isVoluntaryRetire) acct.deaths = Number(acct.deaths) + 1;
+  if (!isVoluntaryRetire) {
+    const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
+    const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
+    if (deathDuty > 0) {
+      const fromLiquid = Math.min(dutyLiquid, deathDuty);
+      acct.omr = dutyLiquid - fromLiquid;
+      if (deathDuty > fromLiquid) acct.unbonding = dutyUnbond - (deathDuty - fromLiquid);
+      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -deathDuty, reason: 'death:duty' });
+    }
   }
 
+  const initialVictimCars = (h.victimOwned.cars || []).length;
   const heirId = uid();
   let willedBusiness: DomainValue = null;
   let willedTaxPaid = 0;
@@ -152,19 +156,23 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
         willedDowngraded = true;
       }
     }
-    const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at
-      && Date.now() - new Date(victim.bank_intransit_at).getTime() < CONSTANTS.BANK_CLEAR_MS)
-      ? Math.min(Math.floor(Number(victim.bank_intransit)), Math.floor(Number(victim.bank)))
-      : 0;
-    const clearedBank = Math.max(0, Math.floor(Number(victim.bank)) - stillInTransit);
-    trustCarry = Math.min(250000, Math.floor(clearedBank * 0.30));
-    if (trustCarry > 0) {
-      victim.bank = Number(victim.bank) - trustCarry;
-      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -trustCarry, reason: 'death:trust', counterparty: heirId });
+    if (!isVoluntaryRetire) {
+      const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at
+        && Date.now() - new Date(victim.bank_intransit_at).getTime() < CONSTANTS.BANK_CLEAR_MS)
+        ? Math.min(Math.floor(Number(victim.bank_intransit)), Math.floor(Number(victim.bank)))
+        : 0;
+      const clearedBank = Math.max(0, Math.floor(Number(victim.bank)) - stillInTransit);
+      trustCarry = Math.min(250000, Math.floor(clearedBank * 0.30));
+      if (trustCarry > 0) {
+        victim.bank = Number(victim.bank) - trustCarry;
+        await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -trustCarry, reason: 'death:trust', counterparty: heirId });
+      }
     }
   }
   const exactCash = Number(victim.cash) + Number(victim.bank);
-  const lostCash = Math.floor(exactCash);
+  const retireCarry = isVoluntaryRetire ? Math.floor(Math.max(0, Math.floor(exactCash)) * 0.65) : 0;
+  const estateBurnExact = isVoluntaryRetire ? Math.max(0, exactCash - retireCarry) : exactCash;
+  const lostCash = Math.floor(estateBurnExact);
   let heirloomCarId: DomainValue = null;
   let heirloomGun: DomainValue = null;
   if (!victim.is_npc) {
@@ -181,14 +189,18 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
         heirloomGun = hl.heirloom_gun;
       }
     }
+    if (hl && (hl.heirloom_gun || hl.heirloom_car_id)) {
+      await client.query('UPDATE dynasty_heirlooms SET generations_held = generations_held + 1 WHERE account_id=$1', [victim.account_id]);
+    }
   }
   const preservedHeirloomCars = heirloomCarId ? 1 : 0;
   const victimPeakStats = !victim.is_npc
     ? Math.floor(Number(victim.muscle || 0) + Number(victim.cunning || 0) + Number(victim.speed || 0))
     : 0;
+  const disciplineEchoMult = Number(opts.disciplineEchoMult) > 0 ? Number(opts.disciplineEchoMult) : 0.25;
   const echoedDisciplines = (!victim.is_npc && Number(acct.prestige) > 0)
     ? (await client.query('SELECT discipline, xp FROM character_disciplines WHERE character_id=$1', [victim.id])).rows
-        .map((r: DomainValue) => ({ id: r.discipline, xp: Math.floor(Number(r.xp) * 0.25) }))
+        .map((r: DomainValue) => ({ id: r.discipline, xp: Math.floor(Number(r.xp) * disciplineEchoMult) }))
         .filter((r: DomainValue) => r.xp >= 1)
     : [];
   const report: DomainValue = {
@@ -196,8 +208,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     kept: { omr: Number(acct.omr), staked: Number(acct.staked), rewards: Number(acct.rewards),
             gear: h.victimOwned.gear.length, prestige: acct.prestige,
             estate: h.victimOwned.estate ? (estateTierOf(Number(h.victimOwned.estate.tier || 0))?.name || null) : null,
-            deed: h.victimOwned.deed ? h.victimOwned.deed.name : null },
-    lost: { cash: lostCash, cars: Math.max(0, h.victimOwned.cars.length - preservedHeirloomCars),
+            deed: h.victimOwned.deed ? h.victimOwned.deed.name : null,
+            ...(isVoluntaryRetire ? { retireCarry } : {}) },
+    lost: { cash: lostCash, cars: Math.max(0, initialVictimCars - preservedHeirloomCars),
             guns: Math.max(0, h.victimOwned.guns.length - (heirloomGun ? 1 : 0)),
             rackets: h.victimOwned.rackets.length, assets: h.victimOwned.assets.length, lvl },
   };
@@ -214,11 +227,26 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   await recordDeath(client, victim, {
     cause: killerName, level: lvl, kills: Number(victim.season_kills || 0), honor: Number(victim.honor || 0) });
   await recordDeedEvent(client, victim.account_id,
-    'fell', `${victim.name} fell here — Gen ${Number(victim.generation)}, taken by ${killerName}`);
+    isVoluntaryRetire ? 'retired' : 'fell',
+    isVoluntaryRetire
+      ? `${victim.name} stepped down as an Elder here — Gen ${Number(victim.generation)}`
+      : `${victim.name} fell here — Gen ${Number(victim.generation)}, taken by ${killerName}`);
   const scandal = opts.killerCh ? await checkScandal(client, opts.killerCh, victim) : null;
   if (scandal) report.scandal = scandal;
 
-  if (exactCash > 0) await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -exactCash, reason: 'death:estate' });
+  if (isVoluntaryRetire) {
+    if (retireCarry > 0) {
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -retireCarry, reason: 'dynasty:retire', counterparty: heirId });
+    }
+    if (estateBurnExact > 0) {
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -estateBurnExact, reason: 'death:estate' });
+      if (lostCash > 0) {
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [lostCash]);
+      }
+    }
+  } else if (exactCash > 0) {
+    await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -exactCash, reason: 'death:estate' });
+  }
   if (Number(victim.cb) > 0) await h.ledger(client, { characterId: victim.id, currency: 'cb', amount: -Number(victim.cb), reason: 'death:estate' });
   if (Number(victim.ammo) > 0) await h.ledger(client, { characterId: victim.id, currency: 'ammo', amount: -Number(victim.ammo), reason: 'death:estate' });
 
@@ -312,8 +340,22 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await client.query('DELETE FROM war_book_bets WHERE id=$1', [r.id]);
   }
 
-  if (heirloomCarId) {
-    await client.query('DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain AND id<>$2', [victim.id, heirloomCarId]);
+  const repoLoanCars = (await client.query(
+    `SELECT DISTINCT cr.id
+       FROM loans l
+       JOIN characters lc ON lc.id = l.lender_character AND lc.alive
+       JOIN cars cr ON cr.id = l.collateral_car AND cr.character_id = $1 AND NOT cr.minted_onchain
+      WHERE l.borrower_character = $1 AND l.status = 'active'
+        AND l.collateral_car IS NOT NULL AND l.lender_character <> 'HOUSE'`,
+    [victim.id],
+  )).rows.map((r: DomainValue) => String(r.id));
+  const keepCarIds = [...new Set([
+    ...(heirloomCarId ? [String(heirloomCarId)] : []),
+    ...repoLoanCars,
+  ])];
+  if (keepCarIds.length) {
+    const slots = keepCarIds.map((_: string, idx: number) => `$${idx + 2}`).join(',');
+    await client.query(`DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain AND id NOT IN (${slots})`, [victim.id, ...keepCarIds]);
   } else {
     await client.query('DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain', [victim.id]);
   }
@@ -393,6 +435,8 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
   await burnBidsAtDeath(client, victim.id);
   const ln = await voidLoansAtDeath(client, victim.id, h, opts.killerCh, estateLootRate, heirId);
+  const repossessedCars = Number(ln?.repossessedCars || 0);
+  report.lost.cars = Math.max(0, initialVictimCars - preservedHeirloomCars - repossessedCars);
   if (opts.killerCh && ln.looted) report.loanLoot = ln.looted;
   const fv = await voidFavorsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
   if (opts.killerCh && fv.looted) report.favorLoot = fv.looted;
@@ -420,14 +464,29 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   }
 
   victim.alive = false;
-  await client.query('UPDATE characters SET alive=false, cash=0, bank=0, cb=0, ammo=0, gun=NULL, vest=NULL WHERE id=$1', [victim.id]);
+  victim.cash = 0;
+  victim.bank = 0;
+  victim.bank_intransit = 0;
+  victim.cb = 0;
+  victim.ammo = 0;
+  victim.gun = null;
+  victim.vest = null;
+  await client.query(
+    'UPDATE characters SET alive=false, cash=0, bank=0, cb=0, ammo=0, gun=NULL, vest=NULL, welsher_debt=0, welsher_lender=NULL, getaway_car_id=NULL WHERE id=$1',
+    [victim.id],
+  );
 
+  const heirName = opts.heirName ? String(opts.heirName) : victim.name;
   const stake = 500 + 100 * Number(acct.prestige);
   await client.query(
     'INSERT INTO characters (id, account_id, name, generation, season, cash, minted, honor, is_npc, npc_seed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-    [heirId, victim.account_id, victim.name, Number(victim.generation) + 1, Math.floor(dayOf() / 28), stake, !!acct.minted,
+    [heirId, victim.account_id, heirName, Number(victim.generation) + 1, Math.floor(dayOf() / 28), stake, !!acct.minted,
      Math.round(Number(victim.honor || 0) * HONOR.HEIR_KEEP), !!victim.is_npc, victim.is_npc ? stake : 0]);
   if (stake > 500) await h.ledger(client, { characterId: heirId, currency: 'cash', amount: stake - 500, reason: 'death:legacy' });
+  if (isVoluntaryRetire && retireCarry > 0) {
+    await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [heirId, retireCarry]);
+    await h.ledger(client, { characterId: heirId, currency: 'cash', amount: retireCarry, reason: 'dynasty:retire', counterparty: victim.id });
+  }
   if (trustCarry > 0) {
     await client.query('UPDATE characters SET bank=$2 WHERE id=$1', [heirId, trustCarry]);
     await h.ledger(client, { characterId: heirId, currency: 'cash', amount: trustCarry, reason: 'death:trust', counterparty: victim.id });
@@ -493,9 +552,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     const kills = prior + 1;
     const tier = feudTierOf(kills);
     const until = new Date(Date.now() + VENDETTA.TTL_MS * tier.ttlMult);
-    const upd = await client.query('UPDATE vendettas SET sworn=$3, expires_at=$4, kills=$5 WHERE avenger_account=$1 AND target_account=$2',
+    const upd = await client.query('UPDATE vendettas SET sworn=$3, expires_at=$4, kills=$5, concealed=false WHERE avenger_account=$1 AND target_account=$2',
       [victim.account_id, opts.killerCh.account_id, victim.name, until, kills]);
-    if (!upd.rowCount) await client.query('INSERT INTO vendettas (avenger_account, target_account, sworn, expires_at, kills) VALUES ($1,$2,$3,$4,$5)',
+    if (!upd.rowCount) await client.query('INSERT INTO vendettas (avenger_account, target_account, sworn, expires_at, kills, concealed) VALUES ($1,$2,$3,$4,$5,false)',
       [victim.account_id, opts.killerCh.account_id, victim.name, until, kills]);
     await client.query(
       'SELECT 1 FROM feud_tribute_escrow WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1) FOR UPDATE',
@@ -514,8 +573,106 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       days: Math.round(VENDETTA.TTL_MS * tier.ttlMult / 86400000) });
   }
   await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
-    [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: Math.max(0, h.victimOwned.cars.length - preservedHeirloomCars), lvl })]);
-  return { heirId, report, orderLoot: mkt.looted };
+    [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: report.lost.cars, lvl })]);
+  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash };
+}
+
+function defaultHeirName(currentName: string, nextGen: number): string {
+  const numerals: string[] = Array.isArray(BLOODLINE?.NUMERALS) && BLOODLINE.NUMERALS.length
+    ? BLOODLINE.NUMERALS
+    : ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+  const base = String(currentName || 'Heir').replace(/\s+(?:[IVXLCDM]+|\d+)$/i, '').trim() || 'Heir';
+  const suffix = numerals[nextGen - 1] || String(nextGen);
+  const maxBase = Math.max(2, 24 - 1 - suffix.length);
+  const trimmedBase = base.slice(0, maxBase).trim();
+  return `${trimmedBase} ${suffix}`.slice(0, 24);
+}
+
+export async function retireElder(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const lvl = levelOf(Number(ch.respect));
+  if (lvl < 40) throw new GameError('level', 'Only a made Elder of Level 40 or higher may step down cleanly.');
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot retire from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Recover from the hospital before retiring.');
+  if (ch.indicted_at) throw new GameError('indicted', 'Clear your federal indictment before retiring.');
+  if (ch.wanted_until && new Date(ch.wanted_until).getTime() > Date.now()) {
+    throw new GameError('wanted', 'Clear the price on your head before retiring.');
+  }
+  if (ch.welsher || Number(ch.welsher_debt || 0) > 0) {
+    throw new GameError('welsher', 'Settle every welsher stain and debt before retiring.');
+  }
+  const activeBorrowerLoan = (await client.query(
+    "SELECT 1 FROM loans WHERE borrower_character=$1 AND status='active' LIMIT 1",
+    [ch.id],
+  )).rows[0];
+  if (activeBorrowerLoan) throw new GameError('active_debt', 'Repay all active borrower loans before retiring.');
+  const activeSearch = (await client.query('SELECT 1 FROM searches WHERE target=$1 LIMIT 1', [ch.id])).rows[0];
+  if (activeSearch) throw new GameError('hunted', 'Active hitmen are searching for you — survive or outlast the hunt first.');
+
+  const nextGen = Number(ch.generation || 1) + 1;
+  const rawName = typeof body === 'string' ? body : (body?.heirName ?? body?.name ?? null);
+  let heirName: string;
+  if (rawName !== null && rawName !== undefined && String(rawName).trim() !== '') {
+    heirName = cleanText(String(rawName)).trim();
+    if (heirName.length < 2 || heirName.length > 24) {
+      throw new GameError('name', 'Heir name must be 2–24 characters.');
+    }
+    if (!/^[\w .,'&-]+$/.test(heirName)) {
+      throw new GameError('name', 'Heir name allows letters, numbers, spaces, and simple punctuation.');
+    }
+    const clash = (await client.query(
+      'SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND id<>$2 LIMIT 1',
+      [heirName, ch.id],
+    )).rows[0];
+    if (clash) throw new GameError('taken', 'Another living character already wears that name.');
+  } else {
+    let candidate = defaultHeirName(String(ch.name || 'Heir'), nextGen);
+    const clash = (await client.query(
+      'SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND id<>$2 LIMIT 1',
+      [candidate, ch.id],
+    )).rows[0];
+    if (clash) candidate = String(ch.name);
+    heirName = candidate;
+  }
+
+  const retiredName = String(ch.name);
+  const totalEstate = Math.max(0, Math.floor(Number(ch.cash || 0) + Number(ch.bank || 0)));
+  const carry = Math.floor(totalEstate * 0.65);
+  const estateTax = totalEstate - carry;
+
+  const acct = h.acct || {};
+  acct.retired_elders = Number(acct.retired_elders || 0) + 1;
+  const estateCtx = {
+    ...h,
+    victimAcct: acct,
+    victimOwned: h.owned,
+  };
+  const res = await runEstate(client, estateCtx, ch, 'RETIRED ELDER', {
+    voluntaryRetire: true,
+    heirName,
+    retireCarry: carry,
+    retireTax: estateTax,
+    disciplineEchoMult: 0.35,
+  });
+  await client.query(
+    'UPDATE account_persistent SET retired_elders = COALESCE(retired_elders, 0) + 1, prestige = $2 WHERE account_id=$1',
+    [ch.account_id, Number(acct.prestige || 0)],
+  );
+  bus.emit('streets', { type: 'elder_retired', elder: retiredName, heir: heirName, level: lvl });
+  return {
+    ok: true,
+    op: 'dynasty_retire',
+    retiredName,
+    retiredLevel: lvl,
+    heirId: res.heirId,
+    heirName,
+    generation: nextGen,
+    totalEstate,
+    carry: res.retireCarry,
+    estateTax: res.estateTax,
+    retiredElders: Number(acct.retired_elders),
+    prestige: Number(acct.prestige || 0),
+    report: res.report,
+  };
 }
 
 const acctOfTarget = async (client: PoolClientLike, targetCharId: DomainValue) =>
@@ -523,6 +680,7 @@ const acctOfTarget = async (client: PoolClientLike, targetCharId: DomainValue) =
 
 const activeFeudBetween = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => !!(await client.query(
   `SELECT 1 FROM vendettas WHERE ((avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1))
+     AND NOT COALESCE(concealed, false)
      AND expires_at > now() LIMIT 1`, [a, b])).rows[0];
 
 // POST /v1/feud/:targetId/peace — offer to bury the hatchet with the target's bloodline.
@@ -621,7 +779,7 @@ export async function feudLeaderboard(pool: DbPool) {
        FROM vendettas v
        JOIN characters av ON av.account_id = v.avenger_account AND av.alive AND NOT av.is_npc
        JOIN characters tg ON tg.account_id = v.target_account AND tg.alive AND NOT tg.is_npc
-      WHERE v.expires_at > now()
+      WHERE v.expires_at > now() AND NOT COALESCE(v.concealed, false)
       ORDER BY v.kills DESC, v.expires_at DESC LIMIT 15`)).rows;
   return { feuds: rows.map((r: DomainValue) => ({ avenger: r.avenger, target: r.target, kills: Number(r.kills),
     tier: feudTierOf(r.kills).name, expiresSeconds: Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 1000)) })) };

@@ -32,6 +32,30 @@ export async function coalitionDiscountActive(client: Queryable, gangId: DomainV
   return false;
 }
 
+export async function sharedActiveCoalition(
+  client: Queryable,
+  gangA: DomainValue,
+  gangB: DomainValue,
+  targetGangId: DomainValue,
+) {
+  if (!gangA || !gangB || !targetGangId || gangA === gangB) return null;
+  const row = (await client.query(
+    `SELECT c.id
+       FROM coalitions c
+       JOIN coalition_members m1 ON m1.coalition_id = c.id AND m1.gang_id = $2
+       JOIN coalition_members m2 ON m2.coalition_id = c.id AND m2.gang_id = $3
+      WHERE c.target_gang = $1 AND c.expires_at > now()
+      LIMIT 1`,
+    [targetGangId, gangA, gangB],
+  )).rows[0];
+  if (!row) return null;
+  const cnt = Number((await client.query(
+    'SELECT COUNT(*) cnt FROM coalition_members WHERE coalition_id=$1',
+    [row.id],
+  )).rows[0]?.cnt || 0);
+  return cnt >= DIPLOMACY.COALITION_MIN ? row.id : null;
+}
+
 export async function dominanceOf(client: Queryable, gangId: DomainValue) {
   const distRows = (await client.query(
     'SELECT holder_gang, COUNT(*) AS c FROM districts WHERE holder_gang IS NOT NULL GROUP BY holder_gang',

@@ -696,7 +696,7 @@ const CATALOGS = {
   // racket type. Check 2 scans literals without route context, so this is the UNION — it catches
   // the real failure (a typo, `hospitalise`) but not a value that belongs to a different route.
   // Binding a value to its own route is check 3's job, and it does that for the field NAMES.
-  kind: new Set(['kill', 'hospitalize', 'cb', 'ammo', 'item', 'trust', 'precursor', 'contraband', 'crew', 'heist', 'family', 'rival', ...TERRITORY_TYPES.map((t) => t.id)]),
+  kind: new Set(['kill', 'hospitalize', 'cb', 'ammo', 'item', 'trust', 'precursor', 'contraband', 'boat', 'gun', 'crime', 'gta', 'product', 'earn', 'crew', 'heist', 'family', 'rival', ...TERRITORY_TYPES.map((t) => t.id)]),
 };
 // Everything else the two literal regexes pick up is NOT an API value: the i18n dictionary (k_*
 // labels, b_* buttons — these grow with every translated string, so they go by prefix) and a
@@ -2135,6 +2135,43 @@ async function seedLists() {
       [wbPoolId],
     );
     await si('POST', `/v1/casino/war-book/${wbPoolId}/bet`, tW8, { side: 'a', amount: 5000 });
+  });
+  await trySeed('wave 9 boards', async () => {
+    // 1) Family War Bond on the primary gang so /v1/gangs/bonds returns non-empty bonds[] and open[]
+    await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, safe_until=NULL, cash=GREATEST(cash, 2000000) WHERE id IN ($1,$2)", [charId, two]);
+    await si('POST', '/v1/gangs/bonds', token, { principal: 50000, yieldBps: 2000, revShareBps: 1500 });
+    // 2) Stud market racer on t2 so /v1/stable.studMarket[] is non-empty
+    const t2Stable = (await si('GET', '/v1/stable', t2)).body?.stable || [];
+    if (t2Stable[0]?.id) {
+      await si('POST', `/v1/stable/stud/${t2Stable[0].id}`, t2, { fee: 15000 });
+    }
+    // 3) Boat and Gun Black Market listings on t2 so /v1/market union fields (boat, gunName, gunFp, price) are observable
+    await q("UPDATE characters SET loc='docks', cash=GREATEST(cash, 500000), cb=GREATEST(cb, 20), gun='alleycat' WHERE id=$1", [two]);
+    await q("INSERT INTO character_guns (character_id, gun_id) VALUES ($1, 'alleycat'), ($1, 'pocket22') ON CONFLICT DO NOTHING", [two]);
+    await si('POST', '/v1/port/boat/dinghy', t2, {});
+    const t2Boats = (await si('GET', '/v1/port', t2)).body?.fleet || [];
+    const freeBoat = t2Boats.find((b) => b.status === 'docked' && !b.listed);
+    if (freeBoat?.id) {
+      await si('POST', '/v1/market', t2, { kind: 'boat', boatId: freeBoat.id, price: 15000 });
+    }
+    await si('POST', '/v1/market', t2, { kind: 'gun', gunId: 'pocket22', price: 1200 });
+    // 4) Sealed vendetta on primary account so /v1/dynasty.sealedVendettas[] is non-empty
+    await q(
+      `INSERT INTO vendettas (avenger_account, target_account, sworn, kills, concealed, expires_at)
+       VALUES ($1, $2, 'A shadow patron', 1, true, now() + interval '7 days')
+       ON CONFLICT (avenger_account, target_account) DO UPDATE SET concealed=true, expires_at=now() + interval '7 days'`,
+      [acct, acct2],
+    );
+    // 5) Notification row so /v1/paper.incidents[] is non-empty
+    await q(
+      `INSERT INTO notifications (id, character_id, type, payload)
+       VALUES ($1, $2, 'attempt', '{"by":"Mirror Two"}') ON CONFLICT DO NOTHING`,
+      [crypto.randomUUID(), charId],
+    );
+    // 6) Deed home room + hosted prep activity so /v1/city/home/interior.openActivities[] is non-empty
+    await q("UPDATE characters SET loc='neon' WHERE id=$1", [charId]);
+    await si('POST', '/v1/city/home/activate', token, { furnishings: ['cipher_desk', 'workbench', 'wall_safe'] });
+    await si('POST', '/v1/city/home/host', token, { puzzleId: 'evening-notebook' });
   });
   // Warm the LAZY single-use param fixtures before the jail below — they memoize at first use,
   // which is now after seedLists, and a jailed fixture can't open a ring table or place a call.

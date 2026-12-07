@@ -7,7 +7,7 @@ import { healCostOf, npcMult, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { chainConfig } from './chain.ts';
-import { businessesOf, upkeepPerHr } from './business.ts';
+import { STOCKABLE_GOODS, businessesOf, upkeepPerHr } from './business.ts';
 import { territoryOf } from './territory.ts';
 import { convoyBoard } from './convoy.ts';
 import { loanBoard } from './loans.ts';
@@ -1152,10 +1152,13 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       [ch.loc, ch.account_id],
     )).rows;
     const ownedCargo = roundsSummary.cargo || {};
+    const b2bReserve = Number(policy?.cashReserve || POLICY.cashReserve);
+    let b2bEmitted = false;
     for (const ord of b2bRows) {
       const qty = Number(ord.qty || 0);
+      if (qty <= 0) continue;
       const canFill = ord.item_kind === 'stock_any'
-        ? ['gin', 'cigars', 'watches', 'silk'].some((g: string) => Number(ownedCargo[g] || 0) >= qty)
+        ? STOCKABLE_GOODS.some((g: string) => Number(ownedCargo[g] || 0) >= qty)
         : Number(ownedCargo[ord.item_kind] || 0) >= qty;
       if (!canFill) continue;
       const net = Number(ord.price) - Math.ceil(Number(ord.price) * 0.03);
@@ -1164,7 +1167,64 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         method: 'POST', path: `/v1/business/b2b/${ord.id}/fill`, body: {}, executable: true,
         cost: {}, reward: { cash: { gross: Number(ord.price), net } }, risk: { level: 'none' },
       }, { cash: net, confidence: 1, basis: 'Delivers held trunk cargo into an escrowed local B2B front supply order.' }));
+      b2bEmitted = true;
       break;
+    }
+    if (!b2bEmitted && b2bRows.length > 0 && Number(ch.cash) >= b2bReserve + 5000) {
+      const blk = priceBlock();
+      const liqRows = (await db.query(
+        'SELECT good_id, bought FROM goods_market_liquidity WHERE price_block=$1 AND district=$2',
+        [blk, ch.loc],
+      )).rows;
+      const localStockMap = new Map<string, number>();
+      for (const lr of liqRows) {
+        localStockMap.set(String(lr.good_id), Math.max(0, 250 - Number(lr.bought || 0)));
+      }
+      const usedCargo = Object.values(ownedCargo).reduce((s: number, q: DomainValue) => s + Number(q || 0), 0);
+      const freeTrunk = Math.max(0, Number(roundsSummary.cargoCap ?? 20) - usedCargo);
+      const actorLvl = levelOf(Number(ch.respect));
+      for (const ord of b2bRows) {
+        const qty = Number(ord.qty || 0);
+        if (qty <= 0) continue;
+        const canFill = ord.item_kind === 'stock_any'
+          ? STOCKABLE_GOODS.some((g: string) => Number(ownedCargo[g] || 0) >= qty)
+          : Number(ownedCargo[ord.item_kind] || 0) >= qty;
+        if (canFill) continue;
+        const candidateGoods = (ord.item_kind === 'stock_any' ? [...STOCKABLE_GOODS] : [String(ord.item_kind)])
+          .filter((g: string) => STOCKABLE_GOODS.includes(g)
+            && actorLvl >= goodMinLevelOf(g)
+            && (localStockMap.has(g) ? (localStockMap.get(g) || 0) : 250) >= qty)
+          .sort((a: string, b: string) =>
+            goodsBuyQuote(a, ch.loc, qty, roundsSummary.owned || {}, blk).total
+            - goodsBuyQuote(b, ch.loc, qty, roundsSummary.owned || {}, blk).total);
+        const goodId = candidateGoods[0];
+        if (!goodId) continue;
+        const haveQty = Math.max(0, Math.floor(Number(ownedCargo[goodId] || 0)));
+        const buyQty = Math.max(1, qty - haveQty);
+        if (freeTrunk < buyQty) continue;
+        const fullCost = goodsBuyQuote(goodId, ch.loc, qty, roundsSummary.owned || {}, blk).total;
+        const buyCost = goodsBuyQuote(goodId, ch.loc, buyQty, roundsSummary.owned || {}, blk).total;
+        const net = Number(ord.price) - Math.ceil(Number(ord.price) * 0.03);
+        if (Number(ch.cash) - buyCost < b2bReserve || net <= buyCost + 500 || net <= fullCost + 500) continue;
+        const profit = net - fullCost;
+        out.push(valued({
+          id: `b2b:source:${ord.id}:${goodId}`,
+          kind: 'restock_buy',
+          label: `Buy ${buyQty} ${goodId} to fill local B2B order (+$${profit})`,
+          method: 'POST',
+          path: '/v1/goods/buy',
+          body: { goodId, qty: buyQty },
+          executable: true,
+          cost: { cash: buyCost },
+          reward: { planCash: profit, b2bOrderId: ord.id },
+          risk: { level: 'low', priceBlock: 'current' },
+        }, {
+          cash: profit,
+          confidence: 0.85,
+          basis: 'Sources local shop stock to fill a profitable escrowed B2B supply order in the same district on the next turn.',
+        }));
+        break;
+      }
     }
     if (Number(ch.energy) >= 8) {
       const esc = (await db.query(
@@ -1525,6 +1585,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     safeTerritoryPending: territoryState.safeTerritoryPending,
     unclaimedCityIntelCount: tactics?.unclaimedCityIntelCount || 0,
     cargo: owned?.cargo || {},
+    owned,
+    cargoCap: Number(sheet.cargoCap || 0),
   });
   const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
   const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop);

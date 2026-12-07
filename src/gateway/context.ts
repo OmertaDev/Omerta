@@ -7,6 +7,7 @@ import {
   ITEM_TEMPLATES,
   RECIPES,
   MYSTERY_GRAPHS,
+  activeTimedWorldGraphs,
   recipeCatalogView,
   mysteryCatalogForCharacter,
   loadMysteryProjection,
@@ -38,6 +39,33 @@ const safeInventory = (board: DomainValue) => ({
   items: board.items.slice(0, 100).map((row: DomainValue) => pick(row, ['id', 'templateId', 'state', 'escrowed', 'createdAt', 'updatedAt'])),
   truncated: { stacks: board.stacks.length > 100, items: board.items.length > 100 },
 });
+const GATEWAY_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const sanitizeScalarStr = (v: DomainValue) => {
+  if (typeof v !== 'string') return undefined;
+  const cleaned = v.replace(GATEWAY_UUID_RE, '').replace(/\s+/g, ' ').trim().slice(0, 64);
+  return cleaned || undefined;
+};
+const sanitizeEventSummary = (rawPayload: DomainValue) => {
+  let p: DomainValue = rawPayload;
+  if (typeof rawPayload === 'string') {
+    try { p = JSON.parse(rawPayload); } catch { return {}; }
+  }
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return {};
+  const out: DomainRow = {};
+  const fromVal = sanitizeScalarStr(p.from ?? p.by);
+  const kindVal = sanitizeScalarStr(p.kind ?? p.kindName);
+  const distVal = sanitizeScalarStr(p.district);
+  if (fromVal !== undefined) out.from = fromVal;
+  if (kindVal !== undefined) out.kind = kindVal;
+  if (distVal !== undefined) out.district = distVal;
+  for (const numKey of ['stolen', 'seized', 'fine']) {
+    if (typeof p[numKey] === 'number' && Number.isFinite(p[numKey])) {
+      out[numKey] = Math.floor(p[numKey]);
+    }
+  }
+  return out;
+};
+
 const playerKeys = ['id', 'name', 'generation', 'level', 'respect', 'energy', 'nerve', 'health', 'loc', 'path', 'title', 'stats', 'eff', 'jailSeconds', 'hospSeconds', 'heat', 'heatExposure', 'indictedAt', 'safeSeconds', 'willBusinessKind'];
 const economyKeys = ['cash', 'bank', 'bankInTransit', 'bankClearSeconds', 'omr', 'staked', 'rewards', 'unbonding', 'unbondSeconds'];
 const inventoryKeys = ['ammo', 'gun', 'vest', 'guns', 'items', 'gear', 'gearOnchain', 'cars', 'nftCars', 'cargo', 'makings', 'stash'];
@@ -96,7 +124,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
 
     const mystery = (graphId: DomainValue) => once(`mystery:${graphId}`, async () => {
       const known = (await mysteryCatalog()).mysteries.find((row: DomainValue) => row.graphId === graphId);
-      const graphDef = MYSTERY_GRAPHS[graphId];
+      const graphDef = MYSTERY_GRAPHS[graphId] || activeTimedWorldGraphs().find((g: DomainValue) => g.id === graphId);
       if (!known || !graphDef) fail();
       if (!known.started) {
         return {
@@ -260,7 +288,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
 
     async function events(args: DomainValue = {}) {
       const { ch } = await snapshot();
-      const rows = (await pool.query('SELECT id,type,created_at FROM notifications WHERE character_id=$1 AND created_at>$2 ORDER BY created_at DESC,id LIMIT $3',
+      const rows = (await pool.query('SELECT id,type,payload,created_at FROM notifications WHERE character_id=$1 AND created_at>$2 ORDER BY created_at DESC,id LIMIT $3',
         [ch.id, args.since || new Date(Date.now() - 7 * 86400000).toISOString(), Math.min(args.limit || 30, 100)],
       )).rows;
       const policy = {
@@ -271,7 +299,12 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       const visibleTypes = new Set(Object.entries(policy).filter(([scope]: DomainValue) => has(scope)).flatMap(([, types]: DomainValue) => types));
       return {
         events: rows.filter((row: DomainValue) => visibleTypes.has(row.type))
-          .map((row: DomainValue) => ({ id: row.id, type: row.type, occurredAt: row.created_at })),
+          .map((row: DomainValue) => ({
+            id: row.id,
+            type: row.type,
+            occurredAt: row.created_at,
+            summary: sanitizeEventSummary(row.payload),
+          })),
         payloadsOmitted: true,
       };
     }

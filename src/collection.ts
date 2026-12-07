@@ -1,7 +1,8 @@
-import type { DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // ═══ THE COLLECTION (founder pick #8 — omerta-secrets-collection-design.md, Drop B) ═══
-import { collectionCatalog } from './rules.ts';
+import { collectionCatalog, curatorPerkOf } from './rules.ts';
 import { claimFirst, firstTaken } from './firsts.ts';
+import { GameError } from './game.ts';
 
 let savepointsWork: DomainValue = null; // null = unprobed
 export async function logCollect(client: PoolClientLike, accountId: DomainValue, category: DomainValue, itemId: DomainValue) {
@@ -45,20 +46,87 @@ export async function logCarCollect(client: PoolClientLike, characterId: DomainV
   } catch { /* never blocks the transfer */ }
 }
 
+function formatCollectionCategory(id: string, c: DomainValue, got: Set<string>, claimedSet: Set<string>) {
+  const items = c.items.map((it: DomainValue) => ({ ...it, got: got.has(`${id}:${it.id}`) }));
+  const h = items.filter((it: DomainValue) => it.got).length;
+  const total = items.length;
+  const pct = total ? Math.round((h / total) * 1000) / 10 : 0;
+  const perk = curatorPerkOf(id);
+  const reached50 = total > 0 && h * 100 >= total * 50;
+  const reached100 = total > 0 && h >= total;
+  const claimed50 = claimedSet.has(`${id}:50`);
+  const claimed100 = claimedSet.has(`${id}:100`);
+  return {
+    id,
+    name: c.name,
+    have: h,
+    total,
+    pct,
+    curatorPerk: perk.label,
+    milestones: [
+      { tier: 50, cash: perk.cash50, reached: reached50, claimed: claimed50, claimable: reached50 && !claimed50 },
+      { tier: 100, cash: perk.cash100, perk: perk.label, reached: reached100, claimed: claimed100, claimable: reached100 && !claimed100 },
+    ],
+    items,
+  };
+}
+
 export async function collectionBoard(client: Queryable, accountId: DomainValue) {
   const cat = collectionCatalog();
   const got = new Set((await client.query(
     'SELECT category, item_id FROM collection_log WHERE account_id=$1', [accountId])).rows
     .map((r: DomainValue) => `${r.category}:${r.item_id}`));
-  let have = 0, total = 0;
-  const categories = Object.entries(cat).map(([id, c]: DomainValue) => {
-    const items = c.items.map((it: DomainValue) => ({ ...it, got: got.has(`${id}:${it.id}`) }));
-    const h = items.filter((it: DomainValue) => it.got).length;
-    have += h; total += items.length;
-    return { id, name: c.name, have: h, total: items.length, items };
-  });
+  const claimedSet = accountId
+    ? new Set(
+        (await client.query('SELECT category, tier FROM account_collection_claims WHERE account_id=$1', [accountId]))
+          .rows.map((r: DomainValue) => `${r.category}:${Number(r.tier)}`),
+      )
+    : new Set<string>();
+  const categories = Object.entries(cat).map(([id, c]: DomainValue) => formatCollectionCategory(id, c, got, claimedSet));
+  const have = categories.reduce((sum: number, c: DomainValue) => sum + Number(c.have || 0), 0);
+  const total = categories.reduce((sum: number, c: DomainValue) => sum + Number(c.total || 0), 0);
   return { categories, have, total, pct: total ? Math.round((have / total) * 1000) / 10 : 0 };
 }
+
+export async function claimCollectionMilestone(ch: CharacterRecord, category: DomainValue, tier: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const catId = String(category || '').trim();
+  const cat = collectionCatalog()[catId];
+  if (!cat) throw new GameError('bad_category', 'No such collection category.');
+  const t = Number(tier);
+  if (t !== 50 && t !== 100) throw new GameError('bad_tier', 'Collection milestones are claimed at tier 50 or 100.');
+  const got = new Set(
+    (await client.query('SELECT item_id FROM collection_log WHERE account_id=$1 AND category=$2', [ch.account_id, catId]))
+      .rows.map((r: DomainValue) => String(r.item_id)),
+  );
+  const haveCount = cat.items.filter((it: DomainValue) => got.has(String(it.id))).length;
+  const totalCount = cat.items.length;
+  const reached = totalCount > 0 && (t === 100 ? haveCount >= totalCount : haveCount * 100 >= totalCount * 50);
+  if (!reached) throw new GameError('unfinished', `Reach ${t}% of ${cat.name} before claiming this milestone.`);
+  const ins = await client.query(
+    `INSERT INTO account_collection_claims (account_id, category, tier)
+     VALUES ($1, $2, $3) ON CONFLICT (account_id, category, tier) DO NOTHING RETURNING tier`,
+    [ch.account_id, catId, t],
+  );
+  if (!ins.rowCount) throw new GameError('claimed', 'Already claimed that collection milestone.');
+  if (t === 100 && h?.owned?.curator100 instanceof Set) h.owned.curator100.add(catId);
+  const perk = curatorPerkOf(catId);
+  const isHuman = !h?.acct?.agent_flag && !ch.is_npc;
+  const cashPaid = isHuman ? (t === 100 ? perk.cash100 : perk.cash50) : 0;
+  if (cashPaid > 0) {
+    ch.cash = Number(ch.cash) + cashPaid;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cashPaid, reason: 'collection:milestone' });
+  }
+  return {
+    ok: true,
+    op: 'collection_claim',
+    category: catId,
+    tier: t,
+    cash: cashPaid,
+    perk: t === 100 ? perk.label : null,
+  };
+}
+
+export { collectionBoard as getCollection };
 
 export async function collectionLeaderboard(pool: DbPool) {
   const cat = collectionCatalog();

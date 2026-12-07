@@ -22,7 +22,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
-         CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
+         LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
 import { accrue } from './accrual.ts';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
@@ -38,6 +38,7 @@ import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
 import { wearItemDurability } from './items.ts';
+import { heirloomSchoolingMult } from './mastery.ts';
 
 const uid = () => crypto.randomUUID();
 import { startFirstBlood } from './firstblood.ts';   // THE AHA MOMENT — assign a fresh player their first rival
@@ -128,7 +129,7 @@ export async function bumpFamilyTask(client: PoolClientLike, h: ActionContext, k
   return { completed, prog, effGoal, omrPaid };
 }
 
-export async function ledger(client: PoolClientLike, { characterId = null, accountId = null, currency, amount, reason, counterparty = null }: DomainValue, { beforeInsert }: DomainValue = {}) {
+export async function ledger(client: Queryable, { characterId = null, accountId = null, currency, amount, reason, counterparty = null }: DomainValue, { beforeInsert }: DomainValue = {}) {
   if (beforeInsert !== undefined && typeof beforeInsert !== 'function') {
     throw new GameError('bad_ledger_hook', 'Ledger preparation requires an internal callback.');
   }
@@ -146,7 +147,7 @@ export async function ledger(client: PoolClientLike, { characterId = null, accou
   }
   return transactionId;
 }
-export async function rngLog(client: PoolClientLike, characterId: DomainValue, action: DomainValue, roll: DomainValue, outcome: DomainValue) {
+export async function rngLog(client: Queryable, characterId: DomainValue, action: DomainValue, roll: DomainValue, outcome: DomainValue) {
   await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,$4,$5)',
     [uid(), characterId, action, roll, outcome]);
 }
@@ -168,7 +169,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     -- or extract it on-chain (safe + tradeable, but it leaves play)") — before this split, extracted
     -- gear still fed effStat at every till, making extraction strictly free upside. The extracted list
     -- still matters: the account_gear row STAYS (PK-occupied), so re-mint and kill-loot must see it.
-    UNION ALL SELECT 'gear', gear_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_gear WHERE account_id=$2 AND NOT minted_onchain
+    UNION ALL SELECT 'gear', gear_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_gear WHERE account_id=$2 AND NOT minted_onchain AND NOT listed
     UNION ALL SELECT 'gearnft', gear_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_gear WHERE account_id=$2 AND minted_onchain
     UNION ALL SELECT 'guns', gun_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM character_guns WHERE character_id=$1
     UNION ALL SELECT 'gm', gang_id, role, NULL::numeric, NULL::numeric, joined_at FROM gang_members WHERE character_id=$1
@@ -230,6 +231,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     -- est), so this branch is type-safe (the uuid=text outage class). Its only consumers are the crew
     -- non-aggression gate + the board, both reading h.owned.crewId; a scalar, so it fits the shape.
     UNION ALL SELECT 'crew', crew_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM crew_members WHERE account_id=$2
+    UNION ALL SELECT 'col100', category, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_collection_claims WHERE account_id=$2 AND tier=100
     UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1`,
   [ch.id, ch.account_id, today]);
   const grp = new Map<DomainValue, DomainValue>();
@@ -380,6 +382,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       return owed;
     })(),
     refBonus: referralXpBonus(refx.rows.map((r: DomainValue) => levelOf(r.respect))),
+    curator100: new Set((grp.get('col100') || []).map((r: DomainValue) => String(r.k))),
   };
 }
 
@@ -483,18 +486,24 @@ export function masteryFx(h: DomainValue, trackId: DomainValue) {
 }
 
 const roundMasteryXp = (n: DomainValue) => Math.round(Number(n) * 1e6) / 1e6;
+const EXTRA_MASTERY_XP: Record<string, number> = { stable: 8, speakeasy: 4 };
 
 export function masteryXpAward(ch: CharacterRecord, trackId: DomainValue, action: DomainValue, units = 1) {
   const perAward = Number(MASTERY.XP_UNITS?.[action] || 1);
   const settledUnits = perAward === 1 ? 1 : Math.max(0, Number(units) || 0);
-  return roundMasteryXp(Number(MASTERY.XP[action] || 0) * pathXpMult(ch, trackId)
+  const baseXp = Number(MASTERY.XP[action] ?? EXTRA_MASTERY_XP[String(action)] ?? 0);
+  return roundMasteryXp(baseXp * pathXpMult(ch, trackId)
     * settledUnits / perAward);
 }
 
 export async function bumpMastery(client: PoolClientLike, h: DomainValue, ch: CharacterRecord, trackId: DomainValue, action: DomainValue, { units = 1 }: DomainValue = {}) {
   const track = MASTERY.TRACKS.find((t: DomainValue) => t.id === trackId);
-  const xp = masteryXpAward(ch, trackId, action, units);
+  let xp = masteryXpAward(ch, trackId, action, units);
   if (!track || !(xp > 0)) return null;   // defensive — a bad tag must never fail the action
+  if (Number(ch.generation || 1) >= 2 && ch.account_id) {
+    const schoolMult = await heirloomSchoolingMult(client, ch);
+    if (schoolMult > 1) xp = roundMasteryXp(xp * schoolMult);
+  }
   const cur = h?.owned?.mastery
     ? Number(h.owned.mastery[trackId] || 0)
     : Number((await client.query('SELECT xp FROM masteries WHERE character_id=$1 AND track_id=$2',
@@ -572,8 +581,13 @@ export async function bumpCrewObjective(client: PoolClientLike, h: ActionContext
   let obj = (await client.query('SELECT kind, target, progress, done FROM crew_objectives WHERE crew_id=$1 AND week=$2 FOR UPDATE', [crewId, week])).rows[0];
   if (!obj) {
     const members = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n) || 1;
+    const crewRow = (await client.query('SELECT pivot_week, pivoted_kind FROM crews WHERE id=$1', [crewId])).rows[0];
     const drawn = crewObjectiveOf(crewId, week, members);
-    await client.query('INSERT INTO crew_objectives (crew_id, week, kind, target) VALUES ($1,$2,$3,$4) ON CONFLICT (crew_id, week) DO NOTHING', [crewId, week, drawn.kind, drawn.target]);
+    const pivoted = crewRow && Number(crewRow.pivot_week) === week && crewRow.pivoted_kind ? String(crewRow.pivoted_kind) : null;
+    const pivotedMeta = pivoted ? CREW.OBJECTIVE.KINDS.find((k: DomainValue) => k.id === pivoted) : null;
+    const kind = pivotedMeta ? pivotedMeta.id : drawn.kind;
+    const target = pivotedMeta ? Number(pivotedMeta.base) * Math.max(1, members) : drawn.target;
+    await client.query('INSERT INTO crew_objectives (crew_id, week, kind, target) VALUES ($1,$2,$3,$4) ON CONFLICT (crew_id, week) DO NOTHING', [crewId, week, kind, target]);
     obj = (await client.query('SELECT kind, target, progress, done FROM crew_objectives WHERE crew_id=$1 AND week=$2 FOR UPDATE', [crewId, week])).rows[0];
   }
   const add = Math.floor(Number(deltas[obj.kind] || 0));
@@ -586,6 +600,7 @@ export async function bumpCrewObjective(client: PoolClientLike, h: ActionContext
   if (!obj.done && total >= Number(obj.target)) {
     const claim = await client.query('UPDATE crew_objectives SET done=true WHERE crew_id=$1 AND week=$2 AND NOT done RETURNING crew_id', [crewId, week]);
     if (claim.rowCount) {
+      ch._syncCrewObjectivesTotal = crewId;
       const mem = (await client.query("SELECT c.id FROM crew_members cm JOIN characters c ON c.account_id=cm.account_id AND c.alive WHERE cm.crew_id=$1", [crewId])).rows;
       for (const m of mem) await notify(client, m.id, 'crew_objective_done', { reward: CREW.OBJECTIVE.REWARD }).catch(() => {});
       bus.emit(`crew:${crewId}`, { type: 'crew_objective_done' });
@@ -719,12 +734,12 @@ async function persistKitchen(client: PoolClientLike, ch: DomainValue, owned: Ow
   }
 }
 
-export async function track(client: PoolClientLike, accountId: DomainValue, event: DomainValue, props: DomainValue = {}) {
+export async function track(client: Queryable, accountId: DomainValue, event: DomainValue, props: DomainValue = {}) {
   await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
     [uid(), accountId, event, JSON.stringify(props)]);
 }
 
-export async function bumpDaily(client: PoolClientLike, characterId: DomainValue, kind: DomainValue, amount = 1) {
+export async function bumpDaily(client: Queryable, characterId: DomainValue, kind: DomainValue, amount = 1) {
   const day = dayOf();
   const row = (await client.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2 FOR UPDATE', [characterId, day])).rows[0];
   const counters = row ? JSON.parse(row.counters) : {};
@@ -838,6 +853,16 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       throw deadlockToRetry(error);
     } finally {
       client.release();
+    }
+    if (ch?._syncCrewObjectivesTotal) {
+      const syncCrewId = ch._syncCrewObjectivesTotal;
+      delete ch._syncCrewObjectivesTotal;
+      try {
+        await pool.query(
+          'UPDATE crews SET objectives_total = GREATEST(objectives_total + 1, (SELECT COUNT(*)::int FROM crew_objectives WHERE crew_id=$1 AND done)) WHERE id=$1',
+          [syncCrewId],
+        );
+      } catch (e: DomainValue) { console.error('crew objectives_total sync (post-commit, non-fatal)', e?.code || e); }
     }
     if (acct.referred_by && !acct.ref_paid && !acct.agent_flag && acct.referral_same_ip_hold !== true) {
       try { await maybeSparkReferral(pool, accountId); }
@@ -1041,6 +1066,16 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
     } finally {
       client.release();
     }
+    if (ch?._syncCrewObjectivesTotal) {
+      const syncCrewId = ch._syncCrewObjectivesTotal;
+      delete ch._syncCrewObjectivesTotal;
+      try {
+        await pool.query(
+          'UPDATE crews SET objectives_total = GREATEST(objectives_total + 1, (SELECT COUNT(*)::int FROM crew_objectives WHERE crew_id=$1 AND done)) WHERE id=$1',
+          [syncCrewId],
+        );
+      } catch (e: DomainValue) { console.error('crew objectives_total sync (post-commit, non-fatal)', e?.code || e); }
+    }
     if (acct.referred_by && !acct.ref_paid && !acct.agent_flag && acct.referral_same_ip_hold !== true) {
       try { await maybeSparkReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral spark (post-commit, non-fatal)', e?.code || e); }
       try { await maybeQualifyReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral qualification (post-commit, non-fatal)', e?.code || e); }
@@ -1226,6 +1261,9 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     forgedName: ch.forged && WALLET_FORGE.ARCHETYPES[ch.forged] ? WALLET_FORGE.ARCHETYPES[ch.forged].name : null,
     ammo: Number(ch.ammo || 0), cb: Number(ch.cb || 0), heat: Math.round(Number(ch.heat || 0)),
     welsher: !!ch.welsher, // LOAN SHARKING: defaulted on a debt — can't borrow again (dies with the street)
+    welsherDebt: Math.max(0, Math.floor(Number(ch.welsher_debt || 0))),
+    dinerLeft: Math.max(0, 2 - (Number(ch.diner_day || 0) === dayOf() ? Number(ch.diner_used || 0) : 0)),
+    secondWindReady: lvl <= 12 && Number(ch.second_wind_day || 0) < dayOf(),
     wanted: !!(ch.wanted_until && new Date(ch.wanted_until) > new Date()),
     wantedSeconds: ch.wanted_until && new Date(ch.wanted_until) > new Date() ? Math.ceil((new Date(ch.wanted_until).getTime() - Date.now()) / 1000) : 0,
     law: { stage: rapStageOf(ch.heat_exposure, ch.indicted_at), exposure: Math.round(Number(ch.heat_exposure || 0)),
@@ -1263,7 +1301,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     healCost: healCostOf(ch, owned) || null,   // null when there is nothing to patch up
     checkin: checkinQuote,
     maxEnergy: energyCapOf(lvl, assetEnergyCap(assets), owned.disciplines, ladderFx(acct, 'energy')),
-    maxNerve: nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve')),
+    maxNerve: nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve')) + (owned.curator100?.has?.('crimes') ? 2 : 0),
     ladder: (() => {
       const idx = madeRungIdx(acct), cur = madeRungOf(acct);
       const next = MADE_LADDER.RUNGS[idx + 1] || null;
@@ -1503,8 +1541,13 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const concealBonus = (cc != null && (ap.id === 'quiet' || ap.id === 'standard') && cc >= 7) ? (cc - 5) * 0.006 : 0;
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
   const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
+  const homePrepRow = (await client.query(
+    'SELECT 1 FROM city_home_prep_buffs WHERE character_id=$1 AND expires_at > now() LIMIT 1',
+    [ch.id],
+  )).rows[0];
+  const homePrepBonus = homePrepRow ? 0.05 : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus + homePrepBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
   const roll = Math.random();
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
@@ -1788,27 +1831,122 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
   const pay: DomainValue = q.pay;
   ch.cash = Number(ch.cash) + pay;
   const energyBefore = Number(ch.energy);
-  const maxE = energyCapOf(levelOf(Number(ch.respect)), assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const lvl = levelOf(Number(ch.respect));
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
   ch.energy = Math.min(maxE, Number(ch.energy) + 20);
+  const hasCrimeCurator = Boolean(h.owned?.curator100?.has?.('crimes')) || (await client.query(
+    "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='crimes' AND tier=100 LIMIT 1",
+    [ch.account_id],
+  )).rows.length > 0;
+  let nerveGained = 0;
+  if (hasCrimeCurator) {
+    const nerveBefore = Number(ch.nerve || 0);
+    const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + 2;
+    ch.nerve = Math.min(maxN, nerveBefore + 2);
+    nerveGained = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
+  }
   h.acct.checkins_lifetime = Number(h.acct.checkins_lifetime || 0) + 1; // referral gate §7.13
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'checkin' });
   return { ok: true, pay, streak: ch.streak,
     next: q.next,
     energyGained: Math.max(0, Number(ch.energy) - energyBefore),
+    ...(hasCrimeCurator ? { nerveGained } : {}),
     ...(ch.streak < was ? { wasStreak: was } : {}) };
+}
+
+export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No diner runs from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  const today = dayOf();
+  const prevUsed = Number(ch.diner_day || 0) === today ? Number(ch.diner_used || 0) : 0;
+  if (prevUsed >= 2) throw new GameError('daily_cap', 'Two cups at the all-night counter is all your nerves can handle today.');
+  const lvl = levelOf(Number(ch.respect));
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+  const curE = Number(ch.energy || 0);
+  const curN = Number(ch.nerve || 0);
+  if (curE >= maxE && curN >= maxN) throw new GameError('full', 'Your energy and nerve are already full.');
+  const cost = 400;
+  if (Number(ch.cash) < cost) throw new GameError('cash', `A cup of diner coffee runs ${usd(cost)}.`);
+  const used = prevUsed + 1;
+  ch.cash = Number(ch.cash) - cost;
+  ch.energy = Math.max(curE, Math.min(maxE, curE + 15));
+  ch.nerve = Math.max(curN, Math.min(maxN, curN + 6));
+  ch.diner_day = today;
+  ch.diner_used = used;
+  const energyGained = Math.max(0, Math.round(Number(ch.energy) - curE));
+  const nerveGained = Math.max(0, Math.round(Number(ch.nerve) - curN));
+  await client.query('UPDATE characters SET diner_day=$2, diner_used=$3 WHERE id=$1', [ch.id, today, used]);
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'diner:coffee' });
+  return { ok: true, op: 'diner_coffee', cost, energyGained, nerveGained, remainingToday: 2 - used };
+}
+
+export async function claimSecondWind(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No second wind from lockup.');
+  const lvl = levelOf(Number(ch.respect));
+  if (lvl > 12) throw new GameError('level', 'Second Wind is a rookie recovery perk for levels 1–12.');
+  const today = dayOf();
+  if (Number(ch.second_wind_day || 0) >= today) throw new GameError('done', 'Already claimed your Second Wind today.');
+  const curE = Number(ch.energy || 0);
+  const curN = Number(ch.nerve || 0);
+  if (!(curE < 15 || curN < 4)) throw new GameError('not_winded', 'Burn below 15 energy or 4 nerve before catching a Second Wind.');
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+  ch.energy = Math.max(curE, Math.min(maxE, curE + 25));
+  ch.nerve = Math.max(curN, Math.min(maxN, curN + 8));
+  ch.second_wind_day = today;
+  const energyGained = Math.max(0, Math.round(Number(ch.energy) - curE));
+  const nerveGained = Math.max(0, Math.round(Number(ch.nerve) - curN));
+  await client.query('UPDATE characters SET second_wind_day=$2 WHERE id=$1', [ch.id, today]);
+  return { ok: true, op: 'second_wind', energyGained, nerveGained };
 }
 
 // ── BANK & TRAVEL ──
 export async function bank(ch: CharacterRecord, dir: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   amount = Math.floor(Number(amount));
   if (!(Number.isFinite(amount) && amount > 0)) throw new GameError('amount', 'Positive amounts only.'); // Number.isFinite rejects Infinity/NaN (E-L3 defense-in-depth)
+  let garnished = 0;
   if (dir === 'deposit') {
     if (safeHoused(ch))
       throw new GameError('safe', "The courier won't come to a safehouse — banking waits until you surface.");
     if (Number(ch.cash) < amount) throw new GameError('cash', 'Not that much in pocket.');
-    ch.cash = Number(ch.cash) - amount; ch.bank = Number(ch.bank) + amount;
-    ch.bank_intransit = Number(ch.bank_intransit || 0) + amount;
+    const debt = Math.max(0, Math.floor(Number(ch.welsher_debt || 0)));
+    if (debt > 0) garnished = Math.min(debt, Math.floor(amount * 0.5));
+    const netDeposit = amount - garnished;
+    ch.cash = Number(ch.cash) - amount;
+    ch.bank = Number(ch.bank) + netDeposit;
+    ch.bank_intransit = Number(ch.bank_intransit || 0) + netDeposit;
     ch.bank_intransit_at = new Date();
+    if (garnished > 0) {
+      const remDebt = Math.max(0, debt - garnished);
+      ch.welsher_debt = remDebt;
+      if (remDebt === 0) ch.welsher = false;
+      await client.query(
+        'UPDATE characters SET welsher_debt = GREATEST(0, welsher_debt - $2), welsher_lender = CASE WHEN welsher_debt - $2 <= 0 THEN NULL ELSE welsher_lender END WHERE id=$1',
+        [ch.id, garnished],
+      );
+      const lenderId = ch.welsher_lender && ch.welsher_lender !== ch.id ? String(ch.welsher_lender) : null;
+      const vig = Math.floor(garnished * LOAN.VIG_BPS / 10000);
+      const lenderNet = Math.max(0, garnished - vig);
+      let paidLender = false;
+      if (lenderId && lenderNet > 0) {
+        const lUpd = await client.query(
+          'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
+          [lenderId, lenderNet],
+        );
+        if (lUpd.rowCount) {
+          paidLender = true;
+          await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -garnished, reason: 'loan:garnish', counterparty: lenderId });
+          await h.ledger(client, { characterId: lenderId, currency: 'cash', amount: lenderNet, reason: 'loan:garnish', counterparty: ch.id });
+          if (vig > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
+        }
+      }
+      if (!paidLender) {
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -garnished, reason: 'loan:garnish' });
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [garnished]);
+      }
+    }
   } else {
     if (Number(ch.bank) < amount) throw new GameError('bank', 'Not that much banked.');
     ch.bank = Number(ch.bank) - amount; ch.cash = Number(ch.cash) + amount;
@@ -1817,7 +1955,7 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: 0, reason: `bank:${dir}:${amount}` });
   const shown = Math.floor(Number(ch.bank));
   return dir === 'deposit'
-    ? { ok: true, banked: amount, bank: shown, intransit: Number(ch.bank_intransit || 0), clearSeconds: Math.ceil(CONSTANTS.BANK_CLEAR_MS / 1000) }
+    ? { ok: true, banked: amount - garnished, bank: shown, intransit: Number(ch.bank_intransit || 0), clearSeconds: Math.ceil(CONSTANTS.BANK_CLEAR_MS / 1000), ...(garnished > 0 ? { garnished, welsherDebtRemaining: Number(ch.welsher_debt || 0) } : {}) }
     : { ok: true, withdrew: amount, bank: shown };
 }
 export async function travel(ch: CharacterRecord, district: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -1827,7 +1965,11 @@ export async function travel(ch: CharacterRecord, district: DomainValue, client:
   if (Number(ch.energy) < CONSTANTS.TRAVEL_ENERGY)
     throw new GameError('energy', `A ride across town takes ${CONSTANTS.TRAVEL_ENERGY} energy.`);
   const ord = await activeOrdinance(client);
-  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1)));
+  const hasDistrictCurator = Boolean(h.owned?.curator100?.has?.('districts')) || (await client.query(
+    "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
+    [ch.account_id],
+  )).rows.length > 0;
+  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
   if (Number(ch.cash) < fare) throw new GameError('cash', `A ride costs ${usd(fare)}.`);
   ch.energy = Number(ch.energy) - CONSTANTS.TRAVEL_ENERGY;
   ch.cash = Number(ch.cash) - fare; ch.loc = district;

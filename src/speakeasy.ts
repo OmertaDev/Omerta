@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SPEAKEASY — the social hub (omerta-speakeasy-design.md). ONE club per district, opened by a made
 import { GameError, assertStreetActor, bus, skillMult, bumpMastery } from './game.ts';
-import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait } from './rules.ts';
+import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -180,7 +180,25 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   owner.cash = Number(owner.cash) + net;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -round.cost, reason: 'speakeasy:round', counterparty: owner.id });
   await h.ledger(client, { characterId: owner.id, currency: 'cash', amount: net, reason: 'speakeasy:round', counterparty: ch.id });
-  await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [districtId, round.prestige]); // club row already locked
+  const cellarBefore = Math.max(0, Number(row.cellar_units || 0));
+  const useCellar = cellarBefore > 0;
+  const prestigeGain = useCellar ? Math.round(Number(round.prestige) * 1.5) : Number(round.prestige);
+  if (useCellar) {
+    await client.query(
+      'UPDATE speakeasies SET prestige = prestige + $2, cellar_units = GREATEST(0, cellar_units - 1) WHERE district_id=$1',
+      [districtId, prestigeGain],
+    );
+  } else {
+    await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [districtId, prestigeGain]); // club row already locked
+  }
+  const lvl = levelOf(Number(ch.respect));
+  const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+  const nerveBefore = Number(ch.nerve || 0);
+  ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 8));
+  const nerveRestored = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
+  const heatBefore = Number(ch.heat || 0);
+  ch.heat = Math.max(0, heatBefore - 4);
+  const heatCooled = Math.max(0, Math.round(heatBefore - Number(ch.heat)));
   const p = await bumpPatron(client, districtId, ch.id, { cash: round.cost }); // the patron leaf row (ensures it exists)
   await chargeNotoriety(client, districtId, row, ch.id, SPEAKEASY.ROUND_NOTORIETY); // a busy bar draws heat — capped per patron (anti-grief)
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]); // singleton LAST (audit LOW-1: keep the canonical characters→leaves→singletons order — no latent deadlock trap)
@@ -188,7 +206,30 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   await h.notify(client, owner.id, 'speakeasy_round', { from: ch.name, round: round.name, net });
   bus.emit('streets', { type: 'speakeasy_round', by: ch.name, at: row.name || districtId });
   await h.track(client, ch.account_id, 'speakeasy_round', { district: districtId, round: roundId, cost: round.cost });
-  return { ok: true, district: districtId, round: round.name, paid: round.cost, toOwner: net, visits: p.visits, regular };
+  return { ok: true, district: districtId, round: round.name, paid: round.cost, toOwner: net, visits: p.visits, regular, nerveRestored, heatCooled };
+}
+
+export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: DomainValue, goodId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No stocking the cellar from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'The cellar waits until you surface.');
+  const good = String(goodId || '').trim().toLowerCase();
+  if (good !== 'gin' && good !== 'shine') throw new GameError('bad_good', "Stock the speakeasy cellar with 'gin' or 'shine'.");
+  const row = districtId
+    ? (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0]
+    : (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
+  if (!row || row.owner_character !== ch.id) throw new GameError('no_club', "You don't run that house.");
+  if (ch.loc !== row.district_id) throw new GameError('travel', "You're not in that district — bring the crates to the door.");
+  const curUnits = Math.max(0, Number(row.cellar_units || 0));
+  if (curUnits >= 50) throw new GameError('full', 'The cellar is already stocked to capacity (50 units).');
+  const have = Number(h.owned?.cargo?.[good] || 0);
+  if (have < 5) throw new GameError('cargo', `Stocking the cellar takes 5 units of ${good} (you carry ${have}).`);
+  const left = have - 5;
+  await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, good]);
+  if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, good, left]);
+  if (h.owned?.cargo) h.owned.cargo[good] = left;
+  const nextUnits = Math.min(50, curUnits + 10);
+  await client.query('UPDATE speakeasies SET cellar_units=$2 WHERE district_id=$1', [row.district_id, nextUnits]);
+  return { ok: true, op: 'speakeasy_stock', district: row.district_id, good, consumed: 5, cellarUnits: nextUnits, cellarCap: 50 };
 }
 
 export async function bottleService(ch: CharacterRecord, districtId: DomainValue, bottleId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -232,6 +273,7 @@ export async function playTable(ch: CharacterRecord, owner: DomainValue, distric
   if (win) { payout = wager * 2; ch.cash = Number(ch.cash) + payout; await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: 'speakeasy:table:win' }); }
   await h.rngLog(client, ch.id, `speakeasy:table:${districtId}`, Math.round(roll * 1e4) / 1e4, win ? `win $${payout}` : 'loss');
   await chargeNotoriety(client, districtId, row, ch.id, SPEAKEASY.TABLE.NOTORIETY); // gambling draws heat — capped per patron so a rival can't flood a club into a raid (audit HIGH-1)
+  await bumpMastery(client, h, ch, 'gambling', 'speakeasy');
   bus.emit('streets', { type: 'speakeasy_table', by: ch.name, at: row.name || districtId, win });
   await h.track(client, ch.account_id, 'speakeasy_table', { district: districtId, bet, win });
   return { ok: true, district: districtId, bet, rake, win, payout, net: (win ? payout : 0) - bet, toOwner: rake };
@@ -414,6 +456,7 @@ export async function speakeasyOwnedOf(pool: DomainValue, characterId: DomainVal
   const shut = isShut(row);
   return { district: row.district_id, name: row.name || null, tier: Number(row.tier), tierName: tier?.name || null,
     incomePerHr: tier?.incomePerHr || 0, pending: accruedIncome(row), prestige: Math.round(Number(row.prestige)),
+    cellarUnits: Math.max(0, Number(row.cellar_units || 0)), cellarCap: 50,
     notoriety: Math.round(decayedNotoriety(row)), raidRisk: decayedNotoriety(row) >= SPEAKEASY.RAID_THRESHOLD,
     shutSeconds: shut ? Math.ceil((new Date(row.shut_until).getTime() - Date.now()) / 1000) : 0,
     salePrice: row.sale_price == null ? null : Math.floor(Number(row.sale_price)),
@@ -426,7 +469,7 @@ export async function speakeasyOwnedOf(pool: DomainValue, characterId: DomainVal
 
 export async function speakeasyBoard(pool: DbPool, characterId: DomainValue) {
   const clubs = (await pool.query(
-    `SELECT s.district_id, s.owner_character, s.name, s.tier, s.prestige, s.shut_until, s.sale_price, s.decor_style, s.standover_cd_until, c.name AS owner_name
+    `SELECT s.district_id, s.owner_character, s.name, s.tier, s.prestige, s.cellar_units, s.shut_until, s.sale_price, s.decor_style, s.standover_cd_until, c.name AS owner_name
        FROM speakeasies s JOIN characters c ON c.id = s.owner_character`)).rows;
   const patrons = (await pool.query(
     `SELECT p.district_id, p.character_id, p.visits, p.spent_cash, p.spent_omr, c.name
@@ -444,6 +487,7 @@ export async function speakeasyBoard(pool: DbPool, characterId: DomainValue) {
     const list = (byClub.get(s.district_id) || []).sort((a: DomainValue, b: DomainValue) => (b.spent + b.omr * 500) - (a.spent + a.omr * 500));
     return { district: s.district_id, owner: s.owner_name, name: s.name || null, mine: s.owner_character === characterId,
       tier: Number(s.tier), tierName: tier?.name || null, prestige: Math.round(Number(s.prestige)),
+      cellarUnits: Math.max(0, Number(s.cellar_units || 0)),
       salePrice: s.sale_price == null ? null : Math.floor(Number(s.sale_price)),
       decor: s.decor_style || null, decorName: s.decor_style ? decorStyleOf(s.decor_style) : null,
       assessedValue: assessedValueOf(s.tier), // the STANDOVER forced-sale price a rival would pay to take it
@@ -469,3 +513,5 @@ export async function wipeSpeakeasyAtDeath(client: PoolClientLike, characterId: 
   await client.query("DELETE FROM speakeasy_patrons WHERE district_id IN (SELECT district_id FROM speakeasies WHERE owner_character=$1)", [characterId]);
   await client.query('DELETE FROM speakeasies WHERE owner_character=$1', [characterId]);
 }
+
+export { playTable as houseTable };

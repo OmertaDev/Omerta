@@ -1,6 +1,6 @@
 import type { DbPool, DomainValue } from './types.ts';
 import { startEthRewardsWorker } from './ethrewardsworker.ts';
-import { runHouseAgents } from './house-agents.ts';
+import { runHouseAgents, runMarqueePromoter } from './house-agents.ts';
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
@@ -363,6 +363,9 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const ha = await safe('house agents', () => runHouseAgents(pool));
       if (ha && ha.acted > 0)
         console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
+      const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
+      if (mp && mp.acted > 0)
+        console.log(`🏟️ marquee promoter: ${Object.entries(mp.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
     }
     const cp = await safe('commission proposals', () => settleProposals(pool));
     if (cp && (cp.refunded || cp.forfeited)) console.log(`\u2696\ufe0f commission: settled proposals (${cp.refunded} refunded, ${cp.forfeited} forfeited)`);
@@ -521,9 +524,24 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const ha = await safe('house agents', () => runHouseAgents(pool));
       if (ha && ha.acted > 0)
         console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
+      const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
+      if (mp && mp.acted > 0)
+        console.log(`🏟️ marquee promoter: ${Object.entries(mp.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
     } finally { houseAgentTicking = false; }
   };
   setInterval(guardedHouseAgentsTick, 90000);
+
+  let marqueeTicking = false;
+  const guardedMarqueeTick = async () => {
+    if (marqueeTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
+    marqueeTicking = true;
+    try {
+      const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
+      if (mp && mp.acted > 0)
+        console.log(`🏟️ marquee promoter: ${Object.entries(mp.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
+    } finally { marqueeTicking = false; }
+  };
+  setInterval(guardedMarqueeTick, 60000);
   startEthRewardsWorker(pool);
 
   let economyTicking = false;

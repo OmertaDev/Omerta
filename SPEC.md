@@ -16,8 +16,8 @@ The combined inventory includes the required crime minigame, closed native garag
 |---|---|
 | Backend modules | **245** files, **67233** lines (recursive source inventory) |
 | Test suites | **295** files, **80423** lines (recursive source inventory; this row refreshed 2026-12-07) |
-| HTTP routes | **972** registrations (**972** unique; 843 under `/v1`; measured 2026-12-07) |
-| Database tables | **330** (`schema.sql`, 5340 lines) |
+| HTTP routes | **998** registrations (**998** unique; 869 under `/v1`; measured 2026-12-07) |
+| Database tables | **334** (`schema.sql`, 5412 lines) |
 | Client | **15873** lines in `public/index.html`; tabbed game interface with locally served Fieldwork and player guidance modules |
 | Ops dashboard + wiki | `public/admin.html`, `public/wiki.html` |
 | Smart contracts | **41** top-level Solidity files, **11590** lines, **1125** declared top-level Foundry test functions; the release gate re-measures the passing suite |

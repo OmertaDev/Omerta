@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE BLOOD WAR — NPC families as a PvE antagonist (omerta-npc-families-defend-design.md).
 import { GameError, bus, notify } from './game.ts';
-import { FAMILY_WAR, familyWarRankOf, familyWarWinRankOf, levelOf, jailed, hospitalized, safeHoused, witproActive, penSafe, inHole, usd , coolLeft, coolWait } from './rules.ts';
+import { FAMILY_WAR, M3, familyWarRankOf, familyWarWinRankOf, levelOf, jailed, hospitalized, safeHoused, witproActive, penSafe, inHole, usd , coolLeft, coolWait } from './rules.ts';
 
 const cooling = (ch: CharacterRecord) => coolLeft(ch.family_raid_at);
 const pactBetween = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => {
@@ -298,6 +298,23 @@ export async function sweepFamilyAggro(pool: DbPool) {
 // ══════════════════ THE OFFENSIVE — NPC families that DECLARE FIRST (step four) ══════════════════
 function shuffle(a: DomainValue) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
+function pickWeightedTarget(candidates: DomainValue[], heldCountByGang: DomainRow) {
+  if (!candidates.length) return null;
+  let totalW = 0;
+  const weights = candidates.map((g: DomainValue) => {
+    const hc = Math.max(0, Number(heldCountByGang[g.id] || 0));
+    const w = 1 + hc * hc;
+    totalW += w;
+    return w;
+  });
+  let roll = Math.random() * totalW;
+  for (let i = 0; i < candidates.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) return candidates[i];
+  }
+  return candidates[candidates.length - 1];
+}
+
 const NPCWAR_LOCK_CLASS = 0x4e57;  // 'NW' — a session advisory lock so the OFFENSIVE sweep is single-writer
 
 export async function sweepNpcAggression(pool: DbPool) {
@@ -324,6 +341,10 @@ async function sweepNpcAggressionInner(pool: DbPool) {
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
+      const heldDistricts = (await c.query(
+        'SELECT id, garrison FROM districts WHERE holder_gang=$1 ORDER BY garrison ASC, id ASC FOR UPDATE',
+        [ag.target_gang],
+      )).rows;
       const live = (await c.query(
         `SELECT c.id, c.respect FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc
            WHERE m.gang_id=$1`, [ag.target_gang])).rows.filter((r: DomainValue) => levelOf(Number(r.respect)) >= A.MIN_LVL);
@@ -332,6 +353,11 @@ async function sweepNpcAggressionInner(pool: DbPool) {
       if (mark && !pending) {
         await c.query('INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now())', [ag.npc_gang, mark.id]);
         struck++;
+      }
+      if (heldDistricts.length >= 3) {
+        const weakest = heldDistricts[0];
+        const nextGarrison = Math.max(Number(M3.SEIZE_BASE), Math.floor(Number(weakest.garrison || 0) * 0.96));
+        await c.query('UPDATE districts SET garrison=$2 WHERE id=$1', [weakest.id, nextGarrison]);
       }
       if (A.ALLY_JOIN_MAX > 0 && live.length) {
         const allyIds = (await c.query(
@@ -377,8 +403,12 @@ async function sweepNpcAggressionInner(pool: DbPool) {
       const eligibleTargets = allGangs.filter((g: DomainValue) => !g.npc_flag && !underFire.has(g.id)
         && (g.npc_aggro_until == null || new Date(g.npc_aggro_until).getTime() <= nowMs)
         && (memberN[g.id] || 0) >= A.MIN_MEMBERS);
+      const heldCountByGang: DomainRow = {};
+      for (const d of (await c.query('SELECT holder_gang, COUNT(*) n FROM districts WHERE holder_gang IS NOT NULL GROUP BY holder_gang')).rows) {
+        heldCountByGang[d.holder_gang] = Number(d.n || 0);
+      }
       const npc = aggressors[0];
-      const tgt = npc ? shuffle(eligibleTargets.filter((g: DomainValue) => !atPeace(npc.id, g.id)))[0] : null;
+      const tgt = npc ? pickWeightedTarget(shuffle(eligibleTargets.filter((g: DomainValue) => !atPeace(npc.id, g.id))), heldCountByGang) : null;
       if (npc && tgt) {
         const now = Date.now();
         await c.query('INSERT INTO npc_aggression (npc_gang, target_gang, ends_at, next_strike_at) VALUES ($1,$2,$3,$4)',

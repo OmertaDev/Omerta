@@ -89,6 +89,7 @@ export async function sellBoat(ch: CharacterRecord, boatId: DomainValue, client:
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(boat);
+  if (boat.listed) throw new GameError('listed', "She's on the Black Market block — cancel the listing first.");
   if (atSea(boat)) throw new GameError('at_sea', "She's out on a run — bring her in first.");
   const back = boatResale(boat.kind);
   const rvOffer = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [boatId])).rows[0];
@@ -115,6 +116,7 @@ export async function upgradeBoat(ch: CharacterRecord, boatId: DomainValue, part
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(boat);
+  if (boat.listed) throw new GameError('listed', "She's on the Black Market block — cancel the listing first.");
   if (atSea(boat)) throw new GameError('at_sea', "She's out — refit her when she's docked.");
   const lvl = Number(part === 'hull' ? boat.hull : boat.engine) || 0;
   if (lvl >= PORT.STEP2.UPGRADE_MAX) throw new GameError('maxed', `The ${part} is already at the max (${PORT.STEP2.UPGRADE_MAX}).`);
@@ -138,6 +140,7 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(boat);
+  if (boat.listed) throw new GameError('listed', "She's on the Black Market block — cancel the listing first.");
   if (atSea(boat)) throw new GameError('busy', "She's already out — she can only run one at a time.");
   const route = portRouteOf(routeId);
   if (!route) throw new GameError('bad_route', 'No such route on the charts.');
@@ -354,7 +357,7 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
   if (Number(ch.energy) < S.PIRATE_ENERGY) throw new GameError('energy', `Running one down takes ${S.PIRATE_ENERGY} energy.`);
   if ((Number(ch.ammo) || 0) < S.PIRATE_AMMO) throw new GameError('ammo', `Boarding takes ${S.PIRATE_AMMO} rounds.`);
   const mine = (await client.query('SELECT * FROM boats WHERE character_id=$1 AND NOT minted_onchain', [ch.id])).rows;
-  const docked = mine.filter((b: DomainValue) => !atSea(b));
+  const docked = mine.filter((b: DomainValue) => !atSea(b) && !b.listed);
   if (!docked.length) throw new GameError('no_boat', 'You need a boat at the dock to give chase.');
   const pursuit = Math.max(...docked.map((b: DomainValue) => effSpeed(b, boatOf(b.kind))));
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 FOR UPDATE', [targetBoatId])).rows[0];
@@ -408,6 +411,7 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(boat);
+  if (boat.listed) throw new GameError('listed', "She's on the Black Market block — cancel the listing first.");
   if (atSea(boat)) throw new GameError('at_sea', 'She has to be docked to take a handoff.');
   const existing = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [boatId])).rows[0];
   const prevFee = Math.floor(Number(existing?.fee || 0));
@@ -435,6 +439,7 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
   await client.query('UPDATE boats SET rendezvous=$2 WHERE id=$1', [boatId, !!open]);
   return { ok: true, rendezvous: !!open, ...(fee > 0 ? { escrowedFee: fee } : {}), ...(prevFee > 0 && !open ? { refundedFee: prevFee } : {}) };
 }
+export const postRendezvous = setRendezvous;
 
 // POST /v1/port/rendezvous/:boatId {to} — offshore RENDEZVOUS: hand your active run to a partner's docked,
 // rendezvous-open boat (consent-by-listing). §10.4-neutral — the run just changes vessels; port:sale fires
@@ -448,6 +453,7 @@ export async function rendezvous(ch: CharacterRecord, myBoatId: DomainValue, par
   const partner = rows.find((r: DomainValue) => r.id === String(partnerBoatId));
   if (!mine || mine.character_id !== ch.id) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(mine);
+  if (mine.listed || partner?.listed) throw new GameError('listed', 'A listed boat cannot run or receive a rendezvous.');
   if (partner?.minted_onchain) throw new GameError('their_extracted', "Their boat is on-chain — she takes no cargo.");
   if (!atSea(mine)) throw new GameError('not_out', "That boat isn't carrying a run.");
   if (!partner) throw new GameError('no_partner', 'No such boat to hand off to.');
@@ -511,6 +517,7 @@ export async function portBoard(ch: CharacterRecord, client: Queryable, h: Domai
       id: b.id, kind: b.kind, name: spec?.name, rarity: String(b.rarity || 'common'),
       utilityBps: rarityUtilityBps(b.rarity), hold: effHold(b, spec), speed: effSpeed(b, spec),
       baseHold: spec?.hold, baseSpeed: spec?.speed, hull: Number(b.hull) || 0, engine: Number(b.engine) || 0,
+      listed: !!b.listed,
       rendezvous: !!b.rendezvous,
       hullCost: (Number(b.hull) || 0) < PORT.STEP2.UPGRADE_MAX
         ? Math.floor(boatUpgradeCost(b, spec, 'hull') * masteryFx(h, 'seamanship')) : null,

@@ -24,7 +24,7 @@ const CHECKS: DomainValue = {
   md_stable:  (ch: CharacterRecord, h: ActionContext, x: DomainValue) => (h.owned.fighters || []).length >= 1 || x.hasRacer,
   md_legit:   (ch: CharacterRecord, h: ActionContext) => n(h.acct?.staked) > 0,                   // D11: the paper book retired — staking IS going legit
   md_shield:  (ch: CharacterRecord, h: ActionContext, x: DomainValue) => x.boughtShield,
-  cp_vice:    (ch: CharacterRecord, h: ActionContext) => n(h.owned.mastery?.gambling) > 0 || n(h.acct?.race_wins) >= 1 || n(h.acct?.boxing_wins) >= 1,
+  cp_vice:    (ch: CharacterRecord, h: ActionContext) => n(h.owned.mastery?.gambling) > 0 || n(h.acct?.race_wins) >= 1 || n(h.acct?.boxing_wins) >= 1 || n(h.acct?.racer_wins) >= 1,
   cp_kingpin: (ch: CharacterRecord, h: ActionContext) => n(h.acct?.product_moved) >= 50000,
   cp_spy:     (ch: CharacterRecord, h: ActionContext) => n(h.acct?.intel_ops) >= 1,
   cp_blood:   (ch: CharacterRecord, h: ActionContext) => n(h.acct?.kills) >= 1 || n(h.owned.mastery?.wetwork) > 0,
@@ -34,7 +34,7 @@ const CHECKS: DomainValue = {
   dn_master:  (ch: CharacterRecord, h: ActionContext) => Object.values(h.owned.mastery || {}).some((xp: DomainValue) => masteryLvlOf(n(xp)) >= 25),
   dn_dynasty: (ch: CharacterRecord, h: ActionContext) => !!h.acct?.minted,                        // D11: dynasty naming retired — a minted identity is the bloodline made permanent
   dn_monument:(ch: CharacterRecord, h: ActionContext, x: DomainValue) => x.builtMonument,
-  dn_champ:   (ch: CharacterRecord, h: ActionContext) => n(h.acct?.boxing_wins) >= 10 || n(h.acct?.race_wins) >= 10 || n(h.acct?.duel_wins) >= 5,
+  dn_champ:   (ch: CharacterRecord, h: ActionContext) => n(h.acct?.boxing_wins) >= 10 || n(h.acct?.race_wins) >= 10 || n(h.acct?.racer_wins) >= 10 || (n(h.acct?.race_wins) + n(h.acct?.racer_wins)) >= 10 || n(h.acct?.duel_wins) >= 5,
   dn_name:    (ch: CharacterRecord) => levelOf(n(ch.respect)) >= 40,
   cb_chair:     (ch: CharacterRecord, h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss',
   cb_cartel:    (ch: CharacterRecord, h: ActionContext) => n(h.acct?.smuggled) + n(h.acct?.product_moved) + n(h.acct?.tycoon_earned) >= 500000,

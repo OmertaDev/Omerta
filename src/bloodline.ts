@@ -1,6 +1,9 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // ═══ FIVE PILLARS #5 — THE BLOODLINE (Fable legacy × EU4 succession) ═══
 import { BLOODLINE, bloodlineEpithet, honorTierOf } from './rules.ts';
+import { chooseBloodlineDoctrine, inscribeHeirloom, loadDynastyBloodlineMeta, unmaskVendetta } from './dynasty.ts';
+
+export { chooseBloodlineDoctrine, inscribeHeirloom, unmaskVendetta };
 
 export async function recordDeath(client: PoolClientLike, victim: CharacterRecord, { cause, level, kills, honor }: DomainValue) {
   await client.query(
@@ -20,6 +23,7 @@ export async function bloodlineBoard(ch: CharacterRecord, client: PoolClientLike
   const gens = (await client.query(
     'SELECT * FROM bloodline WHERE account_id=$1 ORDER BY generation', [ch.account_id])).rows;
   const acct = h.acct || {};
+  const meta = await loadDynastyBloodlineMeta(client, ch, acct);
   return {
     dynasty: acct.dynasty_name || null,
     steward: { name: ch.name, generation: Number(ch.generation), title: `${ch.name}, ${numeral(Number(ch.generation))} of the line`,
@@ -35,6 +39,11 @@ export async function bloodlineBoard(ch: CharacterRecord, client: PoolClientLike
     })),
     score: scoreOf(gens),
     weights: BLOODLINE.SCORE,
+    bloodlineDoctrine: meta.bloodlineDoctrine,
+    availableDoctrines: meta.availableDoctrines,
+    retiredElders: meta.retiredElders,
+    heirloomProvenance: meta.heirloomProvenance,
+    sealedVendettas: meta.sealedVendettas,
   };
 }
 

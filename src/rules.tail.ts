@@ -3523,3 +3523,80 @@ export const HEIST_STANDIN = Object.freeze({
   MIN_FEE: 15000,
   STAKE_MULT: 0.5,
 });
+
+export const bloodlineDoctrinesList = Object.freeze([
+  Object.freeze({
+    id: 'butcher',
+    name: 'Line of the Butcher',
+    reqKills: 3,
+    summary: '-15% detective search window and +5% effective gunfire impact.',
+    searchMult: 0.85,
+    fireMult: 1.05,
+    marketFeeMult: 1,
+    upkeepMult: 1,
+    speedBonus: 0,
+  }),
+  Object.freeze({
+    id: 'shark',
+    name: 'Line of the Shark',
+    reqLevel: 20,
+    summary: '-25% Black Market listing fee and +5% trade-goods sell margin.',
+    searchMult: 1,
+    fireMult: 1,
+    marketFeeMult: 0.75,
+    upkeepMult: 1,
+    speedBonus: 0,
+  }),
+  Object.freeze({
+    id: 'driver',
+    name: 'Line of the Driver',
+    reqLevel: 15,
+    summary: '+6% getaway/race handling edge and -10% convoy transit exposure.',
+    searchMult: 1,
+    fireMult: 1,
+    marketFeeMult: 1,
+    upkeepMult: 1,
+    speedBonus: 6,
+  }),
+  Object.freeze({
+    id: 'kingpin',
+    name: 'Line of the Kingpin',
+    reqLevel: 25,
+    summary: '-10% personal business front pad upkeep across generations.',
+    searchMult: 1,
+    fireMult: 1,
+    marketFeeMult: 1,
+    upkeepMult: 0.90,
+    speedBonus: 0,
+  }),
+]);
+
+export const bloodlineDoctrineOf = (id: DomainValue) =>
+  bloodlineDoctrinesList.find((d) => d.id === id) || null;
+
+export const crewRanksList = Object.freeze([
+  Object.freeze({ rank: 1, name: 'Corner Crew', minDone: 0, heistBonus: 0, searchMult: 1 }),
+  Object.freeze({ rank: 2, name: 'Block Runners', minDone: 2, heistBonus: 0.02, searchMult: 0.95 }),
+  Object.freeze({ rank: 3, name: 'Heavy Outfit', minDone: 5, heistBonus: 0.03, searchMult: 0.92 }),
+  Object.freeze({ rank: 4, name: 'Syndicate Ring', minDone: 10, heistBonus: 0.04, searchMult: 0.88 }),
+  Object.freeze({ rank: 5, name: 'Made Circle', minDone: 18, heistBonus: 0.05, searchMult: 0.85 }),
+]);
+
+export function crewRankOf(totalDone: DomainValue) {
+  const n = Math.max(0, Math.floor(Number(totalDone || 0)));
+  let best: DomainValue = crewRanksList[0];
+  for (const r of crewRanksList) if (n >= r.minDone) best = r;
+  return best;
+}
+
+export function curatorPerkOf(category: DomainValue) {
+  const map: Record<string, { label: string; cash50: number; cash100: number }> = {
+    crimes: { label: 'Street Historian (+2 nerve cap at 100%)', cash50: 5000, cash100: 15000 },
+    cars: { label: 'Master Boost (+4% fence quote at 100%)', cash50: 7500, cash100: 20000 },
+    guns: { label: 'Armory Curator (-5% ammo cost at 100%)', cash50: 7500, cash100: 20000 },
+    districts: { label: 'Six-Ward Walker (-10% travel fare at 100%)', cash50: 4000, cash100: 12000 },
+    gear: { label: 'Vault Collector (+3% dig luck at 100%)', cash50: 10000, cash100: 30000 },
+    relics: { label: 'Antiquarian (+5% casket cash at 100%)', cash50: 10000, cash100: 30000 },
+  };
+  return map[String(category || '')] || { label: 'Syndicate Archivist', cash50: 5000, cash100: 15000 };
+}

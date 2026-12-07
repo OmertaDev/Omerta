@@ -1,7 +1,7 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 28-day season.
 import { SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, DISTRICTS, M3 } from './rules.ts';
+         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import crypto from 'node:crypto';
 
@@ -143,12 +143,24 @@ export async function applySeasonDecompression(client: PoolClientLike, season: n
     }
   }
 
+  const landmarkRows = (await client.query(
+    'SELECT district_id, amount FROM landmarks WHERE amount > $1 ORDER BY district_id FOR UPDATE',
+    [LANDMARKS.MIN_DEDICATE],
+  )).rows;
+  let landmarksDecayed = 0;
+  for (const lm of landmarkRows) {
+    const nextAmt = Math.max(Number(LANDMARKS.MIN_DEDICATE), Math.floor(Number(lm.amount || 0) * 0.5));
+    await client.query('UPDATE landmarks SET amount=$2 WHERE district_id=$1', [lm.district_id, nextAmt]);
+    landmarksDecayed++;
+  }
+
   const snapshots = await captureSeasonSnapshots(client, nextSeason);
   return {
     season: nextSeason,
     garrisonsDecayed,
     gangsTaxed,
     totalCharterTax,
+    landmarksDecayed,
     snapshotsCaptured: snapshots.captured,
   };
 }

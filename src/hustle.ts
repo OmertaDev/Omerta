@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE HUSTLE — the daily three-stop job chain (founder-directed 2026-07-30: the crime loop must
-import { HUSTLE, hustleOf, dayOf, levelOf, DISTRICTS, jailed, districtName } from './rules.ts';
+import { HUSTLE, hustleOf, dayOf, levelOf, DISTRICTS, jailed, districtName, assetEnergyCap, energyCapOf, ladderFx } from './rules.ts';
 import { GameError, dailyCounterAdvanced, bumpMastery } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { hustlePuzzle, taskPuzzleContext } from './task-puzzle-jobs.ts';
@@ -15,7 +15,7 @@ async function rowOf(client: PoolClientLike, chId: DomainValue, day: DomainValue
   return (await client.query('SELECT * FROM hustles WHERE character_id=$1 AND day=$2', [chId, day])).rows[0] || null;
 }
 
-export const hustlePay = (lvl: DomainValue) => Math.max(HUSTLE.PAY_MIN, HUSTLE.PAY_PER_LVL * lvl);
+export const hustlePay = (lvl: DomainValue) => Math.max(1500, HUSTLE.PAY_MIN, HUSTLE.PAY_PER_LVL * Number(lvl));
 
 function stepOf(h: DomainValue, row: DomainValue) {
   const step = row ? Number(row.step) : 0;
@@ -79,18 +79,23 @@ export async function advanceHustle(ch: CharacterRecord, client: PoolClientLike,
   const baseline = cur.step === 0 ? JSON.stringify(counters) : (row?.baseline || '{}');
   if (row) await client.query('UPDATE hustles SET step=$3, baseline=$4 WHERE character_id=$1 AND day=$2', [ch.id, day, next, baseline]);
   else await client.query('INSERT INTO hustles (character_id, day, step, baseline) VALUES ($1,$2,$3,$4)', [ch.id, day, next, baseline]);
+  const lvl = levelOf(Number(ch.respect));
+  const energyBefore = Number(ch.energy || 0);
+  const maxE = energyCapOf(lvl, assetEnergyCap(h2?.owned?.assets || []), h2?.owned?.disciplines, ladderFx(h2?.acct, 'energy'));
+  ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 3));
+  const energyRestored = Math.max(0, Math.round(Number(ch.energy) - energyBefore));
   let pay = 0;
   if (next === 3) {
     if (!await takeAccountDailyClaim(client, ch.account_id, day, 'hustle', 'payoff'))
       throw new GameError('done', 'Today\'s hustle is done — fresh work tomorrow.');
-    pay = hustlePay(levelOf(Number(ch.respect)));
+    pay = hustlePay(lvl);
     ch.cash = Number(ch.cash) + pay;
     await h2.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'hustle:payoff' });
     await bumpMastery(client, h2, ch, 'scores', 'hustle');
     await h2.notify(client, ch.id, 'hustle_paid', { pay });
   }
   const after = stepOf(h, { step: next });
-  return { ok: true, step: next, of: 3, pay: pay || undefined,
+  return { ok: true, step: next, of: 3, pay: pay || undefined, energyRestored,
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
     what: after.what, district: after.district, contact: h.contact };
 }

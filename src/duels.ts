@@ -135,7 +135,9 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   await client.query('UPDATE characters SET duel_at=$2 WHERE id=$1', [ch.id, new Date(Date.now() + cdMs)]);
   ch.duel_at = new Date(Date.now() + cdMs);
   await bumpMastery(client, win ? h : null, winner, 'wetwork', 'duel');
+  let rattled = false;
   if (winner.path === 'ring' && levelOf(Number(winner.respect)) >= 25 && !loser.is_npc) {
+    rattled = true;
     const rattledUntil = new Date(Date.now() + 30 * 60 * 1000);
     await client.query(
       `INSERT INTO character_tactical_state (actor_id, rattled_until) VALUES ($1, $2)
@@ -147,9 +149,19 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
     await client.query('UPDATE account_persistent SET duel_wins = duel_wins + 1 WHERE account_id=$1', [winner.account_id]);
   const loserApplied = loserNew - loserElo; // ≤ 0
   await notify(client, opponent.id, 'duel_result', { by: ch.name, win: !win, stake: amt,
-    elo: Number(opponent.duel_elo), delta: win ? loserApplied : delta });
+    elo: Number(opponent.duel_elo), delta: win ? loserApplied : delta,
+    ...(rattled ? { rattled: true } : {}) });
   await h.track(client, ch.account_id, 'duel', { win, stake: amt, kEff: Math.round(kEff) });
+  const stanceEdge = myEdge > 1 ? 'advantage' : theirEdge > 1 ? 'countered' : 'neutral';
+  const breakdown = {
+    myScore: Math.round(mine),
+    theirScore: Math.round(theirs),
+    myStyle: ch.duel_style || null,
+    theirStyle: opponent.duel_style || null,
+    stanceMult: myEdge > 1 ? myEdge : theirEdge > 1 ? +(1 / theirEdge).toFixed(3) : 1,
+  };
   return { ok: true, win, stake: amt, rake, myScore: Math.round(mine), theirScore: Math.round(theirs),
+    stanceEdge, breakdown, ...(rattled ? { rattled: true } : {}),
     elo: Number(ch.duel_elo), delta: win ? delta : loserApplied,
     rank: duelRankOf(ch.duel_elo).title, pairDuelsToday: prior + 1 };
 }

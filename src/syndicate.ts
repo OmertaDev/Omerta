@@ -2132,3 +2132,161 @@ export async function sweepCapoDirectives(pool: DbPool) {
   }
   return { swept, roundsSwept, upkeepSettled, markersRepaid };
 }
+
+const titleCaseStreet = (raw: DomainValue) =>
+  String(raw || '').replace(/\b[a-z]/g, (c: string) => c.toUpperCase());
+
+const warrantTabOf = (kind: DomainValue) =>
+  kind === 'heist' ? 'scores' : kind === 'family' ? 'family' : kind === 'rival' ? 'pvp' : 'crew';
+
+export async function classifiedsBoard(pool: Queryable, viewerAccountId: DomainValue = null) {
+  const nowDate = new Date();
+  const cutoff48h = new Date(nowDate.getTime() - 48 * 3600 * 1000);
+
+  const warrantCount = Number((await pool.query(
+    `SELECT COUNT(*) n FROM syndicate_warrants
+      WHERE created_at > $1 AND kind IN ('crew', 'heist', 'family', 'rival')`,
+    [cutoff48h],
+  )).rows[0]?.n || 0);
+  const warrantRows = (await pool.query(
+    `SELECT id, creator_account, creator_name, ref_code, kind, headline, target_name, created_at
+       FROM syndicate_warrants
+      WHERE created_at > $1 AND kind IN ('crew', 'heist', 'family', 'rival')
+      ORDER BY created_at DESC LIMIT 12`,
+    [cutoff48h],
+  )).rows;
+
+  const b2bCount = Number((await pool.query(
+    "SELECT COUNT(*) n FROM business_b2b_orders WHERE status = 'open'",
+  )).rows[0]?.n || 0);
+  const b2bRows = (await pool.query(
+    `SELECT id, buyer_account, buyer_name, district, item_kind, qty, price, created_at
+       FROM business_b2b_orders
+      WHERE status = 'open'
+      ORDER BY created_at DESC LIMIT 12`,
+  )).rows;
+
+  const retainerCount = Number((await pool.query(
+    "SELECT COUNT(*) n FROM agent_retainers WHERE status = 'open'",
+  )).rows[0]?.n || 0);
+  const retainerRows = (await pool.query(
+    `SELECT id, employer_account, employer_name, duty, district, reward, created_at
+       FROM agent_retainers
+      WHERE status = 'open'
+      ORDER BY created_at DESC LIMIT 12`,
+  )).rows;
+
+  const sabotageCount = Number((await pool.query(
+    "SELECT COUNT(*) n FROM sabotage_contracts WHERE status = 'open' AND expires_at > $1",
+    [nowDate],
+  )).rows[0]?.n || 0);
+  const sabotageRows = (await pool.query(
+    `SELECT s.id, s.target_kind, s.district, s.reward, s.created_at, c.account_id AS poster_account
+       FROM sabotage_contracts s
+       LEFT JOIN characters c ON c.id = s.poster_character
+      WHERE s.status = 'open' AND s.expires_at > $1
+      ORDER BY s.created_at DESC LIMIT 12`,
+    [nowDate],
+  )).rows;
+
+  const deedOfferCount = Number((await pool.query(
+    "SELECT COUNT(*) n FROM street_deed_offers WHERE status = 'open' AND expires_at > $1",
+    [nowDate],
+  )).rows[0]?.n || 0);
+  const deedOfferRows = (await pool.query(
+    `SELECT id, buyer_account, buyer_name, street_name_lc, district, amount, created_at
+       FROM street_deed_offers
+      WHERE status = 'open' AND expires_at > $1
+      ORDER BY created_at DESC LIMIT 12`,
+    [nowDate],
+  )).rows;
+
+  const items: DomainValue[] = [
+    ...warrantRows.map((r: DomainValue) => ({
+      id: r.id,
+      category: 'warrant',
+      kind: r.kind,
+      creator_name: r.creator_name,
+      creatorName: r.creator_name,
+      headline: r.headline,
+      target_name: r.target_name || null,
+      targetName: r.target_name || null,
+      refCode: r.ref_code || null,
+      actionTab: warrantTabOf(r.kind),
+      mine: Boolean(viewerAccountId && r.creator_account === viewerAccountId),
+      createdAt: r.created_at,
+    })),
+    ...b2bRows.map((r: DomainValue) => ({
+      id: r.id,
+      category: 'b2b',
+      kind: 'b2b',
+      buyerName: r.buyer_name,
+      district: r.district,
+      districtName: districtName(r.district),
+      itemKind: r.item_kind,
+      qty: Number(r.qty),
+      price: Number(r.price),
+      headline: `${r.buyer_name} buying ${Number(r.qty)} ${r.item_kind === 'stock_any' ? 'front stock' : r.item_kind} in ${districtName(r.district)} ($${Number(r.price).toLocaleString()})`,
+      actionTab: 'empire',
+      mine: Boolean(viewerAccountId && r.buyer_account === viewerAccountId),
+      createdAt: r.created_at,
+    })),
+    ...retainerRows.map((r: DomainValue) => ({
+      id: r.id,
+      category: 'retainer',
+      kind: 'retainer',
+      employerName: r.employer_name,
+      duty: r.duty,
+      dutyName: retainerDutyOf(r.duty)?.name || r.duty,
+      district: r.district,
+      districtName: districtName(r.district),
+      reward: Number(r.reward),
+      headline: `${r.employer_name} offering $${Number(r.reward).toLocaleString()} for ${retainerDutyOf(r.duty)?.name || r.duty} in ${districtName(r.district)}`,
+      actionTab: 'life',
+      mine: Boolean(viewerAccountId && r.employer_account === viewerAccountId),
+      createdAt: r.created_at,
+    })),
+    ...sabotageRows.map((r: DomainValue) => ({
+      id: r.id,
+      category: 'sabotage',
+      kind: 'sabotage',
+      targetKind: r.target_kind,
+      district: r.district,
+      districtName: districtName(r.district),
+      reward: Number(r.reward),
+      headline: `$${Number(r.reward).toLocaleString()} sabotage bounty on a ${r.target_kind} in ${districtName(r.district)}`,
+      actionTab: 'pvp',
+      mine: Boolean(viewerAccountId && r.poster_account === viewerAccountId),
+      createdAt: r.created_at,
+    })),
+    ...deedOfferRows.map((r: DomainValue) => ({
+      id: r.id,
+      category: 'deed_offer',
+      kind: 'deed_offer',
+      buyerName: r.buyer_name,
+      streetName: titleCaseStreet(r.street_name_lc),
+      district: r.district,
+      districtName: districtName(r.district),
+      amount: Number(r.amount),
+      headline: `${r.buyer_name} bid $${Number(r.amount).toLocaleString()} for ${titleCaseStreet(r.street_name_lc)} (${districtName(r.district)})`,
+      actionTab: 'deeds',
+      mine: Boolean(viewerAccountId && r.buyer_account === viewerAccountId),
+      createdAt: r.created_at,
+    })),
+  ];
+
+  const classifieds = items
+    .sort((a: DomainValue, b: DomainValue) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 24);
+
+  return {
+    classifieds,
+    counts: {
+      warrants: warrantCount,
+      b2b: b2bCount,
+      retainers: retainerCount,
+      sabotage: sabotageCount,
+      deedOffers: deedOfferCount,
+    },
+  };
+}

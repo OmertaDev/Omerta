@@ -189,9 +189,48 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
     'UPDATE contacts SET jobs = jobs + 1 WHERE owner_account=$1 AND contact_account=$2 RETURNING jobs',
     [ch.account_id, npc.account_id]);
   const jobs = Number(bumped.rows[0]?.jobs || 0);
+  let cityFavor: DomainValue = null;
+  if (jobs === 3 || jobs === 7 || jobs === 12) {
+    const targetNpc = (npc?.is_npc && npc.alive !== false && npc.id !== ch.id)
+      ? npc
+      : ((await client.query(
+          'SELECT id, generation FROM characters WHERE alive AND is_npc AND loc=$1 AND id<>$2 ORDER BY id LIMIT 1',
+          [call.district, ch.id],
+        )).rows[0] || (await client.query(
+          'SELECT id, generation FROM characters WHERE alive AND is_npc AND id<>$1 ORDER BY id LIMIT 1',
+          [ch.id],
+        )).rows[0] || null);
+    if (targetNpc) {
+      const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+      const npcGen = Math.max(1, Math.floor(Number(targetNpc.generation || 1)));
+      const curFavor = (await client.query(
+        `SELECT favor FROM city_npc_favors
+          WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
+        [ch.id, ownerGen, targetNpc.id, npcGen],
+      )).rows[0];
+      const nextFavor = Math.min(3, Math.max(1, Number(curFavor?.favor || 0) + 1));
+      if (curFavor) {
+        await client.query(
+          `UPDATE city_npc_favors SET favor=$5, updated_at=now()
+            WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
+          [ch.id, ownerGen, targetNpc.id, npcGen, nextFavor],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO city_npc_favors (owner_character_id, owner_generation, npc_character_id, npc_generation, favor, updated_at)
+           VALUES ($1, $2, $3, $4, $5, now())
+           ON CONFLICT (owner_character_id, owner_generation, npc_character_id, npc_generation)
+           DO UPDATE SET favor = LEAST(3, city_npc_favors.favor + 1), updated_at = now()`,
+          [ch.id, ownerGen, targetNpc.id, npcGen, nextFavor],
+        );
+      }
+      cityFavor = { npcId: targetNpc.id, favor: nextFavor };
+    }
+  }
   await h.track(client, ch.account_id, 'contact_call', { kind: call.kind, pay });
   return { ok: true, call: true, kind: call.kind, from: npc.name, pay,
     jobs, standing: contactStandingOf(jobs).name,
+    ...(cityFavor ? { cityFavor } : {}),
     ...(call.kind === 'freight' ? { good: call.good_id, qty: Number(call.qty) } : {}) };
 }
 
@@ -205,4 +244,4 @@ export async function sweepCalls(pool: DbPool) {
   const r = await pool.query('DELETE FROM contact_calls WHERE expires_at < now()');
   return { swept: r.rowCount || 0 };
 }
-export { uid as _uid };
+export { uid as _uid, fulfillCall as answerCall };

@@ -1,6 +1,6 @@
 import type { CharacterRecord, DomainValue } from './types.ts';
 // §7.1 of the spec — lazy accrual. Runs inside the caller's transaction,
-import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, dayOf,
+import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, cityLawEventOf, dayOf,
          assetIncome, assetEnergyCap, drugOf, crewCold, envelopeActive, foundationBleedMult , seasonModOf, KITCHEN, M4, PACING, pathFx, racketIncomeLeveled,
          energyCapOf, nerveCapOf, ladderFx, capoPerksOf, effectiveCapoRecruits } from './rules.ts';
 
@@ -43,6 +43,7 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
   const assets = ctx.assets || [];
   const rackets = ctx.rackets || [];
   const ev = cityEventOf(dayOf());
+  const lawEv = cityLawEventOf(dayOf());
 
   const held = ctx.held || [];
   const deedActiveMs = ctx.deedActiveFrom == null ? dtMs
@@ -143,7 +144,7 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
 
   {
     const hv = Number(ch.heat);
-    const evMult = LAW.EXPOSURE_EVENT[ev.id] ?? 1;
+    const evMult = LAW.EXPOSURE_EVENT[lawEv.id] ?? 1;
     const enveloped = envelopeActive(ch, now.getTime());
     const gain = Math.max(0, hv - LAW.WATCH) * cappedMin * LAW.EXPOSURE_RATE * evMult * (enveloped ? LAW.ENVELOPE_GAIN_MULT : 1)
       * (seasonModOf().lawGainMult || 1);

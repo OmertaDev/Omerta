@@ -2,33 +2,48 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE AUCTION HOUSE ("the sit-down") — the COMPETITIVE, RECURRING $OMR sink. Weekly server-drawn lots
 import crypto from 'node:crypto';
 import { GameError, ledger, notify } from './game.ts';
-import { AUCTION, auctionLotsOf, weekOf, collectionSetsOf, collectorRankOf, jailed } from './rules.ts';
+import { AUCTION, activeGearOf, auctionLotsOf, gearOf, weekOf, collectionSetsOf, collectorRankOf, jailed } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { bumpPrestige, patronOfSeason } from './estate.ts';
+
+function mapAuctionLot(l: DomainValue, byLot: Record<string, DomainValue>, accountId: DomainValue) {
+  const r = byLot[l.id];
+  const bid = r ? Number(r.current_bid) : 0;
+  const minNext = bid > 0 ? Math.ceil(bid * (1 + AUCTION.MIN_RAISE_BPS / 10000)) : l.min;
+  return {
+    id: l.id, name: l.name, serial: l.serial, blurb: l.blurb, minBid: l.min, rarity: l.rarity || null,
+    currentBid: bid, minNext, youLead: !!(r && r.bidder === accountId), status: r?.status || 'open',
+  };
+}
+
+function mapConsignmentLot(c: DomainValue, accountId: DomainValue) {
+  const bid = Number(c.current_bid);
+  return {
+    id: c.id,
+    gearId: c.gear_id || null,
+    name: c.name,
+    serial: c.serial,
+    currentBid: bid,
+    minNext: bid > 0 ? Math.ceil(bid * (1 + AUCTION.CONSIGN.MIN_RAISE_BPS / 10000)) : AUCTION.CONSIGN.MIN_RESERVE,
+    reserveMet: c.bidder ? bid >= Number(c.reserve) : false,
+    youLead: c.bidder === accountId,
+    mine: c.seller_account === accountId,
+    closesSeconds: Math.max(0, Math.ceil((new Date(c.closes_at).getTime() - Date.now()) / 1000)),
+  };
+}
 
 export async function auctionBoard(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const week = weekOf();
   const lots = auctionLotsOf(week);
   const rows = (await client.query("SELECT lot_id, current_bid, bidder, status FROM auctions WHERE week=$1", [week])).rows;
   const byLot = Object.fromEntries(rows.map((r: DomainValue) => [r.lot_id, r]));
-  const board = lots.map((l: DomainValue) => {
-    const r = byLot[l.id];
-    const bid = r ? Number(r.current_bid) : 0;
-    const minNext = bid > 0 ? Math.ceil(bid * (1 + AUCTION.MIN_RAISE_BPS / 10000)) : l.min;
-    return { id: l.id, name: l.name, serial: l.serial, blurb: l.blurb, minBid: l.min, rarity: l.rarity || null,
-      currentBid: bid, minNext, youLead: !!(r && r.bidder === ch.account_id), status: r?.status || 'open' };
-  });
+  const board = lots.map((l: DomainValue) => mapAuctionLot(l, byLot, ch.account_id));
   const winRows = (await client.query('SELECT lot_id, archetype, name, serial, price, listed, won_at FROM auction_wins WHERE account_id=$1 ORDER BY won_at DESC', [ch.account_id])).rows;
   const wins = winRows.map((w: DomainValue) => ({ lot: w.lot_id, name: w.name, serial: w.serial, price: Math.floor(Number(w.price)),
     archetype: w.archetype, listed: !!w.listed }));
   const consignments = (await client.query(
-    "SELECT id, seller_account, name, serial, reserve, current_bid, bidder, closes_at FROM auction_consignments WHERE status='live' ORDER BY closes_at")).rows
-    .map((c: DomainValue) => { const bid = Number(c.current_bid);
-      return { id: c.id, name: c.name, serial: c.serial, currentBid: bid,
-        minNext: bid > 0 ? Math.ceil(bid * (1 + AUCTION.CONSIGN.MIN_RAISE_BPS / 10000)) : AUCTION.CONSIGN.MIN_RESERVE,
-        reserveMet: c.bidder ? bid >= Number(c.reserve) : false, // hide the exact reserve; show only whether it's met
-        youLead: c.bidder === ch.account_id, mine: c.seller_account === ch.account_id,
-        closesSeconds: Math.max(0, Math.ceil((new Date(c.closes_at).getTime() - Date.now()) / 1000)) }; });
+    "SELECT id, seller_account, gear_id, name, serial, reserve, current_bid, bidder, closes_at FROM auction_consignments WHERE status='live' ORDER BY closes_at")).rows
+    .map((c: DomainValue) => mapConsignmentLot(c, ch.account_id));
   const sunk = Number(h.acct?.prestige_sunk || 0);
   return { week, closesInSeconds: Math.max(0, (week + 1) * 7 * 86400 - Math.floor(Date.now() / 1000)),
     lots: board, wins, consignments, sets: collectionSetsOf(winRows), patron: await patronOfSeason(client),
@@ -124,6 +139,70 @@ export async function consignTrophy(ch: CharacterRecord, lotId: DomainValue, res
     closesHours: Math.round(AUCTION.CONSIGN.MS / 3600000) };
 }
 
+export async function consignGear(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dealing from a cell.');
+  const gearId = String(body?.gearId ?? body?.id ?? '').trim();
+  const gSpec = gearOf(gearId);
+  if (!gearId || !gSpec) throw new GameError('bad_gear', 'No such gear piece.');
+  const res = Math.floor(Number(body?.reserve));
+  if (!Number.isFinite(res) || res < AUCTION.CONSIGN.MIN_RESERVE || res > AUCTION.CONSIGN.MAX_RESERVE) {
+    throw new GameError('reserve', `Set a reserve between ${AUCTION.CONSIGN.MIN_RESERVE} and ${AUCTION.CONSIGN.MAX_RESERVE} $OMR.`);
+  }
+  const ag = (await client.query(
+    'SELECT * FROM account_gear WHERE account_id=$1 AND gear_id=$2 FOR UPDATE',
+    [ch.account_id, gearId],
+  )).rows[0];
+  if (!ag) throw new GameError('not_owned', "You don't hold that gear piece.");
+  if (ag.minted_onchain) throw new GameError('extracted', 'On-chain gear cannot be consigned in the city auction house.');
+  if (ag.listed) throw new GameError('listed', 'That gear piece is already on the block.');
+  const live = Number((await client.query("SELECT COUNT(*) n FROM auction_consignments WHERE seller_account=$1 AND status='live'", [ch.account_id])).rows[0].n);
+  if (live >= AUCTION.CONSIGN.MAX_LIVE) throw new GameError('max_live', `You can only run ${AUCTION.CONSIGN.MAX_LIVE} lots at once.`);
+
+  await spendOmr(client, h, AUCTION.CONSIGN.FEE_OMR, 'auction:consign:fee');
+  await bumpPrestige(client, ch.account_id, AUCTION.CONSIGN.FEE_OMR);
+  await client.query('UPDATE account_gear SET listed=true WHERE account_id=$1 AND gear_id=$2', [ch.account_id, gearId]);
+  if (Array.isArray(h.owned?.gear)) {
+    h.owned.gear = h.owned.gear.filter((g: DomainValue) => g !== gearId);
+  }
+  if (ch.gear_loadout) {
+    let scrubbed: string[] | null = null;
+    try {
+      const parsed = typeof ch.gear_loadout === 'string' ? JSON.parse(ch.gear_loadout) : ch.gear_loadout;
+      if (Array.isArray(parsed)) scrubbed = parsed.filter((x: DomainValue) => String(x) !== gearId).map(String);
+    } catch { scrubbed = null; }
+    if (scrubbed !== null) {
+      const nextLoadout = scrubbed.length ? JSON.stringify(scrubbed) : null;
+      ch.gear_loadout = nextLoadout;
+      await client.query('UPDATE characters SET gear_loadout=$2 WHERE id=$1', [ch.id, nextLoadout]);
+    }
+  }
+  if (h.owned) {
+    h.owned.equippedGear = activeGearOf(h.owned.gear || [], ch.gear_loadout, 3);
+  }
+  const id = crypto.randomUUID();
+  const closesAt = new Date(Date.now() + AUCTION.CONSIGN.MS);
+  const trophyLotId = 'gear:' + gearId;
+  const serial = `${String(gSpec.stat || '').toUpperCase()} +${gSpec.boost}`;
+  await client.query(
+    `INSERT INTO auction_consignments (id, seller_account, trophy_lot_id, gear_id, archetype, name, serial, reserve, closes_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [id, ch.account_id, trophyLotId, gearId, 'gear', gSpec.name, serial, res, closesAt],
+  );
+  await h.track(client, ch.account_id, 'auction_consign', { gearId, reserve: res });
+  return {
+    ok: true,
+    op: 'auction_consign_gear',
+    consign: 'listed',
+    id,
+    gearId,
+    name: gSpec.name,
+    serial,
+    reserve: res,
+    fee: AUCTION.CONSIGN.FEE_OMR,
+    closesHours: Math.round(AUCTION.CONSIGN.MS / 3600000),
+  };
+}
+
 export async function bidConsignment(ch: CharacterRecord, id: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Name a real number.');
@@ -131,6 +210,10 @@ export async function bidConsignment(ch: CharacterRecord, id: DomainValue, amoun
   if (!row) throw new GameError('lot', "That lot isn't on the block.");
   if (row.status !== 'live' || new Date(row.closes_at) <= new Date()) throw new GameError('closed', 'That lot already closed.');
   if (row.seller_account === ch.account_id) throw new GameError('own', "You can't bid on your own consignment.");
+  if (row.gear_id) {
+    const hasGear = (await client.query('SELECT 1 FROM account_gear WHERE account_id=$1 AND gear_id=$2', [ch.account_id, row.gear_id])).rows[0];
+    if (hasGear) throw new GameError('owned', 'You already hold that gear piece.');
+  }
   const curBid = Number(row.current_bid), curBidder = row.bidder;
   const minBid = curBidder ? Math.ceil(curBid * (1 + AUCTION.CONSIGN.MIN_RAISE_BPS / 10000)) : Math.max(AUCTION.CONSIGN.MIN_RESERVE, 1);
   if (amt < minBid) throw new GameError('low', `The bid to beat is ${minBid} $OMR.`);
@@ -158,8 +241,14 @@ export async function reclaimConsignment(ch: CharacterRecord, id: DomainValue, c
   if (row.status !== 'live') throw new GameError('closed', 'That lot already closed.');
   if (row.bidder && Number(row.current_bid) > 0) throw new GameError('has_bid', "There's a bid on it — you can't pull it now.");
   await client.query("UPDATE auction_consignments SET status='cancelled' WHERE id=$1", [id]);
-  await client.query('UPDATE auction_wins SET listed=false WHERE account_id=$1 AND lot_id=$2', [ch.account_id, row.trophy_lot_id]);
-  return { ok: true, consign: 'pulled', id, name: row.name };
+  if (row.gear_id) {
+    await client.query('UPDATE account_gear SET listed=false WHERE account_id=$1 AND gear_id=$2', [ch.account_id, row.gear_id]);
+    if (Array.isArray(h.owned?.gear) && !h.owned.gear.includes(row.gear_id)) h.owned.gear.push(row.gear_id);
+    if (h.owned) h.owned.equippedGear = activeGearOf(h.owned.gear || [], ch.gear_loadout, 3);
+  } else {
+    await client.query('UPDATE auction_wins SET listed=false WHERE account_id=$1 AND lot_id=$2', [ch.account_id, row.trophy_lot_id]);
+  }
+  return { ok: true, consign: 'pulled', id, name: row.name, ...(row.gear_id ? { gearId: row.gear_id } : {}) };
 }
 
 export async function sweepConsignments(pool: DbPool) {
@@ -174,20 +263,49 @@ export async function sweepConsignments(pool: DbPool) {
       const bid = Number(row.current_bid);
       const met = row.bidder && bid >= Number(row.reserve);
       if (met) {
-        const net = Math.floor(bid * (1 - AUCTION.CONSIGN.TAKE_BPS / 10000));
-        const take = bid - net;
-        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.seller_account, net]);
-        await ledger(client, { accountId: row.seller_account, currency: 'omr', amount: net, reason: 'auction:consign' });
-        if (take > 0) await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -take, reason: 'auction:take' });
-        await client.query('UPDATE auction_wins SET account_id=$1, listed=false WHERE lot_id=$2 AND account_id=$3',
-          [row.bidder, row.trophy_lot_id, row.seller_account]);
-        await bumpPrestige(client, row.bidder, bid); // the buyer sank the winning bid (Collector legend)
-        const bc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
-        if (bc) await notify(client, bc.id, 'consign_won', { name: row.name, serial: row.serial, price: bid });
-        const sc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.seller_account])).rows[0];
-        if (sc) await notify(client, sc.id, 'consign_sold', { name: row.name, net });
-        await client.query("UPDATE auction_consignments SET status='sold' WHERE id=$1", [id]);
-        burned += take; sold++;
+        if (row.gear_id) {
+          const winnerHas = (await client.query(
+            'SELECT 1 FROM account_gear WHERE account_id=$1 AND gear_id=$2',
+            [row.bidder, row.gear_id],
+          )).rows[0];
+          if (winnerHas) {
+            await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.bidder, bid]);
+            await ledger(client, { accountId: row.bidder, currency: 'omr', amount: bid, reason: 'auction:refund' });
+            await client.query('UPDATE account_gear SET listed=false WHERE account_id=$1 AND gear_id=$2', [row.seller_account, row.gear_id]);
+            await client.query("UPDATE auction_consignments SET status='unsold' WHERE id=$1", [id]);
+            unsold++;
+          } else {
+            const net = Math.floor(bid * (1 - AUCTION.CONSIGN.TAKE_BPS / 10000));
+            const take = bid - net;
+            await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.seller_account, net]);
+            await ledger(client, { accountId: row.seller_account, currency: 'omr', amount: net, reason: 'auction:consign' });
+            if (take > 0) await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -take, reason: 'auction:take' });
+            await client.query('DELETE FROM account_gear WHERE account_id=$1 AND gear_id=$2', [row.seller_account, row.gear_id]);
+            await client.query('INSERT INTO account_gear (account_id, gear_id, listed) VALUES ($1, $2, false)', [row.bidder, row.gear_id]);
+            await bumpPrestige(client, row.bidder, bid);
+            const bc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
+            if (bc) await notify(client, bc.id, 'consign_won', { name: row.name, gearId: row.gear_id, serial: row.serial, price: bid });
+            const sc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.seller_account])).rows[0];
+            if (sc) await notify(client, sc.id, 'consign_sold', { name: row.name, gearId: row.gear_id, net });
+            await client.query("UPDATE auction_consignments SET status='sold' WHERE id=$1", [id]);
+            burned += take; sold++;
+          }
+        } else {
+          const net = Math.floor(bid * (1 - AUCTION.CONSIGN.TAKE_BPS / 10000));
+          const take = bid - net;
+          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.seller_account, net]);
+          await ledger(client, { accountId: row.seller_account, currency: 'omr', amount: net, reason: 'auction:consign' });
+          if (take > 0) await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -take, reason: 'auction:take' });
+          await client.query('UPDATE auction_wins SET account_id=$1, listed=false WHERE lot_id=$2 AND account_id=$3',
+            [row.bidder, row.trophy_lot_id, row.seller_account]);
+          await bumpPrestige(client, row.bidder, bid); // the buyer sank the winning bid (Collector legend)
+          const bc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
+          if (bc) await notify(client, bc.id, 'consign_won', { name: row.name, serial: row.serial, price: bid });
+          const sc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.seller_account])).rows[0];
+          if (sc) await notify(client, sc.id, 'consign_sold', { name: row.name, net });
+          await client.query("UPDATE auction_consignments SET status='sold' WHERE id=$1", [id]);
+          burned += take; sold++;
+        }
       } else {
         if (row.bidder && bid > 0) {
           await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.bidder, bid]);
@@ -195,7 +313,11 @@ export async function sweepConsignments(pool: DbPool) {
           const rb = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
           if (rb) await notify(client, rb.id, 'consign_lost', { name: row.name });
         }
-        await client.query('UPDATE auction_wins SET listed=false WHERE lot_id=$1 AND account_id=$2', [row.trophy_lot_id, row.seller_account]);
+        if (row.gear_id) {
+          await client.query('UPDATE account_gear SET listed=false WHERE account_id=$1 AND gear_id=$2', [row.seller_account, row.gear_id]);
+        } else {
+          await client.query('UPDATE auction_wins SET listed=false WHERE lot_id=$1 AND account_id=$2', [row.trophy_lot_id, row.seller_account]);
+        }
         await client.query("UPDATE auction_consignments SET status='unsold' WHERE id=$1", [id]);
         unsold++;
       }

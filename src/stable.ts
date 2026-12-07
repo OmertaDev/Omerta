@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE STABLE — own the dogs & the ponies (the ownership layer under The Track's betting card).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, npcMult, npcTier, gainRespect } from './game.ts';
+import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, npcMult, npcTier, gainRespect } from './game.ts';
 import { STABLE, UNDERWORLD, POPULATION, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, usd, art , coolLeft, coolWait } from './rules.ts';
 
 const stakesMs = () => Number(process.env.STAKES_MS) || STABLE.STAKES.REGISTER_MS; // TEST-ONLY env (SEARCH_MS pattern)
@@ -16,11 +16,24 @@ const secsTo = (t: DomainValue) => (t && new Date(t) > new Date()) ? Math.ceil((
 const bumpLegend = (client: PoolClientLike, accountId: DomainValue) =>
   client.query('UPDATE account_persistent SET racer_wins = racer_wins + 1 WHERE account_id=$1', [accountId]);
 
+const statCapForGen = (gen: DomainValue) => STABLE.STAT_CAP + 2 * Math.min(3, Math.max(0, Math.floor(Number(gen || 0))));
+
+function rollPedigreeStat(k: DomainValue, sireVal: DomainValue, damVal: DomainValue, parentGen: number) {
+  const avg = (Number(sireVal) + Number(damVal)) / 2;
+  if (parentGen <= 0) {
+    return Math.max(k.statMin, Math.min(STABLE.STAT_CAP, Math.floor(avg * STABLE.BREED_INHERIT) + rand(0, STABLE.BREED_VARIANCE)));
+  }
+  return Math.max(k.statMin, Math.min(statCapForGen(parentGen + 1), Math.floor(avg * 0.85) + rand(1, 5)));
+}
+
 const racerView = (r: DomainValue) => ({
   id: r.id, kind: r.kind, kindName: stableKindOf(r.kind)?.name || r.kind, name: r.name,
+  generation: Number(r.generation || 0), statCap: statCapForGen(r.generation),
   speed: Number(r.speed), stamina: Number(r.stamina), heart: Number(r.heart), form: form(r),
   record: `${Number(r.wins)}-${Number(r.losses)}`, wins: Number(r.wins), rank: racerRankOf(r.wins).name,
   raceLimit: r.race_limit == null ? null : Math.floor(Number(r.race_limit)),
+  studFee: r.stud_fee == null ? null : Math.floor(Number(r.stud_fee)),
+  studCooldownSeconds: secsTo(r.stud_at),
   injured: !!injured(r), injuredSeconds: secsTo(r.injured_until),
   cooldownSeconds: secsTo(r.circuit_at),
 });
@@ -62,19 +75,20 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   if (!STABLE.STATS.includes(s)) throw new GameError('bad_stat', 'Train speed, stamina or heart.');
   const r = await myRacer(client, ch, racerId);
   if (injured(r)) throw new GameError('injured', 'That racer is laid up — let them heal.');
-  if (Number(r[s]) >= STABLE.STAT_CAP) throw new GameError('maxed', `Their ${s} is already maxed (${STABLE.STAT_CAP}).`);
+  const cap = statCapForGen(r.generation);
+  if (Number(r[s]) >= cap) throw new GameError('maxed', `Their ${s} is already maxed (${cap}).`);
   if (Number(ch.energy) < STABLE.TRAIN_ENERGY) throw new GameError('energy', `Need ${STABLE.TRAIN_ENERGY} energy to work them.`);
   const cost = Math.round(STABLE.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
   const gain = STABLE.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
   if (Number(ch.cash) < cost) throw new GameError('cash', `A session runs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.energy = Number(ch.energy) - STABLE.TRAIN_ENERGY;
-  const nv = Math.min(STABLE.STAT_CAP, Number(r[s]) + gain); // absolute write (pg-mem INT-arith quirk)
+  const nv = Math.min(cap, Number(r[s]) + gain); // absolute write (pg-mem INT-arith quirk)
   await client.query(`UPDATE racers SET ${s}=$2 WHERE id=$1`, [r.id, nv]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'stable:train' });
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'train' }); // working the animals is the corner's business (his daily lead)
   await h.track(client, ch.account_id, 'stable_train', { stat: s });
-  return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap: STABLE.STAT_CAP };
+  return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap };
 }
 
 export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -108,6 +122,7 @@ export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, mee
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: meet.purse, reason: 'stable:purse' });
     await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [r.id, Number(r.wins) + 1]);
     await bumpLegend(client, ch.account_id);
+    await bumpMastery(client, h, ch, 'gambling', 'stable');
     gainRespect(h, ch, 10);
   } else {
     await client.query('UPDATE racers SET losses=$2, injured_until=$3 WHERE id=$1', [r.id, Number(r.losses) + 1, new Date(Date.now() + STABLE.INJURY_MS)]);
@@ -165,6 +180,7 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   await h.ledger(client, { characterId: winner.id, currency: 'cash', amount: amt - rake, reason: 'stable:race', counterparty: loser.id });
   await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [winnerR.id, Number(winnerR.wins) + 1]);
   await client.query('UPDATE racers SET losses=$2, injured_until=$3 WHERE id=$1', [loserR.id, Number(loserR.losses) + 1, new Date(Date.now() + STABLE.INJURY_MS)]);
+  if (win) await bumpMastery(client, h, ch, 'gambling', 'stable');
   if (levelOf(Number(loser.respect)) >= STABLE.LEGEND_MIN_LVL) {
     await bumpLegend(client, winner.account_id);
     if (win) gainRespect(h, ch, 12);
@@ -197,18 +213,106 @@ export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damI
   if (sire.kind !== dam.kind) throw new GameError('kind', 'A dog and a horse cannot be bred — match the kind.');
   if (Number(ch.cash) < STABLE.BREED_COST) throw new GameError('cash', `The stud fee runs ${usd(STABLE.BREED_COST)}.`);
   const k = stableKindOf(sire.kind);
-  const foal = (stat: DomainValue) => Math.max(k.statMin, Math.min(STABLE.STAT_CAP,
-    Math.floor((Number(sire[stat]) + Number(dam[stat])) / 2 * STABLE.BREED_INHERIT) + rand(0, STABLE.BREED_VARIANCE)));
-  const speed = foal('speed'), stamina = foal('stamina'), heart = foal('heart');
+  const parentGen = Math.max(Number(sire.generation || 0), Number(dam.generation || 0));
+  const foalGen = parentGen + 1;
+  const speed = rollPedigreeStat(k, sire.speed, dam.speed, parentGen);
+  const stamina = rollPedigreeStat(k, sire.stamina, dam.stamina, parentGen);
+  const heart = rollPedigreeStat(k, sire.heart, dam.heart, parentGen);
   ch.cash = Number(ch.cash) - STABLE.BREED_COST;
   await client.query('DELETE FROM racers WHERE id IN ($1,$2)', [sireId, damId]); // the parents retire to stud
   const id = crypto.randomUUID();
-  await client.query('INSERT INTO racers (id, character_id, kind, name, speed, stamina, heart) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-    [id, ch.id, sire.kind, n, speed, stamina, heart]);
+  await client.query('INSERT INTO racers (id, character_id, kind, name, speed, stamina, heart, generation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    [id, ch.id, sire.kind, n, speed, stamina, heart, foalGen]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -STABLE.BREED_COST, reason: 'stable:breed' });
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'sign' });
   await h.track(client, ch.account_id, 'stable_breed', { kind: sire.kind });
-  return { ok: true, id, kind: sire.kind, name: n, speed, stamina, heart, sire: sire.name, dam: dam.name };
+  return { ok: true, id, kind: sire.kind, name: n, speed, stamina, heart, generation: foalGen, sire: sire.name, dam: dam.name };
+}
+
+const STUD_FEE_MIN = 10000;
+const STUD_FEE_MAX = 250000;
+const STUD_VET_FEE = 30000;
+const STUD_CD_MS = 12 * 3600 * 1000;
+
+export async function setStudFee(ch: CharacterRecord, racerId: DomainValue, fee: DomainValue, client: PoolClientLike, _h?: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
+  const r = await myRacer(client, ch, racerId);
+  const v = fee == null || Number(fee) === 0 ? null : Math.floor(Number(fee));
+  if (v != null && !(Number.isFinite(v) && v >= STUD_FEE_MIN && v <= STUD_FEE_MAX))
+    throw new GameError('fee', `Stud fees run ${usd(STUD_FEE_MIN)}–${usd(STUD_FEE_MAX)} (0 clears).`);
+  await client.query('UPDATE racers SET stud_fee=$2 WHERE id=$1', [r.id, v]);
+  return { ok: true, op: 'stable_stud_list', id: r.id, name: r.name, studFee: v };
+}
+
+export async function breedWithStud(ch: CharacterRecord, sireOwner: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run the stud barn.");
+  if (sireOwner.id === ch.id) throw new GameError('self', 'Use your own breeding barn for two of your own racers.');
+  const n = String(body?.name ?? body?.foalName ?? '').trim();
+  if (n.length < 3 || n.length > 24) throw new GameError('name', "A foal's name runs 3–24 characters.");
+  if (!/^[\w .,'&-]+$/.test(n)) throw new GameError('name', 'Letters, numbers and simple punctuation only.');
+  const myCount = Number((await client.query('SELECT COUNT(*) n FROM racers WHERE character_id=$1', [ch.id])).rows[0].n);
+  if (myCount >= STABLE.STABLE_MAX) throw new GameError('stable_full', `Your stable is full (${STABLE.STABLE_MAX} racers) — free a stall for the foal first.`);
+  const damId = String(body?.dam ?? body?.damId ?? body?.myRacer ?? '');
+  const sireId = String(body?.sire ?? body?.sireId ?? body?.theirRacer ?? body?.studId ?? '');
+  if (!damId || !sireId || damId === sireId) throw new GameError('no_racer', 'Choose your dam and a listed stud.');
+  const [first, second] = [damId, sireId].sort();
+  await client.query('SELECT 1 FROM racers WHERE id=$1 FOR UPDATE', [first]);
+  await client.query('SELECT 1 FROM racers WHERE id=$1 FOR UPDATE', [second]);
+  const dam = (await client.query('SELECT * FROM racers WHERE id=$1', [damId])).rows[0];
+  const sire = (await client.query('SELECT * FROM racers WHERE id=$1', [sireId])).rows[0];
+  if (!dam || dam.character_id !== ch.id) throw new GameError('no_racer', 'Pick one of your own racers as dam.');
+  if (!sire || sire.character_id !== sireOwner.id) throw new GameError('no_opponent', "That stud isn't in their stable.");
+  if (dam.kind !== sire.kind) throw new GameError('kind', `A ${dam.kind} breeds with ${dam.kind}s — match the kind.`);
+  const studFee = sire.stud_fee != null ? Math.floor(Number(sire.stud_fee)) : 0;
+  if (!(studFee >= STUD_FEE_MIN && studFee <= STUD_FEE_MAX)) throw new GameError('not_listed', "That racer isn't standing at stud.");
+  if (injured(dam)) throw new GameError('injured_self', 'Your racer is laid up — let them heal.');
+  if (injured(sire)) throw new GameError('injured_them', 'Their stud is laid up right now.');
+  const damCool = coolLeft(dam.stud_at);
+  if (damCool) throw new GameError('cooldown', `${dam.name} needs ${coolWait(damCool)} before breeding again.`, { cooldownSeconds: damCool });
+  const sireCool = coolLeft(sire.stud_at);
+  if (sireCool) throw new GameError('cooldown', `${sire.name} needs ${coolWait(sireCool)} before standing at stud again.`, { cooldownSeconds: sireCool });
+  const totalCost = studFee + STUD_VET_FEE;
+  if (Number(ch.cash) < totalCost) throw new GameError('cash', `Stud service plus ${usd(STUD_VET_FEE)} vet fee runs ${usd(totalCost)}.`);
+  const rake = Math.ceil(studFee * 0.05);
+  const toSireOwner = studFee - rake;
+  const k = stableKindOf(dam.kind);
+  const parentGen = Math.max(Number(sire.generation || 0), Number(dam.generation || 0));
+  const foalGen = parentGen + 1;
+  const speed = rollPedigreeStat(k, sire.speed, dam.speed, parentGen);
+  const stamina = rollPedigreeStat(k, sire.stamina, dam.stamina, parentGen);
+  const heart = rollPedigreeStat(k, sire.heart, dam.heart, parentGen);
+  const studUntil = new Date(Date.now() + STUD_CD_MS);
+  const id = crypto.randomUUID();
+  ch.cash = Number(ch.cash) - totalCost;
+  sireOwner.cash = Number(sireOwner.cash) + toSireOwner;
+  await client.query('UPDATE racers SET stud_at=$2 WHERE id IN ($1,$3)', [dam.id, studUntil, sire.id]);
+  await client.query(
+    'INSERT INTO racers (id, character_id, kind, name, speed, stamina, heart, generation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    [id, ch.id, dam.kind, n, speed, stamina, heart, foalGen],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -totalCost, reason: 'stable:breed', counterparty: sireOwner.id });
+  await h.ledger(client, { characterId: sireOwner.id, currency: 'cash', amount: toSireOwner, reason: 'stable:breed', counterparty: ch.id });
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [STUD_VET_FEE + Math.floor(rake / 2)]);
+  await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'sign' });
+  await h.notify(client, sireOwner.id, 'stable_stud', { from: ch.name, sire: sire.name, foal: n, earned: toSireOwner });
+  return {
+    ok: true,
+    op: 'stable_stud_breed',
+    id,
+    kind: dam.kind,
+    name: n,
+    speed,
+    stamina,
+    heart,
+    generation: foalGen,
+    sire: sire.name,
+    dam: dam.name,
+    studFee,
+    vetFee: STUD_VET_FEE,
+    paid: totalCost,
+    toSireOwner,
+  };
 }
 
 export async function enterStakes(ch: CharacterRecord, racerId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -369,11 +473,34 @@ export async function stableBoard(pool: DomainValue, characterId: DomainValue) {
     raceLimit: r.race_limit == null ? null : Math.floor(Number(r.race_limit)), injured: !!injured(r),
     taking: r.race_limit != null && !injured(r) && r.character_id !== characterId,
   })).sort((a: DomainValue, b: DomainValue) => b.wins - a.wins || b.form - a.form);
+  const studMarket = rows
+    .filter((r: DomainValue) => r.stud_fee != null && Number(r.stud_fee) > 0)
+    .map((r: DomainValue) => ({
+      racerId: r.id,
+      ownerId: r.character_id,
+      owner: r.owner,
+      kind: r.kind,
+      name: r.name,
+      generation: Number(r.generation || 0),
+      speed: Number(r.speed),
+      stamina: Number(r.stamina),
+      heart: Number(r.heart),
+      form: form(r),
+      wins: Number(r.wins),
+      studFee: Math.floor(Number(r.stud_fee)),
+      vetFee: STUD_VET_FEE,
+      injured: !!injured(r),
+      studCooldownSeconds: secsTo(r.stud_at),
+      mine: r.character_id === characterId,
+      available: !injured(r) && secsTo(r.stud_at) === 0 && r.character_id !== characterId,
+    }))
+    .sort((a: DomainValue, b: DomainValue) => b.generation - a.generation || b.form - a.form);
   const legend = (await pool.query('SELECT racer_wins FROM account_persistent WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)', [characterId])).rows[0];
   const lw = Number(legend?.racer_wins || 0);
   return {
     stable: rows.filter((r: DomainValue) => r.character_id === characterId).sort((a: DomainValue, b: DomainValue) => Number(b.wins) - Number(a.wins)).map(racerView),
     field,
+    studMarket,
     meets: STABLE.MEETS, kinds: STABLE.KINDS,
     minLevel: STABLE.MIN_LEVEL, trainCost: STABLE.TRAIN_COST, trainEnergy: STABLE.TRAIN_ENERGY,
     statCap: STABLE.STAT_CAP, stats: STABLE.STATS, stableMax: STABLE.STABLE_MAX,
@@ -396,3 +523,5 @@ export async function stableLeaderboard(pool: DbPool) {
     .map((r: DomainValue) => ({ owner: r.name, wins: Number(r.racer_wins), title: racerLegendOf(r.racer_wins).name }));
   return { racers, legend };
 }
+
+export { raceCircuit as enterCircuit };

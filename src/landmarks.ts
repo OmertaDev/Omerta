@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // NAMED LANDMARKS — one dedicable plaque per district, held by the highest $OMR flex. Pure STATUS
 import { GameError } from './game.ts';
 import { LANDMARKS, landmarkOf } from './rules.ts';
@@ -23,7 +23,7 @@ export async function dedicateLandmark(ch: CharacterRecord, districtId: DomainVa
     took: cur && cur.holder_account !== ch.account_id ? cur.holder_name : null };
 }
 
-export async function landmarkBoard(pool: DbPool) {
+export async function landmarkBoard(pool: Queryable) {
   const held = Object.fromEntries((await pool.query('SELECT district_id, holder_name, amount FROM landmarks')).rows
     .map((r: DomainValue) => [r.district_id, { name: r.holder_name, amount: Math.floor(Number(r.amount)) }]));
   return {
@@ -33,6 +33,18 @@ export async function landmarkBoard(pool: DbPool) {
       holder: held[district]?.name || null,
       amount: held[district]?.amount || 0,
       nextMin: held[district] ? held[district].amount + 1 : LANDMARKS.MIN_DEDICATE,
+      patronPerk: '-10% local front scrutiny & +15 seasonal standing',
     })),
   };
 }
+
+export async function hasDistrictLandmark(client: Queryable, accountId: DomainValue, districtId: DomainValue): Promise<boolean> {
+  if (!accountId || !districtId) return false;
+  const row = (await client.query(
+    'SELECT 1 FROM landmarks WHERE district_id=$1 AND holder_account=$2 LIMIT 1',
+    [districtId, accountId],
+  )).rows[0];
+  return Boolean(row);
+}
+
+export { landmarkBoard as landmarksBoard };

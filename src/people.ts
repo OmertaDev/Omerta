@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ── THE CAST & THE STORY — the interpersonal cohesion layer ──────────────────────────────────────
 import { GameError } from './game.ts';
 import { marriageOf } from './dynasty.ts';
-import { FLASHPOINT, flashpointOf, levelOf, districtName } from './rules.ts';
+import { FLASHPOINT, flashpointOf, levelOf, districtName, businessOf } from './rules.ts';
 import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
@@ -144,14 +144,126 @@ export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, t
 // ── THE MORNING PAPER — the while-you-were-gone digest ───────────────────────────────────────────
 const PAPER_MAX_MS = 7 * 24 * 3600 * 1000;      // the digest window never reaches back past a week
 const PAPER_FRESH_MS = 30 * 60 * 1000;          // 30m away prints a digest when real activity occurred
+const PAPER_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+const cleanIncidentText = (val: DomainValue, maxLen = 48): string | null => {
+  if (typeof val !== 'string') return null;
+  const stripped = val.replace(PAPER_UUID_RE, '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  return stripped || null;
+};
+
+const parseIncidentPayload = (raw: DomainValue): Record<string, DomainValue> => {
+  let parsed: DomainValue = raw;
+  if (typeof raw === 'string') {
+    try { parsed = JSON.parse(raw); } catch { return {}; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const base: Record<string, DomainValue> = parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+    ? { ...parsed.data, ...parsed }
+    : { ...parsed };
+  delete base.account_id;
+  delete base.accountId;
+  delete base.data;
+  return base;
+};
+
+const formatPaperIncident = (row: DomainValue, nowMs: number) => {
+  const t = String(row.type || 'notice');
+  const p = parseIncidentPayload(row.payload);
+  const agoSeconds = Math.max(0, Math.floor((nowMs - new Date(row.created_at).getTime()) / 1000));
+  const targetName = cleanIncidentText(p.from ?? p.by ?? p.killer ?? p.attacker ?? p.guard ?? p.for ?? p.seller ?? p.buyer ?? p.agent ?? null, 32);
+  const frontLabel = cleanIncidentText(p.kindName, 36)
+    || (typeof p.kind === 'string' ? (businessOf(p.kind)?.name || cleanIncidentText(p.kind, 32)) : null);
+  const distLabel = typeof p.district === 'string' ? districtName(p.district) : cleanIncidentText(p.districtName, 32);
+  const stolen = Number(p.stolen || 0);
+  const seized = Number(p.seized || p.forfeited || 0);
+  const fine = Number(p.fine || 0);
+  const pot = Number(p.share || p.pot || p.stake || p.net || p.refunded || 0);
+
+  let actionTab = 'empire';
+  let summary = `${t.replace(/_/g, ' ')} recorded while away`;
+
+  if (t === 'whacked' || t === 'killed') {
+    actionTab = 'pvp';
+    summary = targetName
+      ? `Whacked by ${targetName}${distLabel ? ` in ${distLabel}` : ''}`
+      : `Slain in a street hit${distLabel ? ` in ${distLabel}` : ''}`;
+  } else if (t === 'attack' || t === 'attempt' || t === 'jump' || t === 'rob' || t === 'car_theft') {
+    actionTab = 'pvp';
+    summary = targetName
+      ? `Hit by ${targetName}${stolen > 0 ? ` ($${Math.floor(stolen).toLocaleString()} taken)` : ''}`
+      : `Ambushed on the street${stolen > 0 ? ` ($${Math.floor(stolen).toLocaleString()} taken)` : ''}`;
+  } else if (t === 'duel_result') {
+    actionTab = 'pvp';
+    summary = targetName
+      ? `Duel vs ${targetName} (${p.win ? 'won' : 'lost'}${pot > 0 ? ` $${Math.floor(pot).toLocaleString()}` : ''})`
+      : 'Duel settled on the circuit';
+  } else if (t === 'took_bullet' || t === 'guard_saved_you' || t === 'bodyguard_hired') {
+    actionTab = 'pvp';
+    summary = targetName ? `Bodyguard detail involving ${targetName}` : 'Bodyguard protection triggered';
+  } else if (t === 'business_torched' || t === 'torch_failed') {
+    actionTab = 'empire';
+    const verb = t === 'business_torched' ? 'Torched' : 'Arson attempt repelled at';
+    summary = `${verb} ${frontLabel || 'your front'}${targetName ? ` by ${targetName}` : ''}`;
+  } else if (t === 'raid') {
+    actionTab = 'empire';
+    summary = `Bureau raided ${frontLabel || 'your front'}${seized > 0 ? ` ($${Math.floor(seized).toLocaleString()} seized)` : ''}`;
+  } else if (t === 'inside_job' || t === 'inside_job_failed') {
+    actionTab = 'empire';
+    summary = t === 'inside_job'
+      ? `Inside crew hit ${frontLabel || 'your front'}${pot > 0 ? ` ($${Math.floor(pot).toLocaleString()} skimmed)` : ''}`
+      : `Inside crew failed on ${frontLabel || 'your front'}`;
+  } else if (t === 'busted' || t === 'indicted' || t === 'rico' || t === 'trial' || t === 'fine') {
+    actionTab = 'law';
+    const loss = fine > 0 ? fine : seized;
+    summary = t === 'busted'
+      ? 'Pinched by the precinct'
+      : `Federal docket notice${loss > 0 ? ` ($${Math.floor(loss).toLocaleString()} forfeited)` : ''}`;
+  } else if (t.startsWith('heist_') || t.startsWith('convoy_')) {
+    actionTab = 'scores';
+    const jobName = cleanIncidentText(p.name ?? p.job, 40) || (t.startsWith('convoy_') ? 'Freight convoy' : 'Crew heist');
+    summary = t === 'heist_expired'
+      ? `${jobName} expired in planning${pot > 0 ? ` ($${Math.floor(pot).toLocaleString()} refunded)` : ''}`
+      : t === 'heist_bust' || t === 'heist_blown'
+      ? `${jobName} busted by the law`
+      : `${jobName} settled${pot > 0 ? ` (+$${Math.floor(pot).toLocaleString()})` : ''}`;
+  } else if (t.includes('deed') || t.includes('home') || t === 'evicted') {
+    actionTab = 'deeds';
+    const street = cleanIncidentText(p.street ?? p.streetName, 40);
+    summary = `Deed dispatch${street ? ` on ${street}` : ''}${targetName ? ` (${targetName})` : ''}`;
+  } else if (t === 'b2b_filled' || t === 'retainer_done' || t === 'speakeasy_round') {
+    actionTab = 'empire';
+    summary = targetName
+      ? `${t.replace(/_/g, ' ')} by ${targetName}${distLabel ? ` in ${distLabel}` : ''}`
+      : `${t.replace(/_/g, ' ')} settled`;
+  } else if (t.includes('law') || t.includes('jail')) {
+    actionTab = 'law';
+  } else if (t.includes('score') || t.includes('heist')) {
+    actionTab = 'scores';
+  } else if (t.includes('kill') || t.includes('hit') || t.includes('bounty') || t.includes('war')) {
+    actionTab = 'pvp';
+  }
+
+  return { type: t, agoSeconds, summary, actionTab, targetName };
+};
+
 export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const now = Date.now();
   const marked = ch.paper_at ? new Date(ch.paper_at).getTime() : now - 24 * 3600 * 1000;
   const since = new Date(Math.max(marked, now - PAPER_MAX_MS));
   const headlines = (await client.query(
     `SELECT type, COUNT(*) n, MAX(created_at) latest FROM notifications
-      WHERE character_id=$1 AND created_at > $2 GROUP BY type ORDER BY COUNT(*) DESC LIMIT 12`,
-    [ch.id, since])).rows.map((r: DomainValue) => ({ type: r.type, n: Number(r.n), latest: r.latest }));
+      WHERE character_id IN (SELECT id FROM characters WHERE account_id=$1)
+        AND created_at > $2
+      GROUP BY type ORDER BY COUNT(*) DESC LIMIT 12`,
+    [ch.account_id, since])).rows.map((r: DomainValue) => ({ type: r.type, n: Number(r.n), latest: r.latest }));
+  const incidentRows = (await client.query(
+    `SELECT type, payload, created_at FROM notifications
+      WHERE character_id IN (SELECT id FROM characters WHERE account_id=$1)
+        AND created_at > $2
+      ORDER BY created_at DESC LIMIT 10`,
+    [ch.account_id, since])).rows;
+  const incidents = incidentRows.map((r: DomainValue) => formatPaperIncident(r, now));
   const rows = (await client.query(
     `SELECT reason, SUM(amount) s FROM transactions
       WHERE character_id=$1 AND at > $2 AND currency='cash' GROUP BY reason`, [ch.id, since])).rows;
@@ -236,7 +348,7 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
     awaySeconds,
     fresh: (now - since.getTime()) >= PAPER_FRESH_MS
       && (headlines.length > 0 || totalIn > 0 || totalOut > 0 || retainersDone > 0 || readyBatch),
-    headlines, earned, spent, totalIn, totalOut,
+    headlines, incidents, earned, spent, totalIn, totalOut,
     pendingBusinesses,
     readyBatch,
     retainersDone,

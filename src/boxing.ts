@@ -428,7 +428,8 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   const bout0 = (await client.query('SELECT * FROM boxing_bouts WHERE id=$1', [boutId])).rows[0];
   if (!bout0 || bout0.status !== 'booked') return null; // already resolved/cancelled (idempotent)
   const betChars = (await client.query('SELECT bettor_char FROM boxing_bets WHERE bout_id=$1', [boutId])).rows.map((r: DomainValue) => r.bettor_char);
-  const chars = [...new Set([bout0.a_char, bout0.b_char, ...betChars])].sort();
+  const preChampChar = (await client.query('SELECT holder_char FROM boxing_title WHERE id=1')).rows[0]?.holder_char;
+  const chars = [...new Set([bout0.a_char, bout0.b_char, ...betChars, ...(preChampChar ? [preChampChar] : [])])].sort();
   for (const cid of chars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   const bout = (await client.query("SELECT * FROM boxing_bouts WHERE id=$1 AND status='booked' FOR UPDATE", [boutId])).rows[0];
   if (!bout) return null;
@@ -455,6 +456,10 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   const loserResp = Number((await client.query('SELECT respect FROM characters WHERE id=$1', [loserChar])).rows[0]?.respect || 0);
   if (winnerAcct && levelOf(loserResp) >= BOXING.LEGEND_MIN_LVL) await client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [winnerAcct]);
   const { belt } = await applyBeltResult(client, winF, winnerChar, loseF);
+  const champCharId = preChampChar || null;
+  const champAlive = champCharId
+    ? Boolean((await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [champCharId])).rows[0])
+    : false;
   // ── the SPECTATOR pot (a CASH parimutuel) ──
   const bets = (await client.query(
     'SELECT b.bettor_char, b.fighter, b.amount, c.alive FROM boxing_bets b LEFT JOIN characters c ON c.id=b.bettor_char WHERE b.bout_id=$1', [boutId])).rows;
@@ -463,11 +468,13 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
     if (b.alive) live.push(b);
     else await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'boxing:bet:death', counterparty: boutId }); // dead bettor's escrow burns
   }
+  const poolA = live.filter((b: DomainValue) => b.fighter === bout.a_fighter).reduce((a: DomainValue, b: DomainValue) => a + Number(b.amount), 0);
+  const poolB = live.filter((b: DomainValue) => b.fighter === bout.b_fighter).reduce((a: DomainValue, b: DomainValue) => a + Number(b.amount), 0);
   const winners = live.filter((b: DomainValue) => b.fighter === winF.id);
   const losers = live.filter((b: DomainValue) => b.fighter !== winF.id);
   const totalWin = winners.reduce((a: DomainValue, b: DomainValue) => a + Number(b.amount), 0);
   const totalLose = losers.reduce((a: DomainValue, b: DomainValue) => a + Number(b.amount), 0);
-  let purse = 0, houseCut = 0;
+  let purse = 0, houseCut = 0, champPurse = 0;
   const headline = `${winF.name} beat ${loseF.name}${belt ? ' for the belt' : ''}`;
   if (totalWin === 0) {
     for (const b of live) {
@@ -478,7 +485,10 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   } else {
     const rake = Math.floor(totalLose * BOXING.BET_RAKE_BPS / 10000);
     purse = Math.floor(rake / 2);                 // the winning manager's promoter cut (from the rake)
-    houseCut = rake - purse;                       // → half street-tax buyback, half burns
+    houseCut = rake - purse;                       // → half street-tax buyback, half burns (or reigning champion promoter purse)
+    const buybackCut = Math.floor(houseCut / 2);
+    const burnedCut = Math.max(0, houseCut - buybackCut);
+    champPurse = champAlive ? Math.min(burnedCut, Math.floor(rake * 0.25)) : 0;
     const distributable = totalLose - rake;        // the losing pot, net of vig, split pro-rata among winners
     let handedOut = 0;
     for (let i = 0; i < winners.length; i++) {
@@ -498,12 +508,25 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
     }
     if (houseCut > 0) {
       await ledger(client, { currency: 'cash', amount: -houseCut, reason: 'boxing:bet:take', counterparty: boutId });
-      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(houseCut / 2)]); // half → the buyback, half burns
+      if (champPurse > 0 && champCharId) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [champCharId, champPurse]);
+        await ledger(client, { characterId: champCharId, currency: 'cash', amount: champPurse, reason: 'boxing:win', counterparty: boutId });
+      }
+      if (buybackCut > 0) {
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [buybackCut]); // half → the buyback, remainder burns/pays reigning champ
+      }
     }
   }
   await client.query("UPDATE boxing_bouts SET status='resolved', winner_fighter=$2 WHERE id=$1", [boutId, winF.id]);
   await rngLog(client, winnerChar, `boxing:main:${boutId}`, sa, `${winF.name} beat ${loseF.name} (${sa} vs ${sb})${belt ? ' — TITLE' : ''}`);
-  await recordEventResult(client, { kind: 'boxing', icon: '🥊', headline: `${headline} — ${winF.name} takes the Main Event`, winnerName: winF.name, pool: totalWin + totalLose, detail: { card: `${fa.name} v ${fb.name}`, belt } });
+  await recordEventResult(client, {
+    kind: 'boxing',
+    icon: '🥊',
+    headline: `${headline} — ${winF.name} takes the Main Event`,
+    winnerName: winF.name,
+    pool: poolA + poolB,
+    detail: { card: `${fa.name} v ${fb.name}`, belt, winnerFighter: winF.name, loserFighter: loseF.name, scoreA: sa, scoreB: sb, pool: poolA + poolB },
+  });
   bus.emit('streets', { type: 'boxing_main_result', card: `${fa.name} v ${fb.name}`, winner: winF.name, belt });
   await notify(client, bout.a_char, 'boxing_main_result', { won: aWon, card: `${fa.name} v ${fb.name}`, belt: belt && winnerChar === bout.a_char, purse: winnerChar === bout.a_char ? purse : 0 });
   await notify(client, bout.b_char, 'boxing_main_result', { won: !aWon, card: `${fa.name} v ${fb.name}`, belt: belt && winnerChar === bout.b_char, purse: winnerChar === bout.b_char ? purse : 0 });

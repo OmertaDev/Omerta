@@ -95,3 +95,27 @@ export async function vouchLeaderboard(pool: DbPool, limit = 20) {
     .slice(0, limit)
     .map((r: DomainValue, i: DomainValue) => ({ rank: i + 1, id: r.id, name: r.name, vouches: r.vouches }));
 }
+
+export async function hasMutualVouch(client: Queryable, acctA: DomainValue, acctB: DomainValue): Promise<boolean> {
+  if (!acctA || !acctB || acctA === acctB) return false;
+  const rows = (await client.query(
+    'SELECT voucher_account, target_account FROM vouches WHERE (voucher_account=$1 AND target_account=$2) OR (voucher_account=$2 AND target_account=$1)',
+    [acctA, acctB],
+  )).rows;
+  const aToB = rows.some((r: DomainValue) => r.voucher_account === acctA && r.target_account === acctB);
+  const bToA = rows.some((r: DomainValue) => r.voucher_account === acctB && r.target_account === acctA);
+  return aToB && bToA;
+}
+
+export async function slashVouchOnDefault(client: PoolClientLike, lenderAcct: DomainValue, borrowerAcct: DomainValue): Promise<boolean> {
+  if (!borrowerAcct) return false;
+  if (!lenderAcct) {
+    const res = await client.query('DELETE FROM vouches WHERE target_account=$1', [borrowerAcct]);
+    return (res.rowCount || 0) > 0;
+  }
+  const res = await client.query(
+    'DELETE FROM vouches WHERE (voucher_account=$1 AND target_account=$2) OR (voucher_account=$2 AND target_account=$1)',
+    [lenderAcct, borrowerAcct],
+  );
+  return (res.rowCount || 0) > 0;
+}

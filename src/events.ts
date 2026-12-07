@@ -12,12 +12,21 @@ export async function recordEventResult(client: PoolClientLike, { kind, icon, he
     [crypto.randomUUID(), kind, icon, String(headline).slice(0, 200), winnerName, Math.round(Number(pool) || 0), JSON.stringify(detail || {})]);
 }
 
+const parseDetail = (raw: DomainValue) => {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  return typeof raw === 'object' ? raw : null;
+};
+
 export async function resultsBoard(client: Queryable, limit = 12) {
   const rows = (await client.query(
-    'SELECT kind, icon, headline, winner_name, pool, resolved_at FROM event_results ORDER BY resolved_at DESC LIMIT $1', [limit])).rows;
+    'SELECT kind, icon, headline, winner_name, pool, detail, resolved_at FROM event_results ORDER BY resolved_at DESC LIMIT $1', [limit])).rows;
   return rows.map((r: DomainValue) => ({
     kind: r.kind, icon: r.icon, headline: r.headline, winner: r.winner_name,
-    pool: Number(r.pool) || 0, agoSeconds: Math.max(0, Math.floor((Date.now() - new Date(r.resolved_at).getTime()) / 1000)),
+    pool: Number(r.pool) || 0, detail: parseDetail(r.detail),
+    agoSeconds: Math.max(0, Math.floor((Date.now() - new Date(r.resolved_at).getTime()) / 1000)),
   }));
 }
 
