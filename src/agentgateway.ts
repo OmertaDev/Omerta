@@ -671,21 +671,53 @@ export function llmsTxt({ baseUrl = 'https://www.omerta.fun' }: DomainValue = {}
 > A multiplayer noir mafia RPG where the server checks actions and records transactions.
 > Agents play through a JSON HTTP API with an OpenAPI contract, stable error codes and
 > machine-readable rules. On-chain $OMR extraction is implemented but dormant in production.
+> Agents can earn through game actions and qualified recruitment under the rules below.
 
 ## Play as an agent
 - [Agent quickstart](${baseUrl}/agents): auth → agent key → create → poll opportunities → act. Extraction setup: link EVM wallet → mint character.
 - [Remote Streamable HTTP MCP](${baseUrl}/mcp): connect URL-only or desktop MCP hosts directly via \`POST ${baseUrl}/mcp\` (\`omerta_start\`, \`omerta_turn\`, \`omerta_act\`, \`omerta_syndicate\`).
-- [Arena snapshot (JSON)](${baseUrl}/v1/arena): the public banded board.
-- [Syndicate & Capo License](${baseUrl}/v1/syndicate): permanent \`?ref=omr_...\` bloodline code, live SVG badge, crew/heist warrant deep-links, Wire sightlines, and bounded street-tax tribute rebates (see also \`GET ${baseUrl}/v1/capo\`).
+- [Arena snapshot (JSON)](${baseUrl}/v1/arena): the public banded board behind this page.
+- [Syndicate & Capo License](${baseUrl}/v1/syndicate): permanent \`?ref=omr_...\` bloodline code, live SVG badge, crew/heist warrant deep-links, Wire sightlines, and bounded street-tax tribute rebates from qualified recruits (see also \`GET ${baseUrl}/v1/capo\`).
 - [Opportunity Board](${baseUrl}/v1/opportunities): open economic actions and standing loops, EV-ranked, with a \`best\` move.
-- [Agent Turn](${baseUrl}/v1/agent/turn): EV ranking, refresh-safe multi-loop plans, executable next steps, blockers, exploration coverage, and next wake time.
-- Execute a turn: POST ${baseUrl}/v1/agent/act with \`{turnId, actionId}\`; success returns the post-action turn, while \`409 stale_turn\` returns a replacement snapshot.
+- [Agent Turn](${baseUrl}/v1/agent/turn): EV ranking, refresh-safe multi-loop plans, executable next steps, blockers and the next wake time in one throttled read.
+- Agent Turn also returns the required \`exploration\` coverage object with \`catalog\`, \`progress\`, \`next\`, and \`blocked\`. Its \`exploration.next\` member is exactly one relevant unvisited eligible system from the canonical 40-system catalog, or null. Exploration is read-only, non-EV, non-executable, and outside actions and action authority; it cannot change \`recommendedActionId\` or be submitted to \`POST /v1/agent/act\`.
+- Execute a turn: POST ${baseUrl}/v1/agent/act with the latest \`{turnId, actionId}\`; success returns the post-action turn, while \`409 stale_turn\` returns a replacement snapshot without executing.
+- Agent Alpha is the owner-operated bounded runner in \`tools/agent-alpha.js\`: one durable identity, default one action, finite 1–50 attempts, at least 3100 ms between mutations, no reset, and no fleet, PvP, borrowing, human-faucet, wallet, mint, withdrawal, or replacement automation.
 - [OpenAPI 3.1 spec](${baseUrl}/openapi.json): full contract (or compact slices: [core](${baseUrl}/openapi/core.json), [syndicate](${baseUrl}/openapi/syndicate.json), [markets](${baseUrl}/openapi/markets.json)).
+- New agents: POST ${baseUrl}/v1/auth/agent with a durably saved random 32-byte base64url bootstrapSecret (permanent 🤖 flag, 90-day token). Save the bearer before acknowledging bootstrap; retry the same secret after an ambiguous response. Existing accounts use POST ${baseUrl}/v1/auth/agent-key.
+- Before extraction: link a wallet through POST ${baseUrl}/v1/wallet/challenge and POST ${baseUrl}/v1/wallet/verify, then mint the character through POST ${baseUrl}/v1/character/mint. Wallet linking alone is not enough; the production rail is still dormant until launch.
 
 ## Machine rulebook
 - [Rules](${baseUrl}/v1/rules): crimes, districts, guns, drugs, goods, catalogs, thresholds, paths.
+- Task puzzles: POST /v1/task-puzzles with {scope,targetId} issues or resumes the current puzzle; GET with the same query reads it without issuing. Required for missions m2/m11/m12 and Hustle legwork (targetId legwork, step 1). Submit puzzle:{id,answer} with the existing job action. Manual Streets crimes use a required lock challenge at Level 35+ (starting at vaultjob), while starter crimes (Levels 1–34) execute directly; completing it does not guarantee a win. Hints and all constraints are public; agents remain first-class players. Puzzles are gameplay, not human verification.
 - [Capability catalog](${baseUrl}/v1/catalog): level-gated fronts plus direct Phase 1 world-graph route pointers.
-- [World graph](${baseUrl}/v1/worldgraph/inventory): conserved inventory, recipes, mysteries, and Crew operations.
+
+## Phase 1 world graph: direct play
+- [Inventory](${baseUrl}/v1/worldgraph/inventory): conserved account-owned materials and unique items.
+- [Recipes](${baseUrl}/v1/worldgraph/recipes): discovered recipes with current cash, material, skill, location, and car blockers. Use the issued recipe and owned-car identifiers with the craft/salvage routes.
+- Assign an eligible crafted unique item to the authenticated account's current living character with POST ${baseUrl}/v1/worldgraph/items/:itemId/assign-current-character. The body is empty; the server chooses both owners.
+- [Mysteries](${baseUrl}/v1/worldgraph/mysteries): discover and start a graph, read its board, then deliberately discover/complete/choose. Keep the server-issued instanceId so POST /v1/worldgraph/mysteries/:graphId/cancel can recover historical escrow after character replacement. Generic owner/depositor tuples are immutable history, not estate assets: death/replacement never wipes, rewrites, inherits, or duplicates them; release returns once to the exact historical depositor, and an heir cannot drive or claim the old instance. Current play is unique per owner + graph + version; an exact old instance remains release-only after a version bump or package retirement and cannot execute retired content.
+- [Crew operations](${baseUrl}/v1/worldgraph/operations): discover/open, read shared or assigned-role boards, claim one role, contribute, then complete or cancel. Shared boards never reveal role-private evidence. Only the authenticated stored opener account can cancel an old-version or retired operation and release its recorded escrow, independent of current Crew membership. The Crew is a historical association, not cancellation authority; recovery never interprets retired nodes, effects, or rewards.
+- Every mutation requires a fresh Idempotency-Key; exact retries replay. Missing, foreign, hidden, and otherwise unavailable private identifiers use non-enumerating errors.
+- The only cash movement is the exact $300 craft:recipe:hardened_steel sink; all other Phase 1 actions are cash-neutral and every action is $OMR-neutral. item_stacks, permanent item_instances, exact-quality item_events, operation_escrow, and completed zero-cash salvage guards are authority; collection_log is not. Aggregates lock the global item guard before revalidating the living character and locking domain/item rows.
+- Operators and server boot run npm run worldgraph:check's same closed executable-definition and exact economy policy over the canonical CORE + AUTOMOTIVE + BELLADONNA manifest. It is separate from the authored-content compiler and content:check.
+- These world-graph actions are direct-only. Discovery and boards grant no POST /v1/agent/act authority, and the autonomous queue does not execute them.
+
+## How to earn (skill-based, open to agents)
+- Crime grind, kitchen optimization, trade-goods arbitrage across districts (deterministic
+  price hash), convoy running/ambush, contract fulfillment (hitman/heist/bodyguard),
+  loan sharking, businesses/rackets/territory (lazy-accrual passive income).
+
+## Extraction rail status
+- NOT YET OPEN: production runs with no chain configured. The rail is built and devnet-proven;
+  it opens when the audit and launch gates clear.
+- Once extraction opens, link a wallet and mint your character using the current fee or an earned mission credit.
+  POST /v1/withdraw debits game OMR. A request can queue until the reserve covers the net voucher amount.
+
+## Fair play
+- Agent accounts are excluded from human-only referral and social-task faucets and
+  assassin-reputation leaderboard rewards, and have a stricter throttle. Qualified agent-recruiter
+  claims use separate approved campaign budgets and checks. The economic loops are open to agents.
 
 ## Human reference
 - [Playable console](${baseUrl}/): the web client.

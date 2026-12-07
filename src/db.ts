@@ -523,7 +523,10 @@ export async function createPglitePool(): Promise<DbPool> {
     },
   });
 
-  async function execRaw(sql: DomainValue, params?: DomainValue) {
+  let closed = false;
+  let wireChain: Promise<DomainValue> = Promise.resolve();
+  async function execRawUnlocked(sql: DomainValue, params?: DomainValue) {
+    if (closed) return { rows: [], rowCount: 0 };
     if (params && params.length > 0) {
       const res = await db.query(sql, params);
       return { rows: res.rows, rowCount: res.affectedRows || res.rows.length };
@@ -544,6 +547,11 @@ export async function createPglitePool(): Promise<DbPool> {
       }
       throw err;
     }
+  }
+  function execRaw(sql: DomainValue, params?: DomainValue) {
+    const next = wireChain.then(() => execRawUnlocked(sql, params), () => execRawUnlocked(sql, params));
+    wireChain = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   let txOwner: DomainValue = null;
@@ -622,6 +630,9 @@ export async function createPglitePool(): Promise<DbPool> {
       };
     },
     async end() {
+      if (closed) return;
+      closed = true;
+      await wireChain;
       await db.close();
     },
     on() { return this; },
@@ -649,17 +660,19 @@ async function openDatabaseEngine(): Promise<DatabaseEngine> {
       console.error('[db] idle client error (pool recovers on next checkout):', err.message);
     });
     const HANDLED = Symbol.for('omerta.clientErrorHandled');
-    const rawConnect = pool.connect.bind(pool);
-    pool.connect = (async () => {
-      const client = await rawConnect();
-      const tagged = client as unknown as Record<symbol, boolean>;
-      if (client && !tagged[HANDLED]) {
-        tagged[HANDLED] = true;
-        client.on('error', (err: DomainValue) => {
-          console.error('[db] in-flight client error (this request fails; the process survives):', err.message);
-        });
-      }
-      return client;
+    const rawConnect = pool.connect.bind(pool) as (...args: DomainValue[]) => DomainValue;
+    pool.connect = ((...args: DomainValue[]) => {
+      if (typeof args[0] === 'function') return rawConnect(...args);
+      return rawConnect(...args).then((client: DomainValue) => {
+        const tagged = client as Record<symbol, boolean> | undefined;
+        if (client && tagged && !tagged[HANDLED]) {
+          tagged[HANDLED] = true;
+          client.on('error', (err: DomainValue) => {
+            console.error('[db] in-flight client error (this request fails; the process survives):', err.message);
+          });
+        }
+        return client;
+      });
     }) as typeof pool.connect;
     return { kind: 'postgres', pool: pool as unknown as DbPool, statementTimeoutMs, lockTimeoutMs };
   }

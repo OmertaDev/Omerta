@@ -924,7 +924,10 @@ export async function buildServer() {
   });
   clusterRef = cluster;
   app.decorate('cluster', cluster);
-  app.addHook('onClose', () => cluster.close());
+  app.addHook('onClose', async () => {
+    await cluster.close();
+    if (pool.isPglite) await pool.end();
+  });
   const closeAccountSockets = (accountId: DomainValue, code: DomainValue, reason: DomainValue) => cluster.closeAccountSockets(accountId, code, reason);
   const closeSocketsOnKill = async (result: DomainValue, victimCharId: DomainValue) => {
     try {

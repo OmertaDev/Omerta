@@ -43,7 +43,7 @@ test('current keeper resolves native ETH signing ABIs without compiler output an
   try{
     fs.mkdirSync(path.join(dir,'src/data'),{recursive:true});
     fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({type:'module'}));
-    for(const name of ['marketv2keeper.js','keepertransactions.js','marketv2abi.js'])fs.copyFileSync(`src/${name}`,path.join(dir,'src',name));
+    for(const name of ['marketv2keeper.ts','keepertransactions.ts','marketv2abi.ts'])fs.copyFileSync(`src/${name}`,path.join(dir,'src',name));
     const dataPath=path.join(dir,'src/data/market-v2-eth-abis.json');fs.writeFileSync(dataPath,data);
     const dependencies=Object.fromEntries(['viem','viem/accounts'].map(name=>[name,import.meta.resolve(name)]));
     fs.writeFileSync(path.join(dir,'resolve.mjs'),`const dependencies=${JSON.stringify(dependencies)};export async function resolve(name,context,next){return Object.hasOwn(dependencies,name)?{url:dependencies[name],shortCircuit:true}:next(name,context);}`);
