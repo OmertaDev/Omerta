@@ -52,8 +52,8 @@ export const CRIMES = [
 
 export const MISSIONS = [
   { id: "m1", name: "Prove Yourself", req: { lvl: 2, muscle: 5 }, reward: { cash: 1000, respect: 25 }, brief: "A local crew is skimming from the family's corner. Remind them whose corner it is." },
-  { id: "m10", name: "The Message", req: { lvl: 3, speed: 12 }, reward: { cash: 2000, respect: 45 }, brief: "An envelope crosses four districts tonight. It cannot be opened, stopped, or late." },
-  { id: "m2", name: "The Collection Run", req: { lvl: 4, cunning: 15 }, reward: { cash: 3500, respect: 60 }, brief: "Twelve envelopes, twelve addresses, one night. Nothing gets lost." },
+  { id: "m10", name: "The Message", req: { lvl: 3, speed: 8 }, reward: { cash: 2000, respect: 45 }, brief: "An envelope crosses four districts tonight. It cannot be opened, stopped, or late." },
+  { id: "m2", name: "The Collection Run", req: { lvl: 4, cunning: 10 }, reward: { cash: 3500, respect: 60 }, brief: "Twelve envelopes, twelve addresses, one night. Nothing gets lost." },
   { id: "m11", name: "The Witness Problem", req: { lvl: 6, cunning: 18 }, reward: { cash: 6000, respect: 100 }, brief: "A shopkeeper saw something Tuesday. By Friday he remembers a quiet evening at home." },
   { id: "m3", name: "Silence the Rat", req: { lvl: 8, muscle: 20, speed: 20, fp: 10 }, reward: { cash: 10000, respect: 150 }, brief: "Someone's been talking to the wrong people. Persuade him a long vacation is healthier. Bring iron — persuasion needs punctuation." },
   { id: "m12", name: "The Warehouse Ledger", req: { lvl: 10, cunning: 24 }, reward: { cash: 15000, respect: 220 }, brief: "Somewhere in pier 4's office is a book with the family's name in it. By dawn there is no book and no office." },
@@ -463,7 +463,7 @@ export const ONBOARD_TASKS = [
   { id: "ob_crime", name: "Pull your first job", desc: "Complete a crime in any district.", reward: { cash: 500, en: 10 }, check: (pl) => ((pl.lc || {}).crime || 0) >= 1 },
   { id: "ob_boost", name: "Boost your first car", desc: "The Garage is where bullets come from.", reward: { cash: 750, cb: 1 }, check: (pl) => (pl.gtaAt || 0) > 0 },
   { id: "ob_bank", name: "Open a bank account", desc: "Banked cash can't be jumped.", reward: { cash: 1000 }, check: (pl) => (pl.bank || 0) > 0 },
-  { id: "ob_path", name: "Choose your Path", desc: "At level 5, choose one of six Paths. Each has bonuses and costs.", reward: { cash: 2000, cb: 2 }, check: (pl) => !!pl.path },
+  { id: "ob_path", name: "Choose your Path", desc: "At level 5, swear into one of six Paths for free — comes with starter gear and a debut overdrive.", reward: { cash: 2000, cb: 2 }, check: (pl) => !!pl.path },
   { id: "ob_family", name: "Join a family", desc: "Find a family to work with.", reward: { cash: 2500, cb: 2 }, check: (pl) => !!pl.gangId },
   { id: "ob_wallet", name: "Connect a wallet", desc: "Your linked wallet stays with your account after your character dies.", reward: { cash: 2000 }, check: (pl) => !!pl.wallet },
   { id: "ob_x", name: "Follow OMERTÀ on X", desc: "Launches, events, and season news.", reward: { cash: 1500 }, social: "https://x.com/", check: () => true },

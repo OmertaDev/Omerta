@@ -531,6 +531,17 @@ const OPERATION_CONTRACTS: DomainValue = {
   'GET /v1/streets/flashpoint': { operationId: 'getFlashpointBoard' },
   'POST /v1/streets/flashpoint/claim': { operationId: 'claimFlashpointSurge', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/syndicate/cellblock': { operationId: 'workCellblockAngle', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/syndicate/rookie-bail': { operationId: 'useRookieBail', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/social/boost/:kind': {
+    operationId: 'claimSocialBoost',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        proof: { type: 'string', maxLength: 300 },
+      },
+    },
+  },
   'GET /v1/content': { operationId: 'getAuthoredContent', responseSchema: { $ref: '#/components/schemas/ContentBoard' } },
   'POST /v1/worldgraph/items/:itemId/assign-current-character': worldGraphMutation('assignWorldGraphItemToCurrentCharacter'),
   'GET /v1/worldgraph/inventory': worldGraphRead('getWorldGraphInventory', '#/components/schemas/WorldGraphInventory'),

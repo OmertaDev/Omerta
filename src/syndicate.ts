@@ -2132,3 +2132,30 @@ export async function sweepCapoDirectives(pool: DbPool) {
   }
   return { swept, roundsSwept, upkeepSettled, markersRepaid };
 }
+
+export async function useRookieBail(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!jailed(ch)) throw new GameError('not_jailed', 'You are not in lockup right now.');
+  if (inHole(ch)) throw new GameError('in_hole', 'Not even a fixer can pull strings from the hole.');
+  if (h.acct?.agent_flag) throw new GameError('agent', "Agent accounts don't get the rookie fixer's bail.");
+  const lvl = levelOf(Number(ch.respect || 0));
+  if (lvl > FIRST_SESSION_GRACE.ROOKIE_BAIL_MAX_LVL) {
+    throw new GameError('level', `The rookie fixer's free bail only covers up to level ${FIRST_SESSION_GRACE.ROOKIE_BAIL_MAX_LVL}.`);
+  }
+  const tac = (await client.query(
+    'SELECT rookie_bail_used FROM character_tactical_state WHERE actor_id=$1 FOR UPDATE',
+    [String(ch.id)],
+  )).rows[0];
+  if (tac?.rookie_bail_used) {
+    throw new GameError('used', 'You already burned your one free rookie fixer bail.');
+  }
+  await client.query(
+    `INSERT INTO character_tactical_state (actor_id, rookie_bail_used)
+     VALUES ($1, true)
+     ON CONFLICT (actor_id) DO UPDATE SET rookie_bail_used=true`,
+    [String(ch.id)],
+  );
+  ch.jail_until = null;
+  if (h.owned?.tactical) h.owned.tactical.rookieBailUsed = true;
+  await h.track(client, h.accountId, 'rookie_bail', { level: lvl });
+  return { ok: true, bailed: true, rookieBail: true };
+}

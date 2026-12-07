@@ -5054,7 +5054,17 @@ CREATE TABLE IF NOT EXISTS character_tactical_state (
   cloak_until TIMESTAMPTZ,
   cloak_cd_until TIMESTAMPTZ,
   wire_rig_until TIMESTAMPTZ,
-  ancestor_peak_stats INTEGER NOT NULL DEFAULT 0
+  ancestor_peak_stats INTEGER NOT NULL DEFAULT 0,
+  crime_streak INTEGER NOT NULL DEFAULT 0,
+  rookie_bail_used BOOLEAN NOT NULL DEFAULT false,
+  buzz_until TIMESTAMPTZ,
+  buzz_kind TEXT,
+  buzz_cd_mult NUMERIC NOT NULL DEFAULT 1,
+  buzz_rep_mult NUMERIC NOT NULL DEFAULT 1,
+  buzz_cash_mult NUMERIC NOT NULL DEFAULT 1,
+  buzz_success_bonus NUMERIC NOT NULL DEFAULT 0,
+  buzz_jobs_left INTEGER,
+  buzz_nerve_mult NUMERIC NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS collateral_loan_requests (
