@@ -134,6 +134,7 @@ try {
   assert.equal((await req('GET', '/v1/me', boss.token)).json.character.cash, preDisbandCash + 10000 + standinRes.json.fee);
 
   // Pen Co-op Breakout with recruited jailed NPC cellmate
+  process.env.PEN_YARD_EVENT = 'quiet';
   const inmate = await mkHuman('Yard Frankie');
   await grantCash(inmate.character.id, 80000);
   await pool.query("UPDATE characters SET jail_until = now() + interval '20 minutes' WHERE id=$1", [inmate.character.id]);
@@ -145,6 +146,7 @@ try {
   process.env.PEN_BREAK_P = '1';
   const brkGo = await req('POST', `/v1/pen/break/${brk.json.id}/go`, inmate.token, {});
   delete process.env.PEN_BREAK_P;
+  delete process.env.PEN_YARD_EVENT;
   assert.equal(brkGo.status, 200);
   assert.equal(brkGo.json.escaped, true);
 

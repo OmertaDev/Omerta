@@ -100,6 +100,7 @@ try {
   const lowResp = page.waitForResponse(reply => reply.request().method() === 'POST' && new URL(reply.url()).pathname === '/v1/crimes/pick');
   await page.locator('[data-do="POST /v1/crimes/pick"]:enabled').first().click();
   assert.equal((await lowResp).status(), 200, 'Early street jobs submit directly in 1 click.');
+  await new Promise(resolve => setTimeout(resolve, 250));
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].minigame, undefined);
 

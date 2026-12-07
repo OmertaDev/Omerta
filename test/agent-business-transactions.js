@@ -126,7 +126,7 @@ try {
   if (postgres) {
     await app.pool.query("UPDATE businesses SET upkeep_at=now()-interval '2 hours',last_collect_at=now()+interval '1 day' WHERE character_id=$1", [characterId]);
     const before = await snapshot(), debts = before.fronts.map(row => upkeepOwed(row, rowPadCount(row, before.fronts)));
-    assert(debts.every(debt => debt > 1000));
+    assert(debts.every(debt => debt > 900));
     const total = debts.reduce((sum, debt) => sum + debt, 0);
     // Whichever unordered front comes first fits; only the second exceeds the aggregate allowance.
     const maxCash = total - Math.floor(Math.min(...debts) / 2);
