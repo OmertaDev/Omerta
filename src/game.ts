@@ -22,7 +22,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
-         CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
+         CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
 import { accrue } from './accrual.ts';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
@@ -230,7 +230,21 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     -- est), so this branch is type-safe (the uuid=text outage class). Its only consumers are the crew
     -- non-aggression gate + the board, both reading h.owned.crewId; a scalar, so it fits the shape.
     UNION ALL SELECT 'crew', crew_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM crew_members WHERE account_id=$2
-    UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1`,
+    UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1
+    UNION ALL SELECT 'mdone', mission_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM missions_done WHERE character_id=$1
+    UNION ALL SELECT 'tac', COALESCE(buzz_kind, ''),
+      json_build_object(
+        'crimeStreak', crime_streak,
+        'rookieBailUsed', rookie_bail_used,
+        'cdMult', buzz_cd_mult,
+        'repMult', buzz_rep_mult,
+        'cashMult', buzz_cash_mult,
+        'successBonus', buzz_success_bonus,
+        'nerveMult', buzz_nerve_mult,
+        'jobsLeft', buzz_jobs_left
+      )::text,
+      crime_streak::numeric, CASE WHEN rookie_bail_used THEN 1 ELSE 0 END::numeric, buzz_until
+      FROM character_tactical_state WHERE actor_id=$1`,
   [ch.id, ch.account_id, today]);
   const grp = new Map<DomainValue, DomainValue>();
   for (const r of bulk.rows) (grp.get(r.src) || grp.set(r.src, []).get(r.src)).push(r);
@@ -258,6 +272,25 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const rival = of('rival', (r: DomainValue) => ({ who: r.k, at: r.ts }));
   const rvback = of('rvback', (r: DomainValue) => ({ who: r.k, at: r.ts }));
   const refx = of('refx', (r: DomainValue) => ({ respect: Number(r.n) }));
+  const mdone = of('mdone', (r: DomainValue) => ({ mission_id: r.k }));
+  const tacRow = grp.get('tac')?.[0] || null;
+  const tactical: DomainValue = (() => {
+    if (!tacRow) return { crimeStreak: 0, rookieBailUsed: false, buzzKind: null, buzzUntil: null, cdMult: 1, repMult: 1, cashMult: 1, successBonus: 0, nerveMult: 1, jobsLeft: null };
+    let parsed: DomainValue = {};
+    try { parsed = JSON.parse(tacRow.k2 || '{}'); } catch { parsed = {}; }
+    return {
+      crimeStreak: Number(parsed.crimeStreak ?? tacRow.n ?? 0),
+      rookieBailUsed: Boolean(parsed.rookieBailUsed ?? Number(tacRow.n2 || 0) === 1),
+      buzzKind: tacRow.k || null,
+      buzzUntil: tacRow.ts || null,
+      cdMult: Number(parsed.cdMult ?? 1),
+      repMult: Number(parsed.repMult ?? 1),
+      cashMult: Number(parsed.cashMult ?? 1),
+      successBonus: Number(parsed.successBonus ?? 0),
+      nerveMult: Number(parsed.nerveMult ?? 1),
+      jobsLeft: parsed.jobsLeft == null ? null : Number(parsed.jobsLeft),
+    };
+  })();
   const accountDay = of('aday', (r: DomainValue) => ({ scope: r.k, claimId: r.k2, slot: n(r.n) })).rows;
   const accountDailyRows = accountDay.filter((r: DomainValue) => r.scope === 'daily')
     .map((r: DomainValue) => ({ claim_id: r.claimId, slot: r.slot }));
@@ -380,6 +413,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       return owed;
     })(),
     refBonus: referralXpBonus(refx.rows.map((r: DomainValue) => levelOf(r.respect))),
+    missionsDone: new Set(mdone.rows.map((r: DomainValue) => r.mission_id)),
+    tactical,
   };
 }
 
@@ -660,12 +695,100 @@ export const trunkCap = (h: DomainValue) => cargoCapacity(h.owned.assets)
   + (hasSkill(h, 'road_boss') ? SKILLS.FX.ROAD_BOSS_TRUNK : 0) // step-two capstone: even bigger haul
   + ladderFx(h.acct, 'trunk');                                  // THE LADDER (D8=D) — held $OMR carries more
 
+export function activeBoostOf(tactical: DomainValue, now = Date.now()) {
+  if (!tactical || !tactical.buzzKind || !tactical.buzzUntil) return null;
+  const untilMs = new Date(tactical.buzzUntil).getTime();
+  if (!Number.isFinite(untilMs) || untilMs <= now) return null;
+  const jobsLeft = tactical.jobsLeft == null ? null : Number(tactical.jobsLeft);
+  if (jobsLeft !== null && jobsLeft <= 0) return null;
+  const spec = SOCIAL_BOOSTS[tactical.buzzKind];
+  return {
+    kind: tactical.buzzKind,
+    name: spec?.name || tactical.buzzKind,
+    remainingSeconds: Math.max(1, Math.ceil((untilMs - now) / 1000)),
+    expiresAt: new Date(untilMs).toISOString(),
+    cdMult: Number(tactical.cdMult || 1),
+    repMult: Number(tactical.repMult || 1),
+    cashMult: Number(tactical.cashMult || 1),
+    successBonus: Number(tactical.successBonus || 0),
+    nerveRegenMult: Number(tactical.nerveMult || 1),
+    jobsLeft,
+  };
+}
+
+export async function activateCharacterBoost(client: PoolClientLike, ch: CharacterRecord, kind: DomainValue, h: DomainValue = null) {
+  const spec = SOCIAL_BOOSTS[kind];
+  if (!spec) throw new GameError('bad_boost', 'Unknown street boost.');
+  const now = Date.now();
+  const until = new Date(now + spec.durationMs);
+  await client.query(
+    `INSERT INTO character_tactical_state
+       (actor_id, buzz_until, buzz_kind, buzz_cd_mult, buzz_rep_mult, buzz_cash_mult, buzz_success_bonus, buzz_jobs_left, buzz_nerve_mult)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (actor_id) DO UPDATE SET
+       buzz_until=$2, buzz_kind=$3, buzz_cd_mult=$4, buzz_rep_mult=$5,
+       buzz_cash_mult=$6, buzz_success_bonus=$7, buzz_jobs_left=$8, buzz_nerve_mult=$9`,
+    [String(ch.id), until, spec.id, spec.cdMult, spec.repMult, spec.cashMult, spec.successBonus, spec.jobsLeft, spec.nerveRegenMult],
+  );
+  const lvl = levelOf(Number(ch.respect || 0));
+  const maxNerve = nerveCapOf(lvl, h?.owned?.disciplines, ladderFx(h?.acct, 'nerve'));
+  const nerveBefore = Number(ch.nerve || 0);
+  let nerveGained = 0;
+  let bonusItem: DomainValue = null;
+  if (spec.nerveRefillFull) {
+    if (nerveBefore < maxNerve) {
+      ch.nerve = maxNerve;
+      nerveGained = Math.max(0, Math.floor(maxNerve - nerveBefore));
+    } else {
+      await client.query(
+        `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, 'flaskitem', 1)
+         ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
+        [ch.id],
+      );
+      if (h?.owned?.items) h.owned.items.flaskitem = (h.owned.items.flaskitem || 0) + 1;
+      bonusItem = { id: 'flaskitem', name: 'Hip Flask' };
+    }
+  } else if (spec.nerveBonus > 0) {
+    const nextNerve = Math.min(maxNerve, nerveBefore + spec.nerveBonus);
+    ch.nerve = nextNerve;
+    nerveGained = Math.max(0, Math.floor(nextNerve - nerveBefore));
+    if (nerveGained < spec.nerveBonus) {
+      await client.query(
+        `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, 'flaskitem', 1)
+         ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
+        [ch.id],
+      );
+      if (h?.owned?.items) h.owned.items.flaskitem = (h.owned.items.flaskitem || 0) + 1;
+      bonusItem = { id: 'flaskitem', name: 'Hip Flask' };
+    }
+  }
+  const nextTactical = {
+    ...(h?.owned?.tactical || { crimeStreak: 0, rookieBailUsed: false }),
+    buzzKind: spec.id,
+    buzzUntil: until,
+    cdMult: spec.cdMult,
+    repMult: spec.repMult,
+    cashMult: spec.cashMult,
+    successBonus: spec.successBonus,
+    nerveMult: spec.nerveRegenMult,
+    jobsLeft: spec.jobsLeft,
+  };
+  if (h?.owned) h.owned.tactical = nextTactical;
+  return {
+    boost: activeBoostOf(nextTactical, now),
+    nerveGained,
+    ...(bonusItem ? { bonusItem } : {}),
+  };
+}
+
 export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState, { preview = false }: DomainValue = {}) {
+  const boost = activeBoostOf(owned.tactical);
   accrue(ch, acct, { preview, rackets: owned.rackets, assets: owned.assets, held: owned.held, stash: owned.stash,
     deedHeld: owned.deedPerk, // STREET DEEDS 2C — controlled corners count at accrual's two perk reads (cathedral nerve, neon income)
     deedActiveFrom: owned.deedActiveFrom,
     racketLevels: owned.racketLevels, // Tier-4 — per-racket upgrade levels multiply the drip
     disciplines: owned.disciplines, // THE REGIMEN — stamina/composure raise the regen CAPS (pool, not rate)
+    nerveRegenMult: boost?.nerveRegenMult || 1,
     foundationTier: owned.gang?.foundation || 0 }); // THE FOUNDATION step two: the family charity speeds the exposure bleed
 }
 
@@ -1073,11 +1196,15 @@ const COACH_RULES = [
   (s: DomainValue) => Number(s.ch.generation) > 1 && s.lvl < 3 && ['You rise again', `Generation ${s.ch.generation}. ${s.kept.length ? `Your account kept ${s.kept.join(', ')}` : 'Your account, name, and ledger carried over'}. Your new character starts at level 1. Pull jobs to rebuild while your account holdings keep working for you.`, 'start'],
   (s: DomainValue) => Number(s.ch.aha_stage) === 1 && ['Settle your first score', `${s.ch.aha_rival_name || 'Somebody'} has been talking you down on the street. Find them on the Wet Work roster and press JUMP to settle it.`, 'pvp'],
   (s: DomainValue) => s.rivals > 0 && [`${s.rivals > 1 ? `${s.rivals} people` : 'Someone'} moved on you`, `You were robbed, jumped, or hit in the last two days and have not answered ${s.rivals > 1 ? 'them' : 'it'}. Open YOUR RIVALS in Wet Work to see who attacked you. Hitting back pays honor. This reminder clears when you settle with each rival.`, 'pvp'],
-  (s: DomainValue) => Number(s.ch.lc_crime || 0) < 1 && ['Pull your first job', 'Open the Streets, pick a crime, and press DO IT to earn cash and respect.', 'streets'],
+  (s: DomainValue) => Number(s.ch.lc_crime || 0) < 1 && ['Pull your first job', 'Open the Streets, pick a crime, and press DO IT to earn cash, respect, and your guaranteed rookie crate + Hip Flask.', 'streets'],
   (s: DomainValue) => s.lvl < 5 && Number(s.ch.lc_crime || 0) >= 1 && !s.onboard.ob_crime && ['Claim your first-job reward', 'Your first job is done. Collect its cash and energy reward on Start Here before taking another job.', 'start'],
-  (s: DomainValue) => s.lvl < 5 && Number(s.ch.nerve) < 2 && ['Out of nerve', 'Jobs cost nerve, which refills by a few points each minute. While you wait, collect rewards marked READY on Start Here or train at the gym on the Streets.', 'start'],
-  (s: DomainValue) => s.lvl < 5 && ['Get to level 5', `You need ${Math.max(0, PACING.LEVEL_DIVISOR * 16 - Number(s.ch.respect))} more respect to reach level 5 and choose your Path. Keep pulling jobs to earn respect, waiting for nerve to refill between jobs.`, 'streets'],
-  (s: DomainValue) => s.lvl >= 5 && !s.ch.path && ['You\'ve made rank', 'Choose one of six Paths on the Streets. Each changes your bonuses, costs, and the way you earn.', 'streets'],
+  (s: DomainValue) => s.lvl < 5 && Number(s.ch.lc_crime || 0) >= 1 && s.heistReady && ['Pull the Daily Score', 'Zero nerve, instant payday and big respect — pull The Daily Score on the Streets to surge toward level 5.', 'streets'],
+  (s: DomainValue) => s.lvl >= 2 && s.lvl < 5 && s.readyEarlyMission && ['Take your family mission', `${s.readyEarlyMission.name} is ready on Start Here — pays $${Number(s.readyEarlyMission.reward?.cash || 0).toLocaleString()} + big respect${s.readyEarlyMission.id === 'm1' ? ' + your starter pistol' : ''}.`, 'start'],
+  (s: DomainValue) => s.lvl >= 4 && s.lvl < 5 && !s.treeDone && s.skillPts >= 1 && s.skillCount === 0 && ['Spend your first skill point', 'You unlocked your first skill point at level 4. Pick Bruiser, Fast Talker, or Pack Mule right on Streets or The Life ▸ Skills.', 'life'],
+  (s: DomainValue) => s.lvl >= 2 && s.lvl < 5 && !s.ch.gta_at && !s.onboard.ob_boost && Number(s.ch.energy) >= 10 && ['Boost your first car', 'Uses energy, not nerve — steal your first ride in The Garage to unlock your First Week boost reward.', 'garage'],
+  (s: DomainValue) => s.lvl < 5 && Number(s.ch.nerve) < 2 && ['Out of nerve', 'Jobs cost nerve, which refills by a few points each minute. While you wait, collect rewards marked READY on Start Here, train at the gym, or share a growth post for an instant nerve refill.', 'start'],
+  (s: DomainValue) => s.lvl < 5 && ['Get to level 5', `You need ${Math.max(0, PACING.LEVEL_DIVISOR * 16 - Number(s.ch.respect))} more respect to reach level 5 and swear into your Path for free. Chain clean jobs for Hot Hand streaks, grab Corner envelopes (+15 rep), or pull Daily Work.`, 'streets'],
+  (s: DomainValue) => s.lvl >= 5 && !s.ch.path && ['You\'ve made rank', 'Choose one of six Paths for free on the Streets — includes starter gear and a 30-minute debut overdrive.', 'streets'],
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && s.lvl <= M3.COACH_FAMILY_BAND_LVL && ['Find a family', 'Join a family or start your own for shared turf, tribute, wars, and backup.', 'family'],
   (s: DomainValue) => s.obGameplayPending && [`Finish your First Week (${s.obGameplayDone}/${s.obGameplayTotal})`, 'Complete the First Week checklist and claim your cash rewards on Start Here.', 'start'],
   (s: DomainValue) => !s.hasEarner && s.lvl >= 3 && ['Money while you sleep', 'Buy a low-cost racket in The Empire to earn income while you are offline. Kitchens and fronts unlock later.', 'empire'],
@@ -1168,7 +1295,21 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
     starterFront: BUSINESSES.find((b: DomainValue) => b.kind === 'newsstand'),
     firstFront: BUSINESSES.find((b: DomainValue) => b.kind === 'laundromat'),
     cold: (owned.businesses || []).filter((b: DomainValue) => b.cold),
-    missionReady: !ch.mission_at || now - new Date(ch.mission_at).getTime() >= PACING.MISSION_CD_MS,
+    heistReady: (!ch.heist_at ? 0 : ch.solo_heist_at ? coolLeft(ch.solo_heist_at, now) : ch.crew_heist_at ? 0 : coolLeft(ch.heist_at, now)) === 0,
+    missionReady: coolLeft(ch.mission_at, now) === 0,
+    readyEarlyMission: (() => {
+      if (coolLeft(ch.mission_at, now) > 0) return null;
+      const doneSet = owned.missionsDone instanceof Set ? owned.missionsDone : new Set(owned.missionsDone || []);
+      const gunFp = GUNS.find((g: DomainValue) => g.id === ch.gun)?.fp || 0;
+      const have = (k: DomainValue) =>
+        k === 'lvl' ? lvl : k === 'fp' ? gunFp : k === 'trade' ? Number(ch.trade_rep || 0)
+        : effStat(ch[k], k, owned.assets || [], equippedGear);
+      return MISSIONS.find((m: DomainValue) =>
+        FIRST_SESSION_GRACE.INITIATION_MISSION_IDS.includes(m.id)
+        && !doneSet.has(m.id)
+        && Object.entries(m.req || {}).every(([k, need]: DomainValue) => have(k) >= Number(need)),
+      ) || null;
+    })(),
     work,
     dailyJob,
     dailyReady: Boolean(dailyJob && Number(work.dailyCounters?.[dailyJob.k] || 0) >= dailyJob.n),
@@ -1361,6 +1502,26 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     stimLeft: stimLeft(ch),
     missionSeconds: ch.mission_at ? Math.max(0, Math.ceil((new Date(ch.mission_at).getTime() - Date.now()) / 1000)) : 0,
     streetActionSeconds: coolLeft(ch.street_action_at),
+    ...(() => {
+      const boost = activeBoostOf(owned.tactical, now);
+      const skillSet = owned.skills instanceof Set ? owned.skills : new Set(owned.skills || []);
+      const skillSpent = [...skillSet].reduce((a: DomainValue, id: DomainValue) => a + (skillOf(id)?.cost || 0), 0);
+      const unspentSkillPoints = Math.max(0,
+        Math.min(20, Math.floor(lvl / SKILLS.LVL_PER_POINT))
+        + Math.min(SKILLS.PRESTIGE_POINT_MAX, Math.floor(Number(acct.prestige || 0) / SKILLS.PRESTIGE_PER_POINT))
+        - skillSpent);
+      return {
+        activeBoost: boost,
+        crimeStreak: Number(owned.tactical?.crimeStreak || 0),
+        rookieBailAvailable: !acct.agent_flag && lvl <= FIRST_SESSION_GRACE.ROOKIE_BAIL_MAX_LVL && !owned.tactical?.rookieBailUsed,
+        firstBlood: Number(ch.aha_stage) === 1
+          ? { active: true, rivalId: ch.aha_rival || null, rivalName: ch.aha_rival_name || 'a local rival' }
+          : null,
+        unspentSkillPoints,
+        skillsCount: skillSet.size,
+        effectiveStreetCooldownSeconds: Math.ceil(effectiveStreetCooldownMs(lvl, !!acct.agent_flag, boost?.cdMult || 1) / 1000),
+      };
+    })(),
     getawayCarId: ch.getaway_car_id || null,
     willBusinessKind: ch.will_business_kind || null,
     insideTip: hasActiveInsideTip(ch) ? {
@@ -1457,14 +1618,34 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   }
   const puzzleFeedback = puzzle !== undefined
     ? await consumeTaskPuzzle(ch, await taskPuzzleContext(ch, { scope: 'crime', targetId: crimeId }, client), puzzle, client) : null;
-  await consumeStreetActionCooldown(ch, client);
+  const tactRow = (await client.query(
+    `SELECT rattled_until, wire_rig_until, cloak_until, crime_streak, rookie_bail_used,
+            buzz_until, buzz_kind, buzz_cd_mult, buzz_rep_mult, buzz_cash_mult,
+            buzz_success_bonus, buzz_jobs_left, buzz_nerve_mult
+       FROM character_tactical_state WHERE actor_id=$1`,
+    [String(ch.id)],
+  )).rows[0] || {};
+  const boostState = activeBoostOf({
+    buzzKind: tactRow.buzz_kind,
+    buzzUntil: tactRow.buzz_until,
+    cdMult: tactRow.buzz_cd_mult,
+    repMult: tactRow.buzz_rep_mult,
+    cashMult: tactRow.buzz_cash_mult,
+    successBonus: tactRow.buzz_success_bonus,
+    nerveMult: tactRow.buzz_nerve_mult,
+    jobsLeft: tactRow.buzz_jobs_left,
+  }, nowMs);
+  const isHuman = !h?.acct?.agent_flag;
+  const effectiveCdMs = effectiveStreetCooldownMs(lvl, !isHuman, boostState?.cdMult || 1);
+  await consumeStreetActionCooldown(ch, client, effectiveCdMs);
   await client.query('UPDATE characters SET crime_puzzle_revision=crime_puzzle_revision+1 WHERE id=$1', [ch.id]);
   const ap = M3.CRIME_APPROACHES[approach] || M3.CRIME_APPROACHES.standard;
   ch.nerve = Number(ch.nerve) - c.nerve;
-  const tactRow = (await client.query('SELECT rattled_until, wire_rig_until, cloak_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
   const rattledActive = Boolean(tactRow?.rattled_until && new Date(tactRow.rattled_until).getTime() > nowMs);
   const wireRigActive = Boolean(tactRow?.wire_rig_until && new Date(tactRow.wire_rig_until).getTime() > nowMs);
   const cloakActive = Boolean(tactRow?.cloak_until && new Date(tactRow.cloak_until).getTime() > nowMs);
+  const prevStreak = Number(tactRow?.crime_streak || 0);
+  const nextBoostJobsLeft = boostState && boostState.jobsLeft !== null ? Math.max(0, boostState.jobsLeft - 1) : (tactRow?.buzz_jobs_left ?? null);
   const curWeek = weekOf();
   const policeConc = (await client.query(
     `SELECT 1 FROM municipal_concessions
@@ -1503,8 +1684,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const concealBonus = (cc != null && (ap.id === 'quiet' || ap.id === 'standard') && cc >= 7) ? (cc - 5) * 0.006 : 0;
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
   const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
+  const boostSuccessBonus = boostState ? Number(boostState.successBonus || 0) : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus + boostSuccessBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
   const roll = Math.random();
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
@@ -1522,19 +1704,53 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     const mark = markRow ? markRow.name
       : `${SOLDIERS.FIRST[Math.floor(roll * 1000) % SOLDIERS.FIRST.length]} ${SOLDIERS.LAST[Math.floor(roll * 100000) % SOLDIERS.LAST.length]}`;
     if (roll < chance) {
+      const nextStreak = prevStreak + 1;
+      const fireHit = nextStreak >= CRIME_STREAK.FIRE_AT && nextStreak % CRIME_STREAK.FIRE_AT === 0;
+      const hotHand = fireHit ? 'fire' : nextStreak >= CRIME_STREAK.HOT_AT ? 'hot' : null;
+      const streakCashMult = fireHit ? CRIME_STREAK.FIRE_CASH_MULT : hotHand === 'hot' ? CRIME_STREAK.HOT_CASH_MULT : 1;
+      const streakRepBonus = fireHit ? CRIME_STREAK.FIRE_REP_BONUS : hotHand === 'hot' ? CRIME_STREAK.HOT_REP_BONUS : 0;
+      const boostCashMult = boostState ? Number(boostState.cashMult || 1) : 1;
+      const boostRepMult = boostState ? Number(boostState.repMult || 1) : 1;
       const loudGunPayMult = (cc != null && ap.id === 'loud' && cc <= 4) ? 1 + (5 - cc) * 0.025 : 1;
       const payM = ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
         * loudGunPayMult
         * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1)
-        * (keepsakeRow ? 1.05 : 1);
+        * (keepsakeRow ? 1.05 : 1)
+        * streakCashMult
+        * boostCashMult;
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
         * roleMultOf(h.owned?.gangRole) * (ev.jobPay || 1) * payM);
+      let fatEnvelope = false;
+      if (isHuman) {
+        const fatP = process.env.FAT_ENVELOPE_P != null
+          ? Number(process.env.FAT_ENVELOPE_P)
+          : (Number(ch.lc_crime || 0) < FIRST_SESSION_GRACE.FAT_ENVELOPE_EARLY_JOBS
+            ? FIRST_SESSION_GRACE.FAT_ENVELOPE_EARLY_P
+            : FIRST_SESSION_GRACE.FAT_ENVELOPE_P);
+        const fatRoll = Math.random();
+        if (fatP > 0 && fatRoll < fatP) {
+          fatEnvelope = true;
+          take = Math.floor(take * FIRST_SESSION_GRACE.FAT_ENVELOPE_CASH_MULT);
+          await h.rngLog(client, ch.id, 'crime:fat_envelope', fatRoll, `2x cash (${take})`);
+        }
+      }
       let soldierCut = 0;
       if (second) { soldierCut = Math.floor(take * SOLDIERS.CUT_BPS / 10000); take -= soldierCut; }
-      const rep = Math.round(c.respect * (ev.crimeRep || 1) * ap.repMult);
+      const rep = Math.round(c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult) + streakRepBonus;
+      const isFirstCrime = Number(ch.lc_crime || 0) === 0;
       ch.cash = Number(ch.cash) + take; gainRespect(h, ch, rep); ch.lc_crime += 1;
+      await client.query(
+        `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (actor_id) DO UPDATE SET crime_streak=$2, buzz_jobs_left=$3`,
+        [String(ch.id), nextStreak, nextBoostJobsLeft],
+      );
+      if (h.owned?.tactical) {
+        h.owned.tactical.crimeStreak = nextStreak;
+        h.owned.tactical.jobsLeft = nextBoostJobsLeft;
+      }
       const funded = markRow ? await takeFromMark(client, h, ch, markRow, take) : 0;
       if (funded > 0)
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: funded, reason: 'crime:take', counterparty: markRow.id });
@@ -1542,10 +1758,24 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take - funded, reason: `crime:${c.id}` });
       const pCrate = Math.min(0.65, (0.18 + c.nerve * 0.012) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult);
       let crates = 0;
-      if (Math.random() < pCrate) {
-        crates = Math.min(3, 1 + Math.floor(c.nerve / 12));
+      const guaranteedCrate = (isHuman && isFirstCrime) || fireHit;
+      if (guaranteedCrate || Math.random() < pCrate) {
+        crates = Math.max(isHuman && isFirstCrime ? FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_CB : 1, Math.min(3, 1 + Math.floor(c.nerve / 12)));
         ch.cb = Number(ch.cb || 0) + crates;
         await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: `crime:${c.id}:cb` });
+      }
+      let starterDrop: DomainValue = null;
+      if (isHuman && isFirstCrime) {
+        await client.query(
+          `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, $2, 1)
+           ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
+          [ch.id, FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_ITEM],
+        );
+        if (h.owned?.items) {
+          h.owned.items[FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_ITEM] =
+            (h.owned.items[FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_ITEM] || 0) + 1;
+        }
+        starterDrop = { item: FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_ITEM, name: 'Hip Flask', crates };
       }
       let makingsDrop: DomainValue = null;
       if (Math.random() < 0.15 * ap.makingsMult) {
@@ -1620,7 +1850,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         const fpBonus = process.env.INSIDE_TIP_P == null && ch.loc === flashpointOf().districtId
           ? FLASHPOINT.INSIDE_TIP_BONUS_P : 0;
         const tipP = (process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P) + fpBonus;
-        if (c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL && !hasActiveInsideTip(ch) && Math.random() < tipP) {
+        if ((c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL || fireHit) && !hasActiveInsideTip(ch) && (fireHit || Math.random() < tipP)) {
           const others = DISTRICTS.filter((d: DomainValue) => d.id !== ch.loc);
           const targetDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
           const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
@@ -1633,24 +1863,43 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       return { ok: true, success: true, approach: ap.id, take, rep, crates, makingsDrop, clue,
         ...(insideTip ? { insideTip } : {}),
         ...(crackedUntilIso ? { crackedUntil: crackedUntilIso } : {}),
-        cooldownMs: PACING.STREET_ACTION_CD_MS,
+        ...(fatEnvelope ? { fatEnvelope: true } : {}),
+        ...(hotHand ? { hotHand } : {}),
+        ...(starterDrop ? { starterDrop } : {}),
+        ...(boostState ? { boostApplied: boostState.kind } : {}),
+        crimeStreak: nextStreak,
+        cooldownMs: effectiveCdMs,
         victim: mark, markTook: funded, soldier: soldier ? { ...soldier, cut: soldierCut } : null,
         ...extra };
+    }
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left)
+       VALUES ($1, 0, $2)
+       ON CONFLICT (actor_id) DO UPDATE SET crime_streak=0, buzz_jobs_left=$2`,
+      [String(ch.id), nextBoostJobsLeft],
+    );
+    if (h.owned?.tactical) {
+      h.owned.tactical.crimeStreak = 0;
+      h.owned.tactical.jobsLeft = nextBoostJobsLeft;
     }
     if (cc != null && (ap.id === 'quiet' || ap.id === 'standard') && cc >= 7) {
       ch.heat = Math.max(0, Number(ch.heat || 0) - 1);
     }
+    const alleySlip = isHuman && lvl <= FIRST_SESSION_GRACE.NO_JAIL_MAX_LVL;
     const baseJail = c.jail > 0 ? Math.max(c.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
     const rookieGrace = (h?.acct && !h.acct.agent_flag && lvl < FIRST_SESSION_GRACE.MAX_LEVEL) ? FIRST_SESSION_GRACE.JAIL_MULT : 1;
-    const jailS = Math.round(baseJail * (ev.jailMult || 1) * (rIdx >= 5 ? 0.8 : 1) * ap.jailMult
+    const jailS = alleySlip ? 0 : Math.round(baseJail * (ev.jailMult || 1) * (rIdx >= 5 ? 0.8 : 1) * ap.jailMult
       * skillMult(h, 'getaway', SKILLS.FX.JAIL_MULT)
       * masteryFx(h, 'larceny') // TRADES perk (pacing — stacks with getaway; flagged in BALANCE)
       * pathFx(ch, 'jailStint') // PATHS v2 — the Kitchen's handicap (the Bureau knows a cook)
       * (second?.trait === 'wheelman' ? Math.max(0, 1 - soldierFxOf(second)) : 1)
       * (getawayCar ? CRIME_SYNERGY.GETAWAY_JAIL_MULT : 1)
       * rookieGrace);
+    if (alleySlip) {
+      ch.heat = Math.min(100, Number(ch.heat || 0) + FIRST_SESSION_GRACE.ALLEY_SLIP_HEAT);
+    }
     let getawayUsed: DomainValue = null;
-    if (getawayCar) {
+    if (getawayCar && !alleySlip) {
       const prevDmg = Number(getawayCar.dmg || 0);
       const wheelSave = ch.path === 'wheel' && lvl >= 25 && prevDmg < 70;
       const nextDmg = Math.min(95, prevDmg + (wheelSave ? 25 : CRIME_SYNERGY.GETAWAY_BUST_DMG));
@@ -1667,8 +1916,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: false });
     const soldier = second ? await soldierResult(client, h, ch, second, { success: false, cause: 'busted on a job' }) : null;
     return { ok: true, success: false, approach: ap.id, jailSeconds: jailS, victim: mark, soldier,
+      ...(alleySlip ? { alleySlip: true } : {}),
       ...(getawayUsed ? { getawayUsed } : {}),
-      cooldownMs: PACING.STREET_ACTION_CD_MS,
+      crimeStreak: 0,
+      cooldownMs: effectiveCdMs,
       ...extra };
 }
 
@@ -1700,7 +1951,10 @@ export async function train(ch: CharacterRecord, stat: DomainValue, client: Pool
     throw new GameError('bad_reps', 'Gym sets run 1 to 3 reps.');
   const needEnergy = PACING.TRAIN_ENERGY * reps;
   if (Number(ch.energy) < needEnergy) throw new GameError('energy', `Need ${needEnergy} energy to train${reps > 1 ? ` (${reps}× heavy set)` : ''}.`);
-  const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
+  const trainLvl = levelOf(Number(ch.respect || 0));
+  const rookieGymCd = !h?.acct?.agent_flag && trainLvl <= FIRST_SESSION_GRACE.TRAIN_CD_MAX_LVL
+    ? FIRST_SESSION_GRACE.TRAIN_CD_MS : PACING.TRAIN_CD_MS;
+  const trainCd = Number(process.env.TRAIN_CD_MS ?? rookieGymCd);
   const gymCool = trainCd > 0 ? coolLeft(ch.train_at) : 0;
   if (gymCool)
     throw new GameError('cooldown', `The body needs a minute. Back to the gym in ${coolWait(gymCool)}.`, { cooldownSeconds: gymCool });
@@ -2066,8 +2320,10 @@ export async function maybeSparkReferral(pool: DbPool, recruitAccountId: DomainV
     await client.query('UPDATE characters SET cash=$2 WHERE id=$1', [recruit.id, recruit.cash]);
     await client.query('UPDATE characters SET cash=$2 WHERE id=$1', [recruiter.id, recruiter.cash]);
     await client.query('UPDATE account_persistent SET ref_spark=true WHERE account_id=$1', [recruitAccountId]);
-    await notify(client, recruiter.id, 'ref', { from: recruit.name, amt: recruiterCash, spark: true });
-    await notify(client, recruit.id, 'ref', { made: true, amt: recruitCash, spark: true });
+    await activateCharacterBoost(client, recruit, 'crew_momentum');
+    await activateCharacterBoost(client, recruiter, 'crew_momentum');
+    await notify(client, recruiter.id, 'ref', { from: recruit.name, amt: recruiterCash, spark: true, boost: 'crew_momentum' });
+    await notify(client, recruit.id, 'ref', { made: true, amt: recruitCash, spark: true, boost: 'crew_momentum' });
     await track(client, recruitAccountId, 'referral_spark', { recruiter: recruiterAccountId });
     await client.query('COMMIT');
     return { sparked: true };

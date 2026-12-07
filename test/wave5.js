@@ -63,21 +63,18 @@ async function grantAmmo(charId, rounds) {
 }
 
 try {
-  // ── PILLAR 1: Rookie Mission 1 Gate, Affordable L5 Path ($2,500) & 30m Enriched Paper Digest ──
+  // ── PILLAR 1: Rookie Mission 1 Gate, Free L5 Path (+ starter gear & overdrive) & 30m Enriched Paper Digest ──
   const m1 = MISSIONS.find((m) => m.id === 'm1');
   assert.equal(m1.req.muscle, 5, 'Mission 1 muscle requirement lowered to 5 for Session-1 rookies');
-  assert.equal(CONSTANTS.PATH_FIRST_COST, 2500, 'First Path declaration lowered to $2,500');
+  assert.equal(CONSTANTS.PATH_FIRST_COST, 0, 'First Path declaration is free at Level 5');
 
   const boss = await mkHuman('Don Bellini');
   const ally = await mkHuman('Rookie Enzo');
-  await pool.query('UPDATE characters SET respect=$2, cash=3000 WHERE id=$1', [ally.character.id, PACING.LEVEL_DIVISOR * 5 * 5]);
-  // Balance the +2500 delta above starter $500 in the ledger
-  await pool.query(
-    "INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1, $2, 'cash', 2500, 'crime:pick')",
-    [crypto.randomUUID(), ally.character.id],
-  );
+  await pool.query('UPDATE characters SET respect=$2 WHERE id=$1', [ally.character.id, PACING.LEVEL_DIVISOR * 5 * 5]);
   const pathPick = await req('POST', '/v1/path', ally.token, { path: 'gun' });
-  assert.equal(pathPick.status, 200, `L5 rookie affords first Path at $2,500: ${JSON.stringify(pathPick.json)}`);
+  assert.equal(pathPick.status, 200, `L5 rookie claims first Path for free: ${JSON.stringify(pathPick.json)}`);
+  assert.equal(pathPick.json.starterGear?.id, 'knuckles', 'Gun path grants Brass Knuckles starter gear');
+  assert.equal(pathPick.json.boost?.kind, 'path_debut', 'First Path pick activates Path Debut overdrive');
 
   await pool.query("UPDATE characters SET paper_at = now() - interval '45 minutes' WHERE id=$1", [ally.character.id]);
   await pool.query("INSERT INTO batches (id, character_id, drug_id, qty, done_at) VALUES ($1, $2, 'weed', 10, now() - interval '5 minutes')",

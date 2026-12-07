@@ -23,7 +23,7 @@ export const CONSTANTS = {
   CREATE_STAT_MIN: 3, CREATE_STAT_TOTAL: 15,
   GARAGE_CAP: 12, GTA_CD_MS: 300000, MELT_TITHE: 0.25, TITHE_ROUND_VALUE: 30,
   SEARCH_MS: 3*3600*1000, SHOOT_CD_MS: 2*3600*1000, MIN_FIRE: 50,   // PRODUCTION timers
-  COOK_MULT: 12, APY: 0.14, SWAP_MIN: 500, PATH_FIRST_COST: 2500, PATH_SWITCH_OMR: 150,
+  COOK_MULT: 12, APY: 0.14, SWAP_MIN: 500, PATH_FIRST_COST: 0, PATH_SWITCH_OMR: 150,
   ONBOARD_CAPSTONE: { cash: 5000, cb: 3, en: 25 },
   TRAVEL_COST: 250, TRAVEL_ENERGY: 3, BANK_RATE: 0.02, BANK_PERIOD_MS: 12*3600*1000, OFFLINE_CAP_MS: 8*3600*1000,
   COACH_BANK_NUDGE: 250000,
@@ -1864,20 +1864,125 @@ export const auctionLotsOf = (week = weekOf()) => {
 export const SOCIAL_GAME_URL = process.env.SOCIAL_GAME_URL || process.env.PUBLIC_URL || 'https://www.omerta.fun'
 export const SOCIAL_X_HANDLE = (process.env.SOCIAL_X_HANDLE || 'OmertaOnRH').replace(/^@/, '')
 export const SOCIAL_TASKS = {
-  CASH: 300,       // petty cash per task
+  CASH: 300,       // petty cash per task (+1 contraband crate on 4h standing settle)
+  STANDING_CRATE: 1,
   ALL_BONUS: 0,
   TASKS: [
     { id: 'sw_post',   name: 'Post about the family', kind: 'tweet',
       desc: 'Post about OMERTÀ on X. Tag us and include your character name as a referral code.' },
   ],
 }
-export const socialShareUrl = (kind: DomainValue, code = '') => {
+export const SOCIAL_BOOSTS: DomainValue = Object.freeze({
+  debut: Object.freeze({
+    id: 'debut',
+    name: 'Word on the Street',
+    desc: 'Share your Omertà arrival card or Path pick on X for an instant 45m overdrive: half street cooldown, +25% respect, and a full nerve refill.',
+    durationMs: 45 * 60 * 1000,
+    cdMult: 0.5,
+    repMult: 1.25,
+    cashMult: 1.0,
+    successBonus: 0,
+    nerveRefillFull: true,
+    nerveBonus: 0,
+    nerveRegenMult: 1.0,
+    jobsLeft: null,
+    maxLevel: 10,
+    oncePerAccount: true,
+  }),
+  buzz: Object.freeze({
+    id: 'buzz',
+    name: 'Street Buzz',
+    desc: 'Share a fresh Omertà post on X once a day for an instant 30m overdrive: half street cooldown, +15% job cash, and +3 nerve.',
+    durationMs: 30 * 60 * 1000,
+    cdMult: 0.5,
+    repMult: 1.0,
+    cashMult: 1.15,
+    successBonus: 0,
+    nerveRefillFull: false,
+    nerveBonus: 3,
+    nerveRegenMult: 1.0,
+    jobsLeft: null,
+    maxLevel: null,
+    oncePerAccount: false,
+  }),
+  brag: Object.freeze({
+    id: 'brag',
+    name: 'Victory Lap',
+    desc: 'Brag about a milestone win (First Blood, Path Oath, First Skill, or Big Score) on X for +5 nerve, +10% crime odds on your next 5 jobs, and faster street cooldowns.',
+    durationMs: 20 * 60 * 1000,
+    cdMult: 0.75,
+    repMult: 1.10,
+    cashMult: 1.0,
+    successBonus: 0.10,
+    nerveRefillFull: false,
+    nerveBonus: 5,
+    nerveRegenMult: 1.0,
+    jobsLeft: 5,
+    maxLevel: null,
+    oncePerAccount: false,
+  }),
+  path_debut: Object.freeze({
+    id: 'path_debut',
+    name: 'Path Debut',
+    desc: 'Freshly sworn into your Path — half street cooldown, +15% respect, +10% job cash, and a full nerve refill for 30 minutes.',
+    durationMs: 30 * 60 * 1000,
+    cdMult: 0.5,
+    repMult: 1.15,
+    cashMult: 1.10,
+    successBonus: 0,
+    nerveRefillFull: true,
+    nerveBonus: 0,
+    nerveRegenMult: 1.0,
+    jobsLeft: null,
+    maxLevel: null,
+    oncePerAccount: false,
+  }),
+  crew_momentum: Object.freeze({
+    id: 'crew_momentum',
+    name: 'Crew Momentum',
+    desc: 'Your crew is growing — +20% respect and +35% faster nerve recovery for 1 hour.',
+    durationMs: 60 * 60 * 1000,
+    cdMult: 1.0,
+    repMult: 1.20,
+    cashMult: 1.0,
+    successBonus: 0,
+    nerveRefillFull: false,
+    nerveBonus: 0,
+    nerveRegenMult: 1.35,
+    jobsLeft: null,
+    maxLevel: null,
+    oncePerAccount: false,
+  }),
+});
+export const PATH_STARTER_KIT: DomainValue = Object.freeze({
+  gun: 'knuckles',
+  ledger: 'dice',
+  kitchen: 'matchbook',
+  wheel: 'gloves',
+  shadow: 'laces',
+  ring: 'pipe',
+});
+export const socialShareUrl = (kind: DomainValue, code = '', extra: DomainValue = {}) => {
   const h = SOCIAL_X_HANDLE
   const c = String(code || '').trim()
   const link = c ? `${SOCIAL_GAME_URL}/u/${encodeURIComponent(c)}?ref=${encodeURIComponent(c)}` : SOCIAL_GAME_URL
-  const tweet = (text: DomainValue) => `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(link)}`
+  const tweet = (text: DomainValue, targetUrl = link) => `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(targetUrl)}`
   if (kind === 'tweet') return tweet(`I'm playing OMERTÀ, a noir mob RPG. Join me in the city. @${h}`)
   if (kind === 'referral') return tweet(`Join me in OMERTÀ. Use my link so I get credit for bringing you in. @${h}`)
+  if (kind === 'debut') {
+    const pathName = extra?.pathName ? ` aiming for ${extra.pathName}` : ''
+    return tweet(`Just stepped off the train in OMERTÀ${c ? ` as ${c}` : ''}${pathName}. Running the docks tonight. @${h}`)
+  }
+  if (kind === 'buzz') {
+    const dist = extra?.districtName ? ` in ${extra.districtName}` : ''
+    const lvl = extra?.level ? ` (LVL ${extra.level})` : ''
+    return tweet(`Working the streets${dist}${lvl} in OMERTÀ — a live noir mafia RPG. Come take a corner. @${h}`)
+  }
+  if (kind === 'brag') {
+    const line = extra?.line ? String(extra.line) : 'just made my mark on the streets'
+    const targetUrl = extra?.url ? String(extra.url) : link
+    return tweet(`I ${line} in OMERTÀ — a noir mob RPG. Come take the city. @${h}`, targetUrl)
+  }
   return `https://x.com/${h}` // boost: the profile / pinned post
 }
 export const SOCIAL_LINKS: DomainValue = {
@@ -3411,7 +3516,7 @@ export const CRIME_SYNERGY = Object.freeze({
   GETAWAY_SUCCESS_BONUS: 0.06,
   GETAWAY_JAIL_MULT: 0.45,
   GETAWAY_BUST_DMG: 35,
-  INSIDE_TIP_MIN_CRIME_LVL: 5,
+  INSIDE_TIP_MIN_CRIME_LVL: 2,
   INSIDE_TIP_DROP_P: 0.22,
   INSIDE_TIP_MS: 15 * 60 * 1000,
   INSIDE_TIP_CASH_MULT: 1.18,
@@ -3517,7 +3622,48 @@ export const FIRST_SESSION_GRACE = Object.freeze({
   MAX_LEVEL: 10,
   JAIL_MULT: 0.5,
   CELLBLOCK_SHAVE: 0.25,
+  NO_JAIL_MAX_LVL: 3,
+  ALLEY_SLIP_HEAT: 3,
+  ROOKIE_BAIL_MAX_LVL: 5,
+  STREET_CD_EARLY_MAX_LVL: 4,
+  STREET_CD_EARLY_MS: 10 * 1000,
+  STREET_CD_MID_MAX_LVL: 9,
+  STREET_CD_MID_MS: 20 * 1000,
+  STREET_CD_FLOOR_MS: 5 * 1000,
+  TRAIN_CD_MAX_LVL: 4,
+  TRAIN_CD_MS: 60 * 1000,
+  MISSION_CD_MAX_LVL: 4,
+  MISSION_CD_MS: 5 * 60 * 1000,
+  INITIATION_MISSION_IDS: Object.freeze(['m1', 'm10', 'm2']),
+  FIRST_CRIME_GUARANTEE_CB: 1,
+  FIRST_CRIME_GUARANTEE_ITEM: 'flaskitem',
+  FAT_ENVELOPE_P: 0.09,
+  FAT_ENVELOPE_EARLY_P: 0.22,
+  FAT_ENVELOPE_EARLY_JOBS: 5,
+  FAT_ENVELOPE_CASH_MULT: 2.0,
 });
+
+export const CRIME_STREAK = Object.freeze({
+  HOT_AT: 3,
+  HOT_CASH_MULT: 1.10,
+  HOT_REP_BONUS: 1,
+  FIRE_AT: 5,
+  FIRE_CASH_MULT: 1.18,
+  FIRE_REP_BONUS: 2,
+});
+
+export function effectiveStreetCooldownMs(lvl: DomainValue, isAgent = false, cdMult = 1) {
+  const level = Number(lvl || 1);
+  const base = isAgent
+    ? PACING.STREET_ACTION_CD_MS
+    : level <= FIRST_SESSION_GRACE.STREET_CD_EARLY_MAX_LVL
+      ? FIRST_SESSION_GRACE.STREET_CD_EARLY_MS
+      : level <= FIRST_SESSION_GRACE.STREET_CD_MID_MAX_LVL
+        ? FIRST_SESSION_GRACE.STREET_CD_MID_MS
+        : PACING.STREET_ACTION_CD_MS;
+  const mult = Number.isFinite(Number(cdMult)) && Number(cdMult) > 0 ? Number(cdMult) : 1;
+  return Math.max(FIRST_SESSION_GRACE.STREET_CD_FLOOR_MS, Math.round(base * mult));
+}
 
 export const HEIST_STANDIN = Object.freeze({
   MIN_FEE: 15000,

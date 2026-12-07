@@ -559,6 +559,8 @@ assert.equal((await call('POST', '/v1/missions/m9', { token: chef.token })).code
 await seedCh(chef.id, 'muscle=10');
 r = await call('POST', '/v1/missions/m1', { token: chef.token });
 assert.equal(r.code, 200, 'mission cleared'); assert.equal(r.body.reward.cash, 1000);
+assert.equal(r.body.starterGun?.id, 'lastresort', 'm1 awards the starter .25 pistol');
+assert.equal(r.body.starterGun?.equipped, true, 'starter pistol auto-equips when unarmed');
 assert.equal((await call('POST', '/v1/missions/m1', { token: chef.token })).code, 400, 'chapters close');
 // PACING: the ladder no longer cascades — one job at a time. (This is what stopped a tester
 // claiming all 28 back-to-back for level 245 in an afternoon.)
@@ -569,6 +571,7 @@ assert((await meOf(chef.token)).missionSeconds > 0, 'the sheet shows the next-jo
 await seedCh(chef.id, 'mission_at=NULL'); // the rest of this block tests mission MECHANICS, not pacing
 await seedCh(chef.id, 'respect=2500, cunning=40, cb=20, cash=500000'); // lvl 16 for m4
 await call('POST', '/v1/armory/gun/argument/buy', { token: chef.token }); // fp 18
+await call('POST', '/v1/armory/gun/argument/equip', { token: chef.token }); // equip over m1's starter pistol
 const omrBefore = (await meOf(chef.token)).omr;
 const m4 = MISSIONS.find((m) => m.id === 'm4');
 const credBefore = (await meOf(chef.token)).mintCredits || 0;
@@ -777,9 +780,11 @@ assert.equal(rm.coach?.tab, 'start', 'the reward handback points to Start Here')
 assert.equal((await call('POST', '/v1/onboard/ob_crime/claim', { token: rook.token })).code, 200,
   'the coached first-job reward can be claimed');
 rm = (await call('GET', '/v1/me', { token: rook.token })).body.character;
-// (founder) THE ROAD TO LEVEL 5 — below 5, with nerve in the tank, the coach's one instruction is
-// "keep pulling jobs", with the live respect distance in the hint (no exploring required). It only
-// takes over AFTER the ready first-job reward has been collected…
+// Session-1 varied arc: after claiming Job #1 reward, pull the 0-nerve Daily Score, then mission/boost, then Road to Level 5.
+assert.equal(rm.coach?.label, 'Pull the Daily Score', 'after Job #1 reward, coach points to the 0-nerve Daily Score');
+assert.equal((await call('POST', '/v1/heist', { token: rook.token })).code, 200, 'Daily Score clears and advances to Level 2+');
+await seedCh(rook.id, 'gta_at=now(), mission_at=now() + interval \'1 hour\'');
+rm = (await call('GET', '/v1/me', { token: rook.token })).body.character;
 assert.equal(rm.coach?.label, 'Get to level 5', 'below level 5 the coach walks the road there');
 assert(/respect/.test(rm.coach.hint) && rm.coach.tab === 'streets', 'quoting the respect distance, pointing at the Streets');
 // …and with the nerve pool EMPTY it says exactly what to do while waiting (a rung that clears
@@ -795,7 +800,7 @@ assert.equal(rm.coach.tab, 'start', 'and points at Start Here (claim what\'s REA
 // First-Week gate, so that rung was uncompletable too; (c) `owned.skills` is a SET, so the skills
 // rung tested `.length` → undefined → fired forever. Walk the whole ladder and prove each advances.
 const coachOf = async () => (await call('GET', '/v1/me', { token: rook.token })).body.character.coach?.label;
-await seedCh(rook.id, `respect=${10 * 19 * 19}, cash=1000, bank=100, path='gun', gta_at=now(), lc_crime=1`);
+await seedCh(rook.id, `respect=${10 * 19 * 19}, cash=1000, bank=100, path='gun', gta_at=now(), lc_crime=1, mission_at=NULL`);
 for (const t of ['ob_crime', 'ob_boost', 'ob_bank', 'ob_path']) await call('POST', `/v1/onboard/${t}/claim`, { token: rook.token });
 assert.equal(await coachOf(), 'Money while you sleep',
   '(b) the four SOLO First-Week tasks clear the gate — ob_family no longer pins it');
@@ -962,7 +967,7 @@ await pool.query(`UPDATE businesses SET upkeep_at = now() WHERE id='cb-front-1'`
 const cday = dayOf();
 assert.equal(await coachOf(), 'A job came in from the family',
   'a mission off cooldown is the biggest respect on the board, so it leads the work board');
-await pool.query(`UPDATE characters SET mission_at = now() WHERE id='${rook.id}'`);
+await pool.query(`UPDATE characters SET mission_at = now() + interval '1 hour' WHERE id='${rook.id}'`);
 // The counts are DERIVED, not hardcoded at 3/1. The pool draws a gang-gated kind (tribute) on some
 // days and a family-less street can never clear it, so the rung counts `dailyLiveFor` — which is 2,
 // not 3, on those days. Hardcoding made this a deterministic assertion resting on a seed-drawn
@@ -1269,6 +1274,8 @@ assert.equal(mentorMe.recruits, 1, 'ladder advanced');
     assert(res.body.success, 'landed a clean job to measure respect on');
     return Number((await pool.query(`SELECT respect FROM characters WHERE id='${id}'`)).rows[0].respect) - before;
   };
+  assert.equal((await meOf(mentor.token)).activeBoost?.kind, 'crew_momentum', 'spark granted 1h Crew Momentum to the recruiter');
+  await pool.query('UPDATE character_tactical_state SET buzz_until=NULL WHERE actor_id=$1', [mentor.id]);
   await seedCh(mentor.id, 'respect=1000');
   const mentorGain = await jobRep(mentor.token, mentor.id);
   const lonerGain = await jobRep(loner.token, loner.id);
@@ -1527,7 +1534,8 @@ assert.equal((await call('POST', '/v1/social/sw_boost/claim', { token: promoter.
   'bad_task', 'the unverifiable like/repost/follow faucet is retired');
 assert.equal((await call('POST', '/v1/social/sw_nope/claim', { token: promoter.token })).body.error, 'bad_task', 'unknown task rejected');
 const swPaid = SOCIAL_TASKS.CASH;
-assert.equal(Number((await pool.query(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE character_id='${promoter.id}' AND reason LIKE 'social:%'`)).rows[0].s), swPaid, 'every payout is a ledgered social: cash faucet');
+assert.equal(Number((await pool.query(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE character_id='${promoter.id}' AND currency='cash' AND reason LIKE 'social:%'`)).rows[0].s), swPaid, 'every payout is a ledgered social: cash faucet');
+assert.equal(Number((await pool.query(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE character_id='${promoter.id}' AND currency='cb' AND reason LIKE 'social:%'`)).rows[0].s), SOCIAL_TASKS.STANDING_CRATE, 'sw_post settlement also grants the ledgered contraband crate');
 assert.equal((await meOf(promoter.token)).cash, 500 + swPaid, 'the character cash reconciles with the ledger (§10.4)');
 // agent accounts are excluded (the referral precedent)
 const shill = await mk('Shill Bot');

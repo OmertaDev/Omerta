@@ -191,3 +191,61 @@ export async function verifyLegacyPostUp(proof: DomainValue, ctx: DomainValue = 
   if (!normalized) throw new GameError('need_proof', 'Register the share with a link to your post so it can be verified.');
   return verifyNormalizedPostUp(normalized, ctx, true);
 }
+
+const GROWTH_TWEET_LOOKBACK_MS = 60 * 60 * 1000;
+const ALLOWED_GROWTH_PATHS = ['/u/', '/path/', '/beef/', '/rivalry/', '/warrant/'];
+
+function matchesGrowthReferralUrl(raw: DomainValue, baseRaw: DomainValue, validRefs: string[]) {
+  let url: URL, base: URL;
+  try {
+    url = new URL(String(raw || ''));
+    base = new URL(String(baseRaw || 'https://www.omerta.fun'));
+  } catch {
+    return false;
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) return false;
+  const normHost = (host: string) => host.toLowerCase().replace(/^www\./, '');
+  if (url.protocol !== base.protocol || url.port !== base.port || normHost(url.hostname) !== normHost(base.hostname)) {
+    return false;
+  }
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const okPath = path === '/' || ALLOWED_GROWTH_PATHS.some((prefix) => path.startsWith(prefix) && path.length > prefix.length);
+  if (!okPath) return false;
+  const ref = String(url.searchParams.get('ref') || '').trim().toLowerCase();
+  if (!ref) return false;
+  return validRefs.some((r) => r && r.toLowerCase() === ref);
+}
+
+export async function verifyGrowthTweet(proof: DomainValue, ctx: DomainValue = {}) {
+  const mode = process.env.SOCIAL_VERIFY_MODE || 'off';
+  if (mode !== 'live') return { ok: true, id: null, normalized: null };
+  if (!process.env.X_BEARER_TOKEN) throw new GameError('verify_unavailable', 'X verification not configured.');
+  const normalized = normalizeSocialPostProof(proof);
+  if (!normalized) throw new GameError('need_proof', 'Paste a link to your X post so we can verify it.');
+  const wantAuthor = await requireLinkedXIdentity(ctx);
+  const url = `https://api.x.com/2/tweets/${normalized.id}?tweet.fields=author_id,text,created_at,entities`;
+  const res = await xfetch(url, { headers: { authorization: `Bearer ${process.env.X_BEARER_TOKEN}` } });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.data || j.errors) throw new GameError('post_gone', 'That post is gone — it has to stand to pay.');
+  if (String(j.data.author_id || '') !== wantAuthor) {
+    throw new GameError('not_your_post', 'That post has to come from your linked X account to trigger the boost.');
+  }
+  const now = Date.now();
+  const createdAt = new Date(j.data.created_at).getTime();
+  if (!Number.isFinite(createdAt) || createdAt < now - GROWTH_TWEET_LOOKBACK_MS || createdAt > now + SOCIAL_POST_CLOCK_SKEW_MS) {
+    throw new GameError('proof_stale', 'Post must be fresh (within the last hour) to trigger a street boost.');
+  }
+  const handle = String(ctx.xHandle || 'OmertaOnRH').replace(/^@/, '');
+  const escapedHandle = handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hasHandle = new RegExp(`(?:^|[^a-z0-9_])@${escapedHandle}(?=$|[^a-z0-9_])`, 'i').test(String(j.data.text || ''));
+  const validRefs = [ctx.characterName, ctx.refCode].map((v) => String(v || '').trim()).filter(Boolean);
+  const sharedRawUrls = (j.data.entities?.urls || [])
+    .flatMap((entry: DomainValue) => [entry?.expanded_url, entry?.unwound_url])
+    .filter(Boolean);
+  const hasRefUrl = sharedRawUrls.some((rawUrl: DomainValue) =>
+    matchesGrowthReferralUrl(rawUrl, ctx.gameUrl || 'https://www.omerta.fun', validRefs));
+  if (!hasHandle || !hasRefUrl) {
+    throw new GameError('proof_mismatch', `Include @${handle} and your OMERTÀ referral link in your X post to trigger the boost.`);
+  }
+  return { ok: true, id: normalized.id, normalized };
+}

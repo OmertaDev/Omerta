@@ -34,7 +34,7 @@ export const SYSTEMS: DomainValue = {
   'street races': ['race'],
   'the stable': ['stable_buy', 'stable_train', 'stable_circuit', 'stable_race', 'stable_breed', 'stable_stakes'],
   'the law': ['rico', 'indicted', 'flip', 'envelope'],
-  'the pen': ['pen_break', 'pen_break_plan', 'pen_break_join', 'pen_break_recruit_npc', 'pen_break_rat', 'pen_coop_break', 'pen_faction_join', 'cellblock_work'],
+  'the pen': ['pen_break', 'pen_break_plan', 'pen_break_join', 'pen_break_recruit_npc', 'pen_break_rat', 'pen_coop_break', 'pen_faction_join', 'cellblock_work', 'rookie_bail'],
   'the wire': ['wiretap', 'wire_sub', 'wire_sweep', 'wire_trace', 'wire_dossier', 'wire_disinfo',
     'wire_informant', 'wire_watch', 'wire_watch_cancel', 'intel_peek'],
   'secrets': ['secret_exposed', 'hush_paid'],
@@ -53,7 +53,7 @@ export const SYSTEMS: DomainValue = {
   'street deeds': ['deed_investigate', 'deed_claim', 'deed_corner', 'deed_shakedown', 'deed_buy'],
   'vanity': ['vanity_name', 'vanity_gang_name'],
   'the store / pass': ['plex', 'plex_package', 'pass_claim'],
-  'growth / social': ['social_task', 'social_post', 'broadcast_share', 'first_week_step',
+  'growth / social': ['social_task', 'social_post', 'social_boost', 'broadcast_share', 'first_week_step',
     'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late'],
 };
 

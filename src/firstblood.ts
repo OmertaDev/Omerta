@@ -45,8 +45,13 @@ export async function settleFirstBlood(client: PoolClientLike, ch: CharacterReco
   ch.cash = Number(ch.cash) + cash;
   deps.gainRespect(h, ch, rep);
   await deps.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'firstblood:reward' });
+  await client.query(
+    `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, 'flaskitem', 1)
+     ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
+    [ch.id],
+  );
   await client.query('UPDATE characters SET aha_stage=2 WHERE id=$1', [ch.id]);
   ch.aha_stage = 2;
-  await deps.notify(client, ch.id, 'first_blood_settled', { rival: ch.aha_rival_name || victim.name, cash, rep });
-  return { cash, rep, rival: ch.aha_rival_name || victim.name };
+  await deps.notify(client, ch.id, 'first_blood_settled', { rival: ch.aha_rival_name || victim.name, cash, rep, bonusItem: 'flaskitem' });
+  return { cash, rep, rival: ch.aha_rival_name || victim.name, bonusItem: { id: 'flaskitem', name: 'Hip Flask' } };
 }
