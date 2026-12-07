@@ -686,11 +686,15 @@ const CATALOGS = {
   side: new Set(['a', 'b']),                   // the fight/main-event book — server-side literals
   currency: new Set(['cash', 'omr']),          // local cash street intrigue / Fixer T3 jury vs $OMR
   stat: new Set(['muscle', 'cunning', 'speed']), // gym heavy sets
+  duty: new Set(['patrol', 'rounds', 'recon', 'guard', 'job']),
+  mode: new Set(['skirmish', 'campaign', 'counsel_retainer', 'shred_clue']),
+  recipe: new Set(['crates', 'precursor', 'special']),
+  cargoKind: new Set(['goods', 'stash']),
   // `kind` is POLYMORPHIC: contracts take kill|hospitalize, the exchange cb|ammo|item, territory a
   // racket type. Check 2 scans literals without route context, so this is the UNION — it catches
   // the real failure (a typo, `hospitalise`) but not a value that belongs to a different route.
   // Binding a value to its own route is check 3's job, and it does that for the field NAMES.
-  kind: new Set(['kill', 'hospitalize', 'cb', 'ammo', 'item', ...TERRITORY_TYPES.map((t) => t.id)]),
+  kind: new Set(['kill', 'hospitalize', 'cb', 'ammo', 'item', 'trust', 'precursor', 'contraband', 'crew', 'heist', 'family', 'rival', ...TERRITORY_TYPES.map((t) => t.id)]),
 };
 // Everything else the two literal regexes pick up is NOT an API value: the i18n dictionary (k_*
 // labels, b_* buttons — these grow with every translated string, so they go by prefix) and a
@@ -1608,6 +1612,24 @@ const PARAM_FIXTURES = new Map([
       [crypto.randomUUID(), aB, aA]);
     return cid;
   }],
+  ['/v1/gateway/preparations/:p', async () => {
+    const acct = (await app.pool.query('SELECT account_id FROM characters WHERE id=$1', [charId])).rows[0].account_id;
+    const connId = crypto.randomUUID(), prepId = crypto.randomUUID();
+    const nonce = 'n'.repeat(43);
+    const digest = 'a'.repeat(64);
+    await app.pool.query(
+      `INSERT INTO agent_gateway_connections (id, account_id, provider, label, token_hash, token_version, scopes_json, created_at, expires_at)
+       VALUES ($1,$2,'mcp','Mirror Consigliere',$3,1,'["read:character","prepare:actions"]',now(),now() + interval '1 day')`,
+      [connId, acct, 'h'.repeat(64)],
+    );
+    await app.pool.query(
+      `INSERT INTO agent_gateway_preparations
+         (id, connection_id, account_id, request_id, capability, arguments_json, preview_json, target_json, digest, nonce, state, expires_at)
+       VALUES ($1,$2,$3,'req-mirror-1','prepare_transaction','{"action":"city_intel"}','{"summary":"Extract City 1.5 Intel"}','{"url":"/v1/syndicate/city-intel","body":{}}',$4,$5,'pending',now() + interval '10 minutes')`,
+      [prepId, connId, acct, digest, nonce],
+    );
+    return prepId;
+  }],
 ]);
 // Check 4b needs every list to HAVE a row, or its fields are never compared. This is the price of
 // that check being honest — each entry exists because a list came back empty and the run said so.
@@ -2058,6 +2080,28 @@ async function seedLists() {
   await trySeed('manhunt active tail', async () => {
     await q('UPDATE characters SET cunning=GREATEST(cunning, 30) WHERE id=$1', [charId]);
     await q('INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING', [two, charId]);
+  });
+  await trySeed('wave 7 boards', async () => {
+    await paramId('/v1/gateway/preparations/:p');
+    await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, loc='neon', cash=GREATEST(cash, 5000000) WHERE id=$1", [charId]);
+    await si('POST', '/v1/business/b2b', token, { district: 'neon', itemKind: 'gin', qty: 5, price: 2500 });
+    const { weekOf } = await import('../src/rules.js');
+    const prevWk = weekOf() - 1;
+    await q(
+      `INSERT INTO municipal_concessions (id, week, district, kind, holder_account, holder_name, winning_bid, closes_at, settled_at)
+       VALUES ($1,$2,'docks','harbor_charter',$3,'Mirror Reign',75000,now(),now()) ON CONFLICT DO NOTHING`,
+      [`${prevWk}:harbor_charter`, prevWk, acct],
+    );
+    const cbRes = await si('GET', '/v1/concessions', token);
+    const firstConc = cbRes.body?.concessions?.[0];
+    if (firstConc?.id) await si('POST', `/v1/concessions/${firstConc.id}/bid`, token, { amount: firstConc.minNextBid || 100000 });
+    const tW7Loan = (await si('POST', '/v1/auth/guest')).body.token;
+    await si('POST', '/v1/character', tW7Loan, { name: 'Mirror Borrower ' + Math.random().toString(36).slice(2, 6) });
+    const cW7Loan = (await si('GET', '/v1/me', tW7Loan)).body.character.id;
+    const acctW7Loan = (await q('SELECT account_id FROM characters WHERE id=$1', [cW7Loan])).rows[0].account_id;
+    await q('UPDATE account_persistent SET omr=GREATEST(omr, 500) WHERE account_id=$1', [acctW7Loan]);
+    await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, cash=GREATEST(cash, 500000) WHERE id=$1", [cW7Loan]);
+    await si('POST', '/v1/loans/request', tW7Loan, { principal: 5000, rate: 0.2, hours: 24, collateralOmr: 50 });
   });
   // Warm the LAZY single-use param fixtures before the jail below — they memoize at first use,
   // which is now after seedLists, and a jailed fixture can't open a ring table or place a call.

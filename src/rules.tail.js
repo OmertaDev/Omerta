@@ -908,7 +908,7 @@ export const labModuleCost = (modId, curLevel, labIdx) => {
 };
 export const M3 = {
   GANG_FOUND_COST: 25000, GANG_FOUND_LEVEL: 5, GANG_MAX_MEMBERS: 20, TRIBUTE_MIN: 100,
-  WAR_COST: 10000, WAR_MS: 30*60*1000, WAR_SPOILS: 0.20,      // §5.5 (30 min pending design call, spec §9)
+  WAR_COST: 10000, WAR_MS: 30*60*1000, WAR_CAMPAIGN_MS: 12*3600*1000, WAR_SPOILS: 0.20,      // §5.5 (30 min skirmish, 12h campaign)
   // VALUE-AT-STAKE indexing (RE-SIM PASS 2 / P9.20d): a flat $10k war chest is pocket change for a
   // maxed family, so the declaration is not a decision. The chest now scales with the TARGET's
   // treasury — spoils are WAR_SPOILS (20%) of it, so you ante a fraction of what you stand to win.
@@ -4262,7 +4262,20 @@ export const MEGAPROJECT = {
     { at: 5000000000,    name: 'The Founder' },
   ],
 };
-export const megaMonumentAt = (seq) => MEGAPROJECT.MONUMENTS[seq] || null;
+export const megaMonumentAt = (seq) => {
+  const s = Number(seq);
+  if (!Number.isInteger(s) || s < 0) return null;
+  const len = MEGAPROJECT.MONUMENTS.length;
+  if (s < len) return MEGAPROJECT.MONUMENTS[s] || null;
+  const epoch = Math.floor(s / len) + 1;
+  const base = MEGAPROJECT.MONUMENTS[s % len];
+  return {
+    ...base,
+    name: `${base.name} — Epoch ${epoch}`,
+    target: Math.round(base.target * Math.pow(1.5, epoch - 1)),
+    epoch,
+  };
+};
 export const megaTierOf = (rank) => (MEGAPROJECT.TIERS.find((t) => rank <= t.rank) || MEGAPROJECT.TIERS.at(-1)).title;
 export const builderRankOf = (built = 0) => {
   const b = Number(built) || 0;

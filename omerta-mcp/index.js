@@ -205,7 +205,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'concessions', 'concession_bid', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework.' },
@@ -223,6 +223,11 @@ const TOOLS = [
         role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
         openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
         sourceId: { type: 'string', description: 'For city_intel: optional completed City case or encounter id.' },
+        orderId: { type: 'string', description: 'For b2b_fill: open B2B supply order id.' },
+        itemKind: { type: 'string', description: 'For b2b_post: trade good id or stock_any.' },
+        qty: { type: 'integer', description: 'For b2b_post: quantity requested.' },
+        price: { type: 'integer', description: 'For b2b_post or concession_bid: cash amount.' },
+        concessionId: { type: 'string', description: 'For concession_bid: municipal concession id.' },
         webhookUrl: { type: 'string', description: 'For register_webhook: https:// webhook endpoint.' },
         topics: { type: 'array', items: { type: 'string' }, description: 'For register_webhook or agent_events: wakeup topics.' },
         after: { type: 'string', description: 'For agent_events: cursor token.' },
@@ -435,6 +440,27 @@ async function handleToolCall(name, args = {}) {
           ...(args.sourceId ? { sourceId: args.sourceId } : {}),
         }, { operationId: args.operationId }));
       }
+      if (op === 'b2b_board') return ok(await api('GET', '/v1/business/b2b'));
+      if (op === 'b2b_post') {
+        return ok(await api('POST', '/v1/business/b2b', {
+          ...(args.district ? { district: args.district } : {}),
+          itemKind: args.itemKind,
+          qty: args.qty,
+          price: args.price,
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'b2b_fill') {
+        return ok(await api('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/fill`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'concessions') return ok(await api('GET', '/v1/concessions'));
+      if (op === 'concession_bid') {
+        return ok(await api('POST', `/v1/concessions/${encodeURIComponent(args.concessionId || '')}/bid`, {
+          amount: args.price,
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'vault_annex') {
+        return ok(await api('POST', '/v1/dynasty/vault-annex', {}, { operationId: args.operationId }));
+      }
       if (op === 'agent_events') {
         const qs = new URLSearchParams();
         if (args.after) qs.set('after', String(args.after));
@@ -512,6 +538,14 @@ async function runAutopilotCli(argv) {
     const turn = turnWrap.body;
     const recId = turn.recommendedActionId;
     if (!recId) {
+      const wakeMs = turn.nextWakeAt ? Date.parse(turn.nextWakeAt) - Date.now() : NaN;
+      const maxWaitMs = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : 45000;
+      if (step < maxActions && Number.isFinite(wakeMs) && wakeMs > 0 && wakeMs <= maxWaitMs) {
+        const waitFor = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? Math.min(25, Math.ceil(wakeMs)) : Math.min(maxWaitMs, Math.ceil(wakeMs) + 150);
+        process.stdout.write(`${JSON.stringify({ ok: true, phase: 'wait', step, waitMs: waitFor, nextWakeAt: turn.nextWakeAt })}\n`);
+        await new Promise((r) => setTimeout(r, waitFor));
+        continue;
+      }
       process.stdout.write(`${JSON.stringify({ ok: true, phase: 'idle', step, executed, nextWakeAt: turn.nextWakeAt || null })}\n`);
       return;
     }

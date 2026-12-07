@@ -9,7 +9,7 @@
 // the offshore RENDEZVOUS (a consensual mid-sea handoff of an active run to a partner's boat — §10.4-neutral).
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, bumpMastery, masteryFx, gainRespect } from './game.js';
-import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, usd, art , districtName } from './rules.js';
+import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art , districtName } from './rules.js';
 import { logCollect } from './collection.js';
 import { activeDecree } from './commission.js';
 import { laneHeat, heatLane } from './notoriety.js';
@@ -101,6 +101,15 @@ export async function sellBoat(ch, boatId, client, h) {
   assertAfloat(boat);
   if (atSea(boat)) throw new GameError('at_sea', "She's out on a run — bring her in first.");
   const back = boatResale(boat.kind);
+  const rvOffer = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [boatId])).rows[0];
+  const rvRefund = Math.floor(Number(rvOffer?.fee || 0));
+  if (rvOffer) {
+    await client.query('DELETE FROM port_rendezvous_offers WHERE boat_id=$1', [boatId]);
+    if (rvRefund > 0) {
+      ch.cash = Number(ch.cash) + rvRefund;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: rvRefund, reason: 'port:rendezvous:refund', counterparty: boatId });
+    }
+  }
   ch.cash = Number(ch.cash) + back;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: back, reason: 'port:sell' });
   await clearIntercepts(client, boatId);
@@ -217,6 +226,16 @@ export async function collectRun(ch, boatId, warehouseOrOpts, client, h) {
     p *= COMMISSION.PORT_INTERDICT_MULT;
   if (process.env.PORT_INTERDICT_P == null && await hasQuietPierManifest(client, ch.account_id, ch.id))
     p *= 0.85;
+  if (process.env.PORT_INTERDICT_P == null && ch.account_id) {
+    const curWeek = weekOf();
+    const hmConc = (await client.query(
+      `SELECT 1 FROM municipal_concessions
+        WHERE holder_account=$1 AND kind='harbor_master' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+        LIMIT 1`,
+      [ch.account_id, curWeek, curWeek - 1],
+    )).rows[0];
+    if (hmConc) p *= 0.85;
+  }
   const rep = await smugglerRep(client, ch.account_id);
   if (process.env.PORT_INTERDICT_P == null) {
     // TIER C: a hot sea lane draws the Coast Guard — add the lane's NOTORIETY as extra interdiction (capped),
@@ -401,19 +420,47 @@ export async function interceptRun(ch, targetBoatId, client, h) {
   return { ok: true, win: false, hospSeconds: Math.ceil(S.FAIL_HOSP_MS / 1000) };
 }
 
-// POST /v1/port/boat/:boatId/rendezvous {open} — CONSENT: flag a DOCKED boat as open to receive a mid-sea handoff
-export async function setRendezvous(ch, boatId, open, client, h) {
+// POST /v1/port/boat/:boatId/rendezvous {open, fee} — CONSENT: flag a DOCKED boat as open to receive a mid-sea handoff,
+// optionally escrowing a guaranteed buyout fee (`port_rendezvous_offers`) paid to the incoming runner on handoff.
+export async function setRendezvous(ch, boatId, open, client, h, opts = {}) {
+  if (jailed(ch)) throw new GameError('jailed', 'No radio from lockup.');
+  if (open && (safeHoused(ch) || witproActive(ch))) {
+    throw new GameError(safeHoused(ch) ? 'safe' : 'witpro', 'Surface before opening a rendezvous beacon.');
+  }
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(boat);
   if (atSea(boat)) throw new GameError('at_sea', 'She has to be docked to take a handoff.');
+  const existing = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [boatId])).rows[0];
+  const prevFee = Math.floor(Number(existing?.fee || 0));
+  if (existing) {
+    await client.query('DELETE FROM port_rendezvous_offers WHERE boat_id=$1', [boatId]);
+    if (prevFee > 0) {
+      ch.cash = Number(ch.cash) + prevFee;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: prevFee, reason: 'port:rendezvous:refund', counterparty: boatId });
+    }
+  }
+  let fee = 0;
+  if (open && opts?.fee != null && Number(opts.fee) > 0) {
+    fee = Math.floor(Number(opts.fee));
+    if (!Number.isSafeInteger(fee) || fee < 5000 || fee > 500000) {
+      throw new GameError('amount', `Rendezvous handoff bounty must run ${usd(5000)} to ${usd(500000)} (or 0 for free handoff).`);
+    }
+    if (Number(ch.cash) < fee) throw new GameError('cash', `Escrowing a ${usd(fee)} rendezvous handoff fee requires cash on hand.`);
+    ch.cash = Number(ch.cash) - fee;
+    await client.query(
+      'INSERT INTO port_rendezvous_offers (boat_id, owner_id, fee) VALUES ($1, $2, $3)',
+      [boatId, String(ch.id), fee],
+    );
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'port:rendezvous:escrow', counterparty: boatId });
+  }
   await client.query('UPDATE boats SET rendezvous=$2 WHERE id=$1', [boatId, !!open]);
-  return { ok: true, rendezvous: !!open };
+  return { ok: true, rendezvous: !!open, ...(fee > 0 ? { escrowedFee: fee } : {}), ...(prevFee > 0 && !open ? { refundedFee: prevFee } : {}) };
 }
 
 // POST /v1/port/rendezvous/:boatId {to} — offshore RENDEZVOUS: hand your active run to a partner's docked,
 // rendezvous-open boat (consent-by-listing). §10.4-neutral — the run just changes vessels; port:sale fires
-// for whoever finally collects. Use it to hand a hot cargo to a fast/clean captain, or to shake a pirate.
+// for whoever finally collects. If the partner escrowed a handoff buyout fee, it settles immediately (3% take).
 export async function rendezvous(ch, myBoatId, partnerBoatId, client, h) {
   if (jailed(ch)) throw new GameError('jailed', 'No radio from lockup.');
   if (String(myBoatId) === String(partnerBoatId)) throw new GameError('same', 'Pick another boat to take the load.');
@@ -432,20 +479,41 @@ export async function rendezvous(ch, myBoatId, partnerBoatId, client, h) {
   if (atSea(partner)) throw new GameError('partner_busy', 'The receiving boat is already out.');
   const route = portRouteOf(mine.run_route), spec = boatOf(partner.kind);
   if (effSpeed(partner, spec) < (route?.minSpeed || 0)) throw new GameError('partner_slow', `Their boat can't make ${art(route?.name)} (needs ${route?.minSpeed}+ knots).`);
+  const offer = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [partner.id])).rows[0];
+  const feeGross = Math.floor(Number(offer?.fee || 0));
+  let feeNet = 0, feeTake = 0;
+  if (offer) {
+    await client.query('DELETE FROM port_rendezvous_offers WHERE boat_id=$1', [partner.id]);
+    if (feeGross > 0) {
+      feeTake = Math.ceil(feeGross * 0.03);
+      feeNet = feeGross - feeTake;
+      ch.cash = Number(ch.cash) + feeNet;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: feeNet, reason: 'port:rendezvous:pay', counterparty: partner.id });
+      if (feeTake > 0) {
+        await h.ledger(client, { currency: 'cash', amount: -feeTake, reason: 'port:rendezvous:take', counterparty: partner.id });
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [feeTake]);
+      }
+    }
+  }
   // move the run mine → partner; free mine; consume the partner's rendezvous flag; reset both intercept slates
   await client.query('UPDATE boats SET run_until=$2, run_route=$3, run_hold=$4, run_cost=$5, run_escort=$6, rendezvous=false WHERE id=$1',
     [partner.id, mine.run_until, mine.run_route, mine.run_hold, mine.run_cost, mine.run_escort]);
   await client.query('UPDATE boats SET run_until=NULL, run_route=NULL, run_hold=0, run_cost=0, run_escort=false WHERE id=$1', [mine.id]);
   await clearIntercepts(client, mine.id);
   await clearIntercepts(client, partner.id);
-  await h.notify(client, partner.character_id, 'port_handoff', { route: mine.run_route, routeName: route?.name, hold: Number(mine.run_hold) });
-  await h.track(client, ch.account_id, 'port', { act: 'rendezvous', route: mine.run_route });
-  // `to` is a BOAT id and `route` a catalog key — neither is readable, and describe() has no
-  // character catalog and no route catalog to resolve them from, so the display names ship from
-  // here (the raw-key rule). interceptRun's own WIN branch, one function up, has sent `routeName`
-  // all along; this is the forgotten sibling.
+  await h.notify(client, partner.character_id, 'port_handoff', { route: mine.run_route, routeName: route?.name, hold: Number(mine.run_hold), feePaid: feeGross });
+  await h.track(client, ch.account_id, 'port', { act: 'rendezvous', route: mine.run_route, feeGross });
   const toName = (await client.query('SELECT name FROM characters WHERE id=$1', [partner.character_id])).rows[0]?.name || null;
-  return { ok: true, op: 'rendezvous', to: partner.id, toName, route: mine.run_route, routeName: route?.name, hold: Number(mine.run_hold) };
+  return {
+    ok: true,
+    op: 'rendezvous',
+    to: partner.id,
+    toName,
+    route: mine.run_route,
+    routeName: route?.name,
+    hold: Number(mine.run_hold),
+    ...(feeGross > 0 ? { handoffFeeGross: feeGross, handoffFeeNet: feeNet } : {}),
+  };
 }
 
 // a public run's VALUE BAND for the piracy board (never the manifest — the convoy-board rule)

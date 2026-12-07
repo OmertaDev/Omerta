@@ -11,7 +11,7 @@ const blob=value=>crypto.createHash('sha1').update(`blob ${Buffer.byteLength(val
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 const fields=['relations','columns','constraints','indexes'];
 const shape=(value,keys)=>assert.deepEqual(Object.keys(value).sort(),[...keys].sort(),'Closed complete catalog shape');
-export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'452f9b1a7fd7558eaf29cb44cb2bf297df97a8f7',sha256:'9ff4a4a2137b9f6c59b5baf654a27f8e29580b0cef0e86fa0eb6d377d71fe388'});
+export const TASK_PUZZLE_CATALOG_SOURCE=freeze({file:'schema.sql',mode:'100755',blob:'1f57463cfbc6a92664b2fd4bafc86e83d459c13a',sha256:'2e1edbc1c3fdf7ac0a403660247fe1168786b0c41ccbef65f7f36809175e92a1'});
 const counterDdl=`-- A durable crime occurrence, including failed attempts. Direct SQL prevents a
 -- stale character snapshot from clobbering it; prepared answers never bind to clocks.
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS crime_puzzle_revision BIGINT NOT NULL DEFAULT 0;
@@ -183,7 +183,137 @@ CREATE TABLE IF NOT EXISTS city_intel_claims (
   PRIMARY KEY (account_id, source_id)
 );
 `;
-export const TASK_PUZZLE_ACTUAL_TABLES=595;
+const wave7Ddl=`
+-- Wave 7: City 1.5 B2B front supply, cash municipal concessions, PvP wounds/truces, campaign wars, dynasty heirlooms, cartel supply escrows, async heists, and collateralized loan requests.
+CREATE TABLE IF NOT EXISTS business_b2b_orders (
+  id TEXT PRIMARY KEY,
+  buyer_account TEXT NOT NULL,
+  buyer_name TEXT NOT NULL,
+  district TEXT NOT NULL,
+  item_kind TEXT NOT NULL,
+  qty INTEGER NOT NULL,
+  price BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  seller_account TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS cash_auction_bids (
+  concession_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  bidder_name TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (concession_id, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS character_tactical_state (
+  actor_id TEXT PRIMARY KEY,
+  crippled_until TIMESTAMPTZ,
+  rattled_until TIMESTAMPTZ,
+  cloak_until TIMESTAMPTZ,
+  cloak_cd_until TIMESTAMPTZ,
+  wire_rig_until TIMESTAMPTZ,
+  ancestor_peak_stats INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS collateral_loan_requests (
+  id TEXT PRIMARY KEY,
+  borrower_id TEXT NOT NULL,
+  borrower_account TEXT NOT NULL,
+  borrower_name TEXT NOT NULL,
+  district TEXT NOT NULL,
+  principal BIGINT NOT NULL,
+  max_vig_bps INTEGER NOT NULL,
+  due_hours INTEGER NOT NULL DEFAULT 72,
+  collateral_car_id TEXT,
+  collateral_omr BIGINT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS convoy_contracts (
+  convoy_id TEXT PRIMARY KEY,
+  shipper_id TEXT NOT NULL,
+  cargo_kind TEXT NOT NULL DEFAULT 'goods',
+  drug_id TEXT,
+  drug_qty INTEGER NOT NULL DEFAULT 0,
+  drug_quality INTEGER NOT NULL DEFAULT 0,
+  lead_car_id TEXT,
+  escort_reward BIGINT NOT NULL DEFAULT 0,
+  escort_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dynasty_heirlooms (
+  account_id TEXT PRIMARY KEY,
+  cash_vault_annex BOOLEAN NOT NULL DEFAULT false,
+  heirloom_gun TEXT,
+  heirloom_car_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS family_policies (
+  gang_id TEXT PRIMARY KEY,
+  probation_join BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS family_war_ops (
+  war_id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'skirmish',
+  pts_a INTEGER NOT NULL DEFAULT 0,
+  pts_b INTEGER NOT NULL DEFAULT 0,
+  truce_by TEXT,
+  truce_bps INTEGER,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS feud_tribute_escrow (
+  from_account TEXT NOT NULL,
+  target_account TEXT NOT NULL,
+  tribute_cash BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (from_account, target_account)
+);
+
+CREATE TABLE IF NOT EXISTS heist_automation (
+  heist_id TEXT PRIMARY KEY,
+  auto_go BOOLEAN NOT NULL DEFAULT false,
+  ready_since TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS municipal_concessions (
+  id TEXT PRIMARY KEY,
+  week INTEGER NOT NULL,
+  district TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  holder_account TEXT,
+  holder_name TEXT,
+  winning_bid BIGINT NOT NULL DEFAULT 0,
+  closes_at TIMESTAMPTZ NOT NULL,
+  settled_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS port_rendezvous_offers (
+  boat_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  fee BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public_favors (
+  favor_id TEXT PRIMARY KEY,
+  posted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS soldier_guard_duties (
+  actor_id TEXT PRIMARY KEY,
+  soldier_id TEXT NOT NULL,
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`;
+export const TASK_PUZZLE_ACTUAL_TABLES=609;
 export function taskPuzzleCatalogSource(input){
   assert.equal(arguments.length,1);assert.equal(typeof input,'string');const current=input.replaceAll('\r\n','\n');
   assert(!current.includes('\r')&&(input===current||input===current.replaceAll('\n','\r\n')),'Whole uniform LF/CRLF only');
@@ -191,7 +321,7 @@ export function taskPuzzleCatalogSource(input){
   const predecessor=execFileSync('git',['--no-replace-objects','cat-file','blob',QUESTING_CATALOG_SOURCE.blob],{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:32e6});
   const quest=questingCatalogSource(predecessor);
   const anchor='-- ── Indexes & integrity (audit hardening) — after all tables exist ──\n';assert.equal(predecessor.split(anchor).length,2);
-  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl+wave3Ddl+wave6Ddl,'Only the reviewed complete source hunks');
+  assert.equal(current,predecessor.replace(anchor,counterDdl+anchor)+puzzleDdl+pacingDdl+overhaulDdl+wave2Ddl+wave3Ddl+wave6Ddl+wave7Ddl,'Only the reviewed complete source hunks');
   assert.equal((current.match(/^CREATE TABLE IF NOT EXISTS /gm)||[]).length,TASK_PUZZLE_ACTUAL_TABLES);
   return freeze({current,predecessor,quest,actualTables:TASK_PUZZLE_ACTUAL_TABLES,baselineTables:585,sourceOnly:true,nativeAdmission:false,priorResultsTransferred:false});
 }
@@ -214,7 +344,7 @@ const constraint=(table_name,name,type,definition,columns,flags)=>({table_name,n
 const order=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.name<b.name?-1:a.name>b.name?1:0;
 const colOrder=(a,b)=>a.table_name<b.table_name?-1:a.table_name>b.table_name?1:a.ordinal-b.ordinal;
 const extraCharCols=new Set(['crime_puzzle_revision','stim_used','stim_at','jump_at',...wave2CharCols,...wave3CharCols]);
-const overhaulTables=new Set(['agent_retainers','agent_wakeup_events','agent_webhooks','city_intel_claims','commission_ordinance_votes','gang_invites','omr_deposits','syndicate_tribute','syndicate_warrants']);
+const overhaulTables=new Set(['agent_retainers','agent_wakeup_events','agent_webhooks','business_b2b_orders','cash_auction_bids','character_tactical_state','city_intel_claims','collateral_loan_requests','commission_ordinance_votes','convoy_contracts','dynasty_heirlooms','family_policies','family_war_ops','feud_tribute_escrow','gang_invites','heist_automation','municipal_concessions','omr_deposits','port_rendezvous_offers','public_favors','soldier_guard_duties','syndicate_tribute','syndicate_warrants']);
 const extraTableCols={
   account_persistent:new Set(['ref_code','builder_name','builder_url','agent_framework','agent_policy','rico_seals','rico_cleared_season']),
   accounts:new Set(['recovery_code_hash','recovery_code_issued_at']),
@@ -263,15 +393,83 @@ const overhaulSpecs={
     ['secret_hash','text',true,null],['signing_secret','text',true,null],['topics_json','text',true,null],
     ['active','boolean',true,'true'],['created_at','timestamp with time zone',true,'now()'],
   ],
+  business_b2b_orders:[
+    ['id','text',true,null],['buyer_account','text',true,null],['buyer_name','text',true,null],
+    ['district','text',true,null],['item_kind','text',true,null],['qty','integer',true,null],
+    ['price','bigint',true,null],['status','text',true,"'open'::text"],['seller_account','text',false,null],
+    ['created_at','timestamp with time zone',true,'now()'],
+  ],
+  cash_auction_bids:[
+    ['concession_id','text',true,null],['account_id','text',true,null],['amount','bigint',true,null],
+    ['bidder_name','text',true,null],['updated_at','timestamp with time zone',true,'now()'],
+  ],
+  character_tactical_state:[
+    ['actor_id','text',true,null],['crippled_until','timestamp with time zone',false,null],
+    ['rattled_until','timestamp with time zone',false,null],['cloak_until','timestamp with time zone',false,null],
+    ['cloak_cd_until','timestamp with time zone',false,null],['wire_rig_until','timestamp with time zone',false,null],
+    ['ancestor_peak_stats','integer',true,'0'],
+  ],
   city_intel_claims:[
     ['account_id','text',true,null],['source_id','text',true,null],['claimed_at','timestamp with time zone',true,'now()'],
+  ],
+  collateral_loan_requests:[
+    ['id','text',true,null],['borrower_id','text',true,null],['borrower_account','text',true,null],
+    ['borrower_name','text',true,null],['district','text',true,null],['principal','bigint',true,null],
+    ['max_vig_bps','integer',true,null],['due_hours','integer',true,'72'],['collateral_car_id','text',false,null],
+    ['collateral_omr','bigint',true,'0'],['status','text',true,"'open'::text"],
+    ['created_at','timestamp with time zone',true,'now()'],['expires_at','timestamp with time zone',true,null],
   ],
   commission_ordinance_votes:[
     ['week','integer',true,null],['gang_id','text',true,null],['ordinance','text',true,null],
     ['standing','numeric',true,'0'],['updated_at','timestamp with time zone',true,'now()'],
   ],
+  convoy_contracts:[
+    ['convoy_id','text',true,null],['shipper_id','text',true,null],['cargo_kind','text',true,"'goods'::text"],
+    ['drug_id','text',false,null],['drug_qty','integer',true,'0'],['drug_quality','integer',true,'0'],
+    ['lead_car_id','text',false,null],['escort_reward','bigint',true,'0'],['escort_id','text',false,null],
+    ['created_at','timestamp with time zone',true,'now()'],
+  ],
+  dynasty_heirlooms:[
+    ['account_id','text',true,null],['cash_vault_annex','boolean',true,'false'],
+    ['heirloom_gun','text',false,null],['heirloom_car_id','text',false,null],
+  ],
+  family_policies:[
+    ['gang_id','text',true,null],['probation_join','boolean',true,'false'],
+    ['updated_at','timestamp with time zone',true,'now()'],
+  ],
+  family_war_ops:[
+    ['war_id','text',true,null],['mode','text',true,"'skirmish'::text"],
+    ['pts_a','integer',true,'0'],['pts_b','integer',true,'0'],
+    ['truce_by','text',false,null],['truce_bps','integer',false,null],
+    ['updated_at','timestamp with time zone',true,'now()'],
+  ],
+  feud_tribute_escrow:[
+    ['from_account','text',true,null],['target_account','text',true,null],
+    ['tribute_cash','bigint',true,null],['created_at','timestamp with time zone',true,'now()'],
+  ],
   gang_invites:[['gang_id','text',true,null],['character_id','text',true,null],['invited_at','timestamp with time zone',true,'now()']],
+  heist_automation:[
+    ['heist_id','text',true,null],['auto_go','boolean',true,'false'],
+    ['ready_since','timestamp with time zone',false,null],
+  ],
+  municipal_concessions:[
+    ['id','text',true,null],['week','integer',true,null],['district','text',true,null],
+    ['kind','text',true,null],['holder_account','text',false,null],['holder_name','text',false,null],
+    ['winning_bid','bigint',true,'0'],['closes_at','timestamp with time zone',true,null],
+    ['settled_at','timestamp with time zone',false,null],
+  ],
   omr_deposits:[['id','text',true,null],['ref','text',true,null],['account_id','text',true,null],['sender_address','text',true,null],['amount','numeric',true,'0'],['tx_hash','text',false,null],['real','boolean',true,'false'],['created_at','timestamp with time zone',true,'now()']],
+  port_rendezvous_offers:[
+    ['boat_id','text',true,null],['owner_id','text',true,null],['fee','bigint',true,'0'],
+    ['created_at','timestamp with time zone',true,'now()'],
+  ],
+  public_favors:[
+    ['favor_id','text',true,null],['posted_at','timestamp with time zone',true,'now()'],
+  ],
+  soldier_guard_duties:[
+    ['actor_id','text',true,null],['soldier_id','text',true,null],
+    ['assigned_at','timestamp with time zone',true,'now()'],
+  ],
   syndicate_tribute:[['recruiter_account','text',true,null],['pending_cash','integer',true,'0'],['lifetime_cash','integer',true,'0'],['updated_at','timestamp with time zone',true,'now()']],
   syndicate_warrants:[['id','text',true,null],['creator_account','text',true,null],['creator_name','text',true,null],['ref_code','text',true,null],['kind','text',true,null],['headline','text',true,null],['target_name','text',false,null],['created_at','timestamp with time zone',true,'now()']],
 };
@@ -294,7 +492,21 @@ function expected(version,profile,flags){
     ...overhaulSpecs.agent_retainers.map(([n,t,r,v],i)=>column('agent_retainers',n,i+1,t,r,v)),
     ...overhaulSpecs.agent_wakeup_events.map(([n,t,r,v],i)=>column('agent_wakeup_events',n,i+1,t,r,v)),
     ...overhaulSpecs.agent_webhooks.map(([n,t,r,v],i)=>column('agent_webhooks',n,i+1,t,r,v)),
+    ...overhaulSpecs.business_b2b_orders.map(([n,t,r,v],i)=>column('business_b2b_orders',n,i+1,t,r,v)),
+    ...overhaulSpecs.cash_auction_bids.map(([n,t,r,v],i)=>column('cash_auction_bids',n,i+1,t,r,v)),
+    ...overhaulSpecs.character_tactical_state.map(([n,t,r,v],i)=>column('character_tactical_state',n,i+1,t,r,v)),
     ...overhaulSpecs.city_intel_claims.map(([n,t,r,v],i)=>column('city_intel_claims',n,i+1,t,r,v)),
+    ...overhaulSpecs.collateral_loan_requests.map(([n,t,r,v],i)=>column('collateral_loan_requests',n,i+1,t,r,v)),
+    ...overhaulSpecs.convoy_contracts.map(([n,t,r,v],i)=>column('convoy_contracts',n,i+1,t,r,v)),
+    ...overhaulSpecs.dynasty_heirlooms.map(([n,t,r,v],i)=>column('dynasty_heirlooms',n,i+1,t,r,v)),
+    ...overhaulSpecs.family_policies.map(([n,t,r,v],i)=>column('family_policies',n,i+1,t,r,v)),
+    ...overhaulSpecs.family_war_ops.map(([n,t,r,v],i)=>column('family_war_ops',n,i+1,t,r,v)),
+    ...overhaulSpecs.feud_tribute_escrow.map(([n,t,r,v],i)=>column('feud_tribute_escrow',n,i+1,t,r,v)),
+    ...overhaulSpecs.heist_automation.map(([n,t,r,v],i)=>column('heist_automation',n,i+1,t,r,v)),
+    ...overhaulSpecs.municipal_concessions.map(([n,t,r,v],i)=>column('municipal_concessions',n,i+1,t,r,v)),
+    ...overhaulSpecs.port_rendezvous_offers.map(([n,t,r,v],i)=>column('port_rendezvous_offers',n,i+1,t,r,v)),
+    ...overhaulSpecs.public_favors.map(([n,t,r,v],i)=>column('public_favors',n,i+1,t,r,v)),
+    ...overhaulSpecs.soldier_guard_duties.map(([n,t,r,v],i)=>column('soldier_guard_duties',n,i+1,t,r,v)),
     column('businesses','torched_until',bizBase,'timestamp with time zone',false,null),
     column('businesses','torch_shield_until',bizBase+1,'timestamp with time zone',false,null),
     column('characters','crime_puzzle_revision',colAt('crime_puzzle_revision'),'bigint',true,'0'),
@@ -325,11 +537,25 @@ function expected(version,profile,flags){
     constraint('agent_retainers','agent_retainers_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('agent_wakeup_events','agent_wakeup_events_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('agent_webhooks','agent_webhooks_pkey','p','PRIMARY KEY (id)',['id'],flags),
+    constraint('business_b2b_orders','business_b2b_orders_pkey','p','PRIMARY KEY (id)',['id'],flags),
+    constraint('cash_auction_bids','cash_auction_bids_pkey','p','PRIMARY KEY (concession_id, account_id)',['concession_id','account_id'],flags),
+    constraint('character_tactical_state','character_tactical_state_pkey','p','PRIMARY KEY (actor_id)',['actor_id'],flags),
     constraint('city_intel_claims','city_intel_claims_pkey','p','PRIMARY KEY (account_id, source_id)',['account_id','source_id'],flags),
+    constraint('collateral_loan_requests','collateral_loan_requests_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('commission_ordinance_votes','commission_ordinance_votes_pkey','p','PRIMARY KEY (week, gang_id)',['week','gang_id'],flags),
+    constraint('convoy_contracts','convoy_contracts_pkey','p','PRIMARY KEY (convoy_id)',['convoy_id'],flags),
+    constraint('dynasty_heirlooms','dynasty_heirlooms_pkey','p','PRIMARY KEY (account_id)',['account_id'],flags),
+    constraint('family_policies','family_policies_pkey','p','PRIMARY KEY (gang_id)',['gang_id'],flags),
+    constraint('family_war_ops','family_war_ops_pkey','p','PRIMARY KEY (war_id)',['war_id'],flags),
+    constraint('feud_tribute_escrow','feud_tribute_escrow_pkey','p','PRIMARY KEY (from_account, target_account)',['from_account','target_account'],flags),
     constraint('gang_invites','gang_invites_pkey','p','PRIMARY KEY (gang_id, character_id)',['gang_id','character_id'],flags),
+    constraint('heist_automation','heist_automation_pkey','p','PRIMARY KEY (heist_id)',['heist_id'],flags),
+    constraint('municipal_concessions','municipal_concessions_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('omr_deposits','omr_deposits_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('omr_deposits','omr_deposits_ref_key','u','UNIQUE (ref)',['ref'],flags),
+    constraint('port_rendezvous_offers','port_rendezvous_offers_pkey','p','PRIMARY KEY (boat_id)',['boat_id'],flags),
+    constraint('public_favors','public_favors_pkey','p','PRIMARY KEY (favor_id)',['favor_id'],flags),
+    constraint('soldier_guard_duties','soldier_guard_duties_pkey','p','PRIMARY KEY (actor_id)',['actor_id'],flags),
     constraint('syndicate_tribute','syndicate_tribute_pkey','p','PRIMARY KEY (recruiter_account)',['recruiter_account'],flags),
     constraint('syndicate_warrants','syndicate_warrants_pkey','p','PRIMARY KEY (id)',['id'],flags),
     constraint('task_puzzles','task_puzzles_pkey','p','PRIMARY KEY (id)',['id'],flags),
@@ -347,11 +573,25 @@ function expected(version,profile,flags){
     idx('agent_wakeup_events','ix_agent_wakeup_events_at','created_at, id',false,false),
     idx('agent_webhooks','agent_webhooks_pkey','id',true,true),
     idx('agent_webhooks','ix_agent_webhooks_account','account_id, active',false,false),
+    idx('business_b2b_orders','business_b2b_orders_pkey','id',true,true),
+    idx('cash_auction_bids','cash_auction_bids_pkey','concession_id, account_id',true,true),
+    idx('character_tactical_state','character_tactical_state_pkey','actor_id',true,true),
     idx('city_intel_claims','city_intel_claims_pkey','account_id, source_id',true,true),
+    idx('collateral_loan_requests','collateral_loan_requests_pkey','id',true,true),
     idx('commission_ordinance_votes','commission_ordinance_votes_pkey','week, gang_id',true,true),
+    idx('convoy_contracts','convoy_contracts_pkey','convoy_id',true,true),
+    idx('dynasty_heirlooms','dynasty_heirlooms_pkey','account_id',true,true),
+    idx('family_policies','family_policies_pkey','gang_id',true,true),
+    idx('family_war_ops','family_war_ops_pkey','war_id',true,true),
+    idx('feud_tribute_escrow','feud_tribute_escrow_pkey','from_account, target_account',true,true),
     idx('gang_invites','gang_invites_pkey','gang_id, character_id',true,true),
+    idx('heist_automation','heist_automation_pkey','heist_id',true,true),
+    idx('municipal_concessions','municipal_concessions_pkey','id',true,true),
     idx('omr_deposits','omr_deposits_pkey','id',true,true),
     idx('omr_deposits','omr_deposits_ref_key','ref',true,false),
+    idx('port_rendezvous_offers','port_rendezvous_offers_pkey','boat_id',true,true),
+    idx('public_favors','public_favors_pkey','favor_id',true,true),
+    idx('soldier_guard_duties','soldier_guard_duties_pkey','actor_id',true,true),
     idx('syndicate_tribute','syndicate_tribute_pkey','recruiter_account',true,true),
     idx('syndicate_warrants','ix_syndicate_warrants_creator','creator_account',false,false),
     idx('syndicate_warrants','syndicate_warrants_pkey','id',true,true),
@@ -363,10 +603,24 @@ function expected(version,profile,flags){
     {name:'agent_retainers',kind:'r',persistence:'p'},
     {name:'agent_wakeup_events',kind:'r',persistence:'p'},
     {name:'agent_webhooks',kind:'r',persistence:'p'},
+    {name:'business_b2b_orders',kind:'r',persistence:'p'},
+    {name:'cash_auction_bids',kind:'r',persistence:'p'},
+    {name:'character_tactical_state',kind:'r',persistence:'p'},
     {name:'city_intel_claims',kind:'r',persistence:'p'},
+    {name:'collateral_loan_requests',kind:'r',persistence:'p'},
     {name:'commission_ordinance_votes',kind:'r',persistence:'p'},
+    {name:'convoy_contracts',kind:'r',persistence:'p'},
+    {name:'dynasty_heirlooms',kind:'r',persistence:'p'},
+    {name:'family_policies',kind:'r',persistence:'p'},
+    {name:'family_war_ops',kind:'r',persistence:'p'},
+    {name:'feud_tribute_escrow',kind:'r',persistence:'p'},
     {name:'gang_invites',kind:'r',persistence:'p'},
+    {name:'heist_automation',kind:'r',persistence:'p'},
+    {name:'municipal_concessions',kind:'r',persistence:'p'},
     {name:'omr_deposits',kind:'r',persistence:'p'},
+    {name:'port_rendezvous_offers',kind:'r',persistence:'p'},
+    {name:'public_favors',kind:'r',persistence:'p'},
+    {name:'soldier_guard_duties',kind:'r',persistence:'p'},
     {name:'syndicate_tribute',kind:'r',persistence:'p'},
     {name:'syndicate_warrants',kind:'r',persistence:'p'},
     {name:'task_puzzles',kind:'r',persistence:'p'},

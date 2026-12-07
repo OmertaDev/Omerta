@@ -8,22 +8,33 @@
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.js';
 import { GameError, assertStreetActor, bus } from './game.js';
-import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait } from './rules.js';
+import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.js';
+import { canFieldCommand, recordInfrastructureWarPoints } from './social/shared.js';
 
-const canCommand = (h) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
+const canCommand = (h) => canFieldCommand(h);
 
 // the operation's hourly rate = the tier's base × the TYPE's income tilt (step three)
 const ratePerHr = (racket) => (territoryTierOf(racket.tier)?.incomePerHr || 0) * territoryTypeOf(racket.kind).incomeMult;
 
 // STEP FIVE — a specialist's passive fortitude bonus (from the effStat snapshot at assign), and the
 // net scrutiny growth-rate net of a specialist's resistance. All defensive/risk — no §10.4.
-const specFort = (r) => r.specialist ? Math.floor(Number(r.spec_power || 0) / CONSTANTS.SPECIALIST_FORT_DIV) : 0;
+// Wave 7: a jailed, hospitalized, safehoused, or witpro-hidden specialist provides no live cover.
+async function specialistLive(client, r) {
+  if (!r?.specialist) return false;
+  const c = (await client.query(
+    'SELECT alive, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id=$1',
+    [r.specialist],
+  )).rows[0];
+  if (!c || !c.alive) return false;
+  return !jailed(c) && !hospitalized(c) && !safeHoused(c) && !witproActive(c);
+}
+const specFort = (r, specActive = true) => (r.specialist && specActive) ? Math.floor(Number(r.spec_power || 0) / CONSTANTS.SPECIALIST_FORT_DIV) : 0;
 // `heatMult` is what the family brings to the Bureau's pace: THE ROSTER's Caporegime (an operations
 // man in the chair has them building the file more slowly) × THE CHARTER (the Fixers know people).
 // It scales the GROWTH only — the decay is the family's own patience and is not theirs to speed up —
 // and it is 1 for a family with an empty chair and no charter, so nothing existing changes.
-const scrutinyNet = (r, heatMult = 1) => {
-  const mult = r.specialist ? CONSTANTS.SPECIALIST_SCRUTINY_MULT : 1;
+const scrutinyNet = (r, heatMult = 1, specActive = true) => {
+  const mult = (r.specialist && specActive) ? CONSTANTS.SPECIALIST_SCRUTINY_MULT : 1;
   return territoryTypeOf(r.kind).scrutinyPerHr * mult * heatMult - CONSTANTS.TERRITORY_SCRUTINY_DECAY_HR;
 };
 // the two family-wide multipliers, computed ONCE per call and read the same way by the till and by
@@ -71,8 +82,8 @@ const isCold = (racket, now = Date.now()) =>
 // STEP THREE — the BUREAU CRACKDOWN (the business-scrutiny pattern for a GANG operation). Scrutiny
 // GROWS from operating a hot type (net of the decay) — a `numbers` op (scrutinyPerHr 0 < decay) never
 // heats up, `smuggling` climbs fast. Effective (current) scrutiny, clamped:
-function decayedScrutiny(r, now = Date.now(), heatMult = 1) {
-  const net = scrutinyNet(r, heatMult); // step five: a specialist's resistance folds into the rate
+function decayedScrutiny(r, now = Date.now(), heatMult = 1, specActive = true) {
+  const net = scrutinyNet(r, heatMult, specActive); // step five: a live specialist's resistance folds into the rate
   const hrs = Math.max(0, now - scrutinyStartMs(r)) / 3600000; // …and a ghost window skips its hours entirely
   return Math.max(0, Math.min(CONSTANTS.TERRITORY_SCRUTINY_CAP, Number(r.scrutiny) + net * hrs));
 }
@@ -85,7 +96,8 @@ function decayedScrutiny(r, now = Date.now(), heatMult = 1) {
 // the fine clamp). TERRITORY_RAID_P pins the roll for tests (the BUSINESS_RAID_P precedent).
 async function resolveTerritoryRaid(r, treasury, client, h, gangId, actorId, heatMult = 1) {
   const now = Date.now();
-  const net = scrutinyNet(r, heatMult); // step five: a specialist dropping net ≤ 0 means no crackdown
+  const specActive = await specialistLive(client, r);
+  const net = scrutinyNet(r, heatMult, specActive); // step five: a specialist dropping net ≤ 0 means no crackdown
   const stored = Number(r.scrutiny);
   // …and a ghost window contributes zero hours (start clock at max(scrutiny_at, op_ghost_until)), so
   // during it hrs=0 → no above-threshold time → the roll below can't fire; after it, only post-window time counts
@@ -151,6 +163,7 @@ export async function upgradeRacket(ch, districtId, client, h) {
   // (red-team R3, D2 parity) upgrading BANKS the pending income at line ~144 — the income-realizing act
   // collectTerritory gates. A safehoused (untargetable) boss must not run the family's economy from cover.
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the rackets from a safehouse — the take waits.");
+  if (witproActive(ch)) throw new GameError('witpro', "You can't run the rackets from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation there to upgrade.');
@@ -194,6 +207,8 @@ export async function collectTerritory(ch, client, h) {
   // BALANCE D2 — shield, not bunker: walking the district to collect is an exposed act
   if (safeHoused(ch))
     throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
+  if (witproActive(ch))
+    throw new GameError('witpro', 'Witness protection cuts off the street — collection waits until you surface.');
   const g = (await client.query('SELECT treasury, charter FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const rackets = (await client.query('SELECT * FROM territory_rackets WHERE owner_gang=$1 FOR UPDATE', [h.owned.gangId])).rows;
   let total = 0, cold = 0, fines = 0; const raids = [];
@@ -305,7 +320,7 @@ export async function raidRivalRacket(ch, districtId, client, h) {
   // you must travel to and expose yourself at the target's district) — red-team: the client always said so,
   // the server didn't enforce it, letting a raid launch from anywhere.
   if (ch.loc !== districtId) throw new GameError('district', "You have to be on their block to muscle in.", { district: districtId });
-  assertStreetActor(ch, { witpro: false, hospCode: 'hospitalized', msgs: {
+  assertStreetActor(ch, { hospCode: 'hospitalized', msgs: {
     jailed: 'Not from lockup.',
     hosp: "You're in no shape for muscle work.",
     safe: "You can't run a raid from a safehouse." } });  // P1.3
@@ -322,7 +337,8 @@ export async function raidRivalRacket(ch, districtId, client, h) {
   const pending = accrued(r);
   if (pending <= 0) throw new GameError('nothing', "There's nothing in the till to grab right now.");
   const eff = Number(ch.muscle) + Number(ch.cunning) / 2;
-  const effFort = Number(r.fortitude) + specFort(r); // step five: a specialist stiffens the defense on top of bought fortitude
+  const specActive = await specialistLive(client, r);
+  const effFort = Number(r.fortitude) + specFort(r, specActive); // step five: a live specialist stiffens the defense on top of bought fortitude
   const p = Math.max(CONSTANTS.TERRITORY_RIVAL_MIN_P, Math.min(CONSTANTS.TERRITORY_RIVAL_MAX_P,
     CONSTANTS.TERRITORY_RIVAL_BASE_P + (eff - 30) / CONSTANTS.TERRITORY_RIVAL_STAT_SCALE - effFort * CONSTANTS.TERRITORY_RIVAL_FORT_DEF));
   const pEff = process.env.TERRITORY_RIVAL_RAID_P != null ? Number(process.env.TERRITORY_RIVAL_RAID_P) : p; // TEST-ONLY roll knob
@@ -355,6 +371,7 @@ export async function raidRivalRacket(ch, districtId, client, h) {
   await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [h.owned.gangId, cut]);
   await h.ledger(client, { currency: 'cash', amount: cut, reason: 'territory:muscle', counterparty: h.owned.gangId });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + cut;
+  await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2);
   bus.emit(`gang:${r.owner_gang}`, { type: 'racket_raided', district: districtId, lost: cut });
   await h.track(client, ch.account_id, 'territory_raid', { district: districtId, win: true, cut });
   return { ok: true, op: 'racket', district: districtId, win: true, cut,
@@ -472,15 +489,22 @@ export async function territoryOf(pool, gangId) {
   // board already got wrong would have widened that, so both are mirrored properly now.
   const g = (await pool.query('SELECT charter FROM gangs WHERE id=$1', [gangId])).rows[0];
   const { heatMult, padMult } = await familyMults(pool, gangId, g?.charter);
+  const specLiveMap = {};
+  for (const r of rows) {
+    if (r.specialist && !(r.specialist in specLiveMap)) {
+      specLiveMap[r.specialist] = await specialistLive(pool, r);
+    }
+  }
   return rows.map((r) => {
     const t = territoryTierOf(r.tier);
     const type = territoryTypeOf(r.kind);
+    const specActive = r.specialist ? !!specLiveMap[r.specialist] : false;
     // THE LADDER, published. The tier ladder had no client control at all — `fortify` was priced on
     // the card and `upgrade` reachable only through the raw API deck, so a family that established
     // at tier 1 had no way in the game to climb. A priced button needs the price from the SAME
     // ladder `upgradeRacket` charges from, or the card and the till disagree the day a rung moves.
     const nx = territoryTierOf(Number(r.tier) + 1);
-    const scr = decayedScrutiny(r, Date.now(), heatMult);
+    const scr = decayedScrutiny(r, Date.now(), heatMult, specActive);
     return { district: r.district_id, tier: Number(r.tier), kind: type.id, typeName: type.name,
       name: `${t?.name || '—'} ${type.name}`, incomePerHr: Math.floor((t?.incomePerHr || 0) * type.incomeMult), pending: accrued(r),
       // recurring sinks ("the pad"): the hourly rate, what's owed from the treasury, and cold?
@@ -495,7 +519,7 @@ export async function territoryOf(pool, gangId) {
         incomePerHr: Math.floor(nx.incomePerHr * type.incomeMult) } : null,
       raidCdSeconds: r.raid_cd_until ? Math.max(0, Math.ceil((new Date(r.raid_cd_until) - Date.now()) / 1000)) : 0,
       // step five — the crew: the assigned specialist (+ their fortitude bonus) and the special-op cooldown
-      specialist: r.specialist || null, specFortBonus: specFort(r),
+      specialist: r.specialist || null, specialistActive: specActive, specFortBonus: specFort(r, specActive),
       opId: r.kind === 'protection' ? 'show_of_force' : r.kind === 'smuggling' ? 'ghost_route' : 'cook_books',
       opReady: !!r.specialist && !(r.op_at && Date.now() - new Date(r.op_at).getTime() < CONSTANTS.TERRITORY_OP_CD_MS),
       opCdSeconds: r.op_at ? Math.max(0, Math.ceil((new Date(r.op_at).getTime() + CONSTANTS.TERRITORY_OP_CD_MS - Date.now()) / 1000)) : 0,
@@ -530,20 +554,20 @@ export function territoryAvailability(ch, h = {}, board = {}) {
   const own = board.own || [];
   const command = canCommand(h);
   const treasury = Number(owned.gang?.treasury || 0);
-  const canCollect = !safeHoused(ch) && own.some((racket) => !racket.cold && Number(racket.pending || 0) > 0);
+  const canCollect = !safeHoused(ch) && !witproActive(ch) && own.some((racket) => !racket.cold && Number(racket.pending || 0) > 0);
   const canUpkeep = command && own.some((racket) => Number(racket.upkeepOwed || 0) > 0
     && treasury >= Number(racket.upkeepOwed));
   const occupied = new Set(own.map((racket) => racket.district));
   const canEstablish = command && treasury >= Number(TERRITORY_RACKETS[0]?.cost || Infinity)
     && (owned.held || []).some((district) => !occupied.has(district));
-  const canUpgrade = command && !jailed(ch) && !safeHoused(ch) && own.some((racket) => !racket.cold
+  const canUpgrade = command && !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && own.some((racket) => !racket.cold
     && racket.nextTier && treasury >= Number(racket.nextTier.cost));
   const canFortify = command && own.some((racket) => racket.fortCost != null
     && treasury >= Number(racket.fortCost));
   const canOperate = command && own.some((racket) => racket.opReady);
   const canUnassign = command && own.some((racket) => !!racket.specialist);
   const rival = board.rival;
-  const canRaid = !!rival && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)
+  const canRaid = !!rival && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
     && levelOf(Number(ch.respect)) >= CONSTANTS.TERRITORY_RIVAL_MIN_LVL
     && Number(ch.energy || 0) >= CONSTANTS.TERRITORY_RIVAL_ENERGY
     && Number(rival.pending || 0) > 0 && Number(rival.raidCdSeconds || 0) <= 0;
@@ -551,7 +575,7 @@ export function territoryAvailability(ch, h = {}, board = {}) {
     || canOperate || canUnassign || canRaid;
   return {
     ready,
-    blocker: ready ? null : (jailed(ch) || hospitalized(ch) || safeHoused(ch)) ? 'status' : 'resource',
+    blocker: ready ? null : (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) ? 'status' : 'resource',
     canCollect, canUpkeep, canEstablish, canUpgrade, canFortify, canOperate, canUnassign, canRaid,
     raidDistrict: canRaid ? rival.district : null,
   };
@@ -563,4 +587,27 @@ export function territoryAvailability(ch, h = {}, board = {}) {
 export async function territorySyndicate(pool, gangId) {
   const rows = (await pool.query('SELECT kind FROM territory_rackets WHERE owner_gang=$1', [gangId])).rows;
   return { syndicate: syndicateOf(rows), syndicateMin: TERRITORY_SYNDICATE_MIN, types: TERRITORY_TYPES };
+}
+
+// Wave 7 — District Racket Turf Aura: an active (non-cold) family racket on a district
+// buffs personal fronts and convoys operated in that district by family members.
+export async function activeDistrictRacketAura(client, gangId, districtId) {
+  const none = { active: false, kind: null, tier: 0, frontDefBonus: 0, scrutinyMult: 1, upkeepMult: 1, convoyFeeMult: 1, incomeMult: 1 };
+  if (!gangId || !districtId) return none;
+  const r = (await client.query(
+    'SELECT * FROM territory_rackets WHERE district_id=$1 AND owner_gang=$2',
+    [districtId, gangId],
+  )).rows[0];
+  if (!r || isCold(r)) return none;
+  const tier = Math.max(1, Number(r.tier) || 1);
+  if (r.kind === 'protection') {
+    return { ...none, active: true, kind: 'protection', tier, frontDefBonus: 10 + 3 * tier };
+  }
+  if (r.kind === 'numbers') {
+    return { ...none, active: true, kind: 'numbers', tier, scrutinyMult: 0.85, upkeepMult: 0.92 };
+  }
+  if (r.kind === 'smuggling') {
+    return { ...none, active: true, kind: 'smuggling', tier, convoyFeeMult: 0.75, incomeMult: 1.05 };
+  }
+  return { ...none, active: true, kind: r.kind, name: territoryTypeOf(r.kind).name, tier };
 }

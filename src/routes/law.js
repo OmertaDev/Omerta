@@ -24,6 +24,8 @@ export function register(app, { pool, auth }) {
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Law.demandTrial(ch, client, h)));
     app.post('/v1/law/witpro', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Law.enterWitpro(ch, client, h)));
+    app.post('/v1/law/witpro/break', { preHandler: auth }, async (req) =>
+      G.withCharacter(pool, req.user.sub, (ch, client) => Law.breakWitpro(ch, client)));
     // the flip is two-party — you name a rival, seeding THEIR case. Look up the target, lock both.
     app.post('/v1/law/flip/:targetId', { preHandler: auth }, async (req) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch, victim, client, h) => Law.flip(ch, victim, client, h), { requireKnown: true }));

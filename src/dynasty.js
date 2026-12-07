@@ -10,7 +10,7 @@
 // mutated by plain row-locked UPDATE/INSERT — the account rows themselves are never a second lock,
 // so no AB-BA surface (the feud_peace_offers precedent).
 import { GameError, bus, notify } from './game.js';
-import { MARRIAGE, usd } from './rules.js';
+import { MARRIAGE, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.js';
 import { bumpHonor, isMadDog } from './honor.js';
 
 const pair = (a, b) => [a, b].sort();
@@ -103,6 +103,26 @@ export async function acceptMarriage(ch, fromAccountId, client, h) {
   await client.query(
     'DELETE FROM vendettas WHERE (avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1)',
     [ch.account_id, fromAccountId]);
+  const escRows = (await client.query(
+    `SELECT from_account, tribute_cash FROM feud_tribute_escrow
+      WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)
+      ORDER BY from_account, target_account FOR UPDATE`,
+    [ch.account_id, fromAccountId],
+  )).rows;
+  for (const row of escRows) {
+    const amt = Number(row.tribute_cash || 0);
+    if (amt <= 0) continue;
+    if (row.from_account === ch.account_id) {
+      ch.cash = Number(ch.cash) + amt;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: amt, reason: 'feud:refund' });
+    } else {
+      await h.ledger(client, { currency: 'cash', amount: -amt, reason: 'feud:forfeit' });
+    }
+  }
+  await client.query(
+    'DELETE FROM feud_tribute_escrow WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)',
+    [ch.account_id, fromAccountId],
+  );
   await client.query(
     'DELETE FROM feud_peace_offers WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)',
     [ch.account_id, fromAccountId]);
@@ -272,4 +292,107 @@ export async function dynastyBoard(ch, client, { limit } = {}) {
     costs: { propose: MARRIAGE.PROPOSE_COST, accept: MARRIAGE.ACCEPT_COST, consigliere: MARRIAGE.CONSIGLIERE_COST },
     ...(bounded ? { truncated } : {}),
   };
+}
+
+export const VAULT_ANNEX_CASH_COST = 5_000_000;
+
+export async function marriedPartnerAccount(client, accountId) {
+  const m = await marriageOf(client, accountId);
+  if (!m) return null;
+  return m.account_a === accountId ? m.account_b : m.account_a;
+}
+
+export async function activeDynastyConsigliereOf(client, accountId) {
+  const c = (await client.query(
+    'SELECT adviser_account FROM consiglieri WHERE dynasty_account=$1 AND accepted',
+    [accountId],
+  )).rows[0];
+  if (!c) return null;
+  const adv = (await client.query(
+    `SELECT id, name, account_id FROM characters WHERE account_id=$1 AND alive
+       AND (jail_until IS NULL OR jail_until <= now())
+       AND (witpro_until IS NULL OR witpro_until <= now())`,
+    [c.adviser_account],
+  )).rows[0];
+  return adv || null;
+}
+
+export async function heirloomVaultStatus(client, accountId) {
+  const hl = (await client.query('SELECT * FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0] || null;
+  const est = (await client.query('SELECT features FROM estates WHERE account_id=$1', [accountId])).rows[0];
+  const ef = String(est?.features || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((f) => f === 'vault' || f === 'trophy_room');
+  const unlocked = Boolean(hl?.cash_vault_annex || ef.length > 0);
+  return {
+    unlocked,
+    cashVaultAnnex: Boolean(hl?.cash_vault_annex),
+    estateFeatures: ef,
+    annexCost: VAULT_ANNEX_CASH_COST,
+    heirloomGun: hl?.heirloom_gun || null,
+    heirloomCarId: hl?.heirloom_car_id || null,
+  };
+}
+
+export async function buyVaultAnnex(ch, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot commission a family vault from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Cannot commission a family vault from a safehouse.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot commission a family vault under marshal protection.');
+  const cur = (await client.query('SELECT cash_vault_annex FROM dynasty_heirlooms WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
+  if (cur?.cash_vault_annex) throw new GameError('done', 'Your house already built the Family Vault Annex.');
+  if (Number(ch.cash) < VAULT_ANNEX_CASH_COST) {
+    throw new GameError('cash', `The Family Vault Annex costs ${usd(VAULT_ANNEX_CASH_COST)} in game cash.`);
+  }
+  ch.cash = Number(ch.cash) - VAULT_ANNEX_CASH_COST;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -VAULT_ANNEX_CASH_COST, reason: 'vault:annex' });
+  await client.query(
+    `INSERT INTO dynasty_heirlooms (account_id, cash_vault_annex) VALUES ($1, true)
+     ON CONFLICT (account_id) DO UPDATE SET cash_vault_annex = true`,
+    [ch.account_id],
+  );
+  return { ok: true, vaultAnnex: true, cost: VAULT_ANNEX_CASH_COST };
+}
+
+export async function setHeirlooms(ch, body, client, h) {
+  const status = await heirloomVaultStatus(client, ch.account_id);
+  if (!status.unlocked) {
+    throw new GameError('locked', `Unlock the Estate Vault, Trophy Room, or the ${usd(VAULT_ANNEX_CASH_COST)} Family Vault Annex first.`);
+  }
+  let nextGun = status.heirloomGun;
+  let nextCar = status.heirloomCarId;
+  if (body && Object.hasOwn(body, 'gunId')) {
+    if (!body.gunId) {
+      nextGun = null;
+    } else {
+      const gid = String(body.gunId).trim();
+      if (!gunObjOf(gid) || !(h.owned.guns || []).includes(gid)) {
+        throw new GameError('no_gun', 'You can only lock an owned gun into the heirloom vault.');
+      }
+      nextGun = gid;
+    }
+  }
+  if (body && Object.hasOwn(body, 'carId')) {
+    if (!body.carId) {
+      nextCar = null;
+    } else {
+      const cid = String(body.carId).trim();
+      const car = (await client.query(
+        'SELECT id, listed, pledged, minted_onchain, race_limit, pink_slip FROM cars WHERE id=$1 AND character_id=$2',
+        [cid, ch.id],
+      )).rows[0];
+      if (!car || car.minted_onchain) throw new GameError('no_car', 'Pick an in-play garage car you own.');
+      if (car.listed || car.pledged || car.race_limit != null || car.pink_slip) {
+        throw new GameError('encumbered', 'Clear market, loan, and strip commitments before vaulting a car.');
+      }
+      nextCar = String(car.id);
+    }
+  }
+  await client.query(
+    `INSERT INTO dynasty_heirlooms (account_id, cash_vault_annex, heirloom_gun, heirloom_car_id)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (account_id) DO UPDATE SET heirloom_gun = EXCLUDED.heirloom_gun, heirloom_car_id = EXCLUDED.heirloom_car_id`,
+    [ch.account_id, status.cashVaultAnnex, nextGun, nextCar],
+  );
+  return { ok: true, op: 'heirlooms_set', heirloomGun: nextGun, heirloomCarId: nextCar };
 }

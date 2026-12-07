@@ -63,6 +63,19 @@ export async function upgradeLab(ch, client, h) {
   return { ok: true, lab: next.id, name: next.name, cap: next.cap, cost: next.cost, omr: next.omr || 0 };
 }
 
+async function hasSmuggledPrecursors(client, accountId) {
+  if (!accountId) return false;
+  const row = (await client.query(
+    `SELECT 1 FROM telemetry
+      WHERE account_id=$1
+        AND ((event='port' AND props LIKE '%"act":"precursors"%')
+          OR (event='market_buy' AND props LIKE '%"kind":"precursor"%'))
+      LIMIT 1`,
+    [accountId],
+  )).rows[0];
+  return !!row;
+}
+
 // ── COOK (§7.10): rank-gated, batch cap by kitchen, 1 📦/20 units, prod = demo×12 ──
 export async function cook(ch, drugId, qty, client, h) {
   const k = kitchenOf(ch.lab);
@@ -87,15 +100,17 @@ export async function cook(ch, drugId, qty, client, h) {
   // is still nerve-bounded at the corner, so the sim-signed deal curve is untouched
   const tierCookScale = ({ bathtub: 4 / 12, cellar: 6 / 12, basement: 8 / 12, facility: 10 / 12, cathedral: 1 })[k.id] ?? 1;
   const doneAt = new Date(Date.now() + Math.max(60000, Math.round(k.mins * CONSTANTS.COOK_MULT * tierCookScale * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000)); // tier-scaled cook clock (40m Bathtub → 9h Cathedral)
+  const smuggledBonus = await hasSmuggledPrecursors(client, ch.account_id);
+  const batchQty = smuggledBonus ? Math.ceil(n * 1.15) : n;
   const id = uid();
   await client.query('INSERT INTO batches (id, character_id, drug_id, qty, done_at) VALUES ($1,$2,$3,$4,$5)',
-    [id, ch.id, drugId, n, doneAt]);
-  h.owned.batch = { id, character_id: ch.id, drug_id: drugId, qty: n, done_at: doneAt };
+    [id, ch.id, drugId, batchQty, doneAt]);
+  h.owned.batch = { id, character_id: ch.id, drug_id: drugId, qty: batchQty, done_at: doneAt };
   await logCollect(client, ch.account_id, 'drugs', drugId); // THE COLLECTION — first cook of each line
   // `op` names the SYSTEM, and the drug rides along because the line has nothing else to name what
   // is on the burner. `crates` is the second currency this action debits (the only other one that
   // does is the armory), so a receipt that omits it under-reports what the cook actually cost.
-  return { ok: true, op: 'cook', drug: drugId, name: d.name, qty: n, crates, readyAt: doneAt };
+  return { ok: true, op: 'cook', drug: drugId, name: d.name, qty: batchQty, crates, readyAt: doneAt, ...(smuggledBonus ? { smuggledPrecursorBonus: true } : {}) };
 }
 
 // ── COLLECT (§7.10): fire roll first, then quality; stash merges weighted-average ──
@@ -116,9 +131,11 @@ export async function collect(ch, client, h) {
   }
   const cunning = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
   // LAB MODULE (Tier-4) — the Purity Rig lifts the quality floor
-  const q = Math.min(1.6, Math.max(0.6,
+  const smuggledBonus = await hasSmuggledPrecursors(client, ch.account_id);
+  const rawQ = Math.min(1.6, Math.max(0.6,
     0.7 + cunning * 0.004 + k.q + Number(ch.lab_purity || 0) * KITCHEN.MODULES.purity.step
     + pathAdd(ch, 'cookQuality') + (Math.random() * 0.2 - 0.1))); // PATHS v2 (kitchen keeps its exact +0.15)
+  const q = smuggledBonus ? Math.min(1.8, rawQ * 1.15) : rawQ;
   const cur = h.owned.stash.find((s) => s.drug_id === b.drug_id);
   if (cur) {
     const total = Number(cur.qty) + Number(b.qty);

@@ -722,73 +722,84 @@ export async function resolveFuturity(client, futurityId) {
     await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [b.bettor_char, Number(b.amount)]);
     await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: Number(b.amount), reason: 'casino:futurity:refund', counterparty: futurityId });
   };
-  if (live.length < CASINO.FUTURITY.MIN_RUNNERS) { // the card didn't fill — scrap it, refund every LIVE bet, burn the dead
+  if (live.length >= CASINO.FUTURITY.MIN_RUNNERS) {
+    // race: snapshotted form + rand(0,VARIANCE) each; rank DESC (the best animal wins, the going is fickle)
+    const ranked = live.map((r) => ({ ...r, score: Number(r.form) + rand(0, CASINO.FUTURITY.VARIANCE) })).sort((a, b) => b.score - a.score);
+    const winner = ranked[0];
+    // status: the winner's record + the owner LEGEND (account-level, survives death — the sweepTrackEntries pattern).
+    // LOCK ORDER: account_persistent BEFORE racers — every player-side racer action holds account_persistent[owner]
+    // (via withCharacter) then locks the racers row (account → racer); mirror that here so resolve can't AB-BA a
+    // concurrent train/circuit/match on the winner's animal.
+    await client.query('SELECT 1 FROM account_persistent WHERE account_id=(SELECT account_id FROM characters WHERE id=$1) FOR UPDATE', [winner.character_id]);
+    const rr = (await client.query('SELECT wins FROM racers WHERE id=$1 FOR UPDATE', [winner.racer_id])).rows[0]; // may be gone (bred/sold) — the win still counts for the owner legend
+    if (rr) await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [winner.racer_id, Number(rr.wins) + 1]);
+    await client.query('UPDATE account_persistent SET racer_wins = racer_wins + 1 WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)', [winner.character_id]);
+    for (let i = 0; i < ranked.length; i++)
+      await client.query('UPDATE futurity_runners SET place=$3 WHERE futurity_id=$1 AND racer_id=$2', [futurityId, ranked[i].racer_id, i + 1]);
+    // ── the SPECTATOR pot (a CASH parimutuel) ──
+    const winBets = [], loseBets = [];
     for (const b of bets) {
-      if (b.alive) await refundBet(b);
-      else await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'casino:futurity:death', counterparty: futurityId });
+      if (!b.alive) { await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'casino:futurity:death', counterparty: futurityId }); continue; } // dead bettor's escrow burns
+      if (!runningIds.has(b.racer_id)) { await refundBet(b); continue; } // backed a scratched runner → refund
+      if (b.racer_id === winner.racer_id) winBets.push(b); else loseBets.push(b);
     }
-    await client.query("UPDATE futurities SET status='scrapped' WHERE id=$1", [futurityId]);
+    const totalWin = winBets.reduce((a, b) => a + Number(b.amount), 0);
+    const totalLose = loseBets.reduce((a, b) => a + Number(b.amount), 0);
+    let purse = 0, houseCut = 0;
+    if (totalWin === 0) { // no action on the winner — refund every remaining live bet (the one-sided book)
+      for (const b of loseBets) await refundBet(b);
+    } else {
+      const rake = Math.floor(totalLose * CASINO.FUTURITY.RAKE_BPS / 10000);
+      const ownerAlive = winner.alive;
+      purse = ownerAlive ? Math.floor(rake / 2) : 0;   // the winning owner's cut (from the rake) — only if alive
+      houseCut = rake - purse;                          // → half street-tax buyback, half burns
+      const distributable = totalLose - rake;           // the losing pot, net of vig, split pro-rata among winners
+      let handedOut = 0;
+      for (let i = 0; i < winBets.length; i++) {
+        const b = winBets[i];
+        const share = i === winBets.length - 1 ? distributable - handedOut : Math.floor(distributable * Number(b.amount) / totalWin);
+        handedOut += share;
+        const payout = Number(b.amount) + share;        // stake back + pro-rata cut of the losers
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [b.bettor_char, payout]);
+        await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: payout, reason: 'casino:futurity:win', counterparty: futurityId });
+        await notify(client, b.bettor_char, 'event_result', { kind: 'futurity', icon: '🎠', headline: `${winner.racer_name} wins the Futurity`, outcome: 'won', stake: Number(b.amount), payout });
+      }
+      for (const b of loseBets) await notify(client, b.bettor_char, 'event_result', { kind: 'futurity', icon: '🎠', headline: `${winner.racer_name} wins the Futurity`, outcome: 'lost', stake: Number(b.amount), payout: 0 });
+      if (purse > 0) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [winner.character_id, purse]);
+        await ledger(client, { characterId: winner.character_id, currency: 'cash', amount: purse, reason: 'casino:futurity:purse', counterparty: futurityId });
+      }
+      if (houseCut > 0) {
+        await ledger(client, { currency: 'cash', amount: -houseCut, reason: 'casino:futurity:take', counterparty: futurityId });
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(houseCut / 2)]); // half → the buyback, half burns
+      }
+    }
+    await client.query("UPDATE futurities SET status='resolved', winner_racer=$2 WHERE id=$1", [futurityId, winner.racer_id]);
     await clearCurrent();
-    return { futurity: futurityId, scrapped: true, runners: live.length };
+    await rngLog(client, winner.character_id, `casino:futurity:${futurityId}`, winner.score, `winner ${winner.racer_name} · ${ranked.length} runners · pool $${Number(g.pool)}`);
+    await recordEventResult(client, { kind: 'futurity', icon: '🎠', headline: `${winner.racer_name} wins the Futurity (${ranked.length} ran)`, winnerName: winner.racer_name, pool: totalWin + totalLose, detail: { runners: ranked.length } });
+    bus.emit('streets', { type: 'futurity_result', winner: winner.racer_name, runners: ranked.length });
+    for (const r of ranked) await notify(client, r.character_id, 'futurity_result', { racer: r.racer_name, place: ranked.indexOf(r) + 1, of: ranked.length, won: r.racer_id === winner.racer_id });
+    return { futurity: futurityId, winner: winner.racer_name, runners: ranked.length, pot: totalWin + totalLose, purse, houseCut };
   }
-  // race: snapshotted form + rand(0,VARIANCE) each; rank DESC (the best animal wins, the going is fickle)
-  const ranked = live.map((r) => ({ ...r, score: Number(r.form) + rand(0, CASINO.FUTURITY.VARIANCE) })).sort((a, b) => b.score - a.score);
-  const winner = ranked[0];
-  // status: the winner's record + the owner LEGEND (account-level, survives death — the sweepTrackEntries pattern).
-  // LOCK ORDER: account_persistent BEFORE racers — every player-side racer action holds account_persistent[owner]
-  // (via withCharacter) then locks the racers row (account → racer); mirror that here so resolve can't AB-BA a
-  // concurrent train/circuit/match on the winner's animal.
-  await client.query('SELECT 1 FROM account_persistent WHERE account_id=(SELECT account_id FROM characters WHERE id=$1) FOR UPDATE', [winner.character_id]);
-  const rr = (await client.query('SELECT wins FROM racers WHERE id=$1 FOR UPDATE', [winner.racer_id])).rows[0]; // may be gone (bred/sold) — the win still counts for the owner legend
-  if (rr) await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [winner.racer_id, Number(rr.wins) + 1]);
-  await client.query('UPDATE account_persistent SET racer_wins = racer_wins + 1 WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)', [winner.character_id]);
-  for (let i = 0; i < ranked.length; i++)
-    await client.query('UPDATE futurity_runners SET place=$3 WHERE futurity_id=$1 AND racer_id=$2', [futurityId, ranked[i].racer_id, i + 1]);
-  // ── the SPECTATOR pot (a CASH parimutuel) ──
-  const winBets = [], loseBets = [];
+  // the card didn't fill — scrap it, refund every LIVE bet + live nomination fee from street_tax (singletons LAST)
   for (const b of bets) {
-    if (!b.alive) { await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'casino:futurity:death', counterparty: futurityId }); continue; } // dead bettor's escrow burns
-    if (!runningIds.has(b.racer_id)) { await refundBet(b); continue; } // backed a scratched runner → refund
-    if (b.racer_id === winner.racer_id) winBets.push(b); else loseBets.push(b);
+    if (b.alive) await refundBet(b);
+    else await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'casino:futurity:death', counterparty: futurityId });
   }
-  const totalWin = winBets.reduce((a, b) => a + Number(b.amount), 0);
-  const totalLose = loseBets.reduce((a, b) => a + Number(b.amount), 0);
-  let purse = 0, houseCut = 0;
-  if (totalWin === 0) { // no action on the winner — refund every remaining live bet (the one-sided book)
-    for (const b of loseBets) await refundBet(b);
-  } else {
-    const rake = Math.floor(totalLose * CASINO.FUTURITY.RAKE_BPS / 10000);
-    const ownerAlive = winner.alive;
-    purse = ownerAlive ? Math.floor(rake / 2) : 0;   // the winning owner's cut (from the rake) — only if alive
-    houseCut = rake - purse;                          // → half street-tax buyback, half burns
-    const distributable = totalLose - rake;           // the losing pot, net of vig, split pro-rata among winners
-    let handedOut = 0;
-    for (let i = 0; i < winBets.length; i++) {
-      const b = winBets[i];
-      const share = i === winBets.length - 1 ? distributable - handedOut : Math.floor(distributable * Number(b.amount) / totalWin);
-      handedOut += share;
-      const payout = Number(b.amount) + share;        // stake back + pro-rata cut of the losers
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [b.bettor_char, payout]);
-      await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: payout, reason: 'casino:futurity:win', counterparty: futurityId });
-      await notify(client, b.bettor_char, 'event_result', { kind: 'futurity', icon: '🎠', headline: `${winner.racer_name} wins the Futurity`, outcome: 'won', stake: Number(b.amount), payout });
-    }
-    for (const b of loseBets) await notify(client, b.bettor_char, 'event_result', { kind: 'futurity', icon: '🎠', headline: `${winner.racer_name} wins the Futurity`, outcome: 'lost', stake: Number(b.amount), payout: 0 });
-    if (purse > 0) {
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [winner.character_id, purse]);
-      await ledger(client, { characterId: winner.character_id, currency: 'cash', amount: purse, reason: 'casino:futurity:purse', counterparty: futurityId });
-    }
-    if (houseCut > 0) {
-      await ledger(client, { currency: 'cash', amount: -houseCut, reason: 'casino:futurity:take', counterparty: futurityId });
-      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(houseCut / 2)]); // half → the buyback, half burns
-    }
+  const taxRow = (await client.query('SELECT pool FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+  let availTax = Math.floor(Number(taxRow?.pool || 0));
+  const nomFee = CASINO.FUTURITY.NOMINATE_FEE;
+  for (const runner of live) {
+    if (availTax < nomFee) break;
+    availTax -= nomFee;
+    await client.query('UPDATE street_tax SET pool=$1 WHERE id=1', [availTax]);
+    await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [runner.character_id, nomFee]);
+    await ledger(client, { characterId: runner.character_id, currency: 'cash', amount: nomFee, reason: 'casino:futurity:nom:refund', counterparty: futurityId });
   }
-  await client.query("UPDATE futurities SET status='resolved', winner_racer=$2 WHERE id=$1", [futurityId, winner.racer_id]);
+  await client.query("UPDATE futurities SET status='scrapped' WHERE id=$1", [futurityId]);
   await clearCurrent();
-  await rngLog(client, winner.character_id, `casino:futurity:${futurityId}`, winner.score, `winner ${winner.racer_name} · ${ranked.length} runners · pool $${Number(g.pool)}`);
-  await recordEventResult(client, { kind: 'futurity', icon: '🎠', headline: `${winner.racer_name} wins the Futurity (${ranked.length} ran)`, winnerName: winner.racer_name, pool: totalWin + totalLose, detail: { runners: ranked.length } });
-  bus.emit('streets', { type: 'futurity_result', winner: winner.racer_name, runners: ranked.length });
-  for (const r of ranked) await notify(client, r.character_id, 'futurity_result', { racer: r.racer_name, place: ranked.indexOf(r) + 1, of: ranked.length, won: r.racer_id === winner.racer_id });
-  return { futurity: futurityId, winner: winner.racer_name, runners: ranked.length, pot: totalWin + totalLose, purse, houseCut };
+  return { futurity: futurityId, scrapped: true, runners: live.length };
 }
 
 // worker sweep — settle every open futurity past its window (per-card txn, idempotent).

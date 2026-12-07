@@ -9986,3 +9986,132 @@ CREATE TABLE IF NOT EXISTS city_intel_claims (
   claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (account_id, source_id)
 );
+
+-- Wave 7: City 1.5 B2B front supply, cash municipal concessions, PvP wounds/truces, campaign wars, dynasty heirlooms, cartel supply escrows, async heists, and collateralized loan requests.
+CREATE TABLE IF NOT EXISTS business_b2b_orders (
+  id TEXT PRIMARY KEY,
+  buyer_account TEXT NOT NULL,
+  buyer_name TEXT NOT NULL,
+  district TEXT NOT NULL,
+  item_kind TEXT NOT NULL,
+  qty INTEGER NOT NULL,
+  price BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  seller_account TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS cash_auction_bids (
+  concession_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  bidder_name TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (concession_id, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS character_tactical_state (
+  actor_id TEXT PRIMARY KEY,
+  crippled_until TIMESTAMPTZ,
+  rattled_until TIMESTAMPTZ,
+  cloak_until TIMESTAMPTZ,
+  cloak_cd_until TIMESTAMPTZ,
+  wire_rig_until TIMESTAMPTZ,
+  ancestor_peak_stats INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS collateral_loan_requests (
+  id TEXT PRIMARY KEY,
+  borrower_id TEXT NOT NULL,
+  borrower_account TEXT NOT NULL,
+  borrower_name TEXT NOT NULL,
+  district TEXT NOT NULL,
+  principal BIGINT NOT NULL,
+  max_vig_bps INTEGER NOT NULL,
+  due_hours INTEGER NOT NULL DEFAULT 72,
+  collateral_car_id TEXT,
+  collateral_omr BIGINT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS convoy_contracts (
+  convoy_id TEXT PRIMARY KEY,
+  shipper_id TEXT NOT NULL,
+  cargo_kind TEXT NOT NULL DEFAULT 'goods',
+  drug_id TEXT,
+  drug_qty INTEGER NOT NULL DEFAULT 0,
+  drug_quality INTEGER NOT NULL DEFAULT 0,
+  lead_car_id TEXT,
+  escort_reward BIGINT NOT NULL DEFAULT 0,
+  escort_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dynasty_heirlooms (
+  account_id TEXT PRIMARY KEY,
+  cash_vault_annex BOOLEAN NOT NULL DEFAULT false,
+  heirloom_gun TEXT,
+  heirloom_car_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS family_policies (
+  gang_id TEXT PRIMARY KEY,
+  probation_join BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS family_war_ops (
+  war_id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'skirmish',
+  pts_a INTEGER NOT NULL DEFAULT 0,
+  pts_b INTEGER NOT NULL DEFAULT 0,
+  truce_by TEXT,
+  truce_bps INTEGER,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS feud_tribute_escrow (
+  from_account TEXT NOT NULL,
+  target_account TEXT NOT NULL,
+  tribute_cash BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (from_account, target_account)
+);
+
+CREATE TABLE IF NOT EXISTS heist_automation (
+  heist_id TEXT PRIMARY KEY,
+  auto_go BOOLEAN NOT NULL DEFAULT false,
+  ready_since TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS municipal_concessions (
+  id TEXT PRIMARY KEY,
+  week INTEGER NOT NULL,
+  district TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  holder_account TEXT,
+  holder_name TEXT,
+  winning_bid BIGINT NOT NULL DEFAULT 0,
+  closes_at TIMESTAMPTZ NOT NULL,
+  settled_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS port_rendezvous_offers (
+  boat_id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  fee BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public_favors (
+  favor_id TEXT PRIMARY KEY,
+  posted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS soldier_guard_duties (
+  actor_id TEXT PRIMARY KEY,
+  soldier_id TEXT NOT NULL,
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

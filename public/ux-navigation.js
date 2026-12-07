@@ -286,7 +286,8 @@
       for (const [parent, reasons] of grouped) {
         if (++count > 8) break;
         const text = reasons.slice(0, 2).join(' ');
-        const destination = /jail|lockup|sentence/i.test(text) ? 'pen' : /safehouse|off the grid|surface/i.test(text) ? 'pvp' : /heat|wanted|indict/i.test(text) ? 'law' : /level\s+\d/i.test(text) ? 'streets' : /energy|nerve|heal|health/i.test(text) ? 'life' : '';
+        const curMe = state().me;
+        const destination = /jail|lockup|sentence/i.test(text) ? 'pen' : /safehouse|off the grid|surface/i.test(text) ? 'pvp' : /heat|wanted|indict/i.test(text) ? 'law' : /level\s+\d/i.test(text) ? 'streets' : /heal|health|hospital/i.test(text) ? 'life' : /nerve/i.test(text) ? (Number(curMe?.level || 1) >= 4 ? 'kitchen' : 'start') : /energy/i.test(text) ? (Number(curMe?.nerve || 0) >= 2 ? 'streets' : 'market') : '';
         const note = document.createElement('div'); note.className = 'ux-blocker'; note.dataset.uxBlocker = '';
         note.innerHTML = `<span>${esc(text)}</span>${destination && destination !== state().currentTab ? ` <button type="button" class="ux-text-button" data-ux-resolve="${destination}">Open ${esc(title(destination))} →</button>` : ''}`;
         note.querySelector('[data-ux-resolve]')?.addEventListener('click', () => go(destination)); parent.append(note);

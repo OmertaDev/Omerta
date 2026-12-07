@@ -1932,6 +1932,16 @@ function coachLadder(ch, acct, owned) {
     if (near && add(`One level off a ${near.t.name} perk`,
       `Keep working ${near.t.name} to reach L${near.at} and gain ${MASTERY.PERKS[near.t.id]?.what || 'a lasting bonus'}. The Trades board on The Life tab shows your progress in each track.`, 'life')) return rungs;
   }
+  {
+    const fp = flashpointOf();
+    const fpWorked = ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt);
+    if (ch.loc === fp.districtId && fpWorked && Number(ch.flashpoint_claimed_slot || 0) < fp.slot
+      && add('Collect your Flashpoint surge cut', 'You worked the active District Flashpoint block. Claim your surge cash and Inside Tip on Streets before the window rotates.', 'streets')) return rungs;
+  }
+  if (!ch.will_business_kind && (lvl >= 6 || Number(ch.cash) + Number(ch.bank) >= 25000 || (owned.businesses || []).length > 0)
+    && add('Seal your Underworld Will', 'Seal a Bloodline Trust (30% bank shielded up to $250k) or name an owned front in your Will on My Profile or Streets so your heir starts ahead.', 'profile')) return rungs;
+  if (!ch.getaway_car_id && lvl >= 8 && (owned.cars || []).some((c) => !c.listed && !c.pledged && Number(c.dmg || 0) < 90)
+    && add('Stage a getaway car', 'Assign a clean garage car as your staged getaway car in The Garage to boost street crime odds and cut bust time.', 'garage')) return rungs;
   if (Number(ch.cash) > CONSTANTS.COACH_BANK_NUDGE && Number(ch.cash) > Number(ch.bank)
     && add('You\'re carrying too much', 'Deposit your pocket cash at the bank to protect it from a jump.', 'streets')) return rungs;
   // (harness) A street player runs on NERVE, never energy — the bar sits full ~94% of the time, so
@@ -2292,9 +2302,29 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
   // secondary axes (variance, materials, rep, heat, bust severity).
   const ap = M3.CRIME_APPROACHES[approach] || M3.CRIME_APPROACHES.standard;
   ch.nerve = Number(ch.nerve) - c.nerve;
+  const nowMs = Date.now();
+  const tactRow = (await client.query('SELECT rattled_until, wire_rig_until, cloak_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+  const rattledActive = Boolean(tactRow?.rattled_until && new Date(tactRow.rattled_until).getTime() > nowMs);
+  const wireRigActive = Boolean(tactRow?.wire_rig_until && new Date(tactRow.wire_rig_until).getTime() > nowMs);
+  const cloakActive = Boolean(tactRow?.cloak_until && new Date(tactRow.cloak_until).getTime() > nowMs);
+  const curWeek = weekOf();
+  const policeConc = (await client.query(
+    `SELECT 1 FROM municipal_concessions
+      WHERE holder_account=$1 AND kind='police_patronage' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+      LIMIT 1`,
+    [ch.account_id, curWeek, curWeek - 1],
+  )).rows[0];
+  const keepsakeRow = (await client.query(
+    `SELECT 1 FROM item_instances
+      WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+        AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+      LIMIT 1`,
+    [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
+  )).rows[0];
+  const heatMult = (wireRigActive ? 0.85 : 1) * (cloakActive ? 0.75 : 1) * (policeConc ? 0.75 : 1);
   // Going LOUD is noisy whether you get away or not — it draws law heat on the attempt (feeds the RICO
   // meter). Quiet/standard add none. Clamped [0,100] like every other heat bump.
-  if (ap.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + ap.heat);
+  if (ap.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + Math.max(0, Math.round(ap.heat * heatMult)));
   const ev = cityEventOf(dayOf());
   const rIdx = rankIdxOf(lvl);
   // STREET DEEDS 2C — the controller's turf perk: districts whose corner you control count like
@@ -2316,7 +2346,7 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
   const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult)) * (minigame?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigame?.multiplier ?? 1);
   const roll = Math.random();
   const outcome = await (async () => {
     // SOLDIERS: the assigned, fit second rides along (assists + takes a cut + carries the risk)
@@ -2349,7 +2379,8 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
       // THE APPROACH pay: payMult ≈ 1/successMult keeps cash EV flat; loud may carry a founder-set
       // cash premium (default 1.0 = EV-neutral). Rides the same crime:<id> faucet (ledgered==credited).
       const payM = ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
-        * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1);
+        * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1)
+        * (keepsakeRow ? 1.05 : 1);
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
@@ -2466,12 +2497,16 @@ export async function doCrime(ch, crimeId, client, h, approach, puzzle, minigame
       * rookieGrace);
     let getawayUsed = null;
     if (getawayCar) {
-      const nextDmg = Math.min(95, Number(getawayCar.dmg || 0) + CRIME_SYNERGY.GETAWAY_BUST_DMG);
+      const prevDmg = Number(getawayCar.dmg || 0);
+      const wheelSave = ch.path === 'wheel' && lvl >= 25 && prevDmg < 70;
+      const nextDmg = Math.min(95, prevDmg + (wheelSave ? 25 : CRIME_SYNERGY.GETAWAY_BUST_DMG));
       await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [getawayCar.id, nextDmg]);
       getawayCar.dmg = nextDmg;
-      await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
-      ch.getaway_car_id = null;
-      getawayUsed = { carId: getawayCar.id, name: carOf(getawayCar.model_id)?.name || getawayCar.model_id, damage: nextDmg };
+      if (!wheelSave) {
+        await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+        ch.getaway_car_id = null;
+      }
+      getawayUsed = { carId: getawayCar.id, name: carOf(getawayCar.model_id)?.name || getawayCar.model_id, damage: nextDmg, ...(wheelSave ? { wheelSaved: true } : {}) };
     }
     if (jailS > 0) ch.jail_until = new Date(Date.now() + jailS * 1000);
     await h.rngLog(client, ch.id, `crime:${c.id}`, roll, 'fail');
@@ -2511,14 +2546,23 @@ export async function train(ch, stat, client, h, opts = {}) {
   const trainAt = new Date(Date.now() + totalCd);
   await client.query('UPDATE characters SET train_at=$2 WHERE id=$1', [ch.id, trainAt]);
   ch.train_at = trainAt;
+  const tactTrain = (await client.query('SELECT ancestor_peak_stats FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+  const ancestorPeak = Number(tactTrain?.ancestor_peak_stats || 0);
+  const catchupCeiling = Math.floor(ancestorPeak * 0.6);
   let totalGain = 0;
+  let ancestorCatchup = false;
   for (let i = 0; i < reps; i++) {
-    const gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
+    let gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
+    const curTotal = Number(ch.muscle || 0) + Number(ch.cunning || 0) + Number(ch.speed || 0);
+    if (ancestorPeak > 0 && curTotal < catchupCeiling) {
+      gain *= 2;
+      ancestorCatchup = true;
+    }
     ch[stat] += gain;
     totalGain += gain;
     await h.bumpDaily(client, ch.id, 'train');
   }
-  return { ok: true, stat, gain: totalGain, ...(reps > 1 ? { reps } : {}), nextTrainSeconds: totalCd > 0 ? Math.ceil(totalCd / 1000) : 0 };
+  return { ok: true, stat, gain: totalGain, ...(reps > 1 ? { reps } : {}), ...(ancestorCatchup ? { ancestorCatchup: true } : {}), nextTrainSeconds: totalCd > 0 ? Math.ceil(totalCd / 1000) : 0 };
 }
 
 // ── §5.1 HEAL ──

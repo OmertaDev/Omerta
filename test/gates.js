@@ -347,7 +347,7 @@ const FAMILIES = [
     why: 'you cannot work the streets from lockup, a hospital bed, or a safehouse — P1.3, "a shield, not a bunker"',
     require: ['jailed', 'hospitalized', 'safeHoused'],
     members: ['jump', 'fire', 'npcHit', 'stealCar', 'stealBoat', 'robTrunk', 'sabotage', 'robBusiness',
-      'shakedownBusiness', 'torchBusiness', 'takeoverBusiness', 'standoverSpeakeasy', 'raidRivalRacket', 'ambushConvoy', 'interceptRun'] },
+      'shakedownBusiness', 'torchBusiness', 'takeoverBusiness', 'standoverSpeakeasy', 'raidRivalRacket', 'ambushConvoy', 'claimConvoyEscort', 'interceptRun'] },
 
   { name: 'street crime (property investigation)',
     why: 'Physical property investigations require an exposed living actor, including the title registry and witness visits.',
@@ -3642,7 +3642,6 @@ const SCENERY_WAIVED = {
     'src/boxing.js|s': "String(stat||'') then a .includes(s) membership check against the fixed stat list",
     'src/stable.js|s': 'same membership gate against the fixed racer stat list',
     'src/standing.js|sel': 'ALL_COLS.map(...) — column list derived from the STANDING_PILLARS constant',
-    'src/social/estate.js|t': "for (const t of ['cars','boats']) — literal array",
     'src/social/estate.js|table': 'for (const table of [...47 literal table names]) — literal array',
     'src/rwaregistrylifecycle.js|runtimeMode': "lockHeadRows(client, runtimeMode='SHARE') — lock mode, literal at both call sites",
     'src/itemlots.js|candidateLotSelect()': 'backend capability chooses between two fixed literal SELECT fragments; no caller argument or value enters the SQL text',

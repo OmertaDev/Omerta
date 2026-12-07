@@ -142,6 +142,7 @@ html[data-omerta-skin="retro"] #screen-main .retro-property-picker select {
 
 @media (max-width:960px) {
   html[data-omerta-skin="retro"] #screen-main #top { flex-wrap:wrap; padding-block:6px; row-gap:4px; }
+  html[data-omerta-skin="retro"] #screen-main .game-header-actions { flex-wrap:wrap; max-width:100%; min-width:0; row-gap:4px; }
   html[data-omerta-skin="retro"] #screen-main #ux-screen-tools { margin-top:0; }
   html[data-omerta-skin="retro"] #screen-main #action-readiness { scroll-margin-bottom:16px; }
   #retro-city-directory { flex:0 0 100%; min-width:0; }
@@ -2250,6 +2251,29 @@ html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-tier="mad
   letter-spacing: 0.06em;
   color: #b7a379;
   opacity: 0.85;
+}
+html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-unlock-lvl]::after {
+  content: attr(data-retro-unlock-lvl);
+}
+html[data-omerta-skin="retro"] .retro-dir-tier-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill {
+  flex: 1 1 auto;
+  width: auto;
+  min-height: 30px;
+  padding: 4px 8px;
+  margin: 0;
+  font: 700 11px/1.2 var(--retro-mono);
+  text-align: center;
+}
+html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill[aria-pressed="true"] {
+  background: var(--retro-phosphor);
+  color: #14210c;
+  border-color: #d4edac;
 }
 
 html[data-omerta-skin="retro"] #screen-main:has(#retro-command-dock) #ux-screen-tools #ux-readiness,

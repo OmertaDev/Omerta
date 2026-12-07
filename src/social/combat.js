@@ -23,7 +23,24 @@ import { resolveWarIfDue } from './gangs.js';
 import { withItemTransaction } from '../items.js';
 import { prelockEquipmentRentalDeathActors } from '../equipmentrentals.js';
 import { hospitalized, isWanted, jailed, now, rand, safeHoused, warActive } from './shared.js';
+import { activeGuardSoldier } from '../soldiers.js';
 import { checkpointCasinoRakeback } from '../casinorakeback.js';
+
+async function tacticalModifiersOf(client, actorId) {
+  const r = (await client.query(
+    'SELECT crippled_until, rattled_until FROM character_tactical_state WHERE actor_id=$1',
+    [String(actorId)],
+  )).rows[0];
+  const t = Date.now();
+  const crippled = !!(r?.crippled_until && new Date(r.crippled_until).getTime() > t);
+  const rattled = !!(r?.rattled_until && new Date(r.rattled_until).getTime() > t);
+  return {
+    crippled,
+    rattled,
+    statMult: crippled ? 0.80 : 1,
+    combatMult: rattled ? 0.90 : 1,
+  };
+}
 
 // ═══════════════════ JUMPS (§7.6) ═══════════════════
 export async function jump(ch, victim, client, h, intent) {
@@ -91,12 +108,17 @@ export async function jump(ch, victim, client, h, intent) {
   // judged BEFORE the roll (so it can carry the hand) and before the strike is RECORDED below
   // (else this very strike would count against the debt it is settling)
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
-  const atk = (eff('muscle') + eff('speed') * 0.5 + (gunObjOf(ch.gun)?.fp || 0) * 0.4 + (rIdx >= 3 ? 5 : 0))
+  const atkTac = await tacticalModifiersOf(client, ch.id);
+  const vicTac = await tacticalModifiersOf(client, victim.id);
+  const vicGuardSoldier = await activeGuardSoldier(client, victim.id);
+  const soldierGuardDef = vicGuardSoldier ? 5 + vicGuardSoldier.level * 2 : 0;
+  const atk = ((eff('muscle') + eff('speed') * 0.5) * atkTac.statMult + (gunObjOf(ch.gun)?.fp || 0) * 0.4 + (rIdx >= 3 ? 5 : 0))
+    * atkTac.combatMult
     * (revenge ? RIVALS.REVENGE_ATK_MULT : 1)
     * pathFx(ch, 'jumpAtk') * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT) // PATHS v2 — gun keeps 1.1; the Ledger's soft hands read 0.95
     * masteryFx(h, 'muscle') + Math.random() * 25; // TRADES perk — the bruiser contest-mult precedent
   const vicSharp = !!(victim.drill_sharp_until && new Date(victim.drill_sharp_until) > new Date());
-  const def = (vEff('muscle') + vEff('speed') * 0.5 + (gunObjOf(victim.gun)?.fp || 0) * 0.4) * (vicSharp ? 1.08 : 1) + Math.random() * 25;
+  const def = ((vEff('muscle') + vEff('speed') * 0.5) * vicTac.statMult + (gunObjOf(victim.gun)?.fp || 0) * 0.4 + soldierGuardDef) * vicTac.combatMult * (vicSharp ? 1.08 : 1) + Math.random() * 25;
   await h.rngLog(client, ch.id, `jump:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
 
   if (atk > def) {
@@ -152,10 +174,18 @@ export async function jump(ch, victim, client, h, intent) {
     await h.bumpDaily(client, ch.id, 'jump');
     await bumpFamilyTask(client, h, 'jump', 1);
     await bumpMastery(client, h, ch, 'muscle', 'jump'); // THE TRADES — a won jump works the protection racketeer's craft
+    let rattledSeconds = 0;
+    if (ch.path === 'ring' && atkLvl >= 25) {
+      const rattledUntil = new Date(Date.now() + 30 * 60 * 1000);
+      await client.query(
+        `INSERT INTO character_tactical_state (actor_id, rattled_until) VALUES ($1,$2)
+         ON CONFLICT (actor_id) DO UPDATE SET rattled_until=EXCLUDED.rattled_until`,
+        [String(victim.id), rattledUntil],
+      );
+      rattledSeconds = 1800;
+    }
     bus.emit('streets', { type: 'jump', by: ch.name, on: victim.name, war: !!war });
-    // WAVE 80: hospMs rode the victim's notify and never the attacker's own reply, so the man who
-    // put them there was the one person not told the mark is off the street.
-    return { ok: true, win: true, intent: it.id, energy: energyCost, hospSeconds: Math.round(hospMs / 1000), stolen, crates, rep, bounty, war: !!war, revenge, firstBlood };
+    return { ok: true, win: true, intent: it.id, energy: energyCost, hospSeconds: Math.round(hospMs / 1000), stolen, crates, rep, bounty, war: !!war, revenge, firstBlood, ...(rattledSeconds ? { rattledSeconds } : {}) };
   }
   const dmg = rand(10, 25);
   ch.health = Math.max(1, Number(ch.health) - dmg);
@@ -193,7 +223,18 @@ export async function startSearch(ch, targetCharacterId, client, h) {
     if (warActive(myGang) && myGang.war_with === tg.gang_id) warSearchMult = 0.12;
   }
   const rawSearchMs = hunterSearchMs(h, ch);
-  const searchMult = (ord?.searchMult || 1) * warSearchMult;
+  let targetShieldMult = 1;
+  const targetAccountId = (await client.query('SELECT account_id FROM characters WHERE id=$1', [targetCharacterId])).rows[0]?.account_id;
+  if (targetAccountId) {
+    const est = (await client.query('SELECT features FROM estates WHERE account_id=$1', [targetAccountId])).rows[0];
+    const feats = String(est?.features || '').split(',').map((s) => s.trim());
+    if (feats.includes('panic_room')) targetShieldMult *= 1.15;
+  }
+  const targetTact = (await client.query('SELECT cloak_until FROM character_tactical_state WHERE actor_id=$1', [String(targetCharacterId)])).rows[0];
+  if (targetTact?.cloak_until && new Date(targetTact.cloak_until).getTime() > Date.now()) {
+    targetShieldMult *= 1.35;
+  }
+  const searchMult = (ord?.searchMult || 1) * warSearchMult * targetShieldMult;
   const shiftMs = Number.isFinite(rawSearchMs) && searchMult !== 1
     ? Math.floor(rawSearchMs * (1 - searchMult))
     : 0;
@@ -387,14 +428,14 @@ export async function fire(ch, victim, client, h, rounds) {
     await client.query('UPDATE characters SET drill_sharp_until=NULL WHERE id=$1', [ch.id]);
     ch.drill_sharp_until = null;
   }
-  const effective = Math.floor(fired * (0.7 + (gun.fp || 0) / 50) * (jammed ? 0.75 : 1) * pathFx(ch, 'hitEff') * decoyMult * (sharpActive ? 1.11 : 1)); // PATHS v2 (gun keeps its exact 1.15)
+  const shooterTac = await tacticalModifiersOf(client, ch.id);
+  const rawEffective = Math.floor(fired * (0.7 + (gun.fp || 0) / 50) * (jammed ? 0.75 : 1) * pathFx(ch, 'hitEff') * decoyMult * (sharpActive ? 1.11 : 1) * shooterTac.combatMult);
+  let effective = rawEffective;
   await h.rngLog(client, ch.id, `fire:${victim.id}`, jamRoll, effective >= btk ? `kill (eff ${effective} vs btk ${btk})` : `miss (eff ${effective} vs btk ${btk})`);
   await client.query('DELETE FROM searches WHERE hunter=$1', [ch.id]);
-  // ...and out of the loaded view, which was read before this line and ships with this response.
-  // Without it the sheet returned by the shot still names a mark whose search was just burned —
-  // the same contradiction, one request wide (the in-memory owned.gear/victimOwned discipline).
   if (h.owned) h.owned.hunt = null;
 
+  let soldierIntercept = null;
   if (effective >= btk) {
     // ── THE BODYGUARD (M7 Phase 4) — the earnable shield burns BEFORE real-ETH insurance ──
     const guard = await bodyguardAbsorbs(client, h, ch, victim);
@@ -402,6 +443,29 @@ export async function fire(ch, victim, client, h, rounds) {
       await h.notify(client, ch.id, 'target_guarded', { victim: victim.name, guard: guard.name });
       return { ok: true, kill: false, absorbed: true, guard: guard.name, jammed, shootCdSeconds };
     }
+    const sGuard = await activeGuardSoldier(client, victim.id);
+    if (sGuard) {
+      const kia = Math.random() < 0.5;
+      await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
+      if (kia) {
+        await client.query(
+          'UPDATE soldiers SET alive=false, on_job=false, cause=$2, died_at=now() WHERE id=$1',
+          [sGuard.id, `fell shielding ${victim.name} from ${ch.name}`],
+        );
+      } else {
+        await client.query(
+          'UPDATE soldiers SET injured_until=$2 WHERE id=$1',
+          [sGuard.id, new Date(Date.now() + 6 * 3600 * 1000)],
+        );
+      }
+      const absorbCut = Math.ceil(btk * (0.15 + 0.02 * sGuard.level));
+      effective = Math.max(1, effective - absorbCut);
+      soldierIntercept = { name: sGuard.name, kia };
+      await h.notify(client, victim.id, 'attempt', { from: ch.name, dmg: 0, soldier: sGuard.name, kia });
+    }
+  }
+
+  if (effective >= btk) {
     // ── PRE-PAID REVIVE INSURANCE (§11) ──
     // A killing blow lands, but the target bought a respawn on-chain (0.10 ETH → dev wallet).
     // It's spent to pull them from the brink: full heal, keeps EVERYTHING, and the shooter's
@@ -649,12 +713,42 @@ export async function fire(ch, victim, client, h, rounds) {
       orderLoot: estate.orderLoot || 0, bounty, jammed, warKill, hitman: hit, shootCdSeconds,
       ...(empireLoot ? { empireLoot } : {}), ...(ammoBack ? { ammoBack } : {}), vendetta: !!vend, ...(grudges.length ? { grudges } : {}), estate: { heirId: estate.heirId } };
   }
+  // ── CRITICAL WOUND / KNEECAPPED BAND ([0.65 * btk, btk) or soldier shield save) ──
+  if (effective >= Math.ceil(btk * 0.65) || soldierIntercept) {
+    const dmg = Math.max(15, Math.max(1, Number(victim.health) - 1));
+    victim.health = 1;
+    const hospMs = 20 * 60 * 1000;
+    victim.hosp_until = new Date(Date.now() + hospMs);
+    const crippledUntil = new Date(Date.now() + 2 * 3600 * 1000);
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, crippled_until) VALUES ($1,$2)
+       ON CONFLICT (actor_id) DO UPDATE SET crippled_until=EXCLUDED.crippled_until`,
+      [String(victim.id), crippledUntil],
+    );
+    const { total: bounty } = await claimBounty(client, h, ch, victim.id, ['hospitalize']);
+    let warWound = false;
+    if (h.owned.gangId && h.victimOwned.gangId) {
+      const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+      if (warActive(myGang) && myGang.war_with === h.victimOwned.gangId) {
+        await client.query(
+          `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN 2 ELSE 0 END,
+                            war_score_them = war_score_them + CASE WHEN id=$2 THEN 2 ELSE 0 END
+            WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId]);
+        warWound = true;
+      }
+    }
+    await h.notify(client, victim.id, 'attempt', { from: ch.name, dmg, criticalWound: true, hospSeconds: 1200 });
+    return {
+      ok: true, kill: false, criticalWound: true, hospitalized: true, hospSeconds: 1200, crippledSeconds: 7200,
+      bounty, warWound, dmg, jammed, effective, btk, heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0),
+      fired, energy: M3.FIRE_ENERGY, shootCdSeconds,
+      ...(soldierIntercept ? { soldierIntercepted: soldierIntercept.name, soldierKia: soldierIntercept.kia } : {}),
+    };
+  }
   // ── THE MISS ── (the trigger was cooled with the rest of the shot's cost, above)
   const dmg = rand(5, 15);
   victim.health = Math.max(1, Number(victim.health) - dmg);
   await h.notify(client, victim.id, 'attempt', { from: ch.name, dmg });
-  // WAVE 80 — a MISS draws the same FIRE_HEAT and spends the same rounds and energy; the line named
-  // only the shot. The kill twin ships the identical fields (one shape, two outcomes).
   return { ok: true, kill: false, jammed, effective, btk, heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, shootCdSeconds };
 }
 

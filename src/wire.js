@@ -13,6 +13,7 @@ import { spendOmr } from './vanity.js';
 import { recordContact } from './contacts.js';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.js';
 import { queuePaymentReceipt } from './payment-receipts.js';
+import { withItemTransaction, withItemMutation, consumeStack } from './items.js';
 
 // STEP FOUR — the account's lifetime intel-ops (the SPYMASTER rank basis) → its TRADECRAFT perks
 const spyOps = async (client, accountId) =>
@@ -518,4 +519,46 @@ export async function sweepWireAlerts(pool) {
     if (indicted && await claim(w, 'alerted_indicted')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'indicted' }); fired++; }
   }
   return { fired };
+}
+
+// Wave 7 — Active Utility for `mat:wire`: consume 2x `mat:wire` to rig a 6-hour Wire Bypass Rig
+// (−15% street crime heat & +1 high-tier signal-lock alarm mistake buffer).
+export async function craftWireBypassRig(pool, accountId, idempotencyKey) {
+  const acct = String(accountId || '').trim();
+  if (!acct) throw new GameError('bad_request', 'Authenticated account required.');
+  const owner = { scope: 'account', id: acct };
+  const key = String(idempotencyKey || `${acct}:wire-rig:${Date.now()}`);
+  return withItemTransaction(pool, async (client) =>
+    withItemMutation(
+      client,
+      owner,
+      'operation_action',
+      key,
+      { action: 'wire_bypass_rig' },
+      async (mutation) => {
+        const ch = (await client.query(
+          'SELECT id, jail_until FROM characters WHERE account_id=$1 AND alive ORDER BY created_at DESC, id LIMIT 1 FOR UPDATE',
+          [acct],
+        )).rows[0];
+        if (!ch) throw new GameError('no_character', 'Create a character first.');
+        if (jailed(ch)) throw new GameError('jailed', 'Cannot rig a signal bypass from lockup.');
+        await consumeStack(client, owner, 'mat:wire', 2, 'standard', 'wire bypass rig', mutation);
+        const rigUntil = new Date(Date.now() + 6 * 3600 * 1000);
+        await client.query(
+          `INSERT INTO character_tactical_state (actor_id, wire_rig_until, ancestor_peak_stats)
+           VALUES ($1, $2, 0)
+           ON CONFLICT (actor_id) DO UPDATE SET wire_rig_until = $2`,
+          [String(ch.id), rigUntil],
+        );
+        return {
+          ok: true,
+          op: 'wire_rig',
+          wireConsumed: 2,
+          rigSeconds: 6 * 3600,
+          heatDiscountPct: 15,
+          lockAlarmBuffer: 1,
+          expiresAt: rigUntil.toISOString(),
+        };
+      },
+    ));
 }

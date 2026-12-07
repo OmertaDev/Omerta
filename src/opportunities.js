@@ -172,6 +172,114 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
     });
   }
 
+  // 4c. B2B FRONT SUPPLY ORDERS — escrowed cash buy orders for trade goods or City 1.5 materials.
+  const b2bRows = (await pool.query(
+    `SELECT id, buyer_account, buyer_name, district, item_kind, qty, price
+       FROM business_b2b_orders
+      WHERE status = 'open'
+      ORDER BY price DESC, created_at DESC
+      LIMIT 20`,
+  )).rows;
+  for (const b of b2bRows) {
+    if (ch && b.buyer_account === ch.account_id) continue;
+    opportunities.push({
+      type: 'b2b_order', reward: Number(b.price), risk: 'none',
+      action: 'fill',
+      orderId: publicView ? null : b.id,
+      buyer: publicView ? 'front proprietor' : b.buyer_name,
+      district: b.district,
+      itemKind: b.item_kind,
+      qty: Number(b.qty),
+      endpoint: publicView ? 'POST /v1/business/b2b/:id/fill' : `POST /v1/business/b2b/${b.id}/fill`,
+      note: `B2B supply: deliver ${b.qty}× ${b.item_kind} in ${b.district} for $${Number(b.price)}`,
+    });
+  }
+
+  // 4d. PUBLIC FAVORS — escrowed street delivery calls open to any runner in the district.
+  const pubFavors = (await pool.query(
+    `SELECT f.id, f.poster_character, f.good_id, f.qty, f.pay, f.district, c.name AS poster_name
+       FROM public_favors pf
+       JOIN favors f ON f.id = pf.favor_id AND f.status = 'open' AND f.expires_at > now()
+       JOIN characters c ON c.id = f.poster_character AND c.alive
+      ORDER BY f.pay DESC
+      LIMIT 20`,
+  )).rows;
+  for (const f of pubFavors) {
+    if (ch && f.poster_character === ch.id) continue;
+    opportunities.push({
+      type: 'public_favor', reward: Number(f.pay), risk: 'none',
+      action: 'run',
+      favorId: publicView ? null : f.id,
+      good: f.good_id,
+      qty: Number(f.qty),
+      district: f.district,
+      endpoint: publicView ? 'POST /v1/favors/:id/run' : `POST /v1/favors/${f.id}/run`,
+      note: `Public favor in ${f.district}: deliver ${f.qty}× ${f.good_id} for $${Number(f.pay)}`,
+    });
+  }
+
+  // 4e. ESCROWED CONVOY ESCORT BOUNTIES — paid outriders defending in-transit freight.
+  const escortRows = (await pool.query(
+    `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cv.origin, cv.destination, cv.arrives_at
+       FROM convoy_contracts cc
+       JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit'
+      WHERE cc.escort_reward > 0 AND cc.escort_id IS NULL
+      ORDER BY cc.escort_reward DESC
+      LIMIT 15`,
+  )).rows;
+  for (const e of escortRows) {
+    if (ch && e.shipper_id === ch.id) continue;
+    opportunities.push({
+      type: 'convoy_escort', reward: Number(e.escort_reward), risk: 'low',
+      action: 'escort',
+      convoyId: publicView ? null : e.convoy_id,
+      from: e.origin,
+      to: e.destination,
+      endpoint: publicView ? 'POST /v1/convoy/:id/escort' : `POST /v1/convoy/${e.convoy_id}/escort`,
+      note: `Escort convoy ${e.origin}→${e.destination} for $${Number(e.escort_reward)}`,
+    });
+  }
+
+  // 4f. COLLATERALIZED LOAN REQUESTS — secured borrower requests waiting for a lender.
+  for (const rq of (loans.requests || [])) {
+    if (rq.mine) continue;
+    opportunities.push({
+      type: 'loan_request', reward: Math.max(0, rq.owed - rq.principal), risk: 'low',
+      action: 'fund',
+      requestId: publicView ? null : rq.id,
+      principal: rq.principal,
+      rate: rq.rate,
+      owed: rq.owed,
+      hours: rq.hours,
+      collateralCarVal: rq.collateralCarVal,
+      collateralOmr: rq.collateralOmr,
+      endpoint: publicView ? 'POST /v1/loans/requests/:id/fund' : `POST /v1/loans/requests/${rq.id}/fund`,
+      note: `Fund secured $${rq.principal} request @ ${Math.round(rq.rate * 100)}% (${rq.hours}h, +$${Math.max(0, rq.owed - rq.principal)} vig)`,
+    });
+  }
+
+  // 4g. OPEN CO-OP HEIST SEATS — forming crew scores looking for role specialists.
+  const heistRows = (await pool.query(
+    `SELECT h.id, h.job, h.leader_character, c.name AS leader_name, c.loc AS district
+       FROM crew_heists h
+       JOIN characters c ON c.id = h.leader_character AND c.alive
+      WHERE h.status = 'planning'
+      ORDER BY h.created_at DESC
+      LIMIT 12`,
+  )).rows;
+  for (const hr of heistRows) {
+    if (ch && hr.leader_character === ch.id) continue;
+    opportunities.push({
+      type: 'heist_seat', reward: null, risk: 'medium',
+      action: 'join',
+      heistId: publicView ? null : hr.id,
+      job: hr.job,
+      district: hr.district,
+      endpoint: publicView ? 'POST /v1/heists/:id/join' : `POST /v1/heists/${hr.id}/join`,
+      note: `Open crew heist (${hr.job}) in ${hr.district}${publicView ? '' : ` led by ${hr.leader_name}`}`,
+    });
+  }
+
   // Rank the discrete opportunities: known reward first (desc), then everything else.
   opportunities.sort((a, b) => (b.reward || 0) - (a.reward || 0));
 
@@ -229,7 +337,12 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
     counts: { contracts: opportunities.filter((o) => o.type === 'contract').length,
       convoys: opportunities.filter((o) => o.type === 'convoy').length,
       loans: opportunities.filter((o) => o.type === 'loan').length,
+      loanRequests: opportunities.filter((o) => o.type === 'loan_request').length,
       orders: opportunities.filter((o) => o.type === 'order').length,
+      b2bOrders: opportunities.filter((o) => o.type === 'b2b_order').length,
+      publicFavors: opportunities.filter((o) => o.type === 'public_favor').length,
+      convoyEscorts: opportunities.filter((o) => o.type === 'convoy_escort').length,
+      heistSeats: opportunities.filter((o) => o.type === 'heist_seat').length,
       carAuctions: opportunities.filter((o) => o.type === 'car_auction').length,
       goodLots: opportunities.filter((o) => o.type === 'good_lot').length,
       bodyguards: opportunities.filter((o) => o.type === 'bodyguard').length,

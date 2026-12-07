@@ -7,11 +7,15 @@ import * as G from '../game.js';
 
 export function register(app, { pool, auth }) {
     app.post('/v1/convoy', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.openConvoy(ch, req.body?.to, req.body?.goodId, req.body?.qty, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.openConvoy(ch, req.body?.to, req.body?.goodId, req.body?.qty, client, h,
+        { cargoKind: req.body?.cargoKind, drugId: req.body?.drugId })));
     app.post('/v1/convoy/load', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.loadConvoy(ch, req.body?.goodId, req.body?.qty, client, h)));
     app.post('/v1/convoy/depart', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.departConvoy(ch, req.body?.guards, !!req.body?.insure, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.departConvoy(ch, req.body?.guards, !!req.body?.insure, client, h,
+        { leadCarId: req.body?.leadCarId, escortReward: req.body?.escortReward })));
+    app.post('/v1/convoy/:id/escort', { preHandler: auth }, async (req) =>
+      G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.claimConvoyEscort(ch, req.params.id, client, h)));
     app.post('/v1/convoy/cancel', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Convoy.cancelConvoy(ch, client, h)));
     app.post('/v1/convoy/:id/ambush', { preHandler: auth }, async (req) =>

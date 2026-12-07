@@ -9,11 +9,10 @@
 // and out of the hospital — so a rival takes a family's Enforcer off the board with the PvP layer
 // that already exists, and the family either gets him out or spends a SECOND made man on the chair.
 // That is the interlock; the numbers underneath are small on purpose.
-import { M3, ROSTER_POSTS, rosterPostOf, rosterPower, rosterMult, jailed, hospitalized } from './rules.js';
+import { M3, ROSTER_POSTS, rosterPostOf, rosterPower, rosterMult, jailed, hospitalized, safeHoused, witproActive } from './rules.js';
 
 // The power of the man holding one post for one family, or 0 if the post is empty OR its holder is
-// dead / jailed / hospitalized. One indexed query; the availability test is IN the query, so no
-// caller can forget it.
+// dead / jailed / hospitalized / bunkered in safehouse or witpro.
 export async function postPower(client, gangId, postId) {
   const post = rosterPostOf(postId);
   if (!gangId || !post) return 0;
@@ -21,26 +20,26 @@ export async function postPower(client, gangId, postId) {
     `SELECT c.muscle, c.cunning, c.speed FROM gang_members m JOIN characters c ON c.id = m.character_id
      WHERE m.gang_id = $1 AND m.post = $2 AND c.alive
        AND (c.jail_until IS NULL OR c.jail_until <= now())
-       AND (c.hosp_until IS NULL OR c.hosp_until <= now())`, [gangId, postId])).rows[0];
+       AND (c.hosp_until IS NULL OR c.hosp_until <= now())
+       AND (c.safe_until IS NULL OR c.safe_until <= now())
+       AND (c.witpro_until IS NULL OR c.witpro_until <= now())`, [gangId, postId])).rows[0];
   return r ? rosterPower(r[post.stat]) : 0;
 }
 
-// The whole table for one family, for the board: who holds what, whether he is ON HIS FEET right
-// now, and what the post is currently worth. A holder who is away is reported WITH the reason — a
-// family staring at a dead post should be told why it is dead, not left to work it out.
 export async function rosterBoard(client, gangId) {
   if (!gangId) return [];
   const rows = (await client.query(
-    `SELECT m.character_id, m.post, m.post_at, c.name, c.alive, c.jail_until, c.hosp_until, c.muscle, c.cunning, c.speed
+    `SELECT m.character_id, m.post, m.post_at, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.muscle, c.cunning, c.speed
      FROM gang_members m JOIN characters c ON c.id = m.character_id
      WHERE m.gang_id = $1 AND m.post IS NOT NULL`, [gangId])).rows;
   const now = Date.now();
   const held = new Map();
   for (const r of rows) {
-    // one clock for the whole roster (`now`), so two rows can never disagree about the same instant
     const inCell = jailed(r, now);
     const hurt = hospitalized(r, now);
-    const away = !r.alive ? 'gone' : inCell ? 'in lockup' : hurt ? 'in the hospital' : null;
+    const bunkered = safeHoused(r, now);
+    const marshals = witproActive(r, now);
+    const away = !r.alive ? 'gone' : inCell ? 'in lockup' : hurt ? 'in the hospital' : bunkered ? 'in a safehouse' : marshals ? 'in witness protection' : null;
     held.set(r.post, { characterId: r.character_id, name: r.name, away,
       power: away ? 0 : rosterPower(r[rosterPostOf(r.post)?.stat]),
       sinceSeconds: r.post_at ? Math.max(0, Math.round((now - new Date(r.post_at).getTime()) / 1000)) : null });

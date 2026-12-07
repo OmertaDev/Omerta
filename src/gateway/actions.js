@@ -39,6 +39,12 @@ export function actionTarget(name, args) {
       if (args.action === 'post_retainer' && args.duty && args.amount) {
         return { url: '/v1/syndicate/retainers', body: { duty: args.duty, reward: args.amount, ...(args.district ? { district: args.district } : {}), ...(args.batches ? { batches: args.batches } : {}) } };
       }
+      if (args.action === 'safehouse') return { url: '/v1/safehouse', body: {} };
+      if (args.action === 'travel' && args.district) return { url: `/v1/travel/${id(args.district)}`, body: {} };
+      if (args.action === 'business_buy' && args.businessKind) return { url: `/v1/business/${id(args.businessKind)}/buy`, body: {} };
+      if (args.action === 'business_upgrade' && args.businessId) return { url: `/v1/business/${id(args.businessId)}/upgrade`, body: {} };
+      if (args.action === 'heist_plan' && args.jobId) return { url: '/v1/heists/plan', body: { job: args.jobId, ...(args.role ? { role: args.role } : {}) } };
+      if (args.action === 'heist_join' && args.heistId && args.role) return { url: `/v1/heists/${id(args.heistId)}/join`, body: { role: args.role } };
       fail('invalid_arguments');
       break;
     }

@@ -1945,7 +1945,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/crimes/:id/challenge', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch) => crimeChallenge(ch, req.params.id, req.query?.approach)));
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.hasActivePrecisionLockTool(client, ch.account_id, ch.id)
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id)
       .then((forgiveMistake) => crimeWithDecisionContext(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
         verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake })))));
   app.post('/v1/task-puzzles', { preHandler: auth }, async req =>
@@ -1962,7 +1962,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/regimen', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => RG.regimenBoard(ch, client, h)));
   app.post('/v1/regimen/:id', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => RG.trainDiscipline(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => RG.trainDiscipline(ch, req.params.id, client, h, { reps: req.body?.reps })));
   app.post('/v1/regimen/drill/:npc', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => RG.claimDrill(ch, req.params.npc, client, h)));
   // THE HUSTLE — the daily three-stop job chain (crime-loop interactivity: travel, talk, work, collect)
@@ -2019,6 +2019,8 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.repairCar(ch, req.params.carId, client, h)));
   app.post('/v1/garage/:carId/fence', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.fenceCar(ch, req.params.carId, client, h)));
+  app.post('/v1/garage/:carId/salvage', { preHandler: auth }, async (req) =>
+    E.salvageGarageCar(pool, req.user.sub, req.params.carId, req.headers['idempotency-key']));
   app.post('/v1/garage/:carId/getaway', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => E.stageGetawayCar(ch, req.params.carId, client, h)));
   app.delete('/v1/garage/getaway', { preHandler: auth }, async (req) =>
@@ -2105,7 +2107,9 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.post('/v1/gangs/:id/join', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.joinGang(ch, req.params.id, client, h)));
   app.post('/v1/gangs/recruiting', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.setGangRecruiting(ch, req.body?.openJoin, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.setGangRecruiting(ch, req.body?.openJoin, client, h, { probationJoin: req.body?.probationJoin })));
+  app.post('/v1/gangs/armory/draw', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.drawArmory(ch, req.body?.rounds, client, h)));
   app.post('/v1/gangs/invite', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.inviteGangMember(ch, req.body, client, h)));
   app.post('/v1/gangs/leave', { preHandler: auth }, async (req) => {
@@ -2164,8 +2168,11 @@ export async function buildServer({ nativeGarageService } = {}) {
     return G.withTwoCharacters(pool, req.user.sub, targetId, (ch, recipient, client, h) =>
       Exchange.redeemGangStipend(ch, recipient, req.body?.amount, client, h), { requireKnown: false });
   });
+  app.post('/v1/gangs/war/truce', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) =>
+      S.proposeOrAcceptWarTruce(ch, client, h, { action: req.body?.action, reparationsBps: req.body?.reparationsBps })));
   app.post('/v1/gangs/war/:targetGangId', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.declareWar(ch, req.params.targetGangId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.declareWar(ch, req.params.targetGangId, client, h, { mode: req.body?.mode })));
   app.post('/v1/districts/:id/seize', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.seizeDistrict(ch, req.params.id, client, h)));
   // THE WATCH — the holder declares the hour their family stands ready. Free; the cost is being there.
@@ -2477,6 +2484,8 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.buyBusiness(ch, req.params.kind, client, h)));
   app.post('/v1/business/collect', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.collectBusiness(ch, client, h)));
+  app.post('/v1/business/sweep', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.sweepSafeBusinesses(ch, client, h)));
   // recurring sinks: pay the pad (protection + wages) on your fronts — a front unpaid past the
   // cold window produces nothing until squared
   app.post('/v1/business/upkeep', { preHandler: auth }, async (req) =>
@@ -2514,7 +2523,24 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.post('/v1/business/:id/repair', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/stock', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.stockBusiness(ch, req.params.id, req.body, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h)));
+  app.post('/v1/business/:id/stock-ally', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    return G.withTwoCharacters(pool, req.user.sub, owner.character_id, (ch, ally, client, h) =>
+      Business.stockAlliedBusiness(ch, ally, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), { meet: false });
+  });
+  app.post('/v1/business/:id/produce', { preHandler: auth }, async (req) =>
+    Business.produceAtFront(pool, req.user.sub, req.params.id, { recipe: req.body?.recipe }, req.headers['idempotency-key']));
+  app.get('/v1/business/b2b', { preHandler: auth }, async (req) =>
+    Business.b2bBoard(pool, req.user.sub));
+  app.post('/v1/business/b2b', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) =>
+      Business.postB2bOrder(ch, { district: req.body?.district, itemKind: req.body?.itemKind, qty: req.body?.qty, price: req.body?.price }, client, h)));
+  app.post('/v1/business/b2b/:id/fill', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.fillB2bOrder(ch, req.params.id, client, h)));
+  app.post('/v1/business/b2b/:id/cancel', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.cancelB2bOrder(ch, req.params.id, client, h)));
   // Tier-4: FRONT SPECIALIZATION (a max-tier $OMR-sink build choice) + THE HOSTILE TAKEOVER (two-party PvP)
   app.post('/v1/business/:id/specialize', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.specializeBusiness(ch, req.params.id, req.body?.spec, client, h)));
@@ -2621,6 +2647,19 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Loans.takeHouseLoan(ch, req.body?.amount, client, h)));
   app.post('/v1/loans/house/repay', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Loans.repayHouseLoan(ch, client, h)));
+  app.post('/v1/loans/request', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Loans.requestCollateralLoan(ch, {
+      principal: req.body?.principal, amount: req.body?.amount, rate: req.body?.rate, maxVigBps: req.body?.maxVigBps,
+      hours: req.body?.hours, dueHours: req.body?.dueHours, carId: req.body?.carId, collateralOmr: req.body?.collateralOmr,
+    }, client, h)));
+  app.post('/v1/loans/requests/:id/fund', { preHandler: auth }, async (req) => {
+    const rq = (await pool.query("SELECT borrower_id FROM collateral_loan_requests WHERE id=$1 AND status='open'", [req.params.id])).rows[0];
+    if (!rq) throw new G.GameError('gone', 'That loan request is no longer open.');
+    return G.withTwoCharacters(pool, req.user.sub, rq.borrower_id, (lender, borrower, client, h) =>
+      Loans.fundLoanRequest(lender, borrower, req.params.id, client, h));
+  });
+  app.post('/v1/loans/requests/:id/cancel', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Loans.cancelLoanRequest(ch, req.params.id, client, h)));
   registerModTools(app, { pool, auth, modAuth, closeAccountSockets });
   registerContent(app, { pool, auth, modAuth });
   registerQuestWorkshop(app, { pool, auth });
@@ -2897,11 +2936,17 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.plantDisinfo(ch, client, h)));
   app.post('/v1/wire/informant/:targetId', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Wire.recruitInformant(ch, req.params.targetId, client, h)));
+  app.post('/v1/wire/rig', { preHandler: auth }, async (req) =>
+    Wire.craftWireBypassRig(pool, req.user.sub, req.headers['idempotency-key']));
 
   // THE BLACK MARKET — P2P trade: cars by auction (bid/buy-now), goods fixed-price at the dock.
   app.get('/v1/market', async () => Market.marketBoard(pool));
   app.post('/v1/market', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Market.listItem(ch, req.body || {}, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Market.listItem(ch, {
+      kind: req.body?.kind, carId: req.body?.carId, minBid: req.body?.minBid, reserve: req.body?.reserve,
+      goodId: req.body?.goodId, drugId: req.body?.drugId,
+      qty: req.body?.qty, price: req.body?.price, buyNow: req.body?.buyNow, hours: req.body?.hours,
+    }, client, h)));
   app.post('/v1/market/:id/bid', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Market.bidListing(ch, req.params.id, req.body?.amount, client, h)));
   app.post('/v1/market/:id/buy', { preHandler: auth }, async (req) => {
@@ -3041,9 +3086,25 @@ export async function buildServer({ nativeGarageService } = {}) {
       // THE ROSTER — who this family has in which chair, and what each is worth right now. Public:
       // the whole point is that a rival can SEE which capability to take off the board.
       const roster = await S.rosterOf(client, req.params.id);
+      const policyRow = (await client.query('SELECT probation_join FROM family_policies WHERE gang_id=$1', [req.params.id])).rows[0];
+      let warOps = null;
+      if (g.war_with) {
+        const [wa, wb] = [g.id, g.war_with].sort();
+        const opRow = (await client.query('SELECT * FROM family_war_ops WHERE war_id=$1', [`${wa}:${wb}`])).rows[0];
+        if (opRow) {
+          warOps = {
+            mode: opRow.mode,
+            infraUs: g.id === wa ? Number(opRow.pts_a || 0) : Number(opRow.pts_b || 0),
+            infraThem: g.id === wa ? Number(opRow.pts_b || 0) : Number(opRow.pts_a || 0),
+            truceBy: opRow.truce_by || null,
+            truceBps: opRow.truce_bps != null ? Number(opRow.truce_bps) : null,
+          };
+        }
+      }
       await client.query('COMMIT');
       return { roster, gang: { id: g.id, name: g.name, tag: g.tag, color: g.color || null,
         openJoin: g.open_join !== false,
+        probationJoin: Boolean(policyRow?.probation_join),
         // THE CHARTER — public on purpose: what a family is good at, and what it gave up for it,
         // is exactly the thing a rival should be able to read before deciding how to come at them.
         charter: g.charter ? { ...familyCharterOf(g.charter), changeOmr: FAMILY_CHARTER.CHANGE_OMR } : null,
@@ -3056,7 +3117,7 @@ export async function buildServer({ nativeGarageService } = {}) {
         nextFoundation: foundationOf(Number(g.foundation || 0) + 1) || null,
         treasury: Math.floor(Number(g.treasury)),
         ammoBank: Number(g.ammo_bank), omrReserve: Number(g.omr_reserve), warsWon: Number(g.wars_won),
-        war: g.war_with ? { with: g.war_with, until: g.war_until, us: g.war_score_us, them: g.war_score_them } : null,
+        war: g.war_with ? { with: g.war_with, until: g.war_until, us: g.war_score_us, them: g.war_score_them, ...(warOps ? { ops: warOps } : {}) } : null,
         weekly: { week: g.weekly_week, progress: Number(g.weekly_progress), done: g.weekly_done },
         members: members.map((m) => ({ id: m.character_id, name: m.name, role: m.role })), held, territory,
         empire: { earned: Math.floor(Number(g.territory_earned || 0)), rank: territoryRankOf(g.territory_earned || 0).name }, // THE EMPIRE (territory step two)
@@ -3260,7 +3321,7 @@ export async function buildServer({ nativeGarageService } = {}) {
     const tail = (prefix) => action.path.startsWith(prefix) ? action.path.slice(prefix.length) : null;
     switch (action.kind) {
       case 'crime': {
-        const forgiveMistake = await Syndicate.hasActivePrecisionLockTool(client, ch.account_id, ch.id);
+        const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
         return crimeWithDecisionContext(ch, tail('/v1/crimes/'), client, h, action.body?.approach, action.body?.puzzle,
           verifyCrimeMinigame(ch, tail('/v1/crimes/'), action.body?.approach, minigame, { forgiveMistake }));
       }
@@ -3325,6 +3386,16 @@ export async function buildServer({ nativeGarageService } = {}) {
         if (action.path.startsWith('/v1/port/collect/'))
           return Port.collectRun(ch, tail('/v1/port/collect/'), action.body?.precursors ? { precursors: true } : !!action.body?.warehouse, client, h);
         if (action.path === '/v1/port/fence') return Port.fenceContraband(ch, client, h);
+        if (action.path === '/v1/syndicate/will') return Syndicate.setUnderworldWill(ch, action.body?.kind, client, h);
+        if (action.path === '/v1/syndicate/city-intel') return Syndicate.claimCityIntelAdvantage(ch, {}, client, h);
+        if (action.path.startsWith('/v1/business/b2b/') && action.path.endsWith('/fill'))
+          return Business.fillB2bOrder(ch, tail('/v1/business/b2b/').replace(/\/fill$/, ''), client, h);
+        if (action.path.startsWith('/v1/convoy/') && action.path.endsWith('/escort'))
+          return Convoy.claimConvoyEscort(ch, tail('/v1/convoy/').replace(/\/escort$/, ''), client, h);
+        if (action.path.startsWith('/v1/concessions/') && action.path.endsWith('/bid'))
+          return Syndicate.bidConcession(ch, tail('/v1/concessions/').replace(/\/bid$/, ''), action.body?.amount, client, h);
+        if (action.path === '/v1/races/npc')
+          return Races.raceNpc(ch, action.body?.car, action.body?.tier, !!action.body?.nos, client, h);
         throw new G.GameError('unsupported_agent_action', 'Unsupported empire growth action path.');
       }
       case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
@@ -3500,16 +3571,22 @@ export async function buildServer({ nativeGarageService } = {}) {
     const mineV = await vend(myAcct, theirs.account_id), theirsV = await vend(theirs.account_id, myAcct);
     // step two: pending sit-down offers in either direction + the feud tier
     const offer = async (from, to) => !!(await pool.query('SELECT 1 FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [from, to])).rows[0];
+    const trib = async (from, to) => Number((await pool.query('SELECT tribute_cash FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2', [from, to])).rows[0]?.tribute_cash || 0);
     return { bloodline: theirs.name, kills: { ours: theirsDown, theirs: oursDown },
       bloodOwed: oursDown - theirsDown, // positive: they owe us bodies
       myVendetta: mineV ? { sworn: mineV.sworn, kills: Number(mineV.kills), tier: feudTierOf(mineV.kills).name,
         expiresSeconds: Math.max(0, Math.ceil((new Date(mineV.expires_at) - Date.now()) / 1000)) } : null,
       theirVendetta: theirsV ? { kills: Number(theirsV.kills), tier: feudTierOf(theirsV.kills).name } : null,
-      peace: { iOffered: await offer(myAcct, theirs.account_id), theyOffered: await offer(theirs.account_id, myAcct) } };
+      peace: {
+        iOffered: await offer(myAcct, theirs.account_id),
+        theyOffered: await offer(theirs.account_id, myAcct),
+        myTribute: await trib(myAcct, theirs.account_id),
+        theirTribute: await trib(theirs.account_id, myAcct),
+      } };
   });
   // VENDETTA step two — THE SIT-DOWN: offer / accept a consensual peace (clears both-direction feuds)
   app.post('/v1/feud/:targetId/peace', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.proposePeace(ch, req.params.targetId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => S.proposePeace(ch, req.params.targetId, client, h, { tributeCash: req.body?.tributeCash })));
   app.post('/v1/feud/:targetId/peace/accept', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => S.acceptPeace(ch, req.params.targetId, client, h)));
   app.post('/v1/streets/:targetId/npchit', { preHandler: auth }, async (req) => {
@@ -3819,12 +3896,12 @@ export async function buildServer({ nativeGarageService } = {}) {
   // chatChar now also carries the CREW tie (account-keyed, so joined by account) — THE CREW ROOM is
   // the small-group tier between DM and family (omerta-crew-design.md).
   const chatChar = async (accountId) => (await pool.query(
-    `SELECT c.id, c.name, gm.gang_id, gm.joined_at, cm.crew_id, cm.joined_at AS crew_joined FROM characters c
+    `SELECT c.id, c.name, c.loc, gm.gang_id, gm.joined_at, cm.crew_id, cm.joined_at AS crew_joined FROM characters c
        LEFT JOIN gang_members gm ON gm.character_id = c.id
        LEFT JOIN crew_members cm ON cm.account_id = c.account_id
       WHERE c.account_id=$1 AND c.alive`, [accountId])).rows[0];
-  // room ∈ 'city' | 'family' | 'crew'. The channel + emit target + read floor all key off it.
-  const chatChannel = (ch, room) => room === 'family' ? ch.gang_id : room === 'crew' ? `crew:${ch.crew_id}` : 'city';
+  // room ∈ 'city' | 'family' | 'crew' | 'district'. The channel + emit target + read floor all key off it.
+  const chatChannel = (ch, room) => room === 'family' ? ch.gang_id : room === 'crew' ? `crew:${ch.crew_id}` : room === 'district' ? `district:${ch.loc}` : 'city';
   const postChat = async (req, room = 'city') => {
     const body = G.cleanText(req.body?.text ?? '').trim().slice(0, 240);
     if (!body) throw new G.GameError('empty', 'say something');
@@ -3884,6 +3961,8 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/gangs/chat', { preHandler: auth }, async (req) => readChat(req, 'family'));
   app.post('/v1/crew/chat', { preHandler: auth }, async (req) => postChat(req, 'crew'));
   app.get('/v1/crew/chat', { preHandler: auth }, async (req) => readChat(req, 'crew'));
+  app.post('/v1/chat/district', { preHandler: auth }, async (req) => postChat(req, 'district'));
+  app.get('/v1/chat/district', { preHandler: auth }, async (req) => readChat(req, 'district'));
   registerCitySocial(app, { pool, auth, onlineIds: () => cluster.onlineIds(), lastChatAt, capMap });
 
   // ── THE CELLPHONE (founder request) — inbox + player-to-player DMs. Pure talk, zero §10.4;
@@ -3919,7 +3998,10 @@ export async function buildServer({ nativeGarageService } = {}) {
   app.get('/v1/favors', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Favors.favorBoard(ch, client, h)));
   app.post('/v1/favors', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client, h) => Favors.postFavor(ch, req.body || {}, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Favors.postFavor(ch, {
+      goodId: req.body?.goodId, qty: req.body?.qty, pay: req.body?.pay,
+      district: req.body?.district, note: req.body?.note, public: req.body?.public,
+    }, client, h)));
   app.post('/v1/favors/:id/run', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Favors.runFavor(ch, req.params.id, client, h)));
   app.delete('/v1/favors/:id', { preHandler: auth }, async (req) =>
@@ -4092,6 +4174,14 @@ export async function buildServer({ nativeGarageService } = {}) {
   // ── M4: growth (§5.1) ──
   app.post('/v1/path', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => W.choosePath(ch, req.body?.path, client, h)));
+  app.post('/v1/path/cloak', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client) => Syndicate.activateShadowCloak(ch, client)));
+  app.get('/v1/concessions', { preHandler: auth }, async (req) =>
+    Syndicate.concessionsBoard(pool, req.user.sub));
+  app.post('/v1/concessions/claim-refund', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.claimConcessionRefund(ch, client, h)));
+  app.post('/v1/concessions/:id/bid', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Syndicate.bidConcession(ch, req.params.id, req.body?.amount, client, h)));
   // M8: stat respec — redistribute trained points (sum-conserving, $OMR burn).
   app.post('/v1/respec', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => W.respec(ch, req.body, client, h)));
@@ -4153,15 +4243,21 @@ export async function buildServer({ nativeGarageService } = {}) {
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Dynasty.acceptConsigliere(ch, req.params.accountId, client, h)));
   app.delete('/v1/dynasty/consigliere', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client) => Dynasty.endConsigliere(ch, client, req.query?.role || req.body?.role || null)));
+  app.get('/v1/dynasty/heirlooms', { preHandler: auth }, async (req) =>
+    G.readCharacter(pool, req.user.sub, (ch, client) => Dynasty.heirloomVaultStatus(client, ch.account_id)));
+  app.post('/v1/dynasty/vault-annex', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Dynasty.buyVaultAnnex(ch, client, h)));
+  app.post('/v1/dynasty/heirlooms', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client) => Dynasty.setHeirlooms(ch, { gun: req.body?.gun, carId: req.body?.carId }, client)));
   // NAMED SOLDIERS (XCOM — recruit / assign / dismiss; the assists live inside crime/heist/raids)
   app.get('/v1/soldiers', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, req.user.sub, (ch, client, h) => Soldiers.soldierBoard(ch, client, h.acct)));
   app.post('/v1/soldiers/hire', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Soldiers.hireSoldier(ch, client, h)));
   app.post('/v1/soldiers/:id/assign', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client) => Soldiers.assignSoldier(ch, req.params.id, client)));
+    G.withCharacter(pool, req.user.sub, (ch, client) => Soldiers.assignSoldier(ch, req.params.id, client, { duty: req.body?.duty })));
   app.post('/v1/soldiers/unassign', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, req.user.sub, (ch, client) => Soldiers.unassignSoldier(ch, client)));
+    G.withCharacter(pool, req.user.sub, (ch, client) => Soldiers.unassignSoldier(ch, client, { duty: req.body?.duty })));
   app.delete('/v1/soldiers/:id', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client) => Soldiers.dismissSoldier(ch, req.params.id, client)));
   // BLACKMAIL & SECRETS (CK3 intrigue — dig / extort / pay the hush / expose)

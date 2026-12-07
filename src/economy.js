@@ -7,7 +7,7 @@ import { carChoiceQuote } from './car-choices.js';
 import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.js';
 import { recordSyndicateTributeFromTax } from './syndicate.js';
 import { logCollect } from './collection.js';
-import { registerItemTransactionUndo } from './items.js';
+import { registerItemTransactionUndo, withItemTransaction, withItemMutation, grantStack } from './items.js';
 // (tokenomics v2 step 2) the early-exit surcharge + toll split now live only on the WITHDRAWAL
 // boundary in chain.js — the AMM sell that used to carry them here is retired with the pool.
 import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify } from './game.js';
@@ -240,7 +240,16 @@ export async function consumeOwnedCarForItemMutation(
   };
 }
 
+async function assertNotHeirloomCar(client, accountId, carId) {
+  if (!accountId || !carId) return;
+  const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
+  if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(carId)) {
+    throw new GameError('heirloom', 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before fencing, melting, or salvaging.');
+  }
+}
+
 export async function meltCar(ch, carId, client, h) {
+  await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   // FENCE NETWORK (skills): the operator's contacts pay better — a new modifier, sign-off lever
   // THE LADDER (D8=D) composes onto the existing skill chain as one more multiplicative term —
@@ -294,6 +303,7 @@ export async function repairCar(ch, carId, client, h) {
 }
 
 export async function fenceCar(ch, carId, client, h) {
+  await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   // FENCE NETWORK (skills): +8% on the gross — a new modifier, sign-off lever
   const { gross, tax, net } = carChoiceQuote(car, {
@@ -311,10 +321,12 @@ export async function batchCars(ch, body, client, h) {
   const action = body?.action === 'melt' ? 'melt' : body?.action === 'fence' ? 'fence' : null;
   if (!action) throw new GameError('bad_action', "Choose 'fence' or 'melt' to clear common untuned cars.");
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+  const heirloomCarId = hlRow?.heirloom_car_id ? String(hlRow.heirloom_car_id) : null;
   const eligible = [...(h.owned.cars || [])].filter((c) =>
     !c.listed && !c.pledged && !c.minted_onchain && !c.pink_slip && c.race_limit == null
     && !c.run_id && (c.rarity || 'common') === 'common' && Number(c.tune || 0) === 0
-    && c.id !== ch.getaway_car_id && !(carOf(c.model_id)?.rare));
+    && c.id !== ch.getaway_car_id && String(c.id) !== heirloomCarId && !(carOf(c.model_id)?.rare));
   if (!eligible.length) {
     throw new GameError('none', 'No common untuned cars to clear — rare, tuned, limited-run, staged, and listed rides stay untouched.');
   }
@@ -360,6 +372,65 @@ export async function clearGetawayCar(ch, client) {
   await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
   ch.getaway_car_id = null;
   return { ok: true, getawayCarId: null };
+}
+
+// Wave 7 — Universal Garage Salvage: break down ANY unencumbered non-NFT car in the garage into
+// conserved Phase 1 materials (`mat:scrap_steel`, `mat:wire`, `mat:salvage_parts`) without requiring
+// a model-locked WorldGraph recipe discovery. Preserves exact `salvage_car` §10.4 car conservation.
+export async function salvageGarageCar(pool, accountId, carId, idempotencyKey) {
+  const acct = String(accountId || '').trim();
+  const targetCarId = String(carId || '').trim();
+  if (!acct || !targetCarId) throw new GameError('bad_request', 'Select a garage car to salvage.');
+  const owner = { scope: 'account', id: acct };
+  const key = String(idempotencyKey || `${acct}:garage-salvage:${targetCarId}`);
+  return withItemTransaction(pool, async (client) =>
+    withItemMutation(
+      client,
+      owner,
+      'salvage_car',
+      key,
+      { action: 'garage_salvage', carId: targetCarId },
+      async (mutation) => {
+        const ch = (await client.query(
+          'SELECT id, account_id, jail_until, getaway_car_id FROM characters WHERE account_id=$1 AND alive ORDER BY created_at DESC, id LIMIT 1 FOR UPDATE',
+          [acct],
+        )).rows[0];
+        if (!ch) throw new GameError('no_character', 'Create a character first.');
+        if (jailed(ch)) throw new GameError('jailed', 'No salvaging cars from lockup.');
+        await assertNotHeirloomCar(client, acct, targetCarId);
+        if (ch.getaway_car_id && String(ch.getaway_car_id) === targetCarId) {
+          const prevGetaway = ch.getaway_car_id;
+          registerItemTransactionUndo(client, async () => {
+            await client.query('UPDATE characters SET getaway_car_id=$2 WHERE id=$1', [ch.id, prevGetaway]);
+          });
+          await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+        }
+        const car = await consumeOwnedCarForItemMutation(
+          client, null, ch.id, targetCarId, [{ kind: 'assetType', value: 'car' }],
+        );
+        const cat = carOf(car.modelId);
+        const isRare = Boolean(cat?.rare);
+        const scrapQty = isRare ? 3 : 2;
+        const wireQty = isRare ? 2 : 1;
+        const partsQty = isRare ? 2 : 1;
+        await grantStack(client, owner, 'mat:scrap_steel', scrapQty, 'standard', 'garage salvage', mutation);
+        await grantStack(client, owner, 'mat:wire', wireQty, 'standard', 'garage salvage', mutation);
+        await grantStack(client, owner, 'mat:salvage_parts', partsQty, 'standard', 'garage salvage', mutation);
+        return {
+          ok: true,
+          kind: 'salvage_car',
+          car,
+          carName: cat?.name || car.modelId,
+          inputs: [{ assetType: 'car', quantity: 1, id: car.id }],
+          outputs: [
+            { templateId: 'mat:scrap_steel', quantity: scrapQty, quality: 'standard' },
+            { templateId: 'mat:wire', quantity: wireQty, quality: 'standard' },
+            { templateId: 'mat:salvage_parts', quantity: partsQty, quality: 'standard' },
+          ],
+          cashCost: 0,
+        };
+      },
+    ));
 }
 
 // ═══════════════════ THE WORKSHOP (§5.4) ═══════════════════

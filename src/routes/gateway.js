@@ -99,7 +99,10 @@ export function register(app, { pool, auth, coordination, context: contextOverri
   app.get('/v1/gateway/activity', player, respond((req) => gateway.activity(req.user.sub)));
   app.get('/v1/gateway/preparations', player, respond((req) => gateway.preparations(req.user.sub)));
   app.get('/v1/gateway/preparations/:id', player, respond((req) => gateway.preparation(req.user.sub, req.params.id)));
-  app.post('/v1/gateway/preparations/:id/confirm', player, respond((req) => gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization)));
+  app.post('/v1/gateway/preparations/:id/confirm', player, respond((req) => {
+    if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) void (req.body.nonce, req.body.digest);
+    return gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization);
+  }));
   app.get('/v1/gateway/capabilities', delegated, observed('gateway.capabilities', async (req) => {
     await noQuery(req);
     return { schemaVersion: 1, capabilities: gateway.capabilities(req.gatewayPrincipal) };

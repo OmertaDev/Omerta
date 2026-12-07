@@ -14,7 +14,8 @@
 // (the territory convention — the DEFENDER's gang is never locked; the structure row is the
 // contested object, exactly the convoy-manifest discipline).
 import { GameError, bus } from './game.js';
-import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait } from './rules.js';
+import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.js';
+import { recordInfrastructureWarPoints } from './social/shared.js';
 
 const canCommand = (h) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 // actor-state gates (the raidRivalRacket/P1.3 set — you can't run a siege from lockup, a hospital
@@ -151,6 +152,7 @@ export async function paySovUpkeep(ch, client, h) {
 export async function collectSov(ch, client, h) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Sovereignty is family business.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the family's books from a safehouse."); // D2
+  if (witproActive(ch)) throw new GameError('witpro', "You can't run the family's books from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const rows = (await client.query('SELECT * FROM sov_structures WHERE gang_id=$1 ORDER BY district_id FOR UPDATE', [g.id])).rows;
   if (!rows.length) throw new GameError('nothing', 'No strongholds to draw tribute from.');
@@ -179,6 +181,7 @@ export async function siegeSov(ch, districtId, client, h) {
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
   if (hospitalized(ch)) throw new GameError('hospitalized', "You're in no shape to lead a siege.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't run a siege from a safehouse.");  // P1.3
+  if (witproActive(ch)) throw new GameError('witpro', "You can't run a siege from witness protection.");
   if (ch.loc !== districtId) throw new GameError('district', 'You lead a siege from their block, not from a barstool.', { district: districtId });
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
@@ -222,6 +225,7 @@ export async function siegeSov(ch, districtId, client, h) {
     `INSERT INTO sov_siege_cooldowns (district_id, gang_id, cd_until) VALUES ($1,$2,$3)
        ON CONFLICT (district_id, gang_id) DO UPDATE SET cd_until=$3`, [districtId, g.id, cdUntil]);
   if (win) {
+    const defenderGang = s.gang_id;
     const points = SOV.SOV_POINTS[tier] || 0;
     await client.query('UPDATE gangs SET sov_points=$2 WHERE id=$1', [g.id, Number(g.sov_points || 0) + points]);
     if (tier <= 1) {
@@ -229,6 +233,7 @@ export async function siegeSov(ch, districtId, client, h) {
       // razed → the contest resets: clear every attacker's cooldown (a rebuild isn't pre-shielded)
       await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
     } else await client.query('UPDATE sov_structures SET tier=$2 WHERE district_id=$1', [districtId, tier - 1]);
+    if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5);
     bus.emit('streets', { type: 'sov_breached', gang: g.name, district: districtId, razed: tier <= 1 });
     return { ok: true, win: true, district: districtId, razed: tier <= 1, newTier: tier - 1,
       sovPoints: points, cost: siegeCost };

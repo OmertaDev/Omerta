@@ -41,18 +41,55 @@ async function overrideWeightOf(db, week) {
 // and the parked treasury is war-lootable all the while. The buyback family split keeps the
 // LIFETIME formula (a different, signed surface — worker.js).
 // Deterministic tiebreak on id: tied families must not flap seats (or the head chair) per read.
-export const commissionStandingOf = (tribute = 0, wars = 0) => {
+export const commissionStandingOf = (tribute = 0, wars = 0, districts = 0, strongholds = 0) => {
   const t = Math.max(0, Number(tribute) || 0);
   const w = Math.max(0, Number(wars) || 0);
+  const d = Math.max(0, Number(districts) || 0);
+  const s = Math.max(0, Number(strongholds) || 0);
   const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
-  return taperedTribute + 10000 * w;
+  return taperedTribute + 10000 * w + 40000 * d + 20000 * s;
 };
 
 export async function seatedGangs(db) {
-  return (await db.query(
-    `SELECT id, name, tag, season_tribute + 10000 * season_wars AS standing FROM gangs
-      WHERE NOT npc_flag AND season_tribute + 10000 * season_wars > 0
-      ORDER BY season_tribute + 10000 * season_wars DESC, id ASC LIMIT ${COMMISSION.SEATS}`)).rows;
+  const rows = (await db.query(
+    `SELECT id, name, tag, season_tribute, season_wars,
+            (season_tribute + 10000 * season_wars)::text AS raw_standing
+       FROM gangs
+      WHERE NOT npc_flag`,
+  )).rows;
+  const distRows = (await db.query(
+    'SELECT holder_gang, COUNT(*) AS c FROM districts WHERE holder_gang IS NOT NULL GROUP BY holder_gang',
+  )).rows;
+  const sovRows = (await db.query(
+    'SELECT gang_id, COUNT(*) AS c FROM sov_structures GROUP BY gang_id',
+  )).rows;
+  const distMap = Object.fromEntries(distRows.map((r) => [String(r.holder_gang), Number(r.c)]));
+  const sovMap = Object.fromEntries(sovRows.map((r) => [String(r.gang_id), Number(r.c)]));
+  return rows
+    .map((r) => {
+      const districts = distMap[String(r.id)] || 0;
+      const strongholds = sovMap[String(r.id)] || 0;
+      const rawStanding = String(r.raw_standing ?? '0').replace(/\..*$/, '');
+      const standing = commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds);
+      return {
+        id: r.id,
+        name: r.name,
+        tag: r.tag,
+        standing,
+        rawStanding,
+        districts,
+        strongholds,
+      };
+    })
+    .filter((r) => r.standing > 0 || BigInt(r.rawStanding || '0') > 0n)
+    .sort((a, b) => {
+      if (b.standing !== a.standing) return b.standing - a.standing;
+      const rawA = BigInt(a.rawStanding || '0');
+      const rawB = BigInt(b.rawStanding || '0');
+      if (rawB !== rawA) return rawB > rawA ? 1 : -1;
+      return String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0);
+    })
+    .slice(0, COMMISSION.SEATS);
 }
 
 // rank week-`week` ballots by stamped standing and derive seat weights — the frozen electorate
@@ -141,8 +178,7 @@ export async function castOrdinanceVote(ch, ordinanceId, client, h) {
   if (seatIdx < 0) {
     throw new GameError('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
   }
-  const gangRow = (await client.query('SELECT season_tribute, season_wars FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
-  const standing = gangRow ? commissionStandingOf(gangRow.season_tribute, gangRow.season_wars) : Number(seats[seatIdx].standing);
+  const standing = Number(seats[seatIdx].standing);
   const week = weekOf();
   const upd = await client.query(
     'UPDATE commission_ordinance_votes SET ordinance=$3, standing=$4, updated_at=now() WHERE week=$1 AND gang_id=$2',
@@ -984,7 +1020,7 @@ export async function castTickerVoteV2(ch, selection, client, h) {
     ballotFail('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
   }
   let standing;
-  try { standing = exactStandingV2(seats[seatIndex].standing).text; }
+  try { standing = exactStandingV2(seats[seatIndex].rawStanding ?? seats[seatIndex].standing).text; }
   catch { throw new Error('database returned a non-integer Commission standing'); }
 
   let candidates;

@@ -47,7 +47,7 @@ const OPERATION_ROOT_METADATA_FIELDS = new Set([
   'closerRoleId', 'mysteryGate', 'completionRequires',
 ]);
 const OPERATION_STEP_METADATA_FIELDS = new Set([
-  'title', 'description', 'lore', 'operationId', 'roleId', 'order',
+  'title', 'description', 'lore', 'operationId', 'roleId', 'order', 'allowFormingPrep',
 ]);
 const OPERATION_EVIDENCE_METADATA_FIELDS = new Set([
   'title', 'description', 'lore', 'privateEvidence', 'operationId', 'roleId',
@@ -113,6 +113,10 @@ function validateOperationNodeSchema(registry, node, kind) {
   if (unsupportedMetadata.length) {
     fail('unsupported_operation_semantics',
       `${label} metadata contains unsupported executable fields: ${unsupportedMetadata.join(', ')}.`);
+  }
+  if (kind === 'step' && node.metadata.allowFormingPrep !== undefined
+    && typeof node.metadata.allowFormingPrep !== 'boolean') {
+    fail('unsupported_operation_semantics', `${label} allowFormingPrep must be a boolean.`);
   }
   validatePresentation(node.metadata, label);
 }
@@ -1401,7 +1405,16 @@ export async function contribute(
         requireAssignment: true, lock: true,
       });
       const { row, assignment, root } = authority;
-      if (row.status !== 'active') fail('operation_not_active', 'Fill every role before contributing.');
+      const candidateStep = nodeOf(context.registry, nodeId);
+      const formingPrepAllowed = row.status === 'forming'
+        && Boolean(candidateStep && candidateStep.packageId === row.graph_id
+          && candidateStep.type === 'operation_step'
+          && candidateStep.metadata?.operationId === root.id
+          && candidateStep.metadata?.roleId === assignment.role_id
+          && candidateStep.metadata?.allowFormingPrep === true);
+      if (row.status !== 'active' && !formingPrepAllowed) {
+        fail('operation_not_active', 'Fill every role before contributing.');
+      }
       const participantAuthority = await lockOperationAuthorityRows(
         client, row, { candidateAccountId: context.accountId },
       );
@@ -1425,10 +1438,11 @@ export async function contribute(
         };
       }
       const states = stateMap(await stateRows(client, row.id));
+      const reqDone = (id) => states.get(id)?.state === 'completed' || (formingPrepAllowed && id === root.id);
       if (states.get(step.id)?.state === 'excluded') fail('operation_branch_closed', 'That branch is closed.');
-      if ((step.requires || []).some((id) => states.get(id)?.state !== 'completed')
+      if ((step.requires || []).some((id) => !reqDone(id))
         || (step.requiresAny || []).some((group) => (
-          !group.some((id) => states.get(id)?.state === 'completed')
+          !group.some((id) => reqDone(id))
         )) || (step.excludes || []).some((id) => states.get(id)?.state === 'completed')) {
         fail('operation_prerequisite', 'A required operation branch is incomplete.');
       }
@@ -1700,11 +1714,13 @@ export async function operationUiActions(client, contextValue, operationIdValue,
     if (node.type === 'operation_step' && node.visibility !== 'hidden'
       && assignment?.role_id === node.metadata?.roleId) {
       blockedBy.push(...baseBlockers);
-      if (row.status !== 'active') blockedBy.push({ code: 'operation_not_active' });
+      const formingPrepAllowed = row.status === 'forming' && node.metadata?.allowFormingPrep === true;
+      if (row.status !== 'active' && !formingPrepAllowed) blockedBy.push({ code: 'operation_not_active' });
       if (actor && actor.id !== assignment.character_id) blockedBy.push({ code: 'operation_participant_changed' });
       if (['completed', 'excluded'].includes(states.get(node.id)?.state)) blockedBy.push({ code: 'operation_branch_closed' });
-      if ((node.requires || []).some(required => states.get(required)?.state !== 'completed')
-        || (node.requiresAny || []).some(group => !group.some(required => states.get(required)?.state === 'completed'))
+      const reqDone = (required) => states.get(required)?.state === 'completed' || (formingPrepAllowed && required === root.id);
+      if ((node.requires || []).some(required => !reqDone(required))
+        || (node.requiresAny || []).some(group => !group.some(required => reqDone(required)))
         || (node.excludes || []).some(excluded => states.get(excluded)?.state === 'completed')) {
         blockedBy.push({ code: 'operation_prerequisite' });
       }

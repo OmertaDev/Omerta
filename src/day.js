@@ -11,7 +11,8 @@ import { getDaily } from './growth.js';
 import { hustleBoard } from './hustle.js';
 import { cornerBoard } from './corner.js';
 import { regimenBoard } from './regimen.js';
-import { dailyLiveFor } from './rules.js';
+import { dailyLiveFor, flashpointOf, levelOf, usd } from './rules.js';
+import { unclaimedCityIntelCountOf } from './syndicate.js';
 
 export async function dayBoard(client, ch, h) {
   // reuse the real board readers (DRY — the day-checklist and each tab read the same source).
@@ -34,7 +35,7 @@ export async function dayBoard(client, ch, h) {
     detail: streak.claimedToday ? `day ${streak.streak} claimed` : `claim day ${streak.todayDay} — $${streak.todayReward}` });
 
   // 2) daily contracts — count only the LIVE ones (a solo player's gang-gated tribute is not "todo",
-    // it's out of reach — the coach work-board discipline, so the number never points at a dead task)
+  // it's out of reach — the coach work-board discipline, so the number never points at a dead task)
   const claimedIds = daily.jobs.filter((j) => j.claimed).map((j) => j.id);
   const live = dailyLiveFor(claimedIds, { gangId: h.owned.gangId });
   const liveIds = new Set(live.map((j) => j.id));
@@ -67,5 +68,118 @@ export async function dayBoard(client, ch, h) {
 
   const readyN = items.filter((i) => i.state === 'ready').length;
   const doneN = items.filter((i) => i.state === 'done').length;
-  return { items, ready: readyN, done: doneN, total: items.length };
+
+  // Wave 7 — Unified 1-Click Operations & Alerts Triage strip on /v1/home & /v1/day.
+  const alerts = [];
+  const nowMs = Date.now();
+  const activeHunts = Number((await client.query(
+    'SELECT COUNT(*) n FROM searches WHERE target=$1', [ch.id],
+  )).rows[0]?.n || 0);
+  if (activeHunts > 0) {
+    alerts.push({
+      id: 'manhunt', severity: 'critical', icon: '🎯',
+      label: `${activeHunts} active gunman search${activeHunts === 1 ? '' : 'es'} on your trail`,
+      cta: 'Go to Ground', tab: 'life', actionMethod: 'POST', actionPath: '/v1/safehouse', actionBody: { tier: 'motel' },
+    });
+  }
+  if (ch.indicted_until && new Date(ch.indicted_until).getTime() > nowMs) {
+    alerts.push({
+      id: 'indicted', severity: 'critical', icon: '⚖️',
+      label: 'Federal RICO indictment active — fronts frozen until cleared',
+      cta: 'Open Courthouse', tab: 'law',
+    });
+  } else if (Number(ch.heat || 0) >= 65) {
+    alerts.push({
+      id: 'heat', severity: 'warn', icon: '🚨',
+      label: `Heat at ${Math.round(Number(ch.heat || 0))} — cops closing in`,
+      cta: 'Lay Low / Bribe', tab: 'law',
+    });
+  }
+  const dueDebt = (await client.query(
+    "SELECT id, principal, rate, lender_character, due_at FROM loans WHERE borrower_character=$1 AND status='active' ORDER BY due_at ASC LIMIT 1",
+    [ch.id],
+  )).rows[0];
+  if (dueDebt && new Date(dueDebt.due_at).getTime() - nowMs < 12 * 3600 * 1000) {
+    alerts.push({
+      id: 'debt', severity: 'critical', icon: '💸',
+      label: 'Loan marker due within 12h — repay before welsher mark lands',
+      cta: 'Repay Shylock', tab: 'loans',
+      ...(dueDebt.lender_character === 'HOUSE'
+        ? { actionMethod: 'POST', actionPath: '/v1/loans/house/repay', actionBody: {} }
+        : { actionMethod: 'POST', actionPath: `/v1/loans/${dueDebt.id}/repay`, actionBody: {} }),
+    });
+  }
+  const bizRows = (await client.query(
+    'SELECT * FROM businesses WHERE character_id=$1',
+    [ch.id],
+  )).rows;
+  if (bizRows.length > 0) {
+    const coldN = bizRows.filter((b) => b.upkeep_at && (nowMs - new Date(b.upkeep_at).getTime()) > 24 * 3600 * 1000).length;
+    const torchedN = bizRows.filter((b) => b.torched_until && new Date(b.torched_until).getTime() > nowMs).length;
+    if (coldN > 0 || torchedN > 0) {
+      alerts.push({
+        id: 'fronts_alert', severity: 'warn', icon: '🏢',
+        label: `${coldN > 0 ? `${coldN} cold front${coldN === 1 ? '' : 's'}` : ''}${coldN > 0 && torchedN > 0 ? ' · ' : ''}${torchedN > 0 ? `${torchedN} torched` : ''}`,
+        cta: 'Triage Empire', tab: 'empire',
+      });
+    } else {
+      alerts.push({
+        id: 'fronts_sweep', severity: 'ready', icon: '💼',
+        label: `${bizRows.length} front${bizRows.length === 1 ? '' : 's'} banking passive take`,
+        cta: 'Sweep Safe Fronts', tab: 'empire', actionMethod: 'POST', actionPath: '/v1/business/sweep', actionBody: {},
+      });
+    }
+  }
+  const readyBatches = Number((await client.query(
+    'SELECT COUNT(*) n FROM batches WHERE character_id=$1 AND done_at <= now()', [ch.id],
+  )).rows[0]?.n || 0);
+  if (readyBatches > 0) {
+    alerts.push({
+      id: 'kitchen_ready', severity: 'ready', icon: '🧪',
+      label: `${readyBatches} cooked batch${readyBatches === 1 ? '' : 'es'} ready to pull`,
+      cta: 'Collect Lab', tab: 'kitchen', actionMethod: 'POST', actionPath: '/v1/kitchen/collect', actionBody: {},
+    });
+  }
+  const arrivedConvoy = (await client.query(
+    "SELECT id, destination FROM convoys WHERE owner_character=$1 AND status='transit' AND arrives_at <= now() LIMIT 1",
+    [ch.id],
+  )).rows[0];
+  if (arrivedConvoy) {
+    alerts.push({
+      id: 'convoy_arrived', severity: 'ready', icon: '🚚',
+      label: `Freight convoy arrived in ${arrivedConvoy.destination}`,
+      cta: 'Unload Convoy', tab: 'trade',
+      ...(ch.loc === arrivedConvoy.destination
+        ? { actionMethod: 'POST', actionPath: `/v1/convoy/${arrivedConvoy.id}/collect`, actionBody: {} }
+        : {}),
+    });
+  }
+  const unclaimedIntel = await unclaimedCityIntelCountOf(client, ch.account_id);
+  if (unclaimedIntel > 0) {
+    alerts.push({
+      id: 'city_intel', severity: 'ready', icon: '🕵️',
+      label: `${unclaimedIntel} City 1.5 case dossier${unclaimedIntel === 1 ? '' : 's'} ready (−8 Heat + Inside Tip)`,
+      cta: 'Extract Intel', tab: 'fieldwork', actionMethod: 'POST', actionPath: '/v1/syndicate/city-intel', actionBody: {},
+    });
+  }
+  const lvl = levelOf(Number(ch.respect || 0));
+  if ((lvl >= 8 || Number(ch.cash || 0) + Number(ch.bank || 0) >= 20000) && !h.acct?.will_beneficiary) {
+    alerts.push({
+      id: 'will_unsealed', severity: 'warn', icon: '📜',
+      label: `Estate unsealed (${usd(Number(ch.cash || 0) + Number(ch.bank || 0))} exposed on death)`,
+      cta: 'Seal Family Trust', tab: 'profile', actionMethod: 'POST', actionPath: '/v1/syndicate/will', actionBody: { kind: 'trust' },
+    });
+  }
+  const fp = flashpointOf(nowMs);
+  if (fp) {
+    alerts.push({
+      id: 'flashpoint', severity: 'info', icon: '🔥',
+      label: `District Flashpoint live in ${fp.districtName} (+surge crime cash & tip odds)`,
+      cta: ch.loc === fp.districtId ? 'Work Flashpoint' : `Travel to ${fp.districtName}`,
+      tab: 'streets',
+      ...(ch.loc !== fp.districtId ? { actionMethod: 'POST', actionPath: `/v1/travel/${fp.districtId}`, actionBody: {} } : {}),
+    });
+  }
+
+  return { items, alerts, ready: readyN, done: doneN, total: items.length };
 }

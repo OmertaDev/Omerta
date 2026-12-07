@@ -8,14 +8,19 @@
 // the per-character cash check reconciles them automatically. Laundering rides the existing
 // `swap:buy` ledger (no new reason). Step-two scrutiny/raid/extortion risk is deferred by design.
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, skillMult, trunkCap, bumpMastery, masteryFx } from './game.js';
-import { CONSTANTS, M3, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait } from './rules.js';
+import { GameError, assertStreetActor, bus, ledger, skillMult, trunkCap, bumpMastery, masteryFx } from './game.js';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.js';
 import { activeOrdinance } from './commission.js';
 import { recordRival, revengeOwed } from './rivals.js';
 import { bumpHonor } from './honor.js';
 import { denAvailable, denDistribute } from './casino.js';
 import { spendOmr } from './vanity.js';
 import { checkpointCasinoRakeback, casinoRakebackClaim } from './casinorakeback.js';
+import { activeGuardSoldier } from './soldiers.js';
+import { activeDistrictRacketAura } from './territory.js';
+import { activeDynastyConsigliereOf, marriedPartnerAccount } from './dynasty.js';
+import { recordInfrastructureWarPoints } from './social/shared.js';
+import { registerItemTransactionUndo, withItemTransaction, withItemMutation, grantStack, createItem } from './items.js';
 
 const uid = () => crypto.randomUUID();
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -210,6 +215,25 @@ async function addIncomeScrutiny(row, banked, client, ch = null) {
     )).rows[0];
     if (homeSolved) favorMult *= 0.90;
   }
+  if (ch?.account_id) {
+    const consigliere = await activeDynastyConsigliereOf(client, ch.account_id);
+    if (consigliere) favorMult *= 0.90;
+    const curWeek = weekOf();
+    const policeConc = (await client.query(
+      `SELECT 1 FROM municipal_concessions
+        WHERE holder_account=$1 AND kind='police_patronage' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+        LIMIT 1`,
+      [ch.account_id, curWeek, curWeek - 1],
+    )).rows[0];
+    if (policeConc) favorMult *= 0.80;
+  }
+  if (ch?.id && ch?.loc) {
+    const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0];
+    if (gm?.gang_id) {
+      const aura = await activeDistrictRacketAura(client, gm.gang_id, ch.loc);
+      favorMult *= aura.scrutinyMult;
+    }
+  }
   const ordMult = (await activeOrdinance(client))?.scrutinyMult || 1;
   const add = CONSTANTS.BUSINESS_SCRUTINY_PER_INCOME_DAY * (banked / (t.incomePerHr * 24)) * specMult * favorMult * ordMult;
   const ns = Math.min(CONSTANTS.BUSINESS_SCRUTINY_MAX, Number(row.scrutiny) + add);
@@ -249,6 +273,7 @@ export async function collectBusiness(ch, client, h) {
   // BALANCE D2 — shield, not bunker: collecting the take is an EXPOSED act (you show up at your
   // own fronts). Income keeps accruing while you hide; you just can't bank it from the bunker.
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
+  if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
   // THE MADE MAN (v3 §11.2) — the pad pays itself. A made man's fronts settle their own upkeep the
   // moment he touches them, so a stretch away no longer ends with cold venues. This is TIME, not
@@ -317,6 +342,7 @@ export async function collectBusiness(ch, client, h) {
 export async function sweepSafeBusinesses(ch, client, h, opts) {
   const safeOnly = !opts || opts.safeOnly !== false;
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
+  if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
   if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
@@ -350,12 +376,68 @@ export async function sweepSafeBusinesses(ch, client, h, opts) {
 // copies of this loop is exactly the drift that produced the sackEmpire rake-cursor bug, so there is
 // one. Caller must already hold the rows FOR UPDATE. Mutates `r.upkeep_at` in memory as well as in
 // the row, so a caller that reads isCold(r) immediately afterwards sees the squared clock.
+async function padUpkeepDiscountMult(client, ch, h) {
+  let mult = 1;
+  if (ch?.account_id) {
+    const curWeek = weekOf();
+    const wardConc = (await client.query(
+      `SELECT 1 FROM municipal_concessions
+        WHERE holder_account=$1 AND kind='ward_boss' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+        LIMIT 1`,
+      [ch.account_id, curWeek, curWeek - 1],
+    )).rows[0];
+    if (wardConc) mult *= 0.85;
+    if (ch.loc) {
+      const ks = (await client.query(
+        `SELECT 1 FROM item_instances
+          WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+            AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+          LIMIT 1`,
+        [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
+      )).rows[0];
+      if (ks) mult *= 0.90;
+    }
+  }
+  const gangId = h?.owned?.gangId;
+  if (gangId && ch?.loc) {
+    const aura = await activeDistrictRacketAura(client, gangId, ch.loc);
+    mult *= aura.upkeepMult;
+  }
+  return mult;
+}
+
+async function frontDefenseDelta(client, ownerCh, ownerGangId) {
+  let delta = 0;
+  if (!ownerCh?.id) return 0;
+  const guard = await activeGuardSoldier(client, ownerCh.id);
+  if (guard) delta += 12 + Math.floor(Number(guard.quality || 0) / 5);
+  const tact = (await client.query('SELECT rattled_until FROM character_tactical_state WHERE actor_id=$1', [String(ownerCh.id)])).rows[0];
+  if (tact?.rattled_until && new Date(tact.rattled_until).getTime() > Date.now()) delta -= 15;
+  if (ownerCh.account_id) {
+    const curWeek = weekOf();
+    const wardConc = (await client.query(
+      `SELECT 1 FROM municipal_concessions
+        WHERE holder_account=$1 AND kind='ward_boss' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+        LIMIT 1`,
+      [ownerCh.account_id, curWeek, curWeek - 1],
+    )).rows[0];
+    if (wardConc) delta += 15;
+  }
+  if (ownerGangId && ownerCh.loc) {
+    const aura = await activeDistrictRacketAura(client, ownerGangId, ownerCh.loc);
+    delta += aura.frontDefBonus;
+  }
+  return delta;
+}
+
 async function settlePad(ch, rows, client, h, limits = null) {
   let paid = 0; const settled = []; let stillOwed = 0;
   const now = Date.now();
+  const discountMult = await padUpkeepDiscountMult(client, ch, h);
   for (const r of rows) {
-    const owed = upkeepOwed(r, rowPadCount(r, rows), now); // starter fronts (< L15) never inflate premier empire pad
-    if (owed <= 0) continue;
+    const rawOwed = upkeepOwed(r, rowPadCount(r, rows), now); // starter fronts (< L15) never inflate premier empire pad
+    if (rawOwed <= 0) continue;
+    const owed = discountMult !== 1 ? Math.max(1, Math.floor(rawOwed * discountMult)) : rawOwed;
     if (Number(ch.cash) >= owed) {
       if (limits && (paid + owed > limits.maxCash || Number(ch.cash) - owed < limits.minimumReserve))
         throw new GameError('business_budget', 'Refresh the business upkeep quote before spending beyond its bound.');
@@ -363,7 +445,9 @@ async function settlePad(ch, rows, client, h, limits = null) {
       paid += owed;
       const elapsed = Math.min(Math.max(0, now - new Date(r.upkeep_at).getTime()), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
       const rate = businessTierOf(r.kind, r.tier).incomePerHr * upkeepBps(rowPadCount(r, rows)) / 10000;
-      const paidThrough = new Date(Math.min(now, now - elapsed + Math.floor(owed * 3600000 / rate)));
+      const paidThrough = discountMult !== 1
+        ? new Date(now)
+        : new Date(Math.min(now, now - elapsed + Math.floor(owed * 3600000 / rate)));
       await client.query('UPDATE businesses SET upkeep_at=$2 WHERE id=$1', [r.id, paidThrough]);
       r.upkeep_at = paidThrough;
       await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'business:upkeep' });
@@ -426,6 +510,7 @@ export async function upgradeBusiness(ch, businessId, client, h) {
   // (red-team R3, D2 parity) upgrading BANKS the pending income at line ~217 — the same income-realizing
   // act collectBusiness gates. A safehoused (untargetable) player must not run their economy from the bunker.
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — the books wait until you surface.");
+  if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection.");
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
   const cat = businessOf(r.kind);
@@ -500,7 +585,7 @@ async function extortFront(ch, victim, businessId, client, h, verb) {
   const energy = rob ? RIVALS.ROB_ENERGY : CONSTANTS.SHAKEDOWN_ENERGY;
   const heat = rob ? RIVALS.ROB_HEAT : CONSTANTS.SHAKEDOWN_HEAT;
   const rate = rob ? RIVALS.ROB_RATE_BPS / 10000 : CONSTANTS.SHAKEDOWN_RATE;
-  assertStreetActor(ch, { witpro: false, msgs: {
+  assertStreetActor(ch, { msgs: {
     safe: "Can't run extortion while you're to ground — a safehouse is a shield, not a bunker.",
     hosp: 'No leaning on anyone from a hospital bed.' } });
   if (Number(ch.health) < M3.JUMP_MIN_HEALTH) throw new GameError('health', "You're in no shape to lean on anyone.");
@@ -546,9 +631,10 @@ async function extortFront(ch, victim, businessId, client, h, verb) {
     ? eff('cunning') + eff('speed') * 0.5 + Math.random() * 25
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
       * masteryFx(h, 'muscle') + Math.random() * 25) * revM * tipM; // TRADES perk (the shakedown half of the muscle axis)
-  const def = rob
+  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId);
+  const def = (rob
     ? vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25
-    : vEff('muscle') + vEff('cunning') * 0.5 + Math.random() * 25;
+    : vEff('muscle') + vEff('cunning') * 0.5 + Math.random() * 25) + vDefDelta;
   await h.rngLog(client, ch.id, `${verb}:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
 
   if (atk > def) {
@@ -606,7 +692,7 @@ export async function robBusiness(ch, victim, businessId, client, h) {
 export async function torchBusiness(ch, victim, businessId, client, h) {
   const TORCH_ENERGY = 18, TORCH_NERVE = 10, TORCH_AMMO = 120, TORCH_CASH = 15000, TORCH_HEAT = 12;
   const TORCH_MS = 8 * 3600 * 1000, TORCH_SHIELD_MS = 12 * 3600 * 1000;
-  assertStreetActor(ch, { energy: TORCH_ENERGY, witpro: false, msgs: {
+  assertStreetActor(ch, { energy: TORCH_ENERGY, msgs: {
     safe: "Can't run arson while you're to ground — a safehouse is a shield, not a bunker.",
     hosp: 'No lighting matches from a hospital bed.',
   } });
@@ -633,13 +719,17 @@ export async function torchBusiness(ch, victim, businessId, client, h) {
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -TORCH_CASH, reason: 'business:torch' });
   const eff = (s) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
   const vEff = (s) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId);
   const atk = eff('cunning') * 0.8 + eff('muscle') * 0.6 + Math.random() * 25;
-  const def = vEff('muscle') * 0.7 + vEff('cunning') * 0.6 + Math.random() * 25;
+  const def = vEff('muscle') * 0.7 + vEff('cunning') * 0.6 + Math.random() * 25 + vDefDelta;
   const shieldUntil = new Date(Date.now() + TORCH_SHIELD_MS);
   if (atk >= def) {
     const torchedUntil = new Date(Date.now() + TORCH_MS);
     await client.query('UPDATE businesses SET torched_until=$2, torch_shield_until=$3 WHERE id=$1', [businessId, torchedUntil, shieldUntil]);
     await takeHouse(client, TORCH_CASH);
+    if (h.owned.gangId && h.victimOwned.gangId) {
+      await recordInfrastructureWarPoints(client, h.owned.gangId, h.victimOwned.gangId, 2);
+    }
     await h.rngLog(client, ch.id, `torch:${victim.id}`, Math.round(atk * 100) / 100, 'win');
     await h.notify(client, victim.id, 'business_torched', { from: ch.name, kind: r.kind, kindName });
     await recordRival(client, victim.account_id, ch, 'torch', { kind: r.kind });
@@ -709,6 +799,7 @@ export async function specializeBusiness(ch, businessId, spec, client, h) {
 export async function stockBusiness(ch, businessId, body, client, h) {
   if (jailed(ch)) throw new GameError('jailed', "You can't stock a venue from lockup.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running supplies.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running supplies.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
   if (isCold(r)) throw new GameError('cold', 'Pay the pad before stocking a cold front.');
@@ -748,7 +839,9 @@ export async function stockBusiness(ch, businessId, body, client, h) {
     ch.contraband = Math.max(0, Number(ch.contraband || 0) - CONTRABAND_STOCK_BOOK);
     await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, ch.contraband]);
   }
-  const stockedUntil = new Date(Date.now() + STOCK_DURATION_MS);
+  const chefBonus = Boolean(drugEntry && ch.path === 'kitchen' && levelOf(Number(ch.respect)) >= 25);
+  const stockDurationMs = chefBonus ? 18 * 3600 * 1000 : STOCK_DURATION_MS;
+  const stockedUntil = new Date(Date.now() + stockDurationMs);
   await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2 WHERE id=$1', [businessId, stockedUntil]);
   h.owned.businesses = await businessesOf(client, ch.id);
   return {
@@ -760,8 +853,73 @@ export async function stockBusiness(ch, businessId, body, client, h) {
     supplied: goodUsed || drugEntry?.drug_id || 'contraband',
     qty: usedContraband ? CONTRABAND_STOCK_BOOK : STOCK_LOT_UNITS,
     collected: banked,
-    stockedHours: Math.round(STOCK_DURATION_MS / 3600000),
+    stockedHours: Math.round(stockDurationMs / 3600000),
     incomeMult: STOCK_INCOME_MULT,
+    ...(chefBonus ? { kitchenSignature: true } : {}),
+  };
+}
+
+// Wave 7 — Allied Front Stocking (Marriage Spouses, Family Members, and Kitchen L25+ 18h Chef Signature).
+export async function stockAlliedBusiness(ch, ally, businessId, body, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', "You can't stock an ally's venue from lockup.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running supplies.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running supplies.');
+  if (ch.id === ally.id) return stockBusiness(ch, businessId, body, client, h);
+  const sameFamily = Boolean(h.owned?.gangId && h.owned.gangId === h.victimOwned?.gangId);
+  const spouseAcct = await marriedPartnerAccount(client, ch.account_id);
+  const isSpouse = Boolean(spouseAcct && spouseAcct === ally.account_id);
+  if (!sameFamily && !isSpouse) {
+    throw new GameError('not_allied', 'You can only stock fronts belonging to a sworn family member or dynastic spouse.');
+  }
+  const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ally.id])).rows[0];
+  if (!r) throw new GameError('bad_business', 'No such front on your ally.');
+  if (isCold(r)) throw new GameError('cold', "That front's pad is cold — its owner must square upkeep first.");
+  let goodUsed = null;
+  const requested = body?.goodId ? String(body.goodId) : null;
+  const candidates = requested ? [requested] : STOCKABLE_GOODS;
+  for (const gid of candidates) {
+    if (!STOCKABLE_GOODS.includes(gid)) continue;
+    if ((h.owned.cargo?.[gid] || 0) >= STOCK_LOT_UNITS) {
+      goodUsed = gid;
+      break;
+    }
+  }
+  let drugEntry = null;
+  if (!goodUsed && !requested && Array.isArray(h.owned.stash)) {
+    drugEntry = h.owned.stash.find((s) => Number(s.qty) >= STOCK_LOT_UNITS) || null;
+  }
+  if (!goodUsed && !drugEntry) {
+    throw new GameError('no_stock', `Stocking an allied venue requires ${STOCK_LOT_UNITS} units of hospitality cargo or cooked stash.`);
+  }
+  if (goodUsed) {
+    const left = (h.owned.cargo[goodUsed] || 0) - STOCK_LOT_UNITS;
+    h.owned.cargo[goodUsed] = left;
+    await setCargo(client, ch.id, goodUsed, left);
+  } else if (drugEntry) {
+    drugEntry.qty = Math.max(0, Number(drugEntry.qty) - STOCK_LOT_UNITS);
+  }
+  const chefSignature = ch.path === 'kitchen' && levelOf(Number(ch.respect)) >= 25;
+  const durationMs = chefSignature ? 18 * 3600 * 1000 : STOCK_DURATION_MS;
+  const baseMs = Math.max(Date.now(), r.launder_at ? new Date(r.launder_at).getTime() : 0);
+  const stockedUntil = new Date(baseMs + durationMs);
+  await client.query('UPDATE businesses SET launder_at=$2 WHERE id=$1', [businessId, stockedUntil]);
+  await h.notify(client, ally.id, 'front_stocked_ally', {
+    from: ch.name,
+    kind: r.kind,
+    kindName: businessOf(r.kind)?.name || r.kind,
+    stockedHours: Math.round(durationMs / 3600000),
+  }).catch(() => {});
+  return {
+    ok: true,
+    op: 'business_stock_ally',
+    id: businessId,
+    allyName: ally.name,
+    kind: r.kind,
+    kindName: businessOf(r.kind)?.name || r.kind,
+    supplied: goodUsed || drugEntry?.drug_id,
+    qty: STOCK_LOT_UNITS,
+    stockedHours: Math.round(durationMs / 3600000),
+    kitchenSignature: chefSignature,
   };
 }
 
@@ -793,7 +951,7 @@ async function resetFrontToNewOwner(client, businessId, newOwnerId, kind, { pres
 // taxed — the `business:buyout` transfer, identical to the club buyout), the front handed over reset. Runs
 // under withTwoCharacters(raider, owner). BUSINESS_TAKEOVER_P pins the roll for tests (the standover precedent). ──
 export async function takeoverBusiness(ch, owner, businessId, client, h) {
-  assertStreetActor(ch, { witpro: false, msgs: {
+  assertStreetActor(ch, { msgs: {
     jailed: 'No moves from lockup.',
     safe: "Can't run a takeover from a safehouse — a shield, not a bunker.",
     hosp: 'No muscle from a hospital bed.' } });
@@ -810,7 +968,8 @@ export async function takeoverBusiness(ch, owner, businessId, client, h) {
   const distressed = isCold(r) || isTorched(r) || decayedScrutiny(r) >= 70;
   const atWar = !!(h.owned.gangId && h.victimOwned.gangId && h.owned.gang?.war_with === h.victimOwned.gangId);
   const discounted = distressed || atWar;
-  const buyoutMult = distressed ? 0.65 : atWar ? 0.80 : 1;
+  const ledgerForensic = ch.path === 'ledger' && levelOf(Number(ch.respect)) >= 25 && (isCold(r) || !!owner.indicted_at);
+  const buyoutMult = (distressed ? 0.65 : atWar ? 0.80 : 1) * (ledgerForensic ? 0.85 : 1);
   const fee = discounted ? Math.floor(BUSINESS_EMPIRE.TAKEOVER.FEE * 0.50) : BUSINESS_EMPIRE.TAKEOVER.FEE;
   const price = Math.floor(businessAssessedValue(r.kind, r.tier) * buyoutMult);
   if (Number(ch.cash) < fee + price) throw new GameError('cash', `A takeover runs ${usd(fee)} fee + ${usd(price)} to buy it out.`);
@@ -824,7 +983,7 @@ export async function takeoverBusiness(ch, owner, businessId, client, h) {
   const eff = (s) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
   const vEff = (s) => effStat(owner[s], s, h.victimOwned.assets, h.victimOwned.gear);
   const atk = (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT);
-  const defBonus = (r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0; // THE FORTRESS
+  const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId)); // THE FORTRESS + Wave 7 guards/turf
   const def = vEff('muscle') + vEff('cunning') * 0.5 + defBonus;
   const T = BUSINESS_EMPIRE.TAKEOVER;
   let p = Math.max(T.MIN_P, Math.min(T.MAX_P, T.BASE_P + (atk - def) / T.STAT_SCALE));
@@ -849,16 +1008,19 @@ export async function takeoverBusiness(ch, owner, businessId, client, h) {
   await h.ledger(client, { characterId: owner.id, currency: 'cash', amount: net, reason: 'business:buyout', counterparty: ch.id });
   await resetFrontToNewOwner(client, businessId, ch.id, r.kind, { preserveSpec: discounted }); // distressed/war conquest preserves specialization
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]); // singleton LAST (canonical order)
+  if (h.owned.gangId && h.victimOwned.gangId) {
+    await recordInfrastructureWarPoints(client, h.owned.gangId, h.victimOwned.gangId, 4);
+  }
   h.owned.businesses = await businessesOf(client, ch.id);
   await h.notify(client, owner.id, 'takeover', { from: ch.name, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, net });
   await recordRival(client, owner.account_id, ch, 'takeover', { kind: r.kind });
   bus.emit('streets', { type: 'business_takeover', by: ch.name, from: owner.name, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind });
-  return { ok: true, won: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, price, net, feeBurned: fee, ...(discounted ? { distressed, atWar } : {}) };
+  return { ok: true, won: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, price, net, feeBurned: fee, ...(discounted ? { distressed, atWar } : {}), ...(ledgerForensic ? { ledgerForensic: true } : {}) };
 }
 
 export async function businessDirectory(pool, viewerId = null, limit = 60) {
   const rows = (await pool.query(
-    `SELECT b.*, c.name AS owner_name, c.is_npc AS owner_npc, gm.gang_id AS owner_gang
+    `SELECT b.*, c.name AS owner_name, c.is_npc AS owner_npc, c.indicted_at AS owner_indicted, gm.gang_id AS owner_gang
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
        LEFT JOIN gang_members gm ON gm.character_id = c.id
@@ -867,8 +1029,10 @@ export async function businessDirectory(pool, viewerId = null, limit = 60) {
       LIMIT $2`,
     [viewerId || null, limit],
   )).rows;
-  let viewerGang = null, viewerWarWith = null;
+  let viewerGang = null, viewerWarWith = null, viewerLedger25 = false;
   if (viewerId) {
+    const vCh = (await pool.query('SELECT path, respect FROM characters WHERE id=$1', [viewerId])).rows[0];
+    if (vCh && vCh.path === 'ledger' && levelOf(Number(vCh.respect || 0)) >= 25) viewerLedger25 = true;
     const gRow = (await pool.query(
       'SELECT g.id, g.war_with FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id WHERE gm.character_id=$1',
       [viewerId],
@@ -877,14 +1041,17 @@ export async function businessDirectory(pool, viewerId = null, limit = 60) {
     viewerWarWith = gRow?.war_with || null;
   }
   return {
+    ledgerForensicActive: viewerLedger25,
     fronts: rows.map((r) => {
       const cat = businessOf(r.kind);
       const assessed = businessAssessedValue(r.kind, r.tier);
       const scr = Math.round(decayedScrutiny(r));
-      const distressed = isCold(r) || isTorched(r) || scr >= 70;
+      const cold = isCold(r);
+      const distressed = cold || isTorched(r) || scr >= 70;
       const atWar = !!(viewerGang && r.owner_gang && viewerWarWith === r.owner_gang);
       const discounted = distressed || atWar;
-      const buyoutMult = distressed ? 0.65 : atWar ? 0.80 : 1;
+      const ledgerEligible = viewerLedger25 && (cold || !!r.owner_indicted);
+      const buyoutMult = (distressed ? 0.65 : atWar ? 0.80 : 1) * (ledgerEligible ? 0.85 : 1);
       return {
         id: r.id,
         ownerId: r.character_id,
@@ -898,6 +1065,15 @@ export async function businessDirectory(pool, viewerId = null, limit = 60) {
         takeoverFee: discounted ? Math.floor(BUSINESS_EMPIRE.TAKEOVER.FEE * 0.50) : BUSINESS_EMPIRE.TAKEOVER.FEE,
         buyoutPrice: Math.floor(assessed * buyoutMult),
         distressed,
+        ...(viewerLedger25 ? {
+          forensicIntel: {
+            pendingAccrued: npcPendingScale(!!r.owner_npc, accrued(r)),
+            cold,
+            coldSecondsLeft: coldSeconds(r),
+            ownerIndicted: !!r.owner_indicted,
+            ledgerDiscountEligible: ledgerEligible,
+          },
+        } : {}),
         atWar,
         torched: isTorched(r),
         raidRisk: scr >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
@@ -958,8 +1134,308 @@ export async function businessesOf(pool, characterId) {
       repairCost: isTorched(r) ? Math.max(5000, Math.floor((tier?.cost || 50000) * 0.10)) : 0,
       stocked: isStocked(r),
       stockedSeconds: stockedSeconds(r),
+      workshopUnlocked: Number(r.tier) >= 2 && !isCold(r) && !isTorched(r),
     };
   });
+}
+
+// Wave 7 — Tier 2+ Owned-Front Back-Room Workshop (`POST /v1/business/:id/produce`):
+// Converts 3 units of street cargo + $120/$250 operating cash (`business:produce`) into conserved
+// materials (`mat:salvage_parts` + `mat:wire`) or tactical equipment (`item:precision_lock_tool`,
+// `item:quiet_pier_manifest`) without requiring DEPOT_PILOT.
+export const FRONT_WORKSHOP_PRODUCTS = Object.freeze({
+  materials: Object.freeze({ id: 'materials', name: 'Salvage & Wire Kit', cargoUnits: 3, cashCost: 120, cratesOut: 1 }),
+  crates: Object.freeze({ id: 'crates', name: 'Workshop Crate & Salvage Run', cargoUnits: 3, cashCost: 120, cratesOut: 1 }),
+  parts: Object.freeze({ id: 'parts', name: 'Salvage Parts Run', cargoUnits: 3, cashCost: 120, cratesOut: 0 }),
+  steel: Object.freeze({ id: 'steel', name: 'Scrap Steel Run', cargoUnits: 3, cashCost: 120, cratesOut: 0 }),
+  wire: Object.freeze({ id: 'wire', name: 'Copper Wire Run', cargoUnits: 3, cashCost: 120, cratesOut: 0 }),
+  precursor: Object.freeze({ id: 'precursor', name: 'Kitchen Precursor Batch', cargoUnits: 4, cashCost: 150, precursorQty: 2 }),
+  special: Object.freeze({ id: 'special', name: 'Precision Lock Tool', cargoUnits: 3, cashCost: 250, templateId: 'item:precision_lock_tool' }),
+  lock_tool: Object.freeze({ id: 'lock_tool', name: 'Precision Lock Tool', cargoUnits: 3, cashCost: 250, templateId: 'item:precision_lock_tool' }),
+  pier_manifest: Object.freeze({ id: 'pier_manifest', name: 'Quiet Pier Manifest', cargoUnits: 3, cashCost: 250, templateId: 'item:quiet_pier_manifest' }),
+});
+
+export async function produceAtFront(pool, accountId, businessId, body = {}, idempotencyKey = null) {
+  const acct = String(accountId || '').trim();
+  const bizId = String(businessId || '').trim();
+  const productKey = String(body?.recipe || body?.product || 'materials').trim();
+  const spec = Object.hasOwn(FRONT_WORKSHOP_PRODUCTS, productKey) ? FRONT_WORKSHOP_PRODUCTS[productKey] : null;
+  if (!spec) {
+    throw new GameError('bad_product', `Supported workshop runs: ${Object.keys(FRONT_WORKSHOP_PRODUCTS).join(', ')}.`);
+  }
+  const reqGood = body?.goodId ? String(body.goodId).trim() : null;
+  const owner = { scope: 'account', id: acct };
+  const key = String(idempotencyKey || `${acct}:front-produce:${bizId}:${productKey}:${Date.now()}`);
+  return withItemTransaction(pool, async (client) =>
+    withItemMutation(
+      client,
+      owner,
+      'craft',
+      key,
+      { action: 'front_produce', businessId: bizId, product: spec.id, goodId: reqGood },
+      async (mutation) => {
+        const ch = (await client.query(
+          'SELECT * FROM characters WHERE account_id=$1 AND alive ORDER BY created_at DESC, id LIMIT 1 FOR UPDATE',
+          [acct],
+        )).rows[0];
+        if (!ch) throw new GameError('no_character', 'Create a character first.');
+        if (jailed(ch)) throw new GameError('jailed', "Can't run a front workshop from lockup.");
+        if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running a front workshop.');
+        if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running a front workshop.');
+        const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [bizId, ch.id])).rows[0];
+        if (!r) throw new GameError('not_yours', "That's not your business.");
+        if (Number(r.tier) < 2) throw new GameError('tier', 'Upgrade this front to Tier 2 or higher to unlock its back-room workshop.');
+        if (isCold(r)) throw new GameError('cold', 'Pay the pad before running production at a cold front.');
+        if (isTorched(r)) throw new GameError('torched', 'Repair scorched damage before running the back-room workshop.');
+        const prevCash = Math.floor(Number(ch.cash || 0));
+        const prevCb = Math.floor(Number(ch.cb || 0));
+        if (prevCash < spec.cashCost) {
+          throw new GameError('cash', `${spec.name} production requires ${usd(spec.cashCost)} operating cash.`);
+        }
+        const cargoRows = (await client.query(
+          'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0 ORDER BY qty DESC, good_id ASC FOR UPDATE',
+          [ch.id],
+        )).rows;
+        const pickCargo = reqGood
+          ? cargoRows.find((c) => c.good_id === reqGood && Number(c.qty) >= spec.cargoUnits)
+          : cargoRows.find((c) => Number(c.qty) >= spec.cargoUnits);
+        if (!pickCargo) {
+          throw new GameError('no_cargo', `Workshop production requires ${spec.cargoUnits} units of street trade cargo in your trunk.`);
+        }
+        const prevQty = Math.floor(Number(pickCargo.qty));
+        const nextQty = prevQty - spec.cargoUnits;
+        const nextCash = prevCash - spec.cashCost;
+        const cratesGained = Math.max(0, Number(spec.cratesOut || 0));
+        const nextCb = prevCb + cratesGained;
+        const prevMakingsRow = spec.precursorQty
+          ? (await client.query("SELECT qty FROM makings WHERE character_id=$1 AND drug_id='vim' FOR UPDATE", [ch.id])).rows[0]
+          : null;
+        const prevMakingsQty = prevMakingsRow ? Math.floor(Number(prevMakingsRow.qty)) : 0;
+        registerItemTransactionUndo(client, async () => {
+          await client.query('UPDATE characters SET cash=$2, cb=$3 WHERE id=$1', [ch.id, prevCash, prevCb]);
+          await setCargo(client, ch.id, pickCargo.good_id, prevQty);
+          if (spec.precursorQty) {
+            if (prevMakingsQty > 0) {
+              await client.query("UPDATE makings SET qty=$2 WHERE character_id=$1 AND drug_id='vim'", [ch.id, prevMakingsQty]);
+            } else {
+              await client.query("DELETE FROM makings WHERE character_id=$1 AND drug_id='vim'", [ch.id]);
+            }
+          }
+        });
+        await client.query('UPDATE characters SET cash=$2, cb=$3 WHERE id=$1', [ch.id, nextCash, nextCb]);
+        await setCargo(client, ch.id, pickCargo.good_id, nextQty);
+        await ledger(client, { characterId: ch.id, currency: 'cash', amount: -spec.cashCost, reason: 'business:produce' });
+        if (cratesGained > 0) {
+          await ledger(client, { characterId: ch.id, currency: 'cb', amount: cratesGained, reason: 'business:produce:cb' });
+        }
+        let outputs;
+        if (spec.precursorQty) {
+          const nextMakingsQty = prevMakingsQty + spec.precursorQty;
+          await client.query(
+            "INSERT INTO makings (character_id, drug_id, qty) VALUES ($1,'vim',$2) ON CONFLICT (character_id, drug_id) DO UPDATE SET qty=$2",
+            [ch.id, nextMakingsQty],
+          );
+          await grantStack(client, owner, 'mat:salvage_parts', 1, 'standard', 'front workshop production', mutation);
+          outputs = [
+            { drugId: 'vim', precursorQty: spec.precursorQty },
+            { templateId: 'mat:salvage_parts', quantity: 1, quality: 'standard' },
+          ];
+        } else if (!spec.templateId) {
+          const primaryTpl = spec.id === 'steel' ? 'mat:scrap_steel' : 'mat:salvage_parts';
+          await grantStack(client, owner, primaryTpl, 2, 'standard', 'front workshop production', mutation);
+          await grantStack(client, owner, 'mat:wire', 2, 'standard', 'front workshop production', mutation);
+          outputs = [
+            { templateId: primaryTpl, quantity: 2, quality: 'standard' },
+            { templateId: 'mat:wire', quantity: 2, quality: 'standard' },
+          ];
+        } else {
+          const created = await createItem(client, owner, spec.templateId, 'crafted', mutation);
+          outputs = [{ id: created.id, templateId: spec.templateId, quantity: 1 }];
+        }
+        return {
+          ok: true,
+          op: 'business_produce',
+          businessId: bizId,
+          kindName: businessOf(r.kind)?.name || r.kind,
+          product: spec.id,
+          productName: spec.name,
+          cargoConsumed: { goodId: pickCargo.good_id, qty: spec.cargoUnits },
+          cashCost: spec.cashCost,
+          ...(cratesGained > 0 ? { cratesGained } : {}),
+          ...(spec.precursorQty ? { precursorGained: spec.precursorQty } : {}),
+          outputs,
+        };
+      },
+    ));
+}
+
+// Wave 7 — Handle-Based B2B Supply Order Book (`GET/POST /v1/business/b2b`, `/fill`, `/cancel`):
+// Front owners escrow cash orders for hospitality cargo without typing raw UUIDs; runners/agents
+// in that district fill orders out of trunk cargo for 97% net payout (3% house take).
+export async function b2bBoard(pool, accountId = null) {
+  const open = (await pool.query(
+    `SELECT * FROM business_b2b_orders WHERE status='open' ORDER BY price DESC, created_at DESC LIMIT 50`,
+  )).rows;
+  const mine = accountId ? (await pool.query(
+    `SELECT * FROM business_b2b_orders
+      WHERE buyer_account=$1 OR seller_account=$1
+      ORDER BY created_at DESC LIMIT 25`,
+    [accountId],
+  )).rows : [];
+  const mapOrder = (r) => ({
+    id: r.id,
+    buyerName: r.buyer_name,
+    isMine: Boolean(accountId && r.buyer_account === accountId),
+    district: r.district,
+    districtName: districtName(r.district),
+    itemKind: r.item_kind,
+    qty: Number(r.qty),
+    price: Number(r.price),
+    status: r.status,
+    createdAt: r.created_at,
+  });
+  return {
+    stockableGoods: STOCKABLE_GOODS,
+    takeBps: 300,
+    open: open.map(mapOrder),
+    mine: mine.map(mapOrder),
+  };
+}
+
+export async function postB2bOrder(ch, body = {}, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot post B2B supply orders from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before escrowing B2B supply orders.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot post B2B supply orders from witness protection.');
+  if (!(h.owned?.businesses || []).length) {
+    throw new GameError('no_business', 'Acquire at least one personal front before posting B2B supply contracts.');
+  }
+  const itemKind = String(body?.itemKind || body?.goodId || 'gin').trim();
+  if (itemKind !== 'stock_any' && !STOCKABLE_GOODS.includes(itemKind)) {
+    throw new GameError('bad_good', `Supported B2B goods: ${STOCKABLE_GOODS.join(', ')}, stock_any.`);
+  }
+  const qty = Math.floor(Number(body?.qty ?? STOCK_LOT_UNITS));
+  if (!Number.isSafeInteger(qty) || qty < STOCK_LOT_UNITS || qty > 50) {
+    throw new GameError('bad_qty', `B2B supply lot quantity must run ${STOCK_LOT_UNITS} to 50 units.`);
+  }
+  const price = Math.floor(Number(body?.price));
+  if (!Number.isSafeInteger(price) || price < 1000 || price > 500000) {
+    throw new GameError('amount', `B2B contract price must be between ${usd(1000)} and ${usd(500000)}.`);
+  }
+  const distId = DISTRICTS.find((d) => d.id === (body?.district || ch.loc))?.id;
+  if (!distId) throw new GameError('bad_district', 'Choose a valid delivery district.');
+  if (Number(ch.cash) < price) throw new GameError('cash', `Posting that B2B supply order requires ${usd(price)} escrow.`);
+  ch.cash = Number(ch.cash) - price;
+  const id = 'b2b_' + crypto.randomUUID().replace(/-/g, '').slice(0, 14);
+  await client.query(
+    `INSERT INTO business_b2b_orders (id, buyer_account, buyer_name, district, item_kind, qty, price, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'open')`,
+    [id, h.accountId, ch.name, distId, itemKind, qty, price],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'b2b:post', counterparty: id });
+  return {
+    ok: true,
+    op: 'b2b_post',
+    id,
+    buyerName: ch.name,
+    district: distId,
+    districtName: districtName(distId),
+    itemKind,
+    qty,
+    price,
+  };
+}
+
+export async function fillB2bOrder(ch, orderId, client, h) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot deliver B2B supply orders from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before delivering street cargo.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot fill B2B supply orders from witness protection.');
+  const order = (await client.query('SELECT * FROM business_b2b_orders WHERE id=$1 FOR UPDATE', [String(orderId || '')])).rows[0];
+  if (!order || order.status !== 'open') throw new GameError('closed', 'That B2B supply contract is no longer open.');
+  if (order.buyer_account === h.accountId) throw new GameError('self', 'You cannot fill your own B2B supply order.');
+  if (ch.loc !== order.district) {
+    throw new GameError('district', `Deliver this order in ${districtName(order.district)}.`, { district: order.district });
+  }
+  const qty = Number(order.qty);
+  const candidates = order.item_kind === 'stock_any' ? STOCKABLE_GOODS : [order.item_kind];
+  let goodUsed = null;
+  for (const gid of candidates) {
+    if ((h.owned.cargo?.[gid] || 0) >= qty) {
+      goodUsed = gid;
+      break;
+    }
+  }
+  if (!goodUsed) {
+    throw new GameError('no_cargo', `You need ${qty} units of ${order.item_kind === 'stock_any' ? 'hospitality cargo' : order.item_kind} in your trunk to fill this order.`);
+  }
+  const left = (h.owned.cargo[goodUsed] || 0) - qty;
+  h.owned.cargo[goodUsed] = left;
+  await setCargo(client, ch.id, goodUsed, left);
+  const price = Math.floor(Number(order.price));
+  const take = Math.ceil(price * 0.03);
+  const net = price - take;
+  ch.cash = Number(ch.cash) + net;
+  await client.query("UPDATE business_b2b_orders SET status='filled', seller_account=$2 WHERE id=$1", [order.id, h.accountId]);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: 'b2b:pay', counterparty: order.id });
+  if (take > 0) {
+    await h.ledger(client, { currency: 'cash', amount: -take, reason: 'b2b:take', counterparty: order.id });
+    await takeHouse(client, take);
+  }
+  let autoStockedKind = null;
+  const buyerCh = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [order.buyer_account])).rows[0];
+  if (buyerCh) {
+    const buyerFronts = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY tier DESC FOR UPDATE', [buyerCh.id])).rows;
+    const unstocked = buyerFronts.find((f) => !isCold(f) && !isStocked(f));
+    let remQty = qty;
+    if (unstocked && remQty >= STOCK_LOT_UNITS) {
+      const lots = Math.floor(remQty / STOCK_LOT_UNITS);
+      remQty -= lots * STOCK_LOT_UNITS;
+      const stockedUntil = new Date(Date.now() + lots * STOCK_DURATION_MS);
+      await client.query('UPDATE businesses SET launder_at=$2 WHERE id=$1', [unstocked.id, stockedUntil]);
+      autoStockedKind = unstocked.kind;
+    }
+    if (remQty > 0) {
+      const curBuyerCargo = Number((await client.query(
+        'SELECT qty FROM character_cargo WHERE character_id=$1 AND good_id=$2 FOR UPDATE',
+        [buyerCh.id, goodUsed],
+      )).rows[0]?.qty || 0);
+      await setCargo(client, buyerCh.id, goodUsed, curBuyerCargo + remQty);
+    }
+    await h.notify(client, buyerCh.id, 'b2b_filled', {
+      seller: ch.name,
+      goodId: goodUsed,
+      qty,
+      autoStockedKind,
+    }).catch(() => {});
+  }
+  return {
+    ok: true,
+    op: 'b2b_fill',
+    id: order.id,
+    buyerName: order.buyer_name,
+    goodId: goodUsed,
+    qty,
+    gross: price,
+    net,
+    take,
+    autoStockedKind,
+  };
+}
+
+export async function cancelB2bOrder(ch, orderId, client, h) {
+  const order = (await client.query('SELECT * FROM business_b2b_orders WHERE id=$1 FOR UPDATE', [String(orderId || '')])).rows[0];
+  if (!order || order.buyer_account !== h.accountId) throw new GameError('not_yours', 'No such B2B supply order under your account.');
+  if (order.status !== 'open') throw new GameError('closed', 'That B2B supply order is no longer open.');
+  const price = Math.floor(Number(order.price));
+  await client.query("UPDATE business_b2b_orders SET status='cancelled' WHERE id=$1", [order.id]);
+  ch.cash = Number(ch.cash) + price;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: price, reason: 'b2b:refund', counterparty: order.id });
+  return {
+    ok: true,
+    op: 'b2b_cancel',
+    id: order.id,
+    refunded: price,
+  };
 }
 
 // The full discoverable catalog (also closes the audit's API-discoverability gap).

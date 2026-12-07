@@ -269,6 +269,15 @@ export async function enterWitpro(ch, client, h) {
   return { ok: true, witproSeconds: Math.ceil(LAW.WITPRO_MS / 1000) };
 }
 
+export async function breakWitpro(ch, client) {
+  if (!ch.witpro_until || new Date(ch.witpro_until) <= new Date()) {
+    throw new GameError('not_witpro', 'You are not currently under marshal protection.');
+  }
+  ch.witpro_until = new Date(Date.now() - 1000);
+  ch.heat = Math.min(100, Number(ch.heat || 0) + 25);
+  return { ok: true, brokeWitpro: true, heatNow: Number(ch.heat) };
+}
+
 // ── the worker sweep — force the bust on an indicted player past the grace window ──
 // Reaches the OFFLINE whale who never surfaces to plea/lawyer/flip. Per-character txn (lock the
 // character, resolve, persist the touched columns). resolveBust updates street_tax.pool itself.

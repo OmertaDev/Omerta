@@ -19,7 +19,7 @@
 // the ELO_FLOOR, and every feed paying the 5% rake. Flagged in BALANCE.md.
 import crypto from 'crypto';
 import { GameError, notify, bumpMastery } from './game.js';
-import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.js';
+import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.js';
 
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 
@@ -39,6 +39,7 @@ export async function listDuel(ch, limit, client) {
     ch.duel_limit = null; // (red-team) mirror the direct-SQL write — the same response renders the view
     return { ok: true, listed: false };
   }
+  if (witproActive(ch)) throw new GameError('witpro', 'No listing on the dueling circuit under marshal protection.');
   const cap = Math.floor(Number(limit));
   if (!Number.isFinite(cap) || cap < DUELS.STAKE_MIN)
     throw new GameError('amount', `List a stake cap of at least ${usd(DUELS.STAKE_MIN)}.`);
@@ -88,7 +89,9 @@ export async function duelBoard(pool, ch) {
 export async function challenge(ch, opponent, amount, client, h) {
   if (jailed(ch)) throw new GameError('jailed', 'No duels from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to duel.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No dueling under marshal protection — break witpro first.');
   if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "They can't answer a challenge right now.");
+  if (witproActive(opponent)) throw new GameError('witpro', "The marshals have them — they're off the circuit.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No family matchups — spar off the books.');
   if (levelOf(Number(ch.respect)) < DUELS.MIN_LVL || levelOf(Number(opponent.respect)) < DUELS.MIN_LVL)
     throw new GameError('level', `The circuit takes duelists at level ${DUELS.MIN_LVL}.`);
@@ -163,6 +166,14 @@ export async function challenge(ch, opponent, amount, client, h) {
   // THE TRADES — the WINNER worked the lethal art (headless h when the passive lister wins: the
   // funnel reads cur by SQL and skips the mirror — the bumpMastery contract)
   await bumpMastery(client, win ? h : null, winner, 'wetwork', 'duel');
+  if (winner.career_path === 'ring' && levelOf(Number(winner.respect)) >= 25 && !loser.is_npc) {
+    const rattledUntil = new Date(Date.now() + 30 * 60 * 1000);
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, rattled_until) VALUES ($1, $2)
+       ON CONFLICT (actor_id) DO UPDATE SET rattled_until = EXCLUDED.rattled_until`,
+      [loser.id, rattledUntil],
+    );
+  }
   // The lifetime legend needs a real opponent (the WHEEL anti-Sybil floor) AND a NEW one each day:
   // `prior === 0` means this is the first duel against that bloodline today, so the same funded
   // lvl-10 alt can't feed wins at rate-limit speed (AUDIT-slate-drops #2 — the level floor alone

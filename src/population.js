@@ -39,7 +39,7 @@ import { checkpointCasinoRakeback, checkpointCasinoOwnerRemoval } from './casino
 import { createGang, joinGang, removeMember } from './social/gangs.js';
 import { clearInboundPointers } from './social/estate.js';
 import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf,
-         LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, priceBlock,
+         LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, RACES, SPEAKEASY, priceBlock,
          BOXING, STABLE, stableKindOf, FIGHTER_MONIKERS, RACER_NAMES, rollRarity, FAMILY_WAR } from './rules.js';
 
 const uid = () => crypto.randomUUID();
@@ -143,8 +143,10 @@ export async function spawnResident(client, opts = {}) {
       // through the same helper and audited the same way (direct SQL: the worker has no `h`).
       const rrRoll = Math.random();
       const rarity = rollRarity(rrRoll);
-      await client.query('INSERT INTO cars (id, character_id, model_id, trim_id, dmg, rarity) VALUES ($1,$2,$3,$4,$5,$6)',
-        [carId, charId, model.id, 'stock', rndInt(0, 20), rarity]);
+      const carStake = Math.floor(cash * M.STAKE_BPS / 10000);
+      const carLim = carStake >= RACES.WAGER_MIN ? Math.min(carStake, RACES.WAGER_MAX) : null;
+      await client.query('INSERT INTO cars (id, character_id, model_id, trim_id, dmg, rarity, race_limit) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [carId, charId, model.id, 'stock', rndInt(0, 20), rarity, carLim]);
       await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,0,$4)',
         [uid(), charId, 'npc:car', 'grant']);
       await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,$4,$5)',
@@ -655,6 +657,36 @@ async function recruitIntoFamily(client, gangId) {
 const spendable = (cash) => Math.floor(Number(cash) * (1 - POPULATION.BEHAVIOUR.KEEP_FLOOR));
 const bps = (n, b) => Math.floor(Number(n) * b / 10000);
 
+export async function residentBetMainEvent(client, r) {
+  const cash = Number(r.cash || 0);
+  if (spendable(cash) < BOXING.BET_MIN) return null;
+  const bout = (await client.query(
+    `SELECT id, a_char, b_char, a_fighter, b_fighter
+       FROM boxing_bouts
+      WHERE status = 'booked' AND resolves_at > now() AND a_char <> $1 AND b_char <> $1
+      ORDER BY resolves_at ASC
+      LIMIT 1
+      FOR UPDATE`,
+    [r.id],
+  )).rows[0];
+  if (!bout) return null;
+  const existing = Number((await client.query(
+    'SELECT COUNT(*) n FROM boxing_bets WHERE bout_id=$1', [bout.id],
+  )).rows[0]?.n || 0);
+  if (existing >= 4) return null;
+  if ((await client.query('SELECT 1 FROM boxing_bets WHERE bout_id=$1 AND bettor_char=$2', [bout.id, r.id])).rows[0]) {
+    return null;
+  }
+  const amt = Math.min(BOXING.BET_MAX, Math.max(BOXING.BET_MIN, Math.min(spendable(cash), bps(cash, 600))));
+  if (amt < BOXING.BET_MIN || Number(r.cash) < amt) return null;
+  const fighter = Math.random() < 0.5 ? bout.a_fighter : bout.b_fighter;
+  await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, amt]);
+  await client.query('INSERT INTO boxing_bets (bout_id, bettor_char, fighter, amount) VALUES ($1,$2,$3,$4)',
+    [bout.id, r.id, fighter, amt]);
+  await ledger(client, { characterId: r.id, currency: 'cash', amount: -amt, reason: 'boxing:bet', counterparty: bout.id });
+  return 'bet_boxing';
+}
+
 /**
  * ONE resident takes ONE turn. Returns the action taken (or null). Runs inside the caller's txn.
  *
@@ -687,6 +719,17 @@ export async function residentAct(client, r) {
     [r.id, stakeNow >= BOXING.MIN_STAKE ? Math.min(stakeNow, BOXING.MAX_STAKE) : null, cash]);
   await client.query('UPDATE racers SET race_limit=$2 WHERE character_id=$1 AND race_limit > $3',
     [r.id, stakeNow >= STABLE.MIN_STAKE ? Math.min(stakeNow, STABLE.MAX_STAKE) : null, cash]);
+  const carLimNow = stakeNow >= RACES.WAGER_MIN ? Math.min(stakeNow, RACES.WAGER_MAX) : null;
+  await client.query('UPDATE cars SET race_limit=$2 WHERE character_id=$1 AND race_limit > $3',
+    [r.id, carLimNow, cash]);
+  if (carLimNow != null) {
+    await client.query('UPDATE cars SET race_limit=$2 WHERE character_id=$1 AND NOT listed AND NOT pledged AND race_limit IS NULL',
+      [r.id, carLimNow]);
+  }
+  const pokerFadeNow = Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) >= CASINO.MIN_BET
+    ? Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) : null;
+  await client.query('UPDATE characters SET poker_limit=$2 WHERE id=$1 AND poker_limit > $3',
+    [r.id, pokerFadeNow, cash]);
 
   // 1. CONSENT LIMITS — what they're willing to be challenged for. Pure column writes, zero value.
   //    This is what lights up the bodyguard market, the back-room fade board and the duel ladder:
@@ -720,8 +763,8 @@ export async function residentAct(client, r) {
   const newlyAble = (r.guard_price == null && want.guard != null)
     || (r.fade_limit == null && want.fade != null) || (r.duel_limit == null && want.duel != null);
   if (uncoverable || newlyAble) {
-    await client.query('UPDATE characters SET guard_price=$2, fade_limit=$3, duel_limit=$4 WHERE id=$1',
-      [r.id, want.guard, want.fade, want.duel]);
+    await client.query('UPDATE characters SET guard_price=$2, fade_limit=$3, duel_limit=$4, poker_limit=$5 WHERE id=$1',
+      [r.id, want.guard, want.fade, want.duel, want.fade]);
     return 'listed';
   }
 
@@ -732,7 +775,7 @@ export async function residentAct(client, r) {
   //     already opened that event) and gates on its own prereqs (district / a car / a racer), so most turns
   //     these are cheap no-ops. See casino.js:residentEnterTournament & residentNominateFuturity,
   //     races.js:residentEnterGrandPrix, stable.js:residentEnterStakes.
-  for (const fill of [residentEnterTournament, residentEnterGrandPrix, residentEnterStakes, residentNominateFuturity]) {
+  for (const fill of [residentEnterTournament, residentEnterGrandPrix, residentEnterStakes, residentNominateFuturity, residentBetMainEvent]) {
     const joined = await fill(client, r);
     if (joined) return joined;
   }
@@ -997,9 +1040,91 @@ export async function settleResidentBorrowerLoans(pool) {
   return repaid;
 }
 
+export async function settleResidentSpeakeasyRounds(pool) {
+  const round = SPEAKEASY.ROUNDS?.[0];
+  if (!round) return 0;
+  const candidates = (await pool.query(
+    `SELECT s.district_id, s.owner_character, r.id AS patron_id
+       FROM speakeasies s
+       JOIN characters owner ON owner.id = s.owner_character AND owner.alive AND NOT owner.is_npc
+       JOIN characters r ON r.loc = s.district_id AND r.alive AND r.is_npc AND r.id <> s.owner_character
+       LEFT JOIN speakeasy_patrons sp ON sp.district_id = s.district_id AND sp.character_id = r.id
+      WHERE (s.shut_until IS NULL OR s.shut_until <= now())
+        AND r.cash >= $1
+        AND (sp.last_at IS NULL OR sp.last_at < now() - interval '1 hour')
+      ORDER BY r.cash DESC
+      LIMIT 2`,
+    [round.cost * 3],
+  )).rows;
+  let bought = 0;
+  for (const cand of candidates) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const [firstId, secondId] = [cand.patron_id, cand.owner_character].sort();
+      const first = (await client.query('SELECT id, name, cash, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
+      const second = firstId === secondId ? first
+        : (await client.query('SELECT id, name, cash, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
+      const patron = first?.id === cand.patron_id ? first : second;
+      const owner = first?.id === cand.owner_character ? first : second;
+      if (!patron || !owner || patron.loc !== cand.district_id || spendable(Number(patron.cash)) < round.cost) {
+        await client.query('COMMIT');
+        continue;
+      }
+      if ((patron.jail_until && new Date(patron.jail_until) > new Date())
+        || (patron.hosp_until && new Date(patron.hosp_until) > new Date())
+        || (patron.safe_until && new Date(patron.safe_until) > new Date())) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const club = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [cand.district_id])).rows[0];
+      if (!club || club.owner_character !== owner.id || (club.shut_until && new Date(club.shut_until) > new Date())) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const prior = (await client.query(
+        'SELECT visits, spent_cash, spent_omr, last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2 FOR UPDATE',
+        [cand.district_id, patron.id],
+      )).rows[0];
+      if (prior?.last_at && (Date.now() - new Date(prior.last_at).getTime()) < 3600 * 1000) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const fee = Math.ceil(round.cost * 0.01), tax = Math.ceil(round.cost * 0.01);
+      const net = round.cost - fee - tax;
+      await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [patron.id, round.cost]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [owner.id, net]);
+      await ledger(client, { characterId: patron.id, currency: 'cash', amount: -round.cost, reason: 'speakeasy:round', counterparty: owner.id });
+      await ledger(client, { characterId: owner.id, currency: 'cash', amount: net, reason: 'speakeasy:round', counterparty: patron.id });
+      await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [cand.district_id, round.prestige]);
+      if (prior) {
+        await client.query(
+          'UPDATE speakeasy_patrons SET visits=$3, spent_cash=$4, last_at=now() WHERE district_id=$1 AND character_id=$2',
+          [cand.district_id, patron.id, Number(prior.visits) + 1, Number(prior.spent_cash) + round.cost],
+        );
+      } else {
+        await client.query(
+          'INSERT INTO speakeasy_patrons (district_id, character_id, visits, spent_cash, spent_omr) VALUES ($1,$2,1,$3,0)',
+          [cand.district_id, patron.id, round.cost],
+        );
+      }
+      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
+      await notify(client, owner.id, 'speakeasy_round', { from: patron.name, round: round.name, net }).catch(() => {});
+      await client.query('COMMIT');
+      bought++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return bought;
+}
+
 export async function runResidentBehaviour(pool) {
   const out = { acted: 0, actions: {} };
   await settleResidentBorrowerLoans(pool);
+  await settleResidentSpeakeasyRounds(pool);
   const selection = await pool.connect();
   let turn;
   try {

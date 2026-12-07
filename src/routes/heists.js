@@ -15,28 +15,56 @@ export function register(app, { pool, auth }) {
     });
     app.post('/v1/heists/plan', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) =>
-        Heists.planHeist(ch, req.body?.job, { role: req.body?.role, businessId: req.body?.businessId, fence: req.body?.fence }, client, h)));
-    app.post('/v1/heists/:id/join', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.joinHeist(ch, req.params.id, req.body?.role, client, h)));
+        Heists.planHeist(ch, req.body?.job, {
+          role: req.body?.role, businessId: req.body?.businessId, fence: req.body?.fence,
+          autoGoWhenReady: req.body?.autoGoWhenReady, commit: req.body?.commit,
+        }, client, h)));
+    app.post('/v1/heists/:id/join', { preHandler: auth }, async (req) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) =>
+        Heists.joinHeist(ch, req.params.id, req.body?.role, client, h, { commit: req.body?.commit }));
+      if (res?.ok && req.body?.commit) {
+        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/leave', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.leaveHeist(ch, req.params.id, client, h)));
-    app.post('/v1/heists/:id/fill', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h)));
+    app.post('/v1/heists/:id/fill', { preHandler: auth }, async (req) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h));
+      if (res?.ok) {
+        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/standin', { preHandler: auth }, async (req) => {
       const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) =>
-        Heists.standInHeist(ch, req.params.id, { role: req.body?.role, openToAgents: req.body?.openToAgents }, client, h));
+        Heists.standInHeist(ch, req.params.id, {
+          role: req.body?.role, openToAgents: req.body?.openToAgents, autoGoWhenReady: req.body?.autoGoWhenReady,
+        }, client, h));
       if (res?.openToAgents === true) {
         await Syndicate.emitAgentWakeup(pool, {
           topic: 'heist.open_to_agents',
           payload: { heistId: res.id, job: res.job, name: res.name },
         }, G.bus).catch(() => {});
       }
+      if (res?.ok) {
+        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+      }
       return res;
     });
     app.post('/v1/heists/:id/case', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.caseJob(ch, req.params.id, client, h)));
-    app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req) =>
-      G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.commitHeistRole(ch, req.params.id, client, h)));
+    app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.commitHeistRole(ch, req.params.id, client, h));
+      if (res?.ok) {
+        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/kick', { preHandler: auth }, async (req) =>
       G.withCharacter(pool, req.user.sub, (ch, client, h) => Heists.kickHeistMember(ch, req.params.id, req.body?.characterId, client, h)));
     app.post('/v1/heists/:id/rat', { preHandler: auth }, async (req) =>

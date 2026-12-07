@@ -48,7 +48,7 @@ export const STAGED_CREW_MISSIONS_PACKAGE = frozen({
       conditions: conditions('quiet_pier_mark_route'),
       effects: [{ adapter: 'evidence_grant', nodeId: 'evidence:quiet-pier-route' }],
       metadata: { title: 'Mark the Pier Route', description: 'Compare the corrected ferry account with the pier map and commit one route for the Crew.',
-        operationId, roleId: 'planner', order: 1 },
+        operationId, roleId: 'planner', order: 1, allowFormingPrep: true },
     },
     {
       id: 'evidence:quiet-pier-route', type: 'evidence', version: 1, visibility: 'role_private', requires: [plan],
@@ -60,7 +60,7 @@ export const STAGED_CREW_MISSIONS_PACKAGE = frozen({
       conditions: conditions('quiet_pier_confirm_signal'),
       effects: [{ adapter: 'evidence_grant', nodeId: 'evidence:quiet-pier-signal' }],
       metadata: { title: 'Confirm the Lookout Signal', description: 'Watch the marked service gate and commit the agreed signal before the planner executes.',
-        operationId, roleId: 'lookout', order: 2 },
+        operationId, roleId: 'lookout', order: 2, allowFormingPrep: true },
     },
     {
       id: 'evidence:quiet-pier-signal', type: 'evidence', version: 1, visibility: 'role_private', requires: [watch],

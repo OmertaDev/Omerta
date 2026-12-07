@@ -12,6 +12,17 @@
     const STORAGE_SHADE = 'omerta_retro_shade_v1';
     const DEFAULT_PINS = ['streets', 'map', 'kitchen', 'market'];
     const STARTER_SCREENS = new Set(['start', 'streets', 'map', 'kitchen', 'family', 'crew', 'profile']);
+    const TIER_FILTERS = [['all', 'All'], ['street', 'Street'], ['rackets', 'Rackets'], ['syndicate', 'Syndicate'], ['city', 'City']];
+    const SCREEN_TIER_BUCKET = {
+      start: 'street', streets: 'street', garage: 'street', life: 'street', pen: 'street', law: 'street', profile: 'street',
+      kitchen: 'rackets', empire: 'rackets', business: 'rackets', market: 'rackets', port: 'rackets', loans: 'rackets', portfolio: 'rackets', store: 'rackets',
+      pvp: 'syndicate', family: 'syndicate', crew: 'syndicate', scores: 'syndicate', wire: 'syndicate', discover: 'syndicate', estate: 'syndicate',
+      map: 'city', city: 'city', world: 'city', deeds: 'city', desk: 'city', fieldwork: 'city', den: 'city', speakeasy: 'city', boxing: 'city', races: 'city', stable: 'city', deck: 'city', guide: 'city',
+    };
+    const TAB_UNLOCK_LEVELS = {
+      deeds: 5, law: 5, wire: 8, port: 10, world: 10, desk: 10,
+      empire: 15, business: 15, speakeasy: 15, estate: 15, portfolio: 20, deck: 20,
+    };
     const RACK_CHANNELS = [
       ['retro-street-wire', 'CH-01 // STREET WIRE'],
       ['retro-bank-counter', 'CH-02 // BANK COUNTER'],
@@ -105,7 +116,26 @@
       speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues',
       deck: 'Tools',
     };
-    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0;
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0, activeTierFilter = 'all';
+    function applyDirectoryFilter() {
+      for (const [id, button] of buttons) {
+        const bucket = SCREEN_TIER_BUCKET[id] || 'city';
+        button.hidden = activeTierFilter !== 'all' && bucket !== activeTierFilter;
+      }
+      if (nav && Array.isArray(nav.children)) {
+        for (const sec of nav.children) {
+          if (sec && Array.isArray(sec.children)) {
+            const hasVisible = sec.children.some((c) => c?.dataset?.retroTab && !c.hidden);
+            sec.hidden = activeTierFilter !== 'all' && !hasVisible;
+          }
+        }
+      } else if (nav && typeof nav.querySelectorAll === 'function') {
+        for (const sec of nav.querySelectorAll(':scope > div')) {
+          const hasVisible = [...sec.querySelectorAll('button[data-retro-tab]')].some((b) => !b.hidden);
+          sec.hidden = activeTierFilter !== 'all' && !hasVisible;
+        }
+      }
+    }
     function rememberFocus(tabEl, target) {
       if (target?.id && tabEl?.id?.startsWith('tab-')) {
         lastFocus = { tab: tabEl.id.slice(4), id: target.id, at: Date.now() };
@@ -1387,6 +1417,30 @@
         }
         container.append(lcd);
       }
+      if (compact) {
+        const tierBar = document.createElement('div');
+        tierBar.className = 'retro-dir-tier-pills';
+        tierBar.setAttribute('role', 'group');
+        tierBar.setAttribute('aria-label', 'Filter directory tiers');
+        for (const [tierId, tierLabel] of TIER_FILTERS) {
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.className = 'retro-tier-pill';
+          pill.dataset.retroTierFilter = tierId;
+          pill.setAttribute('aria-pressed', String(activeTierFilter === tierId));
+          pill.textContent = tierLabel;
+          pill.addEventListener('click', () => {
+            activeTierFilter = tierId;
+            for (const p of tierBar.querySelectorAll?.('[data-retro-tier-filter]') || []) {
+              p.setAttribute('aria-pressed', String(p.dataset.retroTierFilter === activeTierFilter));
+            }
+            applyDirectoryFilter();
+            retroSfx('click');
+          });
+          tierBar.append(pill);
+        }
+        container.append(tierBar);
+      }
     }
 
     function syncCommandDock(me, tabs, currentTab) {
@@ -1500,8 +1554,8 @@
           reason = 'Blocked: in hospital'; actionLabel = 'Open Life'; targetTab = 'life';
         } else if (Number(me.streetActionSeconds) > 0) {
           reason = 'Street cooling (' + Math.ceil(Number(me.streetActionSeconds)) + 's)';
-          actionLabel = 'Open Life';
-          targetTab = 'life';
+          if (Number(me.level || 1) >= 4) { actionLabel = 'Run Kitchen'; targetTab = 'kitchen'; }
+          else { actionLabel = 'Trade Market'; targetTab = 'market'; }
         } else {
           const descId = disabledPrime.getAttribute('aria-describedby');
           const termsText = (descId && document.getElementById(descId)?.textContent) || card.querySelector('.operation-action-terms')?.textContent || '';
@@ -1517,13 +1571,14 @@
           } else if (nerveMatch && Number.isFinite(me.nerve) && Number(me.nerve) < Number(nerveMatch[1])) {
             const need = Number(nerveMatch[1]) - Number(me.nerve);
             reason = 'Need ' + need + ' more Nerve';
-            actionLabel = 'Refill / Life';
-            targetTab = 'life';
+            if (Number(me.level || 1) >= 5) { actionLabel = 'Fieldwork & Intel'; targetTab = 'fieldwork'; }
+            else if (Number(me.level || 1) >= 4) { actionLabel = 'Run Kitchen'; targetTab = 'kitchen'; }
+            else { actionLabel = 'Missions & Trade'; targetTab = 'start'; }
           } else if (energyMatch && Number.isFinite(me.energy) && Number(me.energy) < Number(energyMatch[1])) {
             const need = Number(energyMatch[1]) - Number(me.energy);
             reason = 'Need ' + need + ' more Energy';
-            actionLabel = 'Refill / Life';
-            targetTab = 'life';
+            if (Number(me.nerve || 0) >= 2) { actionLabel = 'Street Jobs'; targetTab = 'streets'; }
+            else { actionLabel = 'Trade Market'; targetTab = 'market'; }
           } else if (Number(me.heat) >= 80) {
             reason = 'High Bureau heat (' + me.heat + ')';
             actionLabel = 'Open Law';
@@ -1819,15 +1874,22 @@
         'city', 'races', 'boxing', 'port', 'stable',
       ]);
       const starterCue = Number(me.level || 1) <= 3;
-      const madeTierCue = Number(me.level || 1) < 20;
+      const playerLvl = Number(me.level || 1);
       for (const [id, button] of buttons) {
         if (id === currentTab) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
         if (starterCue && STARTER_SCREENS.has(id)) button.dataset.retroStarter = 'true';
         else delete button.dataset.retroStarter;
-        if (madeTierCue && !CORE_PILLAR_SCREENS.has(id)) button.dataset.retroTier = 'made';
-        else delete button.dataset.retroTier;
+        const unlockLvl = TAB_UNLOCK_LEVELS[id] || (!CORE_PILLAR_SCREENS.has(id) ? 20 : 0);
+        if (unlockLvl > 0 && playerLvl < unlockLvl) {
+          button.dataset.retroTier = 'made';
+          button.dataset.retroUnlockLvl = 'LVL ' + unlockLvl + '+';
+        } else {
+          delete button.dataset.retroTier;
+          delete button.dataset.retroUnlockLvl;
+        }
       }
+      applyDirectoryFilter();
       syncCommandDock(me, tabs, currentTab);
     }
     return { render, afterRender: render, family, atlas, profile, streets, bankDraft, loans, market, estate, empire, port, crewDispatch, capital, scores, law, pen, discover, wire, venueRoster, speakeasy, races, den, kitchen, life, pvp, city, store, toolShelf };
