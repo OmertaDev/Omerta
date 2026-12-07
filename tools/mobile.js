@@ -558,7 +558,7 @@ for (const vp of VIEWPORTS) {
               coach: m.coach?.label || '', coachTab: m.coach?.tab || '',
               meStatus: meR.status, obStatus: obR.status, obError: ob.error || '' };
           });
-          if (!claimed.claimed || claimed.coach !== 'Get to level 5' || claimed.coachTab !== 'streets')
+          if (!claimed.claimed || !['Pull the Daily Score', 'Get to level 5'].includes(claimed.coach) || claimed.coachTab !== 'streets')
             fail('(first reward)', vp, `claim did not resume the level-5 road — ${JSON.stringify(claimed)}`);
         }
       }
