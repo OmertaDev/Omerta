@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, carOf, cityEventOf, dayOf, drugOf, flashpointOf, goodPriceOf, goodMinLevelOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, skillOf, tradeRankIdx, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PORT, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, retainerActive, skillOf, tradeRankIdx, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
@@ -17,7 +17,7 @@ import { careerBoard } from './career.ts';
 import { exploreBoard } from './explore.ts';
 import { crimeRequiresMinigame } from './crime-minigame.ts';
 import { REQUIRED_PUZZLE_MISSIONS } from './task-puzzle-jobs.ts';
-import { manhuntBoard, ricoBoard } from './syndicate.ts';
+import { manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
 
 const RANKING = Object.freeze({
   method: 'cash_equivalent', cashUnit: 'dollars', respectCashValue: 25,
@@ -156,8 +156,10 @@ function marketActions(ch: CharacterRecord, owned: OwnedState, opportunities: Do
     });
 }
 
-function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState, niches: DomainValue) {
+function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState, niches: DomainValue, policy: DomainValue = POLICY) {
   if (jailed(ch)) return { plans: [], actions: [] };
+  const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
+  const minProfit = Number(policy?.minArbitrageProfit ?? POLICY.minArbitrageProfit);
   const usedCargo = Object.values(owned.cargo || {}).reduce((sum: DomainValue, qty: DomainValue) => sum + Number(qty || 0), 0);
   const capacity = Math.max(0, Number(sheet.cargoCap) - usedCargo);
   const plans: DomainValue[] = [];
@@ -200,7 +202,7 @@ function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedSta
     if (levelOf(Number(ch.respect)) < goodMinLevelOf(edge.good)) continue;
     const preBuyTravel = ch.loc === edge.buyIn ? 0 : CONSTANTS.TRAVEL_COST;
     const sellTravel = edge.buyIn === edge.sellIn ? 0 : CONSTANTS.TRAVEL_COST;
-    const spendable = Number(ch.cash) - POLICY.cashReserve - preBuyTravel - sellTravel;
+    const spendable = Number(ch.cash) - reserve - preBuyTravel - sellTravel;
     const buyUnit = goodsBuyQuote(edge.good, edge.buyIn, 1, owned, block).unit;
     let quantity = Math.min(capacity, edge.stock, edge.buying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
     while (quantity > 0 && goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block).total > spendable) quantity--;
@@ -210,7 +212,7 @@ function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedSta
     const acquisition = buy.total;
     const proceeds = sell.net;
     const profit = proceeds - acquisition - preBuyTravel - sellTravel;
-    if (profit < POLICY.minArbitrageProfit) continue;
+    if (profit < minProfit) continue;
     const estimate = valuation({ cash: profit, confidence: 0.8,
       basis: 'Exact current-block settlement quotes after both 2% takes and required travel, including personal turf, path, city-event, and season modifiers.' });
     const atSupplier = ch.loc === edge.buyIn;
@@ -254,6 +256,17 @@ function kitchenPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState
         cost: { cash: starterLab.cost }, reward: { lab: starterLab.id, batchCap: starterLab.cap }, risk: { level: 'low' },
       }, { cash: -starterLab.cost, inventory: Math.floor(starterLab.cost * 0.85), respect: 2.5, confidence: 0.9,
         basis: 'Opens starter Kitchen capacity from surplus cash above reserve so cooked batches and street deals unlock.' }));
+    }
+  } else if (lab && !batch && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
+    const curIdx = KITCHENS.findIndex((k) => k.id === lab.id);
+    const nextLab = curIdx >= 0 ? KITCHENS[curIdx + 1] : null;
+    if (nextLab && !Number(nextLab.omr || 0) && cash - nextLab.cost >= reserve + 12000) {
+      actions.push(valued({
+        id: `kitchen:lab:upgrade:${nextLab.id}`, kind: 'empire_growth', label: `Upgrade Kitchen to ${nextLab.name}`,
+        method: 'POST', path: '/v1/kitchen/lab/upgrade', body: {}, executable: true,
+        cost: { cash: nextLab.cost }, reward: { lab: nextLab.id, batchCap: nextLab.cap }, risk: { level: 'low' },
+      }, { cash: -nextLab.cost, inventory: Math.floor(nextLab.cost * 0.85), respect: 2, confidence: 0.85,
+        basis: 'Expands Kitchen batch cap and cuts fire risk from surplus cash above reserve.' }));
     }
   }
   if (batch && lab) {
@@ -484,8 +497,9 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
   return { plans: [plan], actions: action ? [action] : [], blockedActions: [] };
 }
 
-async function businessActions(db: Queryable, ch: CharacterRecord) {
+async function businessActions(db: Queryable, ch: CharacterRecord, policy: DomainValue = POLICY) {
   if (safeHoused(ch)) return { actions: [], safeFrontPending: 0, hotFrontCount: 0 };
+  const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
   const owned = await businessesOf(db, ch.id);
   const actions: DomainValue[] = [];
   const cash = Number(ch.cash), owed = owned.reduce((sum: DomainValue, front: DomainValue) => sum + Number(front.upkeepOwed), 0);
@@ -493,7 +507,7 @@ async function businessActions(db: Queryable, ch: CharacterRecord) {
   const upkeepMaximum = Math.ceil(owed / upkeepQuantum) * upkeepQuantum;
   const maintenanceDue = owned.some((front: DomainValue) => front.cold || front.coldSeconds <= 3600)
     || owed > 0 && owed >= owned.reduce((sum: DomainValue, front: DomainValue) => sum + front.upkeepPerHr, 0);
-  if (owed > 0 && maintenanceDue && cash - upkeepMaximum >= POLICY.cashReserve) actions.push(valued({
+  if (owed > 0 && maintenanceDue && cash - upkeepMaximum >= reserve) actions.push(valued({
     id: 'business:upkeep', kind: 'business_upkeep', label: 'Pay all business upkeep',
     method: 'POST', path: '/v1/business/upkeep', body: {}, executable: true,
     cost: { cash: upkeepMaximum }, reward: { restoredOperatingFronts: owned.filter((front: DomainValue) => front.cold).length, maximumUpkeepSpend: upkeepMaximum }, risk: { level: 'low' },
@@ -505,7 +519,7 @@ async function businessActions(db: Queryable, ch: CharacterRecord) {
     const upkeep = upkeepPerHr(tier, count);
     const aggregateUpkeep = upkeep + owned.reduce((sum: DomainValue, front: DomainValue) => sum + upkeepPerHr({ incomePerHr: front.incomePerHr }, count), 0);
     const portfolioNetGain = tier.incomePerHr - aggregateUpkeep + owned.reduce((sum: DomainValue, front: DomainValue) => sum + front.upkeepPerHr, 0);
-    if (portfolioNetGain <= 0 || cash - tier.cost - owed - aggregateUpkeep * 24 < POLICY.cashReserve) continue;
+    if (portfolioNetGain <= 0 || cash - tier.cost - owed - aggregateUpkeep * 24 < reserve) continue;
     actions.push(valued({ id: `business:buy:${business.kind}`, kind: 'business_buy', label: `Open ${business.name}`,
       method: 'POST', path: `/v1/business/${business.kind}/buy`, body: {}, executable: true,
       cost: { cash: tier.cost }, reward: { incomePerHr: tier.incomePerHr, upkeepPerHr: upkeep, projectedNetPerHr: tier.incomePerHr - upkeep, projectedPortfolioNetGainPerHr: portfolioNetGain },
@@ -518,7 +532,7 @@ async function businessActions(db: Queryable, ch: CharacterRecord) {
     const nextUpkeep = upkeepPerHr(next, owned.length);
     const netGain = next.incomePerHr - nextUpkeep - (front.incomePerHr - front.upkeepPerHr);
     const aggregateUpkeep = nextUpkeep + owned.filter((other: DomainValue) => other.id !== front.id).reduce((sum: DomainValue, other: DomainValue) => sum + other.upkeepPerHr, 0);
-    if (netGain <= 0 || cash - next.cost - owed - aggregateUpkeep * 24 < POLICY.cashReserve) continue;
+    if (netGain <= 0 || cash - next.cost - owed - aggregateUpkeep * 24 < reserve) continue;
     actions.push(valued({ id: `business:upgrade:${front.id}`, kind: 'business_upgrade', label: `Upgrade ${front.name}`,
       method: 'POST', path: `/v1/business/${front.id}/upgrade`, body: {}, executable: true,
       cost: { cash: next.cost }, reward: { nextTier: next.tier, projectedNetIncomeGainPerHr: netGain },
@@ -548,27 +562,42 @@ async function businessActions(db: Queryable, ch: CharacterRecord) {
 
 async function territoryActions(db: Queryable, ch: CharacterRecord, owned: OwnedState) {
   if (!owned.gangId || safeHoused(ch)) return { actions: [], safeTerritoryPending: 0 };
-  const operations = (await territoryOf(db, owned.gangId))
+  const allOps = await territoryOf(db, owned.gangId);
+  const actions: DomainValue[] = [];
+  if (!jailed(ch) && (owned.gangRole === 'boss' || owned.gangRole === 'underboss')) {
+    const upkeepOwed = allOps.reduce((sum: DomainValue, op: DomainValue) => sum + Number(op.upkeepOwed || 0), 0);
+    const coldCount = allOps.filter((op: DomainValue) => op.cold || Number(op.coldSeconds || 99999) <= 3600).length;
+    if (upkeepOwed > 0 && coldCount > 0 && Number(owned.gang?.treasury || 0) >= upkeepOwed) {
+      actions.push(valued({
+        id: 'territory:upkeep', kind: 'empire_growth', label: 'Pay family territory upkeep from treasury',
+        method: 'POST', path: '/v1/territory/upkeep', body: {}, executable: true,
+        cost: { treasury: upkeepOwed }, reward: { restoredTerritoryOps: coldCount }, risk: { level: 'none' },
+      }, { treasury: -upkeepOwed, liability: upkeepOwed * 1.4, confidence: 1,
+        basis: 'Squares family territory pad from gang treasury before operations go cold.' }));
+    }
+  }
+  const operations = allOps
     .filter((operation: DomainValue) => !operation.cold && Number(operation.pending) > 0);
   const pending = operations.reduce((sum: DomainValue, operation: DomainValue) => sum + Number(operation.pending), 0);
-  if (pending <= 0) return { actions: [], safeTerritoryPending: 0 };
+  if (pending <= 0) return { actions, safeTerritoryPending: 0 };
   const hot = operations.filter((operation: DomainValue) => operation.raidRisk);
   const safeTerritoryPending = operations.filter((operation: DomainValue) => !operation.raidRisk)
     .reduce((sum: DomainValue, operation: DomainValue) => sum + Number(operation.pending), 0);
   const riskAdjustment = hot.length ? 0.5 : 1;
+  actions.push(valued({
+    id: 'territory:collect', kind: 'territory_collect', label: 'Collect family territory income',
+    method: 'POST', path: '/v1/territory/collect', body: {}, executable: true,
+    cost: {}, reward: { treasury: { pending } },
+    risk: { level: hot.length ? 'high' : 'low', raidRiskDistricts: hot.map((operation: DomainValue) => operation.district) },
+  }, {
+    treasury: pending * riskAdjustment,
+    confidence: hot.length ? 0.35 : 1,
+    basis: hot.length
+      ? 'Live family-treasury take discounted 50% because at least one operation is raid-eligible.'
+      : 'Live server-computed pending take into the family treasury.',
+  }));
   return {
-    actions: [valued({
-      id: 'territory:collect', kind: 'territory_collect', label: 'Collect family territory income',
-      method: 'POST', path: '/v1/territory/collect', body: {}, executable: true,
-      cost: {}, reward: { treasury: { pending } },
-      risk: { level: hot.length ? 'high' : 'low', raidRiskDistricts: hot.map((operation: DomainValue) => operation.district) },
-    }, {
-      treasury: pending * riskAdjustment,
-      confidence: hot.length ? 0.35 : 1,
-      basis: hot.length
-        ? 'Live family-treasury take discounted 50% because at least one operation is raid-eligible.'
-        : 'Live server-computed pending take into the family treasury.',
-    })],
+    actions,
     safeTerritoryPending,
   };
 }
@@ -675,12 +704,12 @@ function organizationPlans(board: DomainValue, ch: CharacterRecord, policy: Doma
   };
 }
 
-async function progressionActions(db: Queryable, ch: CharacterRecord, owned: OwnedState, policy: DomainValue, acct: DomainValue = null) {
+async function progressionActions(db: Queryable, ch: CharacterRecord, owned: OwnedState, policy: DomainValue, acct: DomainValue = null, sheet: DomainValue = null) {
   const out: DomainValue[] = [];
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cash = Number(ch.cash || 0);
   if (jailed(ch)) {
-    if (cash >= reserve && coolLeft(ch.jail_until) >= 6 && coolLeft(ch.cellblock_until) <= 0) {
+    if (coolLeft(ch.jail_until) >= 6 && coolLeft(ch.cellblock_until) <= 0) {
       out.push(valued({
         id: 'cellblock:work', kind: 'cellblock_work', label: 'Work a cellblock rumor & lock drill',
         method: 'POST', path: '/v1/syndicate/cellblock', body: {}, executable: true,
@@ -689,21 +718,68 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
     }
     return out;
   }
-  if (safeHoused(ch) || cash < reserve) return out;
+  if (safeHoused(ch)) return out;
+  // Emergency heal waives cashReserve when hospitalized or critically low (<= 40 HP) so wounded agents never deadlock.
   if (Number(ch.health) <= 75) {
     const docBill = healCostOf(ch, owned);
-    if (docBill > 0 && cash - docBill >= reserve) {
+    const emergency = hospitalized(ch) || Number(ch.health) <= 40;
+    if (docBill > 0 && (emergency ? cash >= docBill : cash - docBill >= reserve)) {
       const missingHp = Math.max(1, 100 - Math.floor(Number(ch.health)));
       out.push(valued({
         id: 'hospital:heal', kind: 'hospital_heal', label: `Visit the Doc (+${missingHp} HP)`,
         method: 'POST', path: '/v1/heal', body: {}, executable: true,
         cost: { cash: docBill }, reward: { healthRestored: missingHp }, risk: { level: 'none' },
-      }, { cash: -docBill, liability: Math.max(docBill * 1.15, missingHp * 22), confidence: 1,
+      }, { cash: -docBill, liability: Math.max(docBill * 1.15, missingHp * (emergency ? 45 : 22)), confidence: 1,
         basis: 'Exact Doc bill restores full health and protects pocket cash and character lineage.' }));
+    } else if (!hospitalized(ch) && Number(ch.health) <= 35 && sheet?.safehouseCost > 0 && Number(sheet.safeCapSeconds || 0) >= 600 && cash >= sheet.safehouseCost) {
+      out.push(valued({
+        id: 'defense:safehouse', kind: 'empire_growth', label: 'Go to ground in a safehouse',
+        method: 'POST', path: '/v1/safehouse', body: {}, executable: true,
+        cost: { cash: sheet.safehouseCost }, reward: { untargetable: true }, risk: { level: 'none' },
+      }, { cash: -sheet.safehouseCost, liability: sheet.safehouseCost * 1.5, confidence: 0.95,
+        basis: 'Shields low-health street from lethal hits while unable to cover the full Doc bill.' }));
     }
   }
+  if (ch.indicted_at) {
+    if (!retainerActive(ch) && cash - LAW.RETAINER_COST >= reserve) {
+      out.push(valued({
+        id: 'law:retainer', kind: 'empire_growth', label: 'Place defense counsel on retainer',
+        method: 'POST', path: '/v1/law/retainer', body: {}, executable: true,
+        cost: { cash: LAW.RETAINER_COST }, reward: { convictionOddsMult: LAW.RETAINER_BUST_MULT }, risk: { level: 'low' },
+      }, { cash: -LAW.RETAINER_COST, liability: (cash + Number(ch.bank || 0)) * LAW.FORFEIT_RATE * 0.35 + LAW.RETAINER_COST, confidence: 0.95,
+        basis: 'Cuts pending RICO trial conviction odds before the grace clock expires.' }));
+    } else if (Date.now() - new Date(ch.indicted_at).getTime() >= LAW.INDICT_GRACE_MS * 0.75) {
+      const pleaCost = Math.floor((cash + Number(ch.bank || 0)) * LAW.PLEA_FORFEIT_RATE);
+      out.push(valued({
+        id: 'law:plea', kind: 'empire_growth', label: 'Enter a negotiated plea bargain',
+        method: 'POST', path: '/v1/law/plea', body: {}, executable: true,
+        cost: { cash: pleaCost }, reward: { avoidsFullForfeiture: true }, risk: { level: 'medium' },
+      }, { cash: -pleaCost, liability: Math.floor((cash + Number(ch.bank || 0)) * LAW.FORFEIT_RATE), confidence: 0.9,
+        basis: 'Caps asset forfeiture below full trial seizure when indictment grace is expiring.' }));
+    }
+  } else if (Number(ch.heat_exposure || 0) >= LAW.WATCH) {
+    const bribeCost = bribeCostOf(Number(ch.heat_exposure || 0));
+    if (bribeCost > 0 && cash - bribeCost >= reserve) {
+      out.push(valued({
+        id: 'law:bribe', kind: 'empire_growth', label: 'Bribe beat cops to cool Bureau file',
+        method: 'POST', path: '/v1/law/bribe', body: {}, executable: true,
+        cost: { cash: bribeCost }, reward: { exposureCleared: LAW.BRIBE_CLEAR }, risk: { level: 'none' },
+      }, { cash: -bribeCost, liability: bribeCost * 1.35 + Math.floor((cash + Number(ch.bank || 0)) * 0.08), confidence: 0.95,
+        basis: 'Clears Bureau investigation exposure before a formal RICO indictment is filed.' }));
+    }
+  }
+  if (cash < reserve) return out;
   if (hospitalized(ch)) return out;
   const lvl = levelOf(Number(ch.respect));
+  if (lvl >= 5 && Number(ch.health) >= 40 && coolLeft(ch.heist_at) <= 0) {
+    const estScore = Math.max(800, lvl * 320);
+    out.push(valued({
+      id: 'score:solo', kind: 'empire_growth', label: 'Pull your solo daily Score',
+      method: 'POST', path: '/v1/heist', body: {}, executable: true,
+      cost: {}, reward: { estimatedCash: estScore }, risk: { level: 'low' },
+    }, { cash: estScore * 0.75, respect: 3, confidence: 0.75,
+      basis: 'Zero-nerve solo Score on an 8-hour cooldown.' }));
+  }
   const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
   if (Number(ch.energy) >= PACING.TRAIN_ENERGY && (trainCd <= 0 || coolLeft(ch.train_at) <= 0)) {
     const stat = ['cunning', 'speed', 'muscle'].sort((a: DomainValue, b: DomainValue) => Number(ch[a] || 0) - Number(ch[b] || 0))[0];
@@ -855,28 +931,139 @@ async function progressionActions(db: Queryable, ch: CharacterRecord, owned: Own
         basis: 'Guaranteed once-per-generation Family mission payout whose stat and firepower prerequisites are already met.' }));
     }
   }
-  const beater = ASSETS.find((a: DomainValue) => a.id === 'beater');
-  if (beater && !(owned?.assets || []).includes(beater.id)) {
-    const beaterCost = beater.price + Math.ceil(beater.price * 0.01) * 2;
-    if (cash - beaterCost >= reserve + 2500) {
+  const ownedAssetSet = new Set(owned?.assets || []);
+  const nextAsset: DomainValue = ASSETS.find((a: DomainValue) => !ownedAssetSet.has(a.id)
+    && a.cat !== OPERATIONS.INCOME_ASSET_CAT
+    && (a.id === 'beater' || (lvl >= 10 && a.price <= 75000)));
+  if (nextAsset) {
+    const assetCost = nextAsset.price + Math.ceil(nextAsset.price * 0.01) * 2;
+    const buffer = nextAsset.id === 'beater' ? 2500 : 10000;
+    if (cash - assetCost >= reserve + buffer) {
       out.push(valued({
-        id: 'shop:asset:beater', kind: 'shop_buy_asset', label: `Buy ${beater.name} (+${beater.cargo} trunk, +${beater.boost} speed)`,
-        method: 'POST', path: `/v1/assets/${beater.id}/buy`, body: {}, executable: true,
-        cost: { cash: beaterCost }, reward: { cargoBonus: beater.cargo, statBonus: { [String(beater.stat)]: beater.boost } }, risk: { level: 'none' },
-      }, { cash: -beaterCost, inventory: Math.floor(beater.price * 0.8), respect: 2, confidence: 0.9,
-        basis: 'Expands trunk capacity and speed using surplus pocket cash while preserving 80% liquidation value.' }));
+        id: `shop:asset:${nextAsset.id}`, kind: 'shop_buy_asset', label: `Buy ${nextAsset.name} (+${nextAsset.cargo || 0} trunk, +${nextAsset.boost || 0} ${nextAsset.stat})`,
+        method: 'POST', path: `/v1/assets/${nextAsset.id}/buy`, body: {}, executable: true,
+        cost: { cash: assetCost }, reward: { cargoBonus: nextAsset.cargo || 0, statBonus: { [String(nextAsset.stat)]: nextAsset.boost || 0 } }, risk: { level: 'none' },
+      }, { cash: -assetCost, inventory: Math.floor(nextAsset.price * 0.8), respect: 2, confidence: 0.9,
+        basis: 'Expands trunk capacity and core stats using surplus pocket cash while preserving 80% liquidation value.' }));
     }
   }
-  const starterGun = GUNS[0];
-  if (starterGun && !(owned?.guns || []).length && Number(ch.cb || 0) >= starterGun.crates) {
-    const gunPrice = Math.floor(starterGun.cash * npcMult({ owned }, 'armorer', 1, UNDERWORLD.FX.GUN_MULT));
-    if (cash - gunPrice >= reserve + 2500) {
+  const ownedGunSet = new Set(owned?.guns || []);
+  const curFp = gunObjOf(ch.gun)?.fp || 0;
+  const bestOwnedGun = (owned?.guns || [])
+    .map((id: DomainValue) => gunObjOf(id))
+    .filter((g): g is NonNullable<typeof g> => Boolean(g))
+    .sort((a, b) => b.fp - a.fp)[0];
+  if (bestOwnedGun && bestOwnedGun.fp > curFp) {
+    out.push(valued({
+      id: `shop:gun:equip:${bestOwnedGun.id}`, kind: 'empire_growth', label: `Equip ${bestOwnedGun.name} (${bestOwnedGun.fp} firepower)`,
+      method: 'POST', path: `/v1/armory/gun/${bestOwnedGun.id}/equip`, body: {}, executable: true,
+      cost: {}, reward: { firepower: bestOwnedGun.fp }, risk: { level: 'none' },
+    }, { respect: 2, confidence: 1, basis: 'Equips owned higher-firepower iron for missions and defense at zero cost.' }));
+  } else {
+    const nextGun = GUNS.find((g) => !ownedGunSet.has(g.id) && g.fp > curFp && Number(ch.cb || 0) >= g.crates);
+    if (nextGun) {
+      const gunPrice = Math.floor(nextGun.cash * npcMult({ owned }, 'armorer', 1, UNDERWORLD.FX.GUN_MULT));
+      const buffer = ownedGunSet.size === 0 ? 2500 : 8000;
+      if (cash - gunPrice >= reserve + buffer) {
+        out.push(valued({
+          id: `shop:gun:${nextGun.id}`, kind: 'shop_buy_gun', label: `Buy ${nextGun.name} (+${nextGun.fp} firepower)`,
+          method: 'POST', path: `/v1/armory/gun/${nextGun.id}/buy`, body: {}, executable: true,
+          cost: { cash: gunPrice, cb: nextGun.crates }, reward: { firepower: nextGun.fp, autoEquip: !ch.gun }, risk: { level: 'none' },
+        }, { cash: -gunPrice, inventory: gunPrice, respect: 1.5, confidence: 0.9,
+          basis: 'Upgrades iron firepower for Family missions and defense.' }));
+      }
+    }
+  }
+  const curVest = VESTS.find((v) => v.id === ch.vest);
+  const curVestMult = curVest ? curVest.mult : 1;
+  const omrBal = Number(acct?.omr || 0);
+  const cashVest = VESTS.find((v) => (v.cash ?? 0) > 0 && !(v.omr > 0)
+    && v.mult > curVestMult && lvl >= (v.lvl || 1)
+    && Number(ch.cb || 0) >= (v.crates || 0)
+    && cash - (v.cash ?? 0) >= reserve + 8000);
+  const nextVest = cashVest || VESTS.find((v) => v.omr > 0 && v.mult > curVestMult && omrBal >= v.omr + 30);
+  if (nextVest) {
+    const vestCash = nextVest.cash ?? 0;
+    const isCashVest = vestCash > 0 && !(nextVest.omr > 0);
+    out.push(valued({
+      id: `shop:vest:${nextVest.id}`, kind: 'empire_growth', label: `Equip ${nextVest.name}`,
+      method: 'POST', path: `/v1/armory/vest/${nextVest.id}`, body: {}, executable: true,
+      cost: isCashVest ? { cash: vestCash, cb: nextVest.crates || 0 } : { omr: nextVest.omr },
+      reward: { damageMult: nextVest.mult }, risk: { level: 'none' },
+    }, { cash: isCashVest ? -vestCash : 0, inventory: isCashVest ? vestCash : 0, respect: 2.5, confidence: 0.9,
+      basis: isCashVest ? 'Stitches cash-and-crate street body armor to raise lethal BTK survival.' : 'Spends surplus earned $OMR on protective body armor.' }));
+  }
+  if (lvl >= PORT.MIN_LEVEL) {
+    const boats = (await db.query(
+      'SELECT id, kind, rarity, hull, engine, run_route, run_until FROM boats WHERE character_id=$1 AND NOT minted_onchain ORDER BY id',
+      [ch.id])).rows;
+    const arrivedBoat = boats.find((b) => b.run_until && new Date(b.run_until).getTime() <= Date.now());
+    if (arrivedBoat) {
+      if (ch.loc === PORT.DISTRICT) {
+        const needCrates = Number(ch.cb || 0) < 6;
+        out.push(valued({
+          id: `port:collect:${arrivedBoat.id}`, kind: 'empire_growth',
+          label: needCrates ? 'Land offshore precursors & contraband crates' : 'Collect arrived smuggling run',
+          method: 'POST', path: `/v1/port/collect/${arrivedBoat.id}`,
+          body: needCrates ? { precursors: true } : {}, executable: true,
+          cost: {}, reward: needCrates ? { cratesAndPrecursors: true } : { contrabandLanding: true }, risk: { level: 'medium' },
+        }, { cash: needCrates ? 4500 : 8500, respect: 2, confidence: 0.85,
+          basis: needCrates ? 'Replenishes scarce contraband crates and Kitchen precursors from an arrived boat.' : 'Collects completed maritime smuggling run at the Docks.' }));
+      } else if (cash - CONSTANTS.TRAVEL_COST >= reserve && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
+        out.push(valued({
+          id: `port:travel:collect:${arrivedBoat.id}`, kind: 'arbitrage_travel',
+          label: 'Travel to the Docks to collect arrived boat',
+          method: 'POST', path: `/v1/travel/${PORT.DISTRICT}`, body: {}, executable: true,
+          cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY }, reward: { arrivedBoat: arrivedBoat.id }, risk: { level: 'none' },
+        }, { cash: 6000 - CONSTANTS.TRAVEL_COST, confidence: 0.85, basis: 'Travels to the Docks to unload an arrived smuggling vessel.' }));
+      }
+    } else if (ch.loc === PORT.DISTRICT && Number(ch.contraband || 0) > 0) {
+      const bookVal = Math.floor(Number(ch.contraband || 0));
       out.push(valued({
-        id: `shop:gun:${starterGun.id}`, kind: 'shop_buy_gun', label: `Buy ${starterGun.name} (+${starterGun.fp} firepower)`,
-        method: 'POST', path: `/v1/armory/gun/${starterGun.id}/buy`, body: {}, executable: true,
-        cost: { cash: gunPrice, cb: starterGun.crates }, reward: { firepower: starterGun.fp, autoEquip: true }, risk: { level: 'none' },
-      }, { cash: -gunPrice, inventory: gunPrice, respect: 1.5, confidence: 0.9,
-        basis: 'Equips starter iron required for firepower-gated Family missions.' }));
+        id: 'port:fence', kind: 'empire_growth', label: 'Fence warehoused contraband at the Docks',
+        method: 'POST', path: '/v1/port/fence', body: {}, executable: true,
+        cost: {}, reward: { bookValue: bookVal }, risk: { level: 'low' },
+      }, { cash: bookVal, confidence: 0.9, basis: 'Converts warehoused Port contraband into pocket cash.' }));
+    } else if (!boats.length && (policy?.archetype === 'quartermaster_smuggler' || (lvl >= 10 && Number(ch.cb || 0) < 3))) {
+      const dinghy = PORT.BOATS[0];
+      if (dinghy && cash - dinghy.cost >= reserve + 5000) {
+        if (ch.loc === PORT.DISTRICT) {
+          out.push(valued({
+            id: `port:boat:${dinghy.id}`, kind: 'empire_growth', label: `Buy ${dinghy.name} at the Boatyard`,
+            method: 'POST', path: `/v1/port/boat/${dinghy.id}`, body: {}, executable: true,
+            cost: { cash: dinghy.cost }, reward: { hold: dinghy.hold, speed: dinghy.speed }, risk: { level: 'low' },
+          }, { cash: -dinghy.cost, inventory: Math.floor(dinghy.cost * 0.75), respect: 3, confidence: 0.9,
+            basis: 'Opens maritime smuggling and contraband crate supply at the Docks.' }));
+        } else if (policy?.archetype === 'quartermaster_smuggler' && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
+          out.push(valued({
+            id: 'port:travel:buy', kind: 'arbitrage_travel', label: 'Travel to the Docks to commission a boat',
+            method: 'POST', path: `/v1/travel/${PORT.DISTRICT}`, body: {}, executable: true,
+            cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY }, reward: { target: PORT.DISTRICT }, risk: { level: 'none' },
+          }, { cash: 1500, confidence: 0.85, basis: 'Positions smuggler archetype at the Docks boatyard.' }));
+        }
+      }
+    } else if (ch.loc === PORT.DISTRICT) {
+      const docked = boats.find((b) => !b.run_until);
+      if (docked) {
+        const spec = boatOf(docked.kind);
+        const hold = effHold(docked, spec), speed = effSpeed(docked, spec);
+        const nowTs = Date.now();
+        const refill = ch.port_at ? (nowTs - new Date(ch.port_at).getTime()) / 86400000 * PORT.SUPPLY_CAP_DAY : PORT.SUPPLY_CAP_DAY;
+        const used = Math.max(0, Number(ch.port_used || 0) - Math.max(0, refill));
+        const supplyLeft = Math.max(0, Math.floor(PORT.SUPPLY_CAP_DAY - used));
+        const route = [...PORT.ROUTES].reverse().find((r) =>
+          lvl >= r.minLvl && speed >= r.minSpeed && hold * r.buy <= supplyLeft && cash - hold * r.buy >= reserve + 1500);
+        if (route) {
+          const runCost = hold * route.buy;
+          const grossGain = hold * (route.sell - route.buy);
+          out.push(valued({
+            id: `port:run:${docked.id}:${route.id}`, kind: 'empire_growth', label: `Sail ${spec?.name || docked.kind} on ${route.name}`,
+            method: 'POST', path: `/v1/port/run/${docked.id}`, body: { route: route.id, escort: false }, executable: true,
+            cost: { cash: runCost }, reward: { projectedMargin: grossGain }, risk: { level: 'medium' },
+          }, { cash: -runCost, inventory: runCost + Math.floor(grossGain * 0.7), respect: 2, confidence: 0.8,
+            basis: 'Launches a docked smuggling vessel within the daily offshore supply cap.' }));
+        }
+      }
     }
   }
   if ((owned?.guns || []).length > 0 && Number(ch.ammo || 0) < 25 && cash - 2000 >= reserve + 2500) {
@@ -1162,18 +1349,19 @@ async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPe
 
 export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, { onlineAccounts = [] }: DomainValue = {}) {
   const sheet = view(ch, acct, owned);
+  const activePolicy = policyOf(acct);
   const opportunities = await opportunityBoard(db, ch, owned);
   const convoyBoardState = await convoyBoard(db, ch.id);
   const loanBoardState = await loanBoard(db, ch);
   const crewBoardState = await crewBoard(ch, db);
   const rewards = await rewardActions(db, ch, acct, owned);
   const exploration = await exploreBoard(db, ch, acct, owned, { onlineAccounts });
+  const tactics = await tacticalBridgesOf(db, ch, owned);
   const crime = crimePlan(ch, owned);
-  const businessState = await businessActions(db, ch);
+  const businessState = await businessActions(db, ch, activePolicy);
   const territoryState = await territoryActions(db, ch, owned);
   const passive = [...businessState.actions, ...territoryState.actions];
-  const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage);
-  const activePolicy = policyOf(acct);
+  const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage, activePolicy);
   const kitchen = kitchenPlans(ch, sheet, owned, activePolicy);
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState);
   const loans = loanPlans(ch, loanBoardState);
@@ -1183,7 +1371,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     hotFrontCount: businessState.hotFrontCount,
     safeTerritoryPending: territoryState.safeTerritoryPending,
   });
-  const progression = await progressionActions(db, ch, owned, activePolicy, acct);
+  const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet);
   const actions = rankActions([...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, crime]
@@ -1191,7 +1379,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const blockedActions = [...kitchen.blockedActions, ...convoy.blockedActions, ...loans.blockedActions,
     ...organization.blockedActions, crime]
     .filter((action: DomainValue) => action && !action.executable);
-  const futureClocks = [ch.jail_until, ch.hosp_until, ch.shoot_cd_until, ch.train_at, ch.mission_at, ch.street_action_at]
+  const heistReadyAt = ch.heist_at ? new Date(ch.heist_at).getTime() + Number(M4.HEIST_CD_MS) : null;
+  const futureClocks = [ch.jail_until, ch.hosp_until, ch.shoot_cd_until, ch.train_at, ch.mission_at, ch.street_action_at, heistReadyAt]
     .filter((v: DomainValue) => v && new Date(v).getTime() > Date.now())
     .map((v: DomainValue) => new Date(v).getTime());
   const blockedClocks = blockedActions.flatMap((action: DomainValue) => action.blockedBy || [])
@@ -1221,6 +1410,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       ? null : new Date(Math.min(...futureClocks, ...blockedClocks)).toISOString(),
     opportunities,
     exploration,
+    tactics,
   };
   const authority = {
     state: turn.state,

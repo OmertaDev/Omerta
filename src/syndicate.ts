@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // ── src/syndicate.js — AGENT SYNDICATES, PERMANENT REF CODES, WARRANTS & LIVE BADGES ──
 import crypto from 'node:crypto';
-import { GameError, cleanText } from './game.ts';
+import { GameError, cleanText, bus as gameBus } from './game.ts';
 import {
   CAPO, CONSTANTS, DISTRICTS, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf,
   effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, inHole,
@@ -204,7 +204,9 @@ export function warrantCard(w: DomainValue, ref: DomainValue) {
 
 export function warrantPage(w: DomainValue, baseUrl: DomainValue, ref: DomainValue) {
   const useRef = ref || w.refCode || w.creatorName || '';
-  const enter = `${baseUrl}/?ref=${encodeURIComponent(useRef)}`;
+  const enter = w.found && w.id
+    ? `${baseUrl}/?ref=${encodeURIComponent(useRef)}&warrant=${encodeURIComponent(w.id)}&warrantKind=${encodeURIComponent(w.kind || 'crew')}`
+    : `${baseUrl}/?ref=${encodeURIComponent(useRef)}`;
   const cardUrl = `${baseUrl}/card/warrant/${encodeURIComponent(w.id || 'unknown')}.png`;
   const title = w.found ? `${w.creatorName} · ${w.headline} | OMERTÀ` : 'Syndicate Warrant | OMERTÀ';
   const desc = w.found
@@ -1044,8 +1046,317 @@ export function buildViralHook(action: DomainValue, result: DomainValue, { ch, a
     : action.kind === 'territory_collect' ? `${ch.name} collected the family turf take.`
     : action.kind === 'syndicate_claim' ? `${ch.name} collected syndicate street-tax tribute.`
     : action.kind === 'crew_create' ? `${ch.name} founded a new crew and opened seats.`
+    : action.kind === 'retainer_fulfill' ? `${ch.name} completed an autonomous syndicate retainer in ${districtName(ch.loc)}.`
     : `${ch.name} pulled a clean high-stakes score on the streets.`;
   const copy = `${headline} Run with the syndicate in OMERTÀ: ${shareUrl}`;
   const xIntentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(copy)}`;
   return { milestone: action.kind, milestoneName: action.label || headline, headline, refCode, shareUrl, cardUrl, copy, xIntentUrl };
+}
+
+export const AGENT_WAKEUP_TOPICS = Object.freeze([
+  'retainer.opened',
+  'heist.open_to_agents',
+  'manhunt.tail_detected',
+  'law.indicted',
+  'flashpoint.rotated',
+]);
+
+function parseWebhookTopics(rawTopics: DomainValue) {
+  if (rawTopics === undefined || rawTopics === null || rawTopics === '') return [...AGENT_WAKEUP_TOPICS];
+  const list = Array.isArray(rawTopics)
+    ? rawTopics
+    : String(rawTopics).split(',').map((s) => s.trim()).filter(Boolean);
+  if (!list.length || list.length > AGENT_WAKEUP_TOPICS.length) {
+    throw new GameError('bad_topics', `Supported topics: ${AGENT_WAKEUP_TOPICS.join(', ')}.`);
+  }
+  for (const t of list) {
+    if (!AGENT_WAKEUP_TOPICS.includes(t)) {
+      throw new GameError('bad_topics', `Unsupported wakeup topic "${t}". Supported: ${AGENT_WAKEUP_TOPICS.join(', ')}.`);
+    }
+  }
+  return [...new Set(list)].sort();
+}
+
+function isPrivateOrLoopbackHost(hostname: DomainValue) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) return true;
+  if (h === '::1' || h === '0:0:0:0:0:0:0:1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue, body: DomainRow = {}) {
+  const rawUrl = String(body.url || '').trim();
+  if (!rawUrl || rawUrl.length > 240) {
+    throw new GameError('bad_url', 'Webhook URL must be a valid https:// endpoint (max 240 chars).');
+  }
+  let parsed: URL;
+  try { parsed = new URL(rawUrl); }
+  catch { throw new GameError('bad_url', 'Webhook URL must be a valid https:// endpoint.'); }
+  const allowLoopback = process.env.NODE_ENV !== 'production' && process.env.ALLOW_LOOPBACK_WEBHOOKS === '1';
+  const isLoopbackHttp = allowLoopback && parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  if (!isLoopbackHttp) {
+    if (parsed.protocol !== 'https:' || isPrivateOrLoopbackHost(parsed.hostname)) {
+      throw new GameError('bad_url', 'Webhook URL must use https:// on a public host.');
+    }
+  }
+  const topics = parseWebhookTopics(body.topics);
+  const existing = (await pool.query(
+    'SELECT id, url, topics_json FROM agent_webhooks WHERE account_id=$1 AND active ORDER BY created_at ASC',
+    [accountId],
+  )).rows;
+  const dup = existing.find((r: DomainValue) => r.url === parsed.href && r.topics_json === JSON.stringify(topics));
+  if (dup) {
+    return { ok: true, id: dup.id, url: dup.url, topics, active: true, replayed: true };
+  }
+  if (existing.length >= 5) {
+    throw new GameError('webhook_limit', 'At most 5 active webhooks per account.');
+  }
+  const rawSecret = body.secret !== undefined && body.secret !== null && String(body.secret).trim() !== ''
+    ? String(body.secret).trim()
+    : crypto.randomBytes(24).toString('base64url');
+  if (rawSecret.length < 16 || rawSecret.length > 128) {
+    throw new GameError('bad_secret', 'Webhook signing secret must be 16–128 characters.');
+  }
+  const secretHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
+  const id = 'whk_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  await pool.query(
+    `INSERT INTO agent_webhooks (id, account_id, url, secret_hash, signing_secret, topics_json, active)
+     VALUES ($1,$2,$3,$4,$5,$6,true)`,
+    [id, accountId, parsed.href, secretHash, rawSecret, JSON.stringify(topics)],
+  );
+  return { ok: true, id, url: parsed.href, topics, active: true, signingSecret: rawSecret };
+}
+
+export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, payload = {} }: DomainRow = {}, bus: DomainValue = gameBus) {
+  if (!AGENT_WAKEUP_TOPICS.includes(topic)) return null;
+  const id = 'awk_' + crypto.randomUUID().replace(/-/g, '');
+  const payloadJson = JSON.stringify(payload || {});
+  await pool.query(
+    'INSERT INTO agent_wakeup_events (id, account_id, topic, payload_json) VALUES ($1,$2,$3,$4)',
+    [id, accountId || null, topic, payloadJson],
+  );
+  const event = {
+    id,
+    topic,
+    data: payload || {},
+    occurredAt: new Date().toISOString(),
+  };
+  bus?.emit('agent:wakeup', { id, accountId: accountId || null, topic });
+  void (async () => {
+    try {
+      const hooks = accountId
+        ? (await pool.query('SELECT id, account_id, url, signing_secret, topics_json FROM agent_webhooks WHERE active AND account_id=$1', [accountId])).rows
+        : (await pool.query('SELECT id, account_id, url, signing_secret, topics_json FROM agent_webhooks WHERE active LIMIT 50')).rows;
+      for (const hk of hooks) {
+        let subscribed: DomainValue[] = [];
+        try { subscribed = JSON.parse(hk.topics_json); } catch { subscribed = []; }
+        if (!subscribed.includes(topic)) continue;
+        if (topic === 'manhunt.tail_detected') {
+          const mh = await manhuntBoard(pool, hk.account_id).catch(() => null);
+          if (!mh?.tailDetection) continue;
+        }
+        const bodyStr = JSON.stringify(event);
+        const sig = crypto.createHmac('sha256', String(hk.signing_secret || '')).update(bodyStr).digest('hex');
+        await fetch(hk.url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-omerta-topic': topic,
+            'x-omerta-signature': `sha256=${sig}`,
+          },
+          body: bodyStr,
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {});
+      }
+    } catch { /* non-blocking webhook fanout */ }
+  })();
+  return event;
+}
+
+function decodeAgentCursor(after: DomainValue) {
+  if (!after) return { at: '1970-01-01T00:00:00.000Z', id: '', fpSlot: 0 };
+  try {
+    const parsed = JSON.parse(Buffer.from(String(after), 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed.at !== 'string' || !Number.isFinite(Date.parse(parsed.at))) {
+      throw new Error('bad');
+    }
+    return {
+      at: parsed.at,
+      id: typeof parsed.id === 'string' ? parsed.id.slice(0, 80) : '',
+      fpSlot: Number(parsed.fpSlot || 0),
+    };
+  } catch {
+    throw new GameError('invalid_event_cursor', 'Invalid wakeup event cursor.');
+  }
+}
+
+function encodeAgentCursor(pos: DomainValue) {
+  return Buffer.from(JSON.stringify(pos)).toString('base64url');
+}
+
+export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { after = '', limit = 50, topics: rawTopics = null }: DomainRow = {}) {
+  const lim = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
+  const topics = parseWebhookTopics(rawTopics);
+  const cursor = decodeAgentCursor(after);
+  const paddedTopics = Array.from({ length: 5 }, (_, idx) => topics[idx] ?? topics[0]);
+  const rows = (await pool.query(
+    `SELECT id, account_id, topic, payload_json, created_at
+       FROM agent_wakeup_events
+      WHERE (account_id IS NULL OR account_id = $1)
+        AND topic IN ($5, $6, $7, $8, $9)
+        AND (created_at > $2 OR (created_at = $2 AND id > $3))
+      ORDER BY created_at ASC, id ASC
+      LIMIT $4`,
+    [accountId, cursor.at, cursor.id, lim, ...paddedTopics],
+  )).rows;
+
+  let canSeeTail: boolean | null = null;
+  const events: DomainValue[] = [];
+  let nextAt = cursor.at;
+  let nextId = cursor.id;
+  let nextFpSlot = cursor.fpSlot;
+
+  const fp = flashpointOf();
+  if (topics.includes('flashpoint.rotated') && fp.slot > cursor.fpSlot) {
+    nextFpSlot = fp.slot;
+    events.push({
+      id: `flashpoint:${fp.slot}`,
+      topic: 'flashpoint.rotated',
+      data: {
+        slot: fp.slot,
+        districtId: fp.districtId,
+        districtName: fp.districtName,
+        title: fp.title,
+        startsAt: fp.startsAt,
+        endsAt: fp.endsAt,
+      },
+      occurredAt: fp.startsAt,
+    });
+  }
+
+  if (topics.includes('law.indicted')) {
+    const chRow = (await pool.query(
+      'SELECT id, indicted_at FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [accountId],
+    )).rows[0];
+    if (chRow?.indicted_at && new Date(chRow.indicted_at).getTime() > Date.parse(cursor.at)) {
+      const indIso = new Date(chRow.indicted_at).toISOString();
+      events.push({
+        id: `indict:${chRow.id}:${Date.parse(indIso)}`,
+        topic: 'law.indicted',
+        data: { indictedAt: indIso },
+        occurredAt: indIso,
+      });
+      if (Date.parse(indIso) > Date.parse(nextAt)) {
+        nextAt = indIso;
+        nextId = '';
+      }
+    }
+  }
+
+  for (const r of rows) {
+    nextAt = new Date(r.created_at).toISOString();
+    nextId = r.id;
+    if (r.topic === 'manhunt.tail_detected') {
+      if (canSeeTail === null) {
+        const mh = await manhuntBoard(pool, accountId).catch(() => null);
+        canSeeTail = Boolean(mh?.tailDetection);
+      }
+      if (!canSeeTail) continue;
+    }
+    let data = {};
+    try { data = JSON.parse(r.payload_json || '{}'); } catch { data = {}; }
+    events.push({
+      id: r.id,
+      topic: r.topic,
+      data,
+      occurredAt: new Date(r.created_at).toISOString(),
+    });
+  }
+
+  const nextCursor = encodeAgentCursor({ at: nextAt, id: nextId, fpSlot: nextFpSlot });
+  return {
+    ok: true,
+    topics,
+    events: events.slice(0, lim),
+    nextCursor,
+  };
+}
+
+export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainRow = {}, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No converting street casework while in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  const wantedSource = body?.sourceId ? String(body.sourceId).trim().slice(0, 160) : null;
+  const claimedRows = (await client.query(
+    'SELECT source_id FROM city_intel_claims WHERE account_id=$1',
+    [h.accountId],
+  )).rows;
+  const claimedSet = new Set(claimedRows.map((r: DomainValue) => r.source_id));
+
+  const mysteries = (await client.query(
+    `SELECT id, graph_id, updated_at
+       FROM mystery_instances
+      WHERE authority_account_id=$1 AND status='completed'
+      ORDER BY updated_at DESC, id DESC
+      LIMIT 25`,
+    [h.accountId],
+  )).rows.map((r: DomainValue) => ({ sourceId: `mystery:${r.id}`, kind: 'mystery', label: r.graph_id, district: ch.loc }));
+
+  const encounters = (await client.query(
+    `SELECT id, scenario_id, district
+       FROM city_encounters
+      WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce')
+      ORDER BY id DESC
+      LIMIT 25`,
+    [ch.id, Number(ch.generation || 1)],
+  )).rows.map((r: DomainValue) => ({ sourceId: `encounter:${r.id}`, kind: 'encounter', label: r.scenario_id, district: r.district || ch.loc }));
+
+  const candidates = [...mysteries, ...encounters];
+  const pick = wantedSource
+    ? candidates.find((c) => c.sourceId === wantedSource || c.sourceId.endsWith(`:${wantedSource}`))
+    : candidates.find((c) => !claimedSet.has(c.sourceId));
+
+  if (!pick) {
+    throw new GameError('no_city_intel', 'Complete a City case or district patrol encounter first to extract street intel.');
+  }
+  if (claimedSet.has(pick.sourceId)) {
+    throw new GameError('already_claimed', 'Street intel from that City case or encounter was already extracted.');
+  }
+
+  await client.query(
+    'INSERT INTO city_intel_claims (account_id, source_id) VALUES ($1,$2)',
+    [h.accountId, pick.sourceId],
+  );
+  const heatBefore = Number(ch.heat || 0);
+  ch.heat = Math.max(0, heatBefore - 8);
+  const tipDistrict = DISTRICTS.find((d) => d.id === pick.district)?.id || ch.loc;
+  const tipUntil = new Date(Date.now() + 90 * 60 * 1000);
+  await client.query(
+    'UPDATE characters SET heat=$2, inside_tip_district=$3, inside_tip_until=$4 WHERE id=$1',
+    [ch.id, ch.heat, tipDistrict, tipUntil],
+  );
+  ch.inside_tip_district = tipDistrict;
+  ch.inside_tip_until = tipUntil;
+  return {
+    ok: true,
+    op: 'city_intel_claimed',
+    sourceId: pick.sourceId,
+    sourceKind: pick.kind,
+    label: pick.label,
+    heatReduced: heatBefore - ch.heat,
+    heatAfter: ch.heat,
+    insideTip: {
+      districtId: tipDistrict,
+      districtName: districtName(tipDistrict),
+      expiresAt: tipUntil.toISOString(),
+    },
+  };
 }

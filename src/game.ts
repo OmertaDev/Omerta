@@ -8,7 +8,7 @@ import { recordPlayerIntel, requireKnownPlayer } from './playerintel.ts';
 import { claimQualifiedAgentReferral } from './agentreferrals.ts';
 import { activeOrdinance } from './commission.ts';
 import { EventEmitter } from 'node:events';
-import { CRIMES, DISTRICTS, DRUGS, GUNS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
+import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          levelOf, rankIdxOf, cityEventOf, dayOf, referralXpBonus,
          assetEnergyCap, effStat, assetsValue, cargoCapacity, tradeRankIdx,
          gangLevelOf, roleMultOf, weekOf, familyTaskOf, M3, M4,
@@ -314,11 +314,31 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     `SELECT v.sworn, v.expires_at, c.name AS target_name, c.id AS target_id
        FROM vendettas v LEFT JOIN characters c ON c.account_id = v.target_account AND c.alive
       WHERE v.avenger_account=$1 AND v.expires_at > now()`, [ch.account_id])).rows;
+  const openCallRow = (await client.query(
+    `SELECT cc.kind, cc.good_id, cc.qty, cc.district, cc.pay, cc.expires_at, n.name AS npc_name
+       FROM contact_calls cc
+       JOIN characters n ON n.id = cc.npc_character AND n.alive
+      WHERE cc.character_id=$1 AND cc.expires_at > now()`,
+    [ch.id],
+  )).rows[0] || null;
+  const activeCall = openCallRow ? {
+    from: openCallRow.npc_name,
+    kind: openCallRow.kind,
+    kindName: openCallRow.kind === 'freight' ? 'Freight Drop' : 'Corner Visit',
+    good: openCallRow.good_id || null,
+    goodName: openCallRow.good_id ? (GOODS.find((g) => g.id === openCallRow.good_id)?.name || openCallRow.good_id) : null,
+    qty: openCallRow.qty != null ? Number(openCallRow.qty) : null,
+    district: openCallRow.district,
+    districtName: DISTRICTS.find((d) => d.id === openCallRow.district)?.name || openCallRow.district,
+    pay: Math.floor(Number(openCallRow.pay || 0)),
+    expiresAt: new Date(openCallRow.expires_at).toISOString(),
+  } : null;
   return {
     businesses,
     speakeasy,
     fighters,
     vendettas,
+    activeCall,
     rackets: idList(rk.rows, 'racket_id'), assets: idList(as.rows, 'asset_id'),
     racketLevels: Object.fromEntries(rk.rows.map((r: DomainValue) => [r.racket_id, Number(r.level || 0)])),
     cars: cars.rows.filter((c: DomainValue) => !c.minted_onchain),
@@ -1326,6 +1346,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       districtName: DISTRICTS.find((d: DomainValue) => d.id === ch.inside_tip_district)?.name || ch.inside_tip_district,
       expiresAt: new Date(ch.inside_tip_until).toISOString(),
     } : null,
+    activeCall: owned.activeCall || null,
     prestige: Number(acct.prestige || 0), recruits: Number(acct.recruits || 0),
     estate: owned.estate ? { name: owned.estate.name || null, tier: Number(owned.estate.tier || 0),
       tierName: estateTierOf(Number(owned.estate.tier || 0))?.name || null } : null,
@@ -1402,7 +1423,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     const mark = markRow ? markRow.name
       : `${SOLDIERS.FIRST[Math.floor(roll * 1000) % SOLDIERS.FIRST.length]} ${SOLDIERS.LAST[Math.floor(roll * 100000) % SOLDIERS.LAST.length]}`;
     if (roll < chance) {
-      const payM = ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1);
+      const payM = ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
+        * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1);
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
@@ -1518,23 +1540,48 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       ...extra };
 }
 
+export function quoteCrime(ch: CharacterRecord, h: DomainValue, crime: DomainValue, approach = 'standard') {
+  const ap: DomainValue = M3.CRIME_APPROACHES[approach as keyof typeof M3.CRIME_APPROACHES] || M3.CRIME_APPROACHES.standard;
+  const lvl = levelOf(Number(ch.respect || 0));
+  const rank = rankIdxOf(lvl);
+  const ev: DomainValue = cityEventOf(dayOf());
+  const payMult = (rank >= 1 ? 1.05 : 1) * (rank >= 8 ? 1.10 : 1)
+    * roleMultOf(h?.owned?.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
+    * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1);
+  return {
+    cashRange: {
+      lowerBound: Math.floor(Number(crime.cash[0]) * payMult),
+      upperBound: Math.floor(Number(crime.cash[1]) * payMult),
+    },
+  };
+}
+
 // ── §7.3 TRAIN ──
-export async function train(ch: CharacterRecord, stat: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function train(ch: CharacterRecord, stat: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!['muscle', 'cunning', 'speed'].includes(stat)) throw new GameError('bad_stat', 'No such stat.');
   if (jailed(ch)) throw new GameError('jailed', 'No gym in lockup.');
-  if (Number(ch.energy) < PACING.TRAIN_ENERGY) throw new GameError('energy', `Need ${PACING.TRAIN_ENERGY} energy to train.`);
+  const reps = opts?.reps != null ? Math.floor(Number(opts.reps)) : 1;
+  if (!Number.isInteger(reps) || reps < 1 || reps > 3)
+    throw new GameError('bad_reps', 'Gym sets run 1 to 3 reps.');
+  const needEnergy = PACING.TRAIN_ENERGY * reps;
+  if (Number(ch.energy) < needEnergy) throw new GameError('energy', `Need ${needEnergy} energy to train${reps > 1 ? ` (${reps}× heavy set)` : ''}.`);
   const trainCd = Number(process.env.TRAIN_CD_MS ?? PACING.TRAIN_CD_MS);
   const gymCool = trainCd > 0 ? coolLeft(ch.train_at) : 0;
   if (gymCool)
     throw new GameError('cooldown', `The body needs a minute. Back to the gym in ${coolWait(gymCool)}.`, { cooldownSeconds: gymCool });
-  ch.energy = Number(ch.energy) - PACING.TRAIN_ENERGY;
-  const trainAt = new Date(Date.now() + trainCd);
+  ch.energy = Number(ch.energy) - needEnergy;
+  const totalCd = trainCd * reps;
+  const trainAt = new Date(Date.now() + totalCd);
   await client.query('UPDATE characters SET train_at=$2 WHERE id=$1', [ch.id, trainAt]);
   ch.train_at = trainAt;
-  const gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
-  ch[stat] += gain;
-  await h.bumpDaily(client, ch.id, 'train');
-  return { ok: true, stat, gain, nextTrainSeconds: trainCd > 0 ? Math.ceil(trainCd / 1000) : 0 };
+  let totalGain = 0;
+  for (let i = 0; i < reps; i++) {
+    const gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
+    ch[stat] += gain;
+    totalGain += gain;
+    await h.bumpDaily(client, ch.id, 'train');
+  }
+  return { ok: true, stat, gain: totalGain, ...(reps > 1 ? { reps } : {}), nextTrainSeconds: totalCd > 0 ? Math.ceil(totalCd / 1000) : 0 };
 }
 
 // ── §5.1 HEAL ──

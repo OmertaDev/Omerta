@@ -498,7 +498,9 @@ export async function huntWanted(pool: DbPool) {
           const h = { ledger, notify, track, victimAcct, victimOwned };
           const guard = await bodyguardAbsorbs(client, h, { id: null } as DomainValue, victim);
           if (guard) {
-            await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+            if (!guard.stillStanding) {
+              await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+            }
             outcome = { kind: 'absorbed' };
           } else if (Number(victimAcct.respawn_tokens || 0) > 0) {
             await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1 WHERE account_id=$1', [victim.account_id]);

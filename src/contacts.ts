@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK BOOK + THE CALL (STREET LIFE, task #318 — founder-directed).
 import crypto from 'node:crypto';
 import { GameError, notify } from './game.ts';
-import { CONTACTS, GOODS, DISTRICTS, goodPriceOf, contactRankOf, contactNextRank, contactStandingOf, jailed, districtName } from './rules.ts';
+import { CONTACTS, GOODS, DISTRICTS, goodPriceOf, goodMinLevelOf, levelOf, contactRankOf, contactNextRank, contactStandingOf, jailed, districtName } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 const uid = () => crypto.randomUUID();
@@ -94,9 +94,9 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
   const busy = new Set((await pool.query(
     'SELECT character_id FROM contact_calls WHERE expires_at > now()')).rows.map((r: DomainValue) => r.character_id));
   const candidates = (opts.characterId
-    ? (await pool.query('SELECT id, account_id FROM characters WHERE id=$1 AND alive', [opts.characterId])).rows
+    ? (await pool.query('SELECT id, account_id, respect FROM characters WHERE id=$1 AND alive', [opts.characterId])).rows
     : (await pool.query(
-        `SELECT DISTINCT c.id, c.account_id FROM characters c
+        `SELECT DISTINCT c.id, c.account_id, c.respect FROM characters c
            JOIN contacts ct ON ct.owner_account = c.account_id
            JOIN characters n ON n.account_id = ct.contact_account AND n.alive AND n.is_npc
           WHERE c.alive AND NOT c.is_npc LIMIT 50`)).rows
@@ -116,7 +116,10 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
       let kind = opts.kind || (Math.random() < 0.6 ? 'freight' : 'visit');
       let good: DomainValue = null, qty: DomainValue = null, pay = 0;
       if (kind === 'freight') {
-        good = GOODS[Math.floor(Math.random() * GOODS.length)];
+        const chLvl = levelOf(Number(ch.respect || 0));
+        const unlockedGoods = GOODS.filter((g) => goodMinLevelOf(g.id) <= chLvl);
+        const poolGoods = unlockedGoods.length ? unlockedGoods : [GOODS[0]];
+        good = poolGoods[Math.floor(Math.random() * poolGoods.length)];
         qty = 1 + Math.floor(Math.random() * CONTACTS.CALL_FREIGHT_MAX_QTY);
         if (opts.goodId) { good = GOODS.find((g: DomainValue) => g.id === opts.goodId) || good; }
         if (opts.qty) qty = opts.qty;
@@ -190,6 +193,12 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
   return { ok: true, call: true, kind: call.kind, from: npc.name, pay,
     jobs, standing: contactStandingOf(jobs).name,
     ...(call.kind === 'freight' ? { good: call.good_id, qty: Number(call.qty) } : {}) };
+}
+
+export async function declineCall(ch: CharacterRecord, client: PoolClientLike) {
+  const del = await client.query('DELETE FROM contact_calls WHERE character_id=$1 RETURNING kind', [ch.id]);
+  if (!del.rowCount) throw new GameError('no_call', 'No open contact call on your line.');
+  return { ok: true, call: true, declined: true, kind: del.rows[0].kind };
 }
 
 export async function sweepCalls(pool: DbPool) {

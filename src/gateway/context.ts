@@ -586,6 +586,29 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const businessCount = Number((await pool.query('SELECT COUNT(*)::int AS n FROM businesses WHERE character_id=$1', [ch.id])).rows[0]?.n || 0);
           return { available: businessCount > 0, action: name, kind: 'business_collect', businessCount };
         }
+        if (args.action === 'business_upkeep') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'business_upkeep takes no extra parameters.');
+          const businessCount = Number((await pool.query('SELECT COUNT(*)::int AS n FROM businesses WHERE character_id=$1', [ch.id])).rows[0]?.n || 0);
+          return { available: businessCount > 0, action: name, kind: 'business_upkeep', businessCount };
+        }
+        if (args.action === 'syndicate_rounds') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'syndicate_rounds takes no extra parameters.');
+          return { available: true, action: name, kind: 'syndicate_rounds' };
+        }
+        if (args.action === 'heal') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'heal takes no extra parameters.');
+          return { available: Number(ch.health) < 100, action: name, kind: 'heal', currentHealth: Number(ch.health) };
+        }
+        if (args.action === 'law_bribe') {
+          if (args.amount || args.loanId) fail('gateway_bad_input', 'law_bribe takes no extra parameters.');
+          return { available: !ch.indicted_at && Number(ch.heat_exposure || 0) >= 25, action: name, kind: 'law_bribe', exposure: Math.round(Number(ch.heat_exposure || 0)) };
+        }
+        if (args.action === 'post_retainer') {
+          if (!args.duty || !args.amount || args.loanId) fail('gateway_bad_input', 'Provide duty and amount for post_retainer.');
+          const batches = Number(args.batches || 1);
+          const totalOutlay = Math.ceil(args.amount * batches * 1.05);
+          return { available: args.amount >= 5000 && Number(ch.cash) >= totalOutlay, action: name, kind: 'post_retainer', duty: args.duty, district: args.district || ch.loc, reward: args.amount, batches, totalOutlay };
+        }
         fail();
       }
       if (name === 'prepare_crafting_operation') {

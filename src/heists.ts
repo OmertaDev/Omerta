@@ -363,8 +363,21 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       break;
     }
   }
+  let crewPactSynergy = false;
+  if (realCrew.length >= 2) {
+    const uniqAccts = [...new Set(realCrew.map((m: DomainValue) => m.account_id).filter(Boolean))];
+    if (uniqAccts.length >= 2) {
+      const paddedAccts = Array.from({ length: 5 }, (_, i) => uniqAccts[i] || uniqAccts[0]);
+      const crewRowsMatch = (await client.query(
+        'SELECT crew_id, COUNT(*) n FROM crew_members WHERE account_id IN ($1, $2, $3, $4, $5) GROUP BY crew_id',
+        paddedAccts,
+      )).rows;
+      crewPactSynergy = crewRowsMatch.some((r: DomainValue) => Number(r.n) >= 2);
+    }
+  }
+  const crewPactBonus = crewPactSynergy ? 0.04 : 0;
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
-    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus));
+    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + crewPactBonus));
   const roll = Math.random();
   await h.rngLog(client, ch.id, `heist:${job.id}`, roll, `${roll < p ? 'score' : 'bust'} (P ${p.toFixed(3)}, crew ${crewRows.length}${caseBonus ? `, cased +${caseBonus.toFixed(2)}` : ''})`);
   if (biz) await client.query('UPDATE businesses SET inside_at=now() WHERE id=$1', [biz.id]);
@@ -409,9 +422,17 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       await client.query('UPDATE account_persistent SET heists_pulled = heists_pulled + 1 WHERE account_id=$1', [m.account_id]);
       await bumpMastery(client, m.id === ch.id ? h : null, m, 'scores', 'heist');
     }
+    let stakeRebate = 0;
+    if (crewPactSynergy && job.stake > 0) {
+      stakeRebate = Math.floor(job.stake * 0.25);
+      if (stakeRebate > 0) {
+        ch.cash = Number(ch.cash) + stakeRebate;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: stakeRebate, reason: 'heist:crew:stake' });
+      }
+    }
     await h.track(client, ch.account_id, 'heist_score', { job: job.id, pot, crew: crewRows.length, hot });
     bus.emit('streets', { type: 'heist_score', job: job.name, pot, crew: crewRows.length });
-    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep };
+    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep, ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}) };
   }
 
   const jailTo = new Date(Date.now() + job.jailS * 1000);

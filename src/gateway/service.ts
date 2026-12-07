@@ -10,10 +10,12 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     if (!capability) fail('unknown_capability', 404);
     if (!capability.scopes.every((scope: DomainValue) => principal.scopes.includes(scope))) fail('insufficient_scope', 403);
   }
+  const baseOrigin = () => (process.env.PUBLIC_URL || 'https://www.omerta.fun').replace(/\/+$/, '');
   const previewView = (row: DomainValue, player = false) => ({ id: row.id, capability: row.capability,
     arguments: JSON.parse(row.arguments_json), summary: JSON.parse(row.preview_json), digest: row.digest,
     state: row.state, expiresAt: row.expires_at, confirmationRequired: true,
     confirmationUrl: '/consigliere?preparation=' + encodeURIComponent(row.id),
+    confirmationHref: `${baseOrigin()}/consigliere?preparation=${encodeURIComponent(row.id)}`,
     ...(player ? { nonce: row.nonce, target: JSON.parse(row.target_json) } : {}),
     ...(row.result_json ? { result: JSON.parse(row.result_json) } : {}),
   });
@@ -124,9 +126,16 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       WHERE c.account_id=$1 ORDER BY r.created_at DESC,r.request_id LIMIT 100`, [accountId])).rows;
     return { activity: rows.map((row: DomainValue) => ({ agent: row.connection_id, provider: row.provider,
       capability: row.capability, timestamp: row.created_at, requestId: row.request_id,
+      preparationId: row.preparation_id || null,
       permissionScopes: JSON.parse(row.scopes_json), actionClass: row.action_class,
       confirmationRequired: ['PREPARE', 'COMMIT'].includes(row.action_class),
       confirmationState: row.confirmation_state || null, result: row.result_code, state: row.state })) };
+  }
+  async function preparations(accountId: DomainValue) {
+    const rows = (await pool.query(`SELECT * FROM agent_gateway_preparations
+      WHERE account_id=$1 AND state IN ('pending','executing') AND expires_at > $2
+      ORDER BY created_at DESC LIMIT 25`, [accountId, new Date(now()).toISOString()])).rows;
+    return { preparations: rows.map((row: DomainValue) => previewView(row, false)) };
   }
   async function observe(principal: DomainValue, capability: DomainValue, run: DomainValue) {
     const requestId = crypto.randomUUID();
@@ -144,7 +153,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       throw error;
     }
   }
-  return { execute, confirm, activity, observe,
+  return { execute, confirm, activity, preparations, observe,
     capabilities: (principal: DomainValue) => capabilities.filter((c: DomainValue) => c.scopes.every((scope: DomainValue) => principal.scopes.includes(scope))),
     preparation: async (accountId: DomainValue, id: DomainValue) => previewView(await loadPreparation(accountId, id), true),
   };

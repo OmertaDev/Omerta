@@ -159,6 +159,7 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   }, respond((req: DomainValue) => security.create(req.user.sub, req.body)));
   app.delete('/v1/gateway/connections/:id', player, respond((req: DomainValue) => security.revoke(req.user.sub, req.params.id)));
   app.get('/v1/gateway/activity', player, respond((req: DomainValue) => gateway.activity(req.user.sub)));
+  app.get('/v1/gateway/preparations', player, respond((req: DomainValue) => gateway.preparations(req.user.sub)));
   app.get('/v1/gateway/preparations/:id', player, respond((req: DomainValue) => gateway.preparation(req.user.sub, req.params.id)));
   app.post('/v1/gateway/preparations/:id/confirm', player, respond((req: DomainValue) => gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization)));
   app.get('/v1/gateway/capabilities', delegated, observed('gateway.capabilities', async (req: DomainValue) => {

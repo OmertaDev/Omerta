@@ -10,13 +10,17 @@ import * as Career from './career.ts';
 import * as Convoy from './convoy.ts';
 import * as Crew from './crew.ts';
 import * as Heists from './heists.ts';
+import * as Law from './law.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
+import * as Port from './port.ts';
+import * as S from './social/defense.ts';
 import * as Skills from './skills.ts';
 import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
 import { agentTurn } from './agentturn.ts';
-import { DISTRICTS, LOAN, dayOf, jailed, levelOf, safeHoused } from './rules.ts';
+import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
+import { DISTRICTS, LOAN, carVal, dayOf, jailed, levelOf, loanOwed, safeHoused } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -34,8 +38,20 @@ const SKIP_KINDS = new Set([
 async function executeHouseAction(action: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, policy: DomainValue) {
   const tail = (prefix: DomainValue) => action.path.startsWith(prefix) ? action.path.slice(prefix.length) : '';
   switch (action.kind) {
-    case 'crime':
-      return G.doCrime(ch, tail('/v1/crimes/'), client, h, action.body?.approach || 'standard');
+    case 'crime': {
+      const crimeId = tail('/v1/crimes/');
+      const approach = action.body?.approach || 'standard';
+      let minigameResult = null;
+      if (crimeRequiresMinigame(crimeId)) {
+        const { minigame } = crimeChallenge(ch, crimeId, approach);
+        const forgiveMistake = await Syndicate.hasActivePrecisionLockTool(client, ch.account_id, ch.id);
+        minigameResult = verifyCrimeMinigame(ch, crimeId, approach, {
+          token: minigame.token,
+          moves: minigame.rounds.flat(),
+        }, { forgiveMistake });
+      }
+      return G.doCrime(ch, crimeId, client, h, approach, null, minigameResult);
+    }
     case 'onboard_claim':
       return W.claimOnboard(ch, tail('/v1/onboard/').replace(/\/claim$/, ''), client, h);
     case 'daily_claim':
@@ -91,6 +107,23 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       if (action.path === '/v1/streets/manhunt/evade') return Syndicate.evadeManhunt(ch, client, h);
       if (action.path === '/v1/streets/manhunt/decoy') return Syndicate.armManhuntDecoy(ch, client, h);
       if (action.path === '/v1/syndicate/rico/clear') return Syndicate.clearRicoExposure(ch, action.body?.mode, client, h);
+      if (action.path === '/v1/safehouse') return S.enterSafehouse(ch, client, h);
+      if (action.path === '/v1/heist') return W.heist(ch, client, h);
+      if (action.path === '/v1/territory/upkeep') return Territory.payTerritoryUpkeep(ch, client, h);
+      if (action.path.startsWith('/v1/armory/gun/') && action.path.endsWith('/equip'))
+        return E.equipGun(ch, tail('/v1/armory/gun/').replace(/\/equip$/, ''), client, h);
+      if (action.path.startsWith('/v1/armory/vest/'))
+        return E.buyVest(ch, tail('/v1/armory/vest/'), client, h);
+      if (action.path === '/v1/law/bribe') return Law.bribe(ch, client, h);
+      if (action.path === '/v1/law/retainer') return Law.retainer(ch, client, h);
+      if (action.path === '/v1/law/plea') return Law.plea(ch, client, h);
+      if (action.path.startsWith('/v1/port/boat/'))
+        return Port.buyBoat(ch, tail('/v1/port/boat/'), client, h);
+      if (action.path.startsWith('/v1/port/run/'))
+        return Port.launchRun(ch, tail('/v1/port/run/'), action.body?.route, !!action.body?.escort, client, h);
+      if (action.path.startsWith('/v1/port/collect/'))
+        return Port.collectRun(ch, tail('/v1/port/collect/'), action.body?.precursors ? { precursors: true } : !!action.body?.warehouse, client, h);
+      if (action.path === '/v1/port/fence') return Port.fenceContraband(ch, client, h);
       return null;
     }
     case 'kitchen_collect':
@@ -248,6 +281,84 @@ async function ensureOneHouseAgent(pool: DbPool, spec: DomainValue) {
   }
 }
 
+async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]) {
+  let filled = 0;
+  for (const accountId of accountIds) {
+    const chRow = (await pool.query(
+      'SELECT c.id, c.cash, c.respect, a.agent_policy FROM characters c JOIN account_persistent a ON a.account_id=c.account_id WHERE c.account_id=$1 AND c.alive',
+      [accountId],
+    )).rows[0];
+    if (!chRow) continue;
+    const cash = Number(chRow.cash || 0);
+    if (chRow.agent_policy === 'syndicate_banker' && cash >= 15000) {
+      const paper = (await pool.query(
+        `SELECT l.id, l.lender_character, l.principal, l.rate, l.for_sale
+           FROM loans l JOIN characters s ON s.id = l.lender_character AND s.alive
+          WHERE l.status = 'active' AND l.for_sale IS NOT NULL
+            AND l.lender_character <> $1 AND l.borrower_character <> $1
+          ORDER BY l.for_sale ASC LIMIT 5`,
+        [chRow.id],
+      )).rows.find((p: DomainValue) => Number(p.for_sale) <= Math.floor(loanOwed(p.principal, p.rate) * 0.90) && cash - Number(p.for_sale) >= 8000);
+      if (paper) {
+        const bought = await G.withTwoCharacters(pool, accountId, paper.lender_character, (ch: CharacterRecord, seller: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Loans.buyPaper(ch, seller, paper.id, client, h), { meet: false }).catch(() => null);
+        if (bought?.ok) { filled++; continue; }
+      }
+    }
+    if (cash >= 12000) {
+      const carLot = (await pool.query(
+        `SELECT m.id, m.price, m.bid, m.bidder, c.model_id, c.trim_id, c.dmg
+           FROM market_listings m JOIN cars c ON c.id = m.car_id
+          WHERE m.kind = 'car' AND m.status = 'live' AND m.expires_at > now()
+            AND m.seller_character <> $1 AND (m.bidder IS NULL OR m.bidder <> $1)
+          ORDER BY m.expires_at ASC, m.id ASC LIMIT 5`,
+        [chRow.id],
+      )).rows.find((m: DomainValue) => {
+        const nextBid = m.bid != null ? Math.ceil(Number(m.bid) * 1.05) : Number(m.price);
+        const book = Math.floor(carVal(m.model_id, m.trim_id) * Math.max(0.2, 1 - Number(m.dmg || 0) / 100));
+        return nextBid <= Math.floor(book * 0.80) && cash - nextBid >= 8000;
+      });
+      if (carLot) {
+        const nextBid = carLot.bid != null ? Math.ceil(Number(carLot.bid) * 1.05) : Number(carLot.price);
+        const bidRes = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Market.bidListing(ch, carLot.id, nextBid, client, h)).catch(() => null);
+        if (bidRes?.ok) { filled++; continue; }
+      }
+    }
+    if (cash >= 30000) {
+      const guardRow = (await pool.query(
+        `SELECT id, guard_price FROM characters
+          WHERE alive AND NOT is_npc AND id <> $1
+            AND guard_price IS NOT NULL AND guard_price > 0 AND guard_price <= 15000
+            AND (jail_until IS NULL OR jail_until <= now())
+            AND (hosp_until IS NULL OR hosp_until <= now())
+          ORDER BY guard_price ASC LIMIT 1`,
+        [chRow.id],
+      )).rows[0];
+      if (guardRow) {
+        const hired = await G.withTwoCharacters(pool, accountId, guardRow.id, (ch: CharacterRecord, guard: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          S.hireBodyguard(ch, guard, client, h), { meet: false }).catch(() => null);
+        if (hired?.ok) { filled++; continue; }
+      }
+    }
+    if (chRow.agent_policy !== 'syndicate_banker' && cash >= 8000 && cash <= 35000) {
+      const openOffer = (await pool.query(
+        `SELECT l.id FROM loans l JOIN characters s ON s.id = l.lender_character AND s.alive AND NOT s.is_npc
+          WHERE l.status = 'open' AND l.collateral_min = 0 AND COALESCE(l.collateral_omr, 0) = 0
+            AND l.offered_to IS NULL AND l.principal <= 25000 AND l.lender_character <> $1
+          ORDER BY l.rate ASC LIMIT 1`,
+        [chRow.id],
+      )).rows[0];
+      if (openOffer) {
+        const taken = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Loans.takeLoan(ch, openOffer.id, null, client, h)).catch(() => null);
+        if (taken?.ok) { filled++; continue; }
+      }
+    }
+  }
+  return filled;
+}
+
 export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue = {}) {
   if ((process.env.POPULATION_OFF || 'off') === 'on') return { acted: 0, actions: {} };
   const accountIds: DomainValue[] = [];
@@ -256,6 +367,11 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue
   }
   const out: DomainValue = { roster: accountIds.length, acted: 0, actions: {} };
   await seedUnderworldContractIfEmpty(pool);
+  const marketFilled = await runHouseAgentMarketDemand(pool, accountIds);
+  if (marketFilled > 0) {
+    out.acted += marketFilled;
+    out.actions.market_demand = (out.actions.market_demand || 0) + marketFilled;
+  }
   const openRetainers = Number((await pool.query(
     "SELECT COUNT(*) n FROM agent_retainers WHERE status='open'",
   )).rows[0]?.n || 0);
@@ -277,16 +393,16 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue
       }));
       const preTurn = await agentTurn(pool, observed.ch, observed.acct, observed.owned);
       const candidate = (preTurn.actions || []).find((a: DomainValue) =>
-        a.executable === true && !SKIP_KINDS.has(a.kind) && !a.minigame?.required,
+        a.executable === true && !SKIP_KINDS.has(a.kind),
       );
       if (!candidate) continue;
       const locks = Crew.agentActionLockHooks(candidate.id);
       const ran = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
         const fresh = await agentTurn(client, ch, h.acct, h.owned);
         const action = (fresh.actions || []).find((a: DomainValue) =>
-          a.id === candidate.id && a.executable === true && !SKIP_KINDS.has(a.kind) && !a.minigame?.required,
+          a.id === candidate.id && a.executable === true && !SKIP_KINDS.has(a.kind),
         ) || (fresh.actions || []).find((a: DomainValue) =>
-          a.executable === true && !SKIP_KINDS.has(a.kind) && !a.minigame?.required
+          a.executable === true && !SKIP_KINDS.has(a.kind)
           && !String(a.id || '').startsWith('organization:crew:'),
         );
         if (!action) return null;

@@ -176,6 +176,11 @@ export type GatewayPreparedAction =
   | { readonly kind: 'bank_deposit'; readonly amount: number }
   | { readonly kind: 'loan_repay'; readonly loanId: string }
   | { readonly kind: 'business_collect' }
+  | { readonly kind: 'business_upkeep' }
+  | { readonly kind: 'syndicate_rounds' }
+  | { readonly kind: 'heal' }
+  | { readonly kind: 'law_bribe' }
+  | { readonly kind: 'post_retainer'; readonly duty: string; readonly amount: number; readonly district?: string; readonly batches?: number }
   | { readonly kind: 'craft'; readonly recipeId: string }
   | { readonly kind: 'salvage'; readonly recipeId: string; readonly carId: string }
   | { readonly kind: 'mystery_start'; readonly graphId: string }
@@ -219,6 +224,18 @@ export type AgentDispatchCommand =
   | { readonly kind: 'manhunt_evade' }
   | { readonly kind: 'manhunt_decoy' }
   | { readonly kind: 'rico_clear'; readonly mode: string }
+  | { readonly kind: 'safehouse_enter' }
+  | { readonly kind: 'solo_heist' }
+  | { readonly kind: 'territory_upkeep' }
+  | { readonly kind: 'armory_equip_gun'; readonly gunId: string }
+  | { readonly kind: 'armory_buy_vest'; readonly vestId: string }
+  | { readonly kind: 'law_bribe' }
+  | { readonly kind: 'law_retainer' }
+  | { readonly kind: 'law_plea' }
+  | { readonly kind: 'port_buy_boat'; readonly boatKind: string }
+  | { readonly kind: 'port_launch_run'; readonly boatId: string; readonly route: string; readonly escort: boolean }
+  | { readonly kind: 'port_collect_run'; readonly runId: string; readonly warehouseOrOpts: boolean | { readonly precursors: true } }
+  | { readonly kind: 'port_fence' }
   | { readonly kind: 'flashpoint_claim' }
   | { readonly kind: 'heist_join'; readonly heistId: string; readonly role: string }
   | { readonly kind: 'heist_commit'; readonly heistId: string }

@@ -13,7 +13,7 @@ export const KNOWN_REASONS = {
     'social:', 'referral:', 'syndicate:', 'firstblood:', 'mod:confiscate', 'npchit:', 'safehouse', 'window:',
     'gang:contract', 'gang:contract:', 'bodyguard:', 'territory:', 'business:', 'path:', 'casino:', 'convoy:', 'market:',
     'underworld:', 'law:', 'world:', 'pen:', 'loan:', 'speakeasy:', 'boxing:', 'race:', 'port:', 'stable:', 'family:',
-    'sov:', 'campaign:', 'npc:', 'dynasty:', 'soldier:', 'secret:', 'megaproject:', 'duel:', 'clue:', 'hustle:',
+    'sov:', 'campaign:', 'npc:', 'dynasty:', 'soldier:', 'secret:', 'intel:', 'megaproject:', 'duel:', 'clue:', 'hustle:',
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
   ],
   omr: [
@@ -93,9 +93,10 @@ async function collectLedgerChecks(pool: DomainValue) {
   const worldInvadeOut = -(await sum(pool, "currency='cash' AND reason='world:invade'"));
   const worldReinforceOut = -(await sum(pool, "currency='cash' AND reason='world:reinforce'"));
   const familyTributeIn = await sum(pool, "currency='cash' AND reason='family:tribute'");
+  const familyStipendOut = -(await sum(pool, "currency='cash' AND reason='family:stipend'"));
   push('gang treasuries', treasuries,
     tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn
-    - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut
+    - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
 
   const commissionEscrow = await one(pool, "SELECT COALESCE(SUM(deposit),0) s FROM commission_proposals WHERE status='open'");

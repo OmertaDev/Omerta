@@ -84,7 +84,7 @@ export const MISSIONS = [
   { id: "m23", name: "The Foreign Delegation", req: { lvl: 92, cunning: 130, fp: 52 }, reward: { cash: 4000000, respect: 26000 }, brief: "Three families from across the water want the port. Host them, feast them, and send them home understanding it will never be theirs." },
   { id: "m24", name: "The Hundred-Year Deed", req: { lvl: 100, muscle: 140, cunning: 140, speed: 140 }, reward: { cash: 6000000, respect: 36000, omr: 300 }, brief: "Beneath City Hall is the deed to the land the city stands on. Legend says it's blank after the word 'Belongs to'. Fill it in.", title: "CAPO DI TUTTI" },
   { id: "m25", name: "The Last Word", req: { lvl: 110, muscle: 155, cunning: 155, speed: 155, fp: 60 }, reward: { cash: 10000000, respect: 60000 }, brief: "Write the rules the next fifty years of this city will pretend were always there.", title: "THE LAST WORD" },
-  { id: "m26", name: "The Taste Test", req: { lvl: 15, trade: 100000, cunning: 30 }, reward: { cash: 60000, respect: 700 }, brief: "A buyer uptown wants proof your product is what the street says it is. One dinner, one demonstration, no second chances." },
+  { id: "m26", name: "The Taste Test", req: { lvl: 15, trade: 25000, cunning: 30 }, reward: { cash: 60000, respect: 700 }, brief: "A buyer uptown wants proof your product is what the street says it is. One dinner, one demonstration, no second chances." },
   { id: "m27", name: "Pure", req: { lvl: 40, trade: 5000000, cunning: 75 }, reward: { cash: 800000, respect: 6000, omr: 120 }, brief: "Every batch in the city gets measured against yours now. Cook the one they'll still be talking about when you're gone.", title: "PURE" },
   { id: "m28", name: "The King of Appetites", req: { lvl: 70, trade: 100000000, cunning: 120 }, reward: { cash: 5000000, respect: 30000, omr: 360 }, brief: "Every den, every corner, every appetite in the city clears its ledger through you now. The Bureau has a wall with your face on it. The face is smiling.", title: "KING OF APPETITES" },
 ]
@@ -221,6 +221,7 @@ export const GUNS = [
 
 export const VESTS = [
   { id: "woolv", name: "Padded Overcoat", mult: 1.1, omr: 24, desc: "Better than a suit. Barely." },
+  { id: "streetv", name: "Street Flak Liner", mult: 1.15, omr: 0, cash: 35000, crates: 3, lvl: 15, desc: "Stitched dockside canvas over boiler-plate shims. Ugly, heavy, and stops a .38." },
   { id: "lightv", name: "Light Vest", mult: 1.25, omr: 60, desc: "Turns a sure thing into a maybe." },
   { id: "medv", name: "Reinforced Vest", mult: 1.5, omr: 150, desc: "The tailor asks no questions." },
   { id: "tailorv", name: "Tailored Plate", mult: 1.75, omr: 240, desc: "Fitted twice: once for the suit, once for survival." },

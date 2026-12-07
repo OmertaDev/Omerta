@@ -1,13 +1,13 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Families — founding, membership, tribute, wars and turf.
 import { GameError, bumpFamilyTask, bus, ledger, cleanText, notify } from '../game.ts';
-import { DISTRICTS, M3, M8, MAP, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, usd , coolLeft, coolWait } from '../rules.ts';
+import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, usd , coolLeft, coolWait } from '../rules.ts';
 import { seizeTerritoryRackets, releaseTerritoryRackets } from '../territory.ts';
 import { releaseFrontierHolds, outfitStrengthFrac } from '../world.ts';
 import { releaseFamilyHolds } from '../npcwar.ts';
 import { activeDecree } from '../commission.ts';
 import { pactActive, coalitionDiscountActive, dissolveDiplomacy } from '../diplomacy.ts';
-import { sovGarrisonBonus, razeSov, dissolveSov } from '../sov.ts';
+import { sovGarrisonBonus, razeSov, dissolveSov, windowOpen } from '../sov.ts';
 import { runEstate } from './estate.ts';
 import { canCommand, now, uid, warActive } from './shared.ts';
 import { postPower, rosterBoard, rosterEffects } from '../roster.ts';
@@ -254,6 +254,39 @@ export async function tributeOmr(ch: CharacterRecord, amount: DomainValue, clien
   return { ok: true, amount: amt, currency: 'omr' };
 }
 
+// POST /v1/gangs/stipend/cash — Boss or Underboss pays a member a cash war-chest stipend out of the
+// family treasury (5% street-tax vig prevents frictionless alt laundering). Caller holds both character
+// rows (`withCharacter` for self or `withTwoCharacters` for another member), then locks `gangs` -> `street_tax`.
+export async function distributeCashStipend(ch: CharacterRecord, recipient: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss pays family stipends.');
+  const gross = Math.floor(Number(amount) || 0);
+  if (gross < 1000 || gross > 500000)
+    throw new GameError('amount', `A family cash stipend runs ${usd(1000)} to ${usd(500000)}.`);
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const mem = (await client.query(
+    'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [h.owned.gangId, recipient.id],
+  )).rows[0];
+  if (!mem) throw new GameError('no_member', 'Stipends only go to made members of your own family.');
+  if (Number(g.treasury) < gross)
+    throw new GameError('treasury', `The family treasury holds ${usd(Math.floor(Number(g.treasury)))} — short of ${usd(gross)}.`);
+  const vig = Math.ceil(gross * 0.05);
+  const net = gross - vig;
+  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, gross]);
+  recipient.cash = Number(recipient.cash) + net;
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
+  await h.ledger(client, { currency: 'cash', amount: -gross, reason: 'family:stipend', counterparty: h.owned.gangId });
+  await h.ledger(client, { characterId: recipient.id, currency: 'cash', amount: net, reason: 'family:stipend:recv', counterparty: h.owned.gangId });
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - gross;
+  if (recipient.id !== ch.id) {
+    await notify(client, recipient.id, 'family_stipend', { from: ch.name, gross, net });
+  }
+  bus.emit(`gang:${h.owned.gangId}`, { type: 'stipend', to: recipient.name, gross, net });
+  return { ok: true, op: 'family_stipend', recipientId: recipient.id, recipient: recipient.name, stipendGross: gross, stipendNet: net, stipendVig: vig };
+}
+
 // ═══════════════════ WARS (§5.5) ═══════════════════
 
 export async function resolveWarIfDue(client: PoolClientLike, gangId: DomainValue) {
@@ -450,10 +483,19 @@ export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, a
     : 'Nobody holds that district. Take it outright.');
   const gangId = h.owned.gangId;
   const q = await turfQuote(client, ch, d, gangId);
-  if (total < q.cost) throw new GameError('floor', `A stake on that district starts at ${usd(q.cost)}.`, { floor: q.cost });
   const nowMs = Date.now();
   const open = contestLive(d, nowMs);
-  const until = open ? new Date(d.contest_until) : new Date(nowMs + Math.round(M3.CONTEST_MS * seasonFx('contestMsMult')));
+  const sov = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1', [districtId])).rows[0];
+  const standingSov = !!(sov && (nowMs - new Date(sov.upkeep_at).getTime() <= SOV.CRUMBLE_MS));
+  if (standingSov && !q.defending && !open && d.watch_hour != null && !onWatch(d, nowMs) && !windowOpen(sov, nowMs)) {
+    throw new GameError(
+      'stronghold_standing',
+      'Their stronghold walls bar an off-watch surprise claim — contest during their declared watch or vulnerability window, or siege the stronghold first.',
+    );
+  }
+  if (total < q.cost) throw new GameError('floor', `A stake on that district starts at ${usd(q.cost)}.`, { floor: q.cost });
+  const baseContestMs = standingSov ? Math.max(M3.CONTEST_MS, 4 * 3600 * 1000) : M3.CONTEST_MS;
+  const until = open ? new Date(d.contest_until) : new Date(nowMs + Math.round(baseContestMs * seasonFx('contestMsMult')));
   if (!open) await client.query('UPDATE districts SET contest_until=$2 WHERE id=$1', [districtId, until]);
   const prior = Number((await client.query('SELECT amount FROM district_bids WHERE district_id=$1 AND gang_id=$2',
     [districtId, gangId])).rows[0]?.amount || 0);

@@ -227,6 +227,39 @@ export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: 
   return { ok: true, gross, net };
 }
 
+export async function batchCars(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const action = body?.action === 'melt' ? 'melt' : body?.action === 'fence' ? 'fence' : null;
+  if (!action) throw new GameError('bad_action', "Choose 'fence' or 'melt' to clear common untuned cars.");
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  const eligible = [...(h.owned.cars || [])].filter((c: DomainValue) =>
+    !c.listed && !c.pledged && !c.minted_onchain && !c.pink_slip && c.race_limit == null
+    && !c.run_id && (c.rarity || 'common') === 'common' && Number(c.tune || 0) === 0
+    && c.id !== ch.getaway_car_id && !(carOf(c.model_id)?.rare));
+  if (!eligible.length) {
+    throw new GameError('none', 'No common untuned cars to clear — rare, tuned, limited-run, staged, and listed rides stay untouched.');
+  }
+  let netCash = 0, rounds = 0, tithe = 0;
+  for (const car of eligible) {
+    if (action === 'fence') {
+      const res = await fenceCar(ch, car.id, client, h);
+      netCash += Number(res.net || 0);
+    } else {
+      const res = await meltCar(ch, car.id, client, h);
+      rounds += Number(res.rounds || 0);
+      tithe += Number(res.tithe || 0);
+    }
+  }
+  return {
+    ok: true,
+    op: 'cars_batch',
+    batchAction: action,
+    count: eligible.length,
+    netCash,
+    rounds,
+    tithe,
+  };
+}
+
 export async function stageGetawayCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const car = findCar(h, carId);
   if (Number(car.dmg || 0) >= 80) {
@@ -559,9 +592,21 @@ export function equipGun(ch: CharacterRecord, gunId: DomainValue, client: PoolCl
 }
 
 export async function buyVest(ch: CharacterRecord, vestId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const v = VESTS.find((x: DomainValue) => x.id === vestId);
+  const v: DomainValue = VESTS.find((x: DomainValue) => x.id === vestId);
   if (!v) throw new GameError('bad_vest', 'No such vest.');
   if (ch.vest === vestId) throw new GameError('worn', "You're already wearing it.");
+  if (v.lvl && levelOf(Number(ch.respect)) < v.lvl) throw new GameError('level', `Need level ${v.lvl} to fit ${art(v.name)}.`);
+  if ((v.cash || 0) > 0 && !(v.omr > 0)) {
+    const crates = Number(v.crates || 0);
+    if (Number(ch.cash) < v.cash) throw new GameError('cash', `${art(v.name, 'The')} runs ${usd(v.cash)} in pocket cash.`);
+    if (crates > 0 && (Number(ch.cb) || 0) < crates) throw new GameError('cb', `The tailor needs ${crates} crates of lining material on top of ${usd(v.cash)}.`);
+    ch.cash = Number(ch.cash) - v.cash;
+    ch.cb = Number(ch.cb || 0) - crates;
+    ch.vest = vestId;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -v.cash, reason: 'craft:vest' });
+    if (crates > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -crates, reason: 'craft:vest' });
+    return { ok: true, vest: vestId, name: v.name, mult: v.mult, omr: 0, cash: v.cash, crates };
+  }
   if (Number(h.acct.omr) < v.omr) throw new GameError('omr', `${art(v.name, 'The')} runs ${v.omr} $OMR.`);
   h.acct.omr = Number(h.acct.omr) - v.omr;
   ch.vest = vestId;

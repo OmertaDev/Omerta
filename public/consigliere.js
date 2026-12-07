@@ -64,21 +64,48 @@
       target.append(entry);
     }
   }
+  function showPreparationsInbox(preparations) {
+    const section = $('inbox-section');
+    const target = $('preparations-inbox');
+    if (!section || !target) return;
+    target.replaceChildren();
+    if (!preparations.length) { section.hidden = true; return; }
+    section.hidden = false;
+    for (const item of preparations) {
+      const entry = element('article', undefined, 'connection');
+      const heading = element('div', undefined, 'row');
+      heading.append(element('h3', (item.capability || 'Proposed action').replaceAll('_', ' ')));
+      const review = element('button', 'Review proposal', 'secondary');
+      review.type = 'button';
+      review.addEventListener('click', () => loadPreparation(item.id).catch(err => status(err.message, true)));
+      heading.append(review);
+      entry.append(heading);
+      entry.append(element('p', `State: ${item.state} · Expires ${new Date(item.expiresAt).toLocaleString()}`, 'meta'));
+      target.append(entry);
+    }
+  }
   function showActivity(activity) {
     const target = $('activity');
     target.replaceChildren();
     if (!activity.length) { target.append(element('p', 'Your adviser’s requests and results will appear here.', 'muted')); return; }
     for (const item of activity.slice(0, 25)) {
       const entry = element('article', undefined, 'activity-entry');
-      entry.append(element('h3', (item.capability || 'Agent request').replaceAll('_', ' ')));
-      entry.append(element('p', `${item.provider || 'Agent'} · ${item.result || item.status || item.outcome || 'Recorded'}`, 'hint'));
+      const heading = element('div', undefined, 'row');
+      heading.append(element('h3', (item.capability || 'Agent request').replaceAll('_', ' ')));
+      if (item.preparationId && ['pending', 'executing'].includes(item.confirmationState)) {
+        const review = element('button', 'Review', 'secondary');
+        review.type = 'button';
+        review.addEventListener('click', () => loadPreparation(item.preparationId).catch(err => status(err.message, true)));
+        heading.append(review);
+      }
+      entry.append(heading);
+      entry.append(element('p', `${item.provider || 'Agent'} · ${item.result || item.status || item.outcome || 'Recorded'}${item.confirmationState ? ` (${item.confirmationState})` : ''}`, 'hint'));
       const date = item.timestamp || item.createdAt;
       if (date) { const time = element('time', new Date(date).toLocaleString()); time.dateTime = date; entry.append(time); }
       target.append(entry);
     }
   }
   function showScopes(data) {
-    const defaults = new Set(data.defaultScopes || []);
     for (const entry of data.scopes || []) {
       const name = typeof entry === 'string' ? entry : entry.name;
       if (typeof name !== 'string' || name === 'omerta.actions.commit') continue;
@@ -87,7 +114,7 @@
       const label = element('label', undefined, 'scope');
       const input = document.createElement('input');
       input.type = 'checkbox'; input.name = 'scope'; input.value = name;
-      input.checked = !prepare && defaults.has(name);
+      input.checked = !prepare;
       label.append(input, element('span', entry.label || entry.description || friendlyScope(name)));
       $(prepare ? 'prepare-scopes' : 'read-scopes').append(label);
     }
@@ -96,9 +123,14 @@
     if (loading) return;
     loading = true; $('refresh').disabled = true;
     try {
-      const [connections, activity] = await Promise.all([api('/connections'), api('/activity')]);
+      const [connections, activity, preps] = await Promise.all([
+        api('/connections'),
+        api('/activity'),
+        api('/preparations').catch(() => ({ preparations: [] })),
+      ]);
       showConnections(connections.connections || []);
       showActivity(activity.activity || []);
+      showPreparationsInbox(preps.preparations || []);
     } finally { loading = false; $('refresh').disabled = false; }
   }
   async function loadPreparation(id) {

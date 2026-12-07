@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // Crew heists — the big score, the roles, the rat and the inside job
 import * as G from '../game.ts';
 import * as Heists from '../heists.ts';
+import * as Syndicate from '../syndicate.ts';
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.get('/v1/heists', { preHandler: auth }, async (req: DomainValue) => {
@@ -18,9 +19,17 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.leaveHeist(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/fill', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h)));
-    app.post('/v1/heists/:id/standin', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Heists.standInHeist(ch, req.params.id, { role: req.body?.role, openToAgents: req.body?.openToAgents }, client, h)));
+    app.post('/v1/heists/:id/standin', { preHandler: auth }, async (req: DomainValue) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Heists.standInHeist(ch, req.params.id, { role: req.body?.role, openToAgents: req.body?.openToAgents }, client, h));
+      if (res?.openToAgents === true) {
+        await Syndicate.emitAgentWakeup(pool, {
+          topic: 'heist.open_to_agents',
+          payload: { heistId: res.id, job: res.job, name: res.name },
+        }, G.bus).catch(() => {});
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/case', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.caseJob(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req: DomainValue) =>

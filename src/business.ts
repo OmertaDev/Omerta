@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, bumpMastery, masteryFx } from './game.ts';
@@ -17,7 +17,7 @@ const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * 
 export const isTorched = (row: DomainValue, now = Date.now()) =>
   !!(row?.torched_until && new Date(row.torched_until).getTime() > now);
 
-export const STOCKABLE_GOODS = Object.freeze(['gin', 'shine', 'cigars', 'furs', 'silk', 'coffee']);
+export const STOCKABLE_GOODS = Object.freeze(['gin', 'shine', 'cigars', 'bearer', 'silk', 'coffee']);
 export const STOCK_LOT_UNITS = 5;
 export const STOCK_DURATION_MS = 12 * 3600 * 1000;
 export const STOCK_INCOME_MULT = 1.20;
@@ -248,7 +248,7 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
       ch.cash = Number(ch.cash) - owed;
       paid += owed;
       const elapsed = Math.min(Math.max(0, now - new Date(r.upkeep_at).getTime()), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
-      const rate = businessTierOf(r.kind, r.tier).incomePerHr * upkeepBps(rows.length) / 10000;
+      const rate = businessTierOf(r.kind, r.tier).incomePerHr * upkeepBps(rowPadCount(r, rows)) / 10000;
       const paidThrough = new Date(Math.min(now, now - elapsed + Math.floor(owed * 3600000 / rate)));
       await client.query('UPDATE businesses SET upkeep_at=$2 WHERE id=$1', [r.id, paidThrough]);
       r.upkeep_at = paidThrough;
@@ -506,8 +506,13 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   if (!goodUsed && !requested && Array.isArray(h.owned.stash)) {
     drugEntry = h.owned.stash.find((s: DomainValue) => Number(s.qty) >= STOCK_LOT_UNITS) || null;
   }
-  if (!goodUsed && !drugEntry) {
-    throw new GameError('no_stock', `Stocking a venue requires ${STOCK_LOT_UNITS} units of gin, shine, cigars, furs, silk, coffee, or cooked stash.`);
+  const CONTRABAND_STOCK_BOOK = 2500;
+  let usedContraband = false;
+  if (!goodUsed && !drugEntry && !requested && Number(ch.contraband || 0) >= CONTRABAND_STOCK_BOOK) {
+    usedContraband = true;
+  }
+  if (!goodUsed && !drugEntry && !usedContraband) {
+    throw new GameError('no_stock', `Stocking a venue requires ${STOCK_LOT_UNITS} units of gin, shine, cigars, bearer, silk, coffee, cooked stash, or ${usd(CONTRABAND_STOCK_BOOK)} warehoused contraband.`);
   }
   const raid = await resolveScrutiny(ch, r, client, h);
   const rawPending = raid.raided ? 0 : accrued(r);
@@ -519,6 +524,9 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     await setCargo(client, ch.id, goodUsed, left);
   } else if (drugEntry) {
     drugEntry.qty = Math.max(0, Number(drugEntry.qty) - STOCK_LOT_UNITS);
+  } else if (usedContraband) {
+    ch.contraband = Math.max(0, Number(ch.contraband || 0) - CONTRABAND_STOCK_BOOK);
+    await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, ch.contraband]);
   }
   const stockedUntil = new Date(Date.now() + STOCK_DURATION_MS);
   await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2 WHERE id=$1', [businessId, stockedUntil]);
@@ -529,21 +537,25 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     id: businessId,
     kind: r.kind,
     kindName: businessOf(r.kind)?.name || r.kind,
-    supplied: goodUsed || drugEntry?.drug_id,
-    qty: STOCK_LOT_UNITS,
+    supplied: goodUsed || drugEntry?.drug_id || 'contraband',
+    qty: usedContraband ? CONTRABAND_STOCK_BOOK : STOCK_LOT_UNITS,
     collected: banked,
     stockedHours: Math.round(STOCK_DURATION_MS / 3600000),
     incomeMult: STOCK_INCOME_MULT,
   };
 }
 
-async function resetFrontToNewOwner(client: PoolClientLike, businessId: DomainValue, newOwnerId: DomainValue, kind: DomainValue) {
+async function resetFrontToNewOwner(client: PoolClientLike, businessId: DomainValue, newOwnerId: DomainValue, kind: DomainValue, { preserveSpec = false }: DomainValue = {}) {
   const rake = kind === 'casino' ? await checkpointCasinoRakeback(client) : null;
   const vol = rake?.volume ?? Number((await client.query('SELECT total FROM den_volume WHERE id=1')).rows[0]?.total || 0);
   await client.query(
-    `UPDATE businesses SET character_id=$2, tier=tier, spec=NULL, spec_at=NULL, scrutiny=0, scrutiny_at=now(),
+    `UPDATE businesses SET character_id=$2, tier=tier,
+       spec = CASE WHEN $5 THEN spec ELSE NULL END,
+       spec_at = CASE WHEN $5 THEN spec_at ELSE NULL END,
+       scrutiny=0, scrutiny_at=now(),
+       torched_until=NULL, torch_shield_until=NULL,
        last_collect_at=now(), launder_used=0, launder_at=now(), upkeep_at=now(), shakedown_at=NULL, rake_cursor=$3, rake_index_cursor=$4
-     WHERE id=$1`, [businessId, newOwnerId, vol, rake?.index ?? null]);
+     WHERE id=$1`, [businessId, newOwnerId, vol, rake?.index ?? null, !!preserveSpec]);
 }
 
 export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, businessId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -560,8 +572,12 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   const takeCool = coolLeft(r.takeover_cd_until);
   if (takeCool)
     throw new GameError('cooldown', `That front just fought off a move — let it settle for ${coolWait(takeCool)}.`, { cooldownSeconds: takeCool });
-  const fee = BUSINESS_EMPIRE.TAKEOVER.FEE;
-  const price = businessAssessedValue(r.kind, r.tier);
+  const distressed = isCold(r) || isTorched(r) || decayedScrutiny(r) >= 70;
+  const atWar = !!(h.owned.gangId && h.victimOwned.gangId && h.owned.gang?.war_with === h.victimOwned.gangId);
+  const discounted = distressed || atWar;
+  const buyoutMult = distressed ? 0.65 : atWar ? 0.80 : 1;
+  const fee = discounted ? Math.floor(BUSINESS_EMPIRE.TAKEOVER.FEE * 0.50) : BUSINESS_EMPIRE.TAKEOVER.FEE;
+  const price = Math.floor(businessAssessedValue(r.kind, r.tier) * buyoutMult);
   if (Number(ch.cash) < fee + price) throw new GameError('cash', `A takeover runs ${usd(fee)} fee + ${usd(price)} to buy it out.`);
   ch.cash = Number(ch.cash) - fee;
   ch.heat = Math.min(100, Number(ch.heat || 0) + BUSINESS_EMPIRE.TAKEOVER.HEAT);
@@ -593,13 +609,65 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   owner.cash = Number(owner.cash) + net;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'business:buyout', counterparty: owner.id });
   await h.ledger(client, { characterId: owner.id, currency: 'cash', amount: net, reason: 'business:buyout', counterparty: ch.id });
-  await resetFrontToNewOwner(client, businessId, ch.id, r.kind); // fresh: scrutiny 0, spec cleared, clocks reset
+  await resetFrontToNewOwner(client, businessId, ch.id, r.kind, { preserveSpec: discounted }); // distressed/war conquest preserves specialization
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]); // singleton LAST (canonical order)
   h.owned.businesses = await businessesOf(client, ch.id);
   await h.notify(client, owner.id, 'takeover', { from: ch.name, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, net });
   await recordRival(client, owner.account_id, ch, 'takeover', { kind: r.kind });
   bus.emit('streets', { type: 'business_takeover', by: ch.name, from: owner.name, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind });
-  return { ok: true, won: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, price, net, feeBurned: fee };
+  return { ok: true, won: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, price, net, feeBurned: fee, ...(discounted ? { distressed, atWar } : {}) };
+}
+
+export async function businessDirectory(pool: Queryable, viewerId: DomainValue = null, limit = 60) {
+  const rows = (await pool.query(
+    `SELECT b.*, c.name AS owner_name, c.is_npc AS owner_npc, gm.gang_id AS owner_gang
+       FROM businesses b
+       JOIN characters c ON c.id = b.character_id AND c.alive
+       LEFT JOIN gang_members gm ON gm.character_id = c.id
+      WHERE ($1::text IS NULL OR b.character_id <> $1)
+      ORDER BY b.tier DESC, b.acquired_at DESC, b.id ASC
+      LIMIT $2`,
+    [viewerId || null, limit],
+  )).rows;
+  let viewerGang = null, viewerWarWith = null;
+  if (viewerId) {
+    const gRow = (await pool.query(
+      'SELECT g.id, g.war_with FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id WHERE gm.character_id=$1',
+      [viewerId],
+    )).rows[0];
+    viewerGang = gRow?.id || null;
+    viewerWarWith = gRow?.war_with || null;
+  }
+  return {
+    fronts: rows.map((r: DomainValue) => {
+      const cat = businessOf(r.kind);
+      const assessed = businessAssessedValue(r.kind, r.tier);
+      const scr = Math.round(decayedScrutiny(r));
+      const distressed = isCold(r) || isTorched(r) || scr >= 70;
+      const atWar = !!(viewerGang && r.owner_gang && viewerWarWith === r.owner_gang);
+      const discounted = distressed || atWar;
+      const buyoutMult = distressed ? 0.65 : atWar ? 0.80 : 1;
+      return {
+        id: r.id,
+        ownerId: r.character_id,
+        owner: r.owner_name,
+        isNpc: !!r.owner_npc,
+        kind: r.kind,
+        name: cat?.name || r.kind,
+        kindName: cat?.name || r.kind,
+        tier: Number(r.tier),
+        assessedValue: assessed,
+        takeoverFee: discounted ? Math.floor(BUSINESS_EMPIRE.TAKEOVER.FEE * 0.50) : BUSINESS_EMPIRE.TAKEOVER.FEE,
+        buyoutPrice: Math.floor(assessed * buyoutMult),
+        distressed,
+        atWar,
+        torched: isTorched(r),
+        raidRisk: scr >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
+        spec: r.spec || null,
+        specName: r.spec ? BUSINESS_EMPIRE.SPECS[r.spec]?.name || r.spec : null,
+      };
+    }),
+  };
 }
 
 export async function laundererLeaderboard(pool: DbPool, limit = 20) {

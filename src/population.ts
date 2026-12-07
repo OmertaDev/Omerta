@@ -1,6 +1,7 @@
 import type { DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE POPULATION — NPC residents of the city. Design: omerta-npc-population-design.md.
 import crypto from 'node:crypto';
+import { payVig } from './loans.ts';
 import { ledger, notify } from './game.ts';
 import { wipeFighterAtDeath } from './boxing.ts';
 import { residentEnterTournament, residentNominateFuturity } from './casino.ts';
@@ -12,7 +13,7 @@ import { checkpointCasinoRakeback, checkpointCasinoOwnerRemoval } from './casino
 import { createGang, joinGang, removeMember } from './social/gangs.ts';
 import { clearInboundPointers } from './social/estate.ts';
 import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf,
-         LOAN, loanOwed, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, priceBlock,
+         LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, priceBlock,
          BOXING, STABLE, stableKindOf, FIGHTER_MONIKERS, RACER_NAMES, rollRarity, FAMILY_WAR } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -197,6 +198,15 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     }
     await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
     if (l.borrower_character) await notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_gone' }).catch(() => {});
+  }
+  const activeBorrows = (await client.query(
+    "SELECT id, lender_character, collateral_car FROM loans WHERE borrower_character=$1 AND status='active' FOR UPDATE", [charId])).rows;
+  for (const l of activeBorrows) {
+    if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
+    await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
+    if (l.lender_character && l.lender_character !== 'HOUSE') {
+      await notify(client, l.lender_character, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+    }
   }
   await client.query('DELETE FROM contact_calls WHERE npc_character=$1', [charId]);
   await client.query('DELETE FROM contacts WHERE owner_account=$1 OR contact_account=$1', [c.account_id]);
@@ -477,6 +487,47 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
     if (joined) return joined;
   }
 
+  // 1.9 SOLVENT PLAYER-LOAN DEMAND
+  const myActiveBorrows = Number((await client.query(
+    "SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [r.id])).rows[0].n);
+  if (myActiveBorrows === 0 && spendable(cash) >= 6000) {
+    const openPlayerLoan = (await client.query(
+      `SELECT l.id, l.lender_character, l.principal, l.rate, l.hours
+         FROM loans l
+         JOIN characters lender ON lender.id = l.lender_character AND lender.alive AND NOT lender.is_npc
+        WHERE l.status = 'open'
+          AND l.collateral_min = 0
+          AND COALESCE(l.collateral_omr, 0) = 0
+          AND l.offered_to IS NULL
+          AND l.principal <= 25000
+          AND l.lender_character <> $1
+        ORDER BY l.rate ASC, l.id ASC
+        LIMIT 1
+        FOR UPDATE`,
+      [r.id],
+    )).rows[0];
+    if (openPlayerLoan) {
+      const principal = Math.floor(Number(openPlayerLoan.principal));
+      const owed = loanOwed(principal, Number(openPlayerLoan.rate));
+      const interestNeed = Math.max(0, owed - principal) + 2500;
+      if (spendable(cash) >= interestNeed) {
+        const dueAt = new Date(Date.now() + Number(openPlayerLoan.hours) * 3600 * 1000);
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [r.id, principal]);
+        await client.query(
+          "UPDATE loans SET borrower_character=$2, status='active', due_at=$3 WHERE id=$1",
+          [openPlayerLoan.id, r.id, dueAt],
+        );
+        await client.query(
+          'INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+          [uid(), r.id, 'cash', principal, 'loan:take', openPlayerLoan.lender_character],
+        );
+        await notify(client, openPlayerLoan.lender_character, 'loan_taken', {
+          by: 'a local operator', principal, collateral: false, pledgedOmr: 0,
+        }).catch(() => {});
+        return 'borrowed';
+      }
+    }
+  }
   const hasOffer = Number((await client.query(
     "SELECT COUNT(*) n FROM loans WHERE lender_character=$1 AND status='open'", [r.id])).rows[0].n);
   if (!hasOffer && spendable(cash) >= LOAN.MIN) {
@@ -614,8 +665,60 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
  * resident under a player's boot doesn't carry on trading as if nothing happened. One transaction
  * per resident: a poison row can never starve the rest.
  */
+export async function settleResidentBorrowerLoans(pool: DbPool) {
+  const dueRows = (await pool.query(
+    `SELECT l.id, l.borrower_character, l.lender_character
+       FROM loans l
+       JOIN characters b ON b.id = l.borrower_character AND b.alive AND b.is_npc
+       JOIN characters s ON s.id = l.lender_character AND s.alive
+      WHERE l.status = 'active'
+        AND l.due_at <= $1
+      ORDER BY l.due_at ASC
+      LIMIT 4`,
+    [new Date(Date.now() + 4 * 3600_000)],
+  )).rows;
+  let repaid = 0;
+  for (const row of dueRows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const [firstId, secondId] = [row.borrower_character, row.lender_character].sort();
+      const first = (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
+      const second = firstId === secondId ? first
+        : (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
+      const borrower = first?.id === row.borrower_character ? first : second;
+      const lender = first?.id === row.lender_character ? first : second;
+      if (!borrower || !lender) { await client.query('COMMIT'); continue; }
+      const loan = (await client.query("SELECT * FROM loans WHERE id=$1 AND status='active' FOR UPDATE", [row.id])).rows[0];
+      if (!loan || loan.borrower_character !== borrower.id || loan.lender_character !== lender.id) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const owed = loanOwed(loan.principal, loan.rate);
+      if (Number(borrower.cash) < owed) { await client.query('COMMIT'); continue; }
+      const vig = loanVig(owed), toLender = owed - vig;
+      await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [borrower.id, owed]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
+      await client.query("UPDATE loans SET status='repaid' WHERE id=$1", [loan.id]);
+      if (loan.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [loan.collateral_car]);
+      await ledger(client, { characterId: borrower.id, currency: 'cash', amount: -owed, reason: 'loan:repay', counterparty: lender.id });
+      await ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:repay', counterparty: borrower.id });
+      await payVig(client, ledger, vig);
+      await notify(client, lender.id, 'loan_repaid', { by: 'a local operator', amount: toLender }).catch(() => {});
+      await client.query('COMMIT');
+      repaid++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return repaid;
+}
+
 export async function runResidentBehaviour(pool: DbPool) {
   const out: DomainValue = { acted: 0, actions: {} };
+  await settleResidentBorrowerLoans(pool);
   const selection = await pool.connect();
   let turn: DomainValue;
   try {

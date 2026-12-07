@@ -30,7 +30,7 @@ async function postWantedBounty(client: PoolClientLike, targetId: DomainValue, h
   await h.ledger(client, { currency: 'cash', amount: -bounty, reason: 'bounty:wanted', counterparty: targetId });
 }
 
-async function payVig(client: PoolClientLike, hLedger: DomainValue, vig: DomainValue) {
+export async function payVig(client: PoolClientLike, hLedger: DomainValue, vig: DomainValue) {
   const houseShare = Math.floor(vig * LOAN.HOUSE_VIG_BPS / 10000);
   const poolShare = vig - houseShare;
   if (poolShare > 0) {

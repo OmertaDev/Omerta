@@ -1,7 +1,7 @@
 // M3 social systems — gangs, wars, turf, jumps, bounties, hit contracts, death,
 export { bust, callOffSearch, fire, huntWanted, jump, npcHit, startSearch, stealCar, robTrunk, stealBoat, sabotage } from './social/combat.ts';
 export { cancelBounty, cancelFamilyContract, claimBounty, hitmanLeaderboard, listContracts, peekContracts, postBounty, postFamilyContract, sweepExpiredBounties } from './social/contracts.ts';
-export { enterSafehouse, hireBodyguard, offerBodyguard } from './social/defense.ts';
+export { bodyguardBoard, enterSafehouse, hireBodyguard, offerBodyguard } from './social/defense.ts';
 export { acceptPeace, feudLeaderboard, proposePeace, runEstate } from './social/estate.ts';
 export { buyListing, cancelListing, listItem } from './social/exchange.ts';
-export { createGang, declareWar, joinGang, setGangRecruiting, inviteGangMember, kickMember, leaveGang, promoteMember, removeMember, resolveWarIfDue, seizeDistrict, setWatch, onWatch, watchMult, stakeClaim, resolveContest, sweepContests, turfQuote, chooseCharter, assignPost, vacatePost, rosterOf, tribute, tributeOmr } from './social/gangs.ts';
+export { createGang, declareWar, distributeCashStipend, joinGang, setGangRecruiting, inviteGangMember, kickMember, leaveGang, promoteMember, removeMember, resolveWarIfDue, seizeDistrict, setWatch, onWatch, watchMult, stakeClaim, resolveContest, sweepContests, turfQuote, chooseCharter, assignPost, vacatePost, rosterOf, tribute, tributeOmr } from './social/gangs.ts';

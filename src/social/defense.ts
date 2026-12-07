@@ -1,7 +1,7 @@
-import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+import type { ActionContext, CharacterRecord, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // What a marked man can buy — the safehouse and the bodyguard market.
 import { GameError, bus, ledger } from '../game.ts';
-import { M3, CONSTANTS, COMMISSION, HONOR, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.ts';
+import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.ts';
 import { activeDecree } from '../commission.ts';
 import { isMadDog } from '../honor.ts';
 import { fire, npcHit } from './combat.ts';
@@ -74,21 +74,66 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
   return { ok: true, guard: guard.id, price, until: ch.guarded_until, guardSeconds: Math.ceil((ch.guarded_until.getTime() - Date.now()) / 1000) };
 }
 
+export async function bodyguardBoard(pool: Queryable, viewerId: DomainValue = null) {
+  const rows = (await pool.query(
+    `SELECT id, name, respect, path, is_npc, guard_price, health
+       FROM characters
+      WHERE alive AND guard_price IS NOT NULL AND guard_price > 0
+        AND (hosp_until IS NULL OR hosp_until <= now())
+        AND (jail_until IS NULL OR jail_until <= now())
+      ORDER BY guard_price ASC, respect DESC, id ASC
+      LIMIT 40`,
+  )).rows;
+  return {
+    windowHours: M3.BODYGUARD_MS / 3600000,
+    minPrice: M3.BODYGUARD_MIN_PRICE,
+    guards: rows.map((r: DomainRow) => {
+      const lvl = levelOf(Number(r.respect || 0));
+      const enforcer = !r.is_npc && lvl >= 25 && r.path === 'gun';
+      const remainingHits = enforcer ? (Number(r.health || 0) > 55 ? 2 : 1) : 1;
+      return {
+        id: r.id,
+        name: r.name,
+        level: lvl,
+        path: r.path || null,
+        isNpc: !!r.is_npc,
+        price: Math.floor(Number(r.guard_price)),
+        hitsAbsorbed: remainingHits,
+        counterDamage: enforcer ? 20 : 0,
+        mine: viewerId ? r.id === viewerId : false,
+      };
+    }),
+  };
+}
+
 export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, attacker: CharacterRecord, victim: CharacterRecord) {
   if (!victim.guarded_by || !victim.guarded_until || new Date(victim.guarded_until) <= new Date()) return null;
   if (victim.guarded_by === attacker.id) return null; // the betrayal
+  const enforcerRespectFloor = (25 - 1) ** 2 * PACING.LEVEL_DIVISOR;
   const g = (await client.query(
-    `UPDATE characters SET health=10, hosp_until=$2,
-            honor = LEAST($3, honor + $4) -- #1: taking the bullet is the honorable deed (set-based, NUMERIC-safe, same guarded write)
+    `UPDATE characters
+        SET health = CASE WHEN NOT is_npc AND path = 'gun' AND respect >= $5 AND health > 55 THEN 45 ELSE 10 END,
+            hosp_until = CASE WHEN NOT is_npc AND path = 'gun' AND respect >= $5 AND health > 55 THEN hosp_until ELSE $2 END,
+            honor = LEAST($3, honor + $4)
       WHERE id=$1 AND alive
-       AND (hosp_until IS NULL OR hosp_until <= now()) AND (jail_until IS NULL OR jail_until <= now())
-     RETURNING id, name`,
-    [victim.guarded_by, new Date(Date.now() + M3.BODYGUARD_HOSP_MS), HONOR.MAX, HONOR.BODYGUARD_SAVE])).rows[0];
+        AND (hosp_until IS NULL OR hosp_until <= now()) AND (jail_until IS NULL OR jail_until <= now())
+     RETURNING id, name, is_npc, respect, path, hosp_until`,
+    [victim.guarded_by, new Date(Date.now() + M3.BODYGUARD_HOSP_MS), HONOR.MAX, HONOR.BODYGUARD_SAVE, enforcerRespectFloor])).rows[0];
   if (!g) return null; // guard gone/jailed/or already took a bullet this instant — nobody between you and it
-  victim.guarded_by = null; victim.guarded_until = null; // one bullet per contract
+  const enforcer = !g.is_npc && g.path === 'gun' && levelOf(Number(g.respect || 0)) >= 25;
+  const stillStanding = !g.hosp_until || new Date(g.hosp_until) <= new Date();
+  if (!stillStanding) {
+    victim.guarded_by = null;
+    victim.guarded_until = null;
+  }
+  let counterDamage = 0;
+  if (enforcer && attacker?.id && attacker.health != null) {
+    counterDamage = 20;
+    attacker.health = Math.max(1, Number(attacker.health) - counterDamage);
+  }
   await h.notify(client, g.id, 'took_bullet', { for: victim.name });
   await h.notify(client, victim.id, 'guard_saved_you', { guard: g.name });
   await h.track(client, victim.account_id, 'bodyguard_absorb', { guard: g.id });
   bus.emit('streets', { type: 'bodyguard', guard: g.name, saved: victim.name });
-  return { name: g.name };
+  return { name: g.name, stillStanding, counterDamage };
 }

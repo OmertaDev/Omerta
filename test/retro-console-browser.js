@@ -100,7 +100,7 @@ try {
     return res.json();
   };
   await seedLevel(24);
-  await page.reload();
+  await page.reload({waitUntil:'networkidle'});
   await openDockFile();
   const locked=await me();
   assert.equal(locked.level,24);
@@ -113,7 +113,7 @@ try {
   assert.equal((await me()).energy,locked.energy);
   assert.equal((await readCase()).buildings.find(b=>b.id===building).steps,0);
   await seedLevel(25);
-  await page.reload();
+  await page.reload({waitUntil:'networkidle'});
   await openDockFile();
   assert.equal((await me()).level,25);
   const hops=[];
@@ -139,6 +139,7 @@ try {
   }
   assert.deepEqual(hops,['foundry','canal','docks']);
   const earned=await readCase();
+  await detail.locator('#deed-property-claim').waitFor();
   await docket.getByText('Claim earned',{exact:true}).waitFor();
   assert.equal(await docket.getByText('Claim earned',{exact:true}).count(),1);
   assert.equal(earned.primaryClaimed,false,'Finishing the case must not automatically claim.');

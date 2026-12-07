@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ── THE CAST & THE STORY — the interpersonal cohesion layer ──────────────────────────────────────
 import { GameError } from './game.ts';
 import { marriageOf } from './dynasty.ts';
-import { flashpointOf } from './rules.ts';
+import { FLASHPOINT, flashpointOf, levelOf } from './rules.ts';
 import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
@@ -180,6 +180,8 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const awaySeconds = Math.floor((now - since.getTime()) / 1000);
   const pendingBusinesses = Number(bizCountRow?.n || 0);
   const retainersDone = Number(retainerRow?.n || 0);
+  const lvl = levelOf(Number(ch.respect || 0));
+  const surgePay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
   return {
     awaySeconds,
     fresh: (now - since.getTime()) >= PAPER_FRESH_MS
@@ -188,7 +190,7 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
     pendingBusinesses,
     readyBatch,
     retainersDone,
-    flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, cashMult: 1.25 } : null,
+    flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, surgePay, tipBonusPct: Math.round(FLASHPOINT.INSIDE_TIP_BONUS_P * 100) } : null,
   };
 }
 export async function foldPaper(client: PoolClientLike, ch: CharacterRecord) {

@@ -748,6 +748,26 @@ export async function buildServer() {
     reply.type('text/html; charset=utf-8');
     return reply.send(Cards.beefPage(d, baseUrl, clip(req.query.ref || nameA)));
   });
+  app.get('/card/rivalry/:a/:b', async (req: DomainValue, reply: DomainValue) => {
+    const wantPng = req.params.b.endsWith('.png');
+    const nameB = clip(wantPng ? req.params.b.slice(0, -4) : req.params.b);
+    const nameA = clip(req.params.a);
+    const ref = clip(req.query.ref || nameA);
+    const d = await Cards.rivalryDossier(pool, nameA, nameB);
+    const svg = Cards.rivalryCard(d, ref);
+    if (wantPng) {
+      const png = await renderPng(svg);
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=300'); return reply.send(png); }
+    }
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=300');
+    return reply.send(svg);
+  });
+  app.get('/rivalry/:a/:b', async (req: DomainValue, reply: DomainValue) => {
+    const nameA = clip(req.params.a), nameB = clip(req.params.b);
+    const d = await Cards.rivalryDossier(pool, nameA, nameB);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Cards.rivalryPage(d, baseUrl, clip(req.query.ref || nameA)));
+  });
   app.get('/warrant/:id', async (req: DomainValue, reply: DomainValue) => {
     const id = clip(req.params.id);
     const w = await Syndicate.warrantDossier(pool, id);
@@ -1315,6 +1335,8 @@ export async function buildServer() {
     const { puzzle } = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => jobTaskPuzzle(ch, req.query, client));
     return { puzzle };
   });
+  app.post('/v1/train', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.train(ch, req.body?.stat, client, h, { reps: req.body?.reps })));
   app.post('/v1/train/:stat', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.train(ch, req.params.stat, client, h)));
   app.get('/v1/regimen', { preHandler: auth }, async (req: DomainValue) =>
@@ -1362,6 +1384,8 @@ export async function buildServer() {
   // ── M2: garage (§7.5) ──
   app.post('/v1/garage/boost', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.boostCar(ch, client, h)));
+  app.post('/v1/cars/batch', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.batchCars(ch, { action: req.body?.action }, client, h)));
   app.post('/v1/garage/:carId/melt', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.meltCar(ch, req.params.carId, client, h)));
   app.post('/v1/garage/:carId/repair', { preHandler: auth }, async (req: DomainValue) =>
@@ -1470,6 +1494,18 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.tribute(ch, req.body?.amount, client, h)));
   app.post('/v1/gangs/tribute/omr', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.tributeOmr(ch, req.body?.amount, client, h)));
+  app.post('/v1/gangs/stipend/cash', { preHandler: auth }, async (req: DomainValue) => {
+    const targetId = req.body?.characterId ? String(req.body.characterId) : null;
+    const amount = req.body?.amount;
+    const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
+    if (!meRow) throw new G.GameError('no_character', 'No living street.');
+    const recipientId = targetId || meRow.id;
+    if (recipientId === meRow.id) {
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.distributeCashStipend(ch, ch, amount, client, h));
+    }
+    return G.withTwoCharacters(pool, req.user.sub, recipientId, (ch: CharacterRecord, recipient: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.distributeCashStipend(ch, recipient, amount, client, h), { meet: false });
+  });
   app.post('/v1/gangs/stipend', { preHandler: auth }, async (req: DomainValue) => {
     const targetId = req.body?.characterId ? String(req.body.characterId) : null;
     const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
@@ -1750,6 +1786,10 @@ export async function buildServer() {
     return G.withTwoCharacters(pool, req.user.sub, owner.character_id, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Business.takeoverBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
   });
+  app.get('/v1/business/directory', { preHandler: auth }, async (req: DomainValue) => {
+    const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id || null;
+    return Business.businessDirectory(pool, cid);
+  });
   app.get('/v1/business', { preHandler: auth }, async (req: DomainValue) => {
     const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
     return { businesses: cid ? await Business.businessesOf(pool, cid) : [] };
@@ -1925,8 +1965,16 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Syndicate.clearUnderworldWill(ch, client)));
   app.get('/v1/syndicate/retainers', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.retainerBoard(pool, req.user.sub));
-  app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.postAgentRetainer(ch, req.body || {}, client, h)));
+  app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req: DomainValue) => {
+    const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.postAgentRetainer(ch, req.body || {}, client, h));
+    if (res?.ok && res?.id) {
+      await Syndicate.emitAgentWakeup(pool, {
+        topic: 'retainer.opened',
+        payload: { retainerId: res.id, duty: res.dutyId, district: res.districtId, reward: res.reward, batches: res.batches },
+      }, G.bus).catch(() => {});
+    }
+    return res;
+  });
   app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
   app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req: DomainValue) =>
@@ -1941,13 +1989,94 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.takeFlashpointSurge(ch, client, h)));
   app.post('/v1/syndicate/cellblock', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.workCellblockAngle(ch, client, h)));
+  app.post('/v1/syndicate/city-intel', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.claimCityIntelAdvantage(ch, { sourceId: req.body?.sourceId }, client, h)));
+  app.get('/v1/agent/events', { preHandler: auth }, async (req: DomainValue) =>
+    Syndicate.readAgentEvents(pool, req.user.sub, {
+      after: req.query?.after,
+      limit: req.query?.limit ? Number(req.query.limit) : 50,
+      topics: req.query?.topics,
+    }));
+  app.get('/v1/agent/events/stream', { preHandler: auth, exposeHeadRoute: false }, async (req: DomainValue, reply: DomainValue) => {
+    const wantsSse = String(req.headers.accept || '').includes('text/event-stream')
+      || String(req.query?.stream || '') === '1';
+    if (!wantsSse) {
+      const snap = await Syndicate.readAgentEvents(pool, req.user.sub, {
+        after: req.query?.after,
+        limit: 25,
+        topics: req.query?.topics,
+      });
+      return {
+        ...snap,
+        streamAvailable: true,
+        sseHeader: 'Accept: text/event-stream',
+      };
+    }
+    const initial = await Syndicate.readAgentEvents(pool, req.user.sub, {
+      after: req.query?.after,
+      limit: 25,
+      topics: req.query?.topics,
+    });
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    });
+    let cursor = initial.nextCursor;
+    let closed = false;
+    const writeEvent = (ev: DomainValue) => {
+      if (closed || res.writableEnded) return;
+      res.write(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
+    };
+    res.write(': ready\n\n');
+    for (const ev of initial.events) writeEvent(ev);
+    let draining = false;
+    const drain = async () => {
+      if (closed || draining || res.writableEnded) return;
+      draining = true;
+      try {
+        const page = await Syndicate.readAgentEvents(pool, req.user.sub, {
+          after: cursor,
+          limit: 25,
+          topics: req.query?.topics,
+        });
+        cursor = page.nextCursor;
+        for (const ev of page.events) writeEvent(ev);
+      } catch { /* stream closed or cursor error */ }
+      finally { draining = false; }
+    };
+    const onWake = (msg: DomainValue) => {
+      if (!msg?.accountId || msg.accountId === req.user.sub) void drain();
+    };
+    G.bus.on('agent:wakeup', onWake);
+    const hb = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(`: heartbeat ${Date.now()}\n\n`);
+    }, 25000);
+    hb.unref?.();
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(hb);
+      G.bus.off('agent:wakeup', onWake);
+    };
+    req.raw.on('close', cleanup);
+    res.on('close', cleanup);
+  });
+  app.post('/v1/agent/webhooks', { preHandler: auth }, async (req: DomainValue) =>
+    Syndicate.registerAgentWebhook(pool, req.user.sub, {
+      url: req.body?.url,
+      topics: req.body?.topics,
+      secret: req.body?.secret,
+    }));
 
   app.get('/v1/wire', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.wireBoard(ch, client, h)));
   app.post('/v1/wire/tap/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.placeTap(ch, req.params.targetId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.placeTap(ch, req.params.targetId, client, h, { currency: req.body?.currency })));
   app.post('/v1/wire/sweep', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.sweepBugs(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.sweepBugs(ch, client, h, { currency: req.body?.currency })));
   app.post('/v1/wire/subscribe', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.subscribeWire(ch, req.body?.tier, client, h)));
   app.post('/v1/wire/watch/:targetId', { preHandler: auth }, async (req: DomainValue) =>
@@ -2229,6 +2358,18 @@ export async function buildServer() {
         if (path === '/v1/streets/manhunt/evade') return ok({ kind: 'manhunt_evade' });
         if (path === '/v1/streets/manhunt/decoy') return ok({ kind: 'manhunt_decoy' });
         if (path === '/v1/syndicate/rico/clear') return ok({ kind: 'rico_clear', mode: String(action.body?.mode || '') });
+        if (path === '/v1/safehouse') return ok({ kind: 'safehouse_enter' });
+        if (path === '/v1/heist') return ok({ kind: 'solo_heist' });
+        if (path === '/v1/territory/upkeep') return ok({ kind: 'territory_upkeep' });
+        if (path.startsWith('/v1/armory/gun/') && path.endsWith('/equip')) return ok({ kind: 'armory_equip_gun', gunId: tail('/v1/armory/gun/').replace(/\/equip$/, '') });
+        if (path.startsWith('/v1/armory/vest/')) return ok({ kind: 'armory_buy_vest', vestId: tail('/v1/armory/vest/') });
+        if (path === '/v1/law/bribe') return ok({ kind: 'law_bribe' });
+        if (path === '/v1/law/retainer') return ok({ kind: 'law_retainer' });
+        if (path === '/v1/law/plea') return ok({ kind: 'law_plea' });
+        if (path.startsWith('/v1/port/boat/')) return ok({ kind: 'port_buy_boat', boatKind: tail('/v1/port/boat/') });
+        if (path.startsWith('/v1/port/run/')) return ok({ kind: 'port_launch_run', boatId: tail('/v1/port/run/'), route: String(action.body?.route || ''), escort: Boolean(action.body?.escort) });
+        if (path.startsWith('/v1/port/collect/')) return ok({ kind: 'port_collect_run', runId: tail('/v1/port/collect/'), warehouseOrOpts: action.body?.precursors ? { precursors: true } : Boolean(action.body?.warehouse) });
+        if (path === '/v1/port/fence') return ok({ kind: 'port_fence' });
         return err('unsupported_agent_action', 'Unsupported empire growth action path.');
       case 'flashpoint_claim':
         return ok({ kind: 'flashpoint_claim' });
@@ -2336,6 +2477,18 @@ export async function buildServer() {
       case 'manhunt_evade': return Syndicate.evadeManhunt(ch, client, h);
       case 'manhunt_decoy': return Syndicate.armManhuntDecoy(ch, client, h);
       case 'rico_clear': return Syndicate.clearRicoExposure(ch, cmd.mode, client, h);
+      case 'safehouse_enter': return S.enterSafehouse(ch, client, h);
+      case 'solo_heist': return W.heist(ch, client, h);
+      case 'territory_upkeep': return Territory.payTerritoryUpkeep(ch, client, h);
+      case 'armory_equip_gun': return E.equipGun(ch, cmd.gunId, client, h);
+      case 'armory_buy_vest': return E.buyVest(ch, cmd.vestId, client, h);
+      case 'law_bribe': return Law.bribe(ch, client, h);
+      case 'law_retainer': return Law.retainer(ch, client, h);
+      case 'law_plea': return Law.plea(ch, client, h);
+      case 'port_buy_boat': return Port.buyBoat(ch, cmd.boatKind, client, h);
+      case 'port_launch_run': return Port.launchRun(ch, cmd.boatId, cmd.route, cmd.escort, client, h);
+      case 'port_collect_run': return Port.collectRun(ch, cmd.runId, cmd.warehouseOrOpts, client, h);
+      case 'port_fence': return Port.fenceContraband(ch, client, h);
       case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
       case 'heist_join': return Heists.joinHeist(ch, cmd.heistId, cmd.role, client, h);
       case 'heist_commit': return Heists.commitHeistRole(ch, cmd.heistId, client, h);
@@ -2458,6 +2611,8 @@ export async function buildServer() {
       { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon })));
   app.post('/v1/gangs/contract/:targetId/:kind/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.cancelFamilyContract(ch, req.params.targetId, req.params.kind, client, h)));
+  app.get('/v1/bodyguards', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => S.bodyguardBoard(client, ch.id)));
   app.post('/v1/bodyguard/offer', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.offerBodyguard(ch, req.body?.price, client, h)));
   app.post('/v1/bodyguard/hire/:guardId', { preHandler: auth }, async (req: DomainValue) =>
@@ -2478,8 +2633,20 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.buyFoundation(ch, client, h)));
   app.post('/v1/gangs/charter/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.chooseCharter(ch, req.params.id, client, h)));
-  app.post('/v1/streets/:targetId/search', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.startSearch(ch, req.params.targetId, client, h)));
+  app.post('/v1/streets/:targetId/search', { preHandler: auth }, async (req: DomainValue) => {
+    const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.startSearch(ch, req.params.targetId, client, h));
+    if (res?.ok) {
+      const targetRow = (await pool.query('SELECT account_id FROM characters WHERE id=$1 AND alive', [req.params.targetId])).rows[0];
+      if (targetRow?.account_id) {
+        await Syndicate.emitAgentWakeup(pool, {
+          accountId: targetRow.account_id,
+          topic: 'manhunt.tail_detected',
+          payload: { warning: 'active_tail' },
+        }, G.bus).catch(() => {});
+      }
+    }
+    return res;
+  });
   app.delete('/v1/streets/search', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.callOffSearch(ch, client, h)));
   app.post('/v1/streets/:targetId/fire', { preHandler: auth }, async (req: DomainValue) => {
@@ -2748,6 +2915,8 @@ export async function buildServer() {
     return G.withTwoCharacters(pool, req.user.sub, call.npc_character, (ch: CharacterRecord, npc: DomainValue, client: PoolClientLike, h: ActionContext) =>
       Contacts.fulfillCall(ch, npc, client, h));
   });
+  app.post('/v1/call/decline', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Contacts.declineCall(ch, client)));
   app.get('/v1/favors', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Favors.favorBoard(ch, client, h)));
   app.post('/v1/favors', { preHandler: auth }, async (req: DomainValue) =>
@@ -2956,7 +3125,7 @@ export async function buildServer() {
   app.get('/v1/secrets', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Secrets.secretsBoard(ch, client)));
   app.post('/v1/wire/dig/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.digSecret(ch, req.params.targetId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.digSecret(ch, req.params.targetId, client, h, { currency: req.body?.currency })));
   app.post('/v1/secrets/:id/extort', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.extortSecret(ch, req.params.id, req.body?.demand, client, h)));
   app.post('/v1/secrets/:id/pay', { preHandler: auth }, async (req: DomainValue) => {

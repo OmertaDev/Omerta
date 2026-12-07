@@ -31,6 +31,27 @@ function parseGatewayPreparedAction(name: string, args: DomainRow): GatewayPrepa
       if (args.action === 'business_collect') {
         return { kind: 'business_collect' };
       }
+      if (args.action === 'business_upkeep') {
+        return { kind: 'business_upkeep' };
+      }
+      if (args.action === 'syndicate_rounds') {
+        return { kind: 'syndicate_rounds' };
+      }
+      if (args.action === 'heal') {
+        return { kind: 'heal' };
+      }
+      if (args.action === 'law_bribe') {
+        return { kind: 'law_bribe' };
+      }
+      if (args.action === 'post_retainer' && args.duty && args.amount) {
+        return {
+          kind: 'post_retainer',
+          duty: String(args.duty),
+          amount: Number(args.amount),
+          ...(args.district ? { district: String(args.district) } : {}),
+          ...(args.batches ? { batches: Number(args.batches) } : {}),
+        };
+      }
       return fail('invalid_arguments');
     case 'submit_mystery_action':
       if (args.action === 'start') {
@@ -72,6 +93,24 @@ export function actionTarget(name: string, args: DomainRow): { url: string; body
       return { url: `/v1/loans/${id(action.loanId)}/repay`, body: {} };
     case 'business_collect':
       return { url: '/v1/business/collect', body: {} };
+    case 'business_upkeep':
+      return { url: '/v1/business/upkeep', body: {} };
+    case 'syndicate_rounds':
+      return { url: '/v1/syndicate/rounds', body: {} };
+    case 'heal':
+      return { url: '/v1/heal', body: {} };
+    case 'law_bribe':
+      return { url: '/v1/law/bribe', body: {} };
+    case 'post_retainer':
+      return {
+        url: '/v1/syndicate/retainers',
+        body: {
+          duty: action.duty,
+          reward: action.amount,
+          ...(action.district ? { district: action.district } : {}),
+          ...(action.batches ? { batches: action.batches } : {}),
+        },
+      };
     case 'mystery_start':
       return { url: `/v1/worldgraph/mysteries/${id(action.graphId)}/start`, body: {} };
     case 'mystery_cancel':

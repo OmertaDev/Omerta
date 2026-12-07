@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE WIRE — the intelligence terminal (design omerta-the-wire-and-revenue-design.md). Information as
-import { GameError, notify, ledger } from './game.ts';
-import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits } from './rules.ts';
+import { GameError, notify, ledger, npcTier } from './game.ts';
+import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { recordContact } from './contacts.ts';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.ts';
@@ -58,11 +58,22 @@ async function tapIntel(client: Queryable, watcherId: DomainValue, t: DomainValu
   };
 }
 
-export async function placeTap(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+const STREET_TAP_CASH = 20000;
+const STREET_TAP_MS = 12 * 3600 * 1000;
+const STREET_SWEEP_CASH = 15000;
+
+export async function placeTap(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  const useCash = opts?.currency === 'cash';
   if (targetId === ch.id) throw new GameError('self', "You don't need a wire to know your own business.");
   await requireKnownPlayer(client, ch, targetId);
-  const t = (await client.query('SELECT id, account_id FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
+  const t = (await client.query('SELECT id, account_id, loc FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
+  if (useCash) {
+    if (jailed(ch)) throw new GameError('jailed', 'No planting a street bug from lockup.');
+    if (safeHoused(ch)) throw new GameError('safe', 'Surface before planting a street bug in person.');
+    if (t.loc !== ch.loc)
+      throw new GameError('local_only', 'A cash street bug has to be planted in person — share a district with the mark, or use $OMR on the Wire.');
+  }
   const ops = await spyOps(client, ch.account_id);            // step four: your spymaster tradecraft
   const capoRow = (await client.query(
     'SELECT capo_recruits, capo_recruits_at FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0] || {};
@@ -72,13 +83,25 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
     'SELECT target_character FROM wiretaps WHERE watcher_character=$1 AND expires_at > now()', [ch.id])).rows.map((r: DomainValue) => r.target_character);
   if (!active.includes(targetId) && active.length >= cap)
     throw new GameError('capped', `You're already running ${cap} wires — pull one before you set another.`);
-  let cost = intelCost(WIRE.TAP_OMR, ops);                     // rank discount (the discounted amount is ledgered)
   const rival = (await client.query(
     'SELECT 1 FROM rival_events WHERE victim_account=$1 AND aggressor_account=$2 LIMIT 1',
     [ch.account_id, t.account_id])).rows.length > 0;
-  if (rival) cost = Math.max(1, Math.floor(cost * RIVALS.WIRE_RIVAL_MULT));
-  await spendOmr(client, h, cost, 'intel:wiretap');
-  const exp = new Date(Date.now() + WIRE.TAP_MS);
+  let cost = 0, cashCost = 0;
+  const tapMs = useCash ? STREET_TAP_MS : WIRE.TAP_MS;
+  if (useCash) {
+    const fixerMult = npcTier(h, 'fixer') >= 2 ? 0.8 : 1;
+    cashCost = Math.max(1000, Math.floor(STREET_TAP_CASH * fixerMult * (rival ? RIVALS.WIRE_RIVAL_MULT : 1)));
+    if (Number(ch.cash) < cashCost)
+      throw new GameError('cash', `Planting a local street bug runs ${usd(cashCost)} in pocket cash.`);
+    ch.cash = Number(ch.cash) - cashCost;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashCost]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cashCost, reason: 'intel:wiretap' });
+  } else {
+    cost = intelCost(WIRE.TAP_OMR, ops);
+    if (rival) cost = Math.max(1, Math.floor(cost * RIVALS.WIRE_RIVAL_MULT));
+    await spendOmr(client, h, cost, 'intel:wiretap');
+  }
+  const exp = new Date(Date.now() + tapMs);
   const upd = await client.query('UPDATE wiretaps SET expires_at=$3, created_at=now(), alerted_hunt=false, alerted_wanted=false, alerted_indicted=false WHERE watcher_character=$1 AND target_character=$2', [ch.id, targetId, exp]);
   if (!upd.rowCount) await client.query('INSERT INTO wiretaps (watcher_character, target_character, expires_at) VALUES ($1,$2,$3)', [ch.id, targetId, exp]);
   await bumpIntelOps(client, ch.account_id);
@@ -86,14 +109,29 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
   await recordPlayerIntel(client, ch.account_id, observation, { source: 'wiretap', sourceName: ch.name });
   await recordContact(client, ch.account_id, t.account_id, 'intel');
   await h.track(client, ch.account_id, 'wiretap', { target: targetId });
-  return { ok: true, target: targetId, spent: cost, rivalDiscount: rival, expiresSeconds: Math.ceil(WIRE.TAP_MS / 1000) };
+  return { ok: true, target: targetId, spent: cost, ...(useCash ? { cashSpent: cashCost } : {}),
+    rivalDiscount: rival, expiresSeconds: Math.ceil(tapMs / 1000) };
 }
 
-export async function sweepBugs(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function sweepBugs(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  const useCash = opts?.currency === 'cash';
   const bugs = Number((await client.query(
     `SELECT COUNT(*) n FROM wiretaps w JOIN characters c ON c.id = w.watcher_character AND c.alive
        WHERE w.target_character=$1 AND w.expires_at > now()`, [ch.id])).rows[0].n);
-  if (bugs === 0) return { ok: true, bugsFound: 0, clean: true, spent: 0 }; // nothing to sweep — no charge (the peek precedent)
+  if (bugs === 0) return { ok: true, bugsFound: 0, clean: true, spent: 0, ...(useCash ? { cashSpent: 0 } : {}) }; // nothing to sweep — no charge (the peek precedent)
+  if (useCash) {
+    if (jailed(ch)) throw new GameError('jailed', 'No hiring a line technician from lockup.');
+    const cashCost = Math.floor(STREET_SWEEP_CASH * (npcTier(h, 'fixer') >= 2 ? 0.8 : 1));
+    if (Number(ch.cash) < cashCost)
+      throw new GameError('cash', `Hiring a street technician to sweep your lines runs ${usd(cashCost)}.`);
+    ch.cash = Number(ch.cash) - cashCost;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashCost]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cashCost, reason: 'intel:sweep' });
+    await client.query('DELETE FROM wiretaps WHERE target_character=$1', [ch.id]);
+    await bumpIntelOps(client, ch.account_id);
+    await h.track(client, ch.account_id, 'wire_sweep', { bugs });
+    return { ok: true, spent: 0, cashSpent: cashCost, bugsFound: bugs };
+  }
   await spendOmr(client, h, WIRE.SWEEP_OMR, 'intel:sweep');
   await client.query('DELETE FROM wiretaps WHERE target_character=$1', [ch.id]);
   await bumpIntelOps(client, ch.account_id);
@@ -274,6 +312,11 @@ export async function wireBoard(ch: CharacterRecord, client: Queryable, h: Domai
     tapHours: WIRE.TAP_MS / 3600000,
     watchSlots: tierCfg ? tierCfg.watchSlots : 0, watches,
     costs: { tap: intelCost(WIRE.TAP_OMR, ops), sweep: WIRE.SWEEP_OMR, sub: WIRE.SUB_OMR, trace: WIRE.TRACE_OMR, dossier: intelCost(WIRE.DOSSIER_OMR, ops), disinfo: WIRE.DISINFO_OMR, informant: intelCost(WIRE.INFORMANT_OMR, ops) },
+    cashCosts: {
+      tap: Math.floor(STREET_TAP_CASH * (npcTier(h, 'fixer') >= 2 ? 0.8 : 1)),
+      sweep: Math.floor(STREET_SWEEP_CASH * (npcTier(h, 'fixer') >= 2 ? 0.8 : 1)),
+      tapHours: STREET_TAP_MS / 3600000,
+    },
     tapMax: WIRE.TAP_MAX + perks.tapBonus + capoPerk.tapBonus, informantMax: WIRE.INFORMANT_MAX,
     spymaster: { ops, rank: spyRankOf(ops).name, tapBonus: perks.tapBonus, discountBps: perks.discountBps },
     watchdog: sub && intel.length > 0,

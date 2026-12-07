@@ -76,7 +76,8 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   ch.cb = Number(ch.cb) - crates;
   h.owned.makings[drugId] = have - n;
   await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -crates, reason: `cook:${drugId}` });
-  const doneAt = new Date(Date.now() + Math.round(k.mins * CONSTANTS.COOK_MULT * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000); // §9: demo mins × 12 · PATHS v2 — the Wheel's no-patience handicap rides here
+  const tierCookScale = ({ bathtub: 4 / 12, cellar: 6 / 12, basement: 8 / 12, facility: 10 / 12, cathedral: 1 } as Record<string, number>)[k.id] ?? 1;
+  const doneAt = new Date(Date.now() + Math.max(60000, Math.round(k.mins * CONSTANTS.COOK_MULT * tierCookScale * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000));
   const id = uid();
   await client.query('INSERT INTO batches (id, character_id, drug_id, qty, done_at) VALUES ($1,$2,$3,$4,$5)',
     [id, ch.id, drugId, n, doneAt]);

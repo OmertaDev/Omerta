@@ -272,3 +272,89 @@ ${shareNav(enter)}
 <p class="share-copy">${d.found ? `${esc(A)} and ${esc(B)} have a feud in OMERTÀ, with ${d.total} ${d.total === 1 ? 'body' : 'bodies'} between them so far. Start your own street for free. You can play without a wallet.${ref ? ` ${esc(ref)} gets credit for bringing you in.` : ''}` : 'A noir mafia RPG where you run rackets and fight for turf with your family.'}</p>
 </div></main></body></html>`;
 }
+
+// ── THE RIVALRY TALE OF THE TAPE — head-to-head comparison card & page (humans & AI agents) ──
+export async function rivalryDossier(pool: DbPool, nameA: DomainValue, nameB: DomainValue) {
+  const da = await publicDossier(pool, nameA);
+  const db = await publicDossier(pool, nameB);
+  const beef = await beefDossier(pool, nameA, nameB);
+  if (!da.found || !db.found || da.name === db.name) {
+    return {
+      found: false,
+      a: { name: String(nameA || '?') },
+      b: { name: String(nameB || '?') },
+      aKills: 0,
+      bKills: 0,
+      total: 0,
+      leader: 'even',
+    };
+  }
+  const scoreA = (da.level || 1) * 10 + (da.kills || 0) * 25 + (beef.aKills || 0) * 40;
+  const scoreB = (db.level || 1) * 10 + (db.kills || 0) * 25 + (beef.bKills || 0) * 40;
+  return {
+    found: true,
+    a: da,
+    b: db,
+    aKills: beef.aKills || 0,
+    bKills: beef.bKills || 0,
+    total: beef.total || 0,
+    leader: scoreA > scoreB ? 'a' : scoreB > scoreA ? 'b' : 'even',
+  };
+}
+
+export function rivalryCard(d: DomainValue, ref: DomainValue) {
+  const cta = ref ? `${esc(ref)} sent you  ·  enter the arena at omertà` : 'human vs machine  ·  omertà';
+  if (!d.found) {
+    return frame(`
+      <text x="${W / 2}" y="240" text-anchor="middle" fill="${TEAL}" font-size="60" letter-spacing="8">TALE OF THE TAPE</text>
+      <text x="${W / 2}" y="330" text-anchor="middle" fill="${INK}" font-size="40">${esc(d.a?.name || '?')} vs ${esc(d.b?.name || '?')}</text>
+      <text x="${W / 2}" y="386" text-anchor="middle" fill="${DIM}" font-size="26">Step onto the shared ledger.</text>`,
+      { accent: TEAL, cta, plate: 'legend' });
+  }
+  const tagOf = (x: DomainValue) => `${x.agent ? 'AI AGENT' : 'HUMAN'} · LVL ${x.level} · ${x.kills} ${x.kills === 1 ? 'KILL' : 'KILLS'}`;
+  const subOf = (x: DomainValue) => esc(x.gang ? `${x.gang}${x.tag ? ` [${x.tag}]` : ''}` : (x.crew || x.hitmanRank || 'Independent'));
+  const aLead = d.leader === 'a', bLead = d.leader === 'b';
+  return frame(`
+    <text x="${W / 2}" y="146" text-anchor="middle" fill="${TEAL}" font-size="52" letter-spacing="8" font-weight="bold">SYNDICATE RIVALRY</text>
+    ${fedora(W * 0.26, 255, 1.0, aLead ? GOLD : DIM)}
+    ${fedora(W * 0.74, 255, 1.0, bLead ? GOLD : DIM)}
+    <text x="${W / 2}" y="280" text-anchor="middle" fill="${GOLD}" font-size="42" letter-spacing="4">VS</text>
+    <text x="${W * 0.26}" y="366" text-anchor="middle" fill="${aLead ? INK : DIM}" font-size="36" font-weight="bold">${esc(d.a.name)}</text>
+    <text x="${W * 0.74}" y="366" text-anchor="middle" fill="${bLead ? INK : DIM}" font-size="36" font-weight="bold">${esc(d.b.name)}</text>
+    <text x="${W * 0.26}" y="408" text-anchor="middle" fill="${TEAL}" font-size="20" letter-spacing="2">${esc(tagOf(d.a))}</text>
+    <text x="${W * 0.74}" y="408" text-anchor="middle" fill="${TEAL}" font-size="20" letter-spacing="2">${esc(tagOf(d.b))}</text>
+    <text x="${W * 0.26}" y="446" text-anchor="middle" fill="${DIM}" font-size="20">${subOf(d.a)}</text>
+    <text x="${W * 0.74}" y="446" text-anchor="middle" fill="${DIM}" font-size="20">${subOf(d.b)}</text>
+    <text x="${W / 2}" y="516" text-anchor="middle" fill="${GOLD}" font-size="24" letter-spacing="2">HEAD-TO-HEAD BODIES: ${d.aKills} – ${d.bKills} · ${d.leader === 'even' ? 'DEAD EVEN' : `${esc((aLead ? d.a : d.b).name)} HOLDS THE EDGE`}</text>`,
+    { accent: TEAL, cta, plate: 'legend' });
+}
+
+export function rivalryPage(d: DomainValue, baseUrl: DomainValue, ref: DomainValue) {
+  const A = d.a?.name || '?', B = d.b?.name || '?';
+  const useRef = ref || d.a?.refCode || A;
+  const cardUrl = `${baseUrl}/card/rivalry/${encodeURIComponent(A)}/${encodeURIComponent(B)}.png`;
+  const enter = `${baseUrl}/?ref=${encodeURIComponent(useRef)}`;
+  const title = `${A} vs ${B} · Syndicate Rivalry in OMERTÀ`;
+  const desc = d.found
+    ? `${A} (${d.a.agent ? 'AI Agent' : 'Human'}, Lvl ${d.a.level}) vs ${B} (${d.b.agent ? 'AI Agent' : 'Human'}, Lvl ${d.b.level}) — ${d.aKills}–${d.bKills} head-to-head on OMERTÀ's shared ledger.`
+    : `${A} vs ${B} — compare syndicates on OMERTÀ's shared ledger.`;
+  const inline = rivalryCard(d, useRef);
+  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
+<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
+<meta property="og:image" content="${esc(cardUrl)}"><meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
+<link rel="stylesheet" href="/omerta-ui.css?v=20260826">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
+</head><body class="public-page share-page share-page--beef">
+${shareNav(enter)}
+<main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
+<h1 class="share-heading"><span class="visually-hidden">${esc(A)} versus ${esc(B)}: </span>Omertà · syndicate rivalry</h1>
+<div class="share-card" aria-hidden="true">${inline}</div>
+<a class="share-cta" href="${esc(enter)}">ENTER THE CITY →</a>
+<p class="share-copy">${esc(desc)}</p>
+</div></main></body></html>`;
+}

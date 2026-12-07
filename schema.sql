@@ -4847,3 +4847,48 @@ ALTER TABLE crew_heists ADD COLUMN IF NOT EXISTS open_to_agents BOOLEAN NOT NULL
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS cellblock_until TIMESTAMPTZ;
 
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS flashpoint_claimed_slot BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS city_encounters (
+  id TEXT PRIMARY KEY,
+  owner_character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  owner_generation INT NOT NULL CHECK (owner_generation>=1),
+  scenario_id TEXT NOT NULL CHECK (scenario_id IN ('docks-patrol','neon-patrol','foundry-patrol','brick-patrol','canal-patrol','cathedral-patrol')),
+  district TEXT NOT NULL CHECK (district IN ('docks','neon','foundry','brick','canal','cathedral')),
+  revision INT NOT NULL CHECK (revision>=1),
+  status TEXT NOT NULL CHECK (status IN ('active','won','truce','lost','retreated','stalemate')),
+  model_json TEXT NOT NULL CHECK (char_length(model_json) BETWEEN 1 AND 10000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ,
+  CHECK ((status='active' AND completed_at IS NULL) OR (status<>'active' AND completed_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_city_encounter_active ON city_encounters(owner_character_id,owner_generation) WHERE status='active';
+CREATE INDEX IF NOT EXISTS ix_city_encounter_history ON city_encounters(owner_character_id,owner_generation,created_at DESC,id DESC);
+
+-- Wave 6: autonomous agent wakeup events, HMAC webhooks, and City 1.5 street-intel claims.
+CREATE TABLE IF NOT EXISTS agent_webhooks (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  url TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  signing_secret TEXT NOT NULL,
+  topics_json TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_agent_webhooks_account ON agent_webhooks(account_id, active);
+
+CREATE TABLE IF NOT EXISTS agent_wakeup_events (
+  id TEXT PRIMARY KEY,
+  account_id TEXT,
+  topic TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_agent_wakeup_events_at ON agent_wakeup_events(created_at, id);
+
+CREATE TABLE IF NOT EXISTS city_intel_claims (
+  account_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, source_id)
+);

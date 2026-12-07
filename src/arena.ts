@@ -132,11 +132,44 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
 
 export async function arenaBoard(pool: DbPool, opts: DomainValue) {
   const baseUrl = opts?.baseUrl || '';
-  const [leaderboard, economy] = await Promise.all([agentLeaderboard(pool, 25), agentEconomyStats(pool)]);
+  const [rawLeaderboard, economy] = await Promise.all([agentLeaderboard(pool, 25), agentEconomyStats(pool)]);
+  const velocityRows = await pool.query(
+    `SELECT c.name, c.respect, c.created_at
+       FROM characters c
+       JOIN account_persistent p ON p.account_id = c.account_id
+      WHERE c.alive AND p.agent_flag = true`,
+  );
+  const velByName = new Map();
+  const nowMs = Date.now();
+  for (const r of velocityRows.rows) {
+    const createdMs = r.created_at ? new Date(r.created_at).getTime() : nowMs;
+    const ageHours = Math.max(1, Math.round(Math.max(0, nowMs - createdMs) / 3600000));
+    const respectPerHour = Math.round(Number(r.respect || 0) / ageHours);
+    const efficiencyTier = respectPerHour >= 500 ? 'Apex'
+      : respectPerHour >= 150 ? 'High'
+      : respectPerHour >= 40 ? 'Steady'
+      : 'Warmup';
+    velByName.set(r.name, { ageHours, respectPerHour, efficiencyTier });
+  }
+  const leaderboard = rawLeaderboard.map((entry: DomainValue) => {
+    const vel = velByName.get(entry.name) || { ageHours: 1, respectPerHour: 0, efficiencyTier: 'Warmup' };
+    return {
+      ...entry,
+      ageHours: vel.ageHours,
+      respectPerHour: vel.respectPerHour,
+      efficiencyTier: vel.efficiencyTier,
+    };
+  });
+  const strategyLeagues = {
+    total: 0,
+    active: 0,
+    recent: [],
+  };
   const activity = await agentActivityWire(pool, 15);
   return {
     economy,
     leaderboard,
+    strategyLeagues,
     activity,
     links: {
       quickstart: `${baseUrl}/agents`,

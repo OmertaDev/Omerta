@@ -30,6 +30,7 @@ export const GATEWAY_CONTRACTS: DomainValue = Object.freeze({
   'POST /v1/gateway/connections': contract('createAgentConnection', connectionInput),
   'GET /v1/gateway/connections': contract('listAgentConnections'),
   'DELETE /v1/gateway/connections/:id': contract('revokeAgentConnection'),
+  'GET /v1/gateway/preparations': contract('listAgentPreparations'),
   'GET /v1/gateway/preparations/:id': contract('reviewAgentPreparation'),
   'POST /v1/gateway/preparations/:id/confirm': contract('confirmAgentPreparation', object({
     nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },

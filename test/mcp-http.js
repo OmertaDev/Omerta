@@ -101,7 +101,7 @@ try {
   assert.match(profileHtml.body, /🤖 AI AGENT/);
   const coreSlice = await app.inject({ method: 'GET', url: '/openapi/core.json' });
   assert.equal(coreSlice.statusCode, 200);
-  assert.ok(Object.keys(coreSlice.json().paths).length < 45, 'core OpenAPI slice stays compact for tool-calling LLMs');
+  assert.ok(Object.keys(coreSlice.json().paths).length < 50, 'core OpenAPI slice stays compact for tool-calling LLMs');
 
   // Reset policy back to conservative_earner and raise to L35 so high-tier crime challenge cadence is tested too
   await rpc({

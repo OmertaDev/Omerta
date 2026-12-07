@@ -77,6 +77,11 @@
         <p id="approval-result" role="status" aria-live="polite"></p>
       </section>
       <div>
+        <section id="inbox-section" aria-labelledby="inbox-heading" hidden>
+          <p class="eyebrow">Awaiting your approval</p>
+          <h2 id="inbox-heading">Pending proposals</h2>
+          <div id="preparations-inbox"></div>
+        </section>
         <section aria-labelledby="connections-heading">
           <div class="row"><h2 id="connections-heading">Your connections</h2><button id="refresh" type="button" class="secondary">Refresh</button></div>
           <div id="connections"></div>
@@ -97,7 +102,7 @@
             <label for="connection-label">Connection name</label>
             <input id="connection-label" name="label" type="text" value="Muse Consigliere" maxlength="80" required>
             <fieldset><legend>Read access</legend><div id="read-scopes"></div></fieldset>
-            <details><summary>Optional proposal permissions</summary><div id="prepare-scopes"></div></details>
+            <details open><summary>Optional proposal permissions</summary><div id="prepare-scopes"></div></details>
             <button type="submit" id="create-connection">Create access token</button>
           </form>
           <div id="token-result" class="notice" hidden>
