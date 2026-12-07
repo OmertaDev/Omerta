@@ -1,9 +1,9 @@
 // Executable delegation, scope, replay and confirmation boundary regressions.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { makeDb } from '../src/db.js';
-import { createGatewaySecurity, DEFAULT_SCOPES, SCOPES, object } from '../src/gateway/security.js';
-import { createAgentGateway } from '../src/gateway/service.js';
+import { makeDb } from '../src/db.ts';
+import { createGatewaySecurity, DEFAULT_SCOPES, SCOPES, object } from '../src/gateway/security.ts';
+import { createAgentGateway } from '../src/gateway/service.ts';
 
 assert(!process.env.DATABASE_URL, 'Use isolated memory mode for this suite.');
 const pool = await makeDb();

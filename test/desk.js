@@ -18,15 +18,15 @@ import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { buildServer } from './server-fixture.js';
-import { BAND, DESK, DESK_AUCTION, DESK_RECYCLE_REASON, recyclesToDesk, auctionPriceAt, freshWindowMs } from '../src/rules.js';
+import { BAND, DESK, DESK_AUCTION, DESK_RECYCLE_REASON, recyclesToDesk, auctionPriceAt, freshWindowMs } from '../src/rules.ts';
 // the sink day is sized so the FLOAT CAP is the binding bound (not what came home) — read off
 // the lever, so a re-denomination cannot leave this block asserting the wrong bound
 const BIG_SINK = DESK_AUCTION.FLOAT_CAP_MIN_OMR * 3;
-import { ledger } from '../src/game.js';
-import { earlySurcharge } from '../src/tax.js';
-import * as Desk from '../src/desk.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runVigInvariants } from '../src/vig.js';
+import { ledger } from '../src/game.ts';
+import { earlySurcharge } from '../src/tax.ts';
+import * as Desk from '../src/desk.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runVigInvariants } from '../src/vig.ts';
 
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
 const round8 = (n) => Math.round(n * 1e8) / 1e8;
@@ -220,7 +220,7 @@ assert.equal(board.band.anchorEthPerOmr, null,
 // `alertDrift`, latched, like the WAL archiver and the bond-oracle keeper. A source tripwire rather
 // than a driven tick (the worker's loop is not unit-drivable), labelled as one — and it catches the
 // realistic regression, which is renaming a reason here and orphaning the watchdog silently.
-const workerSrc = await readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
+const workerSrc = await readFile(new URL('../src/worker.ts', import.meta.url), 'utf8');
 for (const reason of ['no_price', 'stale_price']) {
   assert(workerSrc.includes(`'${reason}'`),
     `the worker must alarm on ${reason} — a dark desk that only logs is the failure the archiver watchdog exists for`);
@@ -541,7 +541,7 @@ console.log('✓ bought inventory goes back up for sale — the desk is a rental
 // whatever earlier blocks printed — a premium computed against uncontrolled history is a test that
 // passes by luck.
 {
-  const { DESK_SURGE } = await import('../src/rules.js');
+  const { DESK_SURGE } = await import('../src/rules.ts');
   await pool.query('DELETE FROM vig_buyback');
 
   // a THIN window is not euphoria: two prints at a huge premium still read surge 1 — a single print

@@ -2,7 +2,7 @@
 // against the first draft; the retained pre-fix log records that execution.
 import assert from 'node:assert/strict';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, parseUnits } from 'viem';
-import { verifiedBuyback, bookConfirmedLiquidityAction, bookConfirmedLiquidityBuyback } from '../src/liquidityaccounting.js';
+import { verifiedBuyback, bookConfirmedLiquidityAction, bookConfirmedLiquidityBuyback } from '../src/liquidityaccounting.ts';
 
 const ABI = parseAbi([
   'event BuybackExecuted(uint256 indexed sequence,uint8 indexed stream,uint256 ethSpent,uint256 omrBought,uint256 primaryAmount,uint256 secondaryAmount,address primaryRecipient,address secondaryRecipient)',

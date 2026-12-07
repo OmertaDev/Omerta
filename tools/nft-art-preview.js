@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Self-contained local review sheet; all samples are fictional, no account data is read.
 import fs from 'node:fs';
-import { portraitSvg, portraitStateOf } from '../src/portrait.js';
-import { portraitArtwork } from '../src/nft-art.js';
-import { deedPlateSvg } from '../src/deeds.js';
-import { DISTRICTS } from '../src/rules.js';
+import { portraitSvg, portraitStateOf } from '../src/portrait.ts';
+import { portraitArtwork } from '../src/nft-art.ts';
+import { deedPlateSvg } from '../src/deeds.ts';
+import { DISTRICTS } from '../src/rules.ts';
 
 const out = new URL('../output/nft-art/', import.meta.url);
 fs.mkdirSync(out, { recursive: true });

@@ -18,7 +18,7 @@
 // the measured server figure is also in requests — but a heavy board is invisible here.
 import { chromium } from 'playwright-core';
 import { existsSync, readdirSync } from 'node:fs';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 
 // the browser is resolved by tools/mobile.js's finder, imported rather than re-written: this
 // environment keeps its Chromium under PLAYWRIGHT_BROWSERS_PATH rather than the default cache, and a

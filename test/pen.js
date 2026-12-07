@@ -9,10 +9,10 @@ process.env.PEN_YARD_EVENT = 'quiet'; // baseline: no yard incident perturbs the
 process.env.PEN_SHANK_CD_MS = '1';    // TEST-ONLY: shrink the per-attacker shank cooldown (SEARCH_MS precedent) — a dedicated block below restores it to assert the gate
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { PEN, NPC_HITMEN, yardEventOf, yardCharacterOf, dayOf, MASTERY, penSafe } from '../src/rules.js';
-import { sweepStaleBreaks } from '../src/pen.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { recordPlayerIntel, readPlayerIntel } from '../src/playerintel.js';
+import { PEN, NPC_HITMEN, yardEventOf, yardCharacterOf, dayOf, MASTERY, penSafe } from '../src/rules.ts';
+import { sweepStaleBreaks } from '../src/pen.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { recordPlayerIntel, readPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -598,7 +598,7 @@ assert(blockDays / 300 < 0.25, `hard-block days (lockdown/toss) are diluted belo
 // must-kill man his own people are meant to be able to collect. pg-mem's setup here doesn't wire a crew
 // into the pen, so this is a labelled source tripwire: both gates carry the !isWanted(victim) exception.
 {
-  const penSrc = _readSrc(new URL('../src/pen.js', import.meta.url), 'utf8');
+  const penSrc = _readSrc(new URL('../src/pen.ts', import.meta.url), 'utf8');
   const fam = /gangId === h\.owned\.gangId && !h\.victimAcct\.rat && !isWanted\(victim\)/.test(penSrc);
   const crew = /crewId === h\.owned\.crewId && !h\.victimAcct\.rat && !isWanted\(victim\)/.test(penSrc);
   assert(fam, 'the shank FAMILY omertà gate voids for a WANTED target (!isWanted(victim))');

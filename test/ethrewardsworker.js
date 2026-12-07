@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {createEthRewardsWorker,ethRewardsWorkerConfig} from '../src/ethrewardsworker.js';
+import {createEthRewardsWorker,ethRewardsWorkerConfig} from '../src/ethrewardsworker.ts';
 const source=JSON.parse(fs.readFileSync('test/fixtures/eth-upkeep-disabled.json'));
 const manifest={...source,ethAutomation:{enabled:true,productionEnabled:true}},bytes=m=>Buffer.from(JSON.stringify(m));
 const sha=data=>createHash('sha256').update(data).digest('hex');
@@ -57,6 +57,6 @@ await test('start is idempotent and logging emits bounded state transitions',asy
   const h=harness({enabled:()=>true});h.worker.start();h.worker.start();await Promise.resolve();await Promise.resolve();assert.equal(h.counts.schedules,1);await h.worker.tick();assert.equal(h.reports.length,1);h.worker.stop();
 });
 await test('existing worker registers ETH before unrelated watcher startup RPC',async()=>{
-  const text=fs.readFileSync('src/worker.js','utf8'),start=text.indexOf('  startEthRewardsWorker(pool);'),rpc=text.indexOf('else source = await makeViemSource();');assert(start>0&&rpc>start);assert(text.includes("import { startEthRewardsWorker } from './ethrewardsworker.js';"));
+  const text=fs.readFileSync('src/worker.ts','utf8'),start=text.indexOf('  startEthRewardsWorker(pool);'),rpc=text.indexOf('else source = await makeViemSource();');assert(start>0&&rpc>start);assert(text.includes("import { startEthRewardsWorker } from './ethrewardsworker.ts';"));
 });
 console.log(JSON.stringify({pass:true,groups,syntheticOnly:true,productionWrites:false,productionSigning:false}));

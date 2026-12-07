@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { toFunctionSelector } from 'viem';
-import { makeLiquidityKeeperClients } from '../src/liquiditykeeper.js';
+import { makeLiquidityKeeperClients } from '../src/liquiditykeeper.ts';
 let failed = 0, succeeded = 0;
 let secondAvailable=true,secondChain='0x1237';
 const methods=[];
@@ -36,8 +36,8 @@ try {
   console.log('PASS failed primary RPC falls back to the next endpoint without creating a signer');
   process.env.CHAIN_ID='4663';process.env.CHAIN_RPC_URL=rpcUrls[0];
   process.env.OMERTA_FEES_ADDRESS='0x1111111111111111111111111111111111111111';
-  const {makeViemSource}=await import('../src/watcher.js');
-  const {assertChainId}=await import('../src/chain.js');
+  const {makeViemSource}=await import('../src/watcher.ts');
+  const {assertChainId}=await import('../src/chain.ts');
   assert.equal(await assertChainId({publicClient:clients.publicClient}),4663);
   const source=await makeViemSource({publicClient:clients.publicClient});
   assert.equal(await source.head(),100n);assert.deepEqual(await source.feeLogs(0,100),[]);

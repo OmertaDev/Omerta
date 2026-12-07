@@ -11,11 +11,11 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
 import { fundExchange, payFamilyYield, fundFamilyYield, exchangePool, familyYieldPool,
-  runExchangeInvariants } from '../src/exchange.js';
-import { EXCHANGE, FAMILY_YIELD } from '../src/rules.js';
-import * as Treasury from '../src/treasury.js';
+  runExchangeInvariants } from '../src/exchange.ts';
+import { EXCHANGE, FAMILY_YIELD } from '../src/rules.ts';
+import * as Treasury from '../src/treasury.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -382,7 +382,7 @@ await pool.query('UPDATE gangs SET season_tribute=5000000 WHERE id=$1', [gid]);
 // $OMR sits stranded — and NOTHING alarms, because both pools are inside `omrBuckets` and
 // conservation stays exact the whole time it is unreachable.
 {
-  const { mergeLegacyPools, runBuyback } = await import('../src/worker.js');
+  const { mergeLegacyPools, runBuyback } = await import('../src/worker.ts');
   await pool.query('UPDATE stake_pool SET balance=40 WHERE id=1');
   await pool.query('UPDATE rwa_dividend_pool SET pool=10 WHERE id=1');
   sqlOmr += 50;
@@ -535,11 +535,11 @@ await pool.query('UPDATE gangs SET season_tribute=5000000 WHERE id=$1', [gid]);
 }
 
 { // Dynamic window rate, Family $OMR stipend, refillEventFund, and inbound $OMR deposit watcher
-  const { windowRateOf } = await import('../src/exchange.js');
-  const { refillEventFund } = await import('../src/worker.js');
-  const { recordOmrDeposit } = await import('../src/chain.js');
-  const { syncOmrDepositEvents } = await import('../src/watcher.js');
-  const { runVigInvariants } = await import('../src/vig.js');
+  const { windowRateOf } = await import('../src/exchange.ts');
+  const { refillEventFund } = await import('../src/worker.ts');
+  const { recordOmrDeposit } = await import('../src/chain.ts');
+  const { syncOmrDepositEvents } = await import('../src/watcher.ts');
+  const { runVigInvariants } = await import('../src/vig.ts');
 
   assert.equal(windowRateOf(500000), EXCHANGE.RATE, 'window rate stays at floor below DYNAMIC_ABOVE');
   assert.equal(windowRateOf(2000000), EXCHANGE.RATE + 400, 'window rate scales smoothly above DYNAMIC_ABOVE');

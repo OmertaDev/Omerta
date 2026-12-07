@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { makeDb } from '../src/db.js';
-import { loadOwned, withCharacter } from '../src/game.js';
-import { accrue } from '../src/accrual.js';
-import { deedBoard, collectCorner } from '../src/deeds.js';
-import { RACKETS, PACING } from '../src/rules.js';
+import { makeDb } from '../src/db.ts';
+import { loadOwned, withCharacter } from '../src/game.ts';
+import { accrue } from '../src/accrual.ts';
+import { deedBoard, collectCorner } from '../src/deeds.ts';
+import { RACKETS, PACING } from '../src/rules.ts';
 
 const pool = await makeDb();
 try {
@@ -25,14 +25,14 @@ try {
   assert.equal(lowBoard.corner.cornerMinLvl, 25);
   await assert.rejects(withCharacter(pool, accountId, (ch, client, h) => collectCorner(ch, client, h)),
     error => error.code === 'rookie');
-  assert.equal((await pool.query('SELECT COUNT(*) n FROM street_deed_benefit_eligibility')).rows[0].n, 0);
+  assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM street_deed_benefit_eligibility')).rows[0].n), 0);
   await pool.query('UPDATE characters SET respect=$2 WHERE id=$1', [id, PACING.LEVEL_DIVISOR * 24 ** 2]);
   assert.equal((await deedBoard(await character(), pool)).corner.owed, 0,
     'first eligible read excludes the entire pre-25 ownership interval');
-  assert.equal((await pool.query('SELECT COUNT(*) n FROM street_deed_benefit_eligibility')).rows[0].n, 0,
+  assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM street_deed_benefit_eligibility')).rows[0].n), 0,
     'read-only boards never initialize benefit clocks');
   await withCharacter(pool, accountId, async () => ({ ok: true }));
-  assert.equal((await pool.query('SELECT COUNT(*) n FROM street_deed_benefit_eligibility')).rows[0].n, 1,
+  assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM street_deed_benefit_eligibility')).rows[0].n), 1,
     'successful character persistence records the life eligibility clock');
   await pool.query('UPDATE street_deed_benefit_eligibility SET eligible_at=$2 WHERE character_id=$1',
     [id, new Date(now - 7200000)]);

@@ -1,5 +1,5 @@
 // ── THE COMMUNITY EARMARK + THE FAMILY BUYBACK — Phase 1 of the treasury→family split ────────────
-// (`omerta-treasury-to-family-design.md` §4/§8; `src/community.js`.)
+// (`omerta-treasury-to-family-design.md` §4/§8; `src/community.ts`.)
 //
 // The assertions aim at the five ways this could go wrong, not the happy path:
 //
@@ -29,15 +29,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { buildServer } from './server-fixture.js';
-import { SELL_TAX } from '../src/rules.js';
-import * as Community from '../src/community.js';
-import { recordFeePayment } from '../src/fees.js';
-import { recordStorePurchase } from '../src/store.js';
-import { recordSellTax, recordHarvestFee } from '../src/treasury.js';
-import { recordPolFees } from '../src/desk.js';
-import { runRouterInvariants, routerBoard } from '../src/router.js';
-import { runExchangeInvariants } from '../src/exchange.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { SELL_TAX } from '../src/rules.ts';
+import * as Community from '../src/community.ts';
+import { recordFeePayment } from '../src/fees.ts';
+import { recordStorePurchase } from '../src/store.ts';
+import { recordSellTax, recordHarvestFee } from '../src/treasury.ts';
+import { recordPolFees } from '../src/desk.ts';
+import { runRouterInvariants, routerBoard } from '../src/router.ts';
+import { runExchangeInvariants } from '../src/exchange.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
 const app = await buildServer();
@@ -283,7 +283,7 @@ process.env.POL_FEES_VIG_BPS = '2500';
   const load = (env) => {
     try {
       execFileSync(process.execPath, ['--input-type=module', '-e',
-        "await import('./src/rules.js');"], { env: { ...process.env, ...env }, stdio: 'pipe', cwd: process.cwd() });
+        "await import('./src/rules.ts');"], { env: { ...process.env, ...env }, stdio: 'pipe', cwd: process.cwd() });
       return { ok: true };
     } catch (e) { return { ok: false, err: String(e.stderr || e) }; }
   };
@@ -332,7 +332,7 @@ process.env.POL_FEES_VIG_BPS = '2500';
 // The invariant that nobody reads is the §10.4-alarm-into-an-unread-log failure mode, so the
 // worker's nightly block must run the family-buyback runner AND route a red result into alertDrift.
 {
-  const src = fs.readFileSync('src/worker.js', 'utf8');
+  const src = fs.readFileSync('src/worker.ts', 'utf8');
   assert(/runFamilyBuybackInvariants/.test(src), 'the worker runs the family-buyback invariants nightly');
   assert(/familybuyback/.test(src), '...and routes a red result into alertDrift under its own label');
 }

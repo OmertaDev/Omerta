@@ -121,8 +121,8 @@ try {
     version = String((await control.query('SHOW server_version')).rows[0].server_version);
   } else delete process.env.DATABASE_URL;
   ({ buildServer } = await import('./server-fixture.js'));
-  G = await import('../src/game.js');
-  ({ dayOf } = await import('../src/rules.js'));
+  G = await import('../src/game.ts');
+  ({ dayOf } = await import('../src/rules.ts'));
   app = await buildServer(); pool = app.pool;
 
   // Same economically meaningful events at the same times; only one account

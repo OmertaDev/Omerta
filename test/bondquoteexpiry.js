@@ -2,10 +2,9 @@
 // No live RPC, signing key, transaction broadcast or production database is used.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { newDb } from 'pg-mem';
 import { keccak256 } from 'viem';
-import { releaseExpiredBondQuotes } from '../src/bondquoteexpiry.js';
-import { columnMigrations } from '../src/db.js';
+import { releaseExpiredBondQuotes } from '../src/bondquoteexpiry.ts';
+import { columnMigrations, createPglitePool } from '../src/db.ts';
 
 const address = (n) => `0x${n.toString(16).padStart(40, '0')}`;
 const CODE = '0x60006000', HASH = `0x${'ab'.repeat(32)}`, OTHER_HASH = `0x${'cd'.repeat(32)}`;
@@ -17,9 +16,7 @@ let passed = 0;
 const check = async (name, fn) => { await fn(); passed++; console.log(`PASS ${name}`); };
 
 async function fixture({ count = 1 } = {}) {
-  const db = newDb();
-  const { Pool } = db.adapters.createPg();
-  const pool = new Pool();
+  const pool = await createPglitePool();
   await pool.query('CREATE TABLE bond_reserve(id INT PRIMARY KEY,capacity_omr NUMERIC,committed_omr NUMERIC)');
   await pool.query('CREATE TABLE bonds(nonce BIGINT PRIMARY KEY)');
   await pool.query(quoteTable);

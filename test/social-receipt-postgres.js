@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import pg from 'pg';
 import { installLegacySocialReceiptGuard, migrateSocialProofReceipts,
-  verifyLegacySocialReceiptGuard } from '../src/db.js';
-import { normalizeLegacySocialPostProof, normalizeSocialPostProof } from '../src/socialproof.js';
+  verifyLegacySocialReceiptGuard } from '../src/db.ts';
+import { normalizeLegacySocialPostProof, normalizeSocialPostProof } from '../src/socialproof.ts';
 
 const raw = process.env.SOCIAL_RECEIPT_TEST_DATABASE_URL;
 assert(raw, 'Set SOCIAL_RECEIPT_TEST_DATABASE_URL to an explicit disposable PostgreSQL database');

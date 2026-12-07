@@ -1654,7 +1654,7 @@
           toggleKeysDialog(true);
           return;
         }
-        if (chordAt && now - chordAt < 900) {
+        if (chordAt && now - chordAt < 2500) {
           chordAt = 0;
           const dest = CHORD_ROUTES[lower];
           if (dest) {

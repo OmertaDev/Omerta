@@ -5,9 +5,9 @@
 // filtering uses stored observations, live status stays private, and the whole thing moves no value.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { DISCOVERY } from '../src/rules.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { DISCOVERY } from '../src/rules.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -136,7 +136,7 @@ assert.equal(has(b.newcomers, 'Ghost Res'), false, 'residents excluded here too'
 // ════════════ STEP TWO — online presence + recruiting crews ════════════
 // `discoveryBoard` takes an onlineIds set from the route (the WS registry). The suite drives the
 // board directly through the module to exercise presence + the crews list.
-import { discoveryBoard } from '../src/discovery.js';
+import { discoveryBoard } from '../src/discovery.ts';
 const acctOfId = async (id) => (await pool.query('SELECT account_id a FROM characters WHERE id=$1', [id])).rows[0].a;
 
 // Socket presence supplies no intel, even for a known player.

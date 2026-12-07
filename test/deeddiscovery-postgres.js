@@ -1,11 +1,11 @@
-import { deedBuildingById } from '../src/deedbuildings.js';
+import { deedBuildingById } from '../src/deedbuildings.ts';
 // Real PostgreSQL proofs for earned primary issuance. Only disposable loopback schemas are used.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import pg from 'pg';
-import { claimDeed } from '../src/deeds.js';
-import { investigateDeed, deedDiscoveryBoard, deedInvestigationRoute } from '../src/deeddiscovery.js';
+import { claimDeed } from '../src/deeds.ts';
+import { investigateDeed, deedDiscoveryBoard, deedInvestigationRoute } from '../src/deeddiscovery.ts';
 
 assert(process.env.COORDINATION_TEST_DATABASE_URL, 'Set a disposable COORDINATION_TEST_DATABASE_URL');
 const endpoint = new URL(process.env.COORDINATION_TEST_DATABASE_URL);

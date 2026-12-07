@@ -13,7 +13,7 @@
 // those three questions.
 //
 // Run: node tools/bond-dials.js        (pure arithmetic — no server, no DB, no chain)
-import { BONDS, SELL_TAX } from '../src/rules.js';
+import { BONDS, SELL_TAX } from '../src/rules.ts';
 
 const SUPPLY = 100_000_000;          // OMR.SUPPLY — the founding mint, and the yardstick for "how much is a lot"
 const LP_FEE = 0.003;                // Uniswap V2, each leg

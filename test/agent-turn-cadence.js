@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { checkRateLimit } from '../src/ratelimit.js';
+import { checkRateLimit } from '../src/ratelimit.ts';
 
 const accountId = randomUUID();
 const read = { accountId, agent: true, path: '/v1/agent/turn', turnObservation: true };

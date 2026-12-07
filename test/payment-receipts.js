@@ -1,21 +1,24 @@
 import assert from 'node:assert/strict';
-import { newDb } from 'pg-mem';
-import { queuePaymentReceipt, sweepPaymentReceipts } from '../src/payment-receipts.js';
+import { createPglitePool } from '../src/db.ts';
+import { queuePaymentReceipt, sweepPaymentReceipts } from '../src/payment-receipts.ts';
 
-// pg-mem does not implement transaction rollback. Its snapshot API models an
-// aborted transaction for this isolated queue test; live callers use PostgreSQL.
-const mem = newDb();
-mem.public.none(`CREATE TABLE account_persistent (account_id TEXT PRIMARY KEY, email TEXT, email_verified BOOLEAN, digest_optin BOOLEAN);
+const pool = await createPglitePool();
+await pool.query(`CREATE TABLE account_persistent (account_id TEXT PRIMARY KEY, email TEXT, email_verified BOOLEAN, digest_optin BOOLEAN);
 CREATE TABLE payment_receipts (id TEXT PRIMARY KEY, account_id TEXT, email TEXT, kind TEXT, amount NUMERIC, duration_seconds INT,
   created_at TIMESTAMPTZ DEFAULT now(), next_attempt_at TIMESTAMPTZ DEFAULT now(), attempts INT DEFAULT 0,
   first_attempt_at TIMESTAMPTZ, abandoned_at TIMESTAMPTZ, claimed_until TIMESTAMPTZ, lease_id TEXT, sent_at TIMESTAMPTZ);`);
-const { Pool } = mem.adapters.createPg();
-const pool = new Pool();
 await pool.query(`INSERT INTO account_persistent VALUES ('verified','buyer@example.test',true,false), ('unverified','unchecked@example.test',false,true), ('none',NULL,false,false)`);
 const purchase = { kind: 'made', amount: 120, durationSeconds: 30 * 86400 };
-const snapshot = mem.backup();
-await queuePaymentReceipt(pool, 'verified', { ...purchase, receiptId: 'rolled-back' });
-snapshot.restore();
+{
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await queuePaymentReceipt(client, 'verified', { ...purchase, receiptId: 'rolled-back' });
+    await client.query('ROLLBACK');
+  } finally {
+    client.release();
+  }
+}
 const sent = [];
 const send = async (message) => { sent.push(message); return true; };
 assert.equal(await sweepPaymentReceipts(pool, { send }), 0, 'aborted purchase leaves no deliverable receipt');

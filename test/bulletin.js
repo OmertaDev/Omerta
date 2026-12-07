@@ -6,8 +6,8 @@
 process.env.BULLETIN_THEME = 'boxing'; // metric boxing_wins, target 3 — set BEFORE the server boots
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { bulletinOf, BULLETIN } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { bulletinOf, BULLETIN } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;

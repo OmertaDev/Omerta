@@ -11,9 +11,12 @@
 // This is the test/migrate.js DISPOSITION guard applied to config instead of tables.
 import assert from 'node:assert';
 import fs from 'node:fs';
-import { parse } from 'acorn';
-import * as Preflight from '../src/preflight.js';
+import { stripTypeScriptTypes } from 'node:module';
+import { parse as acornParse } from 'acorn';
+import * as Preflight from '../src/preflight.ts';
 import { walkSrc } from './lib/srcfiles.js';
+
+const parse = (src, opts) => acornParse(stripTypeScriptTypes(src), opts);
 
 const { preflight, isHardened, CLASSIFIED, TEST_ONLY_ENV, REQUIRED_ENV, EXPLICIT_ENV } = Preflight;
 assert.equal(typeof Preflight.normalizeRwaReviewerConfig, 'function',
@@ -115,7 +118,7 @@ function injectedLiquidityEnvReads(consumerText, callerText) {
   const production = exported(caller, 'runLiquidityAutomationCycle');
   assert(production, 'missing production liquidity automation caller');
   const imported = new Map(caller.body.filter(n => n.type === 'ImportDeclaration'
-    && n.source.value === './liquiditykeeper.js').flatMap(n => n.specifiers
+    && n.source.value === './liquiditykeeper.ts').flatMap(n => n.specifiers
     .filter(s => s.type === 'ImportSpecifier').map(s => [s.imported.name, s.local.name])));
   assert(names.every(name => imported.has(name)), 'production caller must import both admitted consumers');
   const importedNames = new Set(names.map(name => imported.get(name)));
@@ -164,7 +167,7 @@ function injectedLiquidityEnvReads(consumerText, callerText) {
     const env = { OBJECT_ONLY: true }; env.OBJECT_ONLY;
   `;
   const caller = `
-    import { liquidityKeeperConfig, makeLiquidityKeeperClients } from './liquiditykeeper.js';
+    import { liquidityKeeperConfig, makeLiquidityKeeperClients } from './liquiditykeeper.ts';
     export function runLiquidityAutomationCycle() {
       const config = liquidityKeeperConfig();
       return makeLiquidityKeeperClients(config, { signing: true });
@@ -186,7 +189,7 @@ function injectedLiquidityEnvReads(consumerText, callerText) {
     ['escaped alias', consumer.replace('return (()', 'const alias = env; return (()'), caller],
     ['overridden caller', consumer, caller.replace('signing: true', 'signing: true, env: {}')],
     ['caller spread', consumer, caller.replace('signing: true', '...overrides, signing: true')],
-    ['wrong import', consumer, caller.replace('./liquiditykeeper.js', './fake.js')],
+    ['wrong import', consumer, caller.replace('./liquiditykeeper.ts', './fake.ts')],
     ['call removed', consumer, caller.replace('const config = liquidityKeeperConfig();', 'const config = {}; // liquidityKeeperConfig();')],
   ]) assert.throws(() => injectedLiquidityEnvReads(changedConsumer, changedCaller), undefined, label);
 }
@@ -231,18 +234,18 @@ const used = new Set();
 // handed, and its prose mentions `process.env.X` generically, which the scanner would take literally
 // Walked RECURSIVELY via the shared helper — a flat listing of src/ stops seeing a file the moment
 // it moves into a subdirectory, which is the exact drift this detector exists to catch.
-for (const f of walkSrc('src', { exclude: ['src/preflight.js'] }))
+for (const f of walkSrc('src', { exclude: ['src/preflight.ts'] }))
   for (const m of fs.readFileSync(f, 'utf8').matchAll(/process\.env\.([A-Z_0-9]+)/g)) used.add(m[1]);
-for (const key of injectedLiquidityEnvReads(fs.readFileSync('src/liquiditykeeper.js', 'utf8'),
-  fs.readFileSync('src/liquidityautomation.js', 'utf8'))) used.add(key);
-const stakingEnvSource = fs.readFileSync('src/ethstaking.js', 'utf8');
+for (const key of injectedLiquidityEnvReads(fs.readFileSync('src/liquiditykeeper.ts', 'utf8'),
+  fs.readFileSync('src/liquidityautomation.ts', 'utf8'))) used.add(key);
+const stakingEnvSource = fs.readFileSync('src/ethstaking.ts', 'utf8');
 for (const key of injectedEthStakingEnvReads(stakingEnvSource)) used.add(key);
 assert(injectedEthStakingEnvReads(stakingEnvSource.replace('env.ETH_STAKING_UI_ENABLED', 'env.NEW_UNCLASSIFIED_STAKING')).includes('NEW_UNCLASSIFIED_STAKING'));
 assert.throws(() => injectedEthStakingEnvReads(stakingEnvSource.replace('env.ETH_STAKING_UI_ENABLED', 'env[dynamicKey]')), /literal property/);
 
 // This one switch is consumed by the classifier itself. Admit only a real read
 // from its unmodified process.env default, never the required-field declarations.
-const preflightTree = parse(fs.readFileSync('src/preflight.js', 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
+const preflightTree = parse(fs.readFileSync('src/preflight.ts', 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
 const preflightFunction = preflightTree.body.find(n => n.type === 'ExportNamedDeclaration' && n.declaration?.id?.name === 'preflight').declaration;
 const defaultEnv = preflightFunction.params[0];
 assert.equal(defaultEnv.type, 'AssignmentPattern');
@@ -465,10 +468,10 @@ assert(preflight({ ...GOOD, RENDER: undefined, TRUST_PROXY: 'off' }).warnings.so
 // RESPAWN is a repeatable consumable, so it keeps its $OMR rail — and therefore keeps the guard,
 // because its price is env-settable and can silently drift off the ETH fee it is meant to mirror.
 {
-  const vig = await import('../src/vig.js');
+  const vig = await import('../src/vig.ts');
   assert.equal(vig.PLEX_MINT_OMR, undefined,
     'PLEX_MINT_OMR is DELETED, not zeroed — a rail that merely sleeps is one env var from being live again');
-  assert(!/PLEX_MINT_OMR/.test(fs.readFileSync('src/preflight.js', 'utf8')),
+  assert(!/PLEX_MINT_OMR/.test(fs.readFileSync('src/preflight.ts', 'utf8')),
     '…and preflight has nothing to compare for the mint, because the mint has no second rail');
   assert(typeof vig.PLEX_RESPAWN_OMR === 'number' && vig.PLEX_RESPAWN_OMR > 0,
     'the respawn DOES have a $OMR rail — a consumable is not the bound, so "pay your rent in ISK" applies');
@@ -499,7 +502,7 @@ assert(preflight({ ...GOOD, RENDER: undefined, TRUST_PROXY: 'off' }).warnings.so
 // changes as well as when the guard breaks, which makes it a brittle test rather than a guard — and
 // it would then be demanding a table the founder has deliberately replaced.
 {
-  const { MINT_TRANCHES } = await import('../src/rules.js');
+  const { MINT_TRANCHES } = await import('../src/rules.ts');
   const waves = MINT_TRANCHES.map((t) => t.eth);
   for (const w of waves)
     assert.deepEqual(preflight({ ...GOOD, MINT_FEE_ETH: String(w) }).warnings.filter((x) => /OFF the published tranche/.test(x)), [],
@@ -523,10 +526,10 @@ assert(preflight({ ...GOOD, RENDER: undefined, TRUST_PROXY: 'off' }).warnings.so
 // for. This is the check that would have caught PLEX_PREMIUM_BPS being baked in at 1.2, where the
 // symptom was the guard firing on a legitimate lever move and the reflex fix was to widen it.
 {
-  const { MINT_TRANCHES, BONDS, SELL_TAX, STORE, PLEX_GENESIS_OMR_PER_ETH } = await import('../src/rules.js');
-  const vig = await import('../src/vig.js');
-  const pre = fs.readFileSync('src/preflight.js', 'utf8');
-  const vsrc = fs.readFileSync('src/vig.js', 'utf8');
+  const { MINT_TRANCHES, BONDS, SELL_TAX, STORE, PLEX_GENESIS_OMR_PER_ETH } = await import('../src/rules.ts');
+  const vig = await import('../src/vig.ts');
+  const pre = fs.readFileSync('src/preflight.ts', 'utf8');
+  const vsrc = fs.readFileSync('src/vig.ts', 'utf8');
   // preflight's restated default for an env var, read out of its source.
   const restated = (k) => Number((pre.match(new RegExp(`env\\.${k} \\?\\? ([0-9.]+)`)) || [])[1]);
   // vig.js keeps several of these module-private, so its own defaults come from source too.
@@ -586,7 +589,7 @@ assert(preflight({ ...GOOD, SELL_TAX_BPS: '700', SELL_TAX_DEV_BPS: '200', SELL_T
 assert(preflight({ ...GOOD, BOND_DISCOUNT_BPS: '900' }).warnings.some((w) => /subsidy on selling/.test(w)),
   'and equality is not good enough — a break-even flip still has the vest as a free option');
 {
-  const { BONDS, SELL_TAX } = await import('../src/rules.js');
+  const { BONDS, SELL_TAX } = await import('../src/rules.ts');
   assert.equal(BONDS.DISCOUNT_BPS, 800, "preflight's restated BOND_DISCOUNT_BPS default still matches the rules tail");
   assert.equal(SELL_TAX.BPS, 900, '…and SELL_TAX.BPS');
 }

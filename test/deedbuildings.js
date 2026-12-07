@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { newDb } from 'pg-mem';
+import { createPglitePool } from '../src/db.ts';
 import { DEED_BUILDINGS, buildingAtlas, buildingForDeed, ensureDeedBuildings,
-  nextDeedBuilding, reserveDeedBuilding } from '../src/deedbuildings.js';
+  nextDeedBuilding, reserveDeedBuilding } from '../src/deedbuildings.ts';
 
 assert.equal(DEED_BUILDINGS.length, 2500);
 assert.equal(new Set(DEED_BUILDINGS.map((building) => building.id)).size, 2500);
@@ -9,8 +9,8 @@ assert.equal(new Set(DEED_BUILDINGS.map((building) => `${building.x},${building.
   'every deed has a distinct physical footprint on the property atlas');
 assert(DEED_BUILDINGS.every((building) => building.width > 0 && building.height > 0
   && building.x + building.width <= 1200 && building.y + building.height <= 800));
-const mem = newDb();
-mem.public.none(`
+const pool = await createPglitePool();
+await pool.query(`
   CREATE TABLE street_deed_supply (id INT PRIMARY KEY,issued INT);
   INSERT INTO street_deed_supply VALUES (1,3);
   CREATE TABLE street_deeds (account_id TEXT PRIMARY KEY, name TEXT UNIQUE, district TEXT,
@@ -21,8 +21,6 @@ mem.public.none(`
     ('second','Beta','cathedral',NULL,'2026-01-01',NULL),
     ('third','Dock Road','docks',NULL,'2026-01-02','123');
 `);
-const { Pool } = mem.adapters.createPg();
-const pool = new Pool();
 try {
   assert.equal(await ensureDeedBuildings(pool), 3, 'legacy streets receive durable building identities');
   assert.equal(await ensureDeedBuildings(pool), 0, 'boot replay does not reshuffle buildings');

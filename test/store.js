@@ -12,23 +12,21 @@ process.env.ALLOW_MOD_REAL_REVENUE = 'on'; // QA: let the mod route drive the re
 import assert from 'node:assert';
 import { getAddress } from 'viem';
 import { buildServer } from './server-fixture.js';
-import { STORE } from '../src/rules.js';
-import { recordStorePurchase, reconcileStore, revenueStatus, benefactorLeaderboard } from '../src/store.js';
-import { PATRON, PASS, patronTierOf } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runVigInvariants } from '../src/vig.js';
+import { STORE } from '../src/rules.ts';
+import { recordStorePurchase, reconcileStore, revenueStatus, benefactorLeaderboard } from '../src/store.ts';
+import { PATRON, PASS, patronTierOf } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runVigInvariants } from '../src/vig.ts';
 
 // Boot upgrades existing Store tables with the same generated ALTERs used in production.
 {
   const { readFileSync } = await import('node:fs');
-  const { newDb } = await import('pg-mem');
-  const { migrateColumns } = await import('../src/db.js');
+  const { migrateColumns, createPglitePool } = await import('../src/db.ts');
   const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
     .match(/CREATE TABLE IF NOT EXISTS store_payments \([\s\S]*?\n\);/)[0];
-  const old = newDb();
-  old.public.none(schema.replace(/^.*revenue_split JSONB,.*$/m, ''));
-  old.public.none("INSERT INTO store_payments(nonce,sku,payer_address,amount_wei,tx_hash) VALUES (9,'revive_3','payer','19','original')");
-  const connection = new (old.adapters.createPg().Pool)();
+  const connection = await createPglitePool();
+  await connection.query(schema.replace(/^.*revenue_split JSONB,.*$/m, ''));
+  await connection.query("INSERT INTO store_payments(nonce,sku,payer_address,amount_wei,tx_hash) VALUES (9,'revive_3','payer','19','original')");
   assert.equal((await migrateColumns(connection, schema)).failed, 0);
   assert.equal((await migrateColumns(connection, schema)).failed, 0, 'schema migration is repeatable');
   const upgraded = (await connection.query('SELECT tx_hash,revenue_split FROM store_payments WHERE nonce=9')).rows[0];

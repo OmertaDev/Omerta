@@ -17,7 +17,7 @@ const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8'
 const sources = files(path.join(contracts, 'src', 'market-v2')).filter(p => p.endsWith('.sol'));
 const selected = [...sources, ...files(path.join(contracts, 'test', 'market-v2')),
   ...files(path.join(contracts, 'docs', 'market-v2')), path.join(contracts, 'foundry.toml'),
-  ...['src/marketv2keeper.js', 'src/marketv2solver.js', 'tools/market-v2-keeper.js', 'tools/market-v2-solver.js',
+  ...['src/marketv2keeper.ts', 'src/marketv2solver.ts', 'tools/market-v2-keeper.js', 'tools/market-v2-solver.js',
     'tools/market-v2-deployment-plan.js', 'tools/market-v2-review-manifest.js', 'tools/market-v2-static-triage.js', 'test/marketv2keeper.js',
     'test/marketv2solver.js', 'test/market-v2-deployment-plan.js'].map(p => path.join(root, p))];
 const artifacts = [];

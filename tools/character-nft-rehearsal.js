@@ -38,7 +38,7 @@ const report = { schemaVersion: 1, status: 'running', startedAt: new Date().toIS
   scope: 'disposable-local-anvil-and-pg-mem', liveTransactions: 0, chainId: 31337,
   sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', windowsHide: true }).stdout?.trim(),
   workingTree: spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8', windowsHide: true }).stdout?.trim() ? 'dirty' : 'clean',
-  sourceSha256: Object.fromEntries(['src/chain.js', 'src/fees.js', 'src/watcher.js', 'schema.sql',
+  sourceSha256: Object.fromEntries(['src/chain.ts', 'src/fees.ts', 'src/watcher.ts', 'schema.sql',
     'omerta-contracts/src/OmertaFees.sol', 'omerta-contracts/src/DynastyNFT.sol',
     'tools/character-nft-rehearsal.js'].map((file) => [file, createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex')])),
   checks: [], contracts: {} };
@@ -114,9 +114,9 @@ try {
     CHAIN_START_BLOCK: '0', VIG_BPS: '2500', OMERTA_FEES_ADDRESS: report.contracts.OmertaFees.address,
     DYNASTY_NFT_ADDRESS: report.contracts.DynastyNFT.address,
     VOUCHER_SIGNER_PK: '0x' + Buffer.from(signing.account.getHdKey().privateKey).toString('hex') });
-  const { buildServer } = await import('../src/server.js');
-  const { makeViemSource, syncFeeEvents, syncDynastyMintEvents, syncDynastyTransferEvents } = await import('../src/watcher.js');
-  const { generateInviteCode } = await import('../src/invites.js');
+  const { buildServer } = await import('../src/server.ts');
+  const { makeViemSource, syncFeeEvents, syncDynastyMintEvents, syncDynastyTransferEvents } = await import('../src/watcher.ts');
+  const { generateInviteCode } = await import('../src/invites.ts');
   app = await buildServer();
   const api = async (method, url, token, body) => {
     const response = await app.inject({ method, url, ...(body === undefined ? {} : { payload: body }),

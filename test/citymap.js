@@ -5,8 +5,8 @@
 // value.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import * as S from '../src/social/gangs.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import * as S from '../src/social/gangs.ts';
 
 const app = await buildServer();
 const pool = app.pool;

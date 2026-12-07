@@ -19,8 +19,8 @@ process.env.VOUCHER_SIGNER_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5
 process.env.CHAIN_ID = '46630';
 
 const { buildServer } = await import('./server-fixture.js');
-const { reimportItem, sweepReimports } = await import('../src/chain.js');
-const { nftTokenId, nftDecode, CARS, PORT, RARITY } = await import('../src/rules.js');
+const { reimportItem, sweepReimports } = await import('../src/chain.ts');
+const { nftTokenId, nftDecode, CARS, PORT, RARITY } = await import('../src/rules.ts');
 
 const app = await buildServer();
 const pool = app.pool;
@@ -153,7 +153,7 @@ assert.equal(row.minted_onchain, false, 'case 3: the waiting burn landed — the
 assert.equal(await txCount() - gBefore, 0, '§10.4-NEUTRAL: the whole gear flow writes ZERO ledger rows (set membership is ownership, not currency)');
 
 // ── 7. the operator's read: pending burns NAME their reason (GET /v1/mod/items/stranded) ──
-const { strandedItems } = await import('../src/chain.js');
+const { strandedItems } = await import('../src/chain.ts');
 const walletD = privateKeyToAccount('0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a');
 await reimportItem(pool, { ref: '0xstr:1', from: walletD.address, tokenId: carToken, amount: 1 }); // unlinked → pending
 await pool.query('UPDATE account_gear SET minted_onchain=false WHERE account_id=$1 AND gear_id=$2', [acctC, 'dice']);

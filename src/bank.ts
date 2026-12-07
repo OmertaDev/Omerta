@@ -1,0 +1,318 @@
+import type { DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
+// THE CITY LEG — protocol profit buys $OMR, and the players who PLAY receive it.
+// ── THE TWO RULES, AND WHY EACH IS A CHECK RATHER THAN A POLICY ─────────────────────────────────
+// ── LINEAR AND UNCAPPED, WHICH IS NOT A PREFERENCE ─────────────────────────────────────────────
+// ── §10.4 ──────────────────────────────────────────────────────────────────────────────────────
+import crypto from 'node:crypto';
+import { ledger, GameError } from './game.ts';
+import { fundReserve } from './chain.ts';
+import { ACTIVITY, activityScore, activityQualifies, dayOf } from './rules.ts';
+
+const num = (x: DomainValue) => Number(x || 0);
+const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
+
+export const CITY_EPOCH_DAYS = 1;
+
+async function poolRow(client: PoolClientLike) {
+  await client.query('INSERT INTO bank_city_pool (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+  return (await client.query('SELECT * FROM bank_city_pool WHERE id=1 FOR UPDATE')).rows[0];
+}
+
+export async function revenueByAsset(client: PoolClientLike) {
+  const out: DomainRow = {};
+  for (const r of (await client.query(
+    "SELECT asset, COALESCE(SUM(amount),0) s FROM bank_revenue WHERE real GROUP BY asset")).rows) {
+    out[r.asset] = round6(num(r.s));
+  }
+  return out;
+}
+async function spentByAsset(client: PoolClientLike) {
+  const out: DomainRow = {};
+  for (const r of (await client.query(
+    'SELECT asset, COALESCE(SUM(spent),0) s FROM bank_buys WHERE real GROUP BY asset')).rows) {
+    out[r.asset] = round6(num(r.s));
+  }
+  return out;
+}
+
+export async function recordBankBuy(pool: DbPool, { ref, asset = 'USDC', spent, omrBought, txHash = null, bootstrap = false }: DomainValue = {}) {
+  if (!ref) throw new GameError('ref', 'Every buy needs a reference.');
+  const sp = Number(spent); const got = Number(omrBought);
+  if (!Number.isFinite(sp) || !(sp > 0)) throw new GameError('spent', 'Positive amounts only.');
+  if (!Number.isFinite(got) || !(got > 0)) throw new GameError('bought', 'Positive amounts only.');
+  const real = !!txHash;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if ((await client.query('SELECT 1 FROM bank_buys WHERE ref=$1', [ref])).rows[0]) {
+      await client.query('COMMIT');
+      return { already: true, ref };
+    }
+    const pool0 = await poolRow(client);
+    if (real) {
+      const rev = (await revenueByAsset(client))[asset] || 0;
+      const already = (await spentByAsset(client))[asset] || 0;
+      if (round6(already + sp) > round6(rev) + 1e-6) {
+        await client.query('ROLLBACK');
+        throw new GameError('budget', `Only ${round6(rev - already)} ${asset} of protocol profit has arrived.`);
+      }
+      const price = round6(got / sp);
+      const jump = Number(process.env.BANK_MAX_PRICE_JUMP) || 10;
+      const lastRow = (await client.query(
+        'SELECT spent, omr_bought FROM bank_buys WHERE asset=$1 AND real AND spent > 0 ORDER BY created_at DESC LIMIT 1',
+        [asset])).rows[0];
+      const ref0 = lastRow ? round6(num(lastRow.omr_bought) / num(lastRow.spent)) : 0;
+      if (ref0 > 0 && (price > ref0 * jump || price < ref0 / jump)) {
+        await client.query('ROLLBACK');
+        throw new GameError('price_sanity',
+          `${price} $OMR per ${asset} is more than ${jump}x away from the last real buy (${ref0}).`);
+      }
+      if (!(ref0 > 0) && !bootstrap) {
+        await client.query('ROLLBACK');
+        throw new GameError('price_unanchored',
+          `No prior real buy in ${asset} to check ${price} $OMR per ${asset} against — pass bootstrap:true to seed the reference deliberately.`);
+      }
+    }
+    const booked = real ? round6(got) : 0;
+    await client.query(
+      'INSERT INTO bank_buys (ref, asset, spent, omr_bought, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6)',
+      [ref, asset, real ? sp : 0, booked, txHash, real]);
+    const p = pool0; // already locked above — re-reading would drop the row lock's whole point
+    await client.query(
+      'UPDATE bank_city_pool SET balance = $1, bought_total = $2 WHERE id=1',
+      [round6(num(p.balance) + booked), round6(num(p.bought_total) + booked)]);
+    await client.query('COMMIT');
+    return { ref, asset, spent: real ? sp : 0, omrBought: booked, real };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
+}
+
+async function gainsByAccount(client: PoolClientLike, startDay: DomainValue, endDay: DomainValue) {
+  const rows = (await client.query(
+    'SELECT account_id, tag, SUM(n) AS n FROM activity_log WHERE day >= $1 AND day <= $2 GROUP BY account_id, tag',
+    [startDay, endDay])).rows;
+  const by = new Map<DomainValue, DomainValue>();
+  for (const r of rows) {
+    if (!by.has(r.account_id)) by.set(r.account_id, {});
+    by.get(r.account_id)[r.tag] = Number(r.n);
+  }
+  return by;
+}
+
+const CITY_LOCK_CLASS = 0x424b;  // 'BK' — distinct from the wage epoch's, the population's, NW and ND
+export async function runCityLeg(pool: DbPool, opts: DomainValue = {}) {
+  let lockConn: DomainValue = null, acquisitionKnown = false, acquired = false;
+  try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      acquired = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [CITY_LOCK_CLASS, 0])).rows[0].ok;
+      acquisitionKnown = true;
+      if (!acquired) return { skipped: 'locked' };
+    }
+    return await runCityLegInner(pool, opts);
+  } finally {
+    if (lockConn) {
+      let discard = !acquisitionKnown;
+      if (acquired) {
+        try { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [CITY_LOCK_CLASS, 0]); }
+        catch { discard = true; }
+      }
+      lockConn.release(discard || undefined);
+    }
+  }
+}
+
+async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY_EPOCH_DAYS }: DomainValue = {}) {
+  const startDay = endDay - (days - 1);
+  const client = await pool.connect();
+  let funded = 0;
+  try {
+    await client.query('BEGIN');
+    const existing = (await client.query(
+      'SELECT id, paid_omr FROM bank_epochs WHERE start_day=$1 AND end_day=$2', [startDay, endDay])).rows[0];
+    if (existing) {
+      await client.query('COMMIT');
+      return { epochId: existing.id, already: true, paid: round6(num(existing.paid_omr)) };
+    }
+
+    const p = await poolRow(client);
+    const poolOmr = round6(num(p.balance));
+
+    if (!(poolOmr > 0)) {
+      await client.query('COMMIT');
+      return { startDay, endDay, paid: 0, skipped: 'empty' };
+    }
+
+    const eligibleAccounts = new Set((await client.query(
+      'SELECT account_id, agent_flag, npc_flag FROM account_persistent')).rows
+      .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag))
+      .map((r: DomainValue) => r.account_id));
+
+    const by = await gainsByAccount(client, startDay, endDay);
+    const runners: DomainValue[] = [];
+    let totalScore = 0;
+    for (const [accountId, gains] of by) {
+      if (!eligibleAccounts.has(accountId)) continue;
+      if (!activityQualifies(gains)) continue;
+      const score = activityScore(gains);
+      if (!(score > 0)) continue;
+      runners.push({ accountId, score });
+      totalScore += score;
+    }
+    runners.sort((x: DomainValue, y: DomainValue) => (x.accountId < y.accountId ? -1 : x.accountId > y.accountId ? 1 : 0));
+
+    const epochId = crypto.randomUUID();
+    let paid = 0;
+    if (totalScore > 0) {
+      for (let i = 0; i < runners.length; i++) {
+        const r = runners[i];
+        const want = i === runners.length - 1
+          ? round6(poolOmr - paid)
+          : round6(poolOmr * (r.score / totalScore));
+        const omr = Math.min(want, round6(poolOmr - paid));
+        if (!(omr > 0)) continue;
+        const acct = (await client.query(
+          'SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [r.accountId])).rows[0];
+        if (!acct) continue;                       // vanished between the read and the pay
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [r.accountId, omr]);
+        await ledger(client, { accountId: r.accountId, currency: 'omr', amount: omr, reason: 'prize:omr' });
+        await client.query(
+          'INSERT INTO bank_payouts (epoch_id, account_id, score, omr) VALUES ($1,$2,$3,$4)',
+          [epochId, r.accountId, r.score, omr]);
+        r.omr = omr;
+        paid = round6(paid + omr);
+      }
+    }
+
+    await client.query(
+      `INSERT INTO bank_epochs (id, start_day, end_day, pool_omr, total_score, players, paid_omr)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [epochId, startDay, endDay, poolOmr, totalScore, runners.filter((r: DomainValue) => r.omr > 0).length, paid]);
+    await client.query(
+      'UPDATE bank_city_pool SET balance = $1, paid_total = paid_total + $2 WHERE id=1',
+      [round6(num(p.balance) - paid), paid]);
+    await client.query('COMMIT');
+    funded = paid;
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
+
+  if (funded > 0) await fundReserve(pool, funded);
+  return { startDay, endDay, paid: funded };
+}
+
+function dormantView(extra: DomainValue = {}) {
+  return { dormant: true, market: 'Denari', linked: false, wallet: null,
+    collateral: null, debt: null, borrowable: null, ltvBps: null,
+    payoffDays: null, liquidation: 'none', ...extra };
+}
+
+export async function bankPosition(pool: DbPool, accountId: DomainValue) {
+  const addr = process.env.ALCHEMIST_ADDRESS;
+  if (!process.env.CHAIN_RPC_URL || !addr) return dormantView();
+  const { createPublicClient, http, isAddress, getAddress } = await import('viem');
+  if (!isAddress(addr)) return dormantView({ note: 'misconfigured address' });
+
+  const w = accountId ? (await pool.query(
+    'SELECT wallet_address FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] : null;
+  const wallet = w?.wallet_address;
+  if (!wallet || !isAddress(wallet)) return dormantView({ dormant: false });
+
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  if (process.env.CHAIN_ID) {
+    try {
+      if (Number(process.env.CHAIN_ID) !== Number(await client.getChainId())) {
+        return dormantView({ note: 'wrong chain' });
+      }
+    } catch { return dormantView({ note: 'unreachable' }); }
+  }
+  const address = getAddress(addr); const user = getAddress(wallet);
+  const u256 = (name: DomainValue) => ({ type: 'function', name, stateMutability: 'view',
+    inputs: [{ name: 'user', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] });
+  const nullary = (name: DomainValue, out: DomainValue) => ({ type: 'function', name, stateMutability: 'view', inputs: [], outputs: [{ name: '', type: out }] });
+  const abi = [u256('collateralOf'), u256('debtOf'), u256('maxDebtOf'),
+    nullary('ltvBps', 'uint16'), nullary('scale', 'uint256')];
+  try {
+    const [collateral, debt, maxDebt, ltvBps, scale] = await Promise.all(
+      ['collateralOf', 'debtOf', 'maxDebtOf'].map((fn: DomainValue) =>
+        client.readContract({ address, abi, functionName: fn, args: [user] }))
+        .concat(['ltvBps', 'scale'].map((fn: DomainValue) => client.readContract({ address, abi, functionName: fn }))));
+    return positionView({ wallet: user, collateral, debt, maxDebt, ltvBps, scale });
+  } catch { return dormantView({ note: 'unreachable' }); }
+}
+
+export function positionView({ wallet, collateral, debt, maxDebt, ltvBps, scale }: DomainValue) {
+  const n = (x: DomainValue) => Number(x) / 1e18;                    // DEBT units — DNR is 18dp, always
+  const asset = (x: DomainValue) => (scale ? Number(x) * Number(scale) / 1e18 : n(x));
+  return {
+    dormant: false, market: 'Denari', linked: true, wallet,
+    collateral: asset(collateral), debt: n(debt),
+    borrowable: Math.max(0, n(maxDebt) - n(debt)),
+    ltvBps: Number(ltvBps),
+    payoffDays: null,
+    liquidation: 'none',
+  };
+}
+
+export async function bankBoard(pool: DomainValue, accountId: DomainValue) {
+  const p = (await pool.query('SELECT * FROM bank_city_pool WHERE id=1')).rows[0] || {};
+  const epochs = (await pool.query(
+    'SELECT id, start_day, end_day, pool_omr, players, paid_omr FROM bank_epochs ORDER BY end_day DESC LIMIT 10')).rows;
+  const mine = accountId ? (await pool.query(
+    `SELECT p.epoch_id, p.score, p.omr, e.end_day FROM bank_payouts p
+       JOIN bank_epochs e ON e.id = p.epoch_id
+      WHERE p.account_id=$1 ORDER BY e.end_day DESC LIMIT 10`, [accountId])).rows : [];
+
+  let today: DomainValue = null;
+  if (accountId) {
+    const day = dayOf();
+    const rows = (await pool.query(
+      'SELECT tag, n FROM activity_log WHERE account_id=$1 AND day=$2', [accountId, day])).rows;
+    const gains = Object.fromEntries(rows.map((r: DomainValue) => [r.tag, Number(r.n)]));
+    today = {
+      score: activityScore(gains),
+      qualifies: activityQualifies(gains),
+      minScore: ACTIVITY.MIN_SCORE,
+      minTracks: ACTIVITY.MIN_TRACKS,
+    };
+  }
+  return {
+    what: 'Borrowers pay to use the Bank. That profit buys $OMR on the open market, and it goes to '
+        + 'the people who play — pro-rata on what you actually did, with no cap and no cut for '
+        + 'holding anything.',
+    pool: { balance: round6(num(p.balance)), boughtTotal: round6(num(p.bought_total)), paidTotal: round6(num(p.paid_total)) },
+    epochs: epochs.map((e: DomainValue) => ({
+      id: e.id, endDay: e.end_day, poolOmr: round6(num(e.pool_omr)),
+      players: Number(e.players), paidOmr: round6(num(e.paid_omr)),
+    })),
+    you: { today, payouts: mine.map((m: DomainValue) => ({ endDay: m.end_day, score: round6(num(m.score)), omr: round6(num(m.omr)) })) },
+    tags: ACTIVITY.TAGS,
+  };
+}
+
+export async function runBankInvariants(pool: DbPool) {
+  const checks: DomainValue[] = [];
+  const push = (name: DomainValue, ok: DomainValue, detail: DomainValue) => checks.push({ name, ok: !!ok, detail });
+  const eps = 1e-6;
+
+  const p = (await pool.query('SELECT * FROM bank_city_pool WHERE id=1')).rows[0] || {};
+  const balance = round6(num(p.balance));
+  const bought = round6(num(p.bought_total));
+  const paidTotal = round6(num(p.paid_total));
+  const boughtRows = round6(num((await pool.query('SELECT COALESCE(SUM(omr_bought),0) s FROM bank_buys')).rows[0].s));
+  const paidRows = round6(num((await pool.query('SELECT COALESCE(SUM(omr),0) s FROM bank_payouts')).rows[0].s));
+
+  push('distributed ≤ bought', paidTotal <= bought + eps, { paidTotal, bought });
+  push('city pool balance exact', Math.abs(balance - (bought - paidTotal)) <= eps, { balance, bought, paidTotal });
+  push('bought == Σ buys', Math.abs(bought - boughtRows) <= eps, { bought, boughtRows });
+  push('paid == Σ payouts', Math.abs(paidTotal - paidRows) <= eps, { paidTotal, paidRows });
+  const client = await pool.connect();
+  let rev: DomainValue, spent: DomainValue;
+  try { rev = await revenueByAsset(client); spent = await spentByAsset(client); }
+  finally { client.release(); }
+  const over = Object.entries(spent).filter(([a, s]: DomainValue) => s > (rev[a] || 0) + eps).map(([a]: DomainValue) => a);
+  push('spend ≤ revenue', over.length === 0, { spent, revenue: rev, over });
+
+  const ok = checks.every((c: DomainValue) => c.ok);
+  return { ok, checks, summary: { balance, bought, paidTotal } };
+}

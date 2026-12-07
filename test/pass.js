@@ -9,15 +9,15 @@ process.env.ALLOW_MOD_REAL_REVENUE = 'on'; // QA: let the mod route drive the re
 import assert from 'node:assert';
 import { getAddress } from 'viem';
 import { buildServer } from './server-fixture.js';
-import { PASS } from '../src/rules.js';
+import { PASS } from '../src/rules.ts';
 // the three stipend tiers, read off the track — a re-denomination moves them and this file
 // must not need editing (the lever-register argument applied to a fixture)
 const STIPENDS = PASS.TRACK.map((t) => Number(t.reward?.omr || 0)).filter(Boolean);
 const [S1, S2, S3] = STIPENDS;
 const STIPEND_TOTAL = STIPENDS.reduce((a, b) => a + b, 0);
-import { runVigBuyback } from '../src/vig.js';
-import { sweepPassStipends } from '../src/pass.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runVigBuyback } from '../src/vig.ts';
+import { sweepPassStipends } from '../src/pass.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

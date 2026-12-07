@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 
 for (const key of ['SELL_TAX_BPS', 'SELL_TAX_DEV_BPS', 'SELL_TAX_RWA_BPS', 'SELL_TAX_LP_BPS', 'SELL_TAX_COMMUNITY_BPS'])
   process.env[key] = '0';
-const { waterfall } = await import('../src/router.js');
-const { recordSellTax } = await import('../src/treasury.js');
-const { alertDrift, webhookText } = await import('../src/invariants.js');
-const { chainParity, __setChainParamsReader } = await import('../src/vig.js');
+const { waterfall } = await import('../src/router.ts');
+const { recordSellTax } = await import('../src/treasury.ts');
+const { alertDrift, webhookText } = await import('../src/invariants.ts');
+const { chainParity, __setChainParamsReader } = await import('../src/vig.ts');
 
 const tax = waterfall().find((row) => row.id === 'tax');
 assert.equal(tax.totalBps, 0);

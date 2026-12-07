@@ -4,7 +4,7 @@
 // is hash-only, never rendered), and the route serves it public + cacheable + moving no value.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { avatarSvg } from '../src/avatar.js';
+import { avatarSvg } from '../src/avatar.ts';
 
 const app = await buildServer();
 const pool = app.pool;

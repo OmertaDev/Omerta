@@ -60,7 +60,7 @@ export function jsFilesUnder(dir) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.name.endsWith('.js')) files.push(p);
+      else if (/\.(?:js|ts)$/.test(e.name)) files.push(p);
     }
   })(dir);
   return files.sort();

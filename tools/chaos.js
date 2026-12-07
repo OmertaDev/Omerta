@@ -75,8 +75,8 @@ for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (er
   process.exit(1);
 });
 
-const { buildServer } = await import('../src/server.js');
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { buildServer } = await import('../src/server.ts');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 // Synthetic adult identity for throwaway harness signups; the real age gate remains enabled.
 const SYNTHETIC_ADULT_BIRTH_DATE = '1990-01-01';
 let app = await buildServer();
@@ -179,7 +179,7 @@ console.log('1. THE WORKER IS KILLED MID-SWEEP, THEN RUNS AGAIN');
   // handler, no graceful drain — the way a container dies.
   const killAt = [120, 400, 900];
   for (const ms of killAt) {
-    const w = spawn('node', ['src/worker.js'], { env: process.env, stdio: 'ignore' });
+    const w = spawn('node', ['src/worker.ts'], { env: process.env, stdio: 'ignore' });
     // Capture the death at SPAWN. An `exit` listener attached after the work window never fires for
     // a process that already died inside it — and the worker CAN die on its own (a boot failure, a
     // crash, an OOM), so this await would hang with no timeout and no message rather than reporting
@@ -197,7 +197,7 @@ console.log('1. THE WORKER IS KILLED MID-SWEEP, THEN RUNS AGAIN');
   // having it: the worker boots the whole schema (~1,035 ALTERs) before it sweeps anything, and that
   // alone can outlast a naive 6s window on a shared runner. So: wait for the WORK to be done, with a
   // generous ceiling for the case where it genuinely never completes.
-  const done = spawn('node', ['src/worker.js'], { env: process.env, stdio: 'ignore' });
+  const done = spawn('node', ['src/worker.ts'], { env: process.env, stdio: 'ignore' });
   // Same reason as above, and the window here is far wider: the poll loop below runs up to 60s, so a
   // worker that crashes inside it leaves an exit nobody is listening for and this harness never ends.
   const doneExited = new Promise((r) => done.once('exit', r));
@@ -415,7 +415,7 @@ console.log('\n6. SIGTERM MID-REQUEST — the deploy drain');
 // when the signal lands — a race would depend on two events overlapping in a milliseconds-wide
 // window, and timing luck reads exactly like a proof (the pgcheck §9b argument).
 {
-  const child = spawn('node', ['src/server.js'],
+  const child = spawn('node', ['src/server.ts'],
     { env: { ...process.env, PORT: '0', DRAIN_MS: '8000' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const childOut = [], childStdout = [];
   child.stdout.setEncoding('utf8');

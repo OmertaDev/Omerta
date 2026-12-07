@@ -11,10 +11,10 @@ import { injectWithCrimeMinigame } from './crime-fixture.js';
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { SECRETS } from '../src/rules.js';
-import { sweepSecrets } from '../src/secrets.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { SECRETS } from '../src/rules.ts';
+import { sweepSecrets } from '../src/secrets.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;

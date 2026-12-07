@@ -1,9 +1,9 @@
 // Paid portrait reveal is enforced at the image and metadata routes, including frozen NFTs.
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { portraitRow } from '../src/portrait.js';
-import { hasPaidPortraitFee } from '../src/portrait-access.js';
-import { recordFeePayment, reconcileFees } from '../src/fees.js';
+import { portraitRow } from '../src/portrait.ts';
+import { hasPaidPortraitFee } from '../src/portrait-access.ts';
+import { recordFeePayment, reconcileFees } from '../src/fees.ts';
 
 const app = await buildServer();
 const pool = app.pool;

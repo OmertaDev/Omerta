@@ -6,8 +6,8 @@
 // the whole thing moves no value.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { circleBoard } from '../src/circle.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { circleBoard } from '../src/circle.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;

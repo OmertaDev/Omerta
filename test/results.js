@@ -6,9 +6,9 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { PACING, BOXING } from '../src/rules.js';
-import { recordEventResult, resultsBoard } from '../src/events.js';
-import { sweepMainEvents } from '../src/boxing.js';
+import { PACING, BOXING } from '../src/rules.ts';
+import { recordEventResult, resultsBoard } from '../src/events.ts';
+import { sweepMainEvents } from '../src/boxing.ts';
 
 const app = await buildServer();
 const pool = app.pool;

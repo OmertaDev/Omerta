@@ -6,10 +6,10 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { CASINO, STABLE, UNDERWORLD, ACCESS_STAKE, numbersDrawOf, dayOf, weekOf, hash01, MARKET_SEED, PACING } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepTournaments, trackFieldOf, sweepTrackEntries, sweepFuturity } from '../src/casino.js';
-import { stampFairness, fairCommitment } from '../src/fairness.js';
+import { CASINO, STABLE, UNDERWORLD, ACCESS_STAKE, numbersDrawOf, dayOf, weekOf, hash01, MARKET_SEED, PACING } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepTournaments, trackFieldOf, sweepTrackEntries, sweepFuturity } from '../src/casino.ts';
+import { stampFairness, fairCommitment } from '../src/fairness.ts';
 
 const app = await buildServer();
 const pool = app.pool;

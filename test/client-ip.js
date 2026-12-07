@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
   canonicalClientIp, CLIENT_IP_AUTHORITY, clientIpContextForRequest,
-} from '../src/client-ip.js';
+} from '../src/client-ip.ts';
 
 delete process.env.DATABASE_URL;
 Object.assign(process.env, {
@@ -33,7 +33,7 @@ assert.deepEqual(clientIpContextForRequest(
 ), { ip: '198.51.100.55', authority: CLIENT_IP_AUTHORITY.direct },
 'Render header mode is inert outside Render even before preflight rejects that configuration');
 
-const { buildServer } = await import('../src/server.js');
+const { buildServer } = await import('../src/server.ts');
 const createGuest = async (app, { remoteAddress, forwardedFor, connectingIp }) => {
   const headers = {};
   if (forwardedFor) headers['x-forwarded-for'] = forwardedFor;
@@ -128,7 +128,7 @@ try {
   )).rows[0], { created_ip: '203.0.113.82', last_ip: '203.0.113.83',
     created_ip_authority: CLIENT_IP_AUTHORITY.render }, 'agent admission preserves trusted immutable signup provenance');
 
-  const { accountForIdentity } = await import('../src/auth.js');
+  const { accountForIdentity } = await import('../src/auth.ts');
   const identity = { provider: 'client-ip-test', subject: crypto.randomUUID() };
   const provider = await accountForIdentity(
     trusted.pool, identity, '203.0.113.90', null, CLIENT_IP_AUTHORITY.render,

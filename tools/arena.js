@@ -61,15 +61,15 @@ if (!process.env.DATABASE_URL) {
 import assert from 'node:assert';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 import { completeCrimeMinigame } from './crime-minigame-client.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runPopulation, runResidentBehaviour } from '../src/population.js';
-import { sweepExpiredBounties } from '../src/social.js';
-import { sweepLoans } from '../src/loans.js';
-import { sweepMarket } from '../src/market.js';
-import { runBuyback } from '../src/worker.js';
-import { GUNS, GOODS, BUSINESSES, RACKETS, CRIMES, DISTRICTS, EXCHANGE, LOAN, CASINO, BROKERS, NPC_HITMEN, M3, levelOf } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runPopulation, runResidentBehaviour } from '../src/population.ts';
+import { sweepExpiredBounties } from '../src/social.ts';
+import { sweepLoans } from '../src/loans.ts';
+import { sweepMarket } from '../src/market.ts';
+import { runBuyback } from '../src/worker.ts';
+import { GUNS, GOODS, BUSINESSES, RACKETS, CRIMES, DISTRICTS, EXCHANGE, LOAN, CASINO, BROKERS, NPC_HITMEN, M3, levelOf } from '../src/rules.ts';
 
 const DAYS = Number(process.env.ARENA_DAYS || 30);
 const ROUNDS = Number(process.env.ARENA_ROUNDS || 3);
@@ -136,7 +136,7 @@ const EPSILON = 0.2;   // the bandit's explore rate — a lever, not a finding
 //   this process yields a deterministic call sequence — against 128 `Math.random()` sites across 38
 //   files in `src/` that would otherwise each need a knob preflight treats as production risk, plus a
 //   ledger to keep them enumerated. Zero production surface; a site added tomorrow is covered for free.
-//   Two sites are NOT reachable and are a stated residual: `src/rivals.js` and
+//   Two sites are NOT reachable and are a stated residual: `src/rivals.ts` and
 //   `src/rwaregistrylifecycle.js` destructure `randomUUID` at import, so they bind the real function
 //   before any patch can land. `rwaregistrylifecycle` is off every arena path; `rivals` is not, so a
 //   rival-event id is one value a same-seed pair may differ in.

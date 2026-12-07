@@ -1,0 +1,639 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, PoolClientLike } from './types.ts';
+// M2 economy — garage, workshop, goods, rackets/assets, exchange, swap, staking, gear.
+import crypto from 'node:crypto';
+import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
+import { carChoiceQuote } from './car-choices.ts';
+import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.ts';
+import { recordSyndicateTributeFromTax } from './syndicate.ts';
+import { logCollect } from './collection.ts';
+import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify } from './game.ts';
+import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
+
+const uid = () => crypto.randomUUID();
+const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
+async function takeHouse(client: PoolClientLike, tax: DomainValue) {
+  if (tax > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
+}
+export async function setCargo(client: PoolClientLike, charId: DomainValue, goodId: DomainValue, qty: DomainValue) {
+  await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [charId, goodId]);
+  if (qty > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [charId, goodId, qty]);
+}
+async function setItem(client: PoolClientLike, charId: DomainValue, itemId: DomainValue, qty: DomainValue) {
+  await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [charId, itemId]);
+  if (qty > 0) await client.query('INSERT INTO character_items (character_id, item_id, qty) VALUES ($1,$2,$3)', [charId, itemId, qty]);
+}
+
+// ═══════════════════ THE GARAGE (§7.5) ═══════════════════
+export async function mintLimitedRun(client: PoolClientLike, modelId: DomainValue, roll: DomainValue) {
+  const open = LIMITED_RUNS.filter((r: DomainValue) => r.model === modelId);
+  if (!open.length || !(roll < limitedRunP())) return null;
+  const r = open[Math.floor((roll / Math.max(limitedRunP(), Number.EPSILON)) * open.length) % open.length];
+  const up = await client.query(
+    'UPDATE limited_runs SET minted = minted + 1 WHERE run_id=$1 AND minted < $2 RETURNING minted',
+    [r.id, r.cap]);
+  if (!up.rowCount) {
+    const has = (await client.query('SELECT minted FROM limited_runs WHERE run_id=$1', [r.id])).rows[0];
+    if (has) return null;   // the run is EXHAUSTED — it never fires again, for anybody
+    await client.query('INSERT INTO limited_runs (run_id, minted) VALUES ($1, 1)', [r.id]);
+    return { runId: r.id, name: r.name, serial: 1, cap: r.cap };
+  }
+  return { runId: r.id, name: r.name, serial: Number(up.rows[0].minted), cap: r.cap };
+}
+
+export async function boostCar(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No boosting from lockup.');
+  const cd = CONSTANTS.GTA_CD_MS;
+  const boostCool = coolLeft(new Date(ch.gta_at).getTime() + cd);
+  if (boostCool)
+    throw new GameError('cooldown', `The heat's still on — wait ${coolWait(boostCool)}.`, { cooldownSeconds: boostCool });
+  const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(h.acct, 'garage');
+  if (h.owned.cars.length >= garageCap) throw new GameError('full', `The garage holds ${garageCap}. Melt or fence one first.`);
+  if (Number(ch.energy) < 10) throw new GameError('energy', 'Boosting takes 10 energy.');
+  const speed = effStat(ch.speed, 'speed', h.owned.assets, h.owned.gear);
+  const cunning = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
+  const chance = Math.min(0.9, 0.35 + speed * 0.01 + cunning * 0.005 + (cityEventOf(dayOf()).boostAdd || 0));
+  const roll = Math.random();
+  ch.energy = Number(ch.energy) - 10;
+  ch.gta_at = new Date();
+  if (roll < chance) {
+    const model = rollCar(), trim = rollTrim(), dmg = Math.floor(Math.random() * 61);
+    const carId = uid();
+    const rrRoll = Math.random();
+    const rarity = rollRarity(rrRoll);
+    const runRoll = Math.random();
+    const run = await mintLimitedRun(client, model.id, runRoll);
+    await client.query('INSERT INTO cars (id, character_id, model_id, trim_id, dmg, rarity, run_id, serial) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [carId, ch.id, model.id, trim.id, dmg, rarity, run?.runId || null, run?.serial || null]);
+    await h.rngLog(client, ch.id, 'rarity:car', rrRoll, rarity);
+    h.owned.cars.push({ id: carId, model_id: model.id, trim_id: trim.id, dmg, rarity,
+      run_id: run?.runId || null, serial: run?.serial || null });
+    if (run) {
+      await h.rngLog(client, ch.id, 'limited:run', runRoll, `${run.runId} ${run.serial}/${run.cap}`);
+      await logCollect(client, ch.account_id, 'runs', run.runId);
+      bus.emit('streets', { type: 'limited_run', who: ch.name, run: run.runId, name: run.name, serial: run.serial, cap: run.cap });
+      await notify(client, ch.id, 'limited_run', { run: run.runId, name: run.name, serial: run.serial, cap: run.cap });
+    }
+    await logCollect(client, ch.account_id, 'cars', model.id); // THE COLLECTION
+    await h.rngLog(client, ch.id, 'gta', roll, 'success');
+    await h.bumpDaily(client, ch.id, 'gta');
+    await bumpFamilyTask(client, h, 'gta', 1);
+    await bumpMastery(client, h, ch, 'wheels', 'boost'); // THE TRADES — a clean boost is the wheelman's craft
+    return { ok: true, success: true, car: { id: carId, model: model.id, name: model.name, trim: trim.id,
+      trimName: trim.name || '', dmg, rare: !!model.rare, rarity,
+      run: run ? { id: run.runId, name: run.name, serial: run.serial, cap: run.cap } : null } };
+  }
+  const stint = 15 + Math.floor(Math.random() * 16); // 15–30s
+  ch.jail_until = new Date(Date.now() + stint * 1000);
+  await h.rngLog(client, ch.id, 'gta', roll, 'fail');
+  return { ok: true, success: false, jailSeconds: stint };
+}
+
+function findCar(h: ActionContext, carId: DomainValue) {
+  const car = h.owned.cars.find((c: DomainValue) => c.id === carId);
+  if (!car) throw new GameError('no_car', 'No such car in the garage.');
+  if (car.listed) throw new GameError('listed', "It's on the block — cancel the listing first.");
+  if (car.pledged) throw new GameError('pledged', "It's pledged as loan collateral — square the debt first.");
+  return car;
+}
+async function removeCar(client: PoolClientLike, h: ActionContext, carId: DomainValue) {
+  await client.query('DELETE FROM cars WHERE id=$1', [carId]);
+  h.owned.cars = h.owned.cars.filter((c: DomainValue) => c.id !== carId);
+}
+
+export function carMatchesGraphSelector(car: DomainValue, selector: DomainValue) {
+  if (!car) return false;
+  const descriptor = typeof selector === 'string'
+    ? { kind: 'value', value: selector }
+    : selector;
+  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)
+    || typeof descriptor.value !== 'string') return false;
+  const value = descriptor.value.trim();
+  if (!value) return false;
+  const model = car.modelId ?? car.model_id;
+  const trim = car.trimId ?? car.trim_id;
+  const classes = [
+    car.vehicleClass ?? car.vehicle_class,
+    car.carClass ?? car.car_class,
+    car.class,
+    car.rarity,
+  ];
+  if (descriptor.kind === 'carId') return car.id === value;
+  if (descriptor.kind === 'carType') return model === value;
+  if (descriptor.kind === 'vehicleClass') {
+    return classes.some((candidate: DomainValue) => candidate === value);
+  }
+  if (descriptor.kind === 'assetType') return value === 'car' || value === 'any';
+  if (descriptor.kind !== 'value') return false;
+  const candidates = ['any', 'car', car.id, model, trim, ...classes];
+  return candidates.some((candidate: DomainValue) => candidate === value);
+}
+
+export async function consumeOwnedCarForItemMutation(
+  client: PoolClientLike, h: ActionContext, characterId: DomainValue, carId: DomainValue, graphSelectors: DomainValue = [],
+) {
+  const row = (await client.query(
+    `SELECT id, character_id, model_id, trim_id, dmg, plate, listed, pledged, tune,
+            race_limit, pink_slip, nos, rarity, minted_onchain, created_at, run_id, serial
+       FROM cars WHERE id=$1 AND character_id=$2 FOR UPDATE`,
+    [carId, characterId],
+  )).rows[0];
+  if (!row || row.minted_onchain) throw new GameError('no_car', 'No such car in the garage.');
+  if (row.listed) throw new GameError('listed', "It's on the block — cancel the listing first.");
+  if (row.pledged) throw new GameError('pledged', "It's pledged as loan collateral — square the debt first.");
+  if (row.race_limit !== null || row.pink_slip) {
+    throw new GameError('race_reserved', "It's reserved on the race board — withdraw it first.");
+  }
+  if (!Array.isArray(graphSelectors) || graphSelectors.length < 1
+    || !graphSelectors.every((selector: DomainValue) => carMatchesGraphSelector(row, selector))) {
+    throw new GameError('no_car', 'No matching car is available in this garage.');
+  }
+
+  const cached = h?.owned?.cars?.find((car: DomainValue) => car.id === row.id) || null;
+  const removed = await client.query(
+    `DELETE FROM cars
+      WHERE id=$1 AND character_id=$2 AND model_id=$3 AND trim_id=$4 AND rarity=$5
+        AND NOT listed AND NOT pledged AND NOT minted_onchain
+        AND race_limit IS NULL AND NOT pink_slip`,
+    [row.id, characterId, row.model_id, row.trim_id, row.rarity],
+  );
+  if (removed.rowCount !== 1) {
+    throw new GameError('contention', 'That car changed while the salvage crew was moving it.');
+  }
+  if (h?.owned?.cars) h.owned.cars = h.owned.cars.filter((car: DomainValue) => car.id !== row.id);
+  return {
+    id: row.id,
+    modelId: row.model_id,
+    trimId: row.trim_id,
+    damage: Number(row.dmg || 0),
+  };
+}
+
+export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const car = findCar(h, carId);
+  const quote = carChoiceQuote(car, { yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT),
+    skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)], inFamily: !!h.owned.gangId });
+  const yieldRounds = quote.melt.total;
+  const tithe = quote.melt.family;
+  const keep = yieldRounds - tithe;
+  ch.ammo = Number(ch.ammo || 0) + keep;
+  const melted = car.run_id ? runOf(car.run_id) : null;
+  await removeCar(client, h, carId);
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: keep, reason: 'melt' });
+  if (tithe > 0) {
+    const titheValue = tithe * CONSTANTS.TITHE_ROUND_VALUE;
+    await client.query('UPDATE gangs SET ammo_bank = ammo_bank + $2, treasury = treasury + $3 WHERE id=$1',
+      [h.owned.gangId, tithe, titheValue]);
+    await h.ledger(client, { currency: 'ammo', amount: tithe, reason: 'melt:tithe', counterparty: h.owned.gangId });
+    await h.ledger(client, { currency: 'cash', amount: titheValue, reason: 'melt:tithe', counterparty: h.owned.gangId });
+  }
+  if (melted) {
+    bus.emit('streets', { type: 'run_melted', who: ch.name, run: melted.name,
+      serial: car.serial != null ? Number(car.serial) : null, cap: melted.cap });
+  }
+  await h.bumpDaily(client, ch.id, 'melt');
+  await bumpFamilyTask(client, h, 'melt', yieldRounds);
+  return { ok: true, rounds: keep, tithe, melted: melted ? { run: car.run_id, name: melted.name, serial: car.serial } : null };
+}
+
+export async function repairCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const car = findCar(h, carId);
+  if ((car.dmg || 0) <= 0) throw new GameError('clean', 'Not a scratch on it.');
+  const repairQuote = carChoiceQuote(car).repair;
+  if (!repairQuote) throw new GameError('clean', 'Not a scratch on it.');
+  const { cost, chance } = repairQuote;
+  if (Number(ch.cash) < cost) throw new GameError('cash', `The shop wants ${usd(cost)}.`);
+  const roll = Math.random();
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'repair' });
+  const fixed = roll < chance;
+  if (fixed) {
+    await client.query('UPDATE cars SET dmg=0 WHERE id=$1', [carId]);
+    car.dmg = 0;
+  }
+  await h.rngLog(client, ch.id, 'repair', roll, fixed ? 'fixed' : 'botched');
+  return { ok: true, fixed, cost };
+}
+
+export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const car = findCar(h, carId);
+  const { gross, tax, net } = carChoiceQuote(car, {
+    yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)],
+    fenceMult: cityEventOf(dayOf()).fenceMult || 1,
+  }).fence;
+  ch.cash = Number(ch.cash) + net;
+  await removeCar(client, h, carId);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: 'fence' });
+  await takeHouse(client, tax);
+  return { ok: true, gross, net };
+}
+
+export async function batchCars(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const action = body?.action === 'melt' ? 'melt' : body?.action === 'fence' ? 'fence' : null;
+  if (!action) throw new GameError('bad_action', "Choose 'fence' or 'melt' to clear common untuned cars.");
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  const eligible = [...(h.owned.cars || [])].filter((c: DomainValue) =>
+    !c.listed && !c.pledged && !c.minted_onchain && !c.pink_slip && c.race_limit == null
+    && !c.run_id && (c.rarity || 'common') === 'common' && Number(c.tune || 0) === 0
+    && c.id !== ch.getaway_car_id && !(carOf(c.model_id)?.rare));
+  if (!eligible.length) {
+    throw new GameError('none', 'No common untuned cars to clear — rare, tuned, limited-run, staged, and listed rides stay untouched.');
+  }
+  let netCash = 0, rounds = 0, tithe = 0;
+  for (const car of eligible) {
+    if (action === 'fence') {
+      const res = await fenceCar(ch, car.id, client, h);
+      netCash += Number(res.net || 0);
+    } else {
+      const res = await meltCar(ch, car.id, client, h);
+      rounds += Number(res.rounds || 0);
+      tithe += Number(res.tithe || 0);
+    }
+  }
+  return {
+    ok: true,
+    op: 'cars_batch',
+    batchAction: action,
+    count: eligible.length,
+    netCash,
+    rounds,
+    tithe,
+  };
+}
+
+export async function stageGetawayCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const car = findCar(h, carId);
+  if (Number(car.dmg || 0) >= 80) {
+    throw new GameError('damaged', 'That ride is too beat up for a hot getaway — repair it below 80% damage first.');
+  }
+  await client.query('UPDATE characters SET getaway_car_id=$2 WHERE id=$1', [ch.id, car.id]);
+  ch.getaway_car_id = car.id;
+  return {
+    ok: true,
+    getawayCarId: car.id,
+    modelId: car.model_id,
+    name: carOf(car.model_id)?.name || car.model_id,
+    damage: Number(car.dmg || 0),
+  };
+}
+
+export async function clearGetawayCar(ch: CharacterRecord, client: PoolClientLike) {
+  await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+  ch.getaway_car_id = null;
+  return { ok: true, getawayCarId: null };
+}
+
+// ═══════════════════ THE WORKSHOP (§5.4) ═══════════════════
+export async function craft(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
+  if (!c) throw new GameError('bad_item', 'No such craftable.');
+  const cost = Math.floor(c.cost
+    * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
+    * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT));
+  if (Number(ch.cb || 0) < c.cb) throw new GameError('cb', `Need ${c.cb} crates of contraband.`);
+  if (Number(ch.cash) < cost) throw new GameError('cash', 'Not enough pocket cash for materials.');
+  ch.cb = Number(ch.cb) - c.cb;
+  ch.cash = Number(ch.cash) - cost;
+  const have = (h.owned.items[itemId] || 0) + 1;
+  h.owned.items[itemId] = have;
+  await setItem(client, ch.id, itemId, have);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `craft:${itemId}` });
+  await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -c.cb, reason: `craft:${itemId}` });
+  await bumpStanding(client, h, ch, 'armorer', 1, { action: 'craft' }); // workshop business is Bella's business
+  await h.bumpDaily(client, ch.id, 'craft');
+  return { ok: true, op: 'craft', item: itemId, cost, crates: c.cb };
+}
+
+export async function craftAmmo(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (Number(ch.cb || 0) < 1) throw new GameError('cb', 'Rolling rounds takes 1 crate of contraband.');
+  if (Number(ch.cash) < 400) throw new GameError('cash', 'Rolling rounds takes $400 in materials.');
+  ch.cb = Number(ch.cb) - 1;
+  ch.cash = Number(ch.cash) - 400;
+  ch.ammo = Number(ch.ammo || 0) + 30;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -400, reason: 'craft:ammo' });
+  await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -1, reason: 'craft:ammo' });
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: 30, reason: 'craft:ammo' });
+  return { ok: true, op: 'ammo', rolled: 30, ammo: Number(ch.ammo), cost: 400, crates: 1 };
+}
+
+export function itemEffectPreview(ch: CharacterRecord, itemId: DomainValue, owned: OwnedState, acct: DomainValue = null) {
+  const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
+  if (!c) throw new GameError('bad_item', 'No such item.');
+  if ((owned.items[itemId] || 0) <= 0) throw new GameError('none', "You don't have that.");
+  const lvl = levelOf(Number(ch.respect));
+  const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy'));
+  const maxNerve = nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve'));
+  const fx = c.fx || {};
+  const next: DomainValue = { health: ch.health, energy: ch.energy, nerve: ch.nerve, heat: ch.heat, jail_until: ch.jail_until };
+  if (fx.hp) next.health = Math.min(100, Number(ch.health) + fx.hp);
+  if (fx.en) next.energy = Math.min(maxEnergy, Number(ch.energy) + fx.en);
+  if (fx.nv) next.nerve = Math.min(maxNerve, Number(ch.nerve) + fx.nv);
+  if (fx.cool) next.heat = Math.max(0, Number(ch.heat || 0) - fx.cool);
+  if (fx.jail0) next.jail_until = null;
+  return { item: itemId, name: c.name, effect: c.effect, held: Number(owned.items[itemId]), next,
+    deltas: Object.fromEntries(['health', 'energy', 'nerve', 'heat'].map((key: DomainValue) => [key, Number(next[key] || 0) - Number(ch[key] || 0)])),
+    clearsLockup: !!fx.jail0 && !!ch.jail_until, caps: { energy: maxEnergy, nerve: maxNerve, health: 100 } };
+}
+
+export async function useItem(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
+  const preview = itemEffectPreview(ch, itemId, h.owned, h.acct);
+  const isStim = !!(c?.fx?.en || c?.fx?.nv);
+  const stimCap = PACING.STIM_MAX_DAY || 0;
+  if (isStim && stimCap > 0) {
+    const used = stimSpentToday(ch);
+    if (used + 1 > stimCap) {
+      const wait = stimRefillSeconds(ch);
+      throw new GameError('stim_cap',
+        `Easy on the stimulants — ${stimCap} a day, and the next slot refills in ${coolWait(wait)}.`,
+        { refillSeconds: wait, maxDay: stimCap, left: 0 });
+    }
+    await client.query('UPDATE characters SET stim_used=$2, stim_at=now() WHERE id=$1', [ch.id, used + 1]);
+    ch.stim_used = used + 1; ch.stim_at = new Date();
+  }
+  Object.assign(ch, preview.next);
+  const have = h.owned.items[itemId] - 1;
+  h.owned.items[itemId] = have;
+  await setItem(client, ch.id, itemId, have);
+  return { ok: true, used: itemId, effect: preview.effect,
+    ...(isStim && stimCap > 0 ? { stimLeft: stimLeft(ch) } : {}) };
+}
+
+// ═══════════════════ TRADE GOODS (§7.11) ═══════════════════
+export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const g = GOODS.find((x: DomainValue) => x.id === goodId);
+  if (!g) throw new GameError('bad_good', 'No such good.');
+  const minLvl = goodMinLevelOf(goodId);
+  if (levelOf(Number(ch.respect)) < minLvl)
+    throw new GameError('level', `Need level ${minLvl} to source ${g.name}.`);
+  const n = Math.max(1, Math.floor(Number(qty) || 0));
+  const cap = trunkCap(h);
+  if (cargoCount(h.owned.cargo) + n > cap) throw new GameError('cargo', `The trunk holds ${cap} units. Better Wheels carry more.`);
+  const block = priceBlock();
+  const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block);
+  if (Number(ch.cash) < cost + fee + tax) throw new GameError('cash', `That runs ${usd(cost + fee + tax)} with the 2% house take.`);
+  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'buy', n, block);
+  ch.cash = Number(ch.cash) - cost - fee - tax;
+  const have = (h.owned.cargo[goodId] || 0) + n;
+  h.owned.cargo[goodId] = have;
+  await setCargo(client, ch.id, goodId, have);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -(cost + fee + tax), reason: `goods:buy:${goodId}` });
+  const buyTrib = await recordSyndicateTributeFromTax(client, h.acct, tax);
+  await takeHouse(client, buyTrib.houseTax);
+  await logCollect(client, ch.account_id, 'goods', goodId); // THE COLLECTION
+  await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
+  return { ok: true, good: goodId, unit, qty: n, spent: cost + fee + tax, liquidity };
+}
+
+export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const g = GOODS.find((x: DomainValue) => x.id === goodId);
+  if (!g) throw new GameError('bad_good', 'No such good.');
+  const have = h.owned.cargo[goodId] || 0;
+  const n = Math.min(Math.max(1, Math.floor(Number(qty) || 0)), have);
+  if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
+  const block = priceBlock();
+  const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block);
+  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block);
+  ch.cash = Number(ch.cash) + net;
+  const left = have - n;
+  h.owned.cargo[goodId] = left;
+  await setCargo(client, ch.id, goodId, left);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: `goods:sell:${goodId}` });
+  const sellTrib = await recordSyndicateTributeFromTax(client, h.acct, tax);
+  await takeHouse(client, sellTrib.houseTax);
+  await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
+  await bumpMastery(client, h, ch, 'commerce', 'sell', { units: n }); // THE TRADES — XP follows freight, not request count
+  return { ok: true, good: goodId, unit, qty: n, earned: net, liquidity };
+}
+
+// ═══════════════════ RACKETS & ASSETS (§5.4) ═══════════════════
+export const incomeAssetIds = (assets: DomainValue = []) =>
+  assets.filter((id: DomainValue) => ASSETS.find((a: DomainValue) => a.id === id)?.cat === OPERATIONS.INCOME_ASSET_CAT);
+export function opsUsed(h: ActionContext) {
+  return (h?.owned?.rackets?.length || 0) + incomeAssetIds(h?.owned?.assets || []).length;
+}
+export function opsSlots(ch: CharacterRecord, h: ActionContext) { return opSlotsOf(levelOf(Number(ch.respect)), !!h?.owned?.deedSeat); }
+function assertSlot(ch: CharacterRecord, h: ActionContext) {
+  const used = opsUsed(h), slots = opsSlots(ch, h);
+  if (used < slots) return;
+  const next = nextOpSlotLevel(levelOf(Number(ch.respect)));
+  throw new GameError('slots', next
+    ? `You're running ${used} operations and you only have ${slots} pairs of hands. Retire one, or make level ${next}.`
+    : `You're running ${used} operations — that's every seat you'll ever have. Retire one to take on another.`);
+}
+
+export async function buyRacket(ch: CharacterRecord, racketId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const r = RACKETS.find((x: DomainValue) => x.id === racketId);
+  if (!r) throw new GameError('bad_racket', 'No such racket.');
+  if (h.owned.rackets.includes(r.id)) throw new GameError('owned', 'You already run that.');
+  if (levelOf(Number(ch.respect)) < r.lvl) throw new GameError('level', `Need level ${r.lvl}.`);
+  assertSlot(ch, h); // …before the cash check: a player who can't seat it shouldn't hear "not enough cash"
+  if (Number(ch.cash) < r.cost) throw new GameError('cash', 'Not enough pocket cash.');
+  ch.cash = Number(ch.cash) - r.cost;
+  await client.query('INSERT INTO character_rackets (character_id, racket_id) VALUES ($1,$2)', [ch.id, r.id]);
+  h.owned.rackets.push(r.id);
+  if (h.owned.racketLevels) h.owned.racketLevels[r.id] = 0;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -r.cost, reason: `racket:buy:${r.id}` });
+  return { ok: true, racket: r.id, name: r.name, income: r.income };
+}
+
+export async function retireRacket(ch: CharacterRecord, racketId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const r = RACKETS.find((x: DomainValue) => x.id === racketId);
+  if (!r) throw new GameError('bad_racket', 'No such racket.');
+  if (!h.owned.rackets.includes(r.id)) throw new GameError('none', "You don't run that racket.");
+  const back = Math.floor(r.cost * (OPERATIONS.RACKET_RETIRE_BPS / 10000));
+  await client.query('DELETE FROM character_rackets WHERE character_id=$1 AND racket_id=$2', [ch.id, r.id]);
+  h.owned.rackets = h.owned.rackets.filter((id: DomainValue) => id !== r.id);
+  if (h.owned.racketLevels) delete h.owned.racketLevels[r.id];
+  if (back > 0) {
+    ch.cash = Number(ch.cash) + back;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: back, reason: `racket:retire:${r.id}` });
+  }
+  return { ok: true, racket: r.id, name: r.name, back, slotsUsed: opsUsed(h), slots: opsSlots(ch, h) };
+}
+
+export async function upgradeRacket(ch: CharacterRecord, racketId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const r = RACKETS.find((x: DomainValue) => x.id === racketId);
+  if (!r) throw new GameError('bad_racket', 'No such racket.');
+  if (!h.owned.rackets.includes(r.id)) throw new GameError('none', "You don't run that racket.");
+  const level = Number(h.owned.racketLevels?.[r.id] || 0);
+  if (level >= RACKET_EMPIRE.UP_MAX) throw new GameError('maxed', `${art(r.name, 'The')} is running as hard as it can.`);
+  const cost = racketUpgradeCost(r.id, level);
+  if (Number(ch.cash) < cost) throw new GameError('cash', `Muscling ${art(r.name)} up a level runs ${usd(cost)}.`);
+  ch.cash = Number(ch.cash) - cost;
+  await client.query('UPDATE character_rackets SET level=$1 WHERE character_id=$2 AND racket_id=$3', [level + 1, ch.id, r.id]);
+  if (h.owned.racketLevels) h.owned.racketLevels[r.id] = level + 1;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'racket:upgrade' });
+  return { ok: true, racket: r.id, name: r.name, level: level + 1, cost,
+    incomePerHr: Math.floor(racketIncomeLeveled(r.id, level + 1) * 60) };
+}
+
+export async function tycoonLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT c.name, ap.tycoon_earned FROM account_persistent ap
+       JOIN characters c ON c.account_id = ap.account_id AND c.alive
+      WHERE NOT ap.agent_flag AND NOT c.is_npc AND ap.tycoon_earned > 0
+      ORDER BY ap.tycoon_earned DESC, c.name LIMIT 20`)).rows;
+  return { tycoons: rows.map((r: DomainValue, i: DomainValue) => ({ pos: i + 1, name: r.name, earned: Number(r.tycoon_earned),
+    rank: tycoonRankOf(r.tycoon_earned).name })) };
+}
+
+export async function buyAsset(ch: CharacterRecord, assetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const a = ASSETS.find((x: DomainValue) => x.id === assetId);
+  if (!a) throw new GameError('bad_asset', 'No such asset.');
+  if (h.owned.assets.includes(a.id)) throw new GameError('owned', 'You already own that.');
+  if (a.cat === OPERATIONS.INCOME_ASSET_CAT) assertSlot(ch, h);
+  const fee = Math.ceil(a.price * 0.01), tax = Math.ceil(a.price * 0.01);
+  if (Number(ch.cash) < a.price + fee + tax) throw new GameError('cash', 'Not enough pocket cash (price + 2% house take).');
+  ch.cash = Number(ch.cash) - a.price - fee - tax;
+  await client.query('INSERT INTO character_assets (character_id, asset_id) VALUES ($1,$2)', [ch.id, a.id]);
+  h.owned.assets.push(a.id);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -(a.price + fee + tax), reason: `asset:buy:${a.id}` });
+  await takeHouse(client, tax);
+  return { ok: true, asset: a.id, name: a.name, income: a.income, spent: a.price + fee + tax };
+}
+
+export async function sellAsset(ch: CharacterRecord, assetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const a = ASSETS.find((x: DomainValue) => x.id === assetId);
+  if (!a) throw new GameError('bad_asset', 'No such asset.');
+  if (!h.owned.assets.includes(a.id)) throw new GameError('none', "You don't own that.");
+  const back = Math.floor(a.price * 0.8); // prototype sells back at 80% (spec §5.4 says 70% — discrepancy; prototype wins per CLAUDE.md)
+  const fee = Math.ceil(back * 0.01), tax = Math.ceil(back * 0.01);
+  const net = back - fee - tax;
+  ch.cash = Number(ch.cash) + net;
+  await client.query('DELETE FROM character_assets WHERE character_id=$1 AND asset_id=$2', [ch.id, a.id]);
+  h.owned.assets = h.owned.assets.filter((id: DomainValue) => id !== a.id);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: `asset:sell:${a.id}` });
+  await takeHouse(client, tax);
+  return { ok: true, asset: a.id, name: a.name, earned: net };
+}
+
+// ═══════════════════ THE AMM — RETIRED (tokenomics v2 step 2) ═══════════════════
+export async function swap(..._rest: DomainValue[]) {
+  throw new GameError('retired',
+    'Cash and $OMR do not trade in either direction. $OMR is redeemed for cash at the Exchange window, at a published rate.');
+}
+
+// ═══════════════════ STAKING (§7.1 / §5.4) ═══════════════════
+export function stake(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const a = Math.min(Math.floor(Number(amount) * 1e6) / 1e6, Number(h.acct.omr));
+  if (!(a > 0)) throw new GameError('omr', 'Nothing to stake.');
+  h.acct.omr = Number(h.acct.omr) - a;
+  h.acct.staked = Number(h.acct.staked) + a;
+  return { ok: true, staked: a }; // internal move, no faucet/sink
+}
+// ═══ THE COMMITMENT (NetNet rec A, 2026-08-21) — lock the staked balance for a published window.
+export async function lockStake(ch: CharacterRecord, tierId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const tier = STAKE_LOCKS.TIERS.find((t: DomainValue) => t.id === tierId);
+  if (!tier) throw new GameError('bad_tier', 'No such commitment. The windows are: '
+    + STAKE_LOCKS.TIERS.map((t: DomainValue) => `${t.id} (${t.days}d, ×${t.mult})`).join(', ') + '.');
+  const staked = Number(h.acct.staked || 0);
+  if (!(staked > 0)) throw new GameError('none', 'Nothing staked — stake $OMR first, then give your word on it.');
+  const now = Date.now();
+  const until = new Date(now + tier.days * 86400000);
+  if (stakeLockActive(h.acct, now)) {
+    const curUntil = new Date(h.acct.stake_lock_until).getTime();
+    const curMult = Number(h.acct.stake_lock_mult || 1);
+    if (until.getTime() < curUntil || tier.mult < curMult)
+      throw new GameError('committed', 'Your word is already given — a live commitment only ever gets LONGER or STRONGER, never weaker.');
+  }
+  await client.query('UPDATE account_persistent SET stake_lock_until=$2, stake_lock_mult=$3 WHERE account_id=$1',
+    [ch.account_id, until, tier.mult]);
+  h.acct.stake_lock_until = until; h.acct.stake_lock_mult = tier.mult;
+  return { ok: true, lock: tier.id, lockName: tier.name, mult: tier.mult, days: tier.days,
+    lockSeconds: Math.ceil((until.getTime() - now) / 1000),
+    staked, effectiveStake: effectiveStake(h.acct, now) };
+}
+export async function unstake(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const staked = Number(h.acct.staked), rewards = Number(h.acct.rewards);
+  if (staked <= 0 && rewards <= 0) throw new GameError('none', 'Nothing staked.');
+  if (staked > 0 && stakeLockActive(h.acct)) {
+    const left = Math.ceil((new Date(h.acct.stake_lock_until).getTime() - Date.now()) / 1000);
+    const w = left >= 86400 ? `${Math.ceil(left / 86400)}d` : `${Math.ceil(left / 3600)}h`;
+    throw new GameError('locked',
+      `You gave your word on that stake — it stays put another ${w}. That commitment is what the ladder is paying you for.`,
+      { lockSeconds: left });
+  }
+  h.acct.unbonding = Number(h.acct.unbonding || 0) + staked;
+  h.acct.unbond_at = new Date(Date.now() + CONSTANTS.UNSTAKE_CD_MS);
+  h.acct.staked = 0;
+  const paid = 0;
+  return { ok: true, unbonding: staked, unbondSeconds: Math.ceil(CONSTANTS.UNSTAKE_CD_MS / 1000),
+    rewards: paid, stillPending: rewards - paid };
+}
+export async function claimRewards(..._rest: DomainValue[]) {
+  throw new GameError('retired',
+    'Staking pays the FAMILIES, not the man — standing earns it into the family reserve. Your principal is untouched and comes back whole.');
+}
+
+// ═══════════════════ THE ARMORY (§5.2) ═══════════════════
+export async function buyGun(ch: CharacterRecord, gunId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const g = GUNS.find((x: DomainValue) => x.id === gunId);
+  if (!g) throw new GameError('bad_gun', 'No such piece.');
+  if (h.owned.guns.includes(gunId)) throw new GameError('owned', 'You already own that piece.');
+  const price = Math.floor(g.cash * npcMult(h, 'armorer', 1, UNDERWORLD.FX.GUN_MULT));
+  if (Number(ch.cash) < price) throw new GameError('cash', 'The dealer doesn\'t extend credit.');
+  if ((Number(ch.cb) || 0) < g.crates) throw new GameError('cb', `The dealer wants ${g.crates} crates on top of the cash.`);
+  ch.cash = Number(ch.cash) - price;
+  ch.cb = Number(ch.cb) - g.crates;
+  await client.query('INSERT INTO character_guns (character_id, gun_id) VALUES ($1,$2)', [ch.id, gunId]);
+  h.owned.guns.push(gunId);
+  if (!ch.gun) ch.gun = gunId; // first iron auto-equips (v24)
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: `gun:buy:${gunId}` });
+  await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -g.crates, reason: `gun:buy:${gunId}` });
+  await bumpStanding(client, h, ch, 'armorer', 3, { action: 'gun' }); // Bella remembers a customer
+  await logCollect(client, ch.account_id, 'guns', gunId); // THE COLLECTION
+  return { ok: true, gun: gunId, price, crates: g.crates, equipped: ch.gun === gunId };
+}
+
+export function equipGun(ch: CharacterRecord, gunId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (gunId && !h.owned.guns.includes(gunId)) throw new GameError('none', "You don't own that piece.");
+  ch.gun = gunId || null;
+  return { ok: true, gun: ch.gun };
+}
+
+export async function buyVest(ch: CharacterRecord, vestId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const v: DomainValue = VESTS.find((x: DomainValue) => x.id === vestId);
+  if (!v) throw new GameError('bad_vest', 'No such vest.');
+  if (ch.vest === vestId) throw new GameError('worn', "You're already wearing it.");
+  if (v.lvl && levelOf(Number(ch.respect)) < v.lvl) throw new GameError('level', `Need level ${v.lvl} to fit ${art(v.name)}.`);
+  if ((v.cash || 0) > 0 && !(v.omr > 0)) {
+    const crates = Number(v.crates || 0);
+    if (Number(ch.cash) < v.cash) throw new GameError('cash', `${art(v.name, 'The')} runs ${usd(v.cash)} in pocket cash.`);
+    if (crates > 0 && (Number(ch.cb) || 0) < crates) throw new GameError('cb', `The tailor needs ${crates} crates of lining material on top of ${usd(v.cash)}.`);
+    ch.cash = Number(ch.cash) - v.cash;
+    ch.cb = Number(ch.cb || 0) - crates;
+    ch.vest = vestId;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -v.cash, reason: 'craft:vest' });
+    if (crates > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -crates, reason: 'craft:vest' });
+    return { ok: true, vest: vestId, name: v.name, mult: v.mult, omr: 0, cash: v.cash, crates };
+  }
+  if (Number(h.acct.omr) < v.omr) throw new GameError('omr', `${art(v.name, 'The')} runs ${v.omr} $OMR.`);
+  h.acct.omr = Number(h.acct.omr) - v.omr;
+  ch.vest = vestId;
+  await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -v.omr, reason: `vest:${vestId}` });
+  return { ok: true, vest: vestId, name: v.name, mult: v.mult, omr: v.omr };
+}
+
+export async function buyAmmo(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (Number(ch.cash) < 2000) throw new GameError('cash', 'A box of 50 rounds runs $2,000.');
+  ch.cash = Number(ch.cash) - 2000;
+  ch.ammo = Number(ch.ammo) + 50;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -2000, reason: 'ammo:buy' });
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: 50, reason: 'ammo:buy' });
+  await bumpStanding(client, h, ch, 'armorer', 1, { action: 'ammo' });
+  return { ok: true, op: 'ammo', rolled: 50, ammo: Number(ch.ammo), cost: 2000 };
+}
+
+// ═══════════════════ NFT GEAR MINT (§5.4) ═══════════════════
+export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const g = gearOf(gearId);
+  if (!g) throw new GameError('bad_gear', 'No such gear.');
+  if (h.owned.gear.includes(gearId)) throw new GameError('owned', 'You already hold that piece.');
+  if ((h.owned.gearOnchain || []).includes(gearId)) throw new GameError('extracted', 'You took that piece on-chain — it left play, and the slot went with it.');
+  if (Number(h.acct.omr) < g.price) throw new GameError('omr', `That mints for ${g.price} $OMR.`);
+  h.acct.omr = Number(h.acct.omr) - g.price;
+  await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, gearId]);
+  h.owned.gear.push(gearId);
+  await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -g.price, reason: `gear:mint:${gearId}` });
+  return { ok: true, gear: gearId, stat: g.stat, boost: g.boost };
+}

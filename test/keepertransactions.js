@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { keccak256, parseTransaction, recoverTransactionAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { makeDb } from '../src/db.js';
-import { keeperTransactionStatus, reconcileKeeperTransactions, runKeeperTransaction } from '../src/keepertransactions.js';
+import { makeDb } from '../src/db.ts';
+import { keeperTransactionStatus, reconcileKeeperTransactions, runKeeperTransaction } from '../src/keepertransactions.ts';
 
 const pool = await makeDb();
 await pool.query('CREATE TABLE IF NOT EXISTS keeper_transport_test_bookings (id TEXT PRIMARY KEY, amount TEXT NOT NULL)');
@@ -281,7 +281,7 @@ try {
       return { settled: true };
     } })).state, 'settled');
     check('PostgreSQL rollback atomically undoes bookkeeping before retry and final journal settlement');
-    const independent = await import(`../src/keepertransactions.js?independent=${Date.now()}`);
+    const independent = await import(`../src/keepertransactions.ts?independent=${Date.now()}`);
     let release;
     const paused = new Promise((resolve) => { release = resolve; });
     const f = fixture({ pauseEstimate: paused });

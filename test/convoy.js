@@ -8,9 +8,9 @@ process.env.CONVOY_MS = '600000'; // 10-minute road for the test (TEST-ONLY knob
 process.env.MOD_KEY = 'test-mod-key'; // Tier-4 death test uses /v1/mod/kill
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { spawnNpcConvoys, despawnArrivedNpc, sweepConvoyHauls } from '../src/convoy.js';
-import { CONVOY, NOTORIETY, REGIMEN, goodPriceOf } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { spawnNpcConvoys, despawnArrivedNpc, sweepConvoyHauls } from '../src/convoy.ts';
+import { CONVOY, NOTORIETY, REGIMEN, goodPriceOf } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 import crypto from 'node:crypto';
 
 const app = await buildServer();

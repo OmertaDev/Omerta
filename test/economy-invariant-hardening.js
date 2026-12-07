@@ -6,7 +6,7 @@ process.env.JWT_SECRET = 'economy-invariant-hardening-local-test-secret';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

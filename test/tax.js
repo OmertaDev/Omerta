@@ -17,9 +17,9 @@
 //     first exit and a later replay consumes it newest-first too, so it's never taxed twice
 //   • amounts round, never floor, so a sub-cent crumb can't leak conservation
 import assert from 'node:assert';
-import { makeDb } from '../src/db.js';
-import { earlySurcharge } from '../src/tax.js';
-import { earlySellTaxBps, freshWindowMs } from '../src/rules.js';
+import { makeDb } from '../src/db.ts';
+import { earlySurcharge } from '../src/tax.ts';
+import { earlySellTaxBps, freshWindowMs } from '../src/rules.ts';
 
 process.env.EARLY_SELL_TAX_BPS = process.env.EARLY_SELL_TAX_BPS || '5000';   // 50% at age 0 (the shipped default)
 const pool = await makeDb();

@@ -14,8 +14,8 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.RATE_LIMIT = 'off';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { SHIPMENT, shipmentDistrictOf, shipmentCityCap, dayOf, collectionCatalog } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { SHIPMENT, shipmentDistrictOf, shipmentCityCap, dayOf, collectionCatalog } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -135,7 +135,7 @@ assert(col.categories.find((c) => c.id === 'bespoke').items.find((i) => i.id ===
 // Serial allocation is a shared write across DIFFERENT character locks. COUNT(*) + 1 lets two
 // simultaneous commissions choose the same number; the PK rolls one transaction back as contention,
 // even though both commissions were valid. The counter upsert is the serialization point instead.
-const commissionSrc = (await import('node:fs')).readFileSync('src/shipment.js', 'utf8')
+const commissionSrc = (await import('node:fs')).readFileSync('src/shipment.ts', 'utf8')
   .split('export async function commissionPiece')[1].split('export async function')[0];
 assert(/INSERT INTO bespoke_serials[\s\S]+ON CONFLICT[\s\S]+DO UPDATE[\s\S]+RETURNING minted/.test(commissionSrc),
   'commission serials come from one atomic per-piece counter upsert');
@@ -205,7 +205,7 @@ assert.equal(await heldBy(killed.body.heirId), 0,
 // under contention that read is already stale, and deriving from it either cries "the shipment is
 // gone" while crates remain or misses the announcement entirely. A SOURCE tripwire and labelled as
 // one — the divergence needs two players inside one claim, which pg-mem (single-caller) cannot stage.
-const takeSrc = (await import('node:fs')).readFileSync('src/shipment.js', 'utf8')
+const takeSrc = (await import('node:fs')).readFileSync('src/shipment.ts', 'utf8')
   .split('export async function takeShipment')[1].split('export async function')[0];
 assert(/nowTaken\s*=\s*Number\(up\.rows\[0\]\.taken\)/.test(takeSrc),
   "the take reads what it actually claimed out of the UPDATE's RETURNING");

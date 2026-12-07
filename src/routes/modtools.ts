@@ -1,0 +1,273 @@
+import type { DomainValue } from '../types.ts';
+// Mod tools — §10.3 moderation, the ops dashboard reads and the chain/revenue levers
+import crypto from 'node:crypto';
+import { generateInviteCode } from '../invites.ts';
+import { runLedgerInvariants, alertDrift } from '../invariants.ts';
+import { TAX, withdrawTaxBps } from '../rules.ts';
+import * as Bank from '../bank.ts';
+import * as Brokers from '../brokers.ts';
+import * as Bonds from '../bonds.ts';
+import * as Chain from '../chain.ts';
+import * as ChainParams from '../chainparams.ts';
+import * as Community from '../community.ts';
+import * as TokenHealth from '../tokenhealth.ts';
+import * as Desk from '../desk.ts';
+import * as DexBot from '../dexbot.ts';
+import * as Drop from '../drop.ts';
+import * as Fees from '../fees.ts';
+import * as G from '../game.ts';
+import * as Loans from '../loans.ts';
+import * as Ops from '../ops.ts';
+import { opsEngagement } from '../engagement.ts';
+import * as Treasury from '../treasury.ts';
+import * as StockDeliver from '../stockdeliver.ts';
+import * as S from '../social.ts';
+import * as Store from '../store.ts';
+import * as Router from '../router.ts';
+import * as Vig from '../vig.ts';
+import * as W from '../growth.ts';
+
+export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSockets }: DomainValue) {
+  const modRealTxHash = (req: DomainValue) => (process.env.ALLOW_MOD_REAL_REVENUE === 'on' ? (req.body?.txHash || null) : null);
+
+    app.post('/v1/mod/loanhouse/fund', { preHandler: modAuth }, async (req: DomainValue) =>
+      Loans.fundLoanHouse(pool, req.body?.amount));
+    app.post('/v1/mod/ban', { preHandler: modAuth }, async (req: DomainValue) => {
+      const { accountId, reason } = req.body || {};
+      if (!accountId) throw new G.GameError('args', 'accountId required.');
+      await pool.query("UPDATE accounts SET status='banned' WHERE id=$1", [accountId]);
+      await pool.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
+        [accountId, 'ban', reason || null, 'mod']);
+      closeAccountSockets(accountId, 4003, 'banned'); // red-team R4 F1: cut the live intel feed now, not at their leisure
+      return { ok: true };
+    });
+    app.post('/v1/mod/revoke', { preHandler: modAuth }, async (req: DomainValue) => {
+      const { accountId } = req.body || {};
+      if (!accountId) throw new G.GameError('args', 'accountId required.');
+      await pool.query(
+        `UPDATE accounts SET token_version=token_version+1,
+           guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
+        [accountId],
+      );
+      closeAccountSockets(accountId, 4008, 'token_revoked'); // cut any live socket too
+      return { ok: true };
+    });
+    app.post('/v1/mod/kill', { preHandler: modAuth }, async (req: DomainValue) => {
+      const { characterId, reason } = req.body || {};
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const victim = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [characterId])).rows[0];
+        if (!victim) throw new G.GameError('no_target', 'No living character by that id.');
+        const victimAcct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [victim.account_id])).rows[0];
+        const victimOwned = await G.loadOwned(client, victim);
+        const h = { ledger: G.ledger, notify: G.notify, victimAcct, victimOwned };
+        const estate = await S.runEstate(client, h, victim, 'THE COMMISSION');
+        await G.persistAccountFields(client, victim.account_id, victimAcct, G.ESTATE_ACCOUNT_FIELDS);
+        if (reason) await G.track(client, victim.account_id, 'mod_kill_reason', { reason });
+        await client.query('COMMIT');
+        closeAccountSockets(victim.account_id, 4009, 'gang_changed');
+        return { ok: true, heirId: estate.heirId };
+      } catch (e: DomainValue) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw G.deadlockToRetry(e);
+      } finally {
+        client.release();
+      }
+    });
+    app.post('/v1/mod/confiscate', { preHandler: modAuth }, async (req: DomainValue) => {
+      const { characterId, amount } = req.body || {};
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const ch = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [characterId])).rows[0];
+        if (!ch) throw new G.GameError('no_target', 'No living character by that id.');
+        const pocket = Math.max(0, Math.floor(Number(ch.cash)));
+        let want: DomainValue;
+        if (amount === undefined || amount === null || amount === '') want = pocket; // "confiscate all"
+        else { const n = Number(amount); want = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0; }
+        const amt = Math.max(0, Math.min(want, pocket));
+        await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [characterId, amt]);
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [amt]);
+        await G.ledger(client, { characterId, currency: 'cash', amount: -amt, reason: 'mod:confiscate' });
+        await client.query('COMMIT');
+        return { ok: true, confiscated: amt };
+      } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+      finally { client.release(); }
+    });
+    app.post('/v1/mod/invites', { preHandler: modAuth }, async (req: DomainValue) => {
+      const count = Math.min(100, Math.max(1, Math.floor(Number(req.body?.count) || 1)));
+      const uses = Math.max(1, Math.floor(Number(req.body?.uses) || 1));
+      const codes: DomainValue[] = [];
+      for (let i = 0; i < count; i++) {
+        const code = generateInviteCode();
+        await pool.query('INSERT INTO invite_codes (code, uses_left, created_by) VALUES ($1,$2,$3)', [code, uses, 'mod']);
+        codes.push(code);
+      }
+      return { codes, uses };
+    });
+    app.post('/v1/mod/referral/push', { preHandler: modAuth }, async (req: DomainValue) =>
+      G.startReferralPush(pool, req.body?.hours, req.body?.mult));
+    app.get('/v1/mod/referral/push', { preHandler: modAuth }, async () => G.referralPushStatus(pool));
+    app.get('/v1/mod/invariants', { preHandler: modAuth }, async () => runLedgerInvariants(pool));
+    app.post('/v1/mod/alert/test', { preHandler: modAuth }, async () => {
+      const configured = !!process.env.INVARIANT_WEBHOOK_URL;
+      await alertDrift(pool, [{ name: 'test alert', note: 'fired from /admin — this is a drill, nothing is wrong' }], 'test');
+      return { ok: true, configured,
+        message: configured ? 'Test alert sent. If nothing arrives within a few seconds the URL is wrong or the channel was deleted — check the service logs for "invariant webhook failed".'
+          : 'INVARIANT_WEBHOOK_URL is not set on THIS service, so the alert only reached the log. Set it and redeploy.' };
+    });
+    app.get('/v1/mod/funnel', { preHandler: modAuth }, async () => W.funnelStats(pool)); // new-player onboarding drop-off
+    app.get('/v1/mod/overview', { preHandler: modAuth }, async () => Ops.opsOverview(pool)); // live-ops economy + player snapshot
+    app.get('/v1/mod/activity', { preHandler: modAuth }, async (req: DomainValue) => Ops.opsActivity(pool, req.query?.limit)); // the live event feed
+    app.get('/v1/mod/coach', { preHandler: modAuth }, async () => Ops.opsCoach(pool)); // the live coach census — where every active player is stuck
+    app.get('/v1/mod/integrations', { preHandler: modAuth }, async () => Ops.integrationsStatus()); // the dormant retention/funnel wiring: live-vs-off + activation steps (env presence only, no secrets)
+    app.get('/v1/mod/chain/params', { preHandler: modAuth }, async () => ChainParams.readChainParams());
+    app.post('/v1/mod/chain/tx', { preHandler: modAuth }, async (req: DomainValue, reply: DomainValue) => {
+      try {
+        return await ChainParams.buildParamTx(req.body?.key, req.body?.values || {});
+      } catch (e: DomainValue) { return reply.code(400).send({ error: 'bad_param', message: String(e.message || e) }); }
+    });
+    app.get('/v1/mod/engagement', { preHandler: modAuth }, async (req: DomainValue) => opsEngagement(pool, req.query?.days));
+    app.get('/v1/mod/audit', { preHandler: modAuth }, async (req: DomainValue) => {
+      const cid = req.query?.characterId;
+      const tx = await pool.query('SELECT * FROM transactions WHERE ($1::text IS NULL OR character_id=$1) ORDER BY at DESC LIMIT 100', [cid || null]);
+      const rng = await pool.query('SELECT * FROM rng_audit WHERE ($1::text IS NULL OR character_id=$1) ORDER BY at DESC LIMIT 100', [cid || null]);
+      return { transactions: tx.rows, rng: rng.rows };
+    });
+    app.get('/v1/mod/bonds', { preHandler: modAuth }, async () =>
+      ({ ...(await Bonds.bondStatus(pool)), oracle: await Chain.bondOracleHealth(pool) }));
+    app.get('/v1/mod/treasury', { preHandler: modAuth }, async () => Treasury.runTreasuryInvariants(pool));
+    app.get('/v1/mod/treasury/budget', { preHandler: modAuth }, async () => Treasury.stockBudget(pool));
+    app.post('/v1/mod/treasury/keeper', { preHandler: modAuth }, async (req: DomainValue) =>
+      Treasury.runStockBuyback(pool, { ticker: req.body?.ticker, priceEthPerUnit: req.body?.price,
+        maxEth: req.body?.maxEth, ref: req.body?.ref, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/treasury/buy', { preHandler: modAuth }, async (req: DomainValue) =>
+      Treasury.recordStockBuy(pool, { ref: req.body?.ref, ticker: req.body?.ticker,
+        units: req.body?.units, ethSpent: req.body?.ethSpent, txHash: modRealTxHash(req),
+        bootstrap: req.body?.bootstrap === true }));
+    app.post('/v1/mod/treasury/distribute', { preHandler: modAuth }, async (req: DomainValue) =>
+      Brokers.distributeBuy(pool, { ref: req.body?.ref }));
+    app.get('/v1/mod/treasury/deliveries', { preHandler: modAuth }, async () => ({
+      board: await StockDeliver.stockDeliveryBoard(pool), plan: await StockDeliver.planStockDeliveries(pool) }));
+    app.post('/v1/mod/treasury/deliver', { preHandler: modAuth }, async (req: DomainValue) =>
+      StockDeliver.deliverStock(pool, { epochId: req.body?.epochId, accountId: req.body?.accountId,
+        ticker: req.body?.ticker, units: req.body?.units, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/treasury/deliveries/run', { preHandler: modAuth }, async () =>
+      StockDeliver.runStockDeliveryKeeper(pool));
+    app.post('/v1/mod/treasury/tax', { preHandler: modAuth }, async (req: DomainValue) =>
+      Treasury.recordSellTax(pool, { ref: req.body?.ref, omrTaxed: req.body?.omrTaxed, priceOmrPerEth: req.body?.price,
+        txHash: modRealTxHash(req), bootstrap: req.body?.bootstrap === true }));
+    app.post('/v1/mod/bank/harvest', { preHandler: modAuth }, async (req: DomainValue) =>
+      Treasury.recordHarvestFee(pool, { ref: req.body?.ref, asset: req.body?.asset,
+        amount: req.body?.amount, payer: req.body?.payer, txHash: modRealTxHash(req) }));
+    // ── THE CITY LEG (the Bank's §4.1 distribution, src/bank.js) ────────────────────────────────
+    app.get('/v1/mod/bank', { preHandler: modAuth }, async () => Bank.runBankInvariants(pool));
+    app.post('/v1/mod/bank/buy', { preHandler: modAuth }, async (req: DomainValue) =>
+      Bank.recordBankBuy(pool, { ref: req.body?.ref, asset: req.body?.asset,
+        spent: req.body?.spent, omrBought: req.body?.omr,
+        bootstrap: req.body?.bootstrap === true, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/bank/epoch', { preHandler: modAuth }, async (req: DomainValue) =>
+      Bank.runCityLeg(pool, { ...(req.body?.endDay != null ? { endDay: Number(req.body.endDay) } : {}) }));
+    // ── THE FAMILY BUYBACK (the treasury→family split's keeper, src/community.js) ───────────────
+    app.get('/v1/mod/community', { preHandler: modAuth }, async () => Community.runFamilyBuybackInvariants(pool));
+    app.post('/v1/mod/community/buy', { preHandler: modAuth }, async (req: DomainValue) =>
+      Community.runFamilyBuyback(pool, { currency: req.body?.currency, priceOmr: req.body?.price,
+        ...(req.body?.maxSpend != null ? { maxSpend: Number(req.body.maxSpend) } : {}),
+        bootstrap: req.body?.bootstrap === true, txHash: modRealTxHash(req) }));
+    // ── THE TOKEN-HEALTH BOARD (src/tokenhealth.js) ────────────────────────────────────────────
+    app.get('/v1/mod/tokenhealth', { preHandler: modAuth }, async (req: DomainValue) =>
+      TokenHealth.tokenHealth(pool, { ...(req.query?.days != null ? { days: Number(req.query.days) } : {}) }));
+    app.get('/v1/mod/desk', { preHandler: modAuth }, async () => Desk.runDeskInvariants(pool));
+    app.post('/v1/mod/desk/open', { preHandler: modAuth }, async () => Desk.openAuction(pool));
+    app.post('/v1/mod/desk/fill', { preHandler: modAuth }, async (req: DomainValue) =>
+      Desk.recordAuctionBuy(pool, { ref: req.body?.ref, accountId: req.body?.account,
+        omr: req.body?.omr, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/desk/fees', { preHandler: modAuth }, async (req: DomainValue) =>
+      Desk.recordPolFees(pool, { ref: req.body?.ref, eth: req.body?.eth, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/desk/buy', { preHandler: modAuth }, async (req: DomainValue) =>
+      Desk.runDeskBuyback(pool, { ref: req.body?.ref, ethToSpend: req.body?.eth,
+        priceEthPerOmr: req.body?.price, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/bond/fund', { preHandler: modAuth }, async (req: DomainValue) => Bonds.fundBondTranche(pool, req.body?.omr)); // top up the tranche
+    app.post('/v1/mod/bond/offer', { preHandler: modAuth }, async (req: DomainValue) => Bonds.setBondOffering(pool, req.body?.omr, req.body?.day ?? null));
+    app.post('/v1/mod/bond/simulate', { preHandler: modAuth }, async (req: DomainValue) => // QA/comp until the paywall (the Store precedent)
+      Bonds.recordBond(pool, { nonce: req.body?.nonce, accountId: req.body?.account, payer: req.body?.payer, principalEth: req.body?.principalEth, priceOmrPerEth: req.body?.price, discountBps: req.body?.discountBps, txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/reserve/fund', { preHandler: modAuth }, async (req: DomainValue) => Chain.fundReserve(pool, req.body?.amount));
+    app.get('/v1/mod/reserve', { preHandler: modAuth }, async () => Chain.reserveStatus(pool));
+    app.post('/v1/mod/reserve/claimed', { preHandler: modAuth }, async (req: DomainValue) => Chain.markClaimed(pool, Number(req.body?.nonce)));
+    app.get('/v1/mod/deeds/stranded', { preHandler: modAuth }, async () => Chain.strandedDeeds(pool));
+    app.get('/v1/mod/items/stranded', { preHandler: modAuth }, async () => Chain.strandedItems(pool));
+    app.post('/v1/mod/deeds/recover', { preHandler: modAuth }, async (req: DomainValue) =>
+      Chain.recoverStrandedDeed(pool, { street: req.body?.street, tokenId: req.body?.tokenId }));
+    app.post('/v1/mod/fees/record', { preHandler: modAuth }, async (req: DomainValue) =>
+      Fees.recordFeePayment(pool, { nonce: req.body?.nonce, kind: req.body?.kind,
+        payer: req.body?.payer, amountWei: req.body?.amountWei, txHash: modRealTxHash(req) })); // D-MED2: strip caller txHash unless the QA flag is set
+    app.get('/v1/mod/vig', { preHandler: modAuth }, async () =>
+      ({ status: await Vig.vigStatus(pool), invariants: await Vig.runVigInvariants(pool) }));
+    app.post('/v1/mod/vig/buyback', { preHandler: modAuth }, async (req: DomainValue) =>
+      Vig.runVigBuyback(pool, { priceOmrPerEth: req.body?.priceOmrPerEth, maxEth: req.body?.maxEth,
+        txHash: modRealTxHash(req) }));
+    app.post('/v1/mod/vig/prizes', { preHandler: modAuth }, async (req: DomainValue) => Vig.payPrizes(pool, req.body?.winners));
+    app.get('/v1/mod/dexbot', { preHandler: modAuth }, async () =>
+      ({ board: await DexBot.dexBotBoard(pool), invariants: await DexBot.runDexBotInvariants(pool) }));
+    app.post('/v1/mod/dexbot/buyback', { preHandler: modAuth }, async (req: DomainValue) =>
+      DexBot.runDexBuyback(pool, { maxEth: req.body?.maxEth }));
+    app.post('/v1/mod/dexbot/pol', { preHandler: modAuth }, async (req: DomainValue) =>
+      DexBot.runPolPairing(pool, { maxEth: req.body?.maxEth }));
+    app.post('/v1/mod/drop/load', { preHandler: modAuth, bodyLimit: 48 * 1024 * 1024 }, async (req: DomainValue) =>
+      Drop.loadAllocations(pool, req.body?.rows));
+    app.post('/v1/mod/drop/window', { preHandler: modAuth }, async (req: DomainValue) =>
+      Drop.setDropWindow(pool, req.body?.opensAt, req.body?.closesAt));
+    app.get('/v1/mod/drop', { preHandler: modAuth }, async () => Drop.dropStatus(pool));
+    app.get('/v1/mod/revenue', { preHandler: modAuth }, async () => Store.revenueStatus(pool));
+    app.get('/v1/mod/router', { preHandler: modAuth }, async () => Router.routerBoard(pool));
+    app.post('/v1/mod/store/grant', { preHandler: modAuth }, async (req: DomainValue) =>
+      Store.recordStorePurchase(pool, { nonce: req.body?.nonce, sku: req.body?.sku,
+        payer: req.body?.payer, amountWei: req.body?.amountWei, txHash: modRealTxHash(req), routing: { route: 'simulation' } })); // QA-only simulated receipt
+    app.get('/v1/mod/dev', { preHandler: modAuth }, async () => {
+      const d = (await pool.query('SELECT omr, lifetime FROM dev_fund WHERE id=1')).rows[0] || { omr: 0, lifetime: 0 };
+      return { omr: Number(d.omr), lifetime: Number(d.lifetime), taxBps: withdrawTaxBps(), devBps: TAX.DEV_BPS };
+    });
+    app.post('/v1/mod/dev/claim', { preHandler: modAuth }, async (req: DomainValue) => {
+      const accountId = String(req.body?.accountId || '');
+      if (!accountId) return { error: 'account', message: 'accountId required' };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const acct = (await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
+        if (!acct) { await client.query('ROLLBACK'); return { error: 'no_account' }; }
+        const d = (await client.query('SELECT omr FROM dev_fund WHERE id=1 FOR UPDATE')).rows[0];
+        const amt = Number(d?.omr || 0);
+        if (!(amt > 0)) { await client.query('ROLLBACK'); return { error: 'empty', message: 'nothing to claim' }; }
+        await client.query('UPDATE dev_fund SET omr = 0 WHERE id=1');
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, amt]);
+        await client.query('INSERT INTO transactions (id, account_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+          [crypto.randomUUID(), accountId, 'omr', amt, 'tax:dev:claim', 'dev_fund']);
+        await client.query('COMMIT');
+        return { claimed: amt };
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+      finally { client.release(); }
+    });
+    app.get('/v1/mod/emission', { preHandler: modAuth }, async () => {
+      const sp = (await pool.query('SELECT balance, lifetime_funded, lifetime_paid FROM stake_pool WHERE id=1')).rows[0] || {};
+      const staked = Number((await pool.query('SELECT COALESCE(SUM(staked),0) s FROM account_persistent')).rows[0].s);
+      const pending = Number((await pool.query('SELECT COALESCE(SUM(rewards),0) s FROM account_persistent')).rows[0].s);
+      return { poolBalance: Number(sp.balance || 0), lifetimeFunded: Number(sp.lifetime_funded || 0),
+        lifetimePaid: Number(sp.lifetime_paid || 0), totalStaked: staked, pendingRewards: pending,
+        backed: pending > 0 ? Math.min(1, Number(sp.balance || 0) / pending) : 1 };
+    });
+    app.post('/v1/mod/emission/fund', { preHandler: modAuth }, async (req: DomainValue) => {
+      const amt = Number(req.body?.amount);
+      if (!(amt > 0)) throw new G.GameError('amount', 'Positive amounts only.');
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const f = (await client.query('SELECT fund FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+        if (Number(f.fund) < amt) throw new G.GameError('fund', `The event fund holds ${Math.floor(Number(f.fund))} $OMR — not ${amt}.`);
+        await client.query('UPDATE street_tax SET fund = fund - $1 WHERE id=1', [amt]);
+        await client.query('UPDATE stake_pool SET balance = balance + $1, lifetime_funded = lifetime_funded + $1 WHERE id=1', [amt]);
+        await client.query('COMMIT');
+        return { ok: true, funded: amt, fromEventFund: true };
+      } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+    });
+}

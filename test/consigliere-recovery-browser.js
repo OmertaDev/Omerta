@@ -11,29 +11,25 @@ const executablePath = [process.env.CHROMIUM_PATH, chromium.executablePath(),
   'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium', '/usr/bin/google-chrome']
   .find(file => file && fs.existsSync(file));
 assert(executablePath, 'Use an installed Chromium/Chrome executable.');
-process.env.COORDINATION_ENGINE = 'on';
 process.env.RATE_LIMIT = 'off';
 const app = await buildServer();
 let browser;
 try {
   const accountId = crypto.randomUUID();
+  const charId = accountId + '-ch';
   await app.pool.query("INSERT INTO accounts(id,auth_provider,auth_subject) VALUES($1,'recovery-ui',$1)", [accountId]);
   await app.pool.query('INSERT INTO account_persistent(account_id) VALUES($1)', [accountId]);
-  await app.pool.query('INSERT INTO characters(id,account_id,name,season) VALUES($1,$2,$3,1)', [accountId + '-ch', accountId, 'Recovery Reviewer']);
+  await app.pool.query('INSERT INTO characters(id,account_id,name,season,cash) VALUES($1,$2,$3,1,1000)', [charId, accountId, 'Recovery Reviewer']);
   const playerToken = app.jwt.sign({ sub: accountId, tv: 0 });
   const post = (url, token, payload) => app.inject({ method: 'POST', url, payload, headers: { authorization: 'Bearer ' + token } });
   const grantResponse = await post('/v1/gateway/connections', playerToken, {
-    provider: 'muse', label: 'Recovery UI', scopes: ['omerta.coordination.read', 'omerta.coordination.prepare'],
+    provider: 'muse', label: 'Recovery UI', scopes: ['omerta.player.read', 'omerta.economy.read', 'omerta.actions.prepare'],
   });
   assert.equal(grantResponse.statusCode, 200, grantResponse.body);
   const agentToken = grantResponse.json().token;
   const call = (capability, args = {}) => post('/v1/gateway/call', agentToken, { capability, arguments: args, requestId: crypto.randomUUID() });
-  const catalog = await call('get_coordination_requests');
-  assert.equal(catalog.statusCode, 200, catalog.body);
-  const graph = catalog.json().data.graphs.find(entry => entry.id === 'omerta.coordination.dead-letter');
-  assert(graph);
   const prepare = async () => {
-    const response = await call('prepare_coordination_request', { graphId: graph.id, expectedContentHash: graph.contentHash });
+    const response = await call('prepare_transaction', { action: 'bank_deposit', amount: 100 });
     assert.equal(response.statusCode, 200, response.body);
     return response.json().data.id;
   };
@@ -52,7 +48,7 @@ try {
     await page.goto(base + '/consigliere?preparation=' + id);
     await page.locator('#approval-section:not([hidden])').waitFor();
   };
-  const countCommands = async () => Number((await app.pool.query('SELECT count(*) AS n FROM coordination_commands WHERE account_id=$1', [accountId])).rows[0].n);
+  const countCommands = async () => Number((await app.pool.query('SELECT bank FROM characters WHERE id=$1', [charId])).rows[0].bank) / 100;
   await open(committedId);
   await page.getByRole('button', { name: 'Approve this action', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('approval-result').textContent.startsWith('Action completed.'));

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import { makeMarketV2Clients } from '../src/marketv2keeper.js';
-import { validateMarketV2SolverManifest, quoteMarketV2Solver, runMarketV2Solver } from '../src/marketv2solver.js';
+import { makeMarketV2Clients } from '../src/marketv2keeper.ts';
+import { validateMarketV2SolverManifest, quoteMarketV2Solver, runMarketV2Solver } from '../src/marketv2solver.ts';
 
 const [command = 'quote', manifestFile, planFile, ...extra] = process.argv.slice(2);
 let pool;
@@ -13,7 +13,7 @@ try {
   if (signing && !process.env.DATABASE_URL) throw Object.assign(new Error(), { keeperCode: 'postgres_required' });
   const clients = makeMarketV2Clients(manifest.upkeep, { rpcUrl: process.env.MARKET_V2_RPC_URL, signing,
     privateKey: signing ? process.env.MARKET_V2_KEEPER_KEY : undefined });
-  if (signing) pool = await (await import('../src/db.js')).makeDb();
+  if (signing) pool = await (await import('../src/db.ts')).makeDb();
   const result = signing ? await runMarketV2Solver(pool, manifest, clients, { phase: command, planFile })
     : await quoteMarketV2Solver(manifest, clients);
   console.log(JSON.stringify(result, (_k, x) => typeof x === 'bigint' ? String(x) : x, 2));

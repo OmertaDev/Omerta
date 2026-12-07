@@ -1,9 +1,9 @@
 // Regression for reusing human approval after a known command refusal.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { makeDb } from '../src/db.js';
-import { createGatewaySecurity, object } from '../src/gateway/security.js';
-import { createAgentGateway } from '../src/gateway/service.js';
+import { makeDb } from '../src/db.ts';
+import { createGatewaySecurity, object } from '../src/gateway/security.ts';
+import { createAgentGateway } from '../src/gateway/service.ts';
 
 assert(!process.env.DATABASE_URL, 'This focused consent regression requires isolated memory mode.');
 const pool = await makeDb();

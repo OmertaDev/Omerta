@@ -11,11 +11,11 @@ process.env.SEASON_MOD = 'dead_quiet'; // TEST-ONLY override (boot-guard rejects
 process.env.SEARCH_MS = '50'; process.env.SHOOT_CD_MS = '1'; // the §9 hit timers (test-only)
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { SEASON_MODS, seasonModOf, seasonPhaseOf, seasonPhaseLeft, seasonFx, cityHourOf, goodPriceOf, cityEventOf, M3, M4 } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { onWatch } from '../src/social.js';
-import { runSeasonRollover } from '../src/worker.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { SEASON_MODS, seasonModOf, seasonPhaseOf, seasonPhaseLeft, seasonFx, cityHourOf, goodPriceOf, cityEventOf, M3, M4 } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { onWatch } from '../src/social.ts';
+import { runSeasonRollover } from '../src/worker.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -135,11 +135,11 @@ assert.equal(Number(lootRow.amount), Math.floor(markCash * Math.min(0.5, M3.CASH
   `blood in the streets loots deeper — ×1.15 on the rate, exact (${lootRow.amount})`);
 
 // ── (red-team H) THE CRACKDOWN's lawGainMult: the investigation meter builds ×1.25 (direct accrue) ──
-{ const { accrue } = await import('../src/accrual.js');
+{ const { accrue } = await import('../src/accrual.ts');
   // the test/law.js direct-accrue mock, verbatim — the crew + hot stash PIN heat at 100 across the
   // gap (accrue decays heat first; a bare mock cools below LAW.WATCH and builds nothing). The
   // dead_quiet vs the_crackdown RATIO isolates lawGainMult: the event/crew terms cancel.
-  const hot = (await import('../src/rules.js')).DRUGS.slice(-1)[0].id;
+  const hot = (await import('../src/rules.ts')).DRUGS.slice(-1)[0].id;
   const run = () => { const c = { respect: 2000, energy: 0, nerve: 0, health: 0, cash: 0, bank: 0, heat: 100,
     heat_exposure: 0, crew: 5, crew_paid_at: new Date(Date.now() - 3600000), racket_credit_ms: 0, bank_credit_ms: 0,
     last_accrued_at: new Date(Date.now() - 8 * 3600000), path: 'kitchen', loc: 'docks', indicted_at: null };

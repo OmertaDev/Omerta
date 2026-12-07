@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
-import { addPlayer } from './lib/player-command-support.js';
+
+async function addPlayer(pool, accountId) {
+  await pool.query("INSERT INTO accounts (id, auth_provider, auth_subject) VALUES ($1, 'test', $1)", [accountId]);
+  await pool.query('INSERT INTO account_persistent (account_id) VALUES ($1)', [accountId]);
+  await pool.query('INSERT INTO characters (id, account_id, name, season) VALUES ($1, $2, $3, 1)', [`${accountId}-ch`, accountId, accountId.slice(0, 20)]);
+}
 
 assert(!process.env.DATABASE_URL,'Use disposable command center data.');
 Object.assign(process.env,{INVITE_MODE:'off',RATE_LIMIT:'off',CORE_PROGRESSION:'on',

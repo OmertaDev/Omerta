@@ -12,9 +12,9 @@ import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
 import fs from 'node:fs';
-import { waterfall, runRouterInvariants, routerBoard, VIG_SOURCES, TREASURY_SOURCES, BANK_SOURCES, BANK_HARVEST_FEE_BPS } from '../src/router.js';
-import { VIG_BPS } from '../src/vig.js';
-import { STORE, TREASURY } from '../src/rules.js';
+import { waterfall, runRouterInvariants, routerBoard, VIG_SOURCES, TREASURY_SOURCES, BANK_SOURCES, BANK_HARVEST_FEE_BPS } from '../src/router.ts';
+import { VIG_BPS } from '../src/vig.ts';
+import { STORE, TREASURY } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -151,7 +151,7 @@ const mod = async (method, url, body) => {
   await pool.query("INSERT INTO vig_revenue (source,ref,gross_eth,vig_eth) VALUES ('store','91',1,0.4)");
   await pool.query("INSERT INTO rwa_revenue (source,ref,rwa_eth) VALUES ('store','91',0.2)");
   await pool.query("INSERT INTO community_revenue (source,ref,currency,gross,amount) VALUES ('store','91','eth',1,0.05)");
-  const { revenueStatus } = await import('../src/store.js');
+  const { revenueStatus } = await import('../src/store.ts');
   const history = await revenueStatus(pool);
   assert.equal(history.founderEth, 0.355);
   assert.equal(history.communityEth, 0.0515);

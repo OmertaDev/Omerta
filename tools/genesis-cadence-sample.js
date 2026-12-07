@@ -2,7 +2,7 @@
 // Read-only Robinhood Chain BlockNumberish sampler. It never signs, broadcasts, or prints the RPC URL.
 import { performance } from 'node:perf_hooks';
 import { createPublicClient, http } from 'viem';
-import { buildGenesisCadenceEvidence } from '../src/genesiscadence.js';
+import { buildGenesisCadenceEvidence } from '../src/genesiscadence.ts';
 
 const ARBSYS = '0x0000000000000000000000000000000000000064';
 const ARBSYS_ABI = [{

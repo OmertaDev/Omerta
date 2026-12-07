@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import pg from 'pg';
-import { migrateSchemaUnderLock } from '../src/db.js';
+import { migrateSchemaUnderLock } from '../src/db.ts';
 
 assert(process.env.COORDINATION_TEST_DATABASE_URL, 'Set COORDINATION_TEST_DATABASE_URL to a disposable loopback PostgreSQL database');
 const endpoint = new URL(process.env.COORDINATION_TEST_DATABASE_URL);

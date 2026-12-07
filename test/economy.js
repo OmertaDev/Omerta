@@ -7,11 +7,11 @@ process.env.MOD_KEY = 'test-mod-key'; // Phase 4 emission-pool ops routes are mo
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { runBuyback, mergeLegacyPools } from '../src/worker.js';
+import { runBuyback, mergeLegacyPools } from '../src/worker.ts';
 import { CARS, carVal, carMelt, CONSTANTS, BUSINESS_EMPIRE, BUSINESSES, RIVALS, frontTitles, launderRankOf, businessMaxTier, POPULATION, CRIMES,
-         RACKETS, ASSETS, OPERATIONS, opSlotsOf, PACING } from '../src/rules.js';
-import { spawnResident } from '../src/population.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+         RACKETS, ASSETS, OPERATIONS, opSlotsOf, PACING } from '../src/rules.ts';
+import { spawnResident } from '../src/population.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 // ── car catalog integrity (content expansion guard: no dupe ids, well-formed, on-curve) ──
 {
@@ -346,7 +346,7 @@ assert.equal(await runBuyback(pool), null, 'and the SAME period funds nothing mo
 // tripwire, LABELLED as one: the authoritative read must carry last_buyback, and the gate must be
 // re-applied between that read and the carve.
 {
-  const src = (await import('node:fs')).readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
+  const src = (await import('node:fs')).readFileSync(new URL('../src/worker.ts', import.meta.url), 'utf8');
   const iLock = src.indexOf('FROM street_tax WHERE id=1 FOR UPDATE');
   assert(iLock > 0, 'runBuyback still locks street_tax');
   const iCarve = src.indexOf('carveExchange(client', iLock);
@@ -474,7 +474,7 @@ assert.equal(Number(held.rows[0].n), faucet - sinks, `car conservation: ${faucet
 //     proves every OTHER $OMR movement in the file (the pool merge, the retired-yield paths) is
 //     conservation-neutral rather than merely that the total happens to land somewhere plausible.
 const SQL_OMR_GRANTED = 1200 + 40 + 10;
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 const omrCheck = (await runLedgerInvariants(pool, { alert: false })).checks.find((x) => x.name === '$OMR conservation');
 assert(Math.abs(Number(omrCheck.drift) - SQL_OMR_GRANTED) < 1e-6,
   `$OMR drift is EXACTLY this file's SQL grants (${SQL_OMR_GRANTED}), i.e. every real movement conserves — got ${omrCheck.drift}`);
@@ -1411,7 +1411,7 @@ await pool.query(`UPDATE account_persistent SET agent_flag=false WHERE account_i
   // under it (the recorded `path:` precedent). The lever is a plain literal, so rather than move it, plant
   // the row it would produce and prove the real matcher accepts it.
   {
-    const { runLedgerInvariants: rli } = await import('../src/invariants.js');
+    const { runLedgerInvariants: rli } = await import('../src/invariants.ts');
     const vocabDrift = async () => Number((await rli(pool, { alert: false })).checks.find((c) => c.name === 'reason vocabulary').drift);
     assert.equal(await vocabDrift(), 0, 'the vocabulary is clean before the plant');
     await pool.query(

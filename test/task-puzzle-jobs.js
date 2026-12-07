@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { buildServer } from './server-fixture.js';
-import { withCharacter, doCrime } from '../src/game.js';
-import { doMission } from '../src/growth.js';
-import { advanceHustle } from '../src/hustle.js';
-import { CRIMES, MISSIONS, PACING, HUSTLE, hustleOf, dayOf } from '../src/rules.js';
+import { withCharacter, doCrime } from '../src/game.ts';
+import { doMission } from '../src/growth.ts';
+import { advanceHustle } from '../src/hustle.ts';
+import { CRIMES, MISSIONS, PACING, HUSTLE, hustleOf, dayOf } from '../src/rules.ts';
 import { solveTaskPuzzle } from './lib/task-puzzle-solver.js';
 import { taskPuzzlePostgresTarget } from './task-puzzle-postgres.js';
-import { issueTaskPuzzle } from '../src/task-puzzles.js';
+import { issueTaskPuzzle } from '../src/task-puzzles.ts';
 
 process.env.CLUE_DROP_P = '0'; // Hold optional random trail state equal for paired crime runs.
 process.env.INSIDE_TIP_P = '0';

@@ -33,8 +33,8 @@ if (!process.env.DATABASE_URL) {
 process.env.RATE_LIMIT = 'off';   // every virtual writer shares one IP; the throttle has its own coverage
 process.env.INVITE_MODE = 'on';  // fixture players exercise launch admission on this loopback server
 
-const { buildServer } = await import('../src/server.js');
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { buildServer } = await import('../src/server.ts');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 // Synthetic adult identity for throwaway harness signups; the real age gate remains enabled.
 const SYNTHETIC_ADULT_BIRTH_DATE = '1990-01-01';
 const app = await buildServer();

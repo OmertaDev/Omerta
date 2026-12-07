@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { decodeFunctionData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { characterCheckout, characterClaim, characterReadiness } from '../src/identity-checkout.js';
-import { MINT_VOUCHER_TYPES } from '../src/chain.js';
+import { characterCheckout, characterClaim, characterReadiness } from '../src/identity-checkout.ts';
+import { MINT_VOUCHER_TYPES } from '../src/chain.ts';
 
 const original = { ...process.env };
 const realNow = Date.now;

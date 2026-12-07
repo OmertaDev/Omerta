@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CONSTANTS, MASTERY, PATHS, PATH_FX, PATH_SWITCH_CD_MS, PATH_XP_HOME, PATH_XP_RIVAL } from '../src/rules.js';
+import { CONSTANTS, MASTERY, PATHS, PATH_FX, PATH_SWITCH_CD_MS, PATH_XP_HOME, PATH_XP_RIVAL } from '../src/rules.ts';
 import {
   PATH_IDS,
   PATH_MANIFEST,
   PATH_QUIZ_QUESTIONS,
   PATH_SELECTION_RULES,
   scorePathQuiz,
-} from '../src/path-funnel.js';
-import { renderPathQuizPage, renderPathResultPage } from '../src/path-pages.js';
+} from '../src/path-funnel.ts';
+import { renderPathQuizPage, renderPathResultPage } from '../src/path-pages.ts';
 import { buildServer } from './server-fixture.js';
 
 const EXPECTED_IDS = ['gun', 'ledger', 'kitchen', 'wheel', 'shadow', 'ring'];

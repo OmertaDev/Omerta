@@ -1,0 +1,415 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
+// THE BLOOD WAR — NPC families as a PvE antagonist (omerta-npc-families-defend-design.md).
+import { GameError, bus, notify } from './game.ts';
+import { FAMILY_WAR, familyWarRankOf, familyWarWinRankOf, levelOf, jailed, hospitalized, safeHoused, witproActive, penSafe, inHole, usd , coolLeft, coolWait } from './rules.ts';
+
+const cooling = (ch: CharacterRecord) => coolLeft(ch.family_raid_at);
+const pactBetween = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => {
+  if (!a || !b) return false;
+  const [x, y] = [a, b].sort();
+  const r = (await client.query("SELECT accepted, until FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 AND kind='pact'", [x, y])).rows[0];
+  return !!(r && r.accepted && r.until && new Date(r.until) > new Date());
+};
+const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
+
+function regenPool(row: DomainValue, now = new Date()) {
+  if (row.war_pool_at == null) return FAMILY_WAR.POOL_MAX;
+  const hrs = Math.max(0, (now.getTime() - new Date(row.war_pool_at).getTime()) / 3600000);
+  return Math.min(FAMILY_WAR.POOL_MAX, Number(row.war_pool) + FAMILY_WAR.POOL_REGEN_HR * hrs);
+}
+
+const defenseOf = (pool: DomainValue) => Math.round(FAMILY_WAR.DEF_MAX * Math.min(1, pool / FAMILY_WAR.POOL_MAX));
+const raiderPower = (ch: CharacterRecord) => Number(ch.muscle) + Number(ch.cunning) / 2; // the standover/shakedown contest shape
+
+export async function warBoard(db: Queryable, ch: DomainValue = null) {
+  const rows = (await db.query(
+    'SELECT id, name, tag, war_pool, war_pool_at, held_by_gang, tribute_at FROM gangs WHERE npc_flag ORDER BY name')).rows;
+  const counts: DomainRow = {};
+  for (const m of (await db.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id')).rows) counts[m.gang_id] = Number(m.n);
+  const holderIds = [...new Set(rows.map((r: DomainValue) => r.held_by_gang).filter(Boolean))];
+  const holders: DomainRow = {};
+  if (holderIds.length) for (const hg of (await db.query('SELECT id, name, tag FROM gangs')).rows) if (holderIds.includes(hg.id)) holders[hg.id] = hg;
+  const now = new Date();
+  const myGang = ch ? (await db.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0]?.gang_id : null;
+  const lvl = ch ? levelOf(Number(ch.respect)) : 0;
+  const wars: DomainRow = {};
+  if (myGang) for (const w of (await db.query(
+    'SELECT npc_gang, score, ends_at FROM npc_wars WHERE attacker_gang=$1 AND NOT resolved AND ends_at > now()', [myGang])).rows)
+    wars[w.npc_gang] = w;
+  const nameOf: DomainRow = {}; for (const r of rows) nameOf[r.id] = { name: r.name, tag: r.tag };
+  const myPact: DomainRow = {}, allies: DomainRow = {};
+  for (const rel of (await db.query("SELECT gang_a, gang_b, proposed_by, accepted, until FROM gang_relations WHERE kind='pact'")).rows) {
+    const isActive = rel.accepted && rel.until && new Date(rel.until) > now;
+    if (nameOf[rel.gang_a] && nameOf[rel.gang_b]) { // both NPC → an alliance (each way)
+      if (isActive) { (allies[rel.gang_a] ||= []).push(nameOf[rel.gang_b].name); (allies[rel.gang_b] ||= []).push(nameOf[rel.gang_a].name); }
+    } else if (myGang && (rel.gang_a === myGang || rel.gang_b === myGang)) {
+      const npcSide = rel.gang_a === myGang ? rel.gang_b : rel.gang_a;
+      if (nameOf[npcSide]) myPact[npcSide] = { active: isActive, pending: !rel.accepted, mine: rel.proposed_by === myGang };
+    }
+  }
+  const board = rows.filter((r: DomainValue) => r.id !== myGang).map((r: DomainValue) => {
+    const p = regenPool(r, now);
+    const holder = r.held_by_gang && holders[r.held_by_gang];
+    const mine = !!(myGang && r.held_by_gang === myGang);
+    const w = wars[r.id];
+    return { id: r.id, name: r.name, tag: r.tag, members: counts[r.id] || 0,
+      strengthPct: Math.round((p / FAMILY_WAR.POOL_MAX) * 100), defense: defenseOf(p),
+      loot: Math.min(Math.floor(p * FAMILY_WAR.RAID_BPS / 10000), FAMILY_WAR.RAID_MAX, Math.floor(p)),
+      canRaid: !!ch && lvl >= FAMILY_WAR.RAID_MIN_LVL,
+      heldBy: holder ? { name: holder.name, tag: holder.tag, mine } : null,
+      tributePending: mine ? familyTribute(r.tribute_at, now.getTime()) : null,
+      pact: myPact[r.id] || null, allies: allies[r.id] || [],
+      atWar: w ? { score: Number(w.score), winScore: FAMILY_WAR.WAR.WIN_SCORE,
+        endsSeconds: Math.max(0, Math.ceil((new Date(w.ends_at).getTime() - Date.now()) / 1000)) } : null };
+  });
+  let you: DomainValue = null;
+  if (ch) {
+    const acct = (await db.query('SELECT family_war, family_wars_won FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0] || {};
+    const dmg = Number(acct.family_war || 0), wins = Number(acct.family_wars_won || 0);
+    let held = 0, pending = 0;
+    if (myGang) for (const r of rows) if (r.held_by_gang === myGang) { held++; pending += familyTribute(r.tribute_at, now.getTime()); }
+    let underFire: DomainValue[] = [];
+    if (myGang) {
+      underFire = (await db.query('SELECT npc_gang, ends_at FROM npc_aggression WHERE target_gang=$1 AND ends_at > now()', [myGang])).rows
+        .map((a: DomainValue) => ({ id: a.npc_gang, name: nameOf[a.npc_gang]?.name, tag: nameOf[a.npc_gang]?.tag,
+          endsSeconds: Math.max(0, Math.ceil((new Date(a.ends_at).getTime() - Date.now()) / 1000)),
+          allies: allies[a.npc_gang] || [] }));
+    }
+    you = { war: dmg, rank: familyWarRankOf(dmg).name, minLvl: FAMILY_WAR.RAID_MIN_LVL, underFire,
+      raidCdSeconds: cooling(ch) ? Math.ceil((new Date(ch.family_raid_at).getTime() - Date.now()) / 1000) : 0,
+      vassals: held, tributePending: pending, tributePerHr: familyTributePerHr(),
+      warsWon: wins, warChief: familyWarWinRankOf(wins).name, activeWars: Object.keys(wars).length,
+      warCost: FAMILY_WAR.WAR.COST, warWinScore: FAMILY_WAR.WAR.WIN_SCORE, warMaxPerFamily: FAMILY_WAR.WAR.MAX_PER_FAMILY };
+  }
+  return { families: board, you };
+}
+
+export async function raidFamily(ch: CharacterRecord, gangId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No moves from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.');
+  if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
+  if (levelOf(Number(ch.respect)) < FAMILY_WAR.RAID_MIN_LVL) throw new GameError('level', `A blood-war raid takes level ${FAMILY_WAR.RAID_MIN_LVL}.`);
+  const raidCool = cooling(ch);
+  if (raidCool) throw new GameError('cooldown', `Your crew needs ${coolWait(raidCool)} to regroup before the next hit.`, { cooldownSeconds: raidCool });
+  if (Number(ch.energy) < FAMILY_WAR.RAID_ENERGY) throw new GameError('energy', `A raid takes ${FAMILY_WAR.RAID_ENERGY} energy.`);
+  if (Number(ch.ammo) < FAMILY_WAR.RAID_AMMO) throw new GameError('ammo', `Bring at least ${FAMILY_WAR.RAID_AMMO} rounds.`);
+
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to hit.');
+  const myGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0]?.gang_id;
+  if (myGang && myGang === gangId) throw new GameError('own_family', "That's your own family.");
+  if (myGang && g.held_by_gang === myGang) throw new GameError('own_vassal', "You already hold that outfit — you don't raid your own vassal.");
+  if (myGang && await pactBetween(client, myGang, gangId)) throw new GameError('pact', "You've a sworn peace with them — break the pact first (and wear the mark).");
+
+  const now = new Date();
+  const poolNow = regenPool(g, now);
+  ch.energy = Number(ch.energy) - FAMILY_WAR.RAID_ENERGY;
+  ch.ammo = Number(ch.ammo) - FAMILY_WAR.RAID_AMMO;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + FAMILY_WAR.RAID_HEAT);
+  ch.family_raid_at = new Date(now.getTime() + FAMILY_WAR.RAID_CD_MS);
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -FAMILY_WAR.RAID_AMMO, reason: 'family:raid' });
+
+  const def = defenseOf(poolNow);
+  const p = process.env.FAMILY_RAID_P != null ? Number(process.env.FAMILY_RAID_P)
+    : Math.min(FAMILY_WAR.MAX_P, Math.max(FAMILY_WAR.MIN_P, FAMILY_WAR.BASE_P + (raiderPower(ch) - def) / FAMILY_WAR.DEF_SCALE));
+  const roll = Math.random();
+  await h.rngLog(client, ch.id, `family:${gangId}`, roll, roll < p ? 'raid' : 'repelled');
+
+  if (roll >= p) {
+    ch.hosp_until = new Date(now.getTime() + FAMILY_WAR.FAIL_HOSP_MS);
+    await client.query('UPDATE gangs SET war_pool=$2, war_pool_at=$3 WHERE id=$1', [gangId, poolNow, now]);
+    await h.track(client, ch.account_id, 'family_raid', { gang: gangId, success: false });
+    return { ok: true, success: false, family: g.name, hospSeconds: Math.round(FAMILY_WAR.FAIL_HOSP_MS / 1000) };
+  }
+
+  const loot = Math.min(Math.floor(poolNow * FAMILY_WAR.RAID_BPS / 10000), FAMILY_WAR.RAID_MAX, Math.floor(poolNow));
+  const poolAfter = poolNow - loot;
+  await client.query('UPDATE gangs SET war_pool=$2, war_pool_at=$3 WHERE id=$1', [gangId, poolAfter, now]);
+  if (loot > 0) {
+    ch.cash = Number(ch.cash) + loot;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: loot, reason: 'family:raid', counterparty: gangId });
+    await client.query('UPDATE account_persistent SET family_war = family_war + $2 WHERE account_id=$1', [ch.account_id, loot]);
+  }
+
+  let warWon = false, warRow: DomainValue = null;
+  if (myGang) {
+    warRow = (await client.query(
+      'SELECT ends_at, declared_by FROM npc_wars WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved FOR UPDATE',
+      [myGang, gangId])).rows[0] || null;
+    if (warRow && new Date(warRow.ends_at) > now) {
+      const newScore = Number((await client.query(
+        'UPDATE npc_wars SET score = score + $3 WHERE attacker_gang=$1 AND npc_gang=$2 RETURNING score',
+        [myGang, gangId, FAMILY_WAR.WAR.RAID_POINTS])).rows[0].score);
+      if (newScore >= FAMILY_WAR.WAR.WIN_SCORE) warWon = true;
+    } else warRow = null;   // an expired war doesn't score — the worker sweep lapses it
+  }
+
+  let conquered = false;
+  const floor = FAMILY_WAR.POOL_MAX * FAMILY_WAR.ROUT_FLOOR_BPS / 10000;
+  if (myGang && poolNow > floor && poolAfter <= floor && g.held_by_gang !== myGang) {
+    conquered = true;
+    await client.query('UPDATE gangs SET held_by_gang=$2, held_since=$3, tribute_at=$3 WHERE id=$1', [gangId, myGang, now]);
+    await client.query('DELETE FROM npc_aggression WHERE npc_gang=$1', [gangId]);
+    bus.emit('streets', { type: 'family_conquered', who: ch.name, family: g.name });
+    if (warRow) warWon = true;
+  }
+
+  if (warWon && warRow) {
+    await client.query('UPDATE npc_wars SET resolved=true WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved', [myGang, gangId]);
+    const dec = (await client.query('SELECT account_id FROM characters WHERE id=$1', [warRow.declared_by])).rows[0];
+    if (dec) await client.query('UPDATE account_persistent SET family_wars_won = family_wars_won + 1 WHERE account_id=$1', [dec.account_id]);
+    bus.emit('streets', { type: 'family_war_won', who: ch.name, family: g.name });
+  }
+
+  let countered = false, manhunt = false;
+  const cRoll = process.env.FAMILY_RAID_P != null ? (process.env.FAMILY_COUNTER === 'on' ? 0 : 1) : Math.random();
+  if (cRoll < FAMILY_WAR.COUNTER_P) {
+    countered = true;
+    ch.hosp_until = new Date(now.getTime() + FAMILY_WAR.COUNTER_HOSP_MS);
+    bus.emit('streets', { type: 'family_counter', who: ch.name, family: g.name });
+  } else {
+    await client.query('DELETE FROM family_aggro WHERE gang_id=$1', [gangId]);
+    await client.query('INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,$3)',
+      [gangId, ch.id, new Date(now.getTime() + FAMILY_WAR.AGGRO_DELAY_MS)]);
+    manhunt = true;
+  }
+  await h.track(client, ch.account_id, 'family_raid', { gang: gangId, success: true, loot, countered, conquered });
+  bus.emit('streets', { type: 'family_raided', who: ch.name, family: g.name, loot });
+  return { ok: true, success: true, family: g.name, loot, countered, conquered, warWon, manhunt,
+    manhuntSeconds: manhunt ? Math.round(FAMILY_WAR.AGGRO_DELAY_MS / 1000) : 0,
+    hospSeconds: countered ? Math.round(FAMILY_WAR.COUNTER_HOSP_MS / 1000) : 0 };
+}
+
+// ══════════════════ THE FAMILY WAR (formal declaration) ══════════════════
+export async function declareNpcWar(ch: CharacterRecord, gangId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss declares a family war.');
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  const W = FAMILY_WAR.WAR;
+  const g = (await client.query('SELECT id, name, npc_flag, held_by_gang FROM gangs WHERE id=$1', [gangId])).rows[0];
+  if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to war on.');
+  if (g.held_by_gang === h.owned.gangId) throw new GameError('own_vassal', 'You already hold that outfit — no war to declare.');
+  const us = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!us) throw new GameError('no_gang', "You're not in a family.");
+  const active = (await client.query(
+    'SELECT npc_gang FROM npc_wars WHERE attacker_gang=$1 AND NOT resolved AND ends_at > now()', [h.owned.gangId])).rows;
+  if (active.some((r: DomainValue) => r.npc_gang === gangId)) throw new GameError('at_war', "You're already at war with that outfit.");
+  if (active.length >= W.MAX_PER_FAMILY) throw new GameError('at_war', 'Your family is already running a campaign — finish it first.');
+  if (Number(us.treasury) < W.COST) throw new GameError('treasury', `A family war takes a ${usd(W.COST)} war chest in the treasury.`);
+  const now = new Date();
+  const ms = process.env.NPC_WAR_MS != null ? Number(process.env.NPC_WAR_MS) : W.MS;
+  const ends = new Date(now.getTime() + ms);
+  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, W.COST]);
+  await h.ledger(client, { currency: 'cash', amount: -W.COST, reason: 'gang:war', counterparty: h.owned.gangId });
+  if (h.owned.gang) h.owned.gang.treasury = Number(us.treasury) - W.COST;
+  await client.query('DELETE FROM npc_wars WHERE attacker_gang=$1 AND npc_gang=$2', [h.owned.gangId, gangId]);
+  await client.query('INSERT INTO npc_wars (attacker_gang, npc_gang, score, ends_at, declared_by) VALUES ($1,$2,0,$3,$4)',
+    [h.owned.gangId, gangId, ends, ch.id]);
+  bus.emit('streets', { type: 'family_war_declared', who: ch.name, family: g.name });
+  return { ok: true, family: g.name, endsSeconds: Math.round(ms / 1000), winScore: W.WIN_SCORE, points: W.RAID_POINTS, cost: W.COST };
+}
+
+export async function sweepNpcWars(pool: DbPool) {
+  const due = (await pool.query(
+    'SELECT attacker_gang, npc_gang FROM npc_wars WHERE NOT resolved AND ends_at <= now()')).rows;
+  let lapsed = 0;
+  for (const w of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const row = (await client.query(
+        'SELECT score FROM npc_wars WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved FOR UPDATE',
+        [w.attacker_gang, w.npc_gang])).rows[0];
+      if (row) { await client.query('UPDATE npc_wars SET resolved=true WHERE attacker_gang=$1 AND npc_gang=$2', [w.attacker_gang, w.npc_gang]); lapsed++; }
+      await client.query('COMMIT');
+    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepNpcWars]', w.attacker_gang, e?.message || e); }
+    finally { client.release(); }
+  }
+  return { lapsed, due: due.length };
+}
+
+export async function familyWarWinsLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT a.family_wars_won, c.name FROM account_persistent a JOIN characters c ON c.account_id=a.account_id AND c.alive
+      WHERE a.family_wars_won > 0 AND NOT a.agent_flag AND NOT a.npc_flag ORDER BY a.family_wars_won DESC LIMIT 15`)).rows;
+  return { chiefs: rows.map((r: DomainValue) => ({ name: r.name, wins: Number(r.family_wars_won), rank: familyWarWinRankOf(r.family_wars_won).name })) };
+}
+
+const familyTributePerHr = () => Math.floor(FAMILY_WAR.POOL_REGEN_HR * FAMILY_WAR.TRIBUTE_BPS / 10000);
+function familyTribute(tributeAt: DomainValue, now = Date.now()) {
+  if (tributeAt == null) return 0;
+  const hrs = Math.min(FAMILY_WAR.TRIBUTE_CAP_MS, Math.max(0, now - new Date(tributeAt).getTime())) / 3600000;
+  return Math.floor(familyTributePerHr() * hrs);
+}
+
+export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (safeHoused(ch)) throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
+  const now = new Date();
+  const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const held = (await client.query('SELECT id, name, tribute_at FROM gangs WHERE held_by_gang=$1 AND npc_flag FOR UPDATE', [h.owned.gangId])).rows;
+  let total = 0; const collected: DomainValue[] = [];
+  for (const r of held) {
+    const owed = familyTribute(r.tribute_at, now.getTime());
+    if (owed > 0) {
+      total += owed; collected.push({ name: r.name, tribute: owed });
+      await client.query('UPDATE gangs SET tribute_at=$2 WHERE id=$1', [r.id, now]);
+    }
+  }
+  if (total <= 0) return { ok: true, collect: 'vassals', collected: 0, vassals: held.length };
+  await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [h.owned.gangId, total]);
+  await h.ledger(client, { currency: 'cash', amount: total, reason: 'family:tribute', counterparty: h.owned.gangId });
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + total;
+  return { ok: true, collect: 'vassals', collected: total, tributes: collected };
+}
+
+export async function releaseFamilyHolds(client: PoolClientLike, gangId: DomainValue) {
+  await client.query('UPDATE gangs SET held_by_gang=NULL, held_since=NULL, tribute_at=NULL WHERE held_by_gang=$1', [gangId]);
+  await client.query('DELETE FROM npc_wars WHERE attacker_gang=$1 OR npc_gang=$1', [gangId]);
+  await client.query('DELETE FROM npc_aggression WHERE npc_gang=$1 OR target_gang=$1', [gangId]);
+}
+
+export async function sweepFamilyAggro(pool: DbPool) {
+  const due = (await pool.query('SELECT gang_id, target_character FROM family_aggro WHERE scheduled_at <= now()')).rows;
+  let struck = 0;
+  for (const a of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const g = (await client.query('SELECT name FROM gangs WHERE id=$1 AND npc_flag', [a.gang_id])).rows[0];
+      const t = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [a.target_character])).rows[0];
+      const claimed = await client.query('DELETE FROM family_aggro WHERE gang_id=$1 RETURNING gang_id', [a.gang_id]); // one shot — hit or lost trail
+      if (claimed.rowCount && g && t) {
+        const reachable = !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t) && !penSafe(t) && !inHole(t);
+        const hit = reachable && (process.env.FAMILY_RETAL_P != null ? Number(process.env.FAMILY_RETAL_P) >= 1 : Math.random() < FAMILY_WAR.RETAL_P);
+        if (hit) {
+          await client.query('UPDATE characters SET hosp_until=$2 WHERE id=$1', [t.id, new Date(Date.now() + FAMILY_WAR.RETAL_HOSP_MS)]);
+          await notify(client, t.id, 'family_retaliation', { family: g.name });
+          bus.emit('streets', { type: 'family_retaliation', who: t.name, family: g.name });
+          struck++;
+        }
+      }
+      await client.query('COMMIT');
+    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepFamilyAggro]', a.gang_id, e?.message || e); }
+    finally { client.release(); } // see sweepNpcWars — the same leak, the same permanent consequence
+  }
+  return { struck, due: due.length };
+}
+
+// ══════════════════ THE OFFENSIVE — NPC families that DECLARE FIRST (step four) ══════════════════
+function shuffle(a: DomainValue) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+const NPCWAR_LOCK_CLASS = 0x4e57;  // 'NW' — a session advisory lock so the OFFENSIVE sweep is single-writer
+
+export async function sweepNpcAggression(pool: DbPool) {
+  let lockConn: DomainValue = null;
+  if (process.env.DATABASE_URL) {
+    lockConn = await pool.connect();
+    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [NPCWAR_LOCK_CLASS, 0])).rows[0].ok;
+    if (!got) { lockConn.release(); return { opened: 0, struck: 0, lapsed: 0, skipped: 'locked' }; }
+  }
+  try { return await sweepNpcAggressionInner(pool); }
+  finally { if (lockConn) { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [NPCWAR_LOCK_CLASS, 0]).catch(() => {}); lockConn.release(); } }
+}
+async function sweepNpcAggressionInner(pool: DbPool) {
+  const A = FAMILY_WAR.AGGRESSION;
+  const ms = process.env.NPC_AGGRO_MS != null ? Number(process.env.NPC_AGGRO_MS) : A.MS;
+  let opened = 0, struck = 0, lapsed = 0;
+
+  { const c = await pool.connect();
+    try { await c.query('BEGIN'); const r = await c.query('DELETE FROM npc_aggression WHERE ends_at <= now()'); lapsed = r.rowCount || 0; await c.query('COMMIT'); }
+    catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcAggression lapse]', e?.message || e); } finally { c.release(); } }
+
+  const due = (await pool.query('SELECT npc_gang, target_gang FROM npc_aggression WHERE next_strike_at <= now() AND ends_at > now()')).rows;
+  for (const ag of due) {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const live = (await c.query(
+        `SELECT c.id, c.respect FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc
+           WHERE m.gang_id=$1`, [ag.target_gang])).rows.filter((r: DomainValue) => levelOf(Number(r.respect)) >= A.MIN_LVL);
+      const pending = Number((await c.query('SELECT COUNT(*) n FROM family_aggro WHERE gang_id=$1', [ag.npc_gang])).rows[0].n) > 0;
+      const mark = shuffle(live)[0];
+      if (mark && !pending) {
+        await c.query('INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now())', [ag.npc_gang, mark.id]);
+        struck++;
+      }
+      if (A.ALLY_JOIN_MAX > 0 && live.length) {
+        const allyIds = (await c.query(
+          "SELECT gang_a, gang_b FROM gang_relations WHERE kind='pact' AND accepted AND until > now() AND (gang_a=$1 OR gang_b=$1)", [ag.npc_gang])).rows
+          .map((r: DomainValue) => (r.gang_a === ag.npc_gang ? r.gang_b : r.gang_a));
+        const npc = new Set((await c.query('SELECT id FROM gangs WHERE npc_flag')).rows.map((r: DomainValue) => r.id));
+        let joined = 0;
+        for (const allyId of shuffle(allyIds)) {
+          if (joined >= A.ALLY_JOIN_MAX) break;
+          if (!npc.has(allyId) || allyId === ag.npc_gang) continue;     // only NPC-family allies (skip player↔NPC peace pacts)
+          if (await pactBetween(c, allyId, ag.target_gang)) continue;   // an ally at peace with the target stays out
+          if (Number((await c.query('SELECT COUNT(*) n FROM family_aggro WHERE gang_id=$1', [allyId])).rows[0].n) > 0) continue; // busy hunting elsewhere
+          const mk = shuffle(live.slice())[0];
+          if (!mk) break;
+          await c.query('INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now())', [allyId, mk.id]);
+          joined++; struck++;
+        }
+      }
+      await c.query('UPDATE npc_aggression SET next_strike_at=$2 WHERE npc_gang=$1',
+        [ag.npc_gang, new Date(Date.now() + A.STRIKE_EVERY_MS)]);
+      await c.query('COMMIT');
+    } catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcAggression strike]', ag.npc_gang, e?.message || e); } finally { c.release(); }
+  }
+
+  const liveAg = (await pool.query('SELECT npc_gang, target_gang FROM npc_aggression WHERE ends_at > now()')).rows;
+  if (liveAg.length < A.TARGET) {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const busyNpc = new Set(liveAg.map((a: DomainValue) => a.npc_gang));       // NPC families already running a campaign
+      const underFire = new Set(liveAg.map((a: DomainValue) => a.target_gang));  // player families already targeted
+      const allGangs = (await c.query('SELECT id, name, npc_flag, held_by_gang, npc_aggro_until FROM gangs')).rows;
+      const memberN: DomainRow = {};
+      for (const m of (await c.query(
+        'SELECT m.gang_id, COUNT(*) n FROM gang_members m JOIN characters ch ON ch.id=m.character_id AND ch.alive AND NOT ch.is_npc GROUP BY m.gang_id')).rows)
+        memberN[m.gang_id] = Number(m.n);
+      const nowMs = Date.now();
+      const pactSet = new Set((await c.query(
+        "SELECT gang_a, gang_b FROM gang_relations WHERE kind='pact' AND accepted AND until > now()")).rows
+        .map((r: DomainValue) => [r.gang_a, r.gang_b].sort().join('|')));
+      const atPeace = (npcId: DomainValue, tgtId: DomainValue) => pactSet.has([npcId, tgtId].sort().join('|'));
+      const aggressors = shuffle(allGangs.filter((g: DomainValue) => g.npc_flag && !g.held_by_gang && !busyNpc.has(g.id)));
+      const eligibleTargets = allGangs.filter((g: DomainValue) => !g.npc_flag && !underFire.has(g.id)
+        && (g.npc_aggro_until == null || new Date(g.npc_aggro_until).getTime() <= nowMs)
+        && (memberN[g.id] || 0) >= A.MIN_MEMBERS);
+      const npc = aggressors[0];
+      const tgt = npc ? shuffle(eligibleTargets.filter((g: DomainValue) => !atPeace(npc.id, g.id)))[0] : null;
+      if (npc && tgt) {
+        const now = Date.now();
+        await c.query('INSERT INTO npc_aggression (npc_gang, target_gang, ends_at, next_strike_at) VALUES ($1,$2,$3,$4)',
+          [npc.id, tgt.id, new Date(now + ms), new Date(now + A.STRIKE_EVERY_MS)]);
+        await c.query('UPDATE gangs SET npc_aggro_until=$2 WHERE id=$1', [tgt.id, new Date(now + ms + A.COOLDOWN_MS)]);
+        for (const mem of (await c.query(
+          `SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1`, [tgt.id])).rows)
+          await notify(c, mem.id, 'npc_aggression', { family: npc.name });
+        bus.emit('streets', { type: 'npc_aggression', family: npc.name, target: tgt.name });
+        opened++;
+      }
+      await c.query('COMMIT');
+    } catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcAggression open]', e?.message || e); } finally { c.release(); }
+  }
+  return { opened, struck, lapsed };
+}
+
+export async function bloodWarLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT a.family_war, c.name FROM account_persistent a JOIN characters c ON c.account_id=a.account_id AND c.alive
+      WHERE a.family_war > 0 AND NOT a.agent_flag AND NOT a.npc_flag ORDER BY a.family_war DESC LIMIT 15`)).rows;
+  return { warmakers: rows.map((r: DomainValue) => ({ name: r.name, war: Number(r.family_war), rank: familyWarRankOf(r.family_war).name })) };
+}
+
+export async function conquestLeaderboard(pool: DbPool) {
+  const held = (await pool.query('SELECT held_by_gang FROM gangs WHERE npc_flag AND held_by_gang IS NOT NULL')).rows;
+  if (!held.length) return { families: [] };
+  const by: DomainRow = {};
+  for (const r of held) by[r.held_by_gang] = (by[r.held_by_gang] || 0) + 1;
+  const names: DomainRow = {};
+  for (const g of (await pool.query('SELECT id, name, tag FROM gangs')).rows) if (by[g.id]) names[g.id] = g;
+  return { families: Object.entries(by).map(([id, n]: DomainValue) => ({ name: names[id]?.name, tag: names[id]?.tag, vassals: n }))
+    .filter((f: DomainValue) => f.name).sort((a: DomainValue, b: DomainValue) => b.vassals - a.vassals).slice(0, 15) };
+}

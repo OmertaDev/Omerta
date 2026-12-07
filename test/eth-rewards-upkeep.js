@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {keccak256} from 'viem';
 import {buildEthRewardsKeeperManifest} from '../tools/eth-rewards-keeper-plan.js';
-import {planMarketV2,runMarketV2,prioritizeEthUpkeepActions,validateMarketV2Manifest} from '../src/marketv2keeper.js';
+import {planMarketV2,runMarketV2,prioritizeEthUpkeepActions,validateMarketV2Manifest} from '../src/marketv2keeper.ts';
 const code='0x60006000',hash=keccak256(code),clone=x=>structuredClone(x),low=x=>String(x).toLowerCase();
 const c=JSON.parse(fs.readFileSync('test/fixtures/eth-readiness-candidate.json'));Object.keys(c.runtimeHashes).forEach(k=>{c.runtimeHashes[k]=hash;});
 const profile={gas:{maxGas:'1000000',maxFeePerGas:'1000000000',maxPriorityFeePerGas:'0',dailyBudget:'10000000000000000',confirmations:2,maxSnapshotAgeSeconds:60},minimumNativeAmount:'100',minimumOmrAmount:'100',intervalSeconds:60};

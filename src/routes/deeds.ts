@@ -1,0 +1,39 @@
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+// Street Deeds — the map as property (the Monopoly layer). Phase 1: claim a named deed mapped to a
+import * as Deeds from '../deeds.ts';
+import * as G from '../game.ts';
+import { buildingAtlas } from '../deedbuildings.ts';
+import { deedDiscoveryBoard, investigateDeed } from '../deeddiscovery.ts';
+
+export function register(app: DomainValue, { pool, auth }: DomainValue) {
+  app.get('/v1/deeds/buildings', { preHandler: auth }, async (req: DomainValue) =>
+    buildingAtlas(pool, { district: req.query?.district }));
+  app.get('/v1/deeds/discovery', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      deedDiscoveryBoard(client, ch, { district: req.query?.district })));
+  app.post('/v1/deeds/investigate', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      investigateDeed(ch, { buildingId: req.body?.buildingId, actionId: req.body?.actionId }, client, h)));
+  app.get('/v1/deeds', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Deeds.deedBoard(ch, client, h)));
+  app.post('/v1/deeds/claim', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Deeds.claimDeed(ch, { name: req.body?.name, district: req.body?.district, buildingId: req.body?.buildingId }, client, h)));
+  app.post('/v1/deeds/corner', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Deeds.collectCorner(ch, client, h)));
+  app.post('/v1/deeds/shakedown/:targetCharacterId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Deeds.shakedownCorner(ch, req.params.targetCharacterId, client, h)));
+  app.post('/v1/deeds/list', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Deeds.listDeed(ch, req.body?.price, client, h)));
+  app.post('/v1/deeds/unlist', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Deeds.unlistDeed(ch, client, h)));
+  app.post('/v1/deeds/buy/:sellerCharacterId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withTwoCharacters(pool, req.user.sub, req.params.sellerCharacterId, (ch: CharacterRecord, seller: DomainValue, client: PoolClientLike, h: ActionContext) =>
+      Deeds.buyDeed(ch, seller, client, h)));
+  app.get('/v1/deeds/vault/:sellerCharacterId', { preHandler: auth }, async (req: DomainValue) => {
+    const rec = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      Deeds.deedVaultRecord(client, ch, req.params.sellerCharacterId));
+    return { ...rec, live: await Deeds.deedVaultLive(rec.street) };
+  });
+}

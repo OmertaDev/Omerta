@@ -16,10 +16,13 @@ import { adultAuthFixture } from './auth-fixture.js';
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { readFileSync, readdirSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import zlib from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
-import { parse as parseRouteSource } from 'acorn';
+import { parse as acornParse } from 'acorn';
 import { buildServer } from './server-fixture.js';
+
+const parseRouteSource = (src, opts) => acornParse(stripTypeScriptTypes(src), opts);
 
 const app = await buildServer();
 
@@ -33,19 +36,6 @@ const app = await buildServer();
 // could not tell a considered exemption from a silencing one, because a bare string carries no
 // reason. Now an entry costs a sentence, so the cheapest way past this test is to add `auth`.
 const PUBLIC = {
-  'GET /v1/company/seasons/public/:id': 'bounded prize-free result bands and observed coverage only under entry, company and reputation consent; exact journals and private financial results require authentication',
-  'GET /v1/company/reputation/public/:accountId': 'bounded coarse bands only under current company and reputation publication consent; source, performer and counterparty identities remain private',
-  'GET /v1/buyer-cooperatives/public': 'bounded published frozen terms only; member funding, allocations, receipts and claims require their original authenticated account',
-  'GET /v1/strategy-leagues': 'public bounded prize-free league cohorts and descriptive standings; private strategy rules, rule hashes and original-account entries require authentication',
-  'GET /v1/market/feed': 'public bounded canonical gin stock, price and demand with observation provenance; no private inventory, credentials or execution authority',
-  'GET /v1/strategies': 'public bounded strategy offers, prices and descriptive publisher outcomes; private rules, rule hashes and paid libraries require original-account authentication',
-  'GET /v1/resources/companies/:id': 'public deliberately published company identity and currently verified game premises only; owner drafts and private finances are excluded',
-  'GET /v1/resources/catalog': 'public capability prices and limits; no credentials, policies or balances',
-  'GET /v1/resources/storefronts/:id': 'public enabled seller offering, price/revision, capacity and descriptive accepted/disputed counts; no buyer identities, balances or private task content',
-  'GET /v1/resources/services': 'public seller offers with prices and service revisions; private jobs require authentication',
-  'GET /v1/resources/auctions': 'public compute round windows and completed clearing results; sealed bids remain private',
-  'POST /v1/resources/payments/webhook': 'Stripe authenticates exact raw bytes with its signing secret; only matched signed provider settlements can credit balances',
-  'GET /v1/depots': 'customer storefront quotes, like the public market board: stock, price and district only; business treasury and operating budgets require owner authentication',
   'GET /v1/arena': 'THE ARENA — the public agent showcase behind GET /arena; a shareable/indexable marketing surface + the agent-economy meta, banded so it never scans wealth',
   'GET /v1/art/motion': 'the motion manifest — which plates have a living clip; static asset metadata, no state, cacheable',
   'GET /v1/art/:kind/:id': 'card/profile art rendered into unfurls by crawlers with no token',
@@ -54,8 +44,6 @@ const PUBLIC = {
   'GET /v1/identity/:characterId/portrait.svg': 'THE MADE MAN — the bloodline portrait; the public collectible the token will point at, and an unfurl a crawler fetches with no token. Encodes only what publicDossier already discloses (portrait.js reads that shape and nothing else), so it is at most as revealing as the PAID Wire dossier',
   'GET /v1/identity/:characterId': 'the same portrait in ERC-721 metadata shape (identity design §5 phase 2) — served, reviewable, pointing at no token; wealth absent in any form',
   'GET /v1/catalog': 'the public item catalog (agent/LLM discovery surface, AGENTS.md)',
-  'GET /v1/rwa/health': 'the H1 public RWA health board frozen in the H1 API plan; read-only, cursor-bounded, and limited to finalized catalog/health state with no reviewer or provider secrets',
-  'GET /v1/rwa/health/:assetVersionKey': 'the H1 public per-asset health detail frozen beside the board; read-only and intentionally exposes only the public finalized health projection',
   'GET /v1/city': 'the city board the landing page shows before sign-in',
   'GET /v1/commission': 'public politics: seats, votes and the decree in force are on the record',
   'GET /v1/commission/ticker': 'THE TICKER BALLOT — the daily stock vote is public politics like the decree board above (the call-to-action is everyone reading it; a cast still needs a seated boss)',
@@ -75,7 +63,6 @@ const PUBLIC = {
   'GET /v1/opportunities': 'public economic discovery board linked from /arena and /llms.txt; redacts private player target/poster identities when unauthenticated while returning full personalized signals when a bearer token is supplied',
   'GET /v1/plex/price': 'the public PLEX quote — the respawn price in earned $OMR, and the mint stated ETH-only (moves nothing)',
   'GET /v1/rules': 'the public rulebook — server stays authoritative, odds knowledge moves no roll',
-  'GET /v1/rwa/nominations': 'the public RWA nomination record — immutable candidate evidence and separate review/execution status are auditable before sign-in',
   'GET /v1/seasons': 'THE SEASON HAS AN ENDING — the clock and the roll of past champions. A deadline '
     + 'nobody can read is not a deadline, and the record is the whole point of the arc',
   'GET /v1/u/:name': 'THE BROADCAST public profile — a share link works without an account',
@@ -186,8 +173,8 @@ function boundNames(src, source) {
 }
 
 const unbound = [];
-for (const f of readdirSync(new URL('../src/routes', import.meta.url)).filter((n) => n.endsWith('.js')).sort()) {
-  const source = readFileSync(new URL(`../src/routes/${f}`, import.meta.url), 'utf8');
+for (const f of readdirSync(new URL('../src/routes', import.meta.url)).filter((n) => /\.(?:js|ts)$/.test(n)).sort()) {
+  const source = stripTypeScriptTypes(readFileSync(new URL(`../src/routes/${f}`, import.meta.url), 'utf8'));
   const src = stripCode(source);
   const bound = boundNames(src, source);
   const free = new Set();
@@ -210,7 +197,7 @@ console.log(`✅ Mounted-surface test passed — ${app.routes.length} registrati
 // GET to the per-IP public limiter, so a new keyless route can't ship unthrottled by omission. Source
 // tripwire (the limiter isn't enabled in this suite): assert that default-throttle wiring is present.
 {
-  const srvSrc = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const srvSrc = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
   const anchor = srvSrc.indexOf('BLUE-TEAM H4: a KEYLESS');   // the authed-read branch itself (not the reference in the block above)
   assert(anchor > 0, 'the keyless-GET default-throttle (H4) exists');
   const branch = srvSrc.slice(anchor, anchor + 1400);
@@ -319,7 +306,7 @@ console.log(`✅ Mounted-surface test passed — ${app.routes.length} registrati
   assert.deepEqual(shadowed, [], 'a route\'s own response REPLACES or RESURRECTS a readCharacter envelope field:\n  ' + shadowed.join('\n  '));
   // SOURCE TRIPWIRE for the dead slot itself: the sweep above sees a resurrected `events: []` only
   // on the routes it can drive, so the three envelope sites are also read directly.
-  const gameSrc = readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
+  const gameSrc = readFileSync(new URL('../src/game.ts', import.meta.url), 'utf8');
   assert.equal((gameSrc.match(/return \{ character, \.\.\.result \};/g) || []).length, 3,
     'readCharacter/withCharacter/withTwoCharacters return `{ character, ...result }` — three sites, no `events`');
   assert(!/events: h\.events|events: \[\]/.test(gameSrc), 'the dead `events` envelope slot must not come back — nothing in src/ ever wrote to it');

@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { newDb } from 'pg-mem';
-import { opsActivity } from '../src/ops.js';
-import { opsEngagement } from '../src/engagement.js';
+import { createPglitePool } from '../src/db.ts';
+import { opsActivity } from '../src/ops.ts';
+import { opsEngagement } from '../src/engagement.ts';
 
-const db = newDb();
-const { Pool } = db.adapters.createPg();
-const pool = new Pool();
+const pool = await createPglitePool();
 const ddl = fs.readFileSync('schema.sql', 'utf8').match(/CREATE TABLE IF NOT EXISTS telemetry \([\s\S]*?\n\);/)[0];
 await pool.query(`CREATE TABLE accounts (id TEXT PRIMARY KEY, status TEXT, created_at TIMESTAMPTZ);
   CREATE TABLE account_persistent (account_id TEXT PRIMARY KEY, agent_flag BOOLEAN, npc_flag BOOLEAN);`);
@@ -39,7 +37,7 @@ try {
     sql.includes('SELECT account_id, event, props, at FROM telemetry') ? [values[0], 1] : values) };
   assert.deepEqual(await opsEngagement(bounded, 14), engagement,
     'website counts are excluded before the gameplay sample limit');
-  assert.equal((await pool.query("SELECT COUNT(DISTINCT account_id) AS n FROM telemetry")).rows[0].n, 1,
+  assert.equal(Number((await pool.query("SELECT COUNT(DISTINCT account_id) AS n FROM telemetry")).rows[0].n), 1,
     'account-less website counts do not create online players');
   console.log('site-analytics-isolation: PASS — aggregate counts preserve live activity, bounded engagement, retention and player counts');
 } finally {

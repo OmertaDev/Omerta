@@ -21,12 +21,12 @@ process.env.MOD_KEY = 'test-mod-key'; // for the mod-kill used in the directed-p
 
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { payFamilyYield } from '../src/exchange.js';
-import { runBuyback } from '../src/worker.js';
-import { huntWanted, sweepContests } from '../src/social.js';
-import { familyTaskOf, weekOf, M3, BLACK_MARKET, bustProbOf, TERRITORY_RACKETS, territoryTypeOf, territoryRankOf, territoryBuildCost, PORT, SHIPMENT, cityHourOf, DISTRICTS, DISTRICT_ADJ, MAP, CHARTERS, FAMILY_CHARTER, FAMILY_CHARTER_FX, VANITY, M8, GANG_SEALS, FOUNDATION } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { payFamilyYield } from '../src/exchange.ts';
+import { runBuyback } from '../src/worker.ts';
+import { huntWanted, sweepContests } from '../src/social.ts';
+import { familyTaskOf, weekOf, M3, BLACK_MARKET, bustProbOf, TERRITORY_RACKETS, territoryTypeOf, territoryRankOf, territoryBuildCost, PORT, SHIPMENT, cityHourOf, DISTRICTS, DISTRICT_ADJ, MAP, CHARTERS, FAMILY_CHARTER, FAMILY_CHARTER_FX, VANITY, M8, GANG_SEALS, FOUNDATION } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -320,7 +320,7 @@ assert.equal((await call('POST', `/v1/streets/${markd.id}/bounty`, { token: ghos
 const ghostCash = (await meOf(ghost.token)).cash;
 await pool.query(`UPDATE characters SET alive=false WHERE id='${ghost.id}'`); // ghost dies, stake still escrowed on markd
 await pool.query(`UPDATE bounties SET expires_at = now() - interval '1 hour' WHERE target_character='${markd.id}'`);
-const { sweepExpiredBounties } = await import('../src/social.js');
+const { sweepExpiredBounties } = await import('../src/social.ts');
 const sw = await sweepExpiredBounties(pool);
 assert(sw.pots >= 1, 'expired pot swept');
 assert.equal(Number((await pool.query(`SELECT cash FROM characters WHERE id='${ghost.id}'`)).rows[0].cash), ghostCash, 'no refund credited to the dead funder');
@@ -1167,7 +1167,7 @@ assert(names.includes('The New Fabrizi (family)'), 'a family stake is attributed
 // sim-audit regression (F2): an ANON family contract must not name the family on the PUBLIC
 // streets feed either — the emit outed what the 3 $OMR bought (the board already hid it)
 {
-  const { bus } = await import('../src/game.js');
+  const { bus } = await import('../src/game.ts');
   const feed = [];
   const spy = (e) => feed.push(e);
   bus.on('streets', spy);

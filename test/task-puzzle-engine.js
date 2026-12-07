@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-assert(fs.existsSync(new URL('../src/task-puzzle-engine.js', import.meta.url)), 'versioned task-puzzle engine must exist');
-const { generateTaskPuzzle, publicTaskPuzzle, verifyTaskPuzzle } = await import('../src/task-puzzle-engine.js');
+assert(fs.existsSync(new URL('../src/task-puzzle-engine.ts', import.meta.url)), 'versioned task-puzzle engine must exist');
+const { generateTaskPuzzle, publicTaskPuzzle, verifyTaskPuzzle } = await import('../src/task-puzzle-engine.ts');
 const kinds = ['patrol', 'route', 'matching', 'evidence'];
 function permutations(items) {
   if (!items.length) return [[]];

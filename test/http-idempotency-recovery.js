@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { finalizeHttpIdempotency } from '../src/http-idempotency.js';
+import { finalizeHttpIdempotency } from '../src/http-idempotency.ts';
 
 const connectionString = process.env.COORDINATION_TEST_DATABASE_URL;
 assert(connectionString, 'Explicit disposable loopback PostgreSQL URL required');

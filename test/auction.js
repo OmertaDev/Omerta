@@ -8,10 +8,10 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { AUCTION, auctionLotsOf, weekOf } from '../src/rules.js';
-import { sweepAuctions } from '../src/auction.js';
-import { deadlockToRetry } from '../src/game.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { AUCTION, auctionLotsOf, weekOf } from '../src/rules.ts';
+import { sweepAuctions } from '../src/auction.ts';
+import { deadlockToRetry } from '../src/game.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 // ── F1 regression: a concurrent FIRST bid on a fresh lot locks nothing under FOR UPDATE, so both
 // txns INSERT and the loser 23505s. That can't be produced single-threaded on pg-mem, so unit-test
@@ -131,9 +131,9 @@ assert(inv.checks.find((c) => c.name === '$OMR conservation').ok === false && in
 assert(inv.checks.find((c) => c.name === 'reason vocabulary').ok, 'auction: rides the omr vocabulary');
 
 // ══════════ TIER-4 — THE BLOCK (RESALE): PLAYER CONSIGNMENT ══════════
-const { sweepConsignments } = await import('../src/auction.js');
-const { collectorLeaderboard } = await import('../src/estate.js');
-const { collectionSetsOf } = await import('../src/rules.js');
+const { sweepConsignments } = await import('../src/auction.ts');
+const { collectorLeaderboard } = await import('../src/estate.ts');
+const { collectionSetsOf } = await import('../src/rules.ts');
 const CONS = AUCTION.CONSIGN;
 const cc = await mk('Collector Carl');
 await acctOmr(cc.id, 20000); grantDrift += 20000;

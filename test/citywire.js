@@ -4,7 +4,7 @@
 // dollar figure (the info-economy / anti-precise-kill-EV rule), is dormant without the env, throttles,
 // and reaches the delivery seam with the right content — all without a network call (the push.js seam).
 import assert from 'node:assert';
-import { cityWireLine, postCityWire, __setDeliver } from '../src/citywire.js';
+import { cityWireLine, postCityWire, __setDeliver } from '../src/citywire.ts';
 
 // ── the allowlist formats the marquee dramatic events (names + the event, never money) ──
 const kill = cityWireLine({ type: 'kill', by: 'Don Vito', victim: 'Sonny' });

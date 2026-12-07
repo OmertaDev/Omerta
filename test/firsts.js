@@ -15,10 +15,10 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.RATE_LIMIT = 'off';   // a real limiter has its own suites; this one drives many calls
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { MASTERY, SKILLS, collectionCatalog, firstsCatalog, masteryXpFor } from '../src/rules.js';
-import { claimFirst, firstsBoard } from '../src/firsts.js';
-import { logCollect } from '../src/collection.js';
-import { bumpMastery } from '../src/game.js';
+import { MASTERY, SKILLS, collectionCatalog, firstsCatalog, masteryXpFor } from '../src/rules.ts';
+import { claimFirst, firstsBoard } from '../src/firsts.ts';
+import { logCollect } from '../src/collection.ts';
+import { bumpMastery } from '../src/game.ts';
 
 const app = await buildServer();
 const pool = app.pool;

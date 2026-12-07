@@ -1,7 +1,9 @@
+import { stripTypeScriptTypes } from 'node:module';
 import { injectWithCrimeMinigame } from './crime-fixture.js';
 import { adultAuthFixture } from './auth-fixture.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 import { earnBuildingClaim } from './deed-discovery-fixture.js';
+const stripTs = (p, raw) => String(p).endsWith('.ts') && !String(p).endsWith('.d.ts') ? stripTypeScriptTypes(raw) : raw;
 async function seedKnownPlayer(q, ownerCharacterId, targetId) {
   const owner = (await q.query('SELECT account_id FROM characters WHERE id=$1', [ownerCharacterId])).rows[0];
   const target = (await q.query('SELECT * FROM characters WHERE id=$1', [targetId])).rows[0];
@@ -65,9 +67,9 @@ import { buildServer } from './server-fixture.js';
 import { M3, M4, PATHS, NPC_HITMEN, HEIST_ROLES, HEIST_JOBS, DRUGS, GOODS, DISTRICTS,
   COMMISSION, CONVOY, DUELS, TERRITORY_TYPES, CARS, TRIMS, ASSETS, RACKETS, BUSINESSES, ESTATE, WIRE, SECRETS, STABLE, WORLD, WORLD_NPCS,
   PEN, HONOR, MARRIAGE, CAMPAIGNS, LIMITED_RUNS, SHIPMENT, VANITY,
-  BUSINESS_EMPIRE, CORNER, cornerTasksOf, charterFx, CLUES, clueStepOf } from '../src/rules.js';
-import { bumpHonor } from '../src/honor.js';
-import { mintLimitedRun } from '../src/economy.js';
+  BUSINESS_EMPIRE, CORNER, cornerTasksOf, charterFx, CLUES, clueStepOf } from '../src/rules.ts';
+import { bumpHonor } from '../src/honor.ts';
+import { mintLimitedRun } from '../src/economy.ts';
 
 // A COMMENT IS NOT CODE, and this guard used to read it as if it were. The mirror resolves a field
 // access as `<binding>.<name>`, and this file's comments are dense and name source files constantly
@@ -581,7 +583,7 @@ for (const m of admin.matchAll(/\bj\(\s*'(GET|POST|PUT|DELETE)'\s*,\s*/g)) addCa
 
 // UX dynamic choices have dedicated API/browser proofs; retain their finite mounted contracts.
 for (const method of ['GET', 'POST']) addRef(method, '/v1/task-puzzles', 'Task puzzle protocol; real page/API/browser proofs');
-for (const [method,path] of [["GET","/v1/ux/workspace"],["PUT","/v1/ux/workspace"],["GET","/v1/ux/tactics"],["GET","/v1/ux/crew-workspace"],["POST","/v1/ux/crew-workspace"],["GET","/v1/ux/investigations"],["GET","/v1/ux/investigations/:p"],["GET","/v1/ux/investigations/:p/nodes/:p/hints/:p"],["GET","/v1/ux/investigation-items"],["GET","/v1/ux/story"],["GET","/v1/ux/story/:p"],["GET","/v1/ux/community"],["POST","/v1/ux/community"],["GET","/v1/ux/community/operations/:p/playback"],["GET","/v1/ux/community/portraits/:p"],["GET","/v1/ux/mentor-subjects"],["POST","/v1/ux/mentor-subjects"]]) addRef(method,path,'UX route contract');
+for (const [method,path] of [["GET","/v1/ux/workspace"],["PUT","/v1/ux/workspace"]]) addRef(method,path,'UX route contract');
 
 assert.equal(unreadable, 0, `${unreadable} api()/act() call site(s) name their path in a way this ` +
   `cannot read, so those routes go UNCHECKED while the run still passes — extend pathsInArg()`);
@@ -766,15 +768,15 @@ assert.deepEqual(undeclared, [], `${undeclared.length} literal field(s) are neit
 // Resolved PER ROUTE, not against a global pool of field names, because `qty` being read *somewhere*
 // says nothing about whether THIS handler reads it. Each registration's source text is sliced out and
 // scanned for the shapes this codebase actually uses: `req.body?.x`, `req.body.x`, and destructuring.
-const srcFiles = ['src/server.js', ...readdirSync(new URL('../src/routes', import.meta.url)).map((f) => `src/routes/${f}`)];
-const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+const srcFiles = ['src/server.ts', ...readdirSync(new URL('../src/routes', import.meta.url)).map((f) => `src/routes/${f}`)];
+const read = (rel) => stripTs(rel, readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'));
 
 // THE SECOND HOP. Some handlers hand the WHOLE `req.body` to a module — `Market.listItem(ch,
 // req.body, …)` — so the fields are read a file away and the scan above sees none. Leaving those
 // unresolved is leaving the exact place this bug class hides. So follow the call: the alias map
 // comes off server.js's own imports, the function is located in that module, the argument POSITION
 // says which parameter the body lands in, and that parameter's reads are what the route accepts.
-const aliases = new Map([...read('src/server.js').matchAll(/import \* as (\w+) from '\.\/([\w.-]+)'/g)]
+const aliases = new Map([...read('src/server.ts').matchAll(/import \* as (\w+) from '\.\/([\w.-]+)'/g)]
   .map((m) => [m[1], `src/${m[2]}`]));
 const cache = new Map();
 const modSrc = (f) => { if (!cache.has(f)) { try { cache.set(f, read(f)); } catch { cache.set(f, null); } } return cache.get(f); };
@@ -1559,7 +1561,7 @@ const PARAM_FIXTURES = new Map([
     await app.pool.query(
       'INSERT INTO street_deeds (account_id, name, name_lc, district, sale_price) VALUES ($1,$2,$3,$4,$5)',
       [acc, street, street.toLowerCase(), 'docks', 50000]);
-    const { deedTokenId } = await import('../src/chain.js');
+    const { deedTokenId } = await import('../src/chain.ts');
     await app.pool.query(
       `INSERT INTO stock_deliveries (delivery_id, epoch_id, account_id, ticker, units, deed_token_id, tba, tx_hash, status)
          VALUES ($1,'mirror-ep',$2,'TSLA',2,$3,'0xMIRRORVAULT','0xmirrortx','delivered')`,
@@ -2048,7 +2050,7 @@ async function seedLists() {
   await trySeed('commission ordinance vote', async () => {
     const gm = (await q('SELECT gang_id FROM gang_members WHERE character_id=$1', [charId])).rows[0];
     if (gm?.gang_id) {
-      const { weekOf } = await import('../src/rules.js');
+      const { weekOf } = await import('../src/rules.ts');
       await q(
         "INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing) VALUES ($1,$2,'harbor_accord',100) ON CONFLICT DO NOTHING",
         [weekOf(), gm.gang_id],
@@ -2474,7 +2476,7 @@ const shieldStats = { routes: 0, markup: 0, wired: 0 };
 // Derived from the tree on both sides (the routes from the handlers that throw, the call sites from
 // the client) so a new boss-only verb is covered the day it ships.
 {
-  const srcFiles = ['src/server.js', ...readdirSync('src/routes').map((f) => 'src/routes/' + f)];
+  const srcFiles = ['src/server.ts', ...readdirSync('src/routes').map((f) => 'src/routes/' + f)];
   // 1. every exported function that can throw GameError('rank') — the FAMILY-rank axis only. The
   //    kitchen's cook/buyMakings throw 'rank' for TRADE rank, which is not a permission at all (it
   //    rises by playing and has no holder), so they are excluded by name rather than by pattern.
@@ -2486,8 +2488,8 @@ const shieldStats = { routes: 0, markup: 0, wired: 0 };
   const rankFns = new Map();                                  // module path -> Set(fn)
   const scanDir = (dir) => {
     for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.js')) continue;
-      const src = readFileSync(dir + '/' + f, 'utf8');
+      if (!/\.(?:js|ts)$/.test(f) || f.endsWith('.d.ts')) continue;
+      const src = stripTs(f, readFileSync(dir + '/' + f, 'utf8'));
       const re = /export\s+async\s+function\s+([A-Za-z0-9_$]+)\s*\(/g;
       const idx = []; let m;
       while ((m = re.exec(src))) idx.push([m[1], m.index]);
@@ -2506,7 +2508,7 @@ const shieldStats = { routes: 0, markup: 0, wired: 0 };
   //    so a namespace alias (`E.` vs `Territory.`) decides which module a call really lands in.
   const rankRoutes = [];
   for (const f of srcFiles) {
-    const src = readFileSync(f, 'utf8');
+    const src = stripTs(f, readFileSync(f, 'utf8'));
     const alias = new Map();                                  // local name -> resolved module path
     for (const im of src.matchAll(/import\s+(?:\*\s+as\s+([A-Za-z0-9_$]+)|\{([^}]*)\})\s+from\s+'([^']+)'/g)) {
       const mod = 'src/' + im[3].replace(/^\.\//, '').replace(/^\.\.\//, '');
@@ -2618,12 +2620,12 @@ const shieldStats = { routes: 0, markup: 0, wired: 0 };
 // and gating them unplayed would be speculation. A future wave that plays them can widen the name
 // filter and the guard will name whatever it finds.
 {
-  const srcFiles = ['src/server.js', ...readdirSync('src/routes').map((f) => 'src/routes/' + f)];
+  const srcFiles = ['src/server.ts', ...readdirSync('src/routes').map((f) => 'src/routes/' + f)];
   const safeFns = new Map();                                  // module path -> Set(fn)
   const scanSafe = (dir) => {
     for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.js')) continue;
-      const src = readFileSync(dir + '/' + f, 'utf8');
+      if (!/\.(?:js|ts)$/.test(f) || f.endsWith('.d.ts')) continue;
+      const src = stripTs(f, readFileSync(dir + '/' + f, 'utf8'));
       const re = /export\s+async\s+function\s+([A-Za-z0-9_$]+)\s*\(/g;
       const idx = []; let m;
       while ((m = re.exec(src))) idx.push([m[1], m.index]);
@@ -2644,7 +2646,7 @@ const shieldStats = { routes: 0, markup: 0, wired: 0 };
   // `/v1/convoy/rig/:id` was not a candidate at all).
   const allRoutes = [], safeRoutes = [];
   for (const f of srcFiles) {
-    const src = readFileSync(f, 'utf8');
+    const src = stripTs(f, readFileSync(f, 'utf8'));
     const alias = new Map();
     for (const im of src.matchAll(/import\s+(?:\*\s+as\s+([A-Za-z0-9_$]+)|\{([^}]*)\})\s+from\s+'([^']+)'/g)) {
       const mod = 'src/' + im[3].replace(/^\.\//, '').replace(/^\.\.\//, '');
@@ -2877,35 +2879,6 @@ const fmtLike = (n) => String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d
   for (const body of [{ ok: true, refunded: 50 }, { ok: true, loanAction: 'other', refunded: 50 },
     { ok: true, warehouseAction: 'other', closed: 'lease', refunded: 0 }])
     assert(!/took the offer off the street|Warehouse lease closed/.test(describeFn(body, 200)), 'missing or foreign markers claim neither receipt');
-  const previous = process.env.DEPOT_PILOT; process.env.DEPOT_PILOT = 'on';
-  try {
-    const make = async name => {
-      const token = (await inject('POST', '/v1/auth/guest', null, {})).body.token;
-      const created = await inject('POST', '/v1/character', token, { name }); assert(created.code < 400);
-      const character = (await inject('GET', '/v1/me', token)).body.character;
-      await app.pool.query('UPDATE characters SET cash=50000 WHERE id=$1', [character.id]);
-      const { ledger } = await import('../src/game.js');
-      await ledger(app.pool, { characterId: character.id, currency: 'cash', amount: 50000 - Number(character.cash), reason: 'crime:client-receipt-fixture' });
-      return { token, character };
-    };
-    const owner = await make('Receipt Warehouse Owner'), tenant = await make('Receipt Warehouse Tenant');
-    const opened = await inject('POST', '/v1/depot', owner.token,
-      { salePrice: 2000, bidPrice: 500, targetStock: 4, reorderAt: 0, restockBudget: 3000 });
-    assert.equal(opened.code, 200, JSON.stringify(opened.body));
-    const configured = await inject('POST', `/v1/depot/${opened.body.id}/warehouse-offer`, owner.token,
-      { expectedRevision: 0, enabled: true, slots: 1, cashPerUnitDay: 1 });
-    assert.equal(configured.code, 200, JSON.stringify(configured.body));
-    await app.pool.query('UPDATE characters SET loc=$2 WHERE id=$1', [tenant.character.id, owner.character.loc]);
-    const rented = await inject('POST', `/v1/warehouses/${opened.body.id}/lease`, tenant.token,
-      { units: 1, expectedOfferRevision: 1, maxTotalCash: 1 });
-    assert.equal(rented.code, 200, JSON.stringify(rented.body));
-    const before = Number((await app.pool.query('SELECT cash FROM characters WHERE id=$1', [tenant.character.id])).rows[0].cash);
-    const closed = await inject('POST', `/v1/warehouse-leases/${rented.body.lease.id}/close`, tenant.token, {});
-    assert.equal(closed.code, 200, JSON.stringify(closed.body));
-    assert.equal(closed.body.warehouseAction, 'close_lease'); assert.equal(closed.body.closed, rented.body.lease.id); assert.equal(closed.body.refunded, 0);
-    assert.equal(Number((await app.pool.query('SELECT cash FROM characters WHERE id=$1', [tenant.character.id])).rows[0].cash), before, 'receipt marker changes no close settlement');
-    assert.equal(describeFn(closed.body, closed.code), warehouse, 'actual native warehouse receipt renders its own action');
-  } finally { if (previous === undefined) delete process.env.DEPOT_PILOT; else process.env.DEPOT_PILOT = previous; }
 }
 
 let respecWant = null;   // WAVE 55: the respec row computes its own conserving swap at drive time
@@ -4064,7 +4037,7 @@ for (const [m, url0, payload] of ACTIONS) {
   await app.pool.query(
     `INSERT INTO vouchers (id, account_id, kind, amount, nonce, deadline, status, to_address)
      VALUES ($1,$2,'omr',12,987654,$3,'queued','0x0000000000000000000000000000000000000001')`,
-    ['wave36-voucher', acct, new Date(Date.now() + 864e5)]);
+    ['wave36-voucher', acct, Math.floor((Date.now() + 864e5) / 1000)]);
   await drive36('POST', '/v1/withdraw/wave36-voucher/cancel', owner.t, null, 'cancel a queued withdrawal');
   const wd = L36.get('cancel a queued withdrawal');
   assert(/\$OMR/.test(wd) && !/\$12\b/.test(wd) && !/off the board/.test(wd),
@@ -6461,7 +6434,7 @@ assert.match(String(describeFn(dep.body, 200)), /transit/i,
 // describe() (`body.ok && body.npcName` returns a FAVOR line), which is the collision this sweep
 // keeps finding — so the marker names the system rather than reusing a word already spoken for.
 {
-  const { WORLD_NPCS, PORT } = await import('../src/rules.js');
+  const { WORLD_NPCS, PORT } = await import('../src/rules.ts');
   const outfits = Object.values(WORLD_NPCS);
   const solo = outfits.find((f) => !f.coop);
   const routes = Object.values(PORT.ROUTES);
@@ -6564,7 +6537,7 @@ assert.match(String(describeFn(dep.body, 200)), /transit/i,
 // regression drives BOTH edges of each catalog, because driving one rung is exactly what let this
 // hide for as long as it did.
 {
-  const { DRUGS, GOODS, TRADE_RANKS, KITCHENS } = await import('../src/rules.js');
+  const { DRUGS, GOODS, TRADE_RANKS, KITCHENS } = await import('../src/rules.ts');
   const cheapDrug = DRUGS[0], apexDrug = DRUGS[DRUGS.length - 1];
   const cheapGood = GOODS[0], apexGood = GOODS[GOODS.length - 1];
   assert(cheapDrug.id !== apexDrug.id && cheapGood.id !== apexGood.id,
@@ -6742,10 +6715,10 @@ const ACTFNS = new Map();   // route path → the handler names its registration
 // literals naively. Waivers are keyed on the branch's own SOURCE TEXT, never its line number: a
 // line-keyed waiver rots on any edit above it, which this repo has paid for once already.
 {
-  const routeSrc = [...readdirSync('src/routes').map((f) => `src/routes/${f}`), 'src/server.js'];
+  const routeSrc = [...readdirSync('src/routes').map((f) => `src/routes/${f}`), 'src/server.ts'];
   const MUT = new Set();
   for (const f of routeSrc) {
-    const t = readFileSync(f, 'utf8');
+    const t = stripTs(f, readFileSync(f, 'utf8'));
     for (const m of t.matchAll(/app\.(post|delete)\(\s*'([^']+)'/g)) {
       let d = 0, end = m.index;
       for (let j = t.indexOf('(', m.index); j < Math.min(t.length, m.index + 6000); j++) {
@@ -6797,31 +6770,15 @@ const ACTFNS = new Map();   // route path → the handler names its registration
     (n) => { hits.push(n); return undefined; },
     (n, b) => (...a) => { hits.push(n); return b.push(...a); });
 
-  const files = [...readdirSync('src').filter((f) => f.endsWith('.js')).map((f) => `src/${f}`),
-    ...readdirSync('src/social').map((f) => `src/social/${f}`)];
-  // A transaction-local state carrier is consumed before persistence and public rendering.
-  // Match only this exact current data flow; every public return stays in the response corpus.
-  const privateCharacterActionState = (base, text, fn, position, literal) => {
-    if (base !== 'game.js' || fn !== 'withCharacter' || literal.replace(/\s/g, '') !== '{ch,acct,owned,result}') return false;
-    const begin = text.indexOf('export async function withCharacter('), next = text.indexOf('\nexport ', begin + 1);
-    const scope = text.indexOf('const action = await runCharacterActionScope(client, accountId, async () => {', begin);
-    const action = text.indexOf('const result = await fn(ch, client, h);', scope);
-    const state = text.indexOf('return { ch, acct, owned, result };', action);
-    const close = text.indexOf('}, lockHooks?.withActionScope);', state);
-    const rendered = text.indexOf('return { character, ...result };', close);
-    return begin >= 0 && scope > begin && action > scope && state > action && close > state
-      && rendered > close && next > rendered && position === state + 'return '.length
-      && /assertItemTransactionHealthy\(client\);\s*$/.test(text.slice(action, state))
-      && text.slice(close, rendered).includes('await persistCharacter(client, action.ch)');
-  };
-  let privateStateCount = 0;
+  const files = [...readdirSync('src').filter((f) => /\.(?:js|ts)$/.test(f) && !f.endsWith('.d.ts')).map((f) => `src/${f}`),
+    ...readdirSync('src/social').filter((f) => /\.(?:js|ts)$/.test(f)).map((f) => `src/social/${f}`)];
   const claims = new Map();   // branch line → module → { at, line }
   const SILENT = new Map();   // act()-reachable reply → the catch-all it fell to
   const SPOKE = new Set();    // …and the ones that read as SOMETHING under any substitution
   let corpus = 0;
   for (const f of files) {
     const base = f.split('/').pop();
-    const t = readFileSync(f, 'utf8');
+    const t = stripTs(f, readFileSync(f, 'utf8'));
     const sp = spans(t);
     for (const m of t.matchAll(/return\s*\{/g)) {
       const i = t.indexOf('{', m.index);
@@ -6832,7 +6789,6 @@ const ACTFNS = new Map();   // route path → the handler names its registration
       if (!lit) continue;
       const fn = (sp.filter((x) => i >= x.start && i <= x.end)[0] || {}).name;
       if (!fn || !MUT.has(fn)) continue;
-      if (privateCharacterActionState(base, t, fn, i, lit)) { privateStateCount++; continue; }
       corpus++;
       const shape = shapeOf(lit); if (!shape) continue;
       const keys = Object.keys(shape); if (keys.length < 2) continue;
@@ -6860,21 +6816,6 @@ const ACTFNS = new Map();   // route path → the handler names its registration
       }
     }
   }
-  assert.equal(privateStateCount, 1, 'Exactly one private transaction state carrier is classified');
-  const gameActionSource = readFileSync('src/game.js', 'utf8');
-  const privateReturn = 'return { ch, acct, owned, result };', privatePosition = gameActionSource.indexOf(privateReturn) + 'return '.length;
-  assert(privateCharacterActionState('game.js', gameActionSource, 'withCharacter', privatePosition, '{ ch, acct, owned, result }'));
-  for (const changed of [
-    gameActionSource.replace('const action = await runCharacterActionScope(client, accountId, async () => {', 'const action = await unreviewedScope(client, accountId, async () => {'),
-    gameActionSource.replace('assertItemTransactionHealthy(client);\r\n    return { ch, acct, owned, result };', 'return { ch, acct, owned, result };').replace('assertItemTransactionHealthy(client);\n    return { ch, acct, owned, result };', 'return { ch, acct, owned, result };'),
-    gameActionSource.replace('return { character, ...result };', privateReturn),
-  ]) {
-    assert.notEqual(changed, gameActionSource, 'The negative must alter the actual data flow');
-    const position = changed.indexOf(privateReturn) + 'return '.length;
-    assert(!privateCharacterActionState('game.js', changed, 'withCharacter', position, '{ ch, acct, owned, result }'));
-  }
-  assert(!privateCharacterActionState('game.js', gameActionSource, 'craft', privatePosition, '{ ch, acct, owned, result }'));
-  assert(!privateCharacterActionState('other.js', gameActionSource, 'withCharacter', privatePosition, '{ ch, acct, owned, result }'));
   assert(corpus > 300, `the collision corpus fell to ${corpus} replies — the route-reachability bound `
     + 'is over-tight and the sweep is measuring almost nothing, which reads exactly like a clean tree');
   assert(claims.size > 200, `only ${claims.size} describe() branches ever fired — the instrumentation `
@@ -7025,7 +6966,7 @@ const ACTFNS = new Map();   // route path → the handler names its registration
   // the shared hired-gun line renders crew/crewMax and the heist sent no crewMax
   const gun = say({ ok: true, id: 'h', job: 'payroll', name: 'Payroll Van', role: 'gun', hired: true, fee: 20000, crew: 2, crewMax: 3, crewNeeded: 1 });
   assert(/crew 2\/3/.test(gun), `the hired gun states the crew it filled out of. Got: ${gun}`);
-  assert(/crewMax: job\.crew/.test(readFileSync(new URL('../src/heists.js', import.meta.url), 'utf8')),
+  assert(/crewMax: job\.crew/.test(readFileSync(new URL('../src/heists.ts', import.meta.url), 'utf8')),
     'fillHeist sends crewMax — without it the shared line reads "crew 2/undefined"');
   // a street race wore a boxing glove (the wave-58 class), and stated its money twice
   const race = say({ ok: true, game: 'street', win: true, wager: 5000, rake: 250, net: 4750, you: { car: 'x', score: 88 }, them: { score: 80 } });
@@ -7078,7 +7019,7 @@ const ACTFNS = new Map();   // route path → the handler names its registration
     // GROWS fields (the fill gained `gross, take` when the house cut got named), and a pin that
     // restates the entire line rots on that — reporting a rename it never checked for as a missing
     // field it did. The scoping is what matters and is kept: the field must sit inside THIS reply.
-    const mk = readFileSync(new URL('../src/market.js', import.meta.url), 'utf8');
+    const mk = readFileSync(new URL('../src/market.ts', import.meta.url), 'utf8');
     for (const anchor of ['delivered: n', 'claimed: n', 'cancelled: l.id']) {
       const at = mk.indexOf(anchor);
       assert(at > 0, `market.js no longer has the reply anchored on \`${anchor}\` — relocate this pin rather than deleting it`);
@@ -7089,7 +7030,7 @@ const ACTFNS = new Map();   // route path → the handler names its registration
   }
   // the races: four replies sent car.model_id raw, so a tune, a NOS charge, a wager listing and a
   // pinks offer all named a key. The notify one line down had sent the NAME all along.
-  assert(/name: carOf\(car\.model_id\)\?\.name/.test(readFileSync(new URL('../src/races.js', import.meta.url), 'utf8')),
+  assert(/name: carOf\(car\.model_id\)\?\.name/.test(readFileSync(new URL('../src/races.ts', import.meta.url), 'utf8')),
     'the race replies carry the car NAME — the client has no car catalog to resolve a model id with');
   // fortify: "dug in — defense at level 1 ($100,000)" named neither the operation, the district
   // nor the cap, on a recurring treasury drain a boss repeats five times. establish, one function
@@ -7097,12 +7038,12 @@ const ACTFNS = new Map();   // route path → the handler names its registration
   const fort = say({ ok: true, district: 'docks', fortitude: 1, cost: 100000, max: 5, kind: 'smuggling', name: 'Corner Smuggling Ring' });
   assert(/Corner Smuggling Ring/.test(fort) && /The Docks/.test(fort) && /1\/5/.test(fort) && /100,000/.test(fort),
     `the fortify line names the operation, the district, the rung and the price. Got: ${fort}`);
-  assert(/name: `\$\{territoryTierOf/.test(readFileSync(new URL('../src/territory.js', import.meta.url), 'utf8')),
+  assert(/name: `\$\{territoryTierOf/.test(readFileSync(new URL('../src/territory.ts', import.meta.url), 'utf8')),
     'fortify composes the same operation name establish does — the scale alone is not the operation');
   // the boatyard: "sold her back to the yard" named no boat, on a fleet that runs to five.
   const boat = say({ ok: true, refund: 24000, kind: 'dinghy', name: 'Dinghy' });
   assert(/Dinghy/.test(boat) && /24,000/.test(boat), `the sale names the boat. Got: ${boat}`);
-  assert(/name: boatOf\(boat\.kind\)\?\.name/.test(readFileSync(new URL('../src/port.js', import.meta.url), 'utf8')),
+  assert(/name: boatOf\(boat\.kind\)\?\.name/.test(readFileSync(new URL('../src/port.ts', import.meta.url), 'utf8')),
     'sellBoat carries the boat NAME — the client has no boat catalog either');
   // the hostile takeover printed the raw catalog KEY — "the nightclub is yours" — while its three
   // siblings in the same file (rob, shutter, buy) all named the front. It hid because BUSINESSES ids
@@ -7116,7 +7057,7 @@ const ACTFNS = new Map();   // route path → the handler names its registration
   const lost = say({ ok: true, won: false, kind: 'nightclub', kindName: 'Nightclub', feeBurned: 50000 });
   assert(/Nightclub/.test(lost) && /50,000/.test(lost), `a failed takeover names what was moved on. Got: ${lost}`);
   {
-    const bz = readFileSync(new URL('../src/business.js', import.meta.url), 'utf8');
+    const bz = readFileSync(new URL('../src/business.ts', import.meta.url), 'utf8');
     for (const src of ['won: false, kind: r.kind, kindName: businessOf(r.kind)?.name',
                        'won: true, kind: r.kind, kindName: businessOf(r.kind)?.name'])
       assert(bz.includes(src), `takeoverBusiness carries the front's NAME — the client has no business catalog: ${src}`);

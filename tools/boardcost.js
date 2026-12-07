@@ -28,13 +28,13 @@
 //
 // Run:  su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg -o '-p 5433 -k /tmp' start"
 //       DATABASE_URL='postgres://postgres@/board?host=/tmp&port=5433' node tools/boardcost.js [players]
-import { buildServer } from '../src/server.js';
-import * as G from '../src/game.js';
-import { HOME_BOARDS } from '../src/home.js';
-import { STREETS_BOARDS } from '../src/streets.js';
-import { CITYWIDE_BOARDS } from '../src/citywide.js';
-import * as Standing from '../src/standing.js';
-import * as W from '../src/growth.js';
+import { buildServer } from '../src/server.ts';
+import * as G from '../src/game.ts';
+import { HOME_BOARDS } from '../src/home.ts';
+import { STREETS_BOARDS } from '../src/streets.ts';
+import { CITYWIDE_BOARDS } from '../src/citywide.ts';
+import * as Standing from '../src/standing.ts';
+import * as W from '../src/growth.ts';
 
 if (!process.env.DATABASE_URL) {
   console.error('boardcost needs real Postgres — pg-mem is a different planner and disagrees about\n' +

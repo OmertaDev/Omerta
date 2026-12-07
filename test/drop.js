@@ -14,7 +14,7 @@ process.env.MOD_KEY = 'test-mod-key';
 // through a burst of gate probes — the limiter has its own suite (hardening/security), not this one
 process.env.RATE_LIMIT = 'off';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
 import { foldTransfers, commitmentOf } from '../tools/snapshot.js';
 import { allocateCoin, allocateNft, mergeAllocations } from '../tools/allocate-drop.js';
 
@@ -259,7 +259,7 @@ await call('POST', '/v1/mod/drop/window', { mod: true, body: {
 
 // ════════════ THE PROVENANCE COLORS (dynasty §9) — opt-in, once per wallet EVER, display-only ════════════
 {
-  const { portraitRow, portraitSvg, portraitTraits } = await import('../src/portrait.js');
+  const { portraitRow, portraitSvg, portraitTraits } = await import('../src/portrait.ts');
   // restore Alice's snapshotted wallet (the clawback block above moved it)
   await pool.query('UPDATE account_persistent SET wallet_address=$2 WHERE account_id=$1', [alice.acct, W1]);
   const tx0 = await txnCount();
@@ -309,7 +309,7 @@ await call('POST', '/v1/mod/drop/window', { mod: true, body: {
 // ════════════ THE SOLANA LEG — verify-at-claim, never linked (founder-directed 2026-08-16) ════════════
 {
   const cryptoMod = await import('node:crypto');
-  const { base58Encode, base58Decode, verifySolSig, isSolAddress } = await import('../src/sol.js');
+  const { base58Encode, base58Decode, verifySolSig, isSolAddress } = await import('../src/sol.ts');
   const { parseTokenAccount, foldTokenAccounts } = await import('../tools/snapshot-solana.js');
 
   // 1) the snapshot tool's pure halves: the 165-byte SPL account parse + the per-OWNER fold

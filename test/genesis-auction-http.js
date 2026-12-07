@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import Fastify from 'fastify';
-import { register, loadGenesisAuctionManifest } from '../src/routes/genesisauction.js';
+import { register, loadGenesisAuctionManifest } from '../src/routes/genesisauction.ts';
 
 assert.equal(loadGenesisAuctionManifest({}), null);
 assert.throws(() => loadGenesisAuctionManifest({ GENESIS_AUCTION_MANIFEST_PATH: 'missing' }), /incomplete/);

@@ -1,0 +1,97 @@
+import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
+// THE VOUCH (gap #3 — the positive-sum bond between strangers). Discovery finds people and THE CREW binds
+import { GameError, notifyOnce } from './game.ts';
+import { VOUCH, vouchRankOf } from './rules.ts';
+
+const SQL_BATCH = 50;
+const sqlBatches = (values: DomainValue) => Array.from({ length: Math.ceil(values.length / SQL_BATCH) }, (_: DomainValue, index: DomainValue) => {
+  const batch = values.slice(index * SQL_BATCH, (index + 1) * SQL_BATCH);
+  return [...batch, ...Array(SQL_BATCH - batch.length).fill(null)];
+});
+
+async function resolveTarget(client: PoolClientLike, charId: DomainValue) {
+  const r = (await client.query(
+    `SELECT c.account_id, c.name, c.is_npc, a.agent_flag
+       FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
+      WHERE c.id=$1 AND c.alive`, [charId])).rows[0];
+  return r ? { account_id: r.account_id, name: r.name, human: !r.is_npc && !r.agent_flag } : null;
+}
+
+const outCount = async (client: PoolClientLike, acct: DomainValue) =>
+  Number((await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [acct])).rows[0].n);
+
+export async function giveVouch(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const t = await resolveTarget(client, targetCharId);
+  if (!t) throw new GameError('gone', 'That street is gone.');
+  if (t.account_id === ch.account_id) throw new GameError('self', "You can't vouch for yourself.");
+  if (!t.human) throw new GameError('not_human', 'You can only vouch for real players.');
+  const exists = (await client.query('SELECT 1 FROM vouches WHERE voucher_account=$1 AND target_account=$2', [ch.account_id, t.account_id])).rows[0];
+  if (exists) throw new GameError('already', `You already vouch for ${t.name}.`);
+  if (await outCount(client, ch.account_id) >= VOUCH.MAX_OUT)
+    throw new GameError('maxed', `You can only vouch for ${VOUCH.MAX_OUT} people — pull one to free a slot.`);
+  await client.query('INSERT INTO vouches (voucher_account, target_account, from_name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [ch.account_id, t.account_id, ch.name]);
+  const mutual = (await client.query('SELECT 1 FROM vouches WHERE voucher_account=$1 AND target_account=$2', [t.account_id, ch.account_id])).rows[0];
+  if (typeof h?.notify === 'function') await notifyOnce(client, targetCharId, mutual ? 'vouch_mutual' : 'vouched', { by: ch.name });
+  return { ok: true, vouched: t.name, mutual: !!mutual };
+}
+
+export async function revokeVouch(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike) {
+  const t = await resolveTarget(client, targetCharId);
+  if (!t) throw new GameError('gone', 'That street is gone.');
+  const d = await client.query('DELETE FROM vouches WHERE voucher_account=$1 AND target_account=$2 RETURNING 1', [ch.account_id, t.account_id]);
+  if (!d.rowCount) throw new GameError('not_vouched', `You don't vouch for ${t.name}.`);
+  return { ok: true, pulled: t.name };
+}
+
+export async function vouchBoard(client: Queryable, ch: CharacterRecord) {
+  const out = (await client.query(
+    `SELECT v.target_account, c.id, c.name FROM vouches v
+       JOIN characters c ON c.account_id=v.target_account AND c.alive
+      WHERE v.voucher_account=$1 ORDER BY v.at DESC`, [ch.account_id])).rows;
+  const inn = (await client.query(
+    `SELECT v.voucher_account, c.id, c.name FROM vouches v
+       JOIN characters c ON c.account_id=v.voucher_account AND c.alive
+      WHERE v.target_account=$1 ORDER BY v.at DESC`, [ch.account_id])).rows;
+  const outSet = new Set(out.map((r: DomainValue) => r.target_account));
+  const inSet = new Set(inn.map((r: DomainValue) => r.voucher_account));
+  const mutuals = out.filter((r: DomainValue) => inSet.has(r.target_account)).map((r: DomainValue) => ({ id: r.id, name: r.name }));
+  const vouchedBy = await client.query('SELECT COUNT(*) n FROM vouches WHERE target_account=$1', [ch.account_id]);
+  const vouched = await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [ch.account_id]);
+  const inboundCount = Number(vouchedBy.rows[0].n);
+  const outboundCount = Number(vouched.rows[0].n);
+  return {
+    vouchedBy: inboundCount, rank: vouchRankOf(inboundCount).name, cap: VOUCH.MAX_OUT,
+    slotsLeft: Math.max(0, VOUCH.MAX_OUT - outboundCount),
+    given: out.map((r: DomainValue) => ({ id: r.id, name: r.name, mutual: inSet.has(r.target_account) })),
+    vouchers: inn.map((r: DomainValue) => ({ id: r.id, name: r.name, mutual: outSet.has(r.voucher_account) })),
+    mutuals,
+  };
+}
+
+export async function vouchCounts(client: PoolClientLike, charIds: DomainValue) {
+  if (!charIds.length) return new Map();
+  const counts = new Map<DomainValue, DomainValue>();
+  for (const batch of sqlBatches([...new Set(charIds)])) {
+    const rows = (await client.query(
+      `SELECT c.id, COUNT(v.target_account) n
+         FROM characters c LEFT JOIN vouches v ON v.target_account=c.account_id
+        WHERE c.id IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)
+        GROUP BY c.id`, batch)).rows;
+    for (const row of rows) counts.set(row.id, Number(row.n));
+  }
+  return counts;
+}
+
+export async function vouchLeaderboard(pool: DbPool, limit = 20) {
+  const rows = (await pool.query(
+    `SELECT c.id, c.name, c.account_id, COUNT(v.voucher_account) n
+       FROM vouches v JOIN characters c ON c.account_id=v.target_account
+       JOIN account_persistent a ON a.account_id=c.account_id
+      WHERE c.alive AND NOT c.is_npc AND NOT a.agent_flag
+      GROUP BY c.id, c.name, c.account_id`)).rows;
+  return rows
+    .map((r: DomainValue) => ({ id: r.id, name: r.name, vouches: Number(r.n) }))
+    .sort((x: DomainValue, y: DomainValue) => y.vouches - x.vouches || x.name.localeCompare(y.name))
+    .slice(0, limit)
+    .map((r: DomainValue, i: DomainValue) => ({ rank: i + 1, id: r.id, name: r.name, vouches: r.vouches }));
+}

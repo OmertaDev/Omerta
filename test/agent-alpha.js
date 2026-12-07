@@ -14,7 +14,6 @@ import { promisify } from 'node:util';
 import Fastify from 'fastify';
 
 import { buildServer } from './server-fixture.js';
-import { createResourceAgentTestFetch } from '../tools/resource-agent.js';
 import {
   createAgentAlphaTestRunner,
   recommendationOf,
@@ -1989,10 +1988,8 @@ async function hardCrashReplayTest({ decisionCall = false } = {}) {
   await writePrivateSession(sessionFile, JSON.stringify(sessionFor(baseUrl)));
 
   const runnerUrl = pathToFileURL(fileURLToPath(new URL('../tools/agent-alpha.js', import.meta.url))).href;
-  const resourceRunnerUrl = pathToFileURL(fileURLToPath(new URL('../tools/resource-agent.js', import.meta.url))).href;
   const childCode = `
     import { createAgentAlphaTestRunner } from ${JSON.stringify(runnerUrl)};
-    import { createResourceAgentTestFetch } from ${JSON.stringify(resourceRunnerUrl)};
     let now = 0;
     const runAgentAlpha = createAgentAlphaTestRunner({
       now: () => now,
@@ -2005,9 +2002,6 @@ async function hardCrashReplayTest({ decisionCall = false } = {}) {
       maxActions: 1,
       intervalMs: 3100,
       sleep: async () => {},
-      ...(process.env.TEST_DECISION === 'on' ? { fetchImpl: createResourceAgentTestFetch({ baseUrl: process.env.TEST_BASE,
-        providerId: 'fixture', maxOutputTokens: 256, maxPaidJobs: 0, maxLaborBids: 0 },
-        { now: () => now, sleep: async (ms) => { now += ms; } }) } : {}),
     });
   `;
   const child = spawn(process.execPath, ['--input-type=module', '--eval', childCode], {
@@ -2062,8 +2056,6 @@ async function hardCrashReplayTest({ decisionCall = false } = {}) {
       maxActions: 1,
       intervalMs: 3100,
       sleep: async () => {},
-      ...(decisionCall ? { fetchImpl: createResourceAgentTestFetch({ baseUrl, providerId: 'fixture', maxOutputTokens: 256,
-        maxPaidJobs: 0, maxLaborBids: 0 }, { now: () => testNow, sleep: async (ms) => { testNow += ms; } }) } : {}),
     });
     assert.deepEqual(resumed, { status: 'complete', actions: 1 },
       'restart reclaims the dead owner and confirms the one pending logical action');
@@ -2813,7 +2805,6 @@ if (process.argv.includes('--crime-minigame')) {
   await crimeMinigameFreshTurnTest();
 } else if (process.argv.includes('--decision-recovery')) {
   await decisionAnnotationTest();
-  await hardCrashReplayTest({ decisionCall: true });
 } else if (process.argv.includes('--supplier-continuity')) {
   await supplierContinuityTest();
 } else if (process.argv.includes('--business-properties')) {
@@ -2850,7 +2841,6 @@ await cliContractTest();
 await redirectOriginTest();
 await hardCrashReplayTest();
 await decisionAnnotationTest();
-await hardCrashReplayTest({ decisionCall: true });
 await physicalAliasLockTest();
 await danglingReportToFutureLockTest();
 await danglingSessionAliasCreateTest();

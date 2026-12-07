@@ -1,6 +1,6 @@
 // THE DEX BOTS, PROVEN ON A REAL UNISWAP v4 POOL — the ⚠ VERIFY AT LAUNCH flag, closed.
 //
-// `src/dexbot.js` shipped with a warning in its own header: the raw v4 encodings (the Universal
+// `src/dexbot.ts` shipped with a warning in its own header: the raw v4 encodings (the Universal
 // Router's V4_SWAP command bytes, and PositionManager.modifyLiquidities' MINT_POSITION actions)
 // "cannot be tested against a real pool in this environment — no v4 pool exists to swap against."
 // Everything AROUND them is covered by `test/dexbot.js` — the fail-closed oracle, the slippage
@@ -13,7 +13,7 @@
 // WHAT IT PROVES. It stands up a REAL Uniswap v4 — the actual PoolManager, PositionManager,
 // StateView, Universal Router and Permit2 bytecode, not mocks — initializes the canonical OMR/ETH
 // pool behind the REAL OmertaHook, seeds it with real liquidity, and then calls `runDexBuyback`
-// and `runPolPairing` **with their senders UNSEAMED**, so the encoders in `src/dexbot.js` are what
+// and `runPolPairing` **with their senders UNSEAMED**, so the encoders in `src/dexbot.ts` are what
 // build the calldata that executes. A mis-shaped action list, a wrong constant, a struct field in
 // the wrong order, or ETH left stranded in a periphery contract all surface here as a failure.
 //
@@ -235,9 +235,9 @@ Object.assign(process.env, {
   UNIVERSAL_ROUTER_ADDRESS: router, POSITION_MANAGER_ADDRESS: posm, STATE_VIEW_ADDRESS: stateView,
   POL_POSITION_OWNER: SAFE, DEX_POOL_FEE: String(FEE), DEX_POOL_TICK_SPACING: String(TICK_SPACING),
 });
-const { makeDb } = await import('../src/db.js');
+const { makeDb } = await import('../src/db.ts');
 const pool = await makeDb();
-const Dex = await import('../src/dexbot.js');
+const Dex = await import('../src/dexbot.ts');
 
 // ══ 1. THE BUYBACK — the Universal Router's V4_SWAP, for real ═════════════════════════════════════
 await pool.query("INSERT INTO vig_revenue (source, ref, gross_eth, vig_eth) VALUES ('fee','e2e-1',5,2)");
@@ -407,7 +407,7 @@ assert(narrowDepth < safeDepth * lRatio / 5,
 step('depth is priced by tokens, not liquidity', `${lRatio.toFixed(0)}× the L, ${narrowDepth.toFixed(4)} ETH credited`);
 
 // ── the accrual the league actually scores ──
-const Bonds = await import('../src/bonds.js');
+const Bonds = await import('../src/bonds.ts');
 Bonds.__setLpReader(Dex.readLpPositions);
 const t0 = Date.now();
 assert((await Bonds.syncLpDepth(pool, t0)).touched > 0, 'the first sync recorded no wallet');

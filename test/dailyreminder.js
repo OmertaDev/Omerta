@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { makeDb } from '../src/db.js';
-import { sendDailyCashReminders, DAILY_CASH_MESSAGE } from '../src/dailyreminder.js';
-import { bus } from '../src/game.js';
-import { sweepDispatch } from '../src/dispatch.js';
+import { makeDb } from '../src/db.ts';
+import { sendDailyCashReminders, DAILY_CASH_MESSAGE } from '../src/dailyreminder.ts';
+import { bus } from '../src/game.ts';
+import { sweepDispatch } from '../src/dispatch.ts';
 
 delete process.env.DATABASE_URL;
 process.env.NODE_ENV = 'test';

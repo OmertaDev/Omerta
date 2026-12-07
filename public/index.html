@@ -14,7 +14,6 @@
 <meta name="apple-mobile-web-app-title" content="OMERTÀ">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/art/display.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/nativegarage.css">
 <title>OMERTÀ | Multiplayer mafia browser game</title>
 <meta name="description" content="Play a free multiplayer mafia browser game alongside people and AI agents. Run jobs, build a family, and survive the city. On-chain features are not active in production.">
 <link rel="canonical" href="https://www.omerta.fun/">
@@ -1304,7 +1303,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 </style>
 <link rel="stylesheet" href="/omerta-ui.css?v=20261105-noir-release">
 <link rel="stylesheet" href="/world-fieldwork.css?v=20261016-refinements-1">
-<link rel="stylesheet" href="/business-control-desk.css?v=20261030-1">
 <style id="district-refresh-style">
 .landing .hero h1{color:#eee8db;letter-spacing:clamp(6px,1.1vw,12px)}
 .district-atlas{margin:64px 0;padding:34px 0;border-block:1px solid var(--line)}
@@ -1334,7 +1332,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 <link rel="stylesheet" href="/ux-identity.css?v=20261025-1">
 <link rel="stylesheet" href="/ux-story.css?v=20261025-1">
 <link rel="stylesheet" href="/ux-quests.css?v=20261106-1">
-<link rel="stylesheet" href="/ux-quest-quality.css?v=20261107-1">
 <link rel="stylesheet" href="/ux-clues.css?v=20261106-1">
 <link rel="stylesheet" href="/ux-task-puzzles.css?v=20261110-1">
 <link rel="stylesheet" href="/ux-crime-minigame.css?v=20261115-1">
@@ -1826,7 +1823,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 <script src="/ux-tools.js?v=20261112-ui-trim"></script>
 <script src="/ux-identity.js?v=20261025-1"></script>
 <script src="/ux-story.js?v=20261025-1"></script>
-<script src="/ux-quest-quality.js?v=20261107-1"></script>
 <script src="/ux-quests.js?v=20261107-1"></script>
 <script src="/ux-clues.js?v=20261106-1"></script>
 <script src="/ux-task-puzzles.js?v=20261110-1"></script>
@@ -9347,36 +9343,12 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     $('#tab-' + tab)?.focus({ preventScroll: true });
   }
 
-  function businessIdentity() { return me?.id ? [session?.accountId || "", me.id, me.generation].join(":") : ""; }
   function destroyBusinessDesk() { _businessDeskEpoch++; _businessDesk?.destroy(); _businessDesk = null; }
   async function renderBusiness() {
     const host = $("#tab-business");
     if (!host || currentTab !== "business") return;
-    const identity = businessIdentity(), credential = token;
-    const current = () => !!identity && identity === businessIdentity() && credential === token;
-    const guarded = (options, mutation = false) => ({ ...options,
-      isCurrent: () => current() && (!options.isCurrent || options.isCurrent()),
-      ...(mutation ? { beforeDispatch: () => current() && currentTab === "business" && (!options.beforeDispatch || options.beforeDispatch()) } : {}),
-    });
-    const options = { character: { ...me }, identity,
-      api: (method, path, body, request = {}) => api(method, path, body, guarded(request)),
-      act: (method, path, body, request = {}) => act(method, path, body, guarded(request, true)),
-      refresh: () => current() ? refresh() : Promise.resolve({ ignored: true, code: 499, body: {} }),
-      onNavigate: (tab, context) => { if (current()) navigateGameTab(tab, context); },
-      isActive: () => current() && currentTab === "business" && !$("#screen-main").classList.contains("hidden"),
-    };
-    if (_businessDesk) { _businessDesk.update(options); return; }
-    const epoch = ++_businessDeskEpoch;
-    host.innerHTML = '<div class="card" role="status">Opening your business desk…</div>';
-    try {
-      await loadGameScript("/business-control-desk.js?v=20261030-1", () => !!window.OmertaBusinessDesk);
-      if (epoch !== _businessDeskEpoch || !current() || currentTab !== "business") return;
-      _businessDesk = window.OmertaBusinessDesk.mount(host, options);
-    } catch {
-      if (epoch !== _businessDeskEpoch || !current() || currentTab !== "business") return;
-      host.innerHTML = '<div class="card"><p role="status">The business desk could not open. Your other game screens remain available.</p><button class="act" id="business-retry-open">Try again</button></div>';
-      $("#business-retry-open").onclick = renderBusiness;
-    }
+    host.innerHTML = '<div class="card"><span class="t">🏢 Fronts &amp; Rackets</span> <span class="d">— manage your businesses, rackets and street deeds on Empire.</span><div style="margin-top:8px"><button class="act" id="business-open-empire">Open Empire</button></div></div>';
+    $("#business-open-empire").onclick = () => navigateGameTab("empire");
   }
 
   async function renderMap() {

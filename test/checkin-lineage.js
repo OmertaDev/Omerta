@@ -25,8 +25,8 @@ const realNow = Date.now;
 Date.now = () => Date.parse('2026-10-21T12:00:00Z');
 
 const { buildServer } = await import('./server-fixture.js');
-const { dayOf } = await import('../src/rules.js');
-const { checkinQuoteOf } = await import('../src/game.js');
+const { dayOf } = await import('../src/rules.ts');
+const { checkinQuoteOf } = await import('../src/game.ts');
 const app = await buildServer();
 const pool = app.pool;
 const today = dayOf();

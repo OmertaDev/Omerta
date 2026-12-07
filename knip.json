@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "test/**/*.{js,mjs}!",
+    "tools/**/*.{js,mjs}!",
+    "public/**/*.{js,mjs}!"
+  ],
+  "project": [
+    "src/**/*.ts!"
+  ],
+  "ignoreDependencies": [
+    "@resvg/resvg-js"
+  ],
+  "rules": {
+    "files": "error",
+    "exports": "off",
+    "types": "off",
+    "duplicates": "off",
+    "dependencies": "off",
+    "devDependencies": "off",
+    "unlisted": "off",
+    "binaries": "off",
+    "unresolved": "off"
+  }
+}

@@ -6,11 +6,11 @@ if (process.env.DATABASE_URL) {
   assert.ok(['localhost', '127.0.0.1'].includes(url.hostname));
   assert.equal(url.pathname, '/omerta_liquidity_test', 'use only the dedicated disposable database');
 }
-const { makeDb } = await import('../src/db.js');
-const { bookConfirmedLiquidityBuyback, verifiedBuyback } = await import('../src/liquidityaccounting.js');
-const { runVigInvariants } = await import('../src/vig.js');
-const { runDeskInvariants } = await import('../src/desk.js');
-const { runFamilyBuybackInvariants } = await import('../src/community.js');
+const { makeDb } = await import('../src/db.ts');
+const { bookConfirmedLiquidityBuyback, verifiedBuyback } = await import('../src/liquidityaccounting.ts');
+const { runVigInvariants } = await import('../src/vig.ts');
+const { runDeskInvariants } = await import('../src/desk.ts');
+const { runFamilyBuybackInvariants } = await import('../src/community.ts');
 const ABI = parseAbi([
   'event BuybackExecuted(uint256 indexed sequence,uint8 indexed stream,uint256 ethSpent,uint256 omrBought,uint256 primaryAmount,uint256 secondaryAmount,address primaryRecipient,address secondaryRecipient)',
   'event TokenRevenueDistributed(uint256 indexed sequence,uint8 indexed stream,uint256 omrAmount,uint256 primaryAmount,uint256 secondaryAmount,address primaryRecipient,address secondaryRecipient)',

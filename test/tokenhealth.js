@@ -1,5 +1,5 @@
 // ── THE TOKEN-HEALTH BOARD — five KPIs, and the four ways a dashboard lies ───────────────────────
-// (`src/tokenhealth.js`; the tokenomics review's "no external token-health dashboard".)
+// (`src/tokenhealth.ts`; the tokenomics review's "no external token-health dashboard".)
 //
 // Every other instrument in this project answers "can the books lie?". This one answers "is the
 // economy working?", and a dashboard has its own failure modes — none of which §10.4 can see:
@@ -28,10 +28,10 @@ process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { tokenHealth } from '../src/tokenhealth.js';
-import { ledger } from '../src/game.js';
-import * as Desk from '../src/desk.js';
-import { DESK_AUCTION } from '../src/rules.js';
+import { tokenHealth } from '../src/tokenhealth.ts';
+import { ledger } from '../src/game.ts';
+import * as Desk from '../src/desk.ts';
+import { DESK_AUCTION } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;

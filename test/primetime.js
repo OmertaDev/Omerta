@@ -12,9 +12,9 @@ process.env.PRIME_TIME_LIVE = 'on';
 process.env.PRIME_TIME_MECH = 'rally';   // pin the mechanic for the rally block (the seed now draws rally OR happyhour)
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { settlePrimeTime, rallyReward } from '../src/primetime.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { PRIME_TIME, primeTimeOf, dayOf } from '../src/rules.js';
+import { settlePrimeTime, rallyReward } from '../src/primetime.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { PRIME_TIME, primeTimeOf, dayOf } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;

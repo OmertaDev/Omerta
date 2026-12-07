@@ -14,9 +14,9 @@ process.env.SEARCH_MS = '10000';    // 10s search (TEST-ONLY knob)
 process.env.SEASON_MOD = 'dead_quiet';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { SKILLS, M4, COMMISSION } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { SKILLS, M4, COMMISSION } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -103,7 +103,7 @@ r = await call('POST', '/v1/convoy/depart', { token: wil.token, body: { guards: 
 assert.equal(r.code, 200, 'on the road');
 assert.equal(r.body.arrivesSeconds, Math.ceil(600000 * SKILLS.FX.CONVOY_MULT / 1000), 'the wheelman rides 20% faster');
 // GETAWAY: bust until jailed — the stint lands at EXACTLY the book number × every multiplier
-const { CRIMES, cityEventOf, dayOf, rankIdxOf, levelOf, PACING } = await import('../src/rules.js');
+const { CRIMES, cityEventOf, dayOf, rankIdxOf, levelOf, PACING } = await import('../src/rules.ts');
 const c0 = CRIMES.find((c) => c.id === 'torch'); // base 0.4 — fails often; jail 22s
 let jailedS = 0, tries = 0;
 while (!jailedS && tries++ < 200) {

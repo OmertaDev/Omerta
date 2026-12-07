@@ -23,12 +23,12 @@
 // §10.4: none — pure arithmetic over published snapshots, writing a JSON file.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-// The SAME normalizer the loader (`src/drop.js`) matches a claim against — EVM lowercases, base58
+// The SAME normalizer the loader (`src/drop.ts`) matches a claim against — EVM lowercases, base58
 // stays VERBATIM. Shared rather than restated: the red team of 2026-08-16 found this builder
 // lowercasing every wallet, which silently orphaned an entire Solana community's envelopes (no
 // ed25519 key can sign for a lowercased base58 address) while every count and the commitment read
 // perfectly correct. One implementation is what makes the two ends of the dataset agree.
-import { normalizeWallet } from '../src/sol.js';
+import { normalizeWallet } from '../src/sol.ts';
 
 const floor6 = (v) => Math.floor(v * 1e6) / 1e6;
 const byWallet = (a, b) => (a.wallet < b.wallet ? -1 : 1);

@@ -7,8 +7,8 @@
 // ledgered `streak:daily` faucet.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { STREAK, streakReward, dayOf } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { STREAK, streakReward, dayOf } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;

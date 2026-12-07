@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 process.env.MOD_KEY = 'test-mod-key';
 const { buildServer } = await import('./server-fixture.js');
-const G = await import('../src/game.js');
+const G = await import('../src/game.ts');
 const app = await buildServer();
 const pool = app.pool;
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -47,7 +47,7 @@ console.log(`  ✓ ${CC.length} character + ${AC.length} account persist columns
 
 // (3) the estate subset ⊂ the account list, and it covers every field runEstate assigns
 for (const f of EF) assert.ok(names(AC).includes(f), `ESTATE_ACCOUNT_FIELDS: ${f} is an account persist column`);
-const est = fs.readFileSync(ROOT + 'src/social/estate.js', 'utf8');
+const est = fs.readFileSync(ROOT + 'src/social/estate.ts', 'utf8');
 const start = est.indexOf('export async function runEstate(');
 assert.ok(start > 0, 'runEstate found in estate.js');
 // paren-match the PARAMETER LIST first — `opts = {}` is a default parameter, and the first `{` after
@@ -84,7 +84,7 @@ console.log('  ✓ persistAccountFields writes the named subset, applies default
 
 // (5) no hand-rolled copy of the estate persist survives outside game.js
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(d + e.name + '/') : [d + e.name]);
-const offenders = walk(ROOT + 'src/').filter((f) => f.endsWith('.js') && !f.endsWith('src/game.js'))
+const offenders = walk(ROOT + 'src/').filter((f) => f.endsWith('.js') && !f.endsWith('src/game.ts'))
   .filter((f) => /UPDATE account_persistent SET prestige=\$2/.test(fs.readFileSync(f, 'utf8')));
 assert.deepEqual(offenders, [], 'the headless estate persist goes through persistAccountFields(ESTATE_ACCOUNT_FIELDS), never a hand-rolled UPDATE');
 console.log('  ✓ no hand-rolled estate persist outside game.js');

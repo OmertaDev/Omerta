@@ -1,0 +1,115 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+// M8 — the TAILOR & ENGRAVER: the vanity/identity shop. Every purchase here is pure STATUS —
+import { GameError, cleanText } from './game.ts';
+import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art } from './rules.ts';
+
+export async function spendOmr(client: PoolClientLike, h: ActionContext, cost: DomainValue, reason: DomainValue) {
+  if (!(Number.isFinite(cost) && cost > 0)) throw new GameError('amount', 'Invalid amount.');
+  if (Number(h.acct.omr) < cost) throw new GameError('omr', `That costs ${cost} $OMR. Come back flush.`);
+  h.acct.omr = Number(h.acct.omr) - cost;
+  await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -cost, reason });
+}
+
+export async function changeName(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+  name = cleanText(name).trim().slice(0, 24); // strip HTML-injection chars (stored-XSS fix, R6)
+  if (name.length < 2) throw new GameError('name', 'Pick a name (2–24 chars).');
+  if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Letters, numbers and simple punctuation only (no look-alike unicode).'); // R8: no homoglyph impersonation
+  if (name === ch.name) throw new GameError('name', "That's already what they call you.");
+  const clash = await client.query('SELECT 1 FROM characters WHERE name=$1 AND alive AND id<>$2', [name, ch.id]);
+  if (clash.rows.length) throw new GameError('name_taken', 'Someone on the streets already goes by that name.');
+  await spendOmr(client, h, VANITY.NAME_CHANGE_OMR, 'vanity:name');
+  await client.query('UPDATE characters SET name=$2 WHERE id=$1', [ch.id, name]);
+  const was = ch.name;
+  ch.name = name;
+  await h.track(client, ch.account_id, 'vanity_name', { was, now: name });
+  return { ok: true, name, referralCodeChanged: true, omr: VANITY.NAME_CHANGE_OMR };
+}
+
+export async function setTitle(ch: CharacterRecord, title: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const t = cleanText(title).replace(/\s+/g, ' ').trim().slice(0, VANITY.TITLE_MAX); // stored-XSS fix (R6)
+  if (!t) { ch.title = null; return { ok: true, title: null }; }
+  await spendOmr(client, h, VANITY.TITLE_OMR, 'vanity:title');
+  ch.title = t;
+  return { ok: true, title: t, omr: VANITY.TITLE_OMR };
+}
+
+export async function setPlate(ch: CharacterRecord, carId: DomainValue, plate: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const car = (h.owned.cars || []).find((c: DomainValue) => c.id === carId);
+  if (!car) throw new GameError('no_car', 'No such car in your garage.');
+  const p = String(plate || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!/^[A-Z0-9 -]{2,8}$/.test(p) || p.length > VANITY.PLATE_MAX)
+    throw new GameError('plate', `A plate is 2–${VANITY.PLATE_MAX} characters: letters, digits, space, dash.`);
+  await spendOmr(client, h, VANITY.PLATE_OMR, 'vanity:plate');
+  await client.query('UPDATE cars SET plate=$2 WHERE id=$1', [carId, p]);
+  car.plate = p; // keep this transaction's view fresh
+  return { ok: true, carId, plate: p, car: carOf(car.model_id)?.name || null, omr: VANITY.PLATE_OMR };
+}
+
+export async function recolorGang(ch: CharacterRecord, color: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss picks the family colors.');
+  const c = String(color || '').trim().toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(c)) throw new GameError('color', "A crest color is '#rrggbb'.");
+  await spendOmr(client, h, VANITY.GANG_COLOR_OMR, 'vanity:gang:color');
+  await client.query('UPDATE gangs SET color=$2 WHERE id=$1', [h.owned.gangId, c]);
+  if (h.owned.gang) h.owned.gang.color = c;
+  return { ok: true, color: c, omr: VANITY.GANG_COLOR_OMR };
+}
+
+export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss commissions the family seal.');
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const next = GANG_SEALS.find((s: DomainValue) => s.tier === Number(g.seal || 0) + 1);
+  if (!next) throw new GameError('maxed', 'The family already bears the highest seal there is.');
+  if (Number(g.omr_reserve) < next.omr)
+    throw new GameError('reserve', `${art(next.name, 'The')} takes ${next.omr} $OMR from the family reserve (${Math.floor(Number(g.omr_reserve))} on hand). Tribute $OMR to fill it.`);
+  await client.query('UPDATE gangs SET omr_reserve = omr_reserve - $2, seal = $3 WHERE id=$1', [g.id, next.omr, next.tier]);
+  await h.ledger(client, { currency: 'omr', amount: -next.omr, reason: 'vanity:gang:seal', counterparty: g.id });
+  if (h.owned.gang) { h.owned.gang.seal = next.tier; h.owned.gang.omr_reserve = Number(g.omr_reserve) - next.omr; }
+  await h.track(client, ch.account_id, 'gang_seal', { tier: next.tier, omr: next.omr });
+  return { ok: true, seal: { tier: next.tier, name: next.name }, reserve: Number(g.omr_reserve) - next.omr,
+           nextSeal: sealOf(next.tier + 1) || null };
+}
+
+// ── THE FOUNDATION — the family charity: a tiered institution bought SEQUENTIALLY by the boss/
+export async function buyFoundation(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('gang', 'No family to endow.');
+  const next = FOUNDATION.TIERS.find((t: DomainValue) => t.tier === Number(g.foundation || 0) + 1);
+  if (!next) throw new GameError('maxed', 'The family is already the highest pillar of the community there is.');
+  if (Number(g.omr_reserve) < next.omr)
+    throw new GameError('reserve', `${art(next.name, 'The')} takes ${next.omr} $OMR from the family reserve (${Math.floor(Number(g.omr_reserve))} on hand). Tribute $OMR to fill it.`);
+  await client.query('UPDATE gangs SET omr_reserve = omr_reserve - $2, foundation = $3 WHERE id=$1', [g.id, next.omr, next.tier]);
+  await h.ledger(client, { currency: 'omr', amount: -next.omr, reason: 'foundation:tier', counterparty: g.id });
+  if (h.owned.gang) { h.owned.gang.foundation = next.tier; h.owned.gang.omr_reserve = Number(g.omr_reserve) - next.omr; }
+  await h.track(client, ch.account_id, 'gang_foundation', { tier: next.tier, omr: next.omr });
+  return { ok: true, foundation: { tier: next.tier, name: next.name, bustMult: next.bustMult },
+           reserve: Number(g.omr_reserve) - next.omr, nextFoundation: foundationOf(next.tier + 1) || null };
+}
+
+export async function foundationLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    'SELECT id, name, tag, foundation FROM gangs WHERE foundation > 0 ORDER BY foundation DESC, name ASC LIMIT 25')).rows;
+  return { board: rows.map((g: DomainValue) => ({ name: g.name, tag: g.tag, tier: Number(g.foundation),
+    foundation: foundationOf(g.foundation)?.name || null })) };
+}
+
+export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss renames the family.');
+  const newName = name != null ? cleanText(name).trim() : null; // stored-XSS fix (R6)
+  const newTag = tag != null ? String(tag).trim().toUpperCase() : null;
+  if (newName == null && newTag == null) throw new GameError('nothing', 'Give the engraver a name or a tag.');
+  if (newName != null && (newName.length < 3 || newName.length > 24)) throw new GameError('name', 'Family name must be 3–24 characters.');
+  if (newName != null && !/^[\w .,'&-]+$/.test(newName)) throw new GameError('name', 'Family name: letters, numbers and simple punctuation only (no look-alike unicode).'); // R8
+  if (newTag != null && !/^[A-Z0-9]{2,4}$/.test(newTag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const finalName = newName ?? g.name, finalTag = newTag ?? g.tag;
+  const clash = await client.query('SELECT id FROM gangs WHERE (name=$1 OR tag=$2) AND id<>$3', [finalName, finalTag, h.owned.gangId]);
+  if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
+  await spendOmr(client, h, VANITY.GANG_RENAME_OMR, 'vanity:gang:name');
+  await client.query('UPDATE gangs SET name=$2, tag=$3 WHERE id=$1', [h.owned.gangId, finalName, finalTag]);
+  if (h.owned.gang) { h.owned.gang.name = finalName; h.owned.gang.tag = finalTag; }
+  await h.track(client, ch.account_id, 'vanity_gang_name', { was: g.name, now: finalName });
+  return { ok: true, name: finalName, tag: finalTag, omr: VANITY.GANG_RENAME_OMR };
+}

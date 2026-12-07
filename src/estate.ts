@@ -1,0 +1,319 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
+// THE ESTATE ("the compound") — the deep PERSONAL $OMR sink + a "home" surface that displays your
+import { GameError, cleanText, bus } from './game.ts';
+import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, art } from './rules.ts';
+import { spendOmr } from './vanity.ts';
+
+const featureSet = (features: DomainValue) => new Set(String(features || '').split(',').filter(Boolean));
+const round2 = (n: DomainValue) => Math.round(Number(n) * 100) / 100;
+
+export const bumpPrestige = (client: PoolClientLike, accountId: DomainValue, omr: DomainValue) =>
+  client.query('UPDATE account_persistent SET prestige_sunk = prestige_sunk + $2, season_sunk = season_sunk + $2 WHERE account_id=$1',
+    [accountId, Number(omr)]);
+
+async function loadEstate(client: PoolClientLike, accountId: DomainValue) {
+  return (await client.query('SELECT * FROM estates WHERE account_id=$1', [accountId])).rows[0]
+    || { name: null, tier: 0, features: '', spent_omr: 0, staff_paid_at: null, gala_until: null, galas_hosted: 0, gala_best: 0 };
+}
+
+async function upsertEstate(client: PoolClientLike, accountId: DomainValue, patch: DomainValue) {
+  const cur = await loadEstate(client, accountId);
+  const pick = (k: DomainValue, dflt: DomainValue) => (patch[k] !== undefined ? patch[k] : (cur[k] !== undefined && cur[k] !== null ? cur[k] : dflt));
+  const next = {
+    name: patch.name !== undefined ? patch.name : cur.name,
+    tier: patch.tier !== undefined ? patch.tier : Number(cur.tier || 0),
+    features: patch.features !== undefined ? patch.features : (cur.features || ''),
+    spent_omr: patch.spent_omr !== undefined ? patch.spent_omr : Number(cur.spent_omr || 0),
+    staff_paid_at: pick('staff_paid_at', null),
+    gala_until: pick('gala_until', null),
+    galas_hosted: Number(pick('galas_hosted', 0)),
+    gala_best: Number(pick('gala_best', 0)),
+  };
+  const upd = await client.query(
+    `UPDATE estates SET name=$2, tier=$3, features=$4, spent_omr=$5, staff_paid_at=$6, gala_until=$7,
+       galas_hosted=$8, gala_best=GREATEST(estates.gala_best, $9) WHERE account_id=$1`,
+    [accountId, next.name, next.tier, next.features, next.spent_omr, next.staff_paid_at, next.gala_until,
+      next.galas_hosted, next.gala_best]);
+  if (!upd.rowCount) await client.query(
+    `INSERT INTO estates (account_id, name, tier, features, spent_omr, staff_paid_at, gala_until, galas_hosted, gala_best)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [accountId, next.name, next.tier, next.features, next.spent_omr, next.staff_paid_at, next.gala_until,
+      next.galas_hosted, next.gala_best]);
+  return next;
+}
+
+function trophies(h: ActionContext) {
+  const owned = h.owned || {}, acct = h.acct || {};
+  const cars = owned.cars || [];
+  let rarest: DomainValue = null, best = -1;
+  for (const c of cars) { const v = carVal(c.model_id, c.trim_id); if (v > best) { best = v; rarest = c; } }
+  return {
+    fleet: cars.length,
+    rarestCar: rarest ? rarest.model_id : null,
+    rarestCarValue: rarest ? best : 0,
+    arsenal: (owned.guns || []).length,
+    kills: Number(acct.kills || 0),
+    hitmanTitle: hitmanRankOf(Number(acct.hitman_rep || 0)).title,
+    crest: owned.gang ? (sealOf(owned.gang.seal)?.name || null) : null,
+  };
+}
+
+export async function staffWagesOf(client: PoolClientLike, accountId: DomainValue) {
+  const e = await loadEstate(client, accountId);
+  const staff = await staffRows(client, accountId);
+  const w = wageState(e, staff);
+  return { staffCount: staff.length, perDay: w.perDay, owed: w.owed, walked: w.walked,
+    walkInSeconds: staff.length && e.staff_paid_at
+      ? Math.max(0, Math.ceil((new Date(e.staff_paid_at).getTime() + ESTATE.STAFF_WALK_MS - Date.now()) / 1000)) : null };
+}
+
+export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const e = await loadEstate(client, ch.account_id);
+  const owned = featureSet(e.features);
+  const tier = Number(e.tier || 0);
+  const next = estateTierOf(tier + 1);
+  const staff = await staffRows(client, ch.account_id);
+  const w = wageState(e, staff);
+  const winArch = (await client.query('SELECT archetype FROM auction_wins WHERE account_id=$1', [ch.account_id])).rows;
+  const sunk = Number(h.acct?.prestige_sunk || 0);
+  const galaLive = e.gala_until && new Date(e.gala_until) > new Date();
+  const guests = galaLive ? (await client.query(
+    'SELECT guest_name FROM gala_guests WHERE host_account=$1 AND gala_key=$2 ORDER BY at', [ch.account_id, e.gala_until])).rows
+    .map((g: DomainValue) => g.guest_name) : [];
+  const household = {
+    staff: staff.map((r: DomainValue) => { const s = estateStaffOf(r.staff_id); return { id: r.staff_id, name: s?.name || r.staff_id,
+      wageOmrDay: s?.wageOmrDay || 0 }; }),
+    catalog: ESTATE.STAFF.map((s: DomainValue) => ({ id: s.id, name: s.name, wageOmrDay: s.wageOmrDay, hireOmr: s.hireOmr,
+      minTier: s.minTier, blurb: s.blurb, hired: staff.some((r: DomainValue) => r.staff_id === s.id), locked: tier < s.minTier })),
+    wagePerDay: w.perDay, owed: w.owed, walked: w.walked,
+    walkInSeconds: staff.length && e.staff_paid_at
+      ? Math.max(0, Math.ceil((new Date(e.staff_paid_at).getTime() + ESTATE.STAFF_WALK_MS - Date.now()) / 1000)) : null,
+  };
+  const parties = (await client.query(
+    `SELECT e2.name AS estate, e2.gala_until, c.id AS host_id, c.name AS host
+       FROM estates e2 JOIN characters c ON c.account_id = e2.account_id AND c.alive
+      WHERE e2.gala_until > now() ORDER BY e2.gala_until`)).rows;
+  const gala = {
+    parties: parties.map((p: DomainValue) => ({ hostId: p.host_id, host: p.host, estate: p.estate || '(an unnamed place)',
+      untilSeconds: Math.max(0, Math.ceil((new Date(p.gala_until).getTime() - Date.now()) / 1000)), mine: p.host_id === ch.id })),
+    live: !!galaLive, until: galaLive ? e.gala_until : null, guests,
+    cost: ESTATE.GALA_OMR * Math.max(tier, ESTATE.GALA_MIN_TIER), minTier: ESTATE.GALA_MIN_TIER,
+    hosted: Number(e.galas_hosted || 0), best: Number(e.gala_best || 0),
+    canThrow: tier >= ESTATE.GALA_MIN_TIER && staff.some((r: DomainValue) => r.staff_id === 'butler') && !galaLive && !w.owed,
+  };
+  return {
+    household, gala,
+    name: e.name || null,
+    tier, tierName: estateTierOf(tier)?.name || null,
+    nextTier: next ? { tier: next.tier, name: next.name, omr: next.omr, blurb: next.blurb } : null,
+    spent: Math.floor(Number(e.spent_omr || 0)),
+    tiers: ESTATE.TIERS,
+    features: ESTATE.FEATURES.map((f: DomainValue) => ({ id: f.id, name: f.name, omr: f.omr, minTier: f.minTier, blurb: f.blurb,
+      owned: owned.has(f.id), locked: tier < f.minTier })),
+    trophies: trophies(h),
+    collector: { sunk: Math.floor(sunk), rank: collectorRankOf(sunk).name, seasonSunk: Math.floor(Number(h.acct?.season_sunk || 0)),
+      ranks: AUCTION.COLLECTOR_RANKS },
+    sets: collectionSetsOf(winArch),
+    omr: Number(h.acct.omr || 0),
+  };
+}
+
+export async function collectorLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT ap.prestige_sunk, ap.season_sunk, c.name AS steward FROM account_persistent ap
+       JOIN characters c ON c.account_id = ap.account_id AND c.alive
+      WHERE NOT ap.agent_flag AND NOT c.is_npc AND ap.prestige_sunk > 0 ORDER BY ap.prestige_sunk DESC LIMIT 15`)).rows;
+  return {
+    collectors: rows.map((r: DomainValue, i: DomainValue) => ({ pos: i + 1, steward: r.steward, sunk: Math.floor(Number(r.prestige_sunk)),
+      rank: collectorRankOf(r.prestige_sunk).name })),
+    patron: await patronOfSeason(pool),
+  };
+}
+
+export async function patronOfSeason(pool: DomainValue) {
+  const r = (await pool.query(
+    `SELECT ap.season_sunk, c.name AS steward FROM account_persistent ap
+       JOIN characters c ON c.account_id = ap.account_id AND c.alive
+      WHERE NOT ap.agent_flag AND ap.season_sunk > 0 ORDER BY ap.season_sunk DESC LIMIT 1`)).rows[0];
+  return r ? { name: r.steward, sunk: Math.floor(Number(r.season_sunk)) } : null;
+}
+
+export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const cur = await loadEstate(client, ch.account_id);
+  const next = estateTierOf(Number(cur.tier || 0) + 1);
+  if (!next) throw new GameError('maxed', "The Compound is the top of the world — there's nowhere higher.");
+  if (next.tier >= MADE.ESTATE_TIER && !isMade(h.acct))
+    throw new GameError('made', `${art(next.name, 'The')} is for made men. Pay your dues first.`);
+  await spendOmr(client, h, next.omr, 'estate:tier');
+  await bumpPrestige(client, ch.account_id, next.omr); // THE COLLECTOR legend
+  const spent = Number(cur.spent_omr || 0) + next.omr;
+  await upsertEstate(client, ch.account_id, { tier: next.tier, spent_omr: spent });
+  await h.track(client, ch.account_id, 'estate_tier', { tier: next.tier, omr: next.omr });
+  return { ok: true, tier: next.tier, name: next.name, spent, omr: next.omr,
+    nextTier: estateTierOf(next.tier + 1) ? { name: estateTierOf(next.tier + 1).name, omr: estateTierOf(next.tier + 1).omr } : null };
+}
+
+export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const f = estateFeatureOf(featureId);
+  if (!f) throw new GameError('feature', 'No such addition to the estate.');
+  const cur = await loadEstate(client, ch.account_id);
+  const set = featureSet(cur.features);
+  if (set.has(f.id)) throw new GameError('owned', 'That wing is already built.');
+  if (Number(cur.tier || 0) < f.minTier) throw new GameError('tier', `${art(f.name, 'The')} needs ${art(estateTierOf(f.minTier).name, 'a')} first.`);
+  await spendOmr(client, h, f.omr, 'estate:feature');
+  await bumpPrestige(client, ch.account_id, f.omr);
+  set.add(f.id);
+  await upsertEstate(client, ch.account_id, { features: [...set].join(','), spent_omr: Number(cur.spent_omr || 0) + f.omr });
+  await h.track(client, ch.account_id, 'estate_feature', { feature: f.id, omr: f.omr });
+  return { ok: true, feature: f.id, name: f.name, omr: f.omr, spent: Number(cur.spent_omr || 0) + f.omr };
+}
+
+export async function nameEstate(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const cur = await loadEstate(client, ch.account_id);
+  if (Number(cur.tier || 0) < 1) throw new GameError('no_estate', "Buy a place before you name it.");
+  const n = cleanText(name).replace(/\s+/g, ' ').trim().slice(0, 32); // strip HTML-injection chars (stored-XSS fix, R6)
+  if (n.length < 2) throw new GameError('name', 'Give the place a name (2–32 characters, no < > " markup).');
+  await spendOmr(client, h, ESTATE.NAME_OMR, 'estate:name');
+  await bumpPrestige(client, ch.account_id, ESTATE.NAME_OMR);
+  await upsertEstate(client, ch.account_id, { name: n, spent_omr: Number(cur.spent_omr || 0) + ESTATE.NAME_OMR });
+  return { ok: true, estate: 'named', name: n, omr: ESTATE.NAME_OMR, spent: Number(cur.spent_omr || 0) + ESTATE.NAME_OMR };
+}
+
+// ── STEP TWO: THE STAFF (the recurring $OMR payroll) + THE GALA (design §A) ──
+async function staffRows(client: PoolClientLike, accountId: DomainValue) {
+  return (await client.query('SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$1 ORDER BY hired_at', [accountId])).rows;
+}
+function wageState(estate: DomainValue, staff: DomainValue, now = Date.now()) {
+  const perDay = round2(staff.reduce((a: DomainValue, r: DomainValue) => a + (estateStaffOf(r.staff_id)?.wageOmrDay || 0), 0));
+  if (!staff.length || !estate.staff_paid_at) return { perDay, owed: 0, elapsedMs: 0, walked: false };
+  const elapsedMs = Math.max(0, now - new Date(estate.staff_paid_at).getTime());
+  const walked = elapsedMs > ESTATE.STAFF_WALK_MS;
+  const owed = round2(perDay * Math.min(elapsedMs, ESTATE.STAFF_WALK_MS) / 86400000);
+  return { perDay, owed, elapsedMs, walked };
+}
+async function resolveWalk(client: PoolClientLike, accountId: DomainValue, estate: DomainValue, staff: DomainValue) {
+  const w = wageState(estate, staff);
+  if (!w.walked) return { estate, staff, walked: false };
+  await client.query('DELETE FROM estate_staff WHERE account_id=$1', [accountId]);
+  await upsertEstate(client, accountId, { staff_paid_at: null });
+  return { estate: { ...estate, staff_paid_at: null }, staff: [], walked: true };
+}
+
+export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const s = estateStaffOf(staffId);
+  if (!s) throw new GameError('staff', 'Nobody by that trade is looking for work.');
+  const cur = await loadEstate(client, ch.account_id);
+  const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
+  if (Number(cur.tier || 0) < s.minTier)
+    throw new GameError('tier', `${art(estateTierOf(s.minTier).name, 'A')} before ${art(s.name, 'a')} — the help needs somewhere to work.`);
+  if (r.staff.some((x: DomainValue) => x.staff_id === s.id)) throw new GameError('hired', 'They already run your house.');
+  const w = wageState(r.estate, r.staff);
+  if (w.owed > 0) throw new GameError('wages', 'Settle the household wages before hiring anyone new.');
+  await spendOmr(client, h, s.hireOmr, 'estate:staff:hire');
+  await bumpPrestige(client, ch.account_id, s.hireOmr);
+  await client.query('INSERT INTO estate_staff (account_id, staff_id) VALUES ($1,$2)', [ch.account_id, s.id]);
+  await upsertEstate(client, ch.account_id, {
+    staff_paid_at: r.staff.length ? r.estate.staff_paid_at : new Date(),
+    spent_omr: Number(r.estate.spent_omr || 0) + s.hireOmr });
+  await h.track(client, ch.account_id, 'estate_staff_hire', { staff: s.id, omr: s.hireOmr });
+  return { ok: true, staff: s.id, name: s.name, wageOmrDay: s.wageOmrDay, hireOmr: s.hireOmr, walked: r.walked };
+}
+
+export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const cur = await loadEstate(client, ch.account_id);
+  const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
+  if (!r.staff.some((x: DomainValue) => x.staff_id === staffId)) throw new GameError('not_hired', "They don't work for you.");
+  const w = wageState(r.estate, r.staff);
+  if (w.owed > 0) throw new GameError('wages', 'Pay what the household is owed before letting anyone go.');
+  await client.query('DELETE FROM estate_staff WHERE account_id=$1 AND staff_id=$2', [ch.account_id, staffId]);
+  const remaining = r.staff.length - 1;
+  if (!remaining) await upsertEstate(client, ch.account_id, { staff_paid_at: null });
+  await h.track(client, ch.account_id, 'estate_staff_dismiss', { staff: staffId });
+  return { ok: true, staffGone: estateStaffOf(staffId)?.name || staffId };
+}
+
+export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const cur = await loadEstate(client, ch.account_id);
+  const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
+  if (r.walked && !r.staff.length) return { ok: true, walked: true, paid: 0 };
+  if (!r.staff.length) throw new GameError('no_staff', 'Nobody on the payroll.');
+  const w = wageState(r.estate, r.staff);
+  if (!(w.owed > 0)) return { ok: true, paid: 0, perDay: w.perDay };
+  await spendOmr(client, h, w.owed, 'estate:staff');
+  await bumpPrestige(client, ch.account_id, w.owed);
+  await upsertEstate(client, ch.account_id, { staff_paid_at: new Date(),
+    spent_omr: Number(r.estate.spent_omr || 0) + w.owed });
+  await h.track(client, ch.account_id, 'estate_wages', { omr: w.owed, staff: r.staff.length });
+  return { ok: true, paid: w.owed, perDay: w.perDay, staff: r.staff.length };
+}
+
+export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  const cur = await loadEstate(client, ch.account_id);
+  const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
+  const tier = Number(r.estate.tier || 0);
+  if (tier < ESTATE.GALA_MIN_TIER)
+    throw new GameError('tier', `${art(estateTierOf(ESTATE.GALA_MIN_TIER).name, 'A')} before you host the city.`);
+  if (!r.staff.some((x: DomainValue) => x.staff_id === 'butler'))
+    throw new GameError('butler', 'Nobody throws a gala without a Butler running the door.');
+  if (wageState(r.estate, r.staff).owed > 0)
+    throw new GameError('wages', 'Pay the household before you make them work a party.');
+  if (r.estate.gala_until && new Date(r.estate.gala_until) > new Date())
+    throw new GameError('already', 'The party is already on — the doors are open.');
+  const cost = ESTATE.GALA_OMR * tier;
+  await spendOmr(client, h, cost, 'estate:gala');
+  await bumpPrestige(client, ch.account_id, cost);
+  const until = new Date(Date.now() + ESTATE.GALA_MS);
+  await upsertEstate(client, ch.account_id, { gala_until: until,
+    galas_hosted: Number(r.estate.galas_hosted || 0) + 1,
+    spent_omr: Number(r.estate.spent_omr || 0) + cost });
+  bus.emit('streets', { type: 'gala', host: ch.name, estate: r.estate.name || null, tier });
+  await h.track(client, ch.account_id, 'estate_gala', { omr: cost, tier });
+  return { ok: true, cost, until, hoursOpen: Math.round(ESTATE.GALA_MS / 3600000) };
+}
+
+export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (hostCharacterId === ch.id) throw new GameError('self', "You can't be a guest at your own party.");
+  if (jailed(ch))
+    throw new GameError('jailed', 'No parties from a cell.'); // (red-team LOW) the design's 'not in lockup' gate
+  const host = (await client.query('SELECT id, name, account_id, alive FROM characters WHERE id=$1', [hostCharacterId])).rows[0];
+  if (!host || !host.alive) throw new GameError('gone', 'That host is gone.');
+  const e = await loadEstate(client, host.account_id);
+  if (!e.gala_until || new Date(e.gala_until) <= new Date())
+    throw new GameError('no_gala', "There's no party at that address tonight.");
+  try {
+    await client.query('INSERT INTO gala_guests (host_account, guest_account, gala_key, guest_name) VALUES ($1,$2,$3,$4)',
+      [host.account_id, ch.account_id, e.gala_until, ch.name]);
+  } catch (err: DomainValue) {
+    if (String(err?.code) === '23505') throw new GameError('attended', "You've already made your entrance.");
+    throw err;
+  }
+  const n = Number((await client.query('SELECT COUNT(*) n FROM gala_guests WHERE host_account=$1 AND gala_key=$2',
+    [host.account_id, e.gala_until])).rows[0].n);
+  await client.query('UPDATE estates SET gala_best=$2 WHERE account_id=$1 AND gala_best < $2', [host.account_id, n]);
+  await h.notify(client, host.id, 'gala_guest', { guest: ch.name, guests: n });
+  await h.track(client, ch.account_id, 'estate_gala_attend', { host: host.name });
+  return { ok: true, host: host.name, estate: e.name || null, guests: n };
+}
+
+export async function estateLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT e.account_id, e.name, e.tier, e.spent_omr, e.galas_hosted, e.gala_best, c.name AS steward
+       FROM estates e
+       JOIN account_persistent ap ON ap.account_id = e.account_id AND NOT ap.agent_flag
+       JOIN characters c ON c.account_id = e.account_id AND c.alive AND NOT c.is_npc
+      WHERE e.spent_omr > 0
+      ORDER BY e.spent_omr DESC, e.account_id LIMIT 15`)).rows;
+  const staffCounts: DomainRow = {}; // counted in JS over a flat read (the pg-mem GROUP-BY-aggregate precedent)
+  for (const r of (await pool.query('SELECT account_id FROM estate_staff')).rows)
+    staffCounts[r.account_id] = (staffCounts[r.account_id] || 0) + 1;
+  return { houses: rows.map((r: DomainValue, i: DomainValue) => ({ pos: i + 1, estate: r.name || '(an unnamed place)',
+    steward: r.steward, tier: Number(r.tier), tierName: estateTierOf(Number(r.tier))?.name || null,
+    value: Math.floor(Number(r.spent_omr)), staff: staffCounts[r.account_id] || 0,
+    galas: Number(r.galas_hosted || 0), bestGala: Number(r.gala_best || 0) })) };
+}
+
+export async function estateValue(client: PoolClientLike, accountId: DomainValue) {
+  const e = await loadEstate(client, accountId);
+  return { tier: Number(e.tier || 0), tierName: estateTierOf(Number(e.tier || 0))?.name || null,
+    name: e.name || null, spent: Math.floor(Number(e.spent_omr || 0)) };
+}

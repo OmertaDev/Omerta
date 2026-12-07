@@ -14,7 +14,7 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.ALLOW_MOD_REAL_REVENUE = 'on'; // QA: let the mod route drive the real-revenue flywheel (D-MED2 gate)
 
 const { buildServer } = await import('./server-fixture.js');
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 
 const app = await buildServer();
 const pool = app.pool;
@@ -197,7 +197,7 @@ assert(vig.invariants.summary.extracted <= vig.invariants.summary.funded + 1e-9,
 // code. The mainnet watcher will call recordVigRevenue(source='trade'); here we drive it directly (no
 // hook/watcher built yet — chain-dormant). Key property: trade fees WIDEN extraction ≤ inflow, never
 // bypass it. ──
-const { recordVigRevenue } = await import('../src/vig.js');
+const { recordVigRevenue } = await import('../src/vig.ts');
 const ethWei = (e) => BigInt(Math.round(e * 1e18)).toString();
 const fundedBefore = vig.invariants.summary.funded;
 const vigRevBefore = vig.status.vigRevenueEth;

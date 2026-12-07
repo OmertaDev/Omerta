@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process';
 import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbi } from 'viem';
 import { Pool } from 'pg';
 import { createHash } from 'node:crypto';
-import { syncLiquidityReceipts, liquidityIndexerDomain } from '../src/liquidityindexer.js';
-import { LIQUIDITY_EVENTS } from '../src/liquidityaccounting.js';
+import { syncLiquidityReceipts, liquidityIndexerDomain } from '../src/liquidityindexer.ts';
+import { LIQUIDITY_EVENTS } from '../src/liquidityaccounting.ts';
 
 const url = new URL(process.env.DATABASE_URL || 'http://invalid');
 assert.ok(['localhost', '127.0.0.1'].includes(url.hostname), 'local audit database is required');
@@ -122,43 +122,12 @@ if (process.argv.includes('--concurrency-worker')) {
   try { const f = fixture(); console.log('READY'); console.log(`RESULT ${JSON.stringify(await syncLiquidityReceipts(pool, { manifest: f.m, clients: f.clients }))}`); }
   finally { await pool.end(); }
 } else {
-  const { makeDb } = await import('../src/db.js');
+  const { makeDb } = await import('../src/db.ts');
   const pool = await makeDb();
   let passed = 0;
   const count = async (table) => Number((await pool.query(`SELECT COUNT(*) n FROM ${table}`)).rows[0].n);
   const reset = async () => {
-    // These unrelated gameplay books must remain empty in this dedicated indexer fixture.
-    // Name their ledger dependencies explicitly; never hide unknown dependencies with CASCADE.
-    assert.equal(await count('economic_intelligence_purchases'), 0);
-    assert.equal(await count('funded_external_work_jobs'), 0);
-    assert.equal(await count('funded_external_work_events'), 0);
-    assert.equal(await count('commissioned_crafting_contracts'), 0);
-    assert.equal(await count('commissioned_crafting_requests'), 0);
-    assert.equal(await count('equipment_insurance_claims'), 0);
-    assert.equal(await count('equipment_insurance_policies'), 0);
-    assert.equal(await count('territory_economics_payments'), 0);
-    assert.equal(await count('territory_economics_sources'), 0);
-    assert.equal(await count('equipment_maintenance_repairs'), 0);
-    assert.equal(await count('service_subscription_cycles'), 0);
-    assert.equal(await count('worker_training_courses'), 0);
-    assert.equal(await count('worker_training_sessions'), 0);
-    assert.equal(await count('employment_organization_courses'), 0);
-    assert.equal(await count('customer_layaway_installments'), 0);
-    assert.equal(await count('customer_vault_positions'), 0);
-    assert.equal(await count('merchant_return_rights'), 0);
-    assert.equal(await count('merchant_return_requests'), 0);
-    assert.equal(await count('production_slot_reservations'), 0);
-    assert.equal(await count('production_slot_requests'), 0);
-    assert.equal(await count('commercial_campaign_stages'), 0);
-    assert.equal(await count('event_market_participants'), 0);
-    assert.equal(await count('event_markets'), 0);
-    assert.equal(await count('sale_attribution_campaigns'), 0);
-    assert.equal(await count('event_market_requests'), 0);
-    assert.equal(await count('event_market_vendor_consents'), 0);
-    assert.equal(await count('event_market_venue_consents'), 0);
-    assert.equal(await count('sale_attribution_requests'), 0);
-    assert.equal(await count('sale_attributions'), 0);
-    await pool.query('TRUNCATE liquidity_sync_cursors,liquidity_flow_receipts,liquidity_settlements,keeper_transactions,vig_revenue,vig_buyback,dex_swaps,pol_fees,desk_buys,family_buybacks,community_revenue,rwa_revenue,sell_tax_events,commercial_reputation_settlements,economic_intelligence_purchases,funded_external_work_jobs,funded_external_work_events,commissioned_crafting_contracts,commissioned_crafting_requests,equipment_insurance_claims,equipment_insurance_policies,territory_economics_payments,territory_economics_sources,equipment_maintenance_repairs,service_subscription_cycles,worker_training_courses,worker_training_sessions,employment_organization_courses,customer_layaway_installments,customer_vault_positions,merchant_return_rights,merchant_return_requests,production_slot_reservations,production_slot_requests,transactions,commercial_campaign_stages,event_market_participants,event_markets,sale_attribution_campaigns,event_market_requests,event_market_vendor_consents,event_market_venue_consents,sale_attribution_requests,sale_attributions');
+    await pool.query('TRUNCATE liquidity_sync_cursors,liquidity_flow_receipts,liquidity_settlements,keeper_transactions,vig_revenue,vig_buyback,dex_swaps,pol_fees,desk_buys,family_buybacks,community_revenue,rwa_revenue,sell_tax_events,transactions');
     await pool.query('UPDATE chain_reserve SET funded_omr=0 WHERE id=1');
     await pool.query('UPDATE vig_prize_pool SET balance=0 WHERE id=1');
     await pool.query('UPDATE desk_inventory SET balance=0,lifetime_bought=0 WHERE id=1');
