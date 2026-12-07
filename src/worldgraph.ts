@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, OwnedState, PoolClien
 // Compact data-driven World Graph: conserved crafting recipes + mystery journals (Belladonna & Property Inquiry).
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { levelOf } from './rules.ts';
+import { levelOf, jailed, nerveCapOf, ladderFx } from './rules.ts';
 import { inventoryBoard, grantMaterial, consumeMaterial, mintItem } from './items.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 
@@ -299,6 +299,126 @@ export const MYSTERY_GRAPHS: DomainValue = Object.freeze({
   'district-cathedral-story': districtStoryGraph('cathedral', 'Bells Before Matins', 'Examine the Vestry Register', 'Secure the Vestry Medallion'),
 });
 
+const TIMED_CASE_WINDOW_MS = 6 * 3600 * 1000;
+const TIMED_CASE_ROTATION = Object.freeze([
+  {
+    district: 'docks',
+    title: 'Night Watch at Pier Nine',
+    leadTitle: 'Check the Night Pier Manifest',
+    closeTitle: 'File the Harbor Watch Dispatch',
+  },
+  {
+    district: 'neon',
+    title: 'Midnight Wire on Neon Mile',
+    leadTitle: 'Tap the Marquee Payphone',
+    closeTitle: 'Seal the Midnight Wire Note',
+  },
+  {
+    district: 'foundry',
+    title: 'Graveyard Shift Assay',
+    leadTitle: 'Sample the Late Furnace Pour',
+    closeTitle: 'Log the Shift Assay Slip',
+  },
+  {
+    district: 'cathedral',
+    title: 'Bell-Tower Dead Drop',
+    leadTitle: 'Inspect the Cloister Alcove',
+    closeTitle: 'Archive the Dead-Drop Cipher',
+  },
+]);
+
+export function activeTimedWorldGraphs(now = Date.now()) {
+  const slot = Math.floor(now / TIMED_CASE_WINDOW_MS);
+  const idx = ((slot % TIMED_CASE_ROTATION.length) + TIMED_CASE_ROTATION.length) % TIMED_CASE_ROTATION.length;
+  const tpl = TIMED_CASE_ROTATION[idx];
+  const graphId = `timed-case-${slot}`;
+  const leadId = `mystery:timed-${slot}-lead`;
+  const closeId = `mystery:timed-${slot}-close`;
+  const startsAt = new Date(slot * TIMED_CASE_WINDOW_MS).toISOString();
+  const endsAt = new Date((slot + 1) * TIMED_CASE_WINDOW_MS).toISOString();
+  return [
+    {
+      id: graphId,
+      version: 1,
+      season: 'timed',
+      district: tpl.district,
+      timedSlot: slot,
+      startsAt,
+      endsAt,
+      title: tpl.title,
+      description: `Six-hour rotating ${tpl.district} dispatch. Complete before the window closes for intel, salvage parts, and local resident favor.`,
+      nodes: [
+        {
+          id: leadId,
+          type: 'mystery_step',
+          visibility: 'public',
+          district: tpl.district,
+          minLevel: 5,
+          interactionId: `timed_lead_${slot}`,
+          title: tpl.leadTitle,
+          description: `Open the active six-hour ${tpl.district} watch inquiry before the shift rotates.`,
+          requires: [],
+          discovers: [closeId],
+        },
+        {
+          id: closeId,
+          type: 'mystery_step',
+          visibility: 'discovered',
+          district: tpl.district,
+          minLevel: 5,
+          interactionId: `timed_close_${slot}`,
+          terminal: true,
+          title: tpl.closeTitle,
+          description: `Verify the ${tpl.district} watch findings with a local resident and close the timed dispatch.`,
+          requires: [leadId],
+          discovers: [],
+        },
+      ],
+    },
+  ];
+}
+
+function resolveMysteryGraph(graphId: DomainValue, now = Date.now()) {
+  const key = String(graphId || '');
+  if (MYSTERY_GRAPHS[key]) return MYSTERY_GRAPHS[key];
+  return activeTimedWorldGraphs(now).find((g: DomainValue) => g.id === key) || null;
+}
+
+async function grantDistrictResidentFavor(client: PoolClientLike, ch: CharacterRecord, district: DomainValue) {
+  const npc = (await client.query(
+    'SELECT id, generation FROM characters WHERE alive AND is_npc AND loc=$1 AND id<>$2 ORDER BY id LIMIT 1',
+    [district, ch.id],
+  )).rows[0] || (await client.query(
+    'SELECT id, generation FROM characters WHERE alive AND is_npc AND id<>$1 ORDER BY id LIMIT 1',
+    [ch.id],
+  )).rows[0];
+  if (!npc) return null;
+  const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const npcGen = Math.max(1, Math.floor(Number(npc.generation || 1)));
+  const cur = (await client.query(
+    `SELECT favor FROM city_npc_favors
+      WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
+    [ch.id, ownerGen, npc.id, npcGen],
+  )).rows[0];
+  const nextFavor = Math.min(3, Math.max(1, Number(cur?.favor || 0) + 1));
+  if (cur) {
+    await client.query(
+      `UPDATE city_npc_favors SET favor=$5, updated_at=now()
+        WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
+      [ch.id, ownerGen, npc.id, npcGen, nextFavor],
+    );
+  } else {
+    await client.query(
+      `INSERT INTO city_npc_favors (owner_character_id, owner_generation, npc_character_id, npc_generation, favor, updated_at)
+       VALUES ($1, $2, $3, $4, $5, now())
+       ON CONFLICT (owner_character_id, owner_generation, npc_character_id, npc_generation)
+       DO UPDATE SET favor = LEAST(3, city_npc_favors.favor + 1), updated_at = now()`,
+      [ch.id, ownerGen, npc.id, npcGen, nextFavor],
+    );
+  }
+  return { npcId: npc.id, favor: nextFavor };
+}
+
 const seg = (v: DomainValue) => encodeURIComponent(String(v));
 
 export function issuedAction(id: DomainValue, label: DomainValue, path: DomainValue, body: DomainValue = {}, blockedBy: DomainValue = [], consequence = '') {
@@ -374,6 +494,29 @@ export function recipeCatalogView(ch: CharacterRecord, owned: OwnedState, accoun
   });
 }
 
+function formatCatalogMystery(g: DomainValue, inst: DomainValue) {
+  const base = `/v1/worldgraph/mysteries/${seg(g.id)}`;
+  const actions: DomainValue[] = [];
+  if (!inst || inst.status === 'canceled') {
+    actions.push(issuedAction(`${g.id}:start`, 'Accept the quest', `${base}/start`));
+  } else if (inst.status === 'active') {
+    actions.push(issuedAction(`${g.id}:cancel`, 'Abandon this quest', `${base}/cancel`, { instanceId: inst.id }, [], 'Closes this quest.'));
+  }
+  return {
+    graphId: g.id,
+    version: g.version,
+    season: g.season,
+    title: g.title,
+    description: g.description,
+    ...(g.district ? { district: g.district } : {}),
+    ...(g.endsAt ? { endsAt: g.endsAt } : {}),
+    started: Boolean(inst && inst.status !== 'canceled'),
+    status: inst?.status || 'available',
+    ...(inst ? { instanceId: inst.id } : {}),
+    actions,
+  };
+}
+
 export async function mysteryCatalogForCharacter(q: Queryable, accountId: DomainValue, ch: CharacterRecord) {
   const rows = (await q.query(
     `SELECT id, graph_id, graph_version, status
@@ -382,31 +525,12 @@ export async function mysteryCatalogForCharacter(q: Queryable, accountId: Domain
     [ch.id, accountId],
   )).rows;
   const byId = new Map(rows.map((r: DomainValue) => [r.graph_id, r]));
-  return Object.values(MYSTERY_GRAPHS).map((g: DomainValue) => {
-    const inst = byId.get(g.id);
-    const base = `/v1/worldgraph/mysteries/${seg(g.id)}`;
-    const actions: DomainValue[] = [];
-    if (!inst) {
-      actions.push(issuedAction(`${g.id}:start`, 'Accept the quest', `${base}/start`));
-    } else if (inst.status === 'active') {
-      actions.push(issuedAction(`${g.id}:cancel`, 'Abandon this quest', `${base}/cancel`, { instanceId: inst.id }, [], 'Closes this quest.'));
-    }
-    return {
-      graphId: g.id,
-      version: g.version,
-      season: g.season,
-      title: g.title,
-      description: g.description,
-      started: Boolean(inst),
-      status: inst?.status || 'available',
-      ...(inst ? { instanceId: inst.id } : {}),
-      actions,
-    };
-  });
+  const allGraphs = [...Object.values(MYSTERY_GRAPHS), ...activeTimedWorldGraphs()];
+  return allGraphs.map((g: DomainValue) => formatCatalogMystery(g, byId.get(g.id)));
 }
 
 export async function loadMysteryProjection(q: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
-  const graph = MYSTERY_GRAPHS[graphId];
+  const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const inst = (await q.query(
     `SELECT * FROM mystery_instances
@@ -480,11 +604,11 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
 }
 
 export async function startMysteryInstance(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
-  const graph = MYSTERY_GRAPHS[graphId];
+  const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const existing = (await client.query(
-    `SELECT id FROM mystery_instances
-      WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4`,
+    `SELECT id, status FROM mystery_instances
+      WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4 FOR UPDATE`,
     [ch.id, accountId, graph.id, graph.version],
   )).rows[0];
   if (!existing) {
@@ -501,12 +625,27 @@ export async function startMysteryInstance(client: PoolClientLike, accountId: Do
         [id, node.id],
       );
     }
+  } else if (existing.status === 'canceled') {
+    await client.query('DELETE FROM mystery_node_state WHERE instance_id=$1', [existing.id]);
+    await client.query(
+      `UPDATE mystery_instances
+          SET status='active', canceled_at=NULL, completed_at=NULL, failed_at=NULL, updated_at=now()
+        WHERE id=$1`,
+      [existing.id],
+    );
+    for (const node of graph.nodes.filter((n: DomainValue) => n.visibility === 'public')) {
+      await client.query(
+        `INSERT INTO mystery_node_state (instance_id, node_id, state, discovered_at)
+         VALUES ($1, $2, 'discovered', now()) ON CONFLICT DO NOTHING`,
+        [existing.id, node.id],
+      );
+    }
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
 }
 
 export async function completeMysteryNode(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue, nodeId: DomainValue, interactionId: DomainValue) {
-  const graph = MYSTERY_GRAPHS[graphId];
+  const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const node = graph.nodes.find((n: DomainValue) => n.id === nodeId);
   if (!node) throw new GameError('mystery_node_unavailable', 'That mystery action is unavailable.');
@@ -565,6 +704,13 @@ export async function completeMysteryNode(client: PoolClientLike, accountId: Dom
       const dist = graph.id.slice('district-'.length, -'-story'.length);
       const keepsakeId = `item:district_${dist}_keepsake`;
       if (ITEM_TEMPLATES[keepsakeId]) await mintItem(client, owner, keepsakeId);
+    } else if (typeof graph.id === 'string' && graph.id.startsWith('timed-case-')) {
+      await client.query(
+        'INSERT INTO city_intel_claims (account_id, source_id) VALUES ($1, $2) ON CONFLICT (account_id, source_id) DO NOTHING',
+        [String(accountId), graph.id],
+      );
+      await grantMaterial(client, owner, 'mat:salvage_parts', 1);
+      await grantDistrictResidentFavor(client, ch, node.district || graph.district || ch.loc);
     }
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
@@ -648,5 +794,278 @@ export async function cityOpportunitiesBoard(db: Queryable, ch: CharacterRecord,
       account: accountInv,
       character: characterInv,
     },
+  };
+}
+
+export { cityOpportunitiesBoard as listCityOpportunities };
+
+export const HOME_FURNISHINGS = Object.freeze([
+  'cipher_desk',
+  'workbench',
+  'wall_safe',
+  'liquor_cabinet',
+  'map_table',
+  'trophy_case',
+]);
+
+export const HOME_PUZZLE_IDS = Object.freeze([
+  'evening-notebook',
+  'lights-out',
+  'visitor-welcome',
+]);
+
+function safeParseFurnishings(raw: DomainValue): string[] {
+  if (Array.isArray(raw)) return raw.map((x: DomainValue) => String(x));
+  try {
+    const parsed = JSON.parse(String(raw || '[]'));
+    return Array.isArray(parsed) ? parsed.map((x: DomainValue) => String(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getHomeInterior(pool: Queryable, ch: CharacterRecord) {
+  const deed = (await pool.query(
+    'SELECT name, name_lc, district, home_authority_token FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1',
+    [ch.account_id],
+  )).rows[0] || null;
+  const room = deed?.home_authority_token
+    ? (await pool.query(
+        'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2',
+        [deed.name_lc, deed.home_authority_token],
+      )).rows[0] || null
+    : null;
+  const activities = (await pool.query(
+    `SELECT a.id, a.home_key, a.host_account_id, a.host_character_id, a.puzzle_id, a.layout_revision, a.layout_json, a.created_at,
+            sd.name AS street_name, sd.district, hc.name AS host_name
+       FROM city_home_activities a
+       JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.home_authority_token = a.authority_token AND sd.onchain_token_id IS NULL
+       JOIN characters hc ON hc.id = a.host_character_id AND hc.alive
+      WHERE a.status = 'open' AND (sd.district = $1 OR a.host_account_id = $2)
+      ORDER BY a.created_at DESC`,
+    [ch.loc, ch.account_id],
+  )).rows;
+  const buff = (await pool.query(
+    'SELECT activity_id, puzzle_id, expires_at FROM city_home_prep_buffs WHERE character_id=$1 AND expires_at > now()',
+    [ch.id],
+  )).rows[0] || null;
+  return {
+    district: ch.loc,
+    deed: deed ? { name: deed.name, homeKey: deed.name_lc, district: deed.district, activated: Boolean(room) } : null,
+    room: room ? {
+      homeKey: room.home_key,
+      district: deed.district,
+      furnishings: safeParseFurnishings(room.layout_json),
+      revision: Number(room.revision || 1),
+      layoutRevision: Number(room.layout_revision || 1),
+    } : null,
+    catalog: {
+      furnishings: [...HOME_FURNISHINGS],
+      puzzles: [...HOME_PUZZLE_IDS],
+    },
+    openActivities: activities.map((a: DomainValue) => ({
+      id: a.id,
+      homeKey: a.home_key,
+      streetName: a.street_name,
+      district: a.district,
+      hostName: a.host_name,
+      hostCharacterId: a.host_character_id,
+      mine: a.host_account_id === ch.account_id,
+      puzzleId: a.puzzle_id,
+      layoutRevision: Number(a.layout_revision || 1),
+      furnishings: safeParseFurnishings(a.layout_json),
+      createdAt: new Date(a.created_at).toISOString(),
+    })),
+    prepBuff: buff ? {
+      active: true,
+      activityId: buff.activity_id,
+      puzzleId: buff.puzzle_id,
+      crimeOddsBonus: 0.05,
+      heistOddsBonus: 0.05,
+      expiresAt: new Date(buff.expires_at).toISOString(),
+      remainingSeconds: Math.max(0, Math.ceil((new Date(buff.expires_at).getTime() - Date.now()) / 1000)),
+    } : null,
+  };
+}
+
+export async function activateHomeInterior(ch: CharacterRecord, body: DomainValue, client: PoolClientLike) {
+  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  const deed = wantedKey
+    ? (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
+        [ch.account_id, wantedKey],
+      )).rows[0]
+    : (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+        [ch.account_id],
+      )).rows[0];
+  if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed before activating a home room.');
+  let token = deed.home_authority_token ? String(deed.home_authority_token) : '';
+  if (!token) {
+    token = crypto.randomUUID();
+    await client.query('UPDATE street_deeds SET home_authority_token=$2 WHERE name=$1', [deed.name, token]);
+  }
+  const homeKey = String(deed.name_lc).slice(0, 128);
+  const defaultFurnishings = ['cipher_desk', 'workbench', 'wall_safe'];
+  const defaultJson = JSON.stringify(defaultFurnishings);
+  const existing = (await client.query(
+    'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
+    [homeKey, token],
+  )).rows[0];
+  if (!existing) {
+    await client.query(
+      `INSERT INTO city_home_rooms (home_key, authority_token, owner_account_id, layout_json, revision, layout_revision)
+       VALUES ($1, $2, $3, $4, 1, 1)`,
+      [homeKey, token, ch.account_id, defaultJson],
+    );
+  }
+  const furnishings = existing ? safeParseFurnishings(existing.layout_json) : defaultFurnishings;
+  return {
+    ok: true,
+    op: 'city_home_activate',
+    homeKey,
+    district: deed.district,
+    furnishings,
+    revision: existing ? Number(existing.revision || 1) : 1,
+    layoutRevision: existing ? Number(existing.layout_revision || 1) : 1,
+  };
+}
+
+export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, client: PoolClientLike) {
+  const raw = body?.furnishings ?? body?.layout;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 6) {
+    throw new GameError('bad_layout', 'Choose 1 to 6 furnishings for your deed room.');
+  }
+  const allowed = new Set<string>(HOME_FURNISHINGS);
+  const furnishings: string[] = [];
+  for (const item of raw) {
+    const s = typeof item === 'string' ? item.trim() : '';
+    if (!allowed.has(s)) throw new GameError('bad_layout', `Unknown room furnishing: ${s || 'empty'}.`);
+    furnishings.push(s);
+  }
+  const deed = (await client.query(
+    'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+    [ch.account_id],
+  )).rows[0];
+  if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
+  if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
+  const room = (await client.query(
+    'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
+    [deed.name_lc, deed.home_authority_token],
+  )).rows[0];
+  if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
+  const nextRevision = Math.max(1, Number(room.revision || 1)) + 1;
+  const nextLayoutRevision = Math.max(1, Number(room.layout_revision || 1)) + 1;
+  const layoutJson = JSON.stringify(furnishings);
+  await client.query(
+    `UPDATE city_home_rooms
+        SET layout_json=$3, revision=$4, layout_revision=$5
+      WHERE home_key=$1 AND authority_token=$2`,
+    [room.home_key, room.authority_token, layoutJson, nextRevision, nextLayoutRevision],
+  );
+  return {
+    ok: true,
+    op: 'city_home_layout',
+    homeKey: room.home_key,
+    furnishings,
+    revision: nextRevision,
+    layoutRevision: nextLayoutRevision,
+  };
+}
+
+export async function hostHomeActivity(ch: CharacterRecord, body: DomainValue, client: PoolClientLike) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot host a deed room puzzle from lockup.');
+  const puzzleId = String(body?.puzzleId || '').trim();
+  if (!HOME_PUZZLE_IDS.includes(puzzleId as typeof HOME_PUZZLE_IDS[number])) {
+    throw new GameError('bad_puzzle', "Choose 'evening-notebook', 'lights-out', or 'visitor-welcome'.");
+  }
+  const deed = (await client.query(
+    'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+    [ch.account_id],
+  )).rows[0];
+  if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
+  if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
+  const room = (await client.query(
+    'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
+    [deed.name_lc, deed.home_authority_token],
+  )).rows[0];
+  if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
+  await client.query(
+    `UPDATE city_home_activities
+        SET status='closed', close_reason='superseded', closed_at=now()
+      WHERE home_key=$1 AND authority_token=$2 AND status='open'`,
+    [room.home_key, room.authority_token],
+  );
+  const id = crypto.randomUUID();
+  const hostGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const layoutRev = Math.max(1, Math.floor(Number(room.layout_revision || 1)));
+  const rawLayout = String(room.layout_json || '["cipher_desk","workbench","wall_safe"]');
+  const layoutJson = rawLayout.length >= 1 && rawLayout.length <= 10000
+    ? rawLayout
+    : '["cipher_desk","workbench","wall_safe"]';
+  await client.query(
+    `INSERT INTO city_home_activities
+       (id, home_key, authority_token, host_account_id, host_character_id, host_generation,
+        puzzle_id, layout_revision, layout_json, status, close_reason, closed_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'open', NULL, NULL)`,
+    [id, room.home_key, room.authority_token, ch.account_id, ch.id, hostGen, puzzleId, layoutRev, layoutJson],
+  );
+  return {
+    ok: true,
+    op: 'city_home_host',
+    activityId: id,
+    homeKey: room.home_key,
+    district: deed.district,
+    puzzleId,
+    layoutRevision: layoutRev,
+  };
+}
+
+export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainValue, body: DomainValue, client: PoolClientLike, h?: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot visit a deed room from lockup.');
+  const actId = String(activityId ?? body?.activityId ?? '').trim();
+  if (!actId) throw new GameError('no_activity', 'Choose an open hosted room activity.');
+  const act = (await client.query(
+    `SELECT a.*, sd.district
+       FROM city_home_activities a
+       JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.home_authority_token = a.authority_token AND sd.onchain_token_id IS NULL
+      WHERE a.id=$1`,
+    [actId],
+  )).rows[0];
+  if (!act || act.status !== 'open') throw new GameError('activity_closed', 'That hosted room puzzle is no longer open.');
+  const isHost = act.host_account_id === ch.account_id || act.host_character_id === ch.id;
+  if (!isHost && ch.loc !== act.district) {
+    throw new GameError('location', `Travel to ${act.district} to join this hosted room puzzle.`, { district: act.district });
+  }
+  const expiresAt = new Date(Date.now() + 6 * 3600 * 1000);
+  const existingBuff = (await client.query('SELECT character_id FROM city_home_prep_buffs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
+  if (existingBuff) {
+    await client.query(
+      'UPDATE city_home_prep_buffs SET activity_id=$2, puzzle_id=$3, expires_at=$4, created_at=now() WHERE character_id=$1',
+      [ch.id, act.id, act.puzzle_id, expiresAt],
+    );
+  } else {
+    await client.query(
+      'INSERT INTO city_home_prep_buffs (character_id, activity_id, puzzle_id, expires_at) VALUES ($1, $2, $3, $4)',
+      [ch.id, act.id, act.puzzle_id, expiresAt],
+    );
+  }
+  const lvl = levelOf(Number(ch.respect || 0));
+  const maxN = h?.owned
+    ? nerveCapOf(lvl, h.owned.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned.curator100?.has?.('crimes') ? 2 : 0)
+    : Math.max(Number(ch.nerve || 0), nerveCapOf(lvl));
+  const nerveBefore = Number(ch.nerve || 0);
+  const nextNerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 4));
+  const nerveGained = Math.max(0, Math.round(nextNerve - nerveBefore));
+  ch.nerve = nextNerve;
+  await client.query('UPDATE characters SET nerve=$2 WHERE id=$1', [ch.id, nextNerve]);
+  return {
+    ok: true,
+    op: 'city_home_solve',
+    activityId: act.id,
+    puzzleId: act.puzzle_id,
+    district: act.district,
+    nerveGained,
+    prepBuffExpiresAt: expiresAt.toISOString(),
   };
 }

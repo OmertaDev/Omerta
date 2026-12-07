@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE LIVING WORLD Phase 2 — NPC RIVAL FAMILIES (design omerta-living-world-design.md).
 import crypto from 'node:crypto';
 import { GameError, bus, assignedSoldier, soldierResult } from './game.ts';
-import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
+import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const enragedNow = (enragedUntil: DomainValue, now = new Date()) => !!(enragedUntil && new Date(enragedUntil) > now);
@@ -404,7 +404,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
   }
 
   const sumPower = crewRows.reduce((a: DomainValue, m: DomainValue) => a + raiderPower(m, m.id === ch.id ? h : null), 0);
-  const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0);
+  const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (risingNow(fixture) ? WORLD.UPRISING.DEF : 0);
   const p = process.env.WORLD_RAID_P != null ? Number(process.env.WORLD_RAID_P)
     : Math.max(0.1, Math.min(WORLD.COOP_MAX_P, fixture.base + (sumPower - def) / WORLD.COOP_SCALE));
   const roll = Math.random();
@@ -566,6 +566,10 @@ export async function reinforceOutpost(ch: CharacterRecord, npcId: DomainValue, 
 }
 
 export async function resolveUprising(client: PoolClientLike, day: DomainValue, npcId: DomainValue) {
+  const homeDistrict = Object.entries(WORLD.OCCUPATION || {}).find(([, id]: DomainValue) => id === npcId)?.[0] || null;
+  const d = homeDistrict
+    ? (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [homeDistrict])).rows[0] || null
+    : null;
   const u = (await client.query("SELECT status FROM world_uprisings WHERE day=$1 FOR UPDATE", [day])).rows[0];
   if (!u || u.status !== 'active') return null; // already resolved (idempotent)
   const fixture = worldNpcOf(npcId);
@@ -582,6 +586,14 @@ export async function resolveUprising(client: PoolClientLike, day: DomainValue, 
         : Number(row.garrison || 0) < need;
       if (broke) {
         await client.query('UPDATE world_npcs SET held_by_gang=NULL, held_since=NULL, garrison=0, tribute_at=NULL WHERE npc_id=$1', [npcId]);
+        if (d) {
+          if (!d.holder_gang && !d.npc_holder) {
+            await client.query('UPDATE districts SET npc_holder=$2 WHERE id=$1', [d.id, npcId]);
+          } else if (d.holder_gang) {
+            const nextGarrison = Math.max(Number(M3.SEIZE_BASE), Math.floor(Number(d.garrison || 0) * 0.85));
+            await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [d.id, nextGarrison]);
+          }
+        }
         outcome = 'broke_free';
         bus.emit('streets', { type: 'uprising_broke_free', npc: fixture.name });
       } else {

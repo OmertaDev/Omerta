@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE MENTOR (omerta-first-contact-and-events-design.md, MOVE 1) — the positive first interaction.
 import { GameError, notify, notifyOnce } from './game.ts';
-import { MENTOR, mentorRankOf, levelOf, usd , coolLeft, coolWait } from './rules.ts';
+import { MENTOR, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { seekingMentorNewcomers } from './optin-directory.ts';
 
 const lvlOf = (respect: DomainValue) => levelOf(Number(respect));
@@ -78,6 +78,30 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
   if (cash > 0) {
     ch.cash = Number(ch.cash) + cash;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'mentor:protege' });
+    if (!h?.acct?.agent_flag) {
+      const mentorChar = (await client.query(
+        `SELECT c.id FROM characters c
+           JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.account_id=$1 AND c.alive AND NOT c.is_npc AND NOT ap.agent_flag
+          LIMIT 1`,
+        [ms.mentor_account],
+      )).rows[0];
+      const mentorBonus = Math.floor(cash * 0.25);
+      const mentorRespect = 10 * hit.length;
+      if (mentorChar && mentorChar.id !== ch.id && mentorBonus > 0) {
+        await client.query(
+          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1',
+          [mentorChar.id, mentorBonus, mentorRespect],
+        );
+        await h.ledger(client, {
+          characterId: mentorChar.id,
+          currency: 'cash',
+          amount: mentorBonus,
+          reason: 'mentor:kickback',
+          counterparty: ch.id,
+        });
+      }
+    }
   }
   await client.query('UPDATE mentorships SET claimed_mask=$2, graduated = graduated OR $3 WHERE protege_account=$1', [ch.account_id, mask, graduated]);
   if (graduated) {
@@ -102,11 +126,19 @@ export async function mentorGift(ch: CharacterRecord, protege: DomainValue, clie
   if (Number(ch.cash) < amt) throw new GameError('cash', `A care package is ${usd(amt)}.`);
   ch.cash = Number(ch.cash) - amt;
   protege.cash = Number(protege.cash) + amt;
+  const pLvl = lvlOf(protege.respect);
+  const maxN = nerveCapOf(pLvl, h?.victimOwned?.disciplines, ladderFx(h?.victimAcct, 'nerve'))
+    + (h?.victimOwned?.curator100?.has?.('crimes') ? 2 : 0);
+  const nerveBefore = Number(protege.nerve || 0);
+  const nextNerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 10));
+  const nerveRestored = Math.max(0, Math.round(nextNerve - nerveBefore));
+  protege.nerve = nextNerve;
+  await client.query('UPDATE characters SET nerve=$2 WHERE id=$1', [protege.id, nextNerve]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'mentor:gift', counterparty: protege.id });
   await h.ledger(client, { characterId: protege.id, currency: 'cash', amount: amt, reason: 'mentor:gift', counterparty: ch.id });
   await client.query('UPDATE mentorships SET gift_at=now() WHERE mentor_account=$1 AND protege_account=$2', [ch.account_id, protege.account_id]);
   await notify(client, protege.id, 'mentor_gift', { from: ch.name, amount: amt }).catch(() => {});
-  return { ok: true, gifted: amt, to: protege.name };
+  return { ok: true, gifted: amt, to: protege.name, nerveRestored };
 }
 
 export async function alertMentor(client: PoolClientLike, protegeAccount: DomainValue, protegeName: DomainValue, aggressorName: DomainValue, what: DomainValue) {

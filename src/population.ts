@@ -168,6 +168,35 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
       reclaimed += remaining;
     }
   }
+  const ownSabotage = (await client.query(
+    "SELECT id, reward FROM sabotage_contracts WHERE poster_character=$1 AND status='open' FOR UPDATE",
+    [charId],
+  )).rows;
+  for (const s of ownSabotage) {
+    const rew = Math.max(0, Math.floor(Number(s.reward || 0)));
+    await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [s.id]);
+    if (rew > 0) {
+      await ledger(client, { characterId: null, currency: 'cash', amount: -rew, reason: 'sabotage:death', counterparty: s.id });
+    }
+  }
+  const myFrontIds = (await client.query('SELECT id FROM businesses WHERE character_id=$1', [charId])).rows.map((b: DomainValue) => String(b.id));
+  for (const fid of myFrontIds) {
+    const targetedSabs = (await client.query(
+      "SELECT id, reward, poster_character FROM sabotage_contracts WHERE target_kind='front' AND target_id=$1 AND status='open' FOR UPDATE",
+      [fid],
+    )).rows;
+    for (const ts of targetedSabs) {
+      const posterRow = ts.poster_character
+        ? (await client.query('SELECT alive, is_npc FROM characters WHERE id=$1', [ts.poster_character])).rows[0]
+        : null;
+      if (posterRow && posterRow.alive && !posterRow.is_npc) continue;
+      const rew = Math.max(0, Math.floor(Number(ts.reward || 0)));
+      await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [ts.id]);
+      if (rew > 0) {
+        await ledger(client, { characterId: null, currency: 'cash', amount: -rew, reason: 'sabotage:death', counterparty: ts.id });
+      }
+    }
+  }
   const goodsListings = (await client.query(
     "SELECT id FROM market_listings WHERE seller_character=$1 AND kind='good' AND status='live' FOR UPDATE", [charId])).rows;
   for (const g of goodsListings) {
@@ -251,7 +280,10 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
  * Each spawn/retire is its own transaction: one bad row can never starve the rest (the worker
  * per-job isolation discipline).
  */
-export async function runPopulation(pool: DbPool) {
+export async function runPopulation(pool: DbPool, { force = false }: DomainValue = {}) {
+  if (!force && (process.env.POPULATION_OFF || 'off') === 'on') {
+    return { spawned: 0, retired: 0, drained: 0, population: 0, turnoverLeft: 0, skipped: 'population_off' };
+  }
   let lockConn: DomainValue = null;
   if (process.env.DATABASE_URL) {
     lockConn = await pool.connect();
@@ -347,8 +379,144 @@ async function runPopulationInner(pool: DbPool) {
   try { Object.assign(out, await runFamilies(pool)); }
   catch (e: DomainValue) { console.error('[population] families failed', e.message); }
 
+  try { await ensureResidentMarketLiquidity(pool); }
+  catch (e: DomainValue) { console.error('[population] liquidity failed', e?.message || e); }
+
   out.population = await population(pool);
   return out;
+}
+
+async function ensureResidentMarketLiquidity(pool: DbPool) {
+  const nowDate = new Date();
+  // 1. Keep at least 1 living NPC car (race_limit IS NOT NULL) flagged pink_slip = true
+  const pinkCount = Number((await pool.query(
+    `SELECT COUNT(*) n FROM cars cr
+       JOIN characters c ON c.id = cr.character_id
+      WHERE c.alive AND c.is_npc
+        AND cr.race_limit IS NOT NULL AND cr.pink_slip = true
+        AND NOT cr.listed AND NOT cr.pledged AND NOT cr.minted_onchain`,
+  )).rows[0]?.n || 0);
+  if (pinkCount === 0) {
+    const candCar = (await pool.query(
+      `SELECT cr.id, cr.race_limit, c.cash
+         FROM cars cr
+         JOIN characters c ON c.id = cr.character_id
+        WHERE c.alive AND c.is_npc
+          AND NOT cr.listed AND NOT cr.pledged AND NOT cr.minted_onchain
+          AND c.cash >= $1
+        ORDER BY (CASE WHEN cr.race_limit IS NOT NULL THEN 0 ELSE 1 END), c.cash DESC, cr.id ASC
+        LIMIT 1`,
+      [RACES.WAGER_MIN],
+    )).rows[0];
+    if (candCar) {
+      const stakeLim = candCar.race_limit != null
+        ? Number(candCar.race_limit)
+        : Math.min(Math.max(RACES.WAGER_MIN, bps(candCar.cash, POPULATION.MARKS.STAKE_BPS)), RACES.WAGER_MAX);
+      if (Number(candCar.cash) >= stakeLim) {
+        await pool.query('UPDATE cars SET race_limit = $2, pink_slip = true WHERE id = $1', [candCar.id, stakeLim]);
+      }
+    }
+  }
+
+  // 2. Keep at least 1 fit living NPC racer with stud_fee = 25000
+  const studCount = Number((await pool.query(
+    `SELECT COUNT(*) n FROM racers rc
+       JOIN characters c ON c.id = rc.character_id
+      WHERE c.alive AND c.is_npc
+        AND rc.stud_fee = 25000
+        AND (rc.injured_until IS NULL OR rc.injured_until < $1)`,
+    [nowDate],
+  )).rows[0]?.n || 0);
+  if (studCount === 0) {
+    const candRacer = (await pool.query(
+      `SELECT rc.id
+         FROM racers rc
+         JOIN characters c ON c.id = rc.character_id
+        WHERE c.alive AND c.is_npc
+          AND (rc.injured_until IS NULL OR rc.injured_until < $1)
+        ORDER BY (rc.speed + rc.stamina + rc.heart) DESC, rc.id ASC
+        LIMIT 1`,
+      [nowDate],
+    )).rows[0];
+    if (candRacer) {
+      await pool.query('UPDATE racers SET stud_fee = 25000 WHERE id = $1', [candRacer.id]);
+    }
+  }
+
+  // 3. Keep 1 open $15,000 anti-NPC sabotage_contracts bounty when an NPC front & rival boss-band NPC exist
+  const openSabCount = Number((await pool.query(
+    "SELECT COUNT(*) n FROM sabotage_contracts WHERE status = 'open' AND expires_at > $1",
+    [nowDate],
+  )).rows[0]?.n || 0);
+  if (openSabCount === 0) {
+    const targetFront = (await pool.query(
+      `SELECT b.id, b.character_id, b.district, gm.gang_id
+         FROM businesses b
+         JOIN characters c ON c.id = b.character_id AND c.alive AND c.is_npc
+         LEFT JOIN gang_members gm ON gm.character_id = c.id
+        ORDER BY b.tier DESC, b.id ASC
+        LIMIT 1`,
+    )).rows[0];
+    if (targetFront) {
+      const bossFloor = POPULATION.BANDS.find((b: DomainValue) => b.id === 'boss')?.lvl?.[0] || 22;
+      const posterCand = (await pool.query(
+        `SELECT c.id
+           FROM characters c
+           LEFT JOIN gang_members gm ON gm.character_id = c.id
+          WHERE c.alive AND c.is_npc
+            AND c.id <> $1
+            AND c.cash >= 45000
+            AND (c.npc_seed <= 0 OR (c.cash - 15000) >= c.npc_seed * 0.45)
+            AND (c.jail_until IS NULL OR c.jail_until < $2)
+            AND (c.hosp_until IS NULL OR c.hosp_until < $2)
+            AND (c.safe_until IS NULL OR c.safe_until < $2)
+            AND (gm.gang_id IS NULL OR gm.gang_id <> $3)
+          ORDER BY (CASE WHEN c.respect >= $4 THEN 0 ELSE 1 END), c.cash DESC, c.id ASC
+          LIMIT 1`,
+        [targetFront.character_id, nowDate, String(targetFront.gang_id || ''), respectFor(bossFloor)],
+      )).rows[0];
+      if (posterCand) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const poster = (await client.query(
+            'SELECT id, cash, npc_seed FROM characters WHERE id = $1 AND alive AND is_npc FOR UPDATE',
+            [posterCand.id],
+          )).rows[0];
+          const stillZero = Number((await client.query(
+            "SELECT COUNT(*) n FROM sabotage_contracts WHERE status = 'open' AND expires_at > $1",
+            [new Date()],
+          )).rows[0]?.n || 0) === 0;
+          const stillFront = (await client.query(
+            'SELECT b.id, b.district FROM businesses b JOIN characters c ON c.id = b.character_id AND c.alive AND c.is_npc WHERE b.id = $1',
+            [targetFront.id],
+          )).rows[0];
+          const reward = 15000;
+          if (
+            poster && stillZero && stillFront
+            && Number(poster.cash) >= 45000
+            && (Number(poster.npc_seed || 0) <= 0 || Number(poster.cash) - reward >= Number(poster.npc_seed) * 0.45)
+          ) {
+            const sabId = 'sab_' + uid().replace(/-/g, '').slice(0, 14);
+            const expiresAt = new Date(Date.now() + 24 * 3600 * 1000);
+            await client.query('UPDATE characters SET cash = cash - $2 WHERE id = $1', [poster.id, reward]);
+            await client.query(
+              `INSERT INTO sabotage_contracts
+                 (id, poster_character, poster_gang, target_kind, target_id, district, reward, status, expires_at)
+               VALUES ($1, $2, NULL, 'front', $3, $4, $5, 'open', $6)`,
+              [sabId, poster.id, stillFront.id, stillFront.district || 'docks', reward, expiresAt],
+            );
+            await ledger(client, { characterId: poster.id, currency: 'cash', amount: -reward, reason: 'sabotage:post', counterparty: sabId });
+          }
+          await client.query('COMMIT');
+        } catch {
+          await client.query('ROLLBACK').catch(() => {});
+        } finally {
+          client.release();
+        }
+      }
+    }
+  }
 }
 
 // ════════════════════ NPC FAMILIES (omerta-npc-families-design.md) ════════════════════
@@ -503,6 +671,31 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
   if (carLimNow != null) {
     await client.query('UPDATE cars SET race_limit=$2 WHERE character_id=$1 AND NOT listed AND NOT pledged AND race_limit IS NULL',
       [r.id, carLimNow]);
+    const anyPink = (await client.query(
+      `SELECT 1 FROM cars cr JOIN characters c ON c.id = cr.character_id
+        WHERE c.alive AND c.is_npc AND cr.race_limit IS NOT NULL AND cr.pink_slip = true
+          AND NOT cr.listed AND NOT cr.pledged AND NOT cr.minted_onchain LIMIT 1`,
+    )).rows[0];
+    if (!anyPink) {
+      const myCar = (await client.query(
+        'SELECT id FROM cars WHERE character_id=$1 AND race_limit IS NOT NULL AND NOT listed AND NOT pledged AND NOT minted_onchain ORDER BY id LIMIT 1',
+        [r.id],
+      )).rows[0];
+      if (myCar) await client.query('UPDATE cars SET pink_slip = true WHERE id = $1', [myCar.id]);
+    }
+  }
+  const anyStud = (await client.query(
+    `SELECT 1 FROM racers rc JOIN characters c ON c.id = rc.character_id
+      WHERE c.alive AND c.is_npc AND rc.stud_fee = 25000
+        AND (rc.injured_until IS NULL OR rc.injured_until < $1) LIMIT 1`,
+    [new Date()],
+  )).rows[0];
+  if (!anyStud) {
+    const myRacer = (await client.query(
+      'SELECT id FROM racers WHERE character_id=$1 AND (injured_until IS NULL OR injured_until < $2) ORDER BY id LIMIT 1',
+      [r.id, new Date()],
+    )).rows[0];
+    if (myRacer) await client.query('UPDATE racers SET stud_fee = 25000 WHERE id = $1', [myRacer.id]);
   }
   const pokerFadeNow = Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) >= CASINO.MIN_BET
     ? Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) : null;
@@ -848,7 +1041,8 @@ export async function settleResidentSpeakeasyRounds(pool: DbPool) {
   return bought;
 }
 
-export async function runResidentBehaviour(pool: DbPool) {
+export async function runResidentBehaviour(pool: DbPool, { force = false }: DomainValue = {}) {
+  if (!force && (process.env.POPULATION_OFF || 'off') === 'on') return { acted: 0, actions: {} };
   const out: DomainValue = { acted: 0, actions: {} };
   await settleResidentBorrowerLoans(pool);
   await settleResidentSpeakeasyRounds(pool);

@@ -1,7 +1,23 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE TRADES — the mastery board + the lifetime legend leaderboard (design: omerta-mastery-design.md).
 import { MASTERY, masteryLvlOf, masteryXpFor, masteryRankOf, masteryLegendRankOf } from './rules.ts';
 import { GameError, masteryFx } from './game.ts';
+
+export function heirloomSchoolingMultOf(legendTotalXp: DomainValue, generation: DomainValue = 1): number {
+  if (Number(generation || 1) < 2) return 1;
+  const total = Number(legendTotalXp || 0);
+  if (total >= 100000) return 1.25;
+  if (total >= 25000) return 1.20;
+  if (total >= 5000) return 1.15;
+  if (total >= 500) return 1.10;
+  return 1;
+}
+
+export async function heirloomSchoolingMult(client: Queryable, ch: CharacterRecord): Promise<number> {
+  if (Number(ch?.generation || 1) < 2 || !ch?.account_id) return 1;
+  const row = (await client.query('SELECT COALESCE(SUM(xp),0) s FROM mastery_legend WHERE account_id=$1', [ch.account_id])).rows[0];
+  return heirloomSchoolingMultOf(row?.s, ch.generation);
+}
 
 export async function masteryBoard(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const legend = Object.fromEntries((await client.query(
@@ -31,12 +47,14 @@ export async function masteryBoard(ch: CharacterRecord, client: PoolClientLike, 
     };
   });
   const legendTotal = Object.values(legend).reduce((a: DomainValue, b: DomainValue) => a + b, 0);
+  const schoolingMult = heirloomSchoolingMultOf(legendTotal, ch.generation);
   return {
     ok: true, tracks,
     maxLvl: MASTERY.MAX_LVL,
     xpDivisor: MASTERY.XP_DIVISOR,
     heirKeepBps: MASTERY.HEIR_KEEP_BPS,
-    legend: { total: legendTotal, rank: masteryLegendRankOf(legendTotal) },
+    heirloomSchoolingMult: schoolingMult,
+    legend: { total: legendTotal, rank: masteryLegendRankOf(legendTotal), schoolingMult, schoolingBonusPct: Math.round((schoolingMult - 1) * 100) },
     milestones: MASTERY.MILESTONES,
     traits: MASTERY.TRAITS,
     traitHeirBps: MASTERY.TRAIT_HEIR_BPS,

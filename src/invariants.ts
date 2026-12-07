@@ -17,6 +17,7 @@ export const KNOWN_REASONS = {
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
     'feud:', 'concession:', 'b2b:', 'vault:',
     'respec:', 'protection:', 'sabotage:', 'lobby:', 'war_book:', 'directive:', 'season:',
+    'bond:', 'diner:', 'collection:',
   ],
   omr: [
     'swap:', 'stake:reward', 'gear:mint:', 'vest:', 'lab:', 'cleanpapers', 'path:', 'mission:',
@@ -106,9 +107,11 @@ async function collectLedgerChecks(pool: DomainValue) {
   const lobbyGangWin = await sum(pool, "currency='cash' AND reason='lobby:gang:pay'");
   const seasonCharterOut = -(await sum(pool, "currency='cash' AND reason='season:charter'"));
   const warBookPurseIn = await sum(pool, "currency='cash' AND reason='war_book:purse'");
+  const bondIn = -(await sum(pool, "currency='cash' AND reason='bond:buy'"));
+  const bondOut = await sum(pool, "currency='cash' AND reason='bond:redeem'");
   push('gang treasuries', treasuries,
     tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn
-    + protectionIn + monumentTollIn + lobbyGangWin + warBookPurseIn
+    + protectionIn + monumentTollIn + lobbyGangWin + warBookPurseIn + bondIn - bondOut
     - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
     - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);

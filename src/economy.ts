@@ -8,7 +8,7 @@ import { recordSyndicateTributeFromTax } from './syndicate.ts';
 import { logCollect } from './collection.ts';
 import { grantMaterial, consumeMaterial } from './items.ts';
 import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
+import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -459,17 +459,20 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
   const block = priceBlock();
   const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block);
+  const doc: DomainValue = bloodlineDoctrineOf(h.acct?.bloodline_doctrine);
+  const feeWaiver = doc?.id === 'shark' ? fee : 0;
+  const effNet = net + feeWaiver;
   const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block);
-  ch.cash = Number(ch.cash) + net;
+  ch.cash = Number(ch.cash) + effNet;
   const left = have - n;
   h.owned.cargo[goodId] = left;
   await setCargo(client, ch.id, goodId, left);
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: `goods:sell:${goodId}` });
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: effNet, reason: `goods:sell:${goodId}` });
   const sellTrib = await recordSyndicateTributeFromTax(client, h.acct, tax);
   await takeHouse(client, sellTrib.houseTax);
   await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
   await bumpMastery(client, h, ch, 'commerce', 'sell', { units: n }); // THE TRADES — XP follows freight, not request count
-  return { ok: true, good: goodId, unit, qty: n, earned: net, liquidity };
+  return { ok: true, good: goodId, unit, qty: n, earned: effNet, liquidity };
 }
 
 // ═══════════════════ RACKETS & ASSETS (§5.4) ═══════════════════
@@ -697,6 +700,8 @@ export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client:
   if (!g) throw new GameError('bad_gear', 'No such gear.');
   if (h.owned.gear.includes(gearId)) throw new GameError('owned', 'You already hold that piece.');
   if ((h.owned.gearOnchain || []).includes(gearId)) throw new GameError('extracted', 'You took that piece on-chain — it left play, and the slot went with it.');
+  const existingGear = (await client.query('SELECT listed FROM account_gear WHERE account_id=$1 AND gear_id=$2', [h.accountId, gearId])).rows[0];
+  if (existingGear) throw new GameError(existingGear.listed ? 'listed' : 'owned', 'You already hold that piece.');
   if (Number(h.acct.omr) < g.price) throw new GameError('omr', `That mints for ${g.price} $OMR.`);
   h.acct.omr = Number(h.acct.omr) - g.price;
   await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, gearId]);
@@ -720,11 +725,13 @@ export async function setGearLoadout(ch: CharacterRecord, body: DomainValue, cli
   if (raw.length > 3) {
     throw new GameError('loadout_cap', 'You can equip at most 3 gear pieces at once.');
   }
+  const listedRows = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND listed', [h.accountId])).rows;
+  const listedSet = new Set(listedRows.map((r: DomainValue) => String(r.gear_id)));
   const clean: string[] = [];
   for (const item of raw) {
     const id = String(item || '').trim();
     if (!id || !gearOf(id)) throw new GameError('bad_gear', 'No such gear piece.');
-    if (!h.owned.gear.includes(id)) throw new GameError('none', "You don't hold that gear piece in play.");
+    if (listedSet.has(id) || !h.owned.gear.includes(id)) throw new GameError('none', "You don't hold that gear piece in play.");
     if (clean.includes(id)) throw new GameError('duplicate_gear', 'Each gear piece can occupy only one loadout slot.');
     clean.push(id);
   }

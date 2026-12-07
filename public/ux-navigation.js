@@ -62,7 +62,9 @@
       if (next === account) return;
       restorePocket(); account = next; key = `omerta_ux_navigation:${next}`;
       const saved = readStore(key, {});
-      favorites = list(saved.favorites).filter((id) => typeof id === 'string').slice(0, 3);
+      favorites = list(saved.favorites).filter((id) => typeof id === 'string').slice(0, 5);
+      window.__omertaPinnedTabs = [...favorites];
+      document.dispatchEvent(new CustomEvent('omerta:pins', { detail: { favorites: [...favorites] } }));
       discoveries = list(saved.discoveries).filter(id => TOOL_TIPS.some(tip => tip.id === id));
       tipsEnabled = saved.tipsEnabled !== false; tipTab = ''; tipFinished = false;
       tipObserver?.disconnect(); observedPanel = null;
@@ -108,7 +110,7 @@
       const pinned = favorites.includes(currentTab);
       const resumeValid = resume && ids.has(resume.tab) && resume.tab !== currentTab && Date.now() - Number(resume.at) < 30 * 86400000;
       const markup = `<div class="ux-shortcuts"><span class="ux-kicker">FAVORITES</span>${favorites.map((id) => `<button type="button" class="act ux-shortcut" data-ux-go="${esc(id)}"${id === currentTab ? ' aria-current="page"' : ''}>${esc(title(id))}</button>`).join('')}
-        <button type="button" class="act ux-pin" data-ux-pin aria-pressed="${pinned}" title="Keep up to three activities close">${pinned ? 'Unpin' : 'Pin this screen'}</button>
+        <button type="button" class="act ux-pin" data-ux-pin aria-pressed="${pinned}" title="Keep up to five activities close">${pinned ? 'Unpin' : 'Pin this screen'}</button>
         <button type="button" class="act ux-search" data-ux-search>Find an activity <kbd>Ctrl K</kbd></button>
         <button type="button" class="act" data-ux-tips aria-pressed="${tipsEnabled}">Tool tips: ${tipsEnabled ? 'on' : 'off'}</button></div>
         ${resumeValid ? `<button type="button" class="ux-resume" data-ux-go="${esc(resume.tab)}">Continue ${esc(title(resume.tab))} <span>last visited ${esc(new Date(resume.at).toLocaleDateString())}</span> →</button>` : ''}
@@ -121,8 +123,10 @@
         strip.querySelector('[data-ux-pin]').onclick = () => {
           const pinnedTab = state().currentTab;
           if (favorites.includes(pinnedTab)) favorites = favorites.filter((id) => id !== pinnedTab);
-          else if (favorites.length < 3) favorites.push(pinnedTab);
-          else { notify('Three favorites are pinned. Unpin a screen to make room.'); return; }
+          else if (favorites.length < 5) favorites.push(pinnedTab);
+          else { notify('Five favorites are pinned. Unpin a screen to make room.'); return; }
+          window.__omertaPinnedTabs = [...favorites];
+          document.dispatchEvent(new CustomEvent('omerta:pins', { detail: { favorites: [...favorites] } }));
           save(); renderStrip(); tickClocks();
         };
         strip.querySelector('[data-ux-search]').onclick = () => $('#btn-jump')?.click();

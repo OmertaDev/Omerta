@@ -9,7 +9,7 @@ const dayKey = (d: DomainValue) => new Date(d).toISOString().slice(0, 10);
 export const SYSTEMS: DomainValue = {
   'streets / crime': ['crime_attempt', 'flashpoint_claim'],
   'the kitchen': ['deal', 'raid'],
-  'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'bodyguard_hire', 'bodyguard_absorb'],
+  'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'bodyguard_hire', 'bodyguard_absorb', 'vendetta_unmask'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
   'the dueling ladder': ['duel'],
   'crew heists': ['heist_plan', 'heist_join', 'heist_fill', 'heist_standin', 'heist_score', 'heist_case', 'heist_fence', 'heist_rat', 'heist_commit', 'heist_kick'],
@@ -42,7 +42,7 @@ export const SYSTEMS: DomainValue = {
   'the underworld': ['underworld_gift', 'underworld_penance', 'underworld_favor', 'underworld_errand',
     'underworld_discharge', 'underworld_gunsale'],
   'the estate': ['estate_tier', 'estate_feature', 'estate_gala', 'estate_gala_attend', 'estate_staff_hire',
-    'estate_staff_dismiss', 'estate_wages'],
+    'estate_staff_dismiss', 'estate_wages', 'heirloom_inscribe'],
   'the made man': ['made_dues'],
   'the auction house': ['auction_bid', 'auction_consign', 'auction_consign_bid'],
   'the collection': ['rarity_upgrade'],

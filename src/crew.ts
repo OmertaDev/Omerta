@@ -1,8 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE CREW (omerta-crew-design.md) — the lightweight 2-4 player mutual-aid pact.
 import crypto from 'node:crypto';
-import { GameError, cleanText, notify, notifyOnce, bus } from './game.ts';
-import { CREW, DISTRICTS, levelOf, weekOf, crewObjectiveOf, districtName } from './rules.ts';
+import { GameError, cleanText, notify, notifyOnce, bus, gainRespect } from './game.ts';
+import { CREW, DISTRICTS, M3, levelOf, weekOf, crewObjectiveOf, crewRankOf, districtName, jailed, hospitalized, safeHoused } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 const uid = () => crypto.randomUUID();
@@ -219,6 +219,8 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   const objectivesDone = Number((await client.query(
     'SELECT COUNT(*) n FROM crew_objectives WHERE crew_id=$1 AND done', [crewId],
   )).rows[0].n);
+  const objectivesTotal = Math.max(objectivesDone, Number(crew.objectives_total || 0));
+  const crewRank = crewRankOf(objectivesTotal);
   const intel = await playerIntelMap(client, ch.account_id);
   let mem = (await client.query(
     `SELECT cm.account_id, cm.name AS snap, cm.joined_at, c.id AS char_id, c.name,
@@ -262,7 +264,7 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   if (bounded) { truncated.objectiveContributions = objective.truncated; delete objective.truncated; }
   return {
     crew: { id: crewId, name: crew.name, leader: crew.leader_account === ch.account_id, members, pending,
-      recruiting: !!crew.recruiting, requests, target, objective, objectivesDone },
+      recruiting: !!crew.recruiting, requests, target, objective, objectivesDone, objectivesTotal, crewRank },
     invites, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
     ...(bounded ? { truncated } : {}),
   };
@@ -339,10 +341,13 @@ function crewObjectiveRewardFor(lvl = 1, objectivesDone = 0) {
 async function crewObjective(client: Queryable, crewId: DomainValue, accountId: DomainValue, limit: DomainValue) {
   const week = weekOf();
   const row = (await client.query('SELECT kind, target, progress, done FROM crew_objectives WHERE crew_id=$1 AND week=$2', [crewId, week])).rows[0];
+  const crewRow = (await client.query('SELECT pivot_week, pivoted_kind FROM crews WHERE id=$1', [crewId])).rows[0];
   const members = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n) || 1;
   const drawn = crewObjectiveOf(crewId, week, members);
-  const kind = row?.kind || drawn.kind;
-  const target = row ? Number(row.target) : drawn.target;
+  const pivoted = crewRow && Number(crewRow.pivot_week) === week && crewRow.pivoted_kind ? String(crewRow.pivoted_kind) : null;
+  const pivotedMeta = pivoted ? CREW.OBJECTIVE.KINDS.find((k: DomainValue) => k.id === pivoted) : null;
+  const kind = row?.kind || (pivotedMeta ? pivotedMeta.id : drawn.kind);
+  const target = row ? Number(row.target) : (pivotedMeta ? Number(pivotedMeta.base) * Math.max(1, members) : drawn.target);
   const progress = row ? Number(row.progress) : 0;
   const done = !!row?.done;
   let contrib = (await client.query(
@@ -371,6 +376,7 @@ async function crewObjective(client: Queryable, crewId: DomainValue, accountId: 
     claimed: !!mine?.claimed,
     claimable: done && !mine?.claimed,   // you must have contributed to claim (a progress row exists)
     contributions: contrib.map((r: DomainValue) => ({ name: r.name, n: Number(r.n), claimed: !!r.claimed })),
+    pivotedThisWeek: Number(crewRow?.pivot_week || 0) === week,
     ...(limit === undefined ? {} : { truncated }),
   };
 }
@@ -405,3 +411,72 @@ export async function sweepCrewInvites(pool: DbPool) {
   const q = await pool.query('DELETE FROM crew_requests WHERE at < $1', [cut]);   // join requests share the TTL
   return { swept: (r.rowCount || 0) + (q.rowCount || 0) };
 }
+
+export async function pivotCrewObjective(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, _h?: ActionContext) {
+  const crewId = await crewIdOf(client, ch.account_id);
+  if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
+  const crew = (await client.query('SELECT * FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
+  if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the crew boss can pivot the weekly objective.');
+  const kind = String(typeof body === 'string' ? body : (body?.kind || '')).trim();
+  if (kind !== 'crimes' && kind !== 'earn') throw new GameError('bad_kind', "Pivot the crew objective to 'crimes' or 'earn'.");
+  const week = weekOf();
+  if (Number(crew.pivot_week || 0) === week) throw new GameError('already_pivoted', 'Your crew has already pivoted its objective this week.');
+  const curObj = (await client.query('SELECT kind, target, progress, done FROM crew_objectives WHERE crew_id=$1 AND week=$2 FOR UPDATE', [crewId, week])).rows[0];
+  if (curObj?.done) throw new GameError('already_done', "This week's objective is already completed.");
+  const members = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n) || 1;
+  const drawn = crewObjectiveOf(crewId, week, members);
+  const curKind = curObj?.kind || drawn.kind;
+  if (curKind === kind) throw new GameError('same', "That's already your crew's objective this week.");
+  const meta: DomainValue = CREW.OBJECTIVE.KINDS.find((k: DomainValue) => k.id === kind) || {};
+  const target = Number(meta.base || drawn.base || 10) * Math.max(1, members);
+  await client.query('DELETE FROM crew_objective_progress WHERE crew_id=$1 AND week=$2', [crewId, week]);
+  if (curObj) {
+    await client.query('UPDATE crew_objectives SET kind=$3, target=$4, progress=0, done=false WHERE crew_id=$1 AND week=$2', [crewId, week, kind, target]);
+  } else {
+    await client.query('INSERT INTO crew_objectives (crew_id, week, kind, target, progress, done) VALUES ($1,$2,$3,$4,0,false)', [crewId, week, kind, target]);
+  }
+  await client.query('UPDATE crews SET pivot_week=$2, pivoted_kind=$3 WHERE id=$1', [crewId, week, kind]);
+  return { ok: true, op: 'crew_pivot', crewId, week, kind, label: meta.label || kind, target };
+}
+
+export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No sapping turf from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "Can't sap turf while hiding in a safehouse.");
+  const distId = String(districtId || ch.loc || '').trim();
+  if (!DISTRICTS.some((d: DomainValue) => d.id === distId)) throw new GameError('bad_district', 'No such district.');
+  const crewId = await crewIdOf(client, ch.account_id);
+  if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
+  const memberCount = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
+  if (memberCount < 2) throw new GameError('crew_short', 'Sapping hegemon turf takes a crew of at least 2 players.');
+  if (Number(ch.energy) < 10) throw new GameError('energy', 'Sapping turf takes 10 energy.');
+  if (Number(ch.nerve) < 4) throw new GameError('nerve', 'Sapping turf takes 4 nerve.');
+  if (Number(ch.ammo) < 20) throw new GameError('ammo', 'Sapping turf takes 20 rounds of ammo.');
+  const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [distId])).rows[0];
+  if (!d || !d.holder_gang) throw new GameError('unheld', 'No family holds that district.');
+  if (h.owned?.gangId && d.holder_gang === h.owned.gangId) throw new GameError('own_family', "You don't sap your own family's garrison.");
+  const hegemonCount = Number((await client.query('SELECT COUNT(*) n FROM districts WHERE holder_gang=$1', [d.holder_gang])).rows[0].n);
+  if (hegemonCount < 3) throw new GameError('not_hegemon', 'Crew sapping only targets hegemon families holding 3 or more districts.');
+  ch.energy = Number(ch.energy) - 10;
+  ch.nerve = Number(ch.nerve) - 4;
+  ch.ammo = Number(ch.ammo) - 20;
+  await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -20, reason: 'family:sap', counterparty: d.holder_gang });
+  const beforeGarrison = Math.floor(Number(d.garrison || 0));
+  const afterGarrison = Math.max(Number(M3.SEIZE_BASE), Math.floor(beforeGarrison * 0.95));
+  const shaved = Math.max(0, beforeGarrison - afterGarrison);
+  await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [distId, afterGarrison]);
+  const respectGained = gainRespect(h, ch, 15);
+  return {
+    ok: true,
+    op: 'crew_sap',
+    district: distId,
+    holderGang: d.holder_gang,
+    garrisonBefore: beforeGarrison,
+    garrisonAfter: afterGarrison,
+    shaved,
+    respectGained,
+  };
+}
+
+export { crewBoard as myCrew };

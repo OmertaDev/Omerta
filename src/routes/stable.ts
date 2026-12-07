@@ -21,6 +21,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         Stable.matchRace(ch, opponent, req.body, client, h)));
     app.post('/v1/stable/breed', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.breedRacers(ch, req.body?.sire, req.body?.dam, req.body?.name, client, h)));
+    app.post('/v1/stable/stud/:racerId', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.setStudFee(ch, req.params.racerId, req.body?.fee, client, h)));
+    app.post('/v1/stable/stud/:ownerId/breed', { preHandler: auth }, async (req: DomainValue) =>
+      G.withTwoCharacters(pool, req.user.sub, req.params.ownerId, (ch: CharacterRecord, sireOwner: DomainValue, client: PoolClientLike, h: ActionContext) =>
+        Stable.breedWithStud(ch, sireOwner, { sire: req.body?.sire, sireId: req.body?.sireId, dam: req.body?.dam, damId: req.body?.damId, name: req.body?.name, foalName: req.body?.foalName }, client, h), { meet: false }));
     app.post('/v1/stable/stakes/:racerId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.enterStakes(ch, req.params.racerId, client, h)));
 }

@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { GameError, bus, ledger, notify, rngLog, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, usd, coolLeft, coolWait } from './rules.ts';
+import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -18,6 +18,40 @@ const raceable = (h: ActionContext, carId: DomainValue) => {
   return car;
 };
 const handlingAdd = (owned: OwnedState) => (disciplineLvlOf(Number(owned?.disciplines?.handling || 0)) - 1) * REGIMEN.HANDLING_ADD;
+
+async function driverAndPatinaBonus(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue, carId: DomainValue = null) {
+  if (!accountId) return { bonus: 0, isHeirloom: false };
+  const ap = (await client.query('SELECT bloodline_doctrine FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+  const doc = bloodlineDoctrineOf(ap?.bloodline_doctrine);
+  const driverBonus = doc?.id === 'driver' ? Number(doc.speedBonus || 6) : 0;
+  const hl = (await client.query(
+    'SELECT heirloom_car_id, generations_held FROM dynasty_heirlooms WHERE account_id=$1',
+    [accountId],
+  )).rows[0];
+  let patinaBonus = 0;
+  let isHeirloom = false;
+  if (hl?.heirloom_car_id) {
+    if (carId != null) {
+      isHeirloom = String(hl.heirloom_car_id) === String(carId);
+    } else if (characterId) {
+      const owns = (await client.query(
+        'SELECT 1 FROM cars WHERE id=$1 AND character_id=$2',
+        [hl.heirloom_car_id, characterId],
+      )).rows[0];
+      isHeirloom = Boolean(owns);
+    }
+    if (isHeirloom) {
+      const gens = Math.min(5, Math.max(0, Number(hl.generations_held || 0)));
+      patinaBonus = 1.5 * gens;
+    }
+  }
+  return { bonus: driverBonus + patinaBonus, isHeirloom };
+}
+
+async function logHeirloomWin(client: PoolClientLike, accountId: DomainValue, isHeirloom: boolean) {
+  if (!accountId || !isHeirloom) return;
+  await client.query('UPDATE dynasty_heirlooms SET wins_logged = wins_logged + 1 WHERE account_id=$1', [accountId]);
+}
 async function spendNos(client: PoolClientLike, car: DomainValue, use: DomainValue) {
   if (!use || Number(car.nos || 0) <= 0) return 0;
   const nn = Number(car.nos) - 1;
@@ -44,7 +78,8 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
   await client.query('UPDATE characters SET race_at=$2 WHERE id=$1', [ch.id, new Date(now.getTime() + raceCdMs())]);
   const nos = await spendNos(client, car, useNos); // step 2 — one-race nitrous bump (consumed win/lose)
   const power = carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity);
-  const mine = power + nos + handlingAdd(h.owned) + rand(0, RACES.VARIANCE), field = tier.fieldPower + rand(0, RACES.VARIANCE);
+  const { bonus: extraScore, isHeirloom } = await driverAndPatinaBonus(client, ch.account_id, ch.id, car.id);
+  const mine = power + nos + handlingAdd(h.owned) + extraScore + rand(0, RACES.VARIANCE), field = tier.fieldPower + rand(0, RACES.VARIANCE);
   const win = mine > field;
   await h.rngLog(client, ch.id, `race:npc:${tier.id}`, mine, `${win ? 'win' : 'loss'}${nos ? ' +nos' : ''} (${mine} vs ${field})`);
   await bumpMastery(client, h, ch, 'wheels', 'race'); // THE TRADES — seat time, win or lose (the cooldown is the throttle)
@@ -52,6 +87,7 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
     ch.cash = Number(ch.cash) + tier.purse; // the PURSE — a bounded faucet, only on a win
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: tier.purse, reason: 'race:purse' });
     await bumpWheel(client, ch.account_id);
+    await logHeirloomWin(client, ch.account_id, isHeirloom);
     gainRespect(h, ch, 10);
     await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true });
     bus.emit('streets', { type: 'race_win', by: ch.name, race: tier.name, purse: tier.purse });
@@ -150,8 +186,10 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover the wager right now.");
   let mine: DomainValue, theirs: DomainValue;
   const nos = await spendNos(client, my, body?.nos); // step 2 — the challenger may burn one nitrous charge (their own car only; the passive owner's isn't touched without consent)
-  const mp = carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) + nos + handlingAdd(h.owned);
-  const tp = carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) + handlingAdd(h.victimOwned);
+  const myExtra = await driverAndPatinaBonus(client, ch.account_id, ch.id, my.id);
+  const theirExtra = await driverAndPatinaBonus(client, opponent.account_id, opponent.id, their.id);
+  const mp = carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) + nos + handlingAdd(h.owned) + myExtra.bonus;
+  const tp = carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) + handlingAdd(h.victimOwned) + theirExtra.bonus;
   do { mine = mp + rand(0, RACES.VARIANCE); theirs = tp + rand(0, RACES.VARIANCE); } while (mine === theirs);
   const win = mine > theirs;
   const pot = amt * 2;
@@ -169,6 +207,7 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   await client.query('UPDATE characters SET race_at=$2 WHERE id=$1', [ch.id, cd]);
   if (winner.id !== ch.id) await client.query('UPDATE characters SET race_at=$2 WHERE id=$1', [winner.id, cd]);
   await bumpMastery(client, h, ch, 'wheels', 'race'); // THE TRADES — the challenger raced (the same cooldown throttles)
+  await logHeirloomWin(client, winner.account_id, win ? myExtra.isHeirloom : theirExtra.isHeirloom);
   if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) {
     await bumpWheel(client, winner.account_id);
     if (win) gainRespect(h, ch, 12);
@@ -208,8 +247,10 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (!their.pink_slip) throw new GameError('not_offered', "That car isn't up for pinks.");
   let mine: DomainValue, theirs: DomainValue;
   const nos = await spendNos(client, my, body?.nos); // the challenger may burn one nitrous charge on their own car
-  const mp = carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) + nos + handlingAdd(h.owned);
-  const tp = carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) + handlingAdd(h.victimOwned);
+  const myExtra = await driverAndPatinaBonus(client, ch.account_id, ch.id, my.id);
+  const theirExtra = await driverAndPatinaBonus(client, opponent.account_id, opponent.id, their.id);
+  const mp = carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) + nos + handlingAdd(h.owned) + myExtra.bonus;
+  const tp = carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) + handlingAdd(h.victimOwned) + theirExtra.bonus;
   do { mine = mp + rand(0, RACES.VARIANCE); theirs = tp + rand(0, RACES.VARIANCE); } while (mine === theirs);
   const win = mine > theirs;
   const winner = win ? ch : opponent, loser = win ? opponent : ch;
@@ -225,6 +266,7 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
     await bumpWheel(client, winner.account_id);
     if (win) gainRespect(h, ch, 12);
   }
+  await logHeirloomWin(client, winner.account_id, win ? myExtra.isHeirloom : theirExtra.isHeirloom);
   await bumpMastery(client, h, ch, 'wheels', 'race');
   await h.rngLog(client, ch.id, `race:pink:${their.id}`, mine, `${win ? 'win' : 'loss'}${nos ? ' +nos' : ''} for pinks (${mine} vs ${theirs})`);
   await h.notify(client, opponent.id, 'race_pink', { from: ch.name, theyWon: !win, car: wonCar.model_id, name: carOf(wonCar.model_id)?.name });
@@ -336,7 +378,7 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
   if (!g) return null;
   const pool = Number(g.pool);
   const entries = (await client.query(
-    'SELECT e.character_id, e.buyin, e.power, c.alive, c.name FROM grand_prix_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.gp_id=$1', [gpId])).rows;
+    'SELECT e.character_id, e.buyin, e.power, c.alive, c.name, c.account_id FROM grand_prix_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.gp_id=$1', [gpId])).rows;
   let deadBurn = 0;
   const live: DomainValue[] = [];
   for (const e of entries) {
@@ -354,7 +396,12 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
     await clearCurrent();
     return { grandPrix: gpId, refunded: live.length };
   }
-  const ranked = live.map((e: DomainValue) => ({ ...e, score: Number(e.power) + rand(0, RACES.VARIANCE) })).sort((a: DomainValue, b: DomainValue) => b.score - a.score);
+  const scored: DomainValue[] = [];
+  for (const e of live) {
+    const { bonus, isHeirloom } = await driverAndPatinaBonus(client, e.account_id, e.character_id, null);
+    scored.push({ ...e, isHeirloom, score: Number(e.power) + bonus + rand(0, RACES.VARIANCE) });
+  }
+  const ranked = scored.sort((a: DomainValue, b: DomainValue) => b.score - a.score);
   const livePool = pool - deadBurn;
   const rake = Math.floor(livePool * RACES.GP.RAKE_BPS / 10000);
   const net = livePool - rake;
@@ -385,10 +432,17 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
     await ledger(client, { currency: 'cash', amount: -totalTake, reason: 'race:gp:take', counterparty: gpId });
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(totalTake / 2)]); // half → the buyback, half burns
   }
+  const champ = ranked[0];
+  if (champ) {
+    if (champ.account_id) await bumpWheel(client, champ.account_id);
+    await client.query('UPDATE characters SET respect = respect + 25 WHERE id=$1', [champ.character_id]);
+    await logHeirloomWin(client, champ.account_id, Boolean(champ.isHeirloom));
+  }
   await client.query("UPDATE grand_prix SET status='resolved' WHERE id=$1", [gpId]);
   await clearCurrent();
   await rngLog(client, ranked[0].character_id, `race:gp:${gpId}`, ranked[0].score, `winner ${ranked[0].name} · ${ranked.length} runners · pool $${pool}`);
-  await recordEventResult(client, { kind: 'grandprix', icon: '🏁', headline: `${ranked[0].name} wins the Grand Prix (${ranked.length} cars)`, winnerName: ranked[0].name, pool, detail: { runners: ranked.length } });
+  const grid = ranked.slice(0, 5).map((e: DomainValue) => ({ name: e.name, score: Math.round(e.score) }));
+  await recordEventResult(client, { kind: 'grandprix', icon: '🏁', headline: `${ranked[0].name} wins the Grand Prix (${ranked.length} cars)`, winnerName: ranked[0].name, pool, detail: { runners: ranked.length, grid } });
   bus.emit('streets', { type: 'gp_result', winner: ranked[0].name, pool, runners: ranked.length });
   return { grandPrix: gpId, runners: ranked.length, pool, winner: ranked[0].name, take: totalTake };
 }

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, ledger, rngLog, notify, track, bus, npcTier } from './game.ts';
 import { bumpHonor } from './honor.ts';
 import { LAW, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
-         cityEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, usd } from './rules.ts';
+         cityLawEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { decayedScrutiny } from './business.ts';
 
@@ -27,7 +27,7 @@ function appliedFoundationTier(ch: CharacterRecord, h: ActionContext) {
 export function lawBoard(ch: CharacterRecord, h: DomainValue) {
   const acct = h.acct || {};
   const exposure = Number(ch.heat_exposure || 0);
-  const ev = cityEventOf(dayOf());
+  const ev = cityLawEventOf(dayOf());
   const indicted = !!ch.indicted_at;
   const foundationTier = appliedFoundationTier(ch, h); // THE FOUNDATION: the family charity softens the trial (freeload-gated)
   const ricoSeals = Number(acct.rico_seals || 0);

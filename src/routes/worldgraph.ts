@@ -15,6 +15,11 @@ import {
   salvageGarageCar,
   executeCraftRecipe,
   cityOpportunitiesBoard,
+  getHomeInterior,
+  activateHomeInterior,
+  updateHomeLayout,
+  hostHomeActivity,
+  solveHomeActivity,
 } from '../worldgraph.ts';
 
 export const WORLD_GRAPH_CAPABILITIES = Object.freeze({
@@ -120,4 +125,25 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       cityOpportunitiesBoard(client, ch, h.acct, h.owned)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.get('/v1/city/home/interior', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      getHomeInterior(client, ch)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/city/home/activate', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      activateHomeInterior(ch, { furnishings: req.body?.furnishings }, client)));
+
+  app.post('/v1/city/home/layout', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      updateHomeLayout(ch, { furnishings: req.body?.furnishings }, client)));
+
+  app.post('/v1/city/home/host', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      hostHomeActivity(ch, { puzzleId: req.body?.puzzleId }, client)));
+
+  app.post('/v1/city/home/activities/:activityId/solve', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      solveHomeActivity(ch, req.params.activityId, { answer: req.body?.answer }, client, h)));
 }

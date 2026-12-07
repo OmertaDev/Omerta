@@ -10,12 +10,20 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       if (!cid) throw new G.GameError('no_character', 'Create a character first.');
       return Heists.heistBoard(pool, cid);
     });
-    app.post('/v1/heists/plan', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+    app.post('/v1/heists/plan', { preHandler: auth }, async (req: DomainValue) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Heists.planHeist(ch, req.body?.job, {
           role: req.body?.role, businessId: req.body?.businessId, fence: req.body?.fence,
-          autoGoWhenReady: req.body?.autoGoWhenReady, commit: req.body?.commit,
-        }, client, h)));
+          openToAgents: req.body?.openToAgents, autoGoWhenReady: req.body?.autoGoWhenReady, commit: req.body?.commit,
+        }, client, h));
+      if (res?.openToAgents === true) {
+        await Syndicate.emitAgentWakeup(pool, {
+          topic: 'heist.open_to_agents',
+          payload: { heistId: res.id, job: res.job, name: res.name },
+        }, G.bus).catch(() => {});
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/join', { preHandler: auth }, async (req: DomainValue) => {
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Heists.joinHeist(ch, req.params.id, req.body?.role, client, h, { commit: req.body?.commit }));

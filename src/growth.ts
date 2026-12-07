@@ -71,7 +71,7 @@ export async function choosePath(ch: CharacterRecord, pathId: DomainValue, clien
   };
 }
 
-export async function respec(ch: CharacterRecord, alloc: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function respec(ch: CharacterRecord, alloc: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   const want: DomainRow = {};
   for (const s of ['muscle', 'cunning', 'speed']) {
     want[s] = Math.floor(Number(alloc?.[s]));
@@ -86,11 +86,25 @@ export async function respec(ch: CharacterRecord, alloc: DomainValue, client: Po
   const reshapeCool = coolLeft(new Date(ch.respec_at).getTime() + M8.RESPEC_CD_MS);
   if (reshapeCool)
     throw new GameError('cooldown', `You can redistribute your stats once a day. Try again in ${coolWait(reshapeCool)}.`, { cooldownSeconds: reshapeCool });
+  const useCash = (opts?.currency ?? alloc?.currency) === 'cash';
+  const cooldownSeconds = Math.round(M8.RESPEC_CD_MS / 1000);
+  if (useCash) {
+    const cashCost = 25000 + levelOf(Number(ch.respect)) * 1500;
+    if (Number(ch.cash) < cashCost)
+      throw new GameError('cash', `Redistributing stats in cash costs ${usd(cashCost)}.`);
+    ch.cash = Number(ch.cash) - cashCost;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashCost]);
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cashCost, reason: 'respec:cash' });
+    ch.respec_at = new Date();
+    ch.muscle = want.muscle; ch.cunning = want.cunning; ch.speed = want.speed;
+    await h.track(client, ch.account_id, 'respec', want);
+    return { ok: true, op: 'stat_respec_cash', stats: want, cashCost, cooldownSeconds };
+  }
   await spendOmr(client, h, M8.RESPEC_OMR, 'respec');
   ch.respec_at = new Date();
   ch.muscle = want.muscle; ch.cunning = want.cunning; ch.speed = want.speed;
   await h.track(client, ch.account_id, 'respec', want);
-  return { ok: true, stats: want, omr: M8.RESPEC_OMR, cooldownSeconds: Math.round(M8.RESPEC_CD_MS / 1000) };
+  return { ok: true, stats: want, omr: M8.RESPEC_OMR, cooldownSeconds };
 }
 
 // ── THE DAILY SCORE (§5.1): 8h cooldown, level-scaled faucet ──
@@ -138,10 +152,11 @@ export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owne
   const missing = Object.entries(mission.req)
     .map(([k, v]: DomainValue) => ({ k, need: v, got: have(k) }))
     .filter((s: DomainValue) => s.got < s.need);
+  const lvl = levelOf(Number(ch.respect));
   const isInitiation = !opts.isAgent && FIRST_SESSION_GRACE.INITIATION_MISSION_IDS.includes(mission.id);
   const cooldownMs = process.env.MISSION_CD_MS !== undefined
     ? Number(process.env.MISSION_CD_MS)
-    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : PACING.MISSION_CD_MS);
+    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : (lvl <= 10 ? 5 * 60 * 1000 : PACING.MISSION_CD_MS));
   const cooldownSeconds = cooldownMs > 0 ? coolLeft(ch.mission_at) : 0;
   return { available: missing.length === 0 && !cooldownSeconds, missing, cooldownSeconds, cooldownMs };
 }
@@ -276,6 +291,43 @@ export async function claimDaily(ch: CharacterRecord, jobId: DomainValue, client
     ...(all ? { energyRefilled: true } : {}),
     ...(all || outOfReach ? {} : { remaining: unclaimed.length, allBonus: { cash: 500 * lvl, rep: 15 * lvl, omr: M4.DAILY_ALL_OMR } }),
     ...(outOfReach && !all ? { envelopeOutOfReach: true } : {}) };
+}
+
+const HIGH_FRICTION_DAILY_KINDS = new Set(['cook', 'deal', 'jump', 'tribute']);
+
+export async function rerollDaily(ch: CharacterRecord, jobId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No street legwork from lockup.');
+  const lvl = levelOf(Number(ch.respect));
+  if (lvl > 12) throw new GameError('level', 'Rookie daily contract substitution is only available up to level 12.');
+  const day = dayOf();
+  const board = dailyJobsOf(day);
+  const job = board.find((j: DomainValue) => j.id === jobId);
+  if (!job) throw new GameError('bad_job', "That contract isn't on today's board.");
+  const jobKind = String(job.k || '');
+  const jobKey = String(job.id || '');
+  if (!HIGH_FRICTION_DAILY_KINDS.has(jobKind) && !/^(cook|deal|jump|tribute)/.test(jobKey))
+    throw new GameError('not_swappable', 'Only high-friction contracts (cook, deal, jump, or tribute) can be substituted.');
+  const row = (await client.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2 FOR UPDATE', [ch.id, day])).rows[0];
+  const counters = row ? JSON.parse(row.counters) : {};
+  const localClaimed = row ? JSON.parse(row.claimed) : [];
+  const accountRows = await accountDailyClaimRows(client, ch.account_id, day, 'daily');
+  const claimed = resolvedBoundedClaimIds(board.map((j: DomainValue) => j.id), localClaimed, accountRows);
+  if (claimed.has(job.id)) throw new GameError('claimed', 'Already paid out.');
+  const goal = Number(job.n);
+  if (Number(counters[jobKind] || 0) >= goal)
+    throw new GameError('already_done', 'That contract is already satisfied — collect it.');
+  if (Number(ch.energy) < 5) throw new GameError('energy', 'Substitute street legwork takes 5 energy.');
+  if (!await takeAccountDailyClaim(client, ch.account_id, day, 'daily_reroll', 'swap'))
+    throw new GameError('daily_cap', 'You can only substitute one daily contract per day.');
+  ch.energy = Number(ch.energy) - 5;
+  counters[jobKind] = goal;
+  if (row) {
+    await client.query('UPDATE daily_progress SET counters=$3 WHERE character_id=$1 AND day=$2', [ch.id, day, JSON.stringify(counters)]);
+  } else {
+    await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed) VALUES ($1,$2,$3,$4)', [ch.id, day, JSON.stringify(counters), '[]']);
+  }
+  if (h.owned?.work?.dailyCounters) h.owned.work.dailyCounters[jobKind] = goal;
+  return { ok: true, op: 'daily_reroll', jobId: job.id, kind: jobKind, goal, progress: goal, energySpent: 5 };
 }
 
 // ── FIRST WEEK — GRASSROOTS (§5.1, §4). Server-checked; social tasks verify

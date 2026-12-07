@@ -5,7 +5,7 @@ import { GameError, bus, bumpMastery, gainRespect, withCharacter } from './game.
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
          HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN,
-         CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, usd, businessOf , coolLeft, coolWait } from './rules.ts';
+         CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, usd, businessOf, coolLeft, coolWait, crewRankOf } from './rules.ts';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
 import { wearItemDurability } from './items.ts';
@@ -90,9 +90,20 @@ export async function maybeAutoExecuteHeist(pool: DbPool, heistId: DomainValue) 
   )).rows[0];
   if (!row || !row.auto_go || !row.account_id) return null;
   try {
-    return await withCharacter(pool, row.account_id, (leaderCh: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      executeHeist(leaderCh, heistId, client, h),
-    );
+    return await withCharacter(pool, row.account_id, async (leaderCh: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const res: DomainValue = await executeHeist(leaderCh, heistId, client, h);
+      if (res?.ok) {
+        await h.notify(client, leaderCh.id, 'heist_auto_done', {
+          job: res.name || res.job,
+          score: Boolean(res.score),
+          blown: Boolean(res.blown),
+          share: Number(res.share || 0),
+          hot: Number(res.hot || 0),
+          jailSeconds: Number(res.jailSeconds || 0),
+        });
+      }
+      return res;
+    });
   } catch {
     return null;
   }
@@ -100,8 +111,22 @@ export async function maybeAutoExecuteHeist(pool: DbPool, heistId: DomainValue) 
 
 // PLAN — the leader picks the job and fronts the stake (tools & bribes; sunk once you go).
 // Step two: `role` claims the leader's seat; the INSIDE JOB takes a `businessId` mark.
-export async function planHeist(ch: CharacterRecord, jobId: DomainValue, opts: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const { role: wantRole, businessId, fence, autoGoWhenReady, commit } = opts || {};
+export async function planHeist(
+  ch: CharacterRecord,
+  jobId: DomainValue,
+  optsOrTarget: DomainValue,
+  clientOrRole: DomainValue,
+  hOrClient: DomainValue,
+  maybeH?: DomainValue,
+  maybeOpts: DomainValue = {},
+) {
+  const positional = typeof hOrClient?.query === 'function';
+  const client: PoolClientLike = positional ? hOrClient : clientOrRole;
+  const h: ActionContext = positional ? maybeH : hOrClient;
+  const opts = positional
+    ? { ...(maybeOpts || {}), businessId: optsOrTarget ?? maybeOpts?.businessId, role: clientOrRole ?? maybeOpts?.role }
+    : (optsOrTarget || {});
+  const { role: wantRole, businessId, fence, autoGoWhenReady, commit, openToAgents } = opts;
   const job = heistJobOf(jobId);
   if (!job) throw new GameError('bad_job', 'No such job on the books.');
   gateJoiner(ch, job, await pulledOf(client, ch.account_id));
@@ -117,11 +142,15 @@ export async function planHeist(ch: CharacterRecord, jobId: DomainValue, opts: D
   }
   const role = pickRole(job, wantRole, []);
   const fenced = !!fence && !job.rateBps;
+  const openAgents = Boolean(openToAgents) && !job.rateBps;
   const autoGo = Boolean(autoGoWhenReady);
   const committedUntil = (commit || autoGo) ? new Date(Date.now() + HEIST_PLAN_TTL_MS) : null;
   ch.cash = Number(ch.cash) - job.stake;
   const id = uid();
-  await client.query('INSERT INTO crew_heists (id, job, leader_character, target_business, fenced) VALUES ($1,$2,$3,$4,$5)', [id, job.id, ch.id, target, fenced]);
+  await client.query(
+    'INSERT INTO crew_heists (id, job, leader_character, target_business, fenced, open_to_agents) VALUES ($1,$2,$3,$4,$5,$6)',
+    [id, job.id, ch.id, target, fenced, openAgents],
+  );
   await client.query(
     'INSERT INTO crew_heist_members (heist_id, character_id, role, committed_until) VALUES ($1,$2,$3,$4)',
     [id, ch.id, role, committedUntil],
@@ -130,8 +159,8 @@ export async function planHeist(ch: CharacterRecord, jobId: DomainValue, opts: D
     await client.query('INSERT INTO heist_automation (heist_id, auto_go, ready_since) VALUES ($1, true, NULL)', [id]);
   }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -job.stake, reason: 'heist:crew:stake' });
-  await h.track(client, ch.account_id, 'heist_plan', { job: job.id, autoGo });
-  return { ok: true, op: 'heist', id, job: job.id, name: job.name, role, crewNeeded: job.crew - 1, stake: job.stake, fenced, autoGoWhenReady: autoGo, ...(committedUntil ? { committed: true } : {}) };
+  await h.track(client, ch.account_id, 'heist_plan', { job: job.id, autoGo, openToAgents: openAgents });
+  return { ok: true, op: 'heist', id, job: job.id, name: job.name, role, crewNeeded: job.crew - 1, stake: job.stake, fenced, openToAgents: openAgents, autoGoWhenReady: autoGo, ...(committedUntil ? { committed: true } : {}) };
 }
 
 // JOIN — off the open board; the job's gates apply to every member. `role` picks your seat.
@@ -533,8 +562,49 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     }
   }
   const crewPactBonus = crewPactSynergy ? 0.04 : 0;
+  const leaderMember = crewRows.find((m: DomainValue) => m.id === row.leader_character) || ch;
+  const leaderAcct = leaderMember?.account_id || ch.account_id;
+  const maxCrewObjectives = Number((await client.query(
+    'SELECT COALESCE(MAX(cr.objectives_total), 0) m FROM crew_members cm JOIN crews cr ON cr.id = cm.crew_id WHERE cm.account_id = $1',
+    [leaderAcct],
+  )).rows[0]?.m || 0);
+  const crewRankBonus = Number(crewRankOf(maxCrewObjectives)?.heistBonus || 0);
+  let vouchBonus = 0;
+  const mateAccts = [...new Set(realCrew.map((m: DomainValue) => m.account_id).filter((a: DomainValue) => a && a !== leaderAcct))];
+  for (const mateAcct of mateAccts) {
+    const vPair = (await client.query(
+      `SELECT COUNT(*) n FROM vouches
+        WHERE (voucher_account = $1 AND target_account = $2)
+           OR (voucher_account = $2 AND target_account = $1)`,
+      [leaderAcct, mateAcct],
+    )).rows[0];
+    if (Number(vPair?.n || 0) >= 2) {
+      vouchBonus = 0.04;
+      break;
+    }
+  }
+  let homePrepBonus = 0;
+  const nowTs = new Date();
+  for (const m of realCrew) {
+    const prepRow = (await client.query(
+      'SELECT 1 FROM city_home_prep_buffs WHERE character_id = $1 AND expires_at > $2 LIMIT 1',
+      [m.id, nowTs],
+    )).rows[0];
+    if (prepRow) {
+      homePrepBonus = 0.05;
+      break;
+    }
+  }
+  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus;
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
-    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + crewPactBonus));
+    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + totalSynergyBonus));
+  const breakdown = {
+    chancePct: Math.round(p * 1000) / 10,
+    avgRoleStat: Math.round(avgRoleStat),
+    caseBonusPct: Math.round(caseBonus * 100),
+    lockToolPct: Math.round(lockToolBonus * 100),
+    crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus) * 100),
+  };
   const roll = Math.random();
   await h.rngLog(client, ch.id, `heist:${job.id}`, roll, `${roll < p ? 'score' : 'bust'} (P ${p.toFixed(3)}, crew ${crewRows.length}${caseBonus ? `, cased +${caseBonus.toFixed(2)}` : ''})`);
   if (biz) await client.query('UPDATE businesses SET inside_at=now() WHERE id=$1', [biz.id]);
@@ -602,7 +672,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     }
     await h.track(client, ch.account_id, 'heist_score', { job: job.id, pot, crew: crewRows.length, hot, deputyTrigger });
     bus.emit('streets', { type: 'heist_score', job: job.name, pot, crew: crewRows.length });
-    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep, ...(deputyTrigger ? { deputyTriggered: true } : {}), ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}) };
+    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep, breakdown, ...(deputyTrigger ? { deputyTriggered: true } : {}), ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}) };
   }
 
   const jailTo = new Date(Date.now() + job.jailS * 1000);
@@ -619,7 +689,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   }
   if (biz) await h.notify(client, biz.character_id, 'inside_job_failed', { kind: biz.kind, kindName: businessOf(biz.kind)?.name || biz.kind });
   bus.emit('streets', { type: 'heist_bust', job: job.name, crew: crewRows.length });
-  return { ok: true, score: false, job: job.id, name: job.name, jailSeconds: job.jailS };
+  return { ok: true, score: false, job: job.id, name: job.name, jailSeconds: job.jailS, breakdown };
 }
 
 export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
@@ -770,13 +840,18 @@ export async function sweepStaleHeists(pool: DbPool) {
             "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE character_id=$1 AND currency='cash' AND reason='heist:standin' AND counterparty=$2",
             [s.leader_character, s.id],
           )).rows[0]?.s || 0);
-          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [s.leader_character, job.stake + standinPaid]);
+          const refunded = job.stake + standinPaid;
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [s.leader_character, refunded]);
           await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
             [uid(), s.leader_character, 'cash', job.stake, 'heist:crew:stake']);
           if (standinPaid > 0) {
             await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
               [uid(), s.leader_character, 'cash', standinPaid, 'heist:standin', s.id]);
           }
+          await client.query(
+            'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
+            [uid(), s.leader_character, 'heist_expired', JSON.stringify({ id: s.id, job: job.id, name: job.name, refunded })],
+          );
         } // a dead leader's stake stays sunk — no corpse refunds
         await client.query("UPDATE crew_heists SET status='abandoned' WHERE id=$1", [s.id]);
         await client.query('DELETE FROM crew_heist_members WHERE heist_id=$1', [s.id]);

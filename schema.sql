@@ -5320,3 +5320,92 @@ CREATE TABLE IF NOT EXISTS bounty_immunities (
   until TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (target_character, poster_key)
 );
+
+-- Wave 9: P2P Credit Integrity, War Bonds, Consignment, Anti-Monopoly Turf, Venues, Dynasty & City 1.5 Home Prep
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS welsher_debt BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS welsher_lender TEXT;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS diner_day INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS diner_used INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS second_wind_day INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE boats ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE account_gear ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE market_listings ADD COLUMN IF NOT EXISTS boat_id TEXT;
+
+ALTER TABLE market_listings ADD COLUMN IF NOT EXISTS gun_id TEXT;
+
+ALTER TABLE auction_consignments ADD COLUMN IF NOT EXISTS gear_id TEXT;
+
+ALTER TABLE racers ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE racers ADD COLUMN IF NOT EXISTS stud_fee BIGINT;
+
+ALTER TABLE racers ADD COLUMN IF NOT EXISTS stud_at TIMESTAMPTZ;
+
+ALTER TABLE speakeasies ADD COLUMN IF NOT EXISTS cellar_units INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE dynasty_heirlooms ADD COLUMN IF NOT EXISTS inscription TEXT;
+
+ALTER TABLE dynasty_heirlooms ADD COLUMN IF NOT EXISTS generations_held INTEGER NOT NULL DEFAULT 1;
+
+ALTER TABLE dynasty_heirlooms ADD COLUMN IF NOT EXISTS kills_logged INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE dynasty_heirlooms ADD COLUMN IF NOT EXISTS wins_logged INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS bloodline_doctrine TEXT;
+
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS retired_elders INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE vendettas ADD COLUMN IF NOT EXISTS concealed BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE crews ADD COLUMN IF NOT EXISTS objectives_total INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE crews ADD COLUMN IF NOT EXISTS pivot_week INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE crews ADD COLUMN IF NOT EXISTS pivoted_kind TEXT;
+
+CREATE TABLE IF NOT EXISTS gang_war_bonds (
+  id TEXT PRIMARY KEY,
+  gang_id TEXT NOT NULL,
+  holder_character TEXT,
+  holder_account TEXT,
+  principal BIGINT NOT NULL,
+  repay_cap BIGINT NOT NULL,
+  repaid BIGINT NOT NULL DEFAULT 0,
+  rev_share_bps INTEGER NOT NULL DEFAULT 1500,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  funded_at TIMESTAMPTZ,
+  settled_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS turf_contest_contributions (
+  district_id TEXT NOT NULL,
+  lead_gang_id TEXT NOT NULL,
+  contributor_gang_id TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (district_id, lead_gang_id, contributor_gang_id)
+);
+
+CREATE TABLE IF NOT EXISTS account_collection_claims (
+  account_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  tier INTEGER NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, category, tier)
+);
+
+CREATE TABLE IF NOT EXISTS city_home_prep_buffs (
+  character_id TEXT PRIMARY KEY,
+  activity_id TEXT NOT NULL,
+  puzzle_id TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

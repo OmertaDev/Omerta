@@ -8,6 +8,7 @@ import * as W from './growth.ts';
 import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
 import * as Career from './career.ts';
+import * as Casino from './casino.ts';
 import * as Convoy from './convoy.ts';
 import * as Crew from './crew.ts';
 import * as Heists from './heists.ts';
@@ -19,11 +20,13 @@ import * as Races from './races.ts';
 import * as S from './social/defense.ts';
 import * as Skills from './skills.ts';
 import * as Speakeasy from './speakeasy.ts';
+import * as Stable from './stable.ts';
 import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
 import { agentTurn } from './agentturn.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
-import { BOXING, DISTRICTS, LOAN, SPEAKEASY, carVal, dayOf, jailed, levelOf, loanOwed, safeHoused } from './rules.ts';
+import { residentBetMainEvent, spawnResident } from './population.ts';
+import { BOXING, CASINO, DISTRICTS, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carVal, dayOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -353,8 +356,9 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
         [chRow.id],
       )).rows[0];
       if (guardRow) {
+        const bgOpts = cash >= 35000 ? { hazardBonus: 3000 } : {};
         const hired = await G.withTwoCharacters(pool, accountId, guardRow.id, (ch: CharacterRecord, guard: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-          S.hireBodyguard(ch, guard, client, h), { meet: false }).catch(() => null);
+          S.hireBodyguard(ch, guard, client, h, bgOpts), { meet: false }).catch(() => null);
         if (hired?.ok) { filled++; continue; }
       }
     }
@@ -426,8 +430,309 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
   return filled;
 }
 
-export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue = {}) {
-  if ((process.env.POPULATION_OFF || 'off') === 'on') return { acted: 0, actions: {} };
+async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue[]) {
+  let seededCount = 0;
+  const nowDate = new Date();
+
+  // 1. Open B2B stock_any supply order if none open
+  const openB2b = Number((await pool.query(
+    "SELECT COUNT(*) n FROM business_b2b_orders WHERE status = 'open'",
+  )).rows[0]?.n || 0);
+  if (openB2b === 0) {
+    const sortedAccounts = [...accountIds];
+    const withFront = (await pool.query(
+      `SELECT DISTINCT c.account_id
+         FROM businesses b
+         JOIN characters c ON c.id = b.character_id AND c.alive`,
+    )).rows.map((r: DomainValue) => String(r.account_id));
+    sortedAccounts.sort((a: DomainValue, b: DomainValue) =>
+      (withFront.includes(String(b)) ? 1 : 0) - (withFront.includes(String(a)) ? 1 : 0));
+    for (const accountId of sortedAccounts) {
+      const posted = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (Number(ch.cash) < 25000 || jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
+        const stillZero = Number((await client.query(
+          "SELECT COUNT(*) n FROM business_b2b_orders WHERE status = 'open'",
+        )).rows[0]?.n || 0) === 0;
+        if (!stillZero) return false;
+        const hForB2b: ActionContext = (h.owned?.businesses || []).length > 0
+          ? h
+          : { ...h, owned: { ...h.owned, businesses: [{ id: 'house-depot' }] } };
+        await Business.postB2bOrder(ch, { itemKind: 'stock_any', qty: 5, price: 4500, district: ch.loc }, client, hForB2b);
+        return true;
+      }).catch(() => false);
+      if (posted) {
+        seededCount++;
+        break;
+      }
+    }
+  }
+
+  // 2. Open Crew Heist (open_to_agents = true, 'payroll') if none open
+  const openAgentHeists = Number((await pool.query(
+    "SELECT COUNT(*) n FROM crew_heists WHERE status = 'planning' AND open_to_agents = true",
+  )).rows[0]?.n || 0);
+  if (openAgentHeists === 0) {
+    for (const accountId of accountIds) {
+      const planned = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (levelOf(Number(ch.respect)) < 9 || Number(ch.cash) < 25000) return false;
+        if (jailed(ch) || hospitalized(ch) || safeHoused(ch)) return false;
+        const stillZero = Number((await client.query(
+          "SELECT COUNT(*) n FROM crew_heists WHERE status = 'planning' AND open_to_agents = true",
+        )).rows[0]?.n || 0) === 0;
+        if (!stillZero) return false;
+        await Heists.planHeist(ch, 'payroll', { openToAgents: true, autoGoWhenReady: true, commit: true }, client, h);
+        return true;
+      }).catch(() => false);
+      if (planned) {
+        seededCount++;
+        break;
+      }
+    }
+  }
+
+  // 3. Two-sided parimutuel War Book action on open war_book_pools with < 2 sides bet
+  const openPools = (await pool.query(
+    "SELECT id, side_a, side_b FROM war_book_pools WHERE status = 'open' AND closes_at > $1 ORDER BY closes_at ASC LIMIT 3",
+    [nowDate],
+  )).rows;
+  for (const wp of openPools) {
+    const betRows = (await pool.query(
+      'SELECT side, account_id FROM war_book_bets WHERE pool_id = $1',
+      [wp.id],
+    )).rows;
+    const coveredSides = new Set(betRows.map((b: DomainValue) => String(b.side)));
+    if (coveredSides.size >= 2) continue;
+    const missingSides = [String(wp.side_a), String(wp.side_b)].filter((s: string) => !coveredSides.has(s));
+    for (const wantSide of missingSides) {
+      for (const accountId of accountIds) {
+        const hasOpp = betRows.some((b: DomainValue) => String(b.account_id) === String(accountId) && String(b.side) !== wantSide);
+        if (hasOpp) continue;
+        const placed = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+          if (Number(ch.cash) < 10000 || jailed(ch)) return false;
+          const betAmt = Math.min(2500, Math.max(CASINO.MIN_BET, 2500));
+          await Casino.placeWarBookBet(ch, wp.id, wantSide, betAmt, client, h);
+          return true;
+        }).catch(() => false);
+        if (placed) {
+          betRows.push({ side: wantSide, account_id: accountId });
+          coveredSides.add(wantSide);
+          seededCount++;
+          break;
+        }
+      }
+    }
+  }
+
+  return seededCount;
+}
+
+export async function runMarqueePromoter(
+  pool: DbPool,
+  { force = false, settleOnly = false, slotOverride = null }: DomainValue = {},
+) {
+  const boxing = await Boxing.sweepMainEvents(pool);
+  const poker = await Casino.sweepTournaments(pool);
+  const futurity = await Casino.sweepFuturity(pool);
+  const grandPrix = await Races.sweepGrandPrix(pool);
+  const stakes = await Stable.sweepStakes(pool);
+  const settled = {
+    boxing: Number(boxing?.resolved || 0),
+    poker: Number(poker?.resolved || 0),
+    futurity: Number(futurity?.resolved || 0),
+    grandPrix: Number(grandPrix?.resolved || 0),
+    stakes: Number(stakes?.resolved || 0),
+  };
+  if (settleOnly || (!force && (process.env.POPULATION_OFF || 'off') === 'on')) {
+    return { settled, promoted: null, entrantsFilled: 0 };
+  }
+
+  const nowDate = new Date();
+  const minCashFloor = Math.max(RACES.GP.BUYIN, CASINO.TOURNEY.BUYIN, STABLE.STAKES.BUYIN, BOXING.BET_MIN) * 3;
+  const solventNpcs = Number((await pool.query(
+    `SELECT COUNT(*) n FROM characters
+      WHERE alive AND is_npc AND cash >= $1
+        AND (jail_until IS NULL OR jail_until < $2)
+        AND (hosp_until IS NULL OR hosp_until < $2)
+        AND (safe_until IS NULL OR safe_until < $2)`,
+    [minCashFloor, nowDate],
+  )).rows[0]?.n || 0);
+  if (solventNpcs < 3) {
+    const bossBand = POPULATION.BANDS.find((b: DomainValue) => b.id === 'boss')
+      || POPULATION.BANDS.find((b: DomainValue) => b.id === 'capo');
+    const need = 3 - solventNpcs;
+    for (let i = 0; i < need; i++) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await spawnResident(client, {
+          ...(bossBand ? { band: bossBand } : {}),
+          marks: { car: true, fighter: true, racer: true },
+        });
+        await client.query('COMMIT');
+      } catch {
+        await client.query('ROLLBACK').catch(() => {});
+      } finally {
+        client.release();
+      }
+    }
+  }
+
+  const hasGp = Boolean((await pool.query("SELECT 1 FROM grand_prix WHERE status='open' AND resolves_at > $1 LIMIT 1", [nowDate])).rows[0]);
+  const hasBoxing = Boolean((await pool.query("SELECT 1 FROM boxing_bouts WHERE status='booked' AND resolves_at > $1 LIMIT 1", [nowDate])).rows[0]);
+  const hasPoker = Boolean((await pool.query("SELECT 1 FROM poker_tournaments WHERE status='open' AND resolves_at > $1 LIMIT 1", [nowDate])).rows[0]);
+  const hasStakes = Boolean((await pool.query("SELECT 1 FROM stakes_races WHERE status='open' AND resolves_at > $1 LIMIT 1", [nowDate])).rows[0]);
+
+  let promoted: string | null = null;
+  if (!hasGp && !hasBoxing && !hasPoker && !hasStakes) {
+    const slot = slotOverride !== null && slotOverride !== undefined
+      ? Number(slotOverride)
+      : Math.floor(nowDate.getUTCMinutes() / 15);
+    const rotation = slot === 0
+      ? ['grandprix', 'boxing', 'poker', 'stakes']
+      : slot === 1
+      ? ['boxing', 'poker', 'grandprix', 'stakes']
+      : slot === 2
+      ? ['poker', 'grandprix', 'boxing', 'stakes']
+      : ['stakes', 'poker', 'grandprix', 'boxing'];
+
+    for (const kind of rotation) {
+      if (promoted) break;
+      if (kind === 'grandprix') {
+        const driver = (await pool.query(
+          `SELECT c.account_id, cr.id AS car_id, c.respect
+             FROM characters c
+             JOIN cars cr ON cr.character_id = c.id
+            WHERE c.alive AND c.is_npc
+              AND c.cash >= $1
+              AND NOT cr.listed AND NOT cr.pledged AND NOT cr.minted_onchain
+              AND (c.jail_until IS NULL OR c.jail_until < $2)
+              AND (c.hosp_until IS NULL OR c.hosp_until < $2)
+            ORDER BY c.cash DESC, c.id ASC LIMIT 10`,
+          [RACES.GP.BUYIN * 2, nowDate],
+        )).rows.find((r: DomainValue) => levelOf(Number(r.respect || 0)) >= RACES.GP.MIN_LEVEL);
+        if (driver) {
+          const opened = await G.withCharacter(pool, driver.account_id, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            Races.enterGrandPrix(ch, driver.car_id, client, h)).catch(() => null);
+          if (opened?.ok) promoted = 'grandprix';
+        }
+      } else if (kind === 'boxing') {
+        const fighters = (await pool.query(
+          `SELECT f.id AS fighter_id, c.id AS char_id, c.account_id, gm.gang_id
+             FROM fighters f
+             JOIN characters c ON c.id = f.character_id
+             LEFT JOIN gang_members gm ON gm.character_id = c.id
+            WHERE c.alive AND c.is_npc
+              AND f.bout_limit IS NOT NULL
+              AND (f.injured_until IS NULL OR f.injured_until < $1)
+              AND (f.booked_until IS NULL OR f.booked_until < $1)
+              AND (f.exhib_at IS NULL OR f.exhib_at < $2)
+              AND (c.jail_until IS NULL OR c.jail_until < $1)
+              AND (c.hosp_until IS NULL OR c.hosp_until < $1)
+            ORDER BY c.cash DESC, f.id ASC LIMIT 8`,
+          [nowDate, new Date(nowDate.getTime() - 2 * 3600 * 1000)],
+        )).rows;
+        if (fighters.length >= 2) {
+          const a = fighters[0];
+          const b = fighters.find((x: DomainValue) => x.char_id !== a.char_id && (!a.gang_id || x.gang_id !== a.gang_id));
+          if (b) {
+            const booked = await G.withTwoCharacters(
+              pool,
+              a.account_id,
+              b.char_id,
+              (ch: CharacterRecord, opp: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+                Boxing.announceMainEvent(ch, opp, { myFighter: a.fighter_id, theirFighter: b.fighter_id }, client, h),
+              { meet: false },
+            ).catch(() => null);
+            if (booked?.ok) promoted = 'boxing';
+          }
+        }
+      } else if (kind === 'poker') {
+        const player = (await pool.query(
+          `SELECT id, account_id, loc FROM characters
+            WHERE alive AND is_npc AND cash >= $1
+              AND (jail_until IS NULL OR jail_until < $2)
+              AND (hosp_until IS NULL OR hosp_until < $2)
+            ORDER BY (CASE WHEN loc = $3 THEN 0 ELSE 1 END), cash DESC, id ASC
+            LIMIT 1`,
+          [CASINO.TOURNEY.BUYIN * 2, nowDate, CASINO.DISTRICT],
+        )).rows[0];
+        if (player) {
+          if (player.loc !== CASINO.DISTRICT) {
+            await pool.query('UPDATE characters SET loc = $2 WHERE id = $1', [player.id, CASINO.DISTRICT]);
+          }
+          const opened = await G.withCharacter(pool, player.account_id, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            Casino.enterTournament(ch, client, h)).catch(() => null);
+          if (opened?.ok) promoted = 'poker';
+        }
+      } else if (kind === 'stakes') {
+        const owner = (await pool.query(
+          `SELECT c.account_id, rc.id AS racer_id
+             FROM characters c
+             JOIN racers rc ON rc.character_id = c.id
+            WHERE c.alive AND c.is_npc AND c.cash >= $1
+              AND (rc.injured_until IS NULL OR rc.injured_until < $2)
+              AND (c.jail_until IS NULL OR c.jail_until < $2)
+              AND (c.hosp_until IS NULL OR c.hosp_until < $2)
+            ORDER BY c.cash DESC, rc.id ASC LIMIT 1`,
+          [STABLE.STAKES.BUYIN * 2, nowDate],
+        )).rows[0];
+        if (owner) {
+          const opened = await G.withCharacter(pool, owner.account_id, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            Stable.enterStakes(ch, owner.racer_id, client, h)).catch(() => null);
+          if (opened?.ok) promoted = 'stakes';
+        }
+      }
+    }
+  }
+
+  // Fill live marquee fields using §10.4-ledgered resident helpers (characters FOR UPDATE -> *_state -> event row)
+  let entrantsFilled = 0;
+  const livePokerNow = Boolean((await pool.query("SELECT 1 FROM poker_tournaments WHERE status='open' AND resolves_at > $1 LIMIT 1", [new Date()])).rows[0]);
+  const fillPool = (await pool.query(
+    `SELECT id FROM characters
+      WHERE alive AND is_npc AND cash >= $1
+        AND (jail_until IS NULL OR jail_until < $2)
+        AND (hosp_until IS NULL OR hosp_until < $2)
+        AND (safe_until IS NULL OR safe_until < $2)
+      ORDER BY cash DESC, id ASC LIMIT 6`,
+    [Math.max(RACES.GP.BUYIN, CASINO.TOURNEY.BUYIN, STABLE.STAKES.BUYIN, BOXING.BET_MIN) * 2, new Date()],
+  )).rows;
+
+  for (const cand of fillPool) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const liveNpc = (await client.query(
+        'SELECT id, cash, loc FROM characters WHERE id = $1 AND alive AND is_npc FOR UPDATE',
+        [cand.id],
+      )).rows[0];
+      if (!liveNpc) {
+        await client.query('COMMIT');
+        continue;
+      }
+      if (livePokerNow && liveNpc.loc !== CASINO.DISTRICT) {
+        await client.query('UPDATE characters SET loc = $2 WHERE id = $1', [liveNpc.id, CASINO.DISTRICT]);
+        liveNpc.loc = CASINO.DISTRICT;
+      }
+      let joined: DomainValue = null;
+      for (const helper of [Races.residentEnterGrandPrix, Casino.residentEnterTournament, Stable.residentEnterStakes, residentBetMainEvent]) {
+        joined = await helper(client, liveNpc);
+        if (joined) break;
+      }
+      await client.query('COMMIT');
+      if (joined) entrantsFilled++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+
+  return { settled, promoted, entrantsFilled };
+}
+
+export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false }: DomainValue = {}) {
+  if (!force && (process.env.POPULATION_OFF || 'off') === 'on') return { acted: 0, actions: {} };
   const accountIds: DomainValue[] = [];
   for (const spec of HOUSE_ROSTER) {
     accountIds.push(await ensureOneHouseAgent(pool, spec));
@@ -525,6 +830,11 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2 }: DomainValue
       }
     } catch {
     }
+  }
+  const floorSeeded = await ensureHouseAgentBoardFloors(pool, accountIds);
+  if (floorSeeded > 0) {
+    out.acted += floorSeeded;
+    out.actions.board_liquidity = (out.actions.board_liquidity || 0) + floorSeeded;
   }
   return out;
 }

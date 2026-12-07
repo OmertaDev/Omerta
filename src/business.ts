@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
 import { bumpHonor } from './honor.ts';
@@ -15,6 +15,8 @@ import { activeDistrictRacketAura } from './territory.ts';
 import { activeDynastyConsigliereOf, marriedPartnerAccount } from './dynasty.ts';
 import { recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
+import { serviceGangWarBonds } from './social/gangs.ts';
+import { garnishWelsherDebt } from './loans.ts';
 import { grantMaterial, mintItem } from './items.ts';
 
 const uid = () => crypto.randomUUID();
@@ -196,6 +198,7 @@ async function settleDistrictProtectionPads(
         if (upd.rowCount) {
           ch.cash = Number(ch.cash) - pad;
           await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pad, reason: 'protection:pad', counterparty: holderGang });
+          await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch);
           protectionPaid += pad;
         }
       }
@@ -311,9 +314,12 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
     }
   }
   let protectionPaid = 0;
+  let garnished = 0;
   if (total > 0) {
     total = await creditFrontIncome(ch, total, client, h);
     protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h);
+    garnished = await garnishWelsherDebt(client, ch, total, h.ledger);
+    if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
   }
   if (rakeback > 0) {
     ch.cash = Number(ch.cash) + rakeback;
@@ -324,7 +330,8 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
   return { ok: true, collect: 'business', collected: total, businesses: rows.length,
     ...(rakeback > 0 ? { rakeback } : {}), ...(raids.length ? { raids } : {}),
     ...(cold ? { cold } : {}), ...(padPaid > 0 ? { padPaid } : {}),
-    ...(protectionPaid > 0 ? { protectionPaid } : {}) };
+    ...(protectionPaid > 0 ? { protectionPaid } : {}),
+    ...(garnished > 0 ? { garnished } : {}) };
 }
 
 export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue) {
@@ -353,12 +360,23 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
     }
   }
   let protectionPaid = 0;
+  let garnished = 0;
   if (total > 0) {
     total = await creditFrontIncome(ch, total, client, h);
     protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h);
+    garnished = await garnishWelsherDebt(client, ch, total, h.ledger);
+    if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
   }
   h.owned.businesses = await businessesOf(client, ch.id);
-  return { collected: total, skippedHot, cold, padPaid, raids, ...(protectionPaid > 0 ? { protectionPaid } : {}) };
+  return {
+    collected: total,
+    skippedHot,
+    cold,
+    padPaid,
+    raids,
+    ...(protectionPaid > 0 ? { protectionPaid } : {}),
+    ...(garnished > 0 ? { garnished } : {}),
+  };
 }
 
 async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
@@ -388,6 +406,9 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
     const aura = await activeDistrictRacketAura(client, gangId, ch.loc);
     mult *= aura.upkeepMult;
   }
+  const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
+  const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
+  mult *= docUpkeepMult;
   return mult;
 }
 

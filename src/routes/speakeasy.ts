@@ -18,6 +18,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Speakeasy.nameSpeakeasy(ch, req.body?.name, client, h)));
     app.post('/v1/speakeasy/:districtId/bottle', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Speakeasy.bottleService(ch, req.params.districtId, req.body?.bottle, client, h)));
+    app.post('/v1/speakeasy/:districtId/stock', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Speakeasy.stockSpeakeasyCellar(ch, req.params.districtId, req.body?.goodId, client, h)));
     app.post('/v1/speakeasy/:districtId/round', { preHandler: auth }, async (req: DomainValue) => {
       const club = (await pool.query('SELECT owner_character FROM speakeasies WHERE district_id=$1', [req.params.districtId])).rows[0];
       if (!club) throw new G.GameError('no_club', "There's no club in that district.");

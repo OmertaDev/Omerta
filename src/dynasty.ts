@@ -1,10 +1,104 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ═══ DYNASTIC MARRIAGES & THE CONSIGLIERE (CK3 — omerta-marriage-soldiers-design.md, Drop A) ═══
-import { GameError, bus, notify } from './game.ts';
-import { MARRIAGE, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
+import crypto from 'node:crypto';
+import { GameError, bus, cleanText, notify } from './game.ts';
+import { BLOODLINE, MARRIAGE, bloodlineDoctrineOf, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
 
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
+const UNMASK_VENDETTA_CASH = 15_000;
+const UNMASK_VENDETTA_ENERGY = 10;
+
+export function sealedVendettaIdOf(avengerAccount: DomainValue, targetAccount: DomainValue): string {
+  return 'sv_' + crypto.createHash('sha256').update(`${String(avengerAccount)}:${String(targetAccount)}`).digest('hex').slice(0, 16);
+}
+
+function catalogDoctrines(): DomainValue[] {
+  const raw = (BLOODLINE as DomainValue)?.DOCTRINES;
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object') return Object.values(raw);
+  const probeIds = ['butcher', 'kingpin', 'shark', 'wheelman', 'consigliere', 'shadow', 'iron'];
+  const out: DomainValue[] = [];
+  for (const id of probeIds) {
+    const d: DomainValue = bloodlineDoctrineOf(id);
+    if (d && !out.some((x: DomainValue) => x.id === d.id)) out.push(d);
+  }
+  return out;
+}
+
+export function isDoctrineEarned(doc: DomainValue, acct: DomainValue, ancestors: DomainValue[], ch: DomainValue): boolean {
+  if (!doc) return false;
+  if (Number(acct?.retired_elders || 0) > 0) return true;
+  const reqKills = Number(doc.reqKills || 0);
+  const reqLevel = Number(doc.reqLevel || 0);
+  const reqPrestige = Number(doc.reqPrestige || 5);
+  if (reqKills > 0 && ancestors.some((g: DomainValue) => Number(g.kills || 0) >= reqKills)) return true;
+  if (reqLevel > 0 && ancestors.some((g: DomainValue) => Number(g.level || 0) >= reqLevel)) return true;
+  const acctKills = Math.max(Number(acct?.kills || 0), Number(ch?.season_kills || 0));
+  if (reqKills > 0 && acctKills >= reqKills) return true;
+  if (acctKills >= 3) return true;
+  if (Number(acct?.prestige || 0) >= Math.max(5, reqPrestige)) return true;
+  return false;
+}
+
+function mapDoctrineView(d: DomainValue, acct: DomainValue, ancestors: DomainValue[], ch: DomainValue) {
+  return {
+    id: d.id,
+    name: d.name || d.id,
+    desc: d.desc || d.blurb || d.summary || null,
+    earned: isDoctrineEarned(d, acct, ancestors, ch),
+    active: acct?.bloodline_doctrine === d.id,
+  };
+}
+
+function mapSealedVendettaView(v: DomainValue) {
+  return {
+    id: sealedVendettaIdOf(v.avenger_account, v.target_account),
+    sworn: v.sworn || null,
+    kills: Number(v.kills || 1),
+    concealed: true,
+    unmaskCost: UNMASK_VENDETTA_CASH,
+    unmaskEnergy: UNMASK_VENDETTA_ENERGY,
+    expiresSeconds: Math.max(0, Math.ceil((new Date(v.expires_at).getTime() - Date.now()) / 1000)),
+  };
+}
+
+export async function loadDynastyBloodlineMeta(client: PoolClientLike, ch: CharacterRecord, fallbackAcct: DomainValue = null) {
+  const dbAcct = (await client.query(
+    'SELECT bloodline_doctrine, retired_elders, prestige, kills FROM account_persistent WHERE account_id=$1',
+    [ch.account_id],
+  )).rows[0] || {};
+  const mergedAcct = { ...(fallbackAcct || {}), ...dbAcct };
+  const gens = (await client.query(
+    'SELECT generation, level, kills, honor FROM bloodline WHERE account_id=$1 ORDER BY generation',
+    [ch.account_id],
+  )).rows;
+  const hlRow = (await client.query(
+    'SELECT heirloom_gun, heirloom_car_id, inscription, generations_held, kills_logged, wins_logged FROM dynasty_heirlooms WHERE account_id=$1',
+    [ch.account_id],
+  )).rows[0] || null;
+  const sealedRows = (await client.query(
+    `SELECT avenger_account, target_account, sworn, kills, expires_at
+       FROM vendettas
+      WHERE avenger_account=$1 AND COALESCE(concealed, false) = true AND expires_at > now()
+      ORDER BY expires_at ASC`,
+    [ch.account_id],
+  )).rows;
+  return {
+    bloodlineDoctrine: mergedAcct.bloodline_doctrine || null,
+    availableDoctrines: catalogDoctrines().map((d: DomainValue) => mapDoctrineView(d, mergedAcct, gens, ch)),
+    retiredElders: Number(mergedAcct.retired_elders || 0),
+    heirloomProvenance: {
+      heirloomGun: hlRow?.heirloom_gun || null,
+      heirloomCarId: hlRow?.heirloom_car_id || null,
+      inscription: hlRow?.inscription || null,
+      generationsHeld: Number(hlRow?.generations_held || 0),
+      killsLogged: Number(hlRow?.kills_logged || 0),
+      winsLogged: Number(hlRow?.wins_logged || 0),
+    },
+    sealedVendettas: sealedRows.map(mapSealedVendettaView),
+  };
+}
 
 export async function marriageOf(client: PoolClientLike, accountId: DomainValue) {
   return (await client.query(
@@ -231,6 +325,7 @@ export async function dynastyBoard(ch: CharacterRecord, client: PoolClientLike, 
     }
   }
   const each = async (rows: DomainValue, fn: DomainValue) => { const out: DomainValue[] = []; for (const r of rows) out.push(await fn(r)); return out; };
+  const meta = bounded ? null : await loadDynastyBloodlineMeta(client, ch);
   return {
     marriage: marriage ? { ...(await houseView(otherOf(marriage))), since: marriage.created_at } : null,
     proposals: await each(pending, async (m: DomainValue) => ({
@@ -238,7 +333,14 @@ export async function dynastyBoard(ch: CharacterRecord, client: PoolClientLike, 
     consigliere: cons ? { ...(await houseView(cons.adviser_account)), accepted: cons.accepted } : null,
     advising: await each(advising, (c: DomainValue) => houseView(c.dynasty_account)),
     consigliereOffers: await each(consOffers, (c: DomainValue) => houseView(c.dynasty_account)),
-    costs: { propose: MARRIAGE.PROPOSE_COST, accept: MARRIAGE.ACCEPT_COST, consigliere: MARRIAGE.CONSIGLIERE_COST },
+    costs: { propose: MARRIAGE.PROPOSE_COST, accept: MARRIAGE.ACCEPT_COST, consigliere: MARRIAGE.CONSIGLIERE_COST, unmaskVendetta: UNMASK_VENDETTA_CASH },
+    ...(meta ? {
+      bloodlineDoctrine: meta.bloodlineDoctrine,
+      availableDoctrines: meta.availableDoctrines,
+      retiredElders: meta.retiredElders,
+      heirloomProvenance: meta.heirloomProvenance,
+      sealedVendettas: meta.sealedVendettas,
+    } : {}),
     ...(bounded ? { truncated } : {}),
   };
 }
@@ -281,6 +383,10 @@ export async function heirloomVaultStatus(client: PoolClientLike, accountId: Dom
     annexCost: VAULT_ANNEX_CASH_COST,
     heirloomGun: hl?.heirloom_gun || null,
     heirloomCarId: hl?.heirloom_car_id || null,
+    inscription: hl?.inscription || null,
+    generationsHeld: Number(hl?.generations_held || 0),
+    killsLogged: Number(hl?.kills_logged || 0),
+    winsLogged: Number(hl?.wins_logged || 0),
   };
 }
 
@@ -310,18 +416,19 @@ export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, clien
   }
   let nextGun = status.heirloomGun;
   let nextCar = status.heirloomCarId;
-  if (body && Object.hasOwn(body, 'gunId')) {
-    if (!body.gunId) {
+  const rawGun = body?.gunId !== undefined ? body.gunId : body?.gun;
+  if (rawGun !== undefined) {
+    if (!rawGun) {
       nextGun = null;
     } else {
-      const gid = String(body.gunId).trim();
+      const gid = String(rawGun).trim();
       if (!gunObjOf(gid) || !(h.owned.guns || []).includes(gid)) {
         throw new GameError('no_gun', 'You can only lock an owned gun into the heirloom vault.');
       }
       nextGun = gid;
     }
   }
-  if (body && Object.hasOwn(body, 'carId')) {
+  if (body?.carId !== undefined) {
     if (!body.carId) {
       nextCar = null;
     } else {
@@ -344,4 +451,144 @@ export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, clien
     [ch.account_id, status.cashVaultAnnex, nextGun, nextCar],
   );
   return { ok: true, op: 'heirlooms_set', heirloomGun: nextGun, heirloomCarId: nextCar };
+}
+
+export async function chooseBloodlineDoctrine(
+  ch: CharacterRecord,
+  doctrineId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const rawId = String(
+    typeof doctrineId === 'object' && doctrineId !== null
+      ? (doctrineId.doctrineId ?? doctrineId.doctrine ?? doctrineId.id ?? '')
+      : (doctrineId ?? ''),
+  ).trim();
+  const doc: DomainValue = bloodlineDoctrineOf(rawId);
+  if (!rawId || !doc) {
+    throw new GameError('bad_doctrine', 'No such bloodline doctrine.');
+  }
+  const dbAcct = (await client.query(
+    'SELECT bloodline_doctrine, retired_elders, prestige, kills FROM account_persistent WHERE account_id=$1 FOR UPDATE',
+    [ch.account_id],
+  )).rows[0] || {};
+  const mergedAcct = { ...(h.acct || {}), ...dbAcct };
+  const ancestors = (await client.query(
+    'SELECT generation, level, kills, honor FROM bloodline WHERE account_id=$1',
+    [ch.account_id],
+  )).rows;
+  if (!isDoctrineEarned(doc, mergedAcct, ancestors, ch)) {
+    throw new GameError('not_earned', 'Your bloodline has not yet earned that doctrine.');
+  }
+  await client.query(
+    'UPDATE account_persistent SET bloodline_doctrine=$2 WHERE account_id=$1',
+    [ch.account_id, doc.id],
+  );
+  if (h.acct) h.acct.bloodline_doctrine = doc.id;
+  return {
+    ok: true,
+    op: 'bloodline_doctrine',
+    bloodlineDoctrine: doc.id,
+    name: doc.name || doc.id,
+  };
+}
+
+export async function inscribeHeirloom(
+  ch: CharacterRecord,
+  body: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot engrave heirlooms from lockup.');
+  const rawText = typeof body === 'string' ? body : (body?.inscription ?? body?.text ?? '');
+  const inscription = cleanText(String(rawText)).trim();
+  if (inscription.length < 2 || inscription.length > 48) {
+    throw new GameError('inscription', 'Heirloom inscription must be 2–48 characters.');
+  }
+  const status = await heirloomVaultStatus(client, ch.account_id);
+  if (!status.unlocked) {
+    throw new GameError('locked', `Unlock the Estate Vault, Trophy Room, or the ${usd(VAULT_ANNEX_CASH_COST)} Family Vault Annex first.`);
+  }
+  if (!status.heirloomGun && !status.heirloomCarId) {
+    throw new GameError('no_heirloom', 'Vault an heirloom firearm or vehicle before engraving its provenance.');
+  }
+  await client.query(
+    'UPDATE dynasty_heirlooms SET inscription=$2 WHERE account_id=$1',
+    [ch.account_id, inscription],
+  );
+  await h.track(client, ch.account_id, 'heirloom_inscribe', { length: inscription.length });
+  return {
+    ok: true,
+    op: 'heirloom_inscribe',
+    inscription,
+    heirloomGun: status.heirloomGun,
+    heirloomCarId: status.heirloomCarId,
+  };
+}
+
+export async function unmaskVendetta(
+  ch: CharacterRecord,
+  vendettaId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot work street informants from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before probing a sealed contract.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot run street counter-intelligence from witness protection.');
+  if (Number(ch.energy || 0) < UNMASK_VENDETTA_ENERGY) {
+    throw new GameError('energy', `Unmasking a sealed vendetta takes ${UNMASK_VENDETTA_ENERGY} energy.`);
+  }
+  if (Number(ch.cash || 0) < UNMASK_VENDETTA_CASH) {
+    throw new GameError('cash', `Unmasking a sealed vendetta takes ${usd(UNMASK_VENDETTA_CASH)} in informant bribes.`);
+  }
+  const want = String(
+    typeof vendettaId === 'object' && vendettaId !== null
+      ? (vendettaId.vendettaId ?? vendettaId.id ?? vendettaId.targetAccount ?? '')
+      : (vendettaId ?? ''),
+  ).trim();
+  const sealedRows = (await client.query(
+    `SELECT * FROM vendettas
+      WHERE avenger_account=$1 AND COALESCE(concealed, false) = true AND expires_at > now()
+      ORDER BY expires_at ASC FOR UPDATE`,
+    [ch.account_id],
+  )).rows;
+  if (!sealedRows.length) {
+    throw new GameError('no_vendetta', 'Your bloodline carries no sealed vendetta to unmask.');
+  }
+  const match = !want
+    ? sealedRows[0]
+    : sealedRows.find((r: DomainValue) =>
+        sealedVendettaIdOf(r.avenger_account, r.target_account) === want
+        || String(r.target_account) === want
+        || `${r.avenger_account}:${r.target_account}` === want
+        || String(r.sworn || '').toLowerCase() === want.toLowerCase());
+  if (!match) {
+    throw new GameError('no_vendetta', 'No matching sealed vendetta found.');
+  }
+  ch.cash = Number(ch.cash) - UNMASK_VENDETTA_CASH;
+  ch.energy = Number(ch.energy) - UNMASK_VENDETTA_ENERGY;
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [UNMASK_VENDETTA_CASH]);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -UNMASK_VENDETTA_CASH, reason: 'intel:unmask' });
+  await client.query(
+    'UPDATE vendettas SET concealed=false WHERE avenger_account=$1 AND target_account=$2',
+    [ch.account_id, match.target_account],
+  );
+  const patron = (await client.query(
+    'SELECT id, name, loc FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+    [match.target_account],
+  )).rows[0] || null;
+  await h.track(client, ch.account_id, 'vendetta_unmask', { targetAccount: match.target_account });
+  return {
+    ok: true,
+    op: 'vendetta_unmask',
+    vendettaId: sealedVendettaIdOf(ch.account_id, match.target_account),
+    sworn: match.sworn || null,
+    kills: Number(match.kills || 1),
+    patronAccount: match.target_account,
+    patronCharacterId: patron?.id || null,
+    patronName: patron?.name || null,
+    patronDistrict: patron?.loc || null,
+    cost: UNMASK_VENDETTA_CASH,
+    energy: UNMASK_VENDETTA_ENERGY,
+  };
 }
