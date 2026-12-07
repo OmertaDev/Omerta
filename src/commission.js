@@ -41,16 +41,15 @@ async function overrideWeightOf(db, week) {
 // and the parked treasury is war-lootable all the while. The buyback family split keeps the
 // LIFETIME formula (a different, signed surface — worker.js).
 // Deterministic tiebreak on id: tied families must not flap seats (or the head chair) per read.
+export const commissionStandingOf = (tribute = 0, wars = 0) => {
+  const t = Math.max(0, Number(tribute) || 0);
+  const w = Math.max(0, Number(wars) || 0);
+  const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
+  return taperedTribute + 10000 * w;
+};
+
 export async function seatedGangs(db) {
   return (await db.query(
-    // NPC FAMILIES: never seated, EXPLICITLY. A resident-run family cannot vote, and a silent
-    // ballot is not neutral — it shrinks the effective electorate and makes deadlock likelier, on a
-    // chamber whose decrees modify signed surfaces (safehouse cost, war cost, laylow, convoy
-    // defence, the loot rate). Today it is also true by accident, since the `standing > 0` filter
-    // below excludes a family that neither pays tribute nor wins a war; the flag is what makes it a
-    // promise a test can pin, and what stops a later step (residents paying tribute) re-opening it
-    // in silence. NOTE the invariants deliberately do NOT exclude them — their treasuries are real
-    // §10.4 buckets, and filtering there would manufacture the drift the check exists to catch.
     `SELECT id, name, tag, season_tribute + 10000 * season_wars AS standing FROM gangs
       WHERE NOT npc_flag AND season_tribute + 10000 * season_wars > 0
       ORDER BY season_tribute + 10000 * season_wars DESC, id ASC LIMIT ${COMMISSION.SEATS}`)).rows;
@@ -95,7 +94,14 @@ export async function activeDecree(db, week = weekOf()) {
   return winner;
 }
 
+async function ordinanceVotesTableExists(db) {
+  const row = (await db.query(
+    "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='commission_ordinance_votes'")).rows[0];
+  return !!row;
+}
+
 async function rankedOrdinanceBallots(db, week) {
+  if (!(await ordinanceVotesTableExists(db))) return [];
   const rows = (await db.query(
     'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
   return rows
@@ -135,7 +141,8 @@ export async function castOrdinanceVote(ch, ordinanceId, client, h) {
   if (seatIdx < 0) {
     throw new GameError('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
   }
-  const standing = Number(seats[seatIdx].standing);
+  const gangRow = (await client.query('SELECT season_tribute, season_wars FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+  const standing = gangRow ? commissionStandingOf(gangRow.season_tribute, gangRow.season_wars) : Number(seats[seatIdx].standing);
   const week = weekOf();
   const upd = await client.query(
     'UPDATE commission_ordinance_votes SET ordinance=$3, standing=$4, updated_at=now() WHERE week=$1 AND gang_id=$2',

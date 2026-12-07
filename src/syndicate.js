@@ -618,8 +618,8 @@ export async function setUnderworldWill(ch, kind, client, h) {
       trustCapCash: 250000,
     };
   }
-  if (!isMade(h.acct) && levelOf(Number(ch.respect)) < 20) {
-    throw new GameError('level', 'Reach level 20 or become a Made Man to register a front in your Will (or seal a Bloodline Trust at any level).');
+  if (!isMade(h.acct) && levelOf(Number(ch.respect)) < 12) {
+    throw new GameError('level', 'Reach level 12 or become a Made Man to register a front in your Will (or seal a Bloodline Trust at any level).');
   }
   const cat = businessOf(kind);
   if (!cat) throw new GameError('bad_business', 'No such front kind.');
@@ -692,29 +692,38 @@ export async function postAgentRetainer(ch, body = {}, client, h) {
     throw new GameError('amount', `Retainer reward must be between ${usd(5000)} and ${usd(500000)}.`);
   }
   const vig = Math.ceil(reward * 0.05);
-  const total = reward + vig;
+  const batches = Math.max(1, Math.min(3, Math.floor(Number(body.batches) || 1)));
+  const total = (reward + vig) * batches;
   if (Number(ch.cash) < total) {
-    throw new GameError('cash', `Posting that retainer requires ${usd(total)} (${usd(reward)} escrow + ${usd(vig)} house vig).`);
+    throw new GameError('cash', `Posting ${batches === 1 ? 'that retainer' : `${batches} standing retainers`} requires ${usd(total)} (${usd(reward * batches)} escrow + ${usd(vig * batches)} house vig).`);
   }
-  const id = crypto.randomUUID();
   ch.cash = Number(ch.cash) - total;
-  await client.query(
-    `INSERT INTO agent_retainers (id, employer_account, employer_name, gang_id, duty, district, reward, vig, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open')`,
-    [id, h.accountId, ch.name, h.owned?.gangId || null, duty.id, dist.id, reward, vig],
-  );
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -reward, reason: 'syndicate:retainer:post' });
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -vig, reason: 'syndicate:retainer:vig' });
-  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
+  const ids = [];
+  for (let i = 0; i < batches; i++) {
+    const rid = crypto.randomUUID();
+    ids.push(rid);
+    await client.query(
+      `INSERT INTO agent_retainers (id, employer_account, employer_name, gang_id, duty, district, reward, vig, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open')`,
+      [rid, h.accountId, ch.name, h.owned?.gangId || null, duty.id, dist.id, reward, vig],
+    );
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -reward, reason: 'syndicate:retainer:post' });
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -vig, reason: 'syndicate:retainer:vig' });
+  }
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig * batches]);
   return {
     ok: true,
-    id,
+    id: ids[0],
+    ids,
+    batches,
     dutyId: duty.id,
     name: duty.name,
     districtId: dist.id,
     districtName: dist.name,
     reward,
     vig,
+    totalEscrow: reward * batches,
+    totalVig: vig * batches,
   };
 }
 
@@ -753,6 +762,52 @@ export async function fulfillAgentRetainer(ch, retainerId, client, h) {
     [retainerId, h.accountId, ch.name],
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:pay' });
+  let employerEffect = null;
+  const empCh = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [row.employer_account])).rows[0];
+  if (empCh) {
+    const distLabel = districtName(row.district);
+    const empBiz = (await client.query(
+      'SELECT id, scrutiny, upkeep_at FROM businesses WHERE character_id = $1 FOR UPDATE',
+      [empCh.id],
+    )).rows;
+    if (row.duty === 'patrol_turf') {
+      const shieldUntil = new Date(Date.now() + 6 * 3600 * 1000);
+      for (const b of empBiz) {
+        const nextScr = Math.max(0, Number(b.scrutiny || 0) - 15);
+        await client.query(
+          'UPDATE businesses SET torch_shield_until = $2, scrutiny = $3 WHERE id = $1',
+          [b.id, shieldUntil, nextScr],
+        );
+      }
+      employerEffect = '6h anti-arson front shield + −15 Bureau heat';
+    } else if (row.duty === 'run_rounds') {
+      const nowMs = Date.now();
+      for (const b of empBiz) {
+        const nextUp = new Date(Math.min(nowMs, new Date(b.upkeep_at).getTime() + 4 * 3600 * 1000));
+        const nextScr = Math.max(0, Number(b.scrutiny || 0) - 20);
+        await client.query(
+          'UPDATE businesses SET upkeep_at = $2, scrutiny = $3 WHERE id = $1',
+          [b.id, nextUp, nextScr],
+        );
+      }
+      employerEffect = '+4h rolling pad coverage + −20 Bureau heat';
+    } else {
+      const tipUntil = new Date(Date.now() + 2 * 3600 * 1000);
+      await client.query(
+        'UPDATE characters SET inside_tip_district = $2, inside_tip_until = $3 WHERE id = $1',
+        [empCh.id, row.district, tipUntil],
+      );
+      employerEffect = `2h Inside Tip recon in ${distLabel}`;
+    }
+    if (typeof h.notify === 'function') {
+      await h.notify(client, empCh.id, 'retainer_done', {
+        agent: ch.name,
+        dutyName: duty?.name || row.duty,
+        districtName: distLabel,
+        effect: employerEffect,
+      }).catch(() => {});
+    }
+  }
   return {
     ok: true,
     id: retainerId,
@@ -762,6 +817,7 @@ export async function fulfillAgentRetainer(ch, retainerId, client, h) {
     districtName: districtName(row.district),
     reward,
     employerName: row.employer_name,
+    employerEffect,
   };
 }
 

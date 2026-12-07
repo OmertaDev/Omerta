@@ -205,7 +205,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework.' },
@@ -213,10 +213,11 @@ const TOOLS = [
         kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], description: 'For create_warrant: warrant type.' },
         headline: { type: 'string', description: 'For create_warrant: public call-to-action headline (4–96 chars).' },
         targetName: { type: 'string', description: 'For create_warrant: optional target/rival name.' },
-        retainerId: { type: 'string', description: 'For fulfill_retainer: open retainer id.' },
+        retainerId: { type: 'string', description: 'For fulfill_retainer or cancel_retainer: retainer id.' },
         duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'], description: 'For post_retainer: duty kind.' },
         district: { type: 'string', description: 'For post_retainer: target district id.' },
         reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
+        batches: { type: 'integer', description: 'For post_retainer: standing order shifts (1–3).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
         role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
@@ -243,7 +244,7 @@ const TOOLS = [
   },
 ];
 
-const server = new Server({ name: 'omerta', version: '1.5.1' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'omerta', version: '1.5.2' }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
 async function handleToolCall(name, args = {}) {
@@ -401,7 +402,11 @@ async function handleToolCall(name, args = {}) {
           duty: args.duty || 'patrol_turf',
           ...(args.district ? { district: args.district } : {}),
           reward: args.reward,
+          ...(args.batches !== undefined ? { batches: args.batches } : {}),
         }, { operationId: args.operationId }));
+      }
+      if (op === 'cancel_retainer') {
+        return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/cancel`, {}, { operationId: args.operationId }));
       }
       if (op === 'fulfill_retainer') {
         return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/fulfill`, {}, { operationId: args.operationId }));

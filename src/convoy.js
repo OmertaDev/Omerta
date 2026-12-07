@@ -17,7 +17,7 @@ import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpSt
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf,
   levelOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, usd, art,
   REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip } from './rules.js';
-import { activeDecree } from './commission.js';
+import { activeDecree, activeOrdinance } from './commission.js';
 import { laneHeat, heatLane } from './notoriety.js';
 
 // TIER C — the hauler's reputation (from THE TEAMSTER legend rank tier): manages route notoriety (faster
@@ -236,12 +236,13 @@ export async function ambushConvoy(ch, convoyId, client, h) {
   }
   // Commission decree: LOCKDOWN — every convoy on the road fights with extra guns this week
   const lockdown = (await activeDecree(client))?.id === 'lockdown' ? COMMISSION.LOCKDOWN_DEF : 0;
+  const ord = await activeOrdinance(client);
   // THE ROSTER — THE QUARTERMASTER: a family that keeps a freight man in the chair sends its runs
   // out better armed. Zero while the post is empty or its holder is dead/jailed/hospitalized, which
   // is how a bandit crew softens a family's whole road without touching a single shipment.
   const qm = c.owner_gang ? await postPower(client, c.owner_gang, 'quartermaster') * M3.ROSTER_QM_GUARD_DEF : 0;
   const wear = Math.min(1, prior * CONVOY.GUARD_WEAR_BPS / 10000);
-  const guardDef = Number(c.guards) * (1 - wear);
+  const guardDef = Number(c.guards) * (1 - wear) * (ord?.convoyGuardMult ?? 1);
   const usedTip = hasActiveInsideTip(ch, ch.loc);
   if (usedTip) {
     await client.query('UPDATE characters SET inside_tip_district=NULL, inside_tip_until=NULL WHERE id=$1', [ch.id]);

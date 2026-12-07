@@ -156,7 +156,7 @@ export function takeEncounterTurn(pool, accountId, id, body, receipt) {
     const model = modelOf(row), announced = intent(model), scenario = CITY_ENCOUNTERS.find(value => value.id === row.scenario_id);
     let status = 'active', dealt = 0, taken = 0;
     if (body.move === 'retreat') { status='retreated'; model.last='You withdraw. Core health and resources are unchanged.'; }
-    else if (body.move === 'negotiate') { status='truce'; model.last='A negotiated passage reveals the patrol rhythm and sharpens street awareness for 2 hours (+8% jump defense, +11% next shot).'; }
+    else if (body.move === 'negotiate') { status='truce'; model.last='A negotiated passage reveals the patrol rhythm and steadies street awareness for 30 minutes (+8% jump defense, +11% next shot if unbuffed).'; }
     else {
       const muscle = Math.min(4,Math.floor(Math.max(0,Number(actor.muscle)||0)/10));
       const cunning = Math.min(4,Math.floor(Math.max(0,Number(actor.cunning)||0)/10));
@@ -184,10 +184,16 @@ export function takeEncounterTurn(pool, accountId, id, body, receipt) {
       completed_at=CASE WHEN $2='active' THEN NULL ELSE now() END WHERE id=$1 AND revision=$4 RETURNING *`,
     [row.id,status,JSON.stringify(model),body.expectedRevision])).rows[0];
     if (!changed) fail('contention','Recover this same request key.');
-    if (status === 'won' || status === 'truce') {
+    if (status === 'won') {
       const priorSharp = (await client.query('SELECT drill_sharp_until FROM characters WHERE id=$1', [actor.id])).rows[0]?.drill_sharp_until || null;
       registerItemTransactionUndo(client, () => client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [actor.id, priorSharp]));
       await client.query("UPDATE characters SET drill_sharp_until=now() + interval '2 hours' WHERE id=$1", [actor.id]);
+    } else if (status === 'truce') {
+      const priorSharp = (await client.query('SELECT drill_sharp_until FROM characters WHERE id=$1', [actor.id])).rows[0]?.drill_sharp_until || null;
+      if (!priorSharp || new Date(priorSharp).getTime() <= Date.now()) {
+        registerItemTransactionUndo(client, () => client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [actor.id, priorSharp]));
+        await client.query("UPDATE characters SET drill_sharp_until=now() + interval '30 minutes' WHERE id=$1", [actor.id]);
+      }
     }
     return { ok:true,viewer:viewer(actor),encounter:project(actor,changed),message:model.last };
   });

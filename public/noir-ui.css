@@ -137,7 +137,8 @@ button, summary, a { -webkit-tap-highlight-color: transparent; }
 #screen-main #tabart .tabvid { opacity: .4; }
 #screen-main #coachwrap { margin-bottom: 18px; }
 #screen-main #coachwrap:empty { display: none; }
-#screen-main #coachwrap:has(.operation-state--ready):not(:has(#operation-pending:not(.hidden),.operation-receipt)) { display: none; }
+#screen-main #tabpanel:has(#tab-start.on) #coachwrap:has(.operation-state--ready):not(:has(#operation-pending:not(.hidden),.operation-receipt)),
+#screen-main:not([data-rookie-coach="true"]) #coachwrap:has(.operation-state--ready):not(:has(#operation-pending:not(.hidden),.operation-receipt)) { display: none; }
 #screen-main #operation-desk { margin: 0; border: 1px solid #c8aa7838; border-radius: 8px; background: #c8aa7807; box-shadow: none; }
 #screen-main #operation-desk .operation-desk__heading { display: none; }
 #screen-main #operation-desk #coach { padding: 18px 20px; gap: 5px 22px; }

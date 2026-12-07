@@ -138,7 +138,23 @@
         if (typeof setTimeout === 'function') setTimeout(focusAfter, 60);
         else focusAfter();
       } else if (!opts?.keepFocus) {
-        directory?.querySelector?.('summary')?.focus?.();
+        if (typeof document.querySelector === 'function') {
+          const focusScreen = () => {
+            const target = id === 'bank'
+              ? document.querySelector('#bank-amt')
+              : (document.querySelector(`#tab-${id} h2, #noir-screen-heading h2`) || directory?.querySelector?.('summary'));
+            if (target && typeof target.focus === 'function') {
+              if (!target.hasAttribute?.('tabindex') && !/^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY|A)$/i.test(target.tagName || '')) {
+                target.setAttribute?.('tabindex', '-1');
+              }
+              target.focus({ preventScroll: true });
+            }
+          };
+          if (typeof setTimeout === 'function') setTimeout(focusScreen, 30);
+          else focusScreen();
+        } else {
+          directory?.querySelector?.('summary')?.focus?.();
+        }
       }
     }
     function readDeepTab(tabs) {

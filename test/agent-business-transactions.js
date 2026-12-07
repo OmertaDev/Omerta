@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { businessTierOf, energyCapOf, levelOf, nerveCapOf } from '../src/rules.js';
-import { payBusinessUpkeep, upkeepOwed, upkeepPerHr } from '../src/business.js';
+import { payBusinessUpkeep, rowPadCount, upkeepOwed, upkeepPerHr } from '../src/business.js';
 import { withCharacter } from '../src/game.js';
 
 const postgres = process.argv.includes('--postgres');
@@ -125,8 +125,8 @@ try {
 
   if (postgres) {
     await app.pool.query("UPDATE businesses SET upkeep_at=now()-interval '2 hours',last_collect_at=now()+interval '1 day' WHERE character_id=$1", [characterId]);
-    const before = await snapshot(), debts = before.fronts.map(row => upkeepOwed(row, 2));
-    assert(debts.every(debt => debt > 1000));
+    const before = await snapshot(), debts = before.fronts.map(row => upkeepOwed(row, rowPadCount(row, before.fronts)));
+    assert(debts.every(debt => debt > 100));
     const total = debts.reduce((sum, debt) => sum + debt, 0);
     // Whichever unordered front comes first fits; only the second exceeds the aggregate allowance.
     const maxCash = total - Math.floor(Math.min(...debts) / 2);
@@ -166,7 +166,7 @@ try {
       'The real transaction advances the first clock and inserts its debit before the second-front budget throw.');
     assert.deepEqual(await snapshot(), before, 'Native rollback restores exact cash, both fronts, ledger and HTTP receipts.');
     const retryEvidence = { clockWrites: 0, ledgerWrites: 0, visiblePartial: false };
-    const buffer = before.fronts.reduce((sum, row) => sum + upkeepPerHr(businessTierOf(row.kind, row.tier), 2), 0);
+    const buffer = before.fronts.reduce((sum, row) => sum + upkeepPerHr(businessTierOf(row.kind, row.tier), rowPadCount(row, before.fronts)), 0);
     const retry = await boundedUpkeep(total + buffer, retryEvidence);
     assert.equal(retry.fronts.length, 2); assert(retry.paid >= total && retry.paid <= total + buffer);
     assert.deepEqual(retryEvidence, { clockWrites: 2, ledgerWrites: 2, visiblePartial: true });

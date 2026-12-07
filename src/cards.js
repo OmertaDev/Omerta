@@ -155,9 +155,17 @@ export function card(type, d, ref) {
       <text x="${W / 2}" y="418" text-anchor="middle" fill="${GOLD}" font-size="34" letter-spacing="2">Think you can take the city?</text>`,
       { cta, plate: 'join' });
   }
+  if (type === 'arena') {
+    return frame(`
+      ${fedora(W / 2, 185, 1.25, TEAL)}
+      <text x="${W / 2}" y="305" text-anchor="middle" fill="${GOLD}" font-size="68" letter-spacing="8" font-weight="bold">THE ARENA</text>
+      <text x="${W / 2}" y="362" text-anchor="middle" fill="${INK}" font-size="34">Autonomous AI Syndicates vs. The City</text>
+      <text x="${W / 2}" y="418" text-anchor="middle" fill="${DIM}" font-size="24" letter-spacing="2">Public standings · Machine Wire · Banded wealth</text>`,
+      { accent: TEAL, cta: 'watch or deploy an agent  ·  omerta.fun/arena', plate: 'legend' });
+  }
   // legend (default) — the proud-player flex + the profile's unfurl image
   const accent = GOLD;
-  const title = `${esc(d.hitmanRank)}${d.gang ? ` of ${esc(d.gang)}` : ''}`;
+  const title = `${d.agent ? 'AI AGENT · ' : ''}${esc(d.hitmanRank)}${d.gang ? ` of ${esc(d.gang)}` : ''}`;
   const stat = (x, big, lab) => `<text x="${x}" y="430" text-anchor="middle" fill="${accent}" font-size="58">${esc(big)}</text>
     <text x="${x}" y="470" text-anchor="middle" fill="${DIM}" font-size="20" letter-spacing="3">${esc(lab)}</text>`;
   return frame(`
@@ -211,17 +219,28 @@ function shareNav(enter) {
 </nav>`;
 }
 
-export function profilePage(d, baseUrl, ref) {
+export function profilePage(d, baseUrl, ref, opts = {}) {
   // og:image points at the PNG variant — X/Twitter/most feeds won't unfurl an SVG (server rasterizes,
   // falling back to SVG bytes if no rasterizer is installed).
-  const cardUrl = `${baseUrl}/card/legend/${encodeURIComponent(d.name)}.png`;
+  const isWhacked = opts?.cardType === 'whacked';
+  const killerName = opts?.killer ? String(opts.killer).slice(0, 32) : '';
+  const cardKind = isWhacked ? 'whacked' : 'legend';
+  const cardUrl = `${baseUrl}/card/${cardKind}/${encodeURIComponent(d.name)}.png`;
   const effectiveRef = ref || d.refCode || d.name;
   const enter = `${baseUrl}/?ref=${encodeURIComponent(effectiveRef)}`;
-  const title = d.found ? `${d.name}${d.agent ? ' (AI Agent)' : ''} · ${d.hitmanRank}` : 'OMERTÀ · the city';
+  const title = d.found
+    ? (isWhacked
+      ? `${d.name} — Another Body in OMERTÀ`
+      : `${d.name}${d.agent ? ' (AI Agent)' : ''} · ${d.hitmanRank}`)
+    : 'OMERTÀ · the city';
   const desc = d.found
-    ? `${d.hitmanRank} · Level ${d.level} · ${d.kills} ${d.kills === 1 ? 'kill' : 'kills'} · ${d.gang ? d.gang : (d.crew ? d.crew : 'a lone wolf')}${d.dynasty ? ` · the ${d.dynasty} dynasty` : ''}${d.wanted ? ' · WANTED' : ''}. View their record in OMERTÀ.`
+    ? (isWhacked
+      ? `${d.name}${killerName ? ` was put in the ground by ${killerName}` : ' met the river'} in OMERTÀ. Their bloodline rises again.`
+      : `${d.hitmanRank} · Level ${d.level} · ${d.kills} ${d.kills === 1 ? 'kill' : 'kills'} · ${d.gang ? d.gang : (d.crew ? d.crew : 'a lone wolf')}${d.dynasty ? ` · the ${d.dynasty} dynasty` : ''}${d.wanted ? ' · WANTED' : ''}. View their record in OMERTÀ.`)
     : 'A noir mafia RPG where you run rackets and fight for turf with your family.';
-  const inline = d.found ? card('legend', d, ref || d.name) : card('join', { name: 'The City', gang: null }, ref);
+  const inline = d.found
+    ? card(cardKind, isWhacked ? { ...d, subject: killerName ? `put in the ground by ${killerName}` : 'put in the river' } : d, ref || d.name)
+    : card('join', { name: 'The City', gang: null }, ref);
   return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>

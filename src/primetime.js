@@ -50,7 +50,22 @@ export function rallyReward(turnout) {
 
 // THE SIEGE — the collective damage bar. target is what the crowd must crack; damage is what N fighters
 // have landed. `cracked` = the city cleared it (settled as a WIN at close).
-export const siegeTarget = () => PRIME_TIME.SIEGE_NEED * PRIME_TIME.SIEGE_STRIKE;
+export const siegeTarget = (activeHumans = PRIME_TIME.SIEGE_NEED + 5) => {
+  const need = activeHumans <= 2 ? 1 : activeHumans <= 4 ? 2 : PRIME_TIME.SIEGE_NEED;
+  return need * PRIME_TIME.SIEGE_STRIKE;
+};
+async function activeHumanCount(client) {
+  const cutoff = new Date(Date.now() - 24 * 3600 * 1000);
+  const row = (await client.query(
+    `SELECT COUNT(*) c
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(ap.agent_flag, false)
+        AND (c.active_at IS NULL OR c.active_at > $1)`,
+    [cutoff],
+  )).rows[0];
+  return Number(row?.c || 0);
+}
 export const siegeDamage = (fighters) => fighters * PRIME_TIME.SIEGE_STRIKE;
 
 // A compact summary for the TONIGHT strip on Home (events.js) — icon/title/subtitle + the countdown.
@@ -108,7 +123,7 @@ export async function primeTimeBoard(client, ch, h) {
     roundCash: PRIME_TIME.HAPPY_CASH,
     // SIEGE fields
     joined: siege ? partic : false, fighters: siege ? fighters : 0,
-    damage: siege ? siegeDamage(fighters) : 0, target: siegeTarget(), cracked: siege ? siegeDamage(fighters) >= siegeTarget() : false,
+    damage: siege ? siegeDamage(fighters) : 0, target: siege ? siegeTarget(await activeHumanCount(client)) : siegeTarget(), cracked: siege ? siegeDamage(fighters) >= siegeTarget(await activeHumanCount(client)) : false,
     siegeCash: PRIME_TIME.SIEGE_CASH,
   };
 }
@@ -210,7 +225,7 @@ export async function joinSiege(ch, client, h) {
   if (seen.rows.length) throw new GameError('already', 'You\'ve already made your run on the gates tonight.');
   await client.query('INSERT INTO primetime_rally (day, character_id, settled) VALUES ($1,$2,false)', [day, ch.id]);  // settled at close (win or lose)
   const fighters = await turnoutOf(client, day);
-  const dmg = siegeDamage(fighters), target = siegeTarget();
+  const dmg = siegeDamage(fighters), target = siegeTarget(await activeHumanCount(client));
   await notify(client, ch.id, 'primetime_siege', { fighters, damage: dmg, target }).catch(() => {});
   // the MODE and what a crack pays ride with the reply (the answerCall shape): the once-a-night
   // participation is spent here, and neither the reward nor the all-or-nothing settle is anywhere
@@ -251,7 +266,7 @@ export async function settlePrimeTime(pool) {
       if (!rows.length) continue;
       const turnout = await turnoutOf(client, d);       // final count — no new participation can land after close
       // A siege pays ONLY if the crowd cracked the target; a value rally always pays (turnout-scaled).
-      const cracked = isSiege && siegeDamage(turnout) >= siegeTarget();
+      const cracked = isSiege && siegeDamage(turnout) >= siegeTarget(await activeHumanCount(client));
       const reward = isSiege ? PRIME_TIME.SIEGE_CASH : rallyReward(turnout);
       for (const r of rows) {
         // atomic claim: only the winner of this row's UPDATE settles it (concurrent-worker-safe)

@@ -119,6 +119,27 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
     }
   }
 
+  // 4b. RETAINERS — escrowed Syndicate Retainer duties open to autonomous agents (`agent_flag = true`).
+  const retainerRows = (await pool.query(
+    `SELECT id, employer_name, duty, district, reward
+       FROM agent_retainers
+      WHERE status = 'open'
+      ORDER BY reward DESC, created_at DESC
+      LIMIT 25`,
+  )).rows;
+  for (const r of retainerRows) {
+    opportunities.push({
+      type: 'retainer', reward: Number(r.reward), risk: 'none',
+      action: 'fulfill',
+      retainerId: publicView ? null : r.id,
+      employer: publicView ? null : (r.employer_name || 'Syndicate boss'),
+      duty: r.duty,
+      district: r.district,
+      endpoint: publicView ? 'POST /v1/syndicate/retainers/:id/fulfill' : `POST /v1/syndicate/retainers/${r.id}/fulfill`,
+      note: `${r.duty} retainer in ${r.district}: pays $${Number(r.reward)}`,
+    });
+  }
+
   // Rank the discrete opportunities: known reward first (desc), then everything else.
   opportunities.sort((a, b) => (b.reward || 0) - (a.reward || 0));
 
@@ -176,7 +197,8 @@ export async function opportunityBoard(pool, ch, owned = {}, opts = {}) {
     counts: { contracts: opportunities.filter((o) => o.type === 'contract').length,
       convoys: opportunities.filter((o) => o.type === 'convoy').length,
       loans: opportunities.filter((o) => o.type === 'loan').length,
-      orders: opportunities.filter((o) => o.type === 'order').length },
+      orders: opportunities.filter((o) => o.type === 'order').length,
+      retainers: opportunities.filter((o) => o.type === 'retainer').length },
     opportunities,
     niches,
     note: 'Aggregated open economic actions + standing skill-loops with EV/risk signals. `best` is the single recommended move. Read-only. See GET /agents and GET /arena.',

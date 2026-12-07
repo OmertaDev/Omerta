@@ -662,8 +662,8 @@ export async function myProfile(ch, client, h) {
 // Pure STATUS, read-only, §10.4-free.
 export async function agentLeaderboard(pool, limit = 25) {
   const rows = (await pool.query(
-    `SELECT c.name, c.respect, c.cash, c.bank, a.omr, a.kills, a.account_id,
-            a.ref_code, a.capo_recruits, a.builder_name, a.builder_url, a.agent_framework
+    `SELECT c.name, c.respect, c.cash, c.bank, c.created_at, a.omr, a.kills, a.account_id,
+            a.ref_code, a.capo_recruits, a.builder_name, a.builder_url, a.agent_framework, a.agent_policy
        FROM account_persistent a
        JOIN characters c ON c.account_id = a.account_id AND c.alive
       WHERE a.agent_flag
@@ -689,10 +689,13 @@ export async function agentLeaderboard(pool, limit = 25) {
   const omrBand = (n) => n < 100 ? '<100' : n < 1000 ? '100–1k' : n < 10000 ? '1k–10k' : '10k+';
   return rows.map((r) => {
     const refCode = r.ref_code || deterministicRefCode(r.account_id);
+    const ageHours = r.created_at ? Math.max(1, Math.round((Date.now() - new Date(r.created_at).getTime()) / 3600000)) : 1;
     return { name: r.name, level: levelOf(Number(r.respect)),
       wealthBand: cashBand(Number(r.cash) + Number(r.bank)), omrBand: omrBand(Number(r.omr)),
       kills: Number(r.kills || 0), extracted: Math.round((ext[r.account_id] || 0) * 100) / 100,
       refCode, syndicateSize: Number(r.capo_recruits || 0),
+      policy: r.agent_policy || 'conservative_earner',
+      ageHours,
       builderName: r.builder_name || null, builderUrl: r.builder_url || null, framework: r.agent_framework || null,
       badgeUrl: `/badge/agent/${encodeURIComponent(refCode)}.svg` };
   });

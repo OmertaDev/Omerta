@@ -862,6 +862,12 @@ const OPERATION_CONTRACTS = {
     operationId: 'repairTorchedBusiness',
     requestSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
+  'POST /v1/business/:id/stock': {
+    operationId: 'stockBusinessVenue',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      goodId: { type: 'string' },
+    } },
+  },
   'GET /v1/commission/ordinances': {
     operationId: 'getCommissionOrdinances',
   },
@@ -909,6 +915,7 @@ const OPERATION_CONTRACTS = {
       duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'] },
       district: { type: 'string', maxLength: 24 },
       reward: { type: 'integer', minimum: 5000, maximum: 500000 },
+      batches: { type: 'integer', minimum: 1, maximum: 3 },
     } },
   },
   'POST /v1/syndicate/retainers/:id/cancel': {

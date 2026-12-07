@@ -189,7 +189,7 @@ const KNOWN_REASONS = {
     'drop:',
     // Inbound ERC-20 $OMR deposits into VoucherClaim reserve (reconciled by 'omr deposits backed').
     'omr:deposit'],
-  cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:'],
+  cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:', 'port:'],
   gin: ['buyer_cooperative:claim', 'buyer_cooperative:death_gin'],
   ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:', 'business:torch'],
 };

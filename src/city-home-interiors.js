@@ -85,7 +85,7 @@ async function homeAccess(client, accountId, key, { body = null, lock = false, t
       [key, deed.home_authority_token, accountId, actor.id, Number(actor.generation)])).rows;
     const grant = grants.find(row => row.host_character_id === host.id && Number(row.host_generation) === Number(host.generation)
       && new Date(row.expires_at).getTime() > Date.now());
-    if (!room || !grant || host.loc !== deed.district) fail();
+    if (!room || !grant) fail();
     rights = decode(grant.rights_json);
     permission = grant;
   }
@@ -187,7 +187,7 @@ export async function acceptHomeVisitor(pool, accountId, body, receipt) {
     actor = locked.get(actor.id); host = locked.get(host.id); current(actor, body);
     const deed = (await client.query('SELECT * FROM street_deeds WHERE name_lc=$1 FOR UPDATE', [body.homeKey])).rows[0];
     if (external(deed) || deed.account_id !== initial.account_id || deed.home_authority_token !== body.authorityToken
-      || actor.loc !== deed.district || host.loc !== deed.district) fail();
+      || actor.loc !== deed.district) fail();
     const room = (await client.query('SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE', [body.homeKey, body.authorityToken])).rows[0];
     const grant = await grantRow(client, body.grantId, true);
     if (!room || !grant || grant.guest_account_id !== accountId || grant.status !== 'invited' || grant.home_key !== body.homeKey || grant.authority_token !== body.authorityToken
@@ -313,7 +313,7 @@ export async function homeInvitations(pool, accountId) {
       const host = (await client.query(`SELECT id,name,generation,loc FROM characters WHERE account_id=$1 AND alive
         ORDER BY created_at DESC,id LIMIT 1`, [deed.account_id])).rows[0];
       if (!host) continue;
-      if (host.id !== row.host_character_id || Number(host.generation) !== Number(row.host_generation) || host.loc !== deed.district) continue;
+      if (host.id !== row.host_character_id || Number(host.generation) !== Number(row.host_generation)) continue;
       invitations.push({ id: row.id, homeKey: row.home_key, street: deed.name, host: { characterId: host.id, name: host.name },
         rights: decode(row.rights_json), expiresAt: new Date(row.expires_at).toISOString(), action: action('accept:' + row.id, 'Accept invitation', path('visitors/accept'),
           { ...viewerOf(actor), homeKey: row.home_key, authorityToken: row.authority_token, grantId: row.id }) });

@@ -67,7 +67,7 @@ async function modelSocialReceiptQueries(rows) {
   const sourcePins = Object.freeze({
     'src/accountdaily.js': 'ec1c5b770146297f4471a839ff8bfbbbeeec44fe607eeadb926fc5c91f39aca3',
     'src/db.js': '9d8ef3f15ed9141792679808d791b51dd679daf28f9f70768ba9472d3b84cae4',
-    'src/growth.js': '25678cb376a9234d2cace4a53fdef4e365e337d89dc018a4876946d8730ba061',
+    'src/growth.js': '4b9285a984f73fff0895c4a45f7eae6ebad33d10d08955cb7722f1b6f492ebc9',
   });
   const verifyPinnedSource = (rel, raw, expectedHash) => {
     const lf = canonicalSql(raw);

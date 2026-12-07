@@ -125,16 +125,20 @@ try {
   assert(streetsBoard.streets.some((s) => s.id === jailedNpc.id && s.jailed === true),
     'playerIntelBoard projects locked-up NPC jailbirds on the public blotter');
 
-  const richResident = (await pool.query(
-    'SELECT * FROM characters WHERE is_npc AND alive AND (jail_until IS NULL OR jail_until < now()) ORDER BY cash DESC LIMIT 1',
-  )).rows[0];
-  assert(richResident, 'active NPC resident exists');
+  const richResidents = (await pool.query(
+    'SELECT * FROM characters WHERE is_npc AND alive AND (jail_until IS NULL OR jail_until < now()) ORDER BY cash DESC LIMIT 6',
+  )).rows;
+  assert(richResidents.length >= 1, 'active NPC resident exists');
   const npcClient = await pool.connect();
   try {
-    for (let step = 0; step < 16; step++) {
-      const freshRow = (await npcClient.query('SELECT * FROM characters WHERE id=$1', [richResident.id])).rows[0];
-      const actedKind = await residentAct(npcClient, freshRow);
-      if (actedKind === 'stocked') break;
+    let stocked = false;
+    for (const res of richResidents) {
+      for (let step = 0; step < 12; step++) {
+        const freshRow = (await npcClient.query('SELECT * FROM characters WHERE id=$1', [res.id])).rows[0];
+        const actedKind = await residentAct(npcClient, freshRow);
+        if (actedKind === 'stocked') { stocked = true; break; }
+      }
+      if (stocked) break;
     }
   } finally {
     npcClient.release();

@@ -866,7 +866,7 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
   // of network/RPC work on the hourly tick. Register before its first invocation.
   let companyTicking = false;
   const guardedCompanyTick = async () => {
-    if (companyTicking) return;
+    if (companyTicking || (process.env.DEPOT_PILOT || 'off') !== 'on') return;
     companyTicking = true;
     try {
       const hasCompanyWork = await safe('company operations peek', async () => (await pool.query(
@@ -908,6 +908,16 @@ if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
     } finally { houseAgentTicking = false; }
   };
   setInterval(guardedHouseAgentsTick, 90000);
+  let npcConvoyTicking = false;
+  const guardedNpcConvoyTick = async () => {
+    if (npcConvoyTicking) return;
+    npcConvoyTicking = true;
+    try {
+      await safe('npc convoy despawn', () => despawnArrivedNpc(pool));
+      await safe('npc convoy spawn', () => spawnNpcConvoys(pool));
+    } finally { npcConvoyTicking = false; }
+  };
+  setInterval(guardedNpcConvoyTick, 15 * 60 * 1000);
   startEthRewardsWorker(pool);
   void guardedCompanyTick();
 

@@ -1017,7 +1017,7 @@ export async function buildServer({ nativeGarageService } = {}) {
   });
   // ── THE BROADCAST: shareable noir cards + public profile + frictionless ?ref attribution (§7.13). ──
   // PUBLIC + keyless + read-only; ZERO §10.4 surface (marketing/status only). Wealth is never exact.
-  const CARD_TYPES = new Set(['legend', 'wanted', 'whacked', 'join']);
+  const CARD_TYPES = new Set(['legend', 'wanted', 'whacked', 'join', 'arena']);
   // These routes are PUBLIC + keyless, so bound every untrusted string before it renders — a living
   // name is ≤24 chars, so 48 never truncates a real lookup but caps an attacker's <100KB name that
   // would otherwise render a giant SVG and make resvg rasterize (CPU/mem) + poison the PNG cache.
@@ -1067,7 +1067,10 @@ export async function buildServer({ nativeGarageService } = {}) {
     const name = clip(req.params.name);
     const d = await Cards.publicDossier(pool, name);
     reply.type('text/html; charset=utf-8');
-    return reply.send(Cards.profilePage(d, baseUrl, clip(req.query.ref || name)));
+    return reply.send(Cards.profilePage(d, baseUrl, clip(req.query.ref || name), {
+      cardType: req.query.card === 'whacked' ? 'whacked' : 'legend',
+      killer: req.query.by ? clip(req.query.by) : '',
+    }));
   });
   app.get('/beef/:a/:b', async (req, reply) => {          // the shareable rivalry page (og:image = the beef card)
     const nameA = clip(req.params.a), nameB = clip(req.params.b);
@@ -2474,6 +2477,8 @@ export async function buildServer({ nativeGarageService } = {}) {
   });
   app.post('/v1/business/:id/repair', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
+  app.post('/v1/business/:id/stock', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.stockBusiness(ch, req.params.id, req.body, client, h)));
   // Tier-4: FRONT SPECIALIZATION (a max-tier $OMR-sink build choice) + THE HOSTILE TAKEOVER (two-party PvP)
   app.post('/v1/business/:id/specialize', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, req.user.sub, (ch, client, h) => Business.specializeBusiness(ch, req.params.id, req.body?.spec, client, h)));
@@ -3217,7 +3222,9 @@ export async function buildServer({ nativeGarageService } = {}) {
         if (action.path === '/v1/loans/house/repay') return Loans.repayHouseLoan(ch, client, h);
         if (!lender) throw new G.GameError('no_loan', 'No such debt to square.');
         return Loans.repayLoan(ch, lender, tail('/v1/loans/').replace(/\/repay$/, ''), client, h);
+      case 'loan_offer': return Loans.offerLoan(ch, action.body || {}, client, h);
       case 'crew_recruiting': return Crew.setRecruiting(ch, action.body?.on, client, h);
+      case 'crew_accept': return Crew.acceptRequest(ch, tail('/v1/crew/request/').replace(/\/accept$/, ''), client, h);
       default: throw new G.GameError('unsupported_agent_action',
         'That issued action is not supported by the turn executor. Refresh the turn.');
     }
