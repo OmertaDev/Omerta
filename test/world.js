@@ -12,9 +12,9 @@ import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
 import { LIVING, WORLD, WORLD_NPCS, worldNpcOf, worldRankOf, cityHourOf, cityForecast, regionShockOf, cityLawEventOf,
          cityEventOf, goodPriceOf, bustProbOf, priceBlock, dayOf, GOODS, DISTRICTS, hash01, MARKET_SEED, cartelUprisingOf,
-         SHIPMENT } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepUprisings } from '../src/world.js';
+         SHIPMENT } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepUprisings } from '../src/world.ts';
 
 process.env.MOD_KEY = 'test-mod-key';   // for the co-op raid death regression (audit LOW-1)
 const app = await buildServer();

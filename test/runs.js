@@ -14,9 +14,9 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.RATE_LIMIT = 'off';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { CARS, LIMITED_RUNS, runOf, collectionCatalog, carVal, carMelt, carCollateralValue } from '../src/rules.js';
-import { mintLimitedRun } from '../src/economy.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { CARS, LIMITED_RUNS, runOf, collectionCatalog, carVal, carMelt, carCollateralValue } from '../src/rules.ts';
+import { mintLimitedRun } from '../src/economy.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

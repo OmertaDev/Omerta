@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import Fastify from 'fastify';
-import { newDb } from 'pg-mem';
 import { Pool as NativePool } from 'pg';
 import { chromium } from 'playwright-core';
-import { registerSiteAnalytics } from '../src/site-analytics.js';
+import { createPglitePool } from '../src/db.ts';
+import { registerSiteAnalytics } from '../src/site-analytics.ts';
 
 const native = process.argv.includes('--postgres');
 assert.deepEqual(process.argv.slice(2), native ? ['--postgres'] : [], 'Only the optional --postgres mode is supported');
@@ -28,8 +28,7 @@ if (native) {
     max: 8, connectionTimeoutMillis: 10000, query_timeout: 30000 });
   assert.equal((await pool.query('SELECT current_schema() AS name')).rows[0].name, schemaName);
 } else {
-  const { Pool } = newDb().adapters.createPg();
-  pool = new Pool();
+  pool = await createPglitePool();
 }
 await pool.query(schema);
 const previousRate = process.env.RATE_LIMIT;

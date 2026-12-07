@@ -21,7 +21,7 @@
 // that each number is correct — the sim and the audits do that. Its job is drift, and drift only.
 import assert from 'node:assert';
 import fs from 'node:fs';
-import * as R from '../src/rules.js';
+import * as R from '../src/rules.ts';
 import { walkSrc } from './lib/srcfiles.js';
 
 // lever path -> the value it is signed at. LITERALS on purpose: reading these from src/rules.js at

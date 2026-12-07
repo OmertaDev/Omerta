@@ -22,7 +22,7 @@
 // §10.4: none — this reads a foreign chain and writes a JSON file.
 import { writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { base58Encode } from '../src/sol.js';
+import { base58Encode } from '../src/sol.ts';
 
 // the classic SPL Token program (token-2022 communities pass --program)
 export const SPL_TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';

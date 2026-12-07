@@ -7,7 +7,7 @@ import { acquireCohortLease, COHORT, runCohort } from '../tools/agent-cohort.js'
 process.env.NODE_ENV = 'test';
 process.env.RATE_LIMIT = 'on';
 delete process.env.DATABASE_URL;
-const { buildServer } = await import('../src/server.js');
+const { buildServer } = await import('../src/server.ts');
 const temp = await mkdtemp(join(tmpdir(), 'omerta-cohort-test-'));
 const stateRoot = join(temp, 'private'), out = join(temp, 'reports');
 const app = await buildServer();

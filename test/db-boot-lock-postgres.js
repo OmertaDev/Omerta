@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import pg from 'pg';
 
-import { makeDb } from '../src/db.js';
+import { makeDb } from '../src/db.ts';
 
 const raw = process.env.DB_BOOT_TEST_ADMIN_URL;
 assert(raw, 'Set DB_BOOT_TEST_ADMIN_URL to an explicit disposable PostgreSQL admin database');

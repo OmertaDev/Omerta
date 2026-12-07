@@ -1,6 +1,6 @@
 // ── PROVE THE STOCK-DELIVERY RAIL ON A REAL CHAIN ────────────────────────────────────────────────
 //
-// `src/stockdeliver.js` resolves a Street Deed's ERC-6551 token-bound account and pushes real
+// `src/stockdeliver.ts` resolves a Street Deed's ERC-6551 token-bound account and pushes real
 // tokenized stock into it. Both legs were BUILT, dormant, and had never executed against a chain —
 // the same gap `tools/dexbot-e2e.js` closed for the v4 encodings, and a sharper one, because the
 // failure mode is not a wasted remainder but REAL STOCK DELIVERED TO THE WRONG ADDRESS, from which
@@ -156,7 +156,7 @@ step('StreetDeed.claim accepted a server-signed voucher', `"${STREET}" → ${PLA
 
 // the tokenId the backend derives must be the one the contract minted — a mismatch here would make
 // every vault address wrong downstream, silently
-const Chain = await import('../src/chain.js');
+const Chain = await import('../src/chain.ts');
 assert(Chain.deedTokenId(STREET) === tokenId.toString(),
   `the backend derives tokenId ${Chain.deedTokenId(STREET)} but the contract minted ${tokenId}`);
 step('the backend derives the contract\'s own tokenId', `keccak("${STREET}")`);
@@ -168,10 +168,10 @@ Object.assign(process.env, {
   ERC6551_REGISTRY: registry, ERC6551_ACCOUNT_IMPL: accountImpl,
   STOCK_TOKEN_REGISTRY_ADDRESS: stockRegistry, STOCK_TOKEN_DECIMALS: '18',
 });
-const { makeDb } = await import('../src/db.js');
+const { makeDb } = await import('../src/db.ts');
 const pool = await makeDb();
-const Stock = await import('../src/stockdeliver.js');
-const Catalog = await import('../src/stockcatalog.js');
+const Stock = await import('../src/stockdeliver.ts');
+const Catalog = await import('../src/stockcatalog.ts');
 const catalogSync = await Catalog.syncApprovedStockTokenCatalog(pool);
 assert.deepEqual(catalogSync, { synced: true, entries: 1, active: 1 },
   'the Safe-approved on-chain catalog did not mirror into the delivery authority');
@@ -241,7 +241,7 @@ step('the keeper sends but never settles', 'the allocation is still owed until t
 // now the watcher, over the real log. It deliberately stays CHAIN_CONFIRMATIONS behind head (a
 // shallow reorg must never settle a delivery), so the fresh tx is NOT yet visible to it — mine past
 // the depth, which is what waiting a few blocks does in production.
-const { makeViemSource, syncStockDeliveredEvents } = await import('../src/watcher.js');
+const { makeViemSource, syncStockDeliveredEvents } = await import('../src/watcher.ts');
 const source = await makeViemSource();
 assert(source, 'the watcher source read as dormant');
 const early = await syncStockDeliveredEvents(pool, source, { startBlock: 0 });
@@ -266,7 +266,7 @@ assert(rows === 1, `a second run created ${rows} rows — the delivery id is not
 step('a settled delivery is never re-sent', 'the deterministic id holds across runs');
 
 // ══ 4. the walls, over a real fill ════════════════════════════════════════════════════════════════
-const inv = await (await import('../src/treasury.js')).runTreasuryInvariants(pool);
+const inv = await (await import('../src/treasury.ts')).runTreasuryInvariants(pool);
 const wall = inv.checks.find((c) => /delivered <= allocated/.test(c.name));
 assert(wall && wall.ok, `the delivered-vs-allocated wall failed over a real delivery: ${JSON.stringify(wall)}`);
 const ledger = Number((await pool.query('SELECT COUNT(*)::int n FROM transactions')).rows[0].n);

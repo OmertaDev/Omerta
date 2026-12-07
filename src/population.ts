@@ -1,0 +1,920 @@
+import type { DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
+// THE POPULATION — NPC residents of the city. Design: omerta-npc-population-design.md.
+import crypto from 'node:crypto';
+import { payVig } from './loans.ts';
+import { ledger, notify } from './game.ts';
+import { wipeFighterAtDeath } from './boxing.ts';
+import { residentEnterTournament, residentNominateFuturity } from './casino.ts';
+import { residentEnterGrandPrix } from './races.ts';
+import { residentEnterStakes } from './stable.ts';
+import { consumeGoodsLiquidity } from './goodsmarket.ts';
+import { goodsBuyQuote } from './goodsquote.ts';
+import { checkpointCasinoRakeback, checkpointCasinoOwnerRemoval } from './casinorakeback.ts';
+import { createGang, joinGang, removeMember } from './social/gangs.ts';
+import { clearInboundPointers } from './social/estate.ts';
+import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf,
+         LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, RACES, SPEAKEASY, priceBlock,
+         BOXING, STABLE, stableKindOf, FIGHTER_MONIKERS, RACER_NAMES, rollRarity, FAMILY_WAR } from './rules.ts';
+
+const uid = () => crypto.randomUUID();
+const rnd = (lo: DomainValue, hi: DomainValue) => lo + Math.random() * (hi - lo);
+const rndInt = (lo: DomainValue, hi: DomainValue) => Math.floor(rnd(lo, hi + 1));
+const pick = (arr: DomainValue) => arr[Math.floor(Math.random() * arr.length)];
+
+const respectFor = (lvl: DomainValue) => PACING.LEVEL_DIVISOR * (lvl - 1) * (lvl - 1);
+
+/**
+ * How much `npc:seed` has been emitted in the last rolling 24h — read from the LEDGER, which is the
+ * only state that survives a worker restart (the wage epoch's `emittedThisEpoch` discipline).
+ *
+ * Sums the ledgered DELTAS, which is exactly what the faucet emitted: the `corner` band seeds below
+ * the un-ledgered $500 base, so those rows are negative and correctly REFUND budget.
+ */
+export async function seededToday(client: Queryable) {
+  return Number((await client.query(
+    `SELECT COALESCE(SUM(amount), 0) n FROM transactions
+      WHERE reason='npc:seed' AND at > now() - interval '24 hours'`)).rows[0].n);
+}
+
+/** How many residents are currently walking around. */
+export async function population(client: Queryable) {
+  return Number((await client.query('SELECT COUNT(*) n FROM characters WHERE alive AND is_npc')).rows[0].n);
+}
+
+/**
+ * Spawn ONE resident. Returns { id, name, level, band } or null if a unique name couldn't be found
+ * (living names are unique game-wide — the caller just tries again next tick).
+ *
+ * Runs inside the caller's transaction so a failed spawn leaves nothing behind.
+ */
+export async function spawnResident(client: PoolClientLike, opts: DomainValue = {}) {
+  const band = opts.band || npcBandOf(Math.random());
+  const lvl = opts.level || rndInt(band.lvl[0], band.lvl[1]);
+  const cash = Math.round(rnd(band.seed[0], band.seed[1]));
+
+  let name: DomainValue = null;
+  for (let i = 0; i < 6 && !name; i++) {
+    const cand = `${pick(NPC_FIRST)} ${pick(NPC_LAST)}`;
+    const taken = (await client.query('SELECT 1 FROM characters WHERE name=$1 AND alive LIMIT 1', [cand])).rows.length;
+    if (!taken) name = cand;
+  }
+  if (!name) return null;
+
+  const accountId = uid();
+  const charId = uid();
+  await client.query('INSERT INTO accounts (id, auth_provider, auth_subject) VALUES ($1,$2,$3)',
+    [accountId, 'npc', `npc:${accountId}`]);
+  await client.query('INSERT INTO account_persistent (account_id, npc_flag) VALUES ($1,true)', [accountId]);
+
+  const gun = band.id === 'boss' ? 'broom' : band.id === 'capo' ? 'argument' : null;
+  await client.query(
+    `INSERT INTO characters (id, account_id, name, is_npc, season, respect, cash, muscle, cunning, speed, gun, loc, health, energy, nerve)
+     VALUES ($1,$2,$3,true,$4,$5,$6,$7,$8,$9,$10,$11,100,50,10)`,
+    [charId, accountId, name, Math.floor(dayOf() / 28), respectFor(lvl), cash,
+     rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]),
+     gun, pick(DISTRICTS).id]);
+
+  await client.query('UPDATE characters SET npc_seed=$2 WHERE id=$1', [charId, cash]);
+
+  if (cash !== 500) {
+    await client.query(
+      'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+      [uid(), charId, 'cash', cash - 500, 'npc:seed']);
+  }
+  // ═══ STEP TWO of THE STREET WAR — residents OWN things worth taking (POPULATION.MARKS) ═══
+  const M = POPULATION.MARKS;
+  const P_OF: DomainValue = { car: M.CAR_P, front: M.FRONT_P, boat: M.BOAT_P, fighter: M.FIGHTER_P, racer: M.RACER_P };
+  const wants = (key: DomainValue) => (opts.marks ? !!opts.marks[key] : Math.random() < ((P_OF[key] || {})[band.id] || 0));
+  if (wants('car')) {
+    const [lo, hi] = M.CAR_VAL[band.id] || [800, 2000];
+    const models = CARS.filter((c: DomainValue) => c.val >= lo && c.val <= hi);
+    if (models.length) {
+      const model = pick(models);
+      const carId = uid();
+      const rrRoll = Math.random();
+      const rarity = rollRarity(rrRoll);
+      const carStake = Math.floor(cash * M.STAKE_BPS / 10000);
+      const carLim = carStake >= RACES.WAGER_MIN ? Math.min(carStake, RACES.WAGER_MAX) : null;
+      await client.query('INSERT INTO cars (id, character_id, model_id, trim_id, dmg, rarity, race_limit) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [carId, charId, model.id, 'stock', rndInt(0, 20), rarity, carLim]);
+      await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,0,$4)',
+        [uid(), charId, 'npc:car', 'grant']);
+      await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,$4,$5)',
+        [uid(), charId, 'rarity:car', rrRoll, rarity]);
+    }
+  }
+  if (wants('front') && M.FRONTS[band.id]) {
+    const [kind, tier] = M.FRONTS[band.id];
+    const rake = kind === 'casino' ? await checkpointCasinoRakeback(client) : null;
+    const frontId = uid();
+    await client.query('INSERT INTO businesses (id, character_id, kind, tier) VALUES ($1,$2,$3,$4)',
+      [frontId, charId, kind, tier]);
+    if (rake) await client.query('UPDATE businesses SET rake_cursor=$2, rake_index_cursor=$3 WHERE id=$1',
+      [frontId, rake.volume, rake.index]);
+  }
+  if (wants('boat')) {
+    const rrRoll = Math.random();
+    await client.query('INSERT INTO boats (id, character_id, kind, rarity) VALUES ($1,$2,$3,$4)',
+      [uid(), charId, 'dinghy', rollRarity(rrRoll)]);
+  }
+  // ═══ STEP THREE — the resident's STABLE, so the PvP boards are LIVE in an empty alpha ═══
+  const stake = Math.floor(cash * M.STAKE_BPS / 10000);
+  if (wants('fighter')) {
+    const lim = stake >= BOXING.MIN_STAKE ? Math.min(stake, BOXING.MAX_STAKE) : null;
+    await client.query('INSERT INTO fighters (id, character_id, name, power, chin, speed, bout_limit) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [uid(), charId, `${pick(NPC_FIRST)} '${pick(FIGHTER_MONIKERS)}' ${pick(NPC_LAST)}`,
+       rndInt(BOXING.STAT_MIN, BOXING.STAT_MAX), rndInt(BOXING.STAT_MIN, BOXING.STAT_MAX), rndInt(BOXING.STAT_MIN, BOXING.STAT_MAX), lim]);
+  }
+  if (wants('racer')) {
+    const kind = Math.random() < 0.5 ? 'dog' : 'horse';
+    const k = stableKindOf(kind);
+    const lim = stake >= STABLE.MIN_STAKE ? Math.min(stake, STABLE.MAX_STAKE) : null;
+    await client.query('INSERT INTO racers (id, character_id, kind, name, speed, stamina, heart, race_limit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [uid(), charId, kind, `${pick(RACER_NAMES)}`,
+       rndInt(k.statMin, k.statMax), rndInt(k.statMin, k.statMax), rndInt(k.statMin, k.statMax), lim]);
+  }
+  return { id: charId, name, level: lvl, band: band.id, cash };
+}
+
+/**
+ * Retire ONE resident — the city moves on. Burns whatever cash they were carrying (`npc:retire`, a
+ * ledgered SINK) so the §10.4 books close exactly, then marks them dead WITHOUT an estate: a retired
+ * resident leaves no heir, which is how headcount makes room for fresh faces.
+ */
+export async function retireResident(client: PoolClientLike, charId: DomainValue) {
+  const c = (await client.query(
+    'SELECT id, account_id, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
+  if (!c) return null;
+  await checkpointCasinoOwnerRemoval(client, charId);
+
+  let reclaimed = 0;
+  const offers = (await client.query(
+    "SELECT id, principal FROM loans WHERE lender_character=$1 AND status='open' FOR UPDATE", [charId])).rows;
+  for (const o of offers) {
+    await client.query("UPDATE loans SET status='cancelled' WHERE id=$1", [o.id]);
+    await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+      [uid(), charId, 'cash', Number(o.principal), 'loan:refund']);
+    reclaimed += Number(o.principal);
+  }
+  const orders = (await client.query(
+    "SELECT id, qty, price FROM market_listings WHERE seller_character=$1 AND kind='order' AND status='live' FOR UPDATE", [charId])).rows;
+  for (const o of orders) {
+    const remaining = Number(o.qty) * Number(o.price);
+    await client.query("UPDATE market_listings SET qty=0, status='cancelled' WHERE id=$1", [o.id]);
+    if (remaining > 0) {
+      await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+        [uid(), charId, 'cash', remaining, 'market:refund']);
+      reclaimed += remaining;
+    }
+  }
+  const goodsListings = (await client.query(
+    "SELECT id FROM market_listings WHERE seller_character=$1 AND kind='good' AND status='live' FOR UPDATE", [charId])).rows;
+  for (const g of goodsListings) {
+    await client.query("UPDATE market_listings SET qty=0, status='cancelled' WHERE id=$1", [g.id]);
+  }
+  const exchListings = (await client.query(
+    'SELECT id, item_kind, qty FROM listings WHERE seller_character=$1 FOR UPDATE', [charId])).rows;
+  let restoredAmmo = 0, restoredCb = 0;
+  for (const el of exchListings) {
+    await client.query('DELETE FROM listings WHERE id=$1', [el.id]);
+    if (el.item_kind === 'ammo') restoredAmmo += Number(el.qty || 0);
+    else if (el.item_kind === 'cb') restoredCb += Number(el.qty || 0);
+  }
+  if (restoredAmmo > 0 || restoredCb > 0) {
+    await client.query('UPDATE characters SET ammo=$2, cb=$3 WHERE id=$1',
+      [charId, Number(c.ammo || 0) + restoredAmmo, Number(c.cb || 0) + restoredCb]);
+  }
+  if (reclaimed > 0) await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, reclaimed]);
+
+  const actives = (await client.query(
+    "SELECT id, borrower_character, collateral_car, collateral_omr FROM loans WHERE lender_character=$1 AND status='active' FOR UPDATE", [charId])).rows;
+  for (const l of actives) {
+    if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
+    const pomr = Math.floor(Number(l.collateral_omr) || 0);
+    if (pomr > 0 && l.borrower_character) {
+      const bAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.borrower_character])).rows[0];
+      if (bAcct) {
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
+        await ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: charId });
+      }
+    }
+    await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
+    if (l.borrower_character) await notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_gone' }).catch(() => {});
+  }
+  const activeBorrows = (await client.query(
+    "SELECT id, lender_character, collateral_car FROM loans WHERE borrower_character=$1 AND status='active' FOR UPDATE", [charId])).rows;
+  for (const l of activeBorrows) {
+    if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
+    await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
+    if (l.lender_character && l.lender_character !== 'HOUSE') {
+      await notify(client, l.lender_character, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+    }
+  }
+  await client.query('DELETE FROM contact_calls WHERE npc_character=$1', [charId]);
+  await client.query('DELETE FROM contacts WHERE owner_account=$1 OR contact_account=$1', [c.account_id]);
+
+  const held = Number(c.cash) + Number(c.bank) + reclaimed;
+  if (held > 0) {
+    await client.query(
+      'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+      [uid(), charId, 'cash', -held, 'npc:retire']);
+  }
+  const carRows = (await client.query('SELECT id FROM cars WHERE character_id=$1', [charId])).rows;
+  for (const car of carRows) {
+    await client.query('DELETE FROM cars WHERE id=$1', [car.id]);
+    await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,0,$4)',
+      [uid(), charId, 'npc:car', 'retire']);
+  }
+  await client.query('DELETE FROM boats WHERE character_id=$1', [charId]);
+  await client.query('DELETE FROM businesses WHERE character_id=$1', [charId]);
+  await wipeFighterAtDeath(client, charId);
+  await client.query('DELETE FROM racers WHERE character_id=$1', [charId]);
+  await client.query('DELETE FROM character_cargo WHERE character_id=$1', [charId]);
+  const mem = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [charId])).rows[0];
+  if (mem) await removeMember(client, mem.gang_id, charId);
+  await client.query('DELETE FROM crew_heist_members WHERE character_id=$1', [charId]);
+  await client.query('DELETE FROM world_raid_members WHERE character_id=$1', [charId]);
+  await clearInboundPointers(client, charId, c.account_id);
+  await client.query('DELETE FROM masteries WHERE character_id=$1', [charId]);
+  await client.query('UPDATE characters SET alive=false, cash=0, bank=0 WHERE id=$1', [charId]);
+  return { id: charId, burned: held };
+}
+
+/**
+ * THE WORKER TICK — keep the city populated.
+ *
+ * Tops headcount up to POPULATION.TARGET (at most SPAWN_PER_TICK per tick, so the city fills in
+ * visibly rather than appearing all at once), and retires bloodlines past RETIRE_GENERATIONS so no
+ * resident line accumulates prestige — and therefore an ever-growing `death:legacy` stake — forever.
+ *
+ * Each spawn/retire is its own transaction: one bad row can never starve the rest (the worker
+ * per-job isolation discipline).
+ */
+export async function runPopulation(pool: DbPool) {
+  let lockConn: DomainValue = null;
+  if (process.env.DATABASE_URL) {
+    lockConn = await pool.connect();
+    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [POP_LOCK_CLASS, 0])).rows[0].ok;
+    if (!got) { lockConn.release(); return { spawned: 0, retired: 0, drained: 0, population: await population(pool), turnoverLeft: 0, skipped: 'locked' }; }
+  }
+  try {
+    return await runPopulationInner(pool);
+  } finally {
+    if (lockConn) {
+      await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [POP_LOCK_CLASS, 0]).catch(() => {});
+      lockConn.release();
+    }
+  }
+}
+
+const POP_LOCK_CLASS = 0x504f;  // 'PO' — distinct from the wage epoch's class
+
+const NOT_ON_A_JOB = `AND id NOT IN (SELECT m.character_id FROM crew_heist_members m
+                        JOIN crew_heists ch2 ON ch2.id = m.heist_id WHERE ch2.status='planning')
+                      AND id NOT IN (SELECT wm.character_id FROM world_raid_members wm
+                        JOIN world_raids wr ON wr.id = wm.raid_id WHERE wr.status='planning')`;
+
+async function runPopulationInner(pool: DbPool) {
+  const out: DomainValue = { spawned: 0, retired: 0, drained: 0, population: 0, turnoverLeft: 0 };
+
+  const today = dayOf();
+  const st = (await pool.query('SELECT day, retired FROM population_state WHERE id=1')).rows[0]
+    || { day: today, retired: 0 };
+  const usedToday = Number(st.day) === today ? Number(st.retired) : 0;
+  let allowance = Math.max(0, POPULATION.TURNOVER.PER_DAY - usedToday);
+  out.turnoverLeft = allowance;
+
+  const room = Math.min(POPULATION.SPAWN_PER_TICK, allowance);
+  const oldAll = room <= 0 ? [] : (await pool.query(
+    `SELECT id FROM characters WHERE alive AND is_npc AND generation > $1 ${NOT_ON_A_JOB} ORDER BY id LIMIT $2`,
+    [POPULATION.RETIRE_GENERATIONS, room])).rows;
+  const oldIds = new Set(oldAll.map((r: DomainValue) => r.id));
+  const drainedAll = room <= 0 ? [] : (await pool.query(
+    `SELECT id FROM characters WHERE alive AND is_npc AND npc_seed > 0
+       AND cash < npc_seed * $1 / 10000.0 ${NOT_ON_A_JOB} ORDER BY id LIMIT $2`,
+    [POPULATION.TURNOVER.DRAINED_BPS, room])).rows.filter((r: DomainValue) => !oldIds.has(r.id));
+
+  const drained = drainedAll.slice(0, Math.max(1, room - oldAll.length));
+  const old = oldAll.slice(0, room - drained.length);
+  out.drained = drained.length;
+  for (const r of [...old, ...drained]) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const done = await retireResident(client, r.id);
+      if (done) await client.query(
+        `UPDATE population_state SET day=$1, retired = CASE WHEN day=$1 THEN retired + 1 ELSE 1 END WHERE id=1`,
+        [today]);
+      await client.query('COMMIT');
+      if (done) { out.retired++; allowance--; out.turnoverLeft = Math.max(0, allowance); }
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[population] retire failed', r.id, e.message);
+    } finally { client.release(); }
+  }
+
+  const have = await population(pool);
+  const want = Math.max(0, Math.min(POPULATION.SPAWN_PER_TICK, POPULATION.TARGET - have));
+  for (let i = 0; i < want; i++) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const born = await spawnResident(client);
+      await client.query('COMMIT');
+      if (born) out.spawned++;
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[population] spawn failed', e.message);
+    } finally { client.release(); }
+  }
+  const jb = POPULATION.JAILBIRDS;
+  const inside = Number((await pool.query(
+    'SELECT COUNT(*) c FROM characters WHERE alive AND is_npc AND jail_until > now()')).rows[0].c);
+  out.jailed = 0;
+  for (let i = inside; i < jb.TARGET; i++) {
+    const pickable = (await pool.query(
+      `SELECT id FROM characters WHERE alive AND is_npc
+         AND (jail_until IS NULL OR jail_until < now())
+         AND (hosp_until IS NULL OR hosp_until < now()) ORDER BY id LIMIT 24`)).rows;
+    if (!pickable.length) break;
+    const pick = pickable[Math.floor(Math.random() * pickable.length)];
+    const sentenceS = jb.MIN_S + Math.floor(Math.random() * (jb.MAX_S - jb.MIN_S + 1));
+    await pool.query('UPDATE characters SET jail_until = $2 WHERE id=$1',
+      [pick.id, new Date(Date.now() + sentenceS * 1000)]);
+    out.jailed++;
+  }
+  try { Object.assign(out, await runFamilies(pool)); }
+  catch (e: DomainValue) { console.error('[population] families failed', e.message); }
+
+  out.population = await population(pool);
+  return out;
+}
+
+// ════════════════════ NPC FAMILIES (omerta-npc-families-design.md) ════════════════════
+
+/**
+ * The headless context the audited gang functions want. They take an `h` for the ledger and for the
+ * caller's loaded state; a resident has neither, so this supplies the ledger and an empty `owned`
+ * for them to write into. `createGang` deducts `ch.cash` IN MEMORY and leaves persistence to the
+ * caller (the player path's persistCharacter), so writing that back is the one thing owned here.
+ */
+const stubH = () => ({ owned: {}, ledger: (client: PoolClientLike, row: DomainValue) => ledger(client, row) });
+
+/** Keep POPULATION.FAMILIES.TARGET families alive and populated. One family founded/filled per tick. */
+export async function runFamilies(pool: DbPool) {
+  const F = POPULATION.FAMILIES;
+  const out = { familiesFounded: 0, familiesJoined: 0 };
+  if (!F || F.TARGET <= 0) return out;                        // TARGET 0 disables the feature entirely
+
+  const live = (await pool.query('SELECT id, name FROM gangs WHERE npc_flag')).rows;
+  if (live.length < F.TARGET) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (await foundNpcFamily(client)) out.familiesFounded++;
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[population] found family failed', e.message);
+    } finally { client.release(); }
+    if (out.familiesFounded) return out;
+  }
+
+  for (const g of live) {
+    const n = Number((await pool.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [g.id])).rows[0].n);
+    if (n >= F.MIN_MEMBERS) continue;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (await recruitIntoFamily(client, g.id)) out.familiesJoined++;
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[population] recruit failed', g.id, e.message);
+    } finally { client.release(); }
+    break;
+  }
+  return out;
+}
+
+/** A capo/boss-band resident with the founding fee to spare puts a name up. */
+async function foundNpcFamily(client: PoolClientLike) {
+  const F = POPULATION.FAMILIES;
+  const taken = new Set((await client.query('SELECT name FROM gangs')).rows.map((r: DomainValue) => r.name));
+  const free = F.NAMES.filter(([name]: DomainValue) => !taken.has(name));
+  if (!free.length) return false;
+  const [name, tag] = pick(free);
+
+  const lvls = F.FOUND_BANDS.map((id: DomainValue) => POPULATION.BANDS.find((b: DomainValue) => b.id === id)).filter(Boolean);
+  if (!lvls.length) return false;
+  const minLvl = Math.min(...lvls.map((b: DomainValue) => b.lvl[0]));
+  const inGang = new Set((await client.query('SELECT character_id FROM gang_members')).rows.map((r: DomainValue) => r.character_id));
+  const cand = (await client.query(
+    'SELECT * FROM characters WHERE alive AND is_npc AND respect >= $1 ORDER BY cash DESC LIMIT 32',
+    [respectFor(minLvl)])).rows
+    .filter((c: DomainValue) => !inGang.has(c.id) && spendable(c.cash) >= M3.GANG_FOUND_COST);
+  if (!cand.length) return false;
+
+  const ch = (await client.query(
+    'SELECT * FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [cand[0].id])).rows[0];
+  if (!ch) return false;
+  if (spendable(ch.cash) < M3.GANG_FOUND_COST) return false;
+  if ((await client.query('SELECT 1 FROM gang_members WHERE character_id=$1', [ch.id])).rows.length) return false;
+
+  const h: DomainValue = stubH();
+  await createGang(ch, name, tag, client, h);          // validates, clash-checks, ledgers `gang:found`
+  await client.query('UPDATE characters SET cash=$2 WHERE id=$1', [ch.id, ch.cash]);   // createGang deducts in memory
+  await client.query('UPDATE gangs SET npc_flag=true, war_pool=$2, war_pool_at=now() WHERE id=$1', [h.owned.gangId, FAMILY_WAR.POOL_MAX]);
+  return true;
+}
+
+/** Put one more resident on a thin family's roster. */
+async function recruitIntoFamily(client: PoolClientLike, gangId: DomainValue) {
+  const F = POPULATION.FAMILIES;
+  const n = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [gangId])).rows[0].n);
+  if (n >= F.MAX_MEMBERS) return false;   // never near GANG_MAX_MEMBERS, so a player always has room
+  const inGang = new Set((await client.query('SELECT character_id FROM gang_members')).rows.map((r: DomainValue) => r.character_id));
+  const cand = (await client.query(
+    'SELECT * FROM characters WHERE alive AND is_npc ORDER BY id LIMIT 64')).rows.find((c: DomainValue) => !inGang.has(c.id));
+  if (!cand) return false;
+  await joinGang(cand, gangId, client, stubH() as DomainValue);       // locks the gang row; enforces the count invariant
+  return true;
+}
+
+// ════════════════════ STEP TWO — THE CITY ACTS ════════════════════
+
+/** Cash a resident is willing to commit — never more than (1 − KEEP_FLOOR), so they stay lootable. */
+const spendable = (cash: DomainValue) => Math.floor(Number(cash) * (1 - POPULATION.BEHAVIOUR.KEEP_FLOOR));
+const bps = (n: DomainValue, b: DomainValue) => Math.floor(Number(n) * b / 10000);
+
+export async function residentBetMainEvent(client: PoolClientLike, r: DomainValue) {
+  const cash = Number(r.cash || 0);
+  if (spendable(cash) < BOXING.BET_MIN) return null;
+  const bout = (await client.query(
+    `SELECT id, a_char, b_char, a_fighter, b_fighter
+       FROM boxing_bouts
+      WHERE status = 'booked' AND resolves_at > now() AND a_char <> $1 AND b_char <> $1
+      ORDER BY resolves_at ASC
+      LIMIT 1
+      FOR UPDATE`,
+    [r.id],
+  )).rows[0];
+  if (!bout) return null;
+  const existing = Number((await client.query(
+    'SELECT COUNT(*) n FROM boxing_bets WHERE bout_id=$1', [bout.id],
+  )).rows[0]?.n || 0);
+  if (existing >= 4) return null;
+  if ((await client.query('SELECT 1 FROM boxing_bets WHERE bout_id=$1 AND bettor_char=$2', [bout.id, r.id])).rows[0]) {
+    return null;
+  }
+  const amt = Math.min(BOXING.BET_MAX, Math.max(BOXING.BET_MIN, Math.min(spendable(cash), bps(cash, 600))));
+  if (amt < BOXING.BET_MIN || Number(r.cash) < amt) return null;
+  const fighter = Math.random() < 0.5 ? bout.a_fighter : bout.b_fighter;
+  await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, amt]);
+  await client.query('INSERT INTO boxing_bets (bout_id, bettor_char, fighter, amount) VALUES ($1,$2,$3,$4)',
+    [bout.id, r.id, fighter, amt]);
+  await ledger(client, { characterId: r.id, currency: 'cash', amount: -amt, reason: 'boxing:bet', counterparty: bout.id });
+  return 'bet_boxing';
+}
+
+/**
+ * ONE resident takes ONE turn. Returns the action taken (or null). Runs inside the caller's txn.
+ *
+ * Deliberately at most one thing per turn: the city stirs rather than stampedes, and a single
+ * failure can only cost one resident one action.
+ */
+export async function residentAct(client: PoolClientLike, r: DomainValue) {
+  const B = POPULATION.BEHAVIOUR;
+  const cash = Number(r.cash);
+
+  if (Number(r.npc_seed || 0) <= 0 && cash > 0)
+    await client.query('UPDATE characters SET npc_seed=$2 WHERE id=$1', [r.id, cash]);
+
+  const MK = POPULATION.MARKS;
+  const stakeNow = bps(cash, MK.STAKE_BPS);
+  await client.query('UPDATE fighters SET bout_limit=$2 WHERE character_id=$1 AND bout_limit > $3',
+    [r.id, stakeNow >= BOXING.MIN_STAKE ? Math.min(stakeNow, BOXING.MAX_STAKE) : null, cash]);
+  await client.query('UPDATE racers SET race_limit=$2 WHERE character_id=$1 AND race_limit > $3',
+    [r.id, stakeNow >= STABLE.MIN_STAKE ? Math.min(stakeNow, STABLE.MAX_STAKE) : null, cash]);
+  const carLimNow = stakeNow >= RACES.WAGER_MIN ? Math.min(stakeNow, RACES.WAGER_MAX) : null;
+  await client.query('UPDATE cars SET race_limit=$2 WHERE character_id=$1 AND race_limit > $3',
+    [r.id, carLimNow, cash]);
+  if (carLimNow != null) {
+    await client.query('UPDATE cars SET race_limit=$2 WHERE character_id=$1 AND NOT listed AND NOT pledged AND race_limit IS NULL',
+      [r.id, carLimNow]);
+  }
+  const pokerFadeNow = Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) >= CASINO.MIN_BET
+    ? Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) : null;
+  await client.query('UPDATE characters SET poker_limit=$2 WHERE id=$1 AND poker_limit > $3',
+    [r.id, pokerFadeNow, cash]);
+
+  const duel = bps(cash, B.DUEL_BPS);
+  const want = {
+    guard: Math.max(M3.BODYGUARD_MIN_PRICE, bps(cash, B.GUARD_BPS)),
+    duel: duel >= DUELS.STAKE_MIN ? duel : null,
+    fade: Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) >= CASINO.MIN_BET
+      ? Math.min(bps(cash, B.FADE_BPS), CASINO.MAX_BET) : null,
+  };
+  const uncoverable = (r.fade_limit != null && Number(r.fade_limit) > cash)
+    || (r.duel_limit != null && Number(r.duel_limit) > cash);
+  const newlyAble = (r.guard_price == null && want.guard != null)
+    || (r.fade_limit == null && want.fade != null) || (r.duel_limit == null && want.duel != null);
+  if (uncoverable || newlyAble) {
+    await client.query('UPDATE characters SET guard_price=$2, fade_limit=$3, duel_limit=$4, poker_limit=$5 WHERE id=$1',
+      [r.id, want.guard, want.fade, want.duel, want.fade]);
+    return 'listed';
+  }
+
+  // 1.5 FILL A SCHEDULED FIELD (step four) — a resident standing at the Neon Mile joins a human-started
+  //     poker tournament so a solo player gets a real field instead of a refund. Reactive + recycle-only
+  //     (the resident's own buy-in into the same escrow; §10.4 untouched), so most turns it's a no-op and
+  //     the resident falls through to the boards below. Each helper is REACTIVE (a no-op unless a human has
+  //     already opened that event) and gates on its own prereqs (district / a car / a racer), so most turns
+  //     these are cheap no-ops. See casino.js:residentEnterTournament & residentNominateFuturity,
+  //     races.js:residentEnterGrandPrix, stable.js:residentEnterStakes.
+  for (const fill of [residentEnterTournament, residentEnterGrandPrix, residentEnterStakes, residentNominateFuturity, residentBetMainEvent]) {
+    const joined = await fill(client, r);
+    if (joined) return joined;
+  }
+
+  // 1.9 SOLVENT PLAYER-LOAN DEMAND
+  const myActiveBorrows = Number((await client.query(
+    "SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [r.id])).rows[0].n);
+  if (myActiveBorrows === 0 && spendable(cash) >= 6000) {
+    const openPlayerLoan = (await client.query(
+      `SELECT l.id, l.lender_character, l.principal, l.rate, l.hours
+         FROM loans l
+         JOIN characters lender ON lender.id = l.lender_character AND lender.alive AND NOT lender.is_npc
+        WHERE l.status = 'open'
+          AND l.collateral_min = 0
+          AND COALESCE(l.collateral_omr, 0) = 0
+          AND l.offered_to IS NULL
+          AND l.principal <= 25000
+          AND l.lender_character <> $1
+        ORDER BY l.rate ASC, l.id ASC
+        LIMIT 1
+        FOR UPDATE`,
+      [r.id],
+    )).rows[0];
+    if (openPlayerLoan) {
+      const principal = Math.floor(Number(openPlayerLoan.principal));
+      const owed = loanOwed(principal, Number(openPlayerLoan.rate));
+      const interestNeed = Math.max(0, owed - principal) + 2500;
+      if (spendable(cash) >= interestNeed) {
+        const dueAt = new Date(Date.now() + Number(openPlayerLoan.hours) * 3600 * 1000);
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [r.id, principal]);
+        await client.query(
+          "UPDATE loans SET borrower_character=$2, status='active', due_at=$3 WHERE id=$1",
+          [openPlayerLoan.id, r.id, dueAt],
+        );
+        await client.query(
+          'INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+          [uid(), r.id, 'cash', principal, 'loan:take', openPlayerLoan.lender_character],
+        );
+        await notify(client, openPlayerLoan.lender_character, 'loan_taken', {
+          by: 'a local operator', principal, collateral: false, pledgedOmr: 0,
+        }).catch(() => {});
+        return 'borrowed';
+      }
+    }
+  }
+  const hasOffer = Number((await client.query(
+    "SELECT COUNT(*) n FROM loans WHERE lender_character=$1 AND status='open'", [r.id])).rows[0].n);
+  if (!hasOffer && spendable(cash) >= LOAN.MIN) {
+    const principal = Math.max(LOAN.MIN, Math.min(LOAN.MAX, bps(cash, B.LOAN_BPS), spendable(cash)));
+    const rate = Math.round(rnd(B.LOAN_RATE[0], B.LOAN_RATE[1]) * 100) / 100;
+    const hours = rndInt(B.LOAN_HOURS[0], B.LOAN_HOURS[1]);
+    const collateral = Math.floor(loanOwed(principal, rate) * B.LOAN_COLLATERAL_MULT);
+    if (collateral > LOAN.COLLATERAL_MAX) return null;
+    await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, principal]);
+    await client.query(
+      'INSERT INTO loans (id, lender_character, principal, rate, hours, status, collateral_min) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [uid(), r.id, principal, rate, hours, 'open', collateral]);
+    await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+      [uid(), r.id, 'cash', -principal, 'loan:offer']);
+    return 'lent';
+  }
+
+  const hasOrder = Number((await client.query(
+    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND kind='order' AND status='live'", [r.id])).rows[0].n);
+  if (!hasOrder) {
+    const good = pick(GOODS);
+    const unit = Math.max(1, bps(good.base, rndInt(B.ORDER_PRICE_BPS[0], B.ORDER_PRICE_BPS[1])));
+    const budget = Math.min(spendable(cash), bps(cash, B.ORDER_BPS));
+    const qty = Math.min(BLACK_MARKET.ORDER_MAX_QTY, Math.floor(budget / unit));
+    const escrow = qty * unit;
+    const fee = Math.max(BLACK_MARKET.LIST_FEE_MIN, Math.floor(escrow * BLACK_MARKET.LIST_FEE_BPS / 10000));
+    if (qty >= 1 && escrow >= BLACK_MARKET.MIN_PRICE && Number(r.cash) >= escrow + fee) {
+      await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, escrow + fee]);
+      await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+        [uid(), r.id, 'cash', -fee, 'market:list']);
+      await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+        [uid(), r.id, 'cash', -escrow, 'market:order']);
+      await client.query(
+        'INSERT INTO market_listings (id, seller_character, kind, good_id, qty, district, price, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [uid(), r.id, 'order', good.id, qty, r.loc, unit,
+         new Date(Date.now() + BLACK_MARKET.MAX_TTL_H * 3600 * 1000)]);
+      return 'ordered';
+    }
+  }
+
+  const carrying = Number((await client.query(
+    'SELECT COALESCE(SUM(qty),0) n FROM character_cargo WHERE character_id=$1', [r.id])).rows[0].n);
+  let skippedExhaustedShop = false;
+  if (carrying === 0) {
+    const budget = Math.min(spendable(Number(r.cash)), bps(Number(r.cash), POPULATION.MARKS.GOODS_BPS));
+    const block = priceBlock();
+    const affordable = GOODS.filter((g: DomainValue) => goodsBuyQuote(g.id, r.loc, 1, {}, block).total <= budget);
+    const good = pick(affordable.length ? affordable : GOODS);
+    let qty = POPULATION.MARKS.GOODS_MAX_UNITS;
+    while (qty > 0 && goodsBuyQuote(good.id, r.loc, qty, {}, block).total > budget) qty--;
+    if (qty >= 1) {
+      const quote = goodsBuyQuote(good.id, r.loc, qty, {}, block);
+      try {
+        await consumeGoodsLiquidity(client, good.id, r.loc, 'buy', qty, block);
+        await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, quote.total]);
+        await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+          [uid(), r.id, 'cash', -quote.total, `goods:buy:${good.id}`]);
+        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [quote.tax]);
+        await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)',
+          [r.id, good.id, qty]);
+        return 'freighted';
+      } catch (error: DomainValue) {
+        if (error?.code !== 'goods_stock') throw error;
+        skippedExhaustedShop = true;
+      }
+    }
+  }
+
+  const openExchTotal = !skippedExhaustedShop ? Number((await client.query('SELECT COUNT(*) n FROM listings')).rows[0].n) : 5;
+  if (!skippedExhaustedShop && openExchTotal < 5) {
+    const myExch = Number((await client.query('SELECT COUNT(*) n FROM listings WHERE seller_character=$1', [r.id])).rows[0].n);
+    if (!myExch) {
+      const curAmmo = Number((await client.query('SELECT ammo FROM characters WHERE id=$1', [r.id])).rows[0]?.ammo || 0);
+      if (curAmmo >= 15) {
+        const lotQty = 10;
+        const unitPrice = rndInt(44, 58);
+        await client.query('UPDATE characters SET ammo=$2 WHERE id=$1', [r.id, curAmmo - lotQty]);
+        await client.query(
+          'INSERT INTO listings (id, seller_character, item_kind, item_id, qty, unit_price) VALUES ($1,$2,$3,$4,$5,$6)',
+          [uid(), r.id, 'ammo', 'ammo', lotQty, unitPrice],
+        );
+        return 'exchanged';
+      }
+    }
+  }
+
+  const openGoodSales = Number((await client.query(
+    "SELECT COUNT(*) n FROM market_listings WHERE kind='good' AND status='live'",
+  )).rows[0].n);
+  if (openGoodSales < 4 && carrying >= 1) {
+    const myLiveMkt = Number((await client.query(
+      "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND kind='good' AND status='live'", [r.id],
+    )).rows[0].n);
+    if (!myLiveMkt) {
+      const cargoRow = (await client.query(
+        'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty >= 1 LIMIT 1', [r.id],
+      )).rows[0];
+      const gSpec = cargoRow ? GOODS.find((g: DomainValue) => g.id === cargoRow.good_id) : null;
+      if (cargoRow && gSpec) {
+        const sellQty = Math.max(1, Math.floor(Number(cargoRow.qty) / 2));
+        const askUnit = Math.max(Math.ceil(BLACK_MARKET.MIN_PRICE / sellQty), Math.round(gSpec.base * rnd(1.08, 1.22)));
+        const askTotal = sellQty * askUnit;
+        const listCost = Math.max(BLACK_MARKET.LIST_FEE_MIN, Math.floor(askTotal * BLACK_MARKET.LIST_FEE_BPS / 10000));
+        const liveCash = Number((await client.query('SELECT cash FROM characters WHERE id=$1', [r.id])).rows[0]?.cash || 0);
+        if (sellQty >= 1 && askTotal >= BLACK_MARKET.MIN_PRICE && spendable(liveCash) >= listCost) {
+          const leftQty = Number(cargoRow.qty) - sellQty;
+          await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, listCost]);
+          await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+            [uid(), r.id, 'cash', -listCost, 'market:list']);
+          await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [r.id, cargoRow.good_id]);
+          if (leftQty > 0) {
+            await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)',
+              [r.id, cargoRow.good_id, leftQty]);
+          }
+          await client.query(
+            'INSERT INTO market_listings (id, seller_character, kind, good_id, qty, district, price, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            [uid(), r.id, 'good', cargoRow.good_id, sellQty, r.loc, askUnit,
+             new Date(Date.now() + BLACK_MARKET.MAX_TTL_H * 3600 * 1000)],
+          );
+          return 'stocked';
+        }
+      }
+    }
+  }
+
+  const to = pick(DISTRICTS.filter((d: DomainValue) => d.id !== r.loc));
+  if (to) { await client.query('UPDATE characters SET loc=$2 WHERE id=$1', [r.id, to.id]); return 'moved'; }
+  return null;
+}
+
+/**
+ * THE WORKER TICK — give a handful of residents a turn.
+ *
+ * Skips anyone the world has taken out of play (jailed / hospitalized / in a safehouse), so a
+ * resident under a player's boot doesn't carry on trading as if nothing happened. One transaction
+ * per resident: a poison row can never starve the rest.
+ */
+export async function settleResidentBorrowerLoans(pool: DbPool) {
+  const dueRows = (await pool.query(
+    `SELECT l.id, l.borrower_character, l.lender_character
+       FROM loans l
+       JOIN characters b ON b.id = l.borrower_character AND b.alive AND b.is_npc
+       JOIN characters s ON s.id = l.lender_character AND s.alive
+      WHERE l.status = 'active'
+        AND l.due_at <= $1
+      ORDER BY l.due_at ASC
+      LIMIT 4`,
+    [new Date(Date.now() + 4 * 3600_000)],
+  )).rows;
+  let repaid = 0;
+  for (const row of dueRows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const [firstId, secondId] = [row.borrower_character, row.lender_character].sort();
+      const first = (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
+      const second = firstId === secondId ? first
+        : (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
+      const borrower = first?.id === row.borrower_character ? first : second;
+      const lender = first?.id === row.lender_character ? first : second;
+      if (!borrower || !lender) { await client.query('COMMIT'); continue; }
+      const loan = (await client.query("SELECT * FROM loans WHERE id=$1 AND status='active' FOR UPDATE", [row.id])).rows[0];
+      if (!loan || loan.borrower_character !== borrower.id || loan.lender_character !== lender.id) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const owed = loanOwed(loan.principal, loan.rate);
+      if (Number(borrower.cash) < owed) { await client.query('COMMIT'); continue; }
+      const vig = loanVig(owed), toLender = owed - vig;
+      await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [borrower.id, owed]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
+      await client.query("UPDATE loans SET status='repaid' WHERE id=$1", [loan.id]);
+      if (loan.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [loan.collateral_car]);
+      await ledger(client, { characterId: borrower.id, currency: 'cash', amount: -owed, reason: 'loan:repay', counterparty: lender.id });
+      await ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:repay', counterparty: borrower.id });
+      await payVig(client, ledger, vig);
+      await notify(client, lender.id, 'loan_repaid', { by: 'a local operator', amount: toLender }).catch(() => {});
+      await client.query('COMMIT');
+      repaid++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return repaid;
+}
+
+export async function settleResidentSpeakeasyRounds(pool: DbPool) {
+  const round = SPEAKEASY.ROUNDS?.[0];
+  if (!round) return 0;
+  const candidates = (await pool.query(
+    `SELECT s.district_id, s.owner_character, r.id AS patron_id
+       FROM speakeasies s
+       JOIN characters owner ON owner.id = s.owner_character AND owner.alive AND NOT owner.is_npc
+       JOIN characters r ON r.loc = s.district_id AND r.alive AND r.is_npc AND r.id <> s.owner_character
+       LEFT JOIN speakeasy_patrons sp ON sp.district_id = s.district_id AND sp.character_id = r.id
+      WHERE (s.shut_until IS NULL OR s.shut_until <= now())
+        AND r.cash >= $1
+        AND (sp.last_at IS NULL OR sp.last_at < now() - interval '1 hour')
+      ORDER BY r.cash DESC
+      LIMIT 2`,
+    [round.cost * 3],
+  )).rows;
+  let bought = 0;
+  for (const cand of candidates) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const [firstId, secondId] = [cand.patron_id, cand.owner_character].sort();
+      const first = (await client.query('SELECT id, name, cash, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
+      const second = firstId === secondId ? first
+        : (await client.query('SELECT id, name, cash, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
+      const patron = first?.id === cand.patron_id ? first : second;
+      const owner = first?.id === cand.owner_character ? first : second;
+      if (!patron || !owner || patron.loc !== cand.district_id || spendable(Number(patron.cash)) < round.cost) {
+        await client.query('COMMIT');
+        continue;
+      }
+      if ((patron.jail_until && new Date(patron.jail_until) > new Date())
+        || (patron.hosp_until && new Date(patron.hosp_until) > new Date())
+        || (patron.safe_until && new Date(patron.safe_until) > new Date())) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const club = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [cand.district_id])).rows[0];
+      if (!club || club.owner_character !== owner.id || (club.shut_until && new Date(club.shut_until) > new Date())) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const prior = (await client.query(
+        'SELECT visits, spent_cash, spent_omr, last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2 FOR UPDATE',
+        [cand.district_id, patron.id],
+      )).rows[0];
+      if (prior?.last_at && (Date.now() - new Date(prior.last_at).getTime()) < 3600 * 1000) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const fee = Math.ceil(round.cost * 0.01), tax = Math.ceil(round.cost * 0.01);
+      const net = round.cost - fee - tax;
+      await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [patron.id, round.cost]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [owner.id, net]);
+      await ledger(client, { characterId: patron.id, currency: 'cash', amount: -round.cost, reason: 'speakeasy:round', counterparty: owner.id });
+      await ledger(client, { characterId: owner.id, currency: 'cash', amount: net, reason: 'speakeasy:round', counterparty: patron.id });
+      await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [cand.district_id, round.prestige]);
+      if (prior) {
+        await client.query(
+          'UPDATE speakeasy_patrons SET visits=$3, spent_cash=$4, last_at=now() WHERE district_id=$1 AND character_id=$2',
+          [cand.district_id, patron.id, Number(prior.visits) + 1, Number(prior.spent_cash) + round.cost],
+        );
+      } else {
+        await client.query(
+          'INSERT INTO speakeasy_patrons (district_id, character_id, visits, spent_cash, spent_omr) VALUES ($1,$2,1,$3,0)',
+          [cand.district_id, patron.id, round.cost],
+        );
+      }
+      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
+      await notify(client, owner.id, 'speakeasy_round', { from: patron.name, round: round.name, net }).catch(() => {});
+      await client.query('COMMIT');
+      bought++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return bought;
+}
+
+export async function runResidentBehaviour(pool: DbPool) {
+  const out: DomainValue = { acted: 0, actions: {} };
+  await settleResidentBorrowerLoans(pool);
+  await settleResidentSpeakeasyRounds(pool);
+  const selection = await pool.connect();
+  let turn: DomainValue;
+  try {
+    await selection.query('BEGIN');
+    const state = (await selection.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0];
+    const now = (await selection.query('SELECT now() AS at')).rows[0].at;
+    const hour = Math.floor(new Date(now).getTime() / 3600000);
+    turn = state.behaviour_turn;
+    if (!turn?.pending.length && turn?.hour >= hour) {
+      await selection.query('COMMIT');
+      return out;
+    }
+    if (!turn?.pending.length) {
+      const eligible = (await selection.query(
+        `SELECT id, cash, loc, npc_seed, guard_price, fade_limit, duel_limit FROM characters
+          WHERE alive AND is_npc
+            AND (jail_until IS NULL OR jail_until < now())
+            AND (hosp_until IS NULL OR hosp_until < now())
+            AND (safe_until IS NULL OR safe_until < now())
+            ${NOT_ON_A_JOB}
+          ORDER BY id`)).rows;
+      const pick_ = eligible
+        .map((r: DomainValue) => ({ r, k: Math.random() })).sort((a: DomainValue, b: DomainValue) => a.k - b.k)
+        .slice(0, POPULATION.BEHAVIOUR.ACT_PER_TICK).map((x: DomainValue) => x.r);
+      turn = { hour, pending: pick_.map((r: DomainValue) => r.id) };
+      await selection.query('UPDATE population_state SET behaviour_turn=$1 WHERE id=1', [JSON.stringify(turn)]);
+    }
+    await selection.query('COMMIT');
+  } catch (error: DomainValue) {
+    await selection.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { selection.release(); }
+  for (const id of turn.pending) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const live = (await client.query(
+        'SELECT id, cash, loc, npc_seed, guard_price, fade_limit, duel_limit FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE',
+        [id])).rows[0];
+      const current = (await client.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0].behaviour_turn;
+      if (current.hour !== turn.hour || !current.pending.includes(id)) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const did = live ? await residentAct(client, live) : null;
+      await client.query('UPDATE population_state SET behaviour_turn=$1 WHERE id=1',
+        [JSON.stringify({ hour: current.hour, pending: current.pending.filter((candidate: DomainValue) => candidate !== id) })]);
+      await client.query('COMMIT');
+      if (did) { out.acted++; out.actions[did] = (out.actions[did] || 0) + 1; }
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      try {
+        await client.query('BEGIN');
+        const current = (await client.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0].behaviour_turn;
+        if (current.hour === turn.hour && current.pending.includes(id))
+          await client.query('UPDATE population_state SET behaviour_turn=$1 WHERE id=1',
+            [JSON.stringify({ hour: current.hour, pending: current.pending.filter((candidate: DomainValue) => candidate !== id) })]);
+        await client.query('COMMIT');
+      } catch (acknowledgementError: DomainValue) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw acknowledgementError;
+      }
+      console.error('[population] resident action failed', id, e.message);
+    } finally { client.release(); }
+  }
+  return out;
+}

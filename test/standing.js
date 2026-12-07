@@ -8,8 +8,8 @@
 // "never seed value" rule is about the ledger, and standing legends move no value).
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { memo } from '../src/memo.js';
-import { cityStanding, myStanding, STANDING_PILLARS } from '../src/standing.js';
+import { memo } from '../src/memo.ts';
+import { cityStanding, myStanding, STANDING_PILLARS } from '../src/standing.ts';
 
 // The scored population is CACHED in production (see standing.js — it was the most expensive polled
 // read in the game). Every assertion below reads state it has just written, so the suite pins the TTL

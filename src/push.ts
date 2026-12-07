@@ -1,0 +1,170 @@
+import type { DbPool, DomainRow, DomainValue } from './types.ts';
+// src/push.js — WEB PUSH (so a returning player learns what happened while away, tab closed).
+import dns from 'node:dns/promises';
+import webpush from 'web-push';
+import { GameError } from './game.ts';
+import { uid } from './social/shared.ts';
+
+export function isPrivateAddr(ip: DomainValue) {
+  const s = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
+  if (s.includes(':')) {
+    if (s === '::1' || s === '::' || s.startsWith('fe80') || s.startsWith('fc') || s.startsWith('fd')) return true;
+    let m = s.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);   // IPv4-mapped (dotted)
+    if (m) return isPrivateAddr(m[1]);
+    m = s.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);   // …and hex-compressed (Node normalizes ::ffff:169.254.169.254 → ::ffff:a9fe:a9fe)
+    if (m) { const hi = parseInt(m[1], 16), lo = parseInt(m[2], 16); return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
+    return false;
+  }
+  const o = s.split('.').map(Number);
+  if (o.length !== 4 || o.some((n: DomainValue) => !(Number.isInteger(n) && n >= 0 && n <= 255))) return true; // not clean IPv4 → refuse
+  return o[0] === 0 || o[0] === 127 || o[0] === 10 || o[0] >= 224
+    || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)
+    || (o[0] === 169 && o[1] === 254) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127);
+}
+
+let configured = false;
+export function initPush() {
+  const pub = process.env.VAPID_PUBLIC_KEY, priv = process.env.VAPID_PRIVATE_KEY;
+  const subj = process.env.VAPID_SUBJECT || 'mailto:ops@omerta.fun';
+  configured = false;
+  if (pub && priv) { try { webpush.setVapidDetails(subj, pub, priv); configured = true; } catch { configured = false; } }
+  return configured;
+}
+export const pushConfigured = () => configured;
+export const pushPublicKey = () => (configured ? process.env.VAPID_PUBLIC_KEY || null : null);
+
+export const PUSH_TITLES: DomainValue = {
+  whacked: 'You were killed',
+  indicted: 'The Bureau indicted you',
+  bounty_on_you: 'A contract is out on you',
+  sacked: 'You took over their front',
+  extortion: "You're being extorted",
+  protege_attacked: 'Your protégé needs you',
+  npc_aggression: 'An outfit opened hostilities',
+  loan_defaulted: 'A debt has come due',
+  robbed: 'Your business was hit',
+  car_stolen: 'Your car was stolen',
+};
+
+function bodyFor(type: DomainValue, p: DomainValue) {
+  switch (type) {
+    case 'whacked': return `${p.by || 'Someone'} put you in the ground — your heir is up.`;
+    case 'indicted': return 'The clock is ticking — square it or stand trial.';
+    case 'bounty_on_you': return p.amount
+      ? `$${Number(p.amount).toLocaleString('en-US')} on your head. Lie low or square your name.`
+      : `There's a price on your head. Lie low or square your name.`;
+    case 'sacked': return `You seized ${p.name || 'a front'} off ${p.from || 'them'} — the ${p.kind || 'business'} is yours.`;
+    case 'extortion': return `${p.from || 'Someone'} wants a cut — pay up or expose it.`;
+    case 'protege_attacked': return `${p.protege || 'Your protégé'} got ${p.what || 'hit'} by ${p.from || 'someone'}.`;
+    case 'npc_aggression': return `${p.family || 'An outfit'} sent their guns at your family.`;
+    case 'loan_defaulted': return 'You defaulted — the shark is collecting.';
+    case 'robbed': return `${p.from || 'Someone'} hit the register at your ${p.kind || 'business'}.`;
+    case 'car_stolen': return `${p.from || 'Someone'} stole your ${p.model || 'ride'}.`;
+    default: return 'Something happened in the city.';
+  }
+}
+
+// ── "MAY WE POST TO THIS ENDPOINT?" — ONE implementation, asked TWICE (bulletproof audit, SSRF) ──
+export async function endpointAllowed(endpoint: DomainValue) {
+  let host = '';
+  try { const u = new URL(endpoint); if (u.protocol !== 'https:') return false; host = u.hostname; } catch { return false; }
+  const bare = host.replace(/^\[|\]$/g, '');
+  const isIpLiteral = bare.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(bare);
+  if (host === 'localhost' || host.endsWith('.local')) return false;
+  if (isIpLiteral) return !isPrivateAddr(bare);
+  try {
+    const addrs = await dns.lookup(host, { all: true });
+    if (addrs.some((a: DomainValue) => isPrivateAddr(a.address))) return false;
+  } catch { /* DNS lookup failed — rely on the literal guard */ }
+  return true;
+}
+
+export async function saveSubscription(pool: DbPool, accountId: DomainValue, sub: DomainValue) {
+  if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
+    throw new GameError('bad_sub', 'Invalid push subscription.');
+  }
+  if (!(await endpointAllowed(sub.endpoint))) throw new GameError('bad_sub', 'Invalid push subscription.');
+  await pool.query(
+    `INSERT INTO push_subscriptions (id, account_id, endpoint, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (endpoint) DO UPDATE SET account_id=$2, p256dh=$4, auth=$5`,
+    [uid(), accountId, sub.endpoint, sub.keys.p256dh, sub.keys.auth]);
+  return { ok: true, subscribed: true };
+}
+export async function removeSubscription(pool: DbPool, accountId: DomainValue, endpoint: DomainValue) {
+  if (endpoint) await pool.query('DELETE FROM push_subscriptions WHERE account_id=$1 AND endpoint=$2', [accountId, endpoint]);
+  else await pool.query('DELETE FROM push_subscriptions WHERE account_id=$1', [accountId]);
+  return { ok: true, subscribed: false };
+}
+
+let deliver = async (pool: DbPool, sub: DomainValue, payload: DomainValue) => {
+  try {
+    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+  } catch (e: DomainValue) {
+    const code = e && e.statusCode;
+    if (code === 404 || code === 410) await pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [sub.endpoint]).catch(() => {});
+  }
+};
+export function __setDeliver(fn: DomainValue) { deliver = fn; }   // test seam only
+
+async function pushToAccount(pool: DbPool, accountId: DomainValue, title: DomainValue, body: DomainValue, url: DomainValue) {
+  const subs = (await pool.query('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE account_id=$1', [accountId])).rows;
+  if (!subs.length) return 0;
+  const payload = JSON.stringify({ title, body, url: url || '/' });
+  let sent = 0;
+  for (const s of subs) {
+    if (!(await endpointAllowed(s.endpoint))) continue;
+    await deliver(pool, s, payload);
+    sent++;
+  }
+  return sent;
+}
+
+function digest(claimed: DomainValue) {
+  if (claimed.length === 1) {
+    const n = claimed[0]; let p: DomainRow = {}; try { p = JSON.parse(n.payload); } catch { /* keep {} */ }
+    return { title: PUSH_TITLES[n.type] || 'OMERTÀ', body: bodyFor(n.type, p) };
+  }
+  const heads: DomainValue[] = [];
+  for (const n of claimed) { const t = PUSH_TITLES[n.type]; if (t && !heads.includes(t)) heads.push(t); }
+  const shown = heads.slice(0, 3).join(' · ');
+  const more = heads.length > 3 ? ` +${heads.length - 3} more` : '';
+  return { title: `${claimed.length} things need you`, body: `${shown}${more}. Open OMERTÀ.` };
+}
+
+export async function sweepPush(pool: DbPool) {
+  if (!configured) return;
+  const types = Object.keys(PUSH_TITLES);
+  const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+  const rows = (await pool.query(
+    `SELECT n.id, n.type, n.payload, c.account_id
+       FROM notifications n JOIN characters c ON c.id=n.character_id AND c.alive
+      WHERE NOT n.pushed AND NOT n.delivered AND n.type IN (${inList})
+        AND n.created_at > now() - interval '1 hour'
+      ORDER BY c.account_id, n.created_at LIMIT 200`, types)).rows;
+  if (!rows.length) return 0;
+  const activeMin = Number(process.env.PUSH_SKIP_ACTIVE_MIN ?? 3);
+  const active = new Set<DomainValue>();
+  if (activeMin > 0) {
+    const a = await pool.query('SELECT DISTINCT account_id FROM telemetry WHERE at > $1',
+      [new Date(Date.now() - activeMin * 60000)]);
+    for (const r of a.rows) active.add(r.account_id);
+  }
+  const byAcct = new Map<DomainValue, DomainValue>();
+  for (const n of rows) {
+    if (active.has(n.account_id)) continue;
+    let g = byAcct.get(n.account_id); if (!g) byAcct.set(n.account_id, g = []);
+    g.push(n);
+  }
+  let pushed = 0;
+  for (const [accountId, ns] of byAcct) {
+    const ids = ns.map((n: DomainValue) => n.id);
+    const ph = ids.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+    const claimed = (await pool.query(
+      `UPDATE notifications SET pushed=true WHERE id IN (${ph}) AND NOT pushed RETURNING id, type, payload`, ids)).rows;
+    if (!claimed.length) continue;   // another worker won them all
+    const { title, body } = digest(claimed);
+    try { await pushToAccount(pool, accountId, title, body, '/'); pushed++; }
+    catch { /* a bad account/sub never stalls the sweep (the claims stand — no re-buzz) */ }
+  }
+  return pushed;
+}

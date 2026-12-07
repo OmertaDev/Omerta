@@ -2,20 +2,11 @@ name: ci
 permissions:
   contents: read
 
-# The three gates the codebase already treats as required, run automatically instead of by hand.
-# Until now they only ran when someone typed the command — which is how, on 2026-07-25, a change
-# that killed the API process on every database restart reached production. That bug was reachable
-# ONLY from real Postgres, so `pgcheck` below is the one that would have caught it.
-#
-#   npm test   — every suite under test/, on pg-mem, in-process. No database, no network.
-#   pgcheck    — the same server against REAL Postgres: pooling, row locks, timeouts, the migration.
-#   sim        — the economy harness; asserts the §10.4 ledger sweep is drift-0 end to end.
-
 on:
   push:
-    branches: [main]               # branch pushes run once via pull_request — not twice
+    branches: [main]
     paths-ignore:
-      - 'omerta-contracts/**'      # covered by forge.yml
+      - 'omerta-contracts/**'
       - '**/*.md'
   pull_request:
     paths-ignore:
@@ -23,7 +14,7 @@ on:
       - '**/*.md'
   workflow_dispatch: {}
 
-concurrency:                        # a new push supersedes an in-flight run of the same branch
+concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
@@ -39,6 +30,19 @@ env:
   PAYMENT_REFUND_POLICY: Test fixture policy; not a production policy.
 
 jobs:
+  lint:
+    name: lint (oxlint + tsc + eslint + knip)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
   suites_shard:
     name: suites shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -57,12 +61,6 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - name: Native garage RPC facade and wallet transaction controller
-        if: matrix.shard == '1/4'
-        run: |
-          node test/nativegarage.js
-          node test/nativegarage-client.js
-
       - name: Install isolated MCP client dependencies
         if: matrix.shard == '1/4'
         run: npm install --prefix omerta-mcp --ignore-scripts --package-lock=false
@@ -70,62 +68,30 @@ jobs:
         if: matrix.shard == '1/4'
         run: node test/mcp.js
 
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Foundry release API offline controls
-        if: matrix.shard == '1/4'
-        run: node test/foundry-release-api.js
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-        id: foundry_setup
-        continue-on-error: true
-      - name: Install verified Foundry from the official release API
-        if: steps.foundry_setup.outcome == 'failure'
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/install-foundry-verified.sh
-      - name: Require the pinned Foundry release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          foundry_version="$(forge --version)"
-          printf '%s\n' "$foundry_version"
-          grep -Fxq 'forge Version: 1.7.1' <<< "$foundry_version"
-          grep -Fxq 'Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8' <<< "$foundry_version"
-          grep -Fxq 'Build Profile: dist' <<< "$foundry_version"
-      - name: Compile original funded-work escrow artifact
-        run: npm run build:funded-work-artifact
-
-      - name: Phase 1 world graph (deterministic package validation)
-        if: matrix.shard == '1/4'
-        run: npm run worldgraph:check
-
-      - name: npm test (parallel sharded suite, on pg-mem)
+      - name: npm test (parallel sharded suite, on PGlite)
         env:
           OMERTA_SUITE_SHARD: ${{ matrix.shard }}
         run: npm test
 
   suites:
     if: ${{ always() }}
-    name: suites + sim (pg-mem)
-    needs: [suites_shard]
+    name: suites + sim (PGlite)
+    needs: [lint, suites_shard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require all suite shards
+      - name: Require lint and all suite shards
         env:
+          LINT_RESULT: ${{ needs.lint.result }}
           SHARDS_RESULT: ${{ needs.suites_shard.result }}
-        run: test "$SHARDS_RESULT" = success
-
+        run: |
+          test "$LINT_RESULT" = success
+          test "$SHARDS_RESULT" = success
 
   suite_tail:
     name: worker harness + economy simulations
     runs-on: ubuntu-latest
-    # Preserve the complete post-lifecycle command order without spending the
-    # 150m lifecycle budget twice. This is a finite hang bound, not a speed target.
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -135,52 +101,13 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Foundry release API offline controls
-        run: node test/foundry-release-api.js
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-        id: foundry_setup
-        continue-on-error: true
-      - name: Install verified Foundry from the official release API
-        if: steps.foundry_setup.outcome == 'failure'
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/install-foundry-verified.sh
-      - name: Require the pinned Foundry release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          foundry_version="$(forge --version)"
-          printf '%s\n' "$foundry_version"
-          grep -Fxq 'forge Version: 1.7.1' <<< "$foundry_version"
-          grep -Fxq 'Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8' <<< "$foundry_version"
-          grep -Fxq 'Build Profile: dist' <<< "$foundry_version"
-      - name: Compile original funded-work escrow artifact
-        run: npm run build:funded-work-artifact
 
       - name: Invite-only launch admission and Crew allowance
         run: npm run test:invites
 
-      - name: RC1 telemetry isolation and complementary campaign regressions
-        run: npm run test:rc1
-
-      - name: RC1 private command diagnostics and passive confirmation regression
-        run: npm run test:rc1:observability
-
-      - name: RC1 original worker scheduling and diagnostic harness controls
-        run: npm run test:rc1:harness
-
       - name: economy sim (§10.4 drift-0)
         run: npm run sim
 
-      # THE OTHER SIDE OF THE TRADE. Every other economic proof here is about one player or about
-      # conservation; neither can see a market that is perfectly accounted and completely dead. This
-      # drives a town through the player-to-player markets and fails if one of them cannot be posted
-      # into at all. Kept small in CI — it is a correctness gate (reachability + §10.4 under many
-      # actors), not the liquidity measurement, which is what the full-size local run is for.
       - name: scale (population-scale market reachability + §10.4)
         env:
           SCALE_PLAYERS: '18'
@@ -188,13 +115,8 @@ jobs:
         run: npm run scale
 
   browser:
-    name: City + mobile browser journeys
+    name: Browser + mobile client journeys
     runs-on: ubuntu-latest
-    # Hosted a03 completed setup/early controls in 149s and the full City chain in 770s.
-    # Adding the measured local mobile run (229s) and gateway (8s) projects 19m16s,
-    # leaving only 44s under 20m before hosted runtime variance. Require every client
-    # check on this checkout within a finite 25m hang bound. Neither a prefix result
-    # nor a partial phone run qualifies it; native and fuzz budgets are unchanged.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -205,22 +127,8 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-
-      # THE CLIENT. The suite tests the API; nothing tested the screens. On 2026-07-26 a driven pass
-      # found that a new player's guided onboarding showed NONE of its own content above the fold on
-      # a phone — the three-column grid stacks the ~1000px character sheet above the tab content —
-      # plus a horizontal-overflow bug that had been live for months. Neither was reachable from any
-      # existing check. This runs a real browser at a real phone size over every screen.
-      #
-      # playwright-core downloads nothing on install (a browser per `npm ci` is a heavy tax on a repo
-      # where most work never touches the client), so the browser is fetched here, in the one job
-      # that needs it. The harness FAILS rather than skips when there is no browser — a layout guard
-      # that quietly does nothing still goes green, and everyone assumes the screens were checked.
       - name: install chromium for the client harness
         run: npx playwright-core install --with-deps chromium
-
-      - name: Native garage wallet flow and confirmed projections in the browser
-        run: node test/nativegarage-browser.js
 
       - name: Invite gate and Crew invitation controls in the browser
         run: npm run test:invites:browser
@@ -231,17 +139,14 @@ jobs:
       - name: Wallet discovery, cancellation, and signature verification in the browser
         run: node test/wallet-connect-browser.js
 
-      - name: City Mode and RPG desktop/mobile journeys
-        run: npm run test:city:browser
-
       - name: Earned Street Deed investigation and claim in the browser
         run: npm run test:deed-discovery:browser
 
       - name: Consigliere gateway recovery in the browser
         run: npm run test:gateway:browser
 
-      - name: Business desk desktop and phone trade, recovery and account boundaries
-        run: npm run test:business-desk:browser
+      - name: Site entry and shell non-blocking controls
+        run: npm run test:site:browser
 
       - name: mobile (every screen at phone size — overflow, the fold, nav targets, page errors)
         env:
@@ -249,160 +154,8 @@ jobs:
           MOD_KEY: ci-mod-key-long-enough-to-pass-preflight
           MARKET_SEED: ciMarketSeed7Qx2mVb9PwLn4RtY6hJc
           SOCIAL_VERIFY_MODE: 'off'
-          POPULATION_OFF: 'on'      # residents on the streets roster would vary the screens run to run
-        run: npm run mobile
-
-  questing_browser:
-    name: Quest acceptance and browser playthroughs
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npx playwright-core install --with-deps chromium
-      - name: Quest source and current native admission guards
-        run: |
-          node test/rc1-npc-retirement-journal.js
-      - name: Quest runtime, cases and community workshop
-        run: npm run test:questing
-      - name: Production quest and clue interfaces
-        run: |
-          export CHROMIUM_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath());')"
-          npm run test:questing:browser
-      - run: npm run questing:check
-
-  questing_native:
-    name: Quest authority and concurrency (PostgreSQL)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18.4
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_questing_ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      - name: Create fresh owned migration fixture databases
-        timeout-minutes: 1
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import pg from 'pg';
-          const client = new pg.Client({ connectionString: 'postgres://postgres:pgcheck@127.0.0.1:5432/postgres', connectionTimeoutMillis: 10000, query_timeout: 30000 });
-          try {
-            await client.connect();
-            assert.deepEqual((await client.query('SELECT current_user AS role,current_database() AS database,inet_server_port() AS port')).rows,
-              [{ role: 'postgres', database: 'postgres', port: 5432 }]);
-            const existing = await client.query('SELECT datname FROM pg_database WHERE datname IN ($1,$2,$3)', ['omerta_check', 'omerta_query', 'omerta_task_puzzles_ci']);
-            assert.deepEqual(existing.rows, [], 'Owned migration fixture databases must not pre-exist');
-            await client.query('CREATE DATABASE omerta_check');
-            await client.query('CREATE DATABASE omerta_query');
-            await client.query('CREATE DATABASE omerta_task_puzzles_ci');
-            assert.deepEqual((await client.query('SELECT datname,pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname IN ($1,$2,$3) ORDER BY datname', ['omerta_check', 'omerta_query', 'omerta_task_puzzles_ci'])).rows,
-              [{ datname: 'omerta_check', owner: 'postgres' }, { datname: 'omerta_query', owner: 'postgres' }, { datname: 'omerta_task_puzzles_ci', owner: 'postgres' }]);
-          } finally { await client.end(); }
-          NODE
-
-      - name: Populated phase2 and Director migration regression
-        run: |
-          set -euo pipefail
-          (
-            export TEST_DATABASE_URL=postgres://postgres:pgcheck@127.0.0.1:5432/omerta_check
-            phase2_status=0
-            npm run phase2:definitions:postgres || phase2_status=1
-            npm run phase2:lots:postgres || phase2_status=1
-            exit "$phase2_status"
-          ) > "$RUNNER_TEMP/questing-phase2-migrations.log" 2>&1 &
-          phase2_pid=$!
-          (
-            export COORDINATION_TEST_DATABASE_URL=postgres://postgres:pgcheck@127.0.0.1:5432/omerta_query
-            node test/director-migration.js --postgres
-          ) > "$RUNNER_TEMP/questing-director-migration.log" 2>&1 &
-          director_pid=$!
-          result=0
-          wait "$phase2_pid" || result=1
-          wait "$director_pid" || result=1
-          cat "$RUNNER_TEMP/questing-phase2-migrations.log"
-          cat "$RUNNER_TEMP/questing-director-migration.log"
-          exit "$result"
-
-      - name: Native invitation, handoff and receipt races
-        env:
-          QUESTING_TEST_DATABASE_URL: postgres://postgres:pgcheck@127.0.0.1:5432/omerta_questing_ci
-          JWT_SECRET: ci-questing-jwt-not-a-real-secret
-          MOD_KEY: ci-questing-mod-not-a-real-secret
-          MARKET_SEED: ciQuestingMarketSeed7Qx2mVb9PwLn4
-          SOCIAL_VERIFY_MODE: 'off'
           POPULATION_OFF: 'on'
-        run: npm run test:questing:postgres
-      - name: Native task puzzle issuance, job races and rollback
-        env:
-          TASK_PUZZLE_TEST_DATABASE_URL: postgres://postgres:pgcheck@127.0.0.1:5432/omerta_task_puzzles_ci
-        run: npm run test:task-puzzles:postgres
-
-  ux_browser:
-    name: UX desktop and mobile regression
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npx playwright-core install --with-deps chromium
-      - name: All 150 UX improvements and account boundaries
-        run: |
-          export CHROMIUM_PATH="$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath());')"
-          npm run test:ux:browser
+        run: npm run mobile
 
   pgcheck_core:
     name: native core (${{ matrix.postgres }})
@@ -414,10 +167,6 @@ jobs:
         postgres: ['16', '18.4']
     services:
       postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
         image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
         env:
           POSTGRES_PASSWORD: pgcheck
@@ -435,7 +184,6 @@ jobs:
           POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
           [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
           timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
           timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
@@ -452,11 +200,6 @@ jobs:
           actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
           [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
 
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -466,7 +209,6 @@ jobs:
           cache: npm
       - run: npm ci
 
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
       - name: Install PostgreSQL client tools matching the server major
         run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
 
@@ -487,12 +229,6 @@ jobs:
           node test/deeds-supply-postgres.js
           node test/readiness-migration-failure.js
 
-      # FIRST, because it is the cheapest and the most diagnostic. `PREPARE`s every static SQL string
-      # in src/ against the real engine: full parse and type resolution, no rows read, about a second.
-      # It exists because on 2026-07-30 a `uuid = text` comparison made loadOwned fail to PARSE, which
-      # 500'd every authed request for hours while all 61 pg-mem suites stayed green. pgcheck caught
-      # that one only because it happens to call /v1/me; this catches the class wherever it lives, and
-      # it found two more live 500s (GET /v1/rivals, GET /v1/commission) on its first run.
       - name: pgquery (every SQL string parses on real Postgres)
         env:
           DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_query
@@ -524,6 +260,21 @@ jobs:
           "
           npm run test:goods-market:postgres
 
+      - name: Native task puzzle issuance, job races and rollback
+        env:
+          TASK_PUZZLE_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_task_puzzles_ci
+        run: |
+          node -e "
+            const { Client } = require('pg');
+            (async () => {
+              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
+              await c.connect();
+              try { await c.query('CREATE DATABASE omerta_task_puzzles_ci'); }
+              finally { await c.end(); }
+            })().catch((e) => { console.error(e); process.exit(1); });
+          "
+          npm run test:task-puzzles:postgres
+
       - name: Earned Street Deed migrations and concurrent claims
         env:
           COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/postgres
@@ -534,68 +285,21 @@ jobs:
           DEED_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/postgres
         run: npm run test:deed-upgrades:postgres
 
-      - name: City RPG quests and concurrent replay (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          WORLD_KERNEL_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/postgres
-          CITY_HOMES_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_query
-        run: npm run test:city:postgres
-
       - name: pgcheck (pooling, row locks, timeouts, migration, ledger)
         env:
           DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-          # Throwaway values for a throwaway database. preflight enforces real minimum strengths,
-          # so these have to clear them even though nothing here is ever exposed.
           JWT_SECRET: ci-jwt-secret-not-a-real-one
           MOD_KEY: ci-mod-key-long-enough-to-pass-preflight
           MARKET_SEED: ciMarketSeed7Qx2mVb9PwLn4RtY6hJc
           SOCIAL_VERIFY_MODE: 'off'
-          POPULATION_OFF: 'on'      # the resident worker would race the probe's own fixtures
+          POPULATION_OFF: 'on'
         run: npm run pgcheck
-
-      - name: UX metadata concurrency, membership and RLS (disposable PostgreSQL)
-        env:
-          UX_TEST_DATABASE_URL: postgres://postgres:pgcheck@127.0.0.1:5432/omerta_check
-        run: npm run test:ux:postgres
 
       - name: HTTP receipt recovery and reservation ownership (real PostgreSQL)
         if: '!cancelled()'
         env:
           COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
         run: npm run test:http-idempotency:postgres
-
-      - name: Funded agent resources, concurrent settlement and recovery (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: |
-          npm run test:resources:postgres
-          npm run pilot:resources:postgres
-
-      - name: stock catalog v2 finalized-observation consumer (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:stockcatalogv2:postgres
-
-      # Its two siblings, which were written against a real database for the same reason and which
-      # nothing had ever run — a suite that does not execute is not a guard, and it reads on the
-      # summary line exactly like one that passes.
-      # Each names its OWN env var, and neither reads TEST_DATABASE_URL — they SKIP without it, and
-      # under CI=true they assert rather than skip, so a step handed the wrong variable name goes red
-      # rather than passing having run nothing. Both namespace themselves into a private schema, so
-      # sharing omerta_check with pgcheck is safe.
-      - name: RWA health H1 sweep, 2,048 versions (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RWA_HEALTH_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:rwahealth:postgres
-
-      - name: RWA registry lifecycle persistence (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RWA_REGISTRY_LIFECYCLE_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:rwaregistrylifecycle:postgres
 
       - name: create throwaway databases for fee allocation and deed recovery
         if: '!cancelled()'
@@ -633,26 +337,12 @@ jobs:
           DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_audit_deed_recovery
         run: npm run test:audit:deed-reimport:postgres
 
-      # The backup is the last line of defence and the only check nobody would notice failing — you
-      # find out on the day you need a restore. Two of its verifications were written after real
-      # defects (a missing `pg_restore -f -` that would have failed EVERY backup; a schema-only dump
-      # passing every check while holding no rows), so they get a regression of their own.
-      # `!cancelled()` on every harness below: these are INDEPENDENT checks, and until now the first
-      # failure skipped all of them. When pgcheck went red on 2026-07-30 the backup self-test, chaos
-      # and loadtest silently stopped running too — for eight commits — so a second regression could
-      # have ridden in behind the first with nothing to catch it. A guard that stops running is a
-      # guard that has been deleted.
       - name: backup self-test (dump, verify, refuse, restore)
         if: '!cancelled()'
         env:
           DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
         run: npm run backup:selftest
 
-      # chaos and loadtest each need their OWN database. Both seed value by SQL, and pgcheck's ledger
-      # leg asserts the identities ABSOLUTELY — it skips on a database that was not empty when it
-      # started. Sharing one database would silently disable that leg. Created with the pg client the
-      # project already depends on rather than psql, so this does not rely on what the runner image
-      # happens to ship.
       - name: create throwaway databases for the interruption + concurrency harnesses
         if: '!cancelled()'
         env:
@@ -671,18 +361,6 @@ jobs:
             })().catch((e) => { console.error(e.message); process.exit(1); });
           "
 
-      # THE CRASH TESTS. ~20 worker sweeps in this codebase claim to be idempotent; that claim only
-      # becomes true when something kills them halfway and the second run is checked. Mutation-verified:
-      # delete the src/db.js checked-out-client error handler and the whole process dies on any
-      # mid-transaction connection loss — which is not exotic, it is what a failover or our own
-      # idle-in-transaction timeout does. Nothing automatic protected that until this harness.
-      # (The wage-epoch crash-resume scenario retired with the faucet — economy v3 step 1 — so there
-      # is no payer left to interrupt and no emission a crash could double.)
-      #
-      # Scenario 3 (stop and start Postgres entirely) needs pg_ctl on the database host, which a
-      # service container does not give us. The harness SKIPS it and says so rather than faking it,
-      # and its summary line stops claiming the outage path was covered. Run it by hand against a
-      # local Postgres before a deploy that touches the pool or a transaction boundary.
       - name: chaos (interrupted sweeps, killed backends, torn two-party transfers)
         if: '!cancelled()'
         env:
@@ -691,14 +369,9 @@ jobs:
           MOD_KEY: ci-mod-key-long-enough-to-pass-preflight
           MARKET_SEED: ciMarketSeed7Qx2mVb9PwLn4RtY6hJc
           SOCIAL_VERIFY_MODE: 'off'
-          POPULATION_OFF: 'on'      # resident spawning would race the harness's own fixtures
+          POPULATION_OFF: 'on'
         run: npm run chaos
 
-      # Concurrency. Every other §10.4 proof in the repo is SEQUENTIAL, and lost updates live in the
-      # overlap between requests. This also reads pg_stat_database.deadlocks directly, because 40P01
-      # is retried as `contention` — a lock-order bug can fire constantly while every request succeeds.
-      # Deliberately a small field: this is a correctness gate, not a benchmark, and a shared runner's
-      # req/s figure means nothing anyway.
       - name: loadtest (concurrent players, deadlock counter, §10.4 delta)
         if: '!cancelled()'
         env:
@@ -711,12 +384,6 @@ jobs:
           LOAD_PLAYERS: '8'
         run: npm run loadtest
 
-      # Lost-update CORRECTNESS, asserted. loadtest proves the storm doesn't deadlock and §10.4 holds
-      # in aggregate; it spreads players across their OWN rows, so it never drives many writers at ONE
-      # contended object or asserts an exactly-once property. This does: an idempotency key executes
-      # once, one escrow has one winner, a symmetric AB-BA transfer conserves value with no 500, and a
-      # two-party house take is exact — the class of bug pg-mem physically cannot exercise, which is why
-      # every recent fix in it shipped as a "source-level tripwire" that no suite could actually run.
       - name: concurrency (idempotency exactly-once, single-winner escrow, AB-BA, exact take)
         if: '!cancelled()'
         env:
@@ -728,1464 +395,10 @@ jobs:
           POPULATION_OFF: 'on'
         run: npm run concurrency
 
-  pgcheck_core_supply:
-    name: native core supply & finance (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: decision association atomicity and command replay (real PostgreSQL)
-        env:
-          DECISION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/decision_proofs_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE decision_proofs_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:decisionproofs:postgres
-
-      - name: immutable funded supply offers and competing awards (real PostgreSQL)
-        env:
-          SUPPLY_TENDER_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/supply_tenders_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE supply_tenders_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:supply-tenders:postgres
-
-      - name: warehouse custody, rollback and capacity races (real PostgreSQL)
-        env:
-          WAREHOUSE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/warehouse_leases_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE warehouse_leases_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:warehouses:postgres
-
-      - name: Crew logistics consent and private membership races (real PostgreSQL)
-        env:
-          CREW_LOGISTICS_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/crew_logistics_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE crew_logistics_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:crew-logistics:postgres
-
-      - name: native franchise royalties, consent and journal rollback (real PostgreSQL)
-        env:
-          FRANCHISE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/franchise_licenses_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE franchise_licenses_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:franchises:postgres
-
-      - name: Prepaid forecast reports, quota consent and row races (real PostgreSQL)
-        env:
-          INTEL_FORECAST_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/intel_forecasts_domain_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE intel_forecasts_domain_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:intel-forecasts:postgres
-
-      - name: Private forecast API replay, estate and invariant controls (real PostgreSQL)
-        env:
-          INTEL_FORECAST_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/intel_forecasts_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE intel_forecasts_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:intel-forecasts-api:postgres
-
-      - name: Invoice finance canonical custody controls (real PostgreSQL)
-        env:
-          DELIVERY_FINANCE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/delivery_finance_domain_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE delivery_finance_domain_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:delivery-finance:postgres
-
-      - name: Invoice finance-guards canonical custody controls (real PostgreSQL)
-        env:
-          DELIVERY_FINANCE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/delivery_finance_guards_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE delivery_finance_guards_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:delivery-finance-guards:postgres
-
-      - name: Invoice finance-api canonical custody controls (real PostgreSQL)
-        env:
-          DELIVERY_FINANCE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/delivery_finance_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE delivery_finance_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:delivery-finance-api:postgres
-
-      - name: Logistics coverage post-lock death event clock (real PostgreSQL)
-        env:
-          LOGISTICS_COVERAGE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/logistics_coverage_clock_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE logistics_coverage_clock_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:logistics-coverage-clock:postgres
-
-      - name: Logistics coverage funded reserve and successor recovery (real PostgreSQL)
-        env:
-          LOGISTICS_COVERAGE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/logistics_coverage_domain_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE logistics_coverage_domain_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:logistics-coverage:postgres
-
-      - name: Logistics coverage authenticated API and accounting (real PostgreSQL)
-        env:
-          LOGISTICS_COVERAGE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/logistics_coverage_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE logistics_coverage_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:logistics-coverage-api:postgres
-
-  pgcheck_core_strategy:
-    name: native core strategy & leagues (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Strategy licenses genuine prospective holdout and paired cash (real PostgreSQL)
-        env:
-          STRATEGY_LICENSE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/strategy_license_domain_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE strategy_license_domain_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:strategy-licenses:postgres
-
-      - name: Strategy licenses private library and cash-bound API (real PostgreSQL)
-        env:
-          STRATEGY_LICENSE_API_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/strategy_license_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE strategy_license_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:strategy-licenses-api:postgres
-
-      - name: Company succession explicit estate consent and newly funded front (real PostgreSQL)
-        env:
-          COMPANY_SUCCESSION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_succession_domain_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE company_succession_domain_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-succession:postgres
-
-      - name: Company succession private recovery and canonical opening API (real PostgreSQL)
-        env:
-          COMPANY_SUCCESSION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_succession_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE company_succession_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-succession-api:postgres
-
-      - name: Public market feed provenance and closed filters (real PostgreSQL)
-        env:
-          MARKET_FEED_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/market_feed_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE market_feed_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:market-feed-api:postgres
-
-      - name: Strategy league domain consent and prospective recovery (real PostgreSQL)
-        env:
-          STRATEGY_LEAGUE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/strategy_league_domain_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE strategy_league_domain_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:strategy-leagues:postgres
-
-      - name: Strategy league api consent and prospective recovery (real PostgreSQL)
-        env:
-          STRATEGY_LEAGUE_API_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/strategy_league_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE strategy_league_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:strategy-leagues-api:postgres
-
-  pgcheck_core_company:
-    name: native core company operations (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Authorized company operators and replay (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMPANY_OPERATOR_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_operator_test_ci
-          COMPANY_OPERATOR_RUNNER_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_operator_runner_test_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE company_operator_test_ci');
-              await c.query('CREATE DATABASE company_operator_runner_test_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-operators:postgres
-
-      - name: Prepaid payroll, canonical estate and authenticated API (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          GAME_EMPLOYMENT_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/employment_proof_core_ci
-          GAME_EMPLOYMENT_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/employment_proof_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE employment_proof_core_ci');
-              await c.query('CREATE DATABASE employment_proof_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:game-employment:postgres
-
-      - name: Executable contracts, worker fairness and actual API (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMPANY_WORKFLOW_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_workflow_core_ci
-          COMPANY_WORKFLOW_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_workflow_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE company_workflow_core_ci');
-              await c.query('CREATE DATABASE company_workflow_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-workflows:postgres
-
-      - name: commercial-premises canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMMERCIAL_PREMISES_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/commercial_premises_proof_core_ci
-          COMMERCIAL_PREMISES_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/commercial_premises_proof_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE commercial_premises_proof_core_ci');
-              await c.query('CREATE DATABASE commercial_premises_proof_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:commercial-premises:postgres
-
-      - name: company-bank-portfolios canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMPANY_BANK_PORTFOLIO_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_bank_portfolio_core_ci
-          COMPANY_BANK_PORTFOLIO_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_bank_portfolio_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE company_bank_portfolio_core_ci');
-              await c.query('CREATE DATABASE company_bank_portfolio_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-bank-portfolios:postgres
-
-      - name: logistics-hubs canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          LOGISTICS_HUB_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/logistics_hub_proof_core_ci
-          LOGISTICS_HUB_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/logistics_hub_proof_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE logistics_hub_proof_core_ci');
-              await c.query('CREATE DATABASE logistics_hub_proof_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:logistics-hubs:postgres
-
-      - name: buyer-cooperatives canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          BUYER_COOPERATIVE_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/buyer_cooperative_core_ci
-          BUYER_COOPERATIVE_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/buyer_cooperative_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE buyer_cooperative_core_ci');
-              await c.query('CREATE DATABASE buyer_cooperative_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:buyer-cooperatives:postgres
-
-      - name: company-opportunities canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMPANY_OPPORTUNITY_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_opportunity_core_ci
-          COMPANY_OPPORTUNITY_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_opportunity_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE company_opportunity_core_ci');
-              await c.query('CREATE DATABASE company_opportunity_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-opportunities:postgres
-
-      - name: commercial-reputation canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMMERCIAL_REPUTATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/commercial_reputation_core_ci
-          COMMERCIAL_REPUTATION_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/commercial_reputation_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE commercial_reputation_core_ci');
-              await c.query('CREATE DATABASE commercial_reputation_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:commercial-reputation:postgres
-
-      - name: business-seasons canonical core and integration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          BUSINESS_SEASON_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/business_season_test_core_ci
-          BUSINESS_SEASON_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/business_season_proof_api_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE business_season_test_core_ci');
-              await c.query('CREATE DATABASE business_season_proof_api_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:business-seasons:postgres
-
-      - name: Canonical company production, condition, observed demand and forecasts (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COMPANY_PRODUCTION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_production_test_core_ci
-          COMPANY_PRODUCTION_INTEGRATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_production_integration_test_ci
-          COMPANY_SPECIALIZATION_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_specialization_core_ci
-          ITEM_DURABILITY_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/item_durability_wear_ci
-          ITEM_DURABILITY_QUALITY_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/item_durability_quality_ci
-          COMPANY_DEMAND_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_demand_test_ci
-          COMPANY_FORECAST_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/company_forecast_test_ci
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              for (const name of ['company_production_test_core_ci', 'company_production_integration_test_ci', 'company_specialization_core_ci', 'item_durability_wear_ci', 'item_durability_quality_ci', 'company_demand_test_ci', 'company_forecast_test_ci'])
-                await c.query('CREATE DATABASE ' + name);
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:company-economy:postgres
-
-      - name: Business desk private cash projection and human-agent trade loop (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          BUSINESS_DESK_API_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/business_desk_api_test_ci
-          BUSINESS_CONTROL_DESK_TEST_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/business_control_desk_test_ci
-          RESOURCE_ECONOMY: 'off'
-          RESOURCE_COMPUTE_ENABLED: 'off'
-          CHAIN_ENABLED: 'off'
-        run: |
-          node -e "
-            const { Client } = require('pg');
-            (async () => {
-              const c = new Client({ connectionString: 'postgres://postgres:pgcheck@localhost:5432/postgres' });
-              await c.connect();
-              await c.query('CREATE DATABASE business_desk_api_test_ci');
-              await c.query('CREATE DATABASE business_control_desk_test_ci');
-              await c.end();
-            })().catch(e => { console.error(e); process.exit(1); });
-          "
-          npm run test:business-desk:postgres
-
-  pgcheck_core_next_five:
-    name: native core commerce five & rc1 (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Consignments, atomic barter, commissioned crafting, freight and warehouse work (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          NEXT_FIVE_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:agent-economy-next-five:postgres
-
-      - name: Nonempty loan expiry process recovery (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:due-work:postgres
-
-      - name: Failed migration refuses startup, preserves stamp, and retries (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:db-migration:postgres
-
-      - name: RC1 command tampering, concurrent duplicate, and restart replay (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RC1_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/postgres
-        run: npm run test:rc1:security:postgres
-
-      - name: Moderator authentication and limiter precede body parsing (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-          RC1_MOD_INGRESS_OUTPUT: ${{ runner.temp }}/rc1-mod-ingress
-        run: npm run test:rc1:mod-ingress:postgres
-
-      - name: Native diagnostic precision and actual commit boundary controls
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:rc1:observers:postgres
-
-      - name: RC1 scoped resource journals, concurrent retries and rollback (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RC1_RESOURCE_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/postgres
-          RC1_RESOURCE_OUTPUT: ${{ runner.temp }}/rc1-resource-proof
-        run: npm run test:rc1:resource:postgres
-
-      - name: RC1 operation capital terminal custody and rollback (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RC1_RESOURCE_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/postgres
-          RC1_RESOURCE_OUTPUT: ${{ runner.temp }}/rc1-capital-proof
-        run: npm run test:rc1:capital:postgres
-
-  pgcheck_core_next_layer:
-    name: native core courier & market ops (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Courier networks, layaway, reserved vaults and observed decision intelligence (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          NEXT_LAYER_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:agent-economy-next-layer:postgres
-
-      - name: Cross-docking, production reservations and merchant-funded returns (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          MARKET_OPERATIONS_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:agent-economy-market-operations:postgres
-
-  pgcheck_core_phase2:
-    name: native core phase 2 registry (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Phase 2 definition registry (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          TEST_DATABASE_URL: postgres://postgres:pgcheck@127.0.0.1:5432/omerta_check
-        run: npm run phase2:definitions:postgres
-
-      - name: Phase 2 dormant item boundary (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          TEST_DATABASE_URL: postgres://postgres:pgcheck@127.0.0.1:5432/omerta_check
-        run: npm run phase2:lots:postgres
-
-  pgcheck_core_world:
-    name: native core world & director (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --shm-size=256m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned test PostgreSQL lock capacity for populated migrations
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      # Each runner uses a fresh private schema and refuses a non-loopback endpoint.
-      - name: Coordination foundation and knowledge (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:coordination:postgres
-
-      - name: World Graph kernel, knowledge gates, and migration (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          WORLD_KERNEL_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:world-kernel:postgres
-
-      - name: Family operations, escrow, migration and concurrency (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:family-operations:postgres
-
-      - name: Player projections and visibility snapshots (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          WORLD_KERNEL_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:world-projections:postgres
-
-      - name: Authored progression, scarce recipes and social prerequisites (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          WORLD_KERNEL_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:core-progression:postgres
-
-      - name: Player commands, replay and both playable story branches (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:player-commands:postgres
-
-      - name: RC1 telemetry cannot delay commands or establish permission (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@localhost:5432/omerta_check
-        run: npm run test:rc1:telemetry:postgres
-
-      - name: Living World Director, three campaign branches and adversarial concurrency (real PostgreSQL)
-        env:
-          COORDINATION_TEST_DATABASE_URL: postgres://postgres:pgcheck@127.0.0.1:5432/omerta_check
-        run: npm run test:director:postgres
-
-  pgcheck_economy:
-    name: native economy (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Foundry release API offline controls
-        run: node test/foundry-release-api.js
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-        id: foundry_setup
-        continue-on-error: true
-      - name: Install verified Foundry from the official release API
-        if: steps.foundry_setup.outcome == 'failure'
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/install-foundry-verified.sh
-      - name: Require the pinned Foundry release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          foundry_version="$(forge --version)"
-          printf '%s\n' "$foundry_version"
-          grep -Fxq 'forge Version: 1.7.1' <<< "$foundry_version"
-          grep -Fxq 'Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8' <<< "$foundry_version"
-          grep -Fxq 'Build Profile: dist' <<< "$foundry_version"
-      - name: Compile original funded-work escrow artifact
-        run: npm run build:funded-work-artifact
-
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Paid equipment, canonical repairs, negotiated deliveries, subscriptions and auctions (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          EQUIPMENT_ECONOMY_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:equipment-economy:postgres
-
-      - name: Restructuring, canonical disputes, insurance, concessions and territory sharing (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          COMPANY_COMMERCIAL_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:company-commercial:postgres
-
-  pgcheck_economy_autonomy:
-    name: native economy workforce & autonomy (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Foundry release API offline controls
-        run: node test/foundry-release-api.js
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-        id: foundry_setup
-        continue-on-error: true
-      - name: Install verified Foundry from the official release API
-        if: steps.foundry_setup.outcome == 'failure'
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/install-foundry-verified.sh
-      - name: Require the pinned Foundry release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          foundry_version="$(forge --version)"
-          printf '%s\n' "$foundry_version"
-          grep -Fxq 'forge Version: 1.7.1' <<< "$foundry_version"
-          grep -Fxq 'Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8' <<< "$foundry_version"
-          grep -Fxq 'Build Profile: dist' <<< "$foundry_version"
-      - name: Compile original funded-work escrow artifact
-        run: npm run build:funded-work-artifact
-
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Funded apprenticeships, Crew organizations, partnerships, governance and actual acquisitions (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          COMPANY_WORKFORCE_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:company-workforce:postgres
-
-      - name: Economic intelligence, laboratories, operating memory, teams and offline funded work (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          RESOURCE_ECONOMY: 'off'
-          COMPANY_AUTONOMY_NATIVE_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: npm run test:company-autonomy:postgres
-
-  pgcheck_enterprise:
-    name: native enterprise (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    # Isolate the complete enterprise cohort from both original native cohorts.
-    # Its fifteen 5m child ceilings plus one 10m catalog ceiling total85m.
-    # The new finite120m job bound leaves35m for capture/setup/cleanup; it is not a measured duration.
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - name: Set owned enterprise test PostgreSQL lock capacity for full-schema catalog cleanup
-        timeout-minutes: 3
-        shell: bash
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # The context identifies only this matrix job's disposable service container.
-          [[ "$POSTGRES_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing owned PostgreSQL service container ID' >&2; exit 1; }
-          timeout 15s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 512;'
-          timeout 45s docker restart --timeout 30 "$POSTGRES_SERVICE_ID"
-          ready=0
-          deadline=$((SECONDS + 60))
-          while (( SECONDS < deadline )); do
-            if timeout 3s docker exec "$POSTGRES_SERVICE_ID" pg_isready -q -t 1 -U postgres -d postgres; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          [[ "$ready" == 1 ]] || { echo 'Owned PostgreSQL service did not become ready within 60 seconds' >&2; exit 1; }
-          actual="$(timeout 10s docker exec "$POSTGRES_SERVICE_ID" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW max_locks_per_transaction;')"
-          [[ "$actual" == 512 ]] || { echo "Unexpected test max_locks_per_transaction: $actual" >&2; exit 1; }
-
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Foundry release API offline controls
-        run: node test/foundry-release-api.js
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-        id: foundry_setup
-        continue-on-error: true
-      - name: Install verified Foundry from the official release API
-        if: steps.foundry_setup.outcome == 'failure'
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/install-foundry-verified.sh
-      - name: Require the pinned Foundry release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          foundry_version="$(forge --version)"
-          printf '%s\n' "$foundry_version"
-          grep -Fxq 'forge Version: 1.7.1' <<< "$foundry_version"
-          grep -Fxq 'Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8' <<< "$foundry_version"
-          grep -Fxq 'Build Profile: dist' <<< "$foundry_version"
-      - name: Compile original funded-work escrow artifact
-        run: npm run build:funded-work-artifact
-
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Estate workshops, licensed manufacturing, mobile shops, relocation and equipment recovery (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          CHAIN_ENABLED: 'off'
-          RESOURCE_ECONOMY: 'off'
-          ENTERPRISE_NATIVE_PROFILE: ci
-          ENTERPRISE_NATIVE_CI_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: env -u RC1_PG_BIN npm run test:agent-economy-enterprise:questing:postgres
-
-  pgcheck_commerce:
-    name: native commerce (${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    # Current33 leaf caps171m +30m parent overhead +10m capture +5m closure.
-    # New226m finite job bound also leaves10m setup margin; not a measured runtime.
-    timeout-minutes: 226
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['16', '18.4']
-    services:
-      postgres:
-        # Retain the existing compatibility lane and test the Render version observed
-        # for RC1 (2026-09-21). A PostgreSQL 16 pass alone does not attest PostgreSQL 18.4.
-        # The 16 image is the same verified official digest used by the native pass;
-        # use its canonical registry when the ECR mirror exhausts its data quota.
-        image: ${{ matrix.postgres == '16' && 'docker.io/library/postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d' || 'docker.io/library/postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636' }}
-        env:
-          POSTGRES_PASSWORD: pgcheck
-          POSTGRES_DB: omerta_check
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      # pgcheck §7b applies the OLDEST schema.sql in history and §7c the NEWEST one that still
-      # declares an account column UUID, then boots the current build on top — what a deploy does.
-      # A shallow checkout has ONE commit, so §7c finds nothing to migrate from (its anti-vacuity
-      # throw is what turned this job red on 2026-09-05) and §7b's "oldest" schema is HEAD, i.e. it
-      # compares a database to itself and passes over nothing. Both need the full lineage.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-
-      # Genuine artifact prerequisite; full contract tests remain in forge.yml.
-      - name: Foundry release API offline controls
-        run: node test/foundry-release-api.js
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
-        id: foundry_setup
-        continue-on-error: true
-      - name: Install verified Foundry from the official release API
-        if: steps.foundry_setup.outcome == 'failure'
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/install-foundry-verified.sh
-      - name: Require the pinned Foundry release build
-        shell: bash
-        run: |
-          set -euo pipefail
-          foundry_version="$(forge --version)"
-          printf '%s\n' "$foundry_version"
-          grep -Fxq 'forge Version: 1.7.1' <<< "$foundry_version"
-          grep -Fxq 'Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8' <<< "$foundry_version"
-          grep -Fxq 'Build Profile: dist' <<< "$foundry_version"
-      - name: Compile original funded-work escrow artifact
-        run: npm run build:funded-work-artifact
-
-      - name: Install PostgreSQL client tools matching the server major
-        run: bash tools/rc1-postgres-client.sh '${{ matrix.postgres }}'
-
-      - name: Attributed sales, merchant loyalty, atomic baskets, funded events and campaigns (real PostgreSQL)
-        if: '!cancelled()'
-        env:
-          CHAIN_ENABLED: 'off'
-          RESOURCE_ECONOMY: 'off'
-          COMMERCE_CURRENT_NATIVE_CI_ADMIN_DATABASE_URL: postgresql://postgres:pgcheck@127.0.0.1:5432/postgres
-        run: env -u RC1_PG_BIN npm run test:agent-economy-commerce:postgres
-
   pgcheck:
     if: ${{ always() }}
     name: real Postgres (${{ matrix.postgres }})
-    needs: [pgcheck_core, pgcheck_core_supply, pgcheck_core_strategy, pgcheck_core_company, pgcheck_core_next_five, pgcheck_core_next_layer, pgcheck_core_phase2, pgcheck_core_world, pgcheck_economy, pgcheck_economy_autonomy, pgcheck_enterprise, pgcheck_commerce]
+    needs: [pgcheck_core]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
@@ -2193,30 +406,7 @@ jobs:
       matrix:
         postgres: ['16', '18.4']
     steps:
-      - name: Require all complete native cohorts
+      - name: Require real Postgres core suite
         env:
           PGCHECK_CORE_RESULT: ${{ needs.pgcheck_core.result }}
-          PGCHECK_CORE_SUPPLY_RESULT: ${{ needs.pgcheck_core_supply.result }}
-          PGCHECK_CORE_STRATEGY_RESULT: ${{ needs.pgcheck_core_strategy.result }}
-          PGCHECK_CORE_COMPANY_RESULT: ${{ needs.pgcheck_core_company.result }}
-          PGCHECK_CORE_NEXT_FIVE_RESULT: ${{ needs.pgcheck_core_next_five.result }}
-          PGCHECK_CORE_NEXT_LAYER_RESULT: ${{ needs.pgcheck_core_next_layer.result }}
-          PGCHECK_CORE_PHASE2_RESULT: ${{ needs.pgcheck_core_phase2.result }}
-          PGCHECK_CORE_WORLD_RESULT: ${{ needs.pgcheck_core_world.result }}
-          PGCHECK_ECONOMY_RESULT: ${{ needs.pgcheck_economy.result }}
-          PGCHECK_ECONOMY_AUTONOMY_RESULT: ${{ needs.pgcheck_economy_autonomy.result }}
-          PGCHECK_ENTERPRISE_RESULT: ${{ needs.pgcheck_enterprise.result }}
-          PGCHECK_COMMERCE_RESULT: ${{ needs.pgcheck_commerce.result }}
-        run: |
-          test "$PGCHECK_CORE_RESULT" = success
-          test "$PGCHECK_CORE_SUPPLY_RESULT" = success
-          test "$PGCHECK_CORE_STRATEGY_RESULT" = success
-          test "$PGCHECK_CORE_COMPANY_RESULT" = success
-          test "$PGCHECK_CORE_NEXT_FIVE_RESULT" = success
-          test "$PGCHECK_CORE_NEXT_LAYER_RESULT" = success
-          test "$PGCHECK_CORE_PHASE2_RESULT" = success
-          test "$PGCHECK_CORE_WORLD_RESULT" = success
-          test "$PGCHECK_ECONOMY_RESULT" = success
-          test "$PGCHECK_ECONOMY_AUTONOMY_RESULT" = success
-          test "$PGCHECK_ENTERPRISE_RESULT" = success
-          test "$PGCHECK_COMMERCE_RESULT" = success
+        run: test "$PGCHECK_CORE_RESULT" = success

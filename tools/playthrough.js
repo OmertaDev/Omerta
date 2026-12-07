@@ -27,11 +27,11 @@ process.env.SEASON_MOD = process.env.SEASON_MOD || 'dead_quiet';
 // season discount the turf floor and shorten the windows, derived from the real calendar. A run in
 // the reckoning is measuring a different game than a run in week two.
 process.env.SEASON_PHASE = process.env.SEASON_PHASE || 'long_game';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 import { completeCrimeMinigame } from './crime-minigame-client.js';
-import { opsEngagement } from '../src/engagement.js';
-import { CRIMES, MISSIONS, GUNS, BUSINESSES, CONSTANTS, M3, PACING, RACKETS, PORT, POPULATION, nerveCapOf, DISTRICTS, STABLE } from '../src/rules.js';
-import { runPopulation, runResidentBehaviour } from '../src/population.js';
+import { opsEngagement } from '../src/engagement.ts';
+import { CRIMES, MISSIONS, GUNS, BUSINESSES, CONSTANTS, M3, PACING, RACKETS, PORT, POPULATION, nerveCapOf, DISTRICTS, STABLE } from '../src/rules.ts';
+import { runPopulation, runResidentBehaviour } from '../src/population.ts';
 import { crimeCoachRungObeyed } from './playthrough-truth.js';
 
 const argOf = (name, dflt) => {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
 import { solveTaskPuzzle } from './lib/task-puzzle-solver.js';
-import { hustleOf, dayOf, MISSIONS } from '../src/rules.js';
+import { hustleOf, dayOf, MISSIONS } from '../src/rules.ts';
 
 assert(!process.env.DATABASE_URL, 'Task puzzle browser tests use disposable pg-mem only.');
 process.env.INVITE_MODE = 'off'; process.env.RATE_LIMIT = 'off'; process.env.CLUE_DROP_P = '0';

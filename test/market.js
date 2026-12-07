@@ -7,9 +7,9 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { BLACK_MARKET as MARKET, goodPriceOf } from '../src/rules.js';
-import { sweepMarket } from '../src/market.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { BLACK_MARKET as MARKET, goodPriceOf } from '../src/rules.ts';
+import { sweepMarket } from '../src/market.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

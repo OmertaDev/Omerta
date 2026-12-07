@@ -14,10 +14,10 @@ if (process.env.DATABASE_URL) {
 process.env.VIG_BPS = '2500';
 process.env.FEE_RWA_BPS = '1000';
 process.env.FEE_COMMUNITY_BPS = '1500';
-const { makeDb, columnMigrations } = await import('../../src/db.js');
-const { recordFeePayment, reconcileFees, feeStatus } = await import('../../src/fees.js');
-const { recordVigRevenue } = await import('../../src/vig.js');
-const { routerBoard, runRouterInvariants } = await import('../../src/router.js');
+const { makeDb, columnMigrations } = await import('../../src/db.ts');
+const { recordFeePayment, reconcileFees, feeStatus } = await import('../../src/fees.ts');
+const { recordVigRevenue } = await import('../../src/vig.ts');
+const { routerBoard, runRouterInvariants } = await import('../../src/router.ts');
 
 // The real-Postgres branch proves default backfill and idempotency. pg-mem does not
 // backfill Boolean defaults on ALTER TABLE, so it cannot substantiate that claim.

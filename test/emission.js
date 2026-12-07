@@ -12,9 +12,9 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import * as R from '../src/rules.js';
-import * as Emission from '../src/emission.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import * as R from '../src/rules.ts';
+import * as Emission from '../src/emission.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -47,7 +47,7 @@ console.log('✓ the emission schedule is gone from rules.js (no endowment, no e
 
 // ── (3) THE WORKER — no tick pays a wage ───────────────────────────────────────────────────────
 // The worker is the only thing that ever CALLED the payer, and it runs on a live server every hour.
-const worker = fs.readFileSync('src/worker.js', 'utf8');
+const worker = fs.readFileSync('src/worker.ts', 'utf8');
 assert.ok(!/runWageEpoch/.test(worker), 'src/worker.js still calls runWageEpoch — the printer still runs hourly');
 console.log('✓ no worker tick pays a wage');
 

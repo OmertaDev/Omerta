@@ -179,7 +179,7 @@ const MANIFEST = [
 // is hand-mapped from the item's name — an auto-derived prompt is how you get sixty identical
 // grey sedans. Same no-lettering discipline as everything above (labels, livery, banknotes and
 // certificates all invite gibberish type).
-const R = await import('../src/rules.js');
+const R = await import('../src/rules.ts');
 const ITEM = '1940s American noir still life, hard chiaroscuro, one warm amber lamp against teal shadow, '
   + 'film grain, muted desaturated palette, shallow depth of field, no hands, no people, '
   + 'no signage, no lettering, no labels, no writing anywhere, no watermark';

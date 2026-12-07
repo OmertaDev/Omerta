@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-assert(fs.existsSync(new URL('../src/task-puzzles.js', import.meta.url)), 'durable task-puzzle service must exist');
-const { issueTaskPuzzle, readTaskPuzzle, consumeTaskPuzzle } = await import('../src/task-puzzles.js');
-const { generateTaskPuzzle } = await import('../src/task-puzzle-engine.js');
-const { makeDb } = await import('../src/db.js');
-const { withCharacter, GameError } = await import('../src/game.js');
+assert(fs.existsSync(new URL('../src/task-puzzles.ts', import.meta.url)), 'durable task-puzzle service must exist');
+const { issueTaskPuzzle, readTaskPuzzle, consumeTaskPuzzle } = await import('../src/task-puzzles.ts');
+const { generateTaskPuzzle } = await import('../src/task-puzzle-engine.ts');
+const { makeDb } = await import('../src/db.ts');
+const { withCharacter, GameError } = await import('../src/game.ts');
 const pool = await makeDb();
 const actor = async name => {
   const account = crypto.randomUUID(), id = crypto.randomUUID();

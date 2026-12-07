@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decodeFunctionData, keccak256, zeroAddress } from 'viem';
-import { marketV2Abi } from '../src/marketv2keeper.js';
+import { marketV2Abi } from '../src/marketv2keeper.ts';
 import { validateMarketV2SolverManifest, quoteMarketV2Solver, validateMarketV2SolverPlan, marketV2PlanHash,
-  minimumMarketV2GrossProfit, prepareMarketV2SolverAction, persistMarketV2SolverPlan, loadMarketV2SolverPlan, runMarketV2Solver } from '../src/marketv2solver.js';
+  minimumMarketV2GrossProfit, prepareMarketV2SolverAction, persistMarketV2SolverPlan, loadMarketV2SolverPlan, runMarketV2Solver } from '../src/marketv2solver.ts';
 
 const address = n => `0x${n.toString(16).padStart(40, '0')}`;
 const code = '0x60006000'; const runtimeHash = keccak256(code);

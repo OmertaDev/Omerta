@@ -13,7 +13,7 @@
 // It derives from `nftTokenId` rather than recomputing the arithmetic, so this table and the ids the
 // server actually signs can never disagree — the whole failure mode being guarded against is a deploy
 // that caps 264 ids and misses the one the voucher names.
-import { CARS, PORT, RARITY, nftTokenId } from '../src/rules.js';
+import { CARS, PORT, RARITY, nftTokenId } from '../src/rules.ts';
 
 const rows = [];
 for (const [kind, catalog] of [['car', CARS], ['boat', PORT.BOATS]])

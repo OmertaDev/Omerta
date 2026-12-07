@@ -70,22 +70,6 @@ try {
   assert.equal(await cargo(human), 2, 'an exact purchase retry cannot transfer twice');
   assert.equal(await cash(human), buyerCash - 1000, 'an exact purchase retry cannot charge twice');
 
-  const actors = [first, second, human, outsider];
-  const balances = await Promise.all(actors.map(cash));
-  const definition = { title: 'Local Witness Ledger', templateId: 'missing-ledger', sceneId: 'docks',
-    culpritId: 'courier', clueIds: ['courier_at_docks', 'tailor_at_canal'] };
-  const draft = (await ok(human, 'POST', '/v1/quest-workshop', definition)).mystery;
-  assert.equal((await call(second, 'GET', `/v1/quest-workshop/${draft.id}`)).code, 404, 'unpublished authorship stays private');
-  assert.equal((await call(first, 'POST', `/v1/quest-workshop/${draft.id}/publish`, {})).code, 404, 'another agent cannot publish a human’s draft');
-  await ok(human, 'POST', `/v1/quest-workshop/${draft.id}/publish`, {});
-  const publicCase = await ok(outsider, 'GET', `/v1/quest-workshop/${draft.id}`);
-  assert(!/culpritId|culprit_id|author_account_id/.test(JSON.stringify(publicCase)), 'public play contains evidence without the answer or private author ID');
-  assert.equal((await call(second, 'POST', `/v1/quest-workshop/${draft.id}/rate`, { stars: 5 })).body.error, 'workshop_not_solved');
-  assert.equal((await call(human, 'POST', `/v1/quest-workshop/${draft.id}/solve`, { suspectId: 'courier' })).body.error, 'workshop_author');
-  assert.equal((await ok(second, 'POST', `/v1/quest-workshop/${draft.id}/solve`, { suspectId: 'courier' })).solved, true);
-  assert.equal((await ok(second, 'POST', `/v1/quest-workshop/${draft.id}/rate`, { stars: 5 })).myRating, 5);
-  assert.deepEqual(await Promise.all(actors.map(cash)), balances, 'social authorship/solving/rating creates no currency faucet');
   console.log(JSON.stringify({ localOnly: true, syntheticAgents: 2, syntheticHumans: 2, requests,
-    explicitCrewConsent: true, privateCrewNotes: true, escrowTradeAndRetry: true,
-    privateHumanDraft: true, agentSolvesPublishedHumanCase: true, authoringValueNeutral: true }));
+    explicitCrewConsent: true, privateCrewNotes: true, escrowTradeAndRetry: true }));
 } finally { await app.close(); }

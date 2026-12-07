@@ -105,7 +105,7 @@ assert.equal(ids.size, sections.length, 'Codex section IDs must be unique');
 for (const [, id] of home.matchAll(/href="\/wiki#([^"?]+)"/g)) {
   assert(ids.has(id), `Landing links to missing Codex entry: ${id}`);
 }
-const rules = read('src/rules.tail.js');
+const rules = read('src/rules.tail.ts');
 assert.match(rules, /OMR_LOOT_IDLE:\s*0\.50,\s*OMR_LOOT_COMMITTED:\s*0\.20/);
 assert.match(rules, /UNSTAKE_CD_MS:\s*6\*3600\*1000/);
 for (const source of [home, markdown, sections.find((s) => s.id === 'economy').html]) {
@@ -118,7 +118,7 @@ const allocationButton = home.indexOf('id="vault-claim"', allocationHeading);
 assert(allocationHeading >= 0 && allocationButton > allocationHeading, 'The treasury allocation control must be present');
 assert(home.slice(allocationHeading, allocationButton).includes('No ETH is sent to your wallet'),
   'State the wallet delivery terms before the player spends OMR');
-for (const source of [home, wiki, markdown, read('src/treasury.js').split('export async function vaultBoard')[1]]) {
+for (const source of [home, wiki, markdown, read('src/treasury.ts').split('export async function vaultBoard')[1]]) {
   assert(!/the house never owes ETH it doesn't hold|Backed by ETH the treasury actually holds/i.test(source),
     'The treasury ledger cannot attest a wallet balance');
 }

@@ -11,11 +11,11 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import fs from 'node:fs';
-import { makeDb } from '../src/db.js';
+import { makeDb } from '../src/db.ts';
 import {
   runDexBuyback, runPolPairing, dexBotBoard, runDexBotInvariants,
   __setPriceReader, __setSwapper, __setPairer,
-} from '../src/dexbot.js';
+} from '../src/dexbot.ts';
 
 const pool = await makeDb();
 const q = (sql, args) => pool.query(sql, args);
@@ -164,7 +164,7 @@ const tx0 = await txCount();
 // used to throw out of every future run — wedging the buyback AND, unwrapped in the worker, the POL
 // pairing behind it.
 {
-  const src = fs.readFileSync(new URL('../src/dexbot.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../src/dexbot.ts', import.meta.url), 'utf8');
   assert.match(src, /pg_try_advisory_lock/,
     'F1: both DEX keepers must take a single-writer lock BEFORE reading the budget they then spend — '
     + 'the root caps bound the booking, never the send');

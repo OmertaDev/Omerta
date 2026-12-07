@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { migrateDeedBenefitStorage, recordDeedBenefitEligibility, deedBenefitEligibilityAt } from '../src/deedbenefits.js';
-import { enforceDatabaseRls } from '../src/db-rls.js';
-import { PACING } from '../src/rules.js';
+import { migrateDeedBenefitStorage, recordDeedBenefitEligibility, deedBenefitEligibilityAt } from '../src/deedbenefits.ts';
+import { enforceDatabaseRls } from '../src/db-rls.ts';
+import { PACING } from '../src/rules.ts';
 
 assert(process.env.COORDINATION_TEST_DATABASE_URL, 'Set a disposable COORDINATION_TEST_DATABASE_URL');
 const endpoint = new URL(process.env.COORDINATION_TEST_DATABASE_URL);

@@ -9,10 +9,10 @@ process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { PORTFOLIO, TREASURY } from '../src/rules.js';
-import * as Treasury from '../src/treasury.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { mergeLegacyYieldPools } from '../src/exchange.js';
+import { PORTFOLIO, TREASURY } from '../src/rules.ts';
+import * as Treasury from '../src/treasury.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { mergeLegacyYieldPools } from '../src/exchange.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -53,7 +53,7 @@ for (const [method, url, body] of [
 // …and the module's payers cannot pay even if called directly — the exports throw, they are not
 // dormant code an env flag could re-arm (the emission.js "DELETED, not dormant" posture, adapted:
 // tombstoned, and the tombstone is the WHOLE function body).
-const P = await import('../src/portfolio.js');
+const P = await import('../src/portfolio.ts');
 for (const fn of ['invest', 'familyInvest', 'claimFamilyDividend', 'nameDynasty', 'nameFamilyDynasty', 'grantShares'])
   if (fn === 'grantShares') assert.equal(P[fn], undefined, 'grantShares (the free-share payer) is DELETED, not left dormant — a payer that still exists is one import from a live faucet');
   else await assert.rejects(P[fn](), (e) => e.code === 'retired', `${fn}() throws retired even called directly`);

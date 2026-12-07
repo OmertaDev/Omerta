@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { accrue } from '../src/accrual.js';
-import { CONSTANTS, CORNER, DRUGS, M4, RACKETS } from '../src/rules.js';
-import { captureAccrualEconomy, accrualEconomyIssues, runEconomyMonitor } from '../src/economy-monitor.js';
-import { alertDrift } from '../src/invariants.js';
+import { accrue } from '../src/accrual.ts';
+import { CONSTANTS, CORNER, DRUGS, M4, RACKETS } from '../src/rules.ts';
+import { captureAccrualEconomy, accrualEconomyIssues, runEconomyMonitor } from '../src/economy-monitor.ts';
+import { alertDrift } from '../src/invariants.ts';
 
 const minute = 60000, hour = 60 * minute, day = 24 * hour;
 const start = +new Date('2026-10-31T00:05:00Z');
@@ -60,8 +60,8 @@ if (native) {
   await admin.query('CREATE SCHEMA ' + schema);
   pool = new pg.Pool({ connectionString: endpoint.href, options: '-c search_path=' + schema });
 } else {
-  const { newDb } = await import('pg-mem');
-  const mem = newDb(); const pg = mem.adapters.createPg(); pool = new pg.Pool();
+  const { createPglitePool } = await import('../src/db.ts');
+  pool = await createPglitePool();
 }
 const alerts = [];
 const notify = async (_pool, issues, kind) => { assert.equal(kind, 'economy'); alerts.push(issues); };

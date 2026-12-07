@@ -15,7 +15,7 @@ process.env.DIGEST_COOLDOWN_DAYS = '7';
 process.env.DIGEST_MAX_LAPSE_DAYS = '30';
 
 const { buildServer } = await import('./server-fixture.js');
-const Dispatch = await import('../src/dispatch.js');
+const Dispatch = await import('../src/dispatch.ts');
 
 const app = await buildServer();
 const pool = app.pool;

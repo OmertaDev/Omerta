@@ -13,21 +13,19 @@ on:
     paths:
       - 'omerta-contracts/**'
       - '.github/workflows/forge.yml'
-      - 'tools/foundry-release-api.js'
-      - 'test/foundry-release-api.js'
-      - 'src/dexbot.js'                # the v4 encodings the fork prover below executes
+      - 'src/dexbot.ts'                # the v4 encodings the fork prover below executes
       - 'tools/dexbot-e2e.js'
-      - 'src/stockdeliver.js'          # the 6551 + StockVault legs the second prover executes
+      - 'src/stockdeliver.ts'          # the 6551 + StockVault legs the second prover executes
       - 'tools/stock-e2e.js'
-      - 'src/liquidity*.js'
-      - 'src/keepertransactions.js'
+      - 'src/liquidity*.ts'
+      - 'src/keepertransactions.ts'
       - 'tools/liquidity-*.js'
       - 'test/liquidity*.js'
-      - 'src/marketv2*.js'
+      - 'src/marketv2*.ts'
       - 'tools/market-v2-deployment-plan.js'
       - 'tools/solidity-dependency-pragmas.js'
       - 'tools/eth-rewards-*.js'
-      - 'src/eth*.js'
+      - 'src/eth*.ts'
       - 'test/eth*.js'
       - 'public/eth-staking.js'
       - 'tools/tokenomics-pilot.js'
@@ -43,21 +41,19 @@ on:
     paths:
       - 'omerta-contracts/**'
       - '.github/workflows/forge.yml'
-      - 'tools/foundry-release-api.js'
-      - 'test/foundry-release-api.js'
-      - 'src/dexbot.js'
+      - 'src/dexbot.ts'
       - 'tools/dexbot-e2e.js'
-      - 'src/stockdeliver.js'
+      - 'src/stockdeliver.ts'
       - 'tools/stock-e2e.js'
-      - 'src/liquidity*.js'
-      - 'src/keepertransactions.js'
+      - 'src/liquidity*.ts'
+      - 'src/keepertransactions.ts'
       - 'tools/liquidity-*.js'
       - 'test/liquidity*.js'
-      - 'src/marketv2*.js'
+      - 'src/marketv2*.ts'
       - 'tools/market-v2-deployment-plan.js'
       - 'tools/solidity-dependency-pragmas.js'
       - 'tools/eth-rewards-*.js'
-      - 'src/eth*.js'
+      - 'src/eth*.ts'
       - 'test/eth*.js'
       - 'public/eth-staking.js'
       - 'tools/tokenomics-pilot.js'
@@ -102,8 +98,6 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - name: Foundry release API offline controls
-        run: node ../test/foundry-release-api.js
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:

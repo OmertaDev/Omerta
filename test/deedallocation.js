@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { newDb } from 'pg-mem';
-import { DEED_ALLOCATION, DEED_BUILDINGS, buildingAtlas, ensureDeedBuildings } from '../src/deedbuildings.js';
-import { deedSupply } from '../src/deeds.js';
+import { createPglitePool } from '../src/db.ts';
+import { DEED_ALLOCATION, DEED_BUILDINGS, buildingAtlas, ensureDeedBuildings } from '../src/deedbuildings.ts';
+import { deedSupply } from '../src/deeds.ts';
 
 const districts = ['docks', 'neon', 'foundry', 'brick', 'canal', 'cathedral'];
 for (const [kind, expected] of Object.entries(DEED_ALLOCATION))
@@ -18,14 +18,12 @@ for (const district of districts) {
   assert(lots.every((lot, index) => !index || order[lots[index - 1].issuanceKind] <= order[lot.issuanceKind]));
 }
 
-const mem = newDb();
-mem.public.none(`CREATE TABLE street_deed_supply(id INT PRIMARY KEY,issued INT);
+const pool = await createPglitePool();
+await pool.query(`CREATE TABLE street_deed_supply(id INT PRIMARY KEY,issued INT);
   INSERT INTO street_deed_supply VALUES(1,501);
   CREATE TABLE street_deeds(account_id TEXT PRIMARY KEY,name TEXT UNIQUE,district TEXT,building_id TEXT UNIQUE,
     claimed_at TIMESTAMPTZ DEFAULT now(),onchain_token_id TEXT,home_authority_token TEXT);
   CREATE TABLE street_deed_building_assignments(building_id TEXT PRIMARY KEY,street_name TEXT UNIQUE)`);
-const { Pool } = mem.adapters.createPg();
-const pool = new Pool();
 try {
   const issued = [...DEED_BUILDINGS.filter(lot => lot.issuanceKind === 'partnership'),
     DEED_BUILDINGS.find(lot => lot.id === 'cathedral-0001')];

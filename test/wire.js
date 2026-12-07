@@ -10,10 +10,10 @@ process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { WIRE, RIVALS, intelCost, wireSubTier } from '../src/rules.js';
-import { sweepWire, sweepWireAlerts, sweepStandingWatches } from '../src/wire.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { WIRE, RIVALS, intelCost, wireSubTier } from '../src/rules.ts';
+import { sweepWire, sweepWireAlerts, sweepStandingWatches } from '../src/wire.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;

@@ -23,7 +23,7 @@
 // slightly badly.
 //
 // So: size it for HONEST VOLATILITY first, and read the residual waste as the price of not halting.
-import { BROKERS } from '../src/rules.js';
+import { BROKERS } from '../src/rules.ts';
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 const rows = [];

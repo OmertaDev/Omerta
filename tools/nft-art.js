@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { NFT_ART_JOBS, NFT_MODEL, NFT_PORTRAIT_MODEL, nftArtCost, DEED_SUBJECTS, portraitPrompt, deedPrompt } from './nft-art-prompts.js';
-import { hasPaidPortraitFee } from '../src/portrait-access.js';
+import { hasPaidPortraitFee } from '../src/portrait-access.ts';
 
 const out = new URL('../public/art/nft/', import.meta.url);
 const ledgerFile = new URL('manifest.json', out);

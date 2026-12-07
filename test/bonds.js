@@ -8,14 +8,14 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.ALLOW_MOD_REAL_REVENUE = 'on'; // QA: let the mod route drive the real-revenue flywheel (D-MED2 gate)
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { BONDS, bondPayout } from '../src/rules.js';
+import { BONDS, bondPayout } from '../src/rules.ts';
 // the pledge + charter figures are read off the levers, not restated, so a re-denomination moves
 // them without editing this file (the lever-register argument applied to a fixture)
 const PATRON_MIN = BONDS.BACKER_TIERS[1].min;      // the second rung: 'Patron'
 const CH1 = BONDS.CHARTER_TIERS[0].omr, CH2 = BONDS.CHARTER_TIERS[1].omr;
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runBondInvariants, reconcileBonds, recordBond, syncLpDepth, __setLpReader } from '../src/bonds.js';
-import { runVigInvariants } from '../src/vig.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runBondInvariants, reconcileBonds, recordBond, syncLpDepth, __setLpReader } from '../src/bonds.ts';
+import { runVigInvariants } from '../src/vig.ts';
 
 const app = await buildServer();
 const pool = app.pool;

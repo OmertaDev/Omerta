@@ -1,0 +1,229 @@
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+// THE MEGAPROJECT (founder pick #1 — the WoW Ahn'Qiraj-gate server event, design
+import { GameError, bus, notify } from './game.ts';
+import { recordEventResult } from './events.ts';
+import { spendOmr } from './vanity.ts';
+import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS , jailed, usd } from './rules.ts';
+
+const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
+
+async function completedCount(client: PoolClientLike) {
+  return Number((await client.query(`SELECT COUNT(*) c FROM megaprojects WHERE status='complete'`)).rows[0].c);
+}
+
+async function lockProject(client: PoolClientLike) {
+  const cur = (await client.query(`SELECT * FROM megaprojects WHERE status='building' FOR UPDATE`)).rows[0];
+  if (cur) return cur;
+  const seq = await completedCount(client);
+  const mon = megaMonumentAt(seq);
+  if (!mon) throw new GameError('skyline_complete', 'The skyline is finished — the city rests. For now.');
+  const id = `${mon.id}:${seq}`;
+  await client.query('INSERT INTO megaprojects (id, monument, seq, target) VALUES ($1,$2,$3,$4)',
+    [id, mon.id, seq, mon.target]);
+  return (await client.query('SELECT * FROM megaprojects WHERE id=$1 FOR UPDATE', [id])).rows[0];
+}
+
+async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValue, value: DomainValue, gangId: DomainValue) {
+  const before = Number(p.progress);
+  const after = Math.min(Number(p.target), before + value);
+  await client.query('UPDATE megaprojects SET progress=$2 WHERE id=$1', [p.id, after]);
+  await client.query('UPDATE account_persistent SET monument_built = monument_built + $1 WHERE account_id=$2',
+    [value, ch.account_id]);
+  if (gangId) await client.query('UPDATE gangs SET monument_built = monument_built + $1 WHERE id=$2', [value, gangId]);
+  const row = (await client.query(
+    'SELECT contributed FROM megaproject_contributions WHERE project_id=$1 AND account_id=$2',
+    [p.id, ch.account_id])).rows[0];
+  const total = (row ? Number(row.contributed) : 0) + value;
+  if (row) await client.query('UPDATE megaproject_contributions SET contributed=$3 WHERE project_id=$1 AND account_id=$2',
+    [p.id, ch.account_id, total]);
+  else await client.query('INSERT INTO megaproject_contributions (project_id, account_id, contributed) VALUES ($1,$2,$3)',
+    [p.id, ch.account_id, total]);
+  const mon = megaMonumentAt(p.seq) || { name: p.monument };
+  for (const m of MEGAPROJECT.MILESTONES) {
+    if (before < Number(p.target) * m && after >= Number(p.target) * m && after < Number(p.target))
+      bus.emit('streets', { type: 'megaproject_milestone', monument: mon.name, pct: Math.round(m * 100) });
+  }
+  let completed = false;
+  if (after >= Number(p.target)) {
+    completed = true;
+    await client.query(`UPDATE megaprojects SET status='complete', completed_at=now() WHERE id=$1`, [p.id]);
+    const top = (await client.query(
+      'SELECT account_id FROM megaproject_contributions WHERE project_id=$1 ORDER BY contributed DESC, account_id LIMIT 1',
+      [p.id])).rows[0];
+    const arch = top && (await client.query(
+      'SELECT id, name FROM characters WHERE account_id=$1 AND alive', [top.account_id])).rows[0];
+    if (arch) await notify(client, arch.id, 'megaproject_architect', { monument: mon.name });
+    const archName = arch?.name
+      || (top && (await nameAccounts(client, [top.account_id])).get(top.account_id))
+      || 'an unknown hand';
+    await recordEventResult(client, { kind: 'megaproject', icon: '🏛', headline: `The city finished ${mon.name} — ${archName} laid the most`, winnerName: archName, pool: Number(p.target), detail: { monument: mon.name } });
+    bus.emit('streets', { type: 'megaproject_complete', monument: mon.name, architect: archName });
+  }
+  return { credited: value, progress: after, target: Number(p.target), completed,
+    yourTotal: total, monument: mon.name };
+}
+
+// ── the three contribution rails ──
+export async function giveCash(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No writing checks from lockup.');
+  const amt = Math.floor(Number(amount));
+  if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
+    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+  const p = await lockProject(client);
+  const need = Number(p.target) - Number(p.progress);
+  const give = Math.min(amt, Math.ceil(need));
+  if (Number(ch.cash) < give) throw new GameError('cash', 'Not enough pocket cash.');
+  ch.cash = Number(ch.cash) - give;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
+  await h.track(client, ch.account_id, 'megaproject_give', { kind: 'cash', value: give });
+  return credit(client, ch, p, give, h.owned.gang?.id);
+}
+
+export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No hauling freight from lockup.');
+  const g = GOODS.find((x: DomainValue) => x.id === goodId);
+  if (!g) throw new GameError('bad_good', 'No such good.');
+  const n0 = Math.floor(Number(qty));
+  if (!Number.isFinite(n0) || n0 < 1) throw new GameError('amount', 'How many units?'); // (red-team A2) reject, never coerce
+  const have = h.owned.cargo[goodId] || 0;
+  let n = Math.min(n0, have);
+  if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
+  const p = await lockProject(client);
+  const need = Number(p.target) - Number(p.progress);
+  n = Math.min(n, Math.max(1, Math.ceil(need / g.base))); // the fewest units that cover the wall
+  const value = Math.min(n * g.base, Math.ceil(need));    // credit never overshoots the target
+  if (value < MEGAPROJECT.MIN_CASH)
+    throw new GameError('amount', `That freight is worth ${usd(value)} — the smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+  const left = have - n;
+  h.owned.cargo[goodId] = left;
+  await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, goodId]);
+  if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, goodId, left]);
+  await h.track(client, ch.account_id, 'megaproject_give', { kind: 'goods', good: goodId, qty: n, value });
+  return { ...(await credit(client, ch, p, value, h.owned.gang?.id)), qty: n, unit: g.base, good: goodId };
+}
+
+export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No moving tokens from lockup.');
+  const amt = round6(Number(amount));
+  if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_OMR)
+    throw new GameError('amount', `The smallest $OMR brick is ${MEGAPROJECT.MIN_OMR}.`);
+  const p = await lockProject(client);
+  const need = Number(p.target) - Number(p.progress);
+  const give = Math.min(amt, round6(Math.ceil(need) / MEGAPROJECT.OMR_RATE)); // clamp at the rate
+  await spendOmr(client, h, give, 'megaproject:omr'); // the audited burn primitive (balance-gated)
+  const value = Math.min(round6(give * MEGAPROJECT.OMR_RATE), Math.ceil(need));
+  await h.track(client, ch.account_id, 'megaproject_give', { kind: 'omr', omr: give, value });
+  return { ...(await credit(client, ch, p, value, h.owned.gang?.id)), omr: give };
+}
+
+// ── the board (authed read): the monument, the plaque, your share, the skyline ──
+export async function megaBoard(pool: DomainValue, accountId: DomainValue) {
+  const cur = (await pool.query(`SELECT * FROM megaprojects WHERE status='building'`)).rows[0];
+  const seq = cur ? Number(cur.seq) :
+    Number((await pool.query(`SELECT COUNT(*) c FROM megaprojects WHERE status='complete'`)).rows[0].c);
+  const mon = megaMonumentAt(seq);
+  let current: DomainValue = null;
+  if (mon) {
+    const target = cur ? Number(cur.target) : mon.target;
+    const progress = cur ? Number(cur.progress) : 0;
+    let plaque: DomainValue[] = [], you: DomainValue = null;
+    if (cur) {
+      const rows = (await pool.query(
+        'SELECT account_id, contributed FROM megaproject_contributions WHERE project_id=$1 ORDER BY contributed DESC, account_id LIMIT 12',
+        [cur.id])).rows;
+      const named = await nameAccounts(pool, rows.map((r: DomainValue) => r.account_id));
+      plaque = rows.map((r: DomainValue, i: DomainValue) => ({ name: named.get(r.account_id) || 'a quiet benefactor',
+        contributed: Number(r.contributed), tier: megaTierOf(i + 1) }));
+      const mine = (await pool.query(
+        'SELECT contributed FROM megaproject_contributions WHERE project_id=$1 AND account_id=$2',
+        [cur.id, accountId])).rows[0];
+      if (mine) {
+        const above = Number((await pool.query(
+          `SELECT COUNT(*) c FROM megaproject_contributions
+            WHERE project_id=$1 AND (contributed > $2 OR (contributed = $2 AND account_id < $3))`,
+          [cur.id, Number(mine.contributed), accountId])).rows[0].c);
+        you = { contributed: Number(mine.contributed), rank: above + 1,
+          tier: megaTierOf(above + 1), share: Number(mine.contributed) / Math.max(1, progress) };
+      }
+    }
+    current = { monument: mon.id, name: mon.name, district: mon.district, blurb: mon.blurb,
+      target, progress, remaining: Math.max(0, target - progress),
+      pct: Math.min(100, Math.round((progress / target) * 100)),
+      started: !!cur, plaque, you,
+      omrRate: MEGAPROJECT.OMR_RATE, minCash: MEGAPROJECT.MIN_CASH, minOmr: MEGAPROJECT.MIN_OMR };
+  }
+  const built = Number((await pool.query('SELECT monument_built FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.monument_built || 0);
+  const architected = (await architectTally(pool)).get(accountId) || 0;
+  return { current, skyline: await skylineOf(pool),
+    builder: { built, rank: builderRankOf(built).name, architected } };
+}
+
+async function architectTally(pool: DbPool) {
+  const done = (await pool.query(`SELECT id FROM megaprojects WHERE status='complete'`)).rows;
+  const tally = new Map<DomainValue, DomainValue>();
+  for (const p of done) {
+    const top = (await pool.query(
+      'SELECT account_id FROM megaproject_contributions WHERE project_id=$1 ORDER BY contributed DESC, account_id LIMIT 1',
+      [p.id])).rows[0];
+    if (top) tally.set(top.account_id, (tally.get(top.account_id) || 0) + 1);
+  }
+  return tally;
+}
+
+export async function builderLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT account_id, monument_built, dynasty_name FROM account_persistent
+      WHERE NOT agent_flag AND monument_built > 0
+      ORDER BY monument_built DESC, account_id LIMIT 20`)).rows;
+  const named = await nameAccounts(pool, rows.map((r: DomainValue) => r.account_id)); // living street / House / late-name
+  const crowns = await architectTally(pool);
+  return { builders: rows.map((r: DomainValue, i: DomainValue) => ({ pos: i + 1,
+    name: named.get(r.account_id) || (r.dynasty_name ? `House ${r.dynasty_name}` : 'a quiet benefactor'),
+    built: Number(r.monument_built), rank: builderRankOf(r.monument_built).name,
+    architected: crowns.get(r.account_id) || 0 })) };
+}
+
+export async function familyBuildLeaderboard(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT name, tag, monument_built FROM gangs WHERE monument_built > 0
+      ORDER BY monument_built DESC, name LIMIT 20`)).rows;
+  return { families: rows.map((r: DomainValue, i: DomainValue) => ({ pos: i + 1, name: r.name, tag: r.tag, built: Number(r.monument_built) })) };
+}
+
+export async function skylineOf(pool: DbPool) {
+  const done = (await pool.query(
+    `SELECT * FROM megaprojects WHERE status='complete' ORDER BY completed_at`)).rows;
+  const out: DomainValue[] = [];
+  for (const p of done) {
+    const mon = megaMonumentAt(Number(p.seq)) || { name: p.monument, district: '?' };
+    const rows = (await pool.query(
+      'SELECT account_id, contributed FROM megaproject_contributions WHERE project_id=$1 ORDER BY contributed DESC, account_id LIMIT 8',
+      [p.id])).rows;
+    const named = await nameAccounts(pool, rows.map((r: DomainValue) => r.account_id));
+    const plaque = rows.map((r: DomainValue, i: DomainValue) => ({ name: named.get(r.account_id) || 'a quiet benefactor',
+      contributed: Number(r.contributed), tier: megaTierOf(i + 1) }));
+    out.push({ monument: mon.id || p.monument, name: mon.name, district: mon.district,
+      completedAt: p.completed_at, architect: plaque[0]?.name || null, plaque });
+  }
+  return out;
+}
+
+async function nameAccounts(pool: DomainValue, accountIds: DomainValue) {
+  const out = new Map<DomainValue, DomainValue>();
+  if (!accountIds.length) return out;
+  const ph = accountIds.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+  for (const c of (await pool.query(
+    `SELECT name, account_id FROM characters WHERE alive AND account_id IN (${ph})`, accountIds)).rows)
+    out.set(c.account_id, c.name);
+  for (const a of (await pool.query(
+    `SELECT account_id, dynasty_name FROM account_persistent WHERE account_id IN (${ph})`, accountIds)).rows)
+    if (!out.has(a.account_id) && a.dynasty_name) out.set(a.account_id, `House ${a.dynasty_name}`);
+  const missing = accountIds.filter((a: DomainValue) => !out.has(a));
+  if (missing.length) {
+    const ph2 = missing.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+    for (const c of (await pool.query(
+      `SELECT name, account_id, generation FROM characters WHERE account_id IN (${ph2}) ORDER BY generation DESC`, missing)).rows)
+      if (!out.has(c.account_id)) out.set(c.account_id, `the late ${c.name}`);
+  }
+  return out;
+}

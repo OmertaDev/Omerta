@@ -9,9 +9,9 @@
 //   · §10.4 vocabulary stays closed (family:raid cash faucet + ammo sink). FAMILY_RAID_P pins the roll.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { FAMILY_WAR, familyWarRankOf } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepFamilyAggro, sweepNpcWars, sweepNpcAggression } from '../src/npcwar.js';
+import { FAMILY_WAR, familyWarRankOf } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepFamilyAggro, sweepNpcWars, sweepNpcAggression } from '../src/npcwar.ts';
 import { readFileSync as _readSrc } from 'node:fs';
 
 const app = await buildServer();
@@ -341,7 +341,7 @@ await pool.query('DELETE FROM npc_aggression');
 // A player can sue an NPC family for PEACE (the existing pact route); the worker signs the NPC's side,
 // signing ENDS its live OFFENSIVE on you, and while the pact stands the OFFENSIVE won't target you AND you
 // can't raid them. §10.4-NEUTRAL (a pact is a status row). Plus NPC↔NPC alliance flavor on the board.
-const { sweepNpcDiplomacy } = await import('../src/diplomacy.js');
+const { sweepNpcDiplomacy } = await import('../src/diplomacy.ts');
 // a fresh unheld NPC family to sue for peace (the founding is SETUP — the §10.4 snapshot is taken after it)
 const pfounder = await mk('Don Peace'); await seedCh(pfounder.id, 'cash=100000, respect=5760');
 const pfg = await call('POST', '/v1/gangs', { token: pfounder.token, body: { name: 'The Peaceables', tag: 'PAX' } });
@@ -443,14 +443,14 @@ assert(vocab.ok, `family:raid rides the 'family' prefix (${JSON.stringify(vocab.
 // can't interleave two workers, so this is a labelled source tripwire on the claim discipline. The happy
 // path (struck==1, row cleared) and the shield-honouring miss (struck==0) are behaviorally covered above.
 {
-  const warSrc = _readSrc(new URL('../src/npcwar.js', import.meta.url), 'utf8');
+  const warSrc = _readSrc(new URL('../src/npcwar.ts', import.meta.url), 'utf8');
   assert(/DELETE FROM family_aggro WHERE gang_id=\$1 RETURNING gang_id/.test(warSrc), 'sweepFamilyAggro DELETE claims the row (RETURNING)');
   assert(/if \(claimed\.rowCount && g && t\)/.test(warSrc), 'the strike is guarded by the claim rowCount (one worker only)');
   // (red-team R28 #3/#6) the OFFENSIVE + NPC-diplomacy sweeps are single-writer under a deploy overlap — a
   // session advisory lock (the runPopulation discipline) so two worker replicas can't double-enqueue a
   // strike / over-open past TARGET. Engages only under real Postgres; pg-mem is single-process.
   assert(/pg_try_advisory_lock/.test(warSrc), 'sweepNpcAggression takes a single-writer advisory lock');
-  const dipSrc = _readSrc(new URL('../src/diplomacy.js', import.meta.url), 'utf8');
+  const dipSrc = _readSrc(new URL('../src/diplomacy.ts', import.meta.url), 'utf8');
   assert(/pg_try_advisory_lock/.test(dipSrc), 'sweepNpcDiplomacy takes a single-writer advisory lock');
 }
 

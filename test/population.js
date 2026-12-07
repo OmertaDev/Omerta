@@ -14,18 +14,18 @@ import assert from 'node:assert';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { buildServer } from './server-fixture.js';
-import { boxingBoard } from '../src/boxing.js';
-import { spawnResident, retireResident, runPopulation, population, runResidentBehaviour, residentAct, seededToday, runFamilies } from '../src/population.js';
-import { residentEnterTournament, resolveTournament, residentNominateFuturity } from '../src/casino.js';
-import { residentEnterGrandPrix, resolveGrandPrix } from '../src/races.js';
-import { residentEnterStakes, resolveStakes } from '../src/stable.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { cityStanding } from '../src/standing.js';
-import { funnelStats } from '../src/growth.js';
-import { joinGang, removeMember } from '../src/social/gangs.js';
-import { opsOverview } from '../src/ops.js';
-import { POPULATION, levelOf, npcBandOf, M3, DUELS, CASINO, BOXING, STABLE, RACES, BUSINESSES } from '../src/rules.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { boxingBoard } from '../src/boxing.ts';
+import { spawnResident, retireResident, runPopulation, population, runResidentBehaviour, residentAct, seededToday, runFamilies } from '../src/population.ts';
+import { residentEnterTournament, resolveTournament, residentNominateFuturity } from '../src/casino.ts';
+import { residentEnterGrandPrix, resolveGrandPrix } from '../src/races.ts';
+import { residentEnterStakes, resolveStakes } from '../src/stable.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { cityStanding } from '../src/standing.ts';
+import { funnelStats } from '../src/growth.ts';
+import { joinGang, removeMember } from '../src/social/gangs.ts';
+import { opsOverview } from '../src/ops.ts';
+import { POPULATION, levelOf, npcBandOf, M3, DUELS, CASINO, BOXING, STABLE, RACES, BUSINESSES } from '../src/rules.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 // The City Standing / recruiters boards are CACHED in production (standing.js — they were the most
 // expensive polled reads in the game). This suite reads boards it has just written, so it pins the
@@ -834,9 +834,9 @@ assert.equal(npcBandOf(0.999).id, 'boss', 'the high roll is the boss band');
 // the three EXCLUSIONS (a silent Commission ballot, real $OMR into an unspendable reserve, a family
 // that cannot fight back being a standing farm) and the retirement hole this opens.
 {
-  const { runFamilies } = await import('../src/population.js');
-  const { seatedGangs } = await import('../src/commission.js');
-  const { POPULATION, M3 } = await import('../src/rules.js');
+  const { runFamilies } = await import('../src/population.ts');
+  const { seatedGangs } = await import('../src/commission.ts');
+  const { POPULATION, M3 } = await import('../src/rules.ts');
   const F = POPULATION.FAMILIES;
   assert(F.TARGET > 0, 'the feature ships ON — TARGET 0 disables it entirely');
   assert(F.MAX_MEMBERS < M3.GANG_MAX_MEMBERS,
@@ -891,7 +891,7 @@ assert.equal(npcBandOf(0.999).id, 'boss', 'the high roll is the boss band');
   // ALWAYS false and the assertion passes with the exclusion removed — which is exactly what the
   // mutation run showed. The PAYER is asserted too, because the board is display and the payer is
   // where the value actually moves.
-  const { yieldBoard, payFamilyYield } = await import('../src/exchange.js');
+  const { yieldBoard, payFamilyYield } = await import('../src/exchange.ts');
   const npcNames = new Set(fams.map((f) => f.name));
   const yb = await yieldBoard(pool);
   assert.equal((yb.families || []).filter((g) => npcNames.has(g.name)).length, 0,
@@ -1012,7 +1012,7 @@ assert.equal(npcBandOf(0.999).id, 'boss', 'the high roll is the boss band');
 // can make two writers race. What it pins is the discipline every other resident writer in the file
 // already follows (retireResident, residentAct) — re-read FOR UPDATE, re-verify, then write.
 {
-  const src = fs.readFileSync(new URL('../src/population.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../src/population.ts', import.meta.url), 'utf8');
   const fn = src.slice(src.indexOf('async function foundNpcFamily'), src.indexOf('async function recruitIntoFamily'));
   assert(/FROM characters WHERE id=\$1 AND alive AND is_npc FOR UPDATE/.test(fn),
     'foundNpcFamily re-reads the chosen founder FOR UPDATE before the absolute cash writeback');

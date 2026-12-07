@@ -86,7 +86,7 @@ process.env.VOUCHER_SIGNER_PK = SIGNER_PK;
 process.env.CHAIN_CONFIRMATIONS = '0';   // dev node: instant finality (production keeps the depth)
 process.env.CHAIN_START_BLOCK = '0';
 process.env.MOD_KEY = process.env.MOD_KEY || 'e2e-mod-key';
-const { buildServer } = await import('../src/server.js');
+const { buildServer } = await import('../src/server.ts');
 const app = await buildServer();
 await app.listen({ port: 8791, host: '127.0.0.1' });
 const base = 'http://127.0.0.1:8791';
@@ -117,7 +117,7 @@ await write(player, fees, 'OmertaFees', 'payMintFee', [], { value: MINT_FEE });
 step('payMintFee() sent', '0.01 ETH from the player wallet');
 await reverts('wrong fee amount', () => write(player, fees, 'OmertaFees', 'payMintFee', [], { value: MINT_FEE - 1n }));
 step('inexact fee REVERTS (the tollbooth is metered)');
-const { syncFeeEvents, syncClaimedEvents, makeViemSource } = await import('../src/watcher.js');
+const { syncFeeEvents, syncClaimedEvents, makeViemSource } = await import('../src/watcher.ts');
 const source = await makeViemSource();
 const feeSync = await syncFeeEvents(app.pool, source, { confirmations: 0, startBlock: 0 });
 assert(feeSync.processed >= 1, 'fee event not seen by the watcher');
@@ -174,7 +174,7 @@ console.log('── PHASE 7b: AUDIT — reclaim must NOT refund a voucher that w
 // simulate the watcher having missed the Claimed event: force the (really-claimed) voucher back to
 // signed + long-expired, then run reclaim with the REAL env chain reader. It must read usedNonce()==true
 // on-chain and reconcile (mark claimed) instead of refunding — proving the double-spend fix on real state.
-const { reclaimExpiredVouchers } = await import('../src/chain.js');
+const { reclaimExpiredVouchers } = await import('../src/chain.ts');
 await app.pool.query(`UPDATE vouchers SET status='signed', claimed_onchain=false, deadline=${Math.floor(Date.now() / 1000) - 99999} WHERE nonce=${wd.body.nonce}`);
 const omrBeforeReclaim = (await api('GET', '/v1/me', tok)).body.character.omr;
 const rr = await reclaimExpiredVouchers(app.pool); // env reader (CHAIN_RPC_URL is set)
@@ -205,7 +205,7 @@ await reverts('direct mint', () => write(player, gearVault, 'GearVault', 'mint',
 step('GearVault.mint from a non-minter REVERTS (only VoucherClaim mints)');
 
 console.log('── PHASE 9: §10.4 stays exact with the chain live ──');
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 const inv = await runLedgerInvariants(app.pool);
 const omrCheck = inv.checks.find((c) => c.name === '$OMR conservation');
 assert(omrCheck?.ok, `$OMR conservation drift ${omrCheck?.drift}`);

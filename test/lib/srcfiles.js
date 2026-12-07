@@ -18,10 +18,10 @@ export function walkSrc(dir = 'src', { exclude = [] } = {}) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) return walkSrc(p, { exclude });
     // Keep repository paths stable across platforms. Without this normalization a Windows run
-    // produces `src\\preflight.js`, so an exclusion written as `src/preflight.js` silently misses
+    // produces `src\\preflight.js`, so an exclusion written as `src/preflight.ts` silently misses
     // and the drift detector scans its own generic `process.env.X` example as a real variable.
     const rel = p.replaceAll('\\', '/');
-    return e.isFile() && e.name.endsWith('.js') && !exclude.includes(rel) ? [rel] : [];
+    return e.isFile() && /\.(?:js|ts)$/.test(e.name) && !exclude.includes(rel) ? [rel] : [];
   });
 }
 

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runPopulation, residentAct, settleResidentBorrowerLoans } from '../src/population.js';
-import { runHouseAgents } from '../src/house-agents.js';
-import { buildViralHook } from '../src/syndicate.js';
-import { BUSINESS_EMPIRE, COMMISSION_ORDINANCES, CRIMES, HEIST_FENCE_SPAN, MISSIONS, PACING, VESTS } from '../src/rules.js';
-import { quoteCrime } from '../src/ux-tactics.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runPopulation, residentAct, settleResidentBorrowerLoans } from '../src/population.ts';
+import { runHouseAgents } from '../src/house-agents.ts';
+import { buildViralHook } from '../src/syndicate.ts';
+import { BUSINESS_EMPIRE, COMMISSION_ORDINANCES, CRIMES, HEIST_FENCE_SPAN, MISSIONS, PACING, VESTS } from '../src/rules.ts';
+import { quoteCrime } from '../src/game.ts';
 
 assert(!process.env.DATABASE_URL, 'Wave 6 integration suite uses disposable pg-mem.');
 process.env.RATE_LIMIT = 'off';

@@ -7,7 +7,7 @@ import {
   parseRobinhoodStockTokenAssets, buildStockTokenRegistrySafeTransactions,
   buildStockTokenRegistryDeactivationSafeTransactions, parseRobinhoodStockTokenQuotes,
   selectInitialTopVolumeAssets, INITIAL_RWA_APPROVAL_COUNT, INITIAL_RWA_VOLUME_METRIC,
-} from '../src/stockcatalog.js';
+} from '../src/stockcatalog.ts';
 
 const ASSET_ENDPOINT = 'https://api.robinhood.com/rhj/assets';
 const PRICE_ENDPOINT = 'https://api.robinhood.com/rhj/prices';

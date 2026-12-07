@@ -5,7 +5,7 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 import { chromium } from 'playwright-core';
 import { buildServer } from './server-fixture.js';
-import { prepareClientShell } from '../src/client-shell.js';
+import { prepareClientShell } from '../src/client-shell.ts';
 
 if (process.env.DATABASE_URL) throw new Error('Client shell checks require the disposable database.');
 process.env.NODE_ENV = 'test';

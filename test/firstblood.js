@@ -11,9 +11,9 @@ process.env.SEASON_PHASE = 'long_game';  // TEST-ONLY — pin the season phase
 
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { spawnResident, retireResident } from '../src/population.js';
-import { AHA, levelOf } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { spawnResident, retireResident } from '../src/population.ts';
+import { AHA, levelOf } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { decodeFunctionData, encodeAbiParameters, keccak256, parseAbi } from 'viem';
-import { readGenesisAuction, prepareGenesisAuctionTransaction } from '../src/genesisauction.js';
+import { readGenesisAuction, prepareGenesisAuctionTransaction } from '../src/genesisauction.ts';
 
 const address = n => `0x${n.toString(16).padStart(40, '0')}`;
 const account = address(99), other = address(100), validator = address(5);

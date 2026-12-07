@@ -15,7 +15,7 @@ process.env.VAPID_PRIVATE_KEY = keys.privateKey;
 process.env.PUSH_SKIP_ACTIVE_MIN = '0';
 
 const { buildServer } = await import('./server-fixture.js');
-const Push = await import('../src/push.js');
+const Push = await import('../src/push.ts');
 
 const app = await buildServer();
 const pool = app.pool;

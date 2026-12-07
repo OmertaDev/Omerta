@@ -13,10 +13,10 @@ import { injectWithCrimeMinigame } from './crime-fixture.js';
 import assert from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import { buildServer } from './server-fixture.js';
-import { BROKERS, ACTIVITY, MASTERY, brokerWeight, activityScore, activityQualifies, dayOf } from '../src/rules.js';
-import { allocateEpoch, epochBoard, gainsFor, distributeBuy } from '../src/brokers.js';
-import { recordStockBuy, runTreasuryInvariants } from '../src/treasury.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { BROKERS, ACTIVITY, MASTERY, brokerWeight, activityScore, activityQualifies, dayOf } from '../src/rules.ts';
+import { allocateEpoch, epochBoard, gainsFor, distributeBuy } from '../src/brokers.ts';
+import { recordStockBuy, runTreasuryInvariants } from '../src/treasury.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -106,8 +106,8 @@ assert.equal(Number((await pool.query('SELECT COUNT(*) c FROM broker_epochs')).r
 
 // The live worker, not a moderator remembering a private route, publishes the completed epoch.
 // The allocator's (start_day,end_day) latch makes an hourly call safe and restart-proof.
-const workerSource = await readFile(new URL('../src/worker.js', import.meta.url), 'utf8');
-assert.match(workerSource, /import\s*\{[^}]*allocateEpoch[^}]*\}\s*from '\.\/brokers\.js'/s,
+const workerSource = await readFile(new URL('../src/worker.ts', import.meta.url), 'utf8');
+assert.match(workerSource, /import\s*\{[^}]*allocateEpoch[^}]*\}\s*from '\.\/brokers\.(?:js|ts)'/s,
   'the worker imports the canonical broker epoch allocator');
 assert.match(workerSource, /safe\('broker epoch',\s*\(\)\s*=>\s*allocateEpoch\(pool\)\)/,
   'the worker automatically publishes the completed activity epoch');

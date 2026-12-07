@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { canonicalOrigin, enhancePage, INDEXABLE_SITE_PATHS, siteRobots, siteSitemap } from '../src/site-seo.js';
-import { PATH_IDS } from '../src/path-funnel.js';
-import { renderPathResultPage } from '../src/path-pages.js';
+import { canonicalOrigin, enhancePage, INDEXABLE_SITE_PATHS, siteRobots, siteSitemap } from '../src/site-seo.ts';
+import { PATH_IDS } from '../src/path-funnel.ts';
+import { renderPathResultPage } from '../src/path-pages.ts';
 
 const baseUrl = 'https://preview.example.test/nested?secret=hidden';
 const origin = 'https://preview.example.test';

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { upgradeWeights } from '../src/deed-upgrades.js';
-import { brokerBoard, allocateEpoch } from '../src/brokers.js';
-import { dayOf } from '../src/rules.js';
+import { upgradeWeights } from '../src/deed-upgrades.ts';
+import { brokerBoard, allocateEpoch } from '../src/brokers.ts';
+import { dayOf } from '../src/rules.ts';
 const app=await buildServer(),pool=app.pool;
 const aid='deed-ownership-holder';
 const today=dayOf(),start=today-6;

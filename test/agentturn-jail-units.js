@@ -1,7 +1,7 @@
 import { injectWithCrimeMinigame } from './crime-fixture.js';
 import assert from 'node:assert/strict';
 import { buildServer } from './server-fixture.js';
-import { cityEventOf, dayOf, PACING } from '../src/rules.js';
+import { cityEventOf, dayOf, PACING } from '../src/rules.ts';
 
 if (process.env.DATABASE_URL) throw new Error('Jail-unit regression requires a disposable memory database.');
 process.env.NODE_ENV = 'test'; process.env.RATE_LIMIT = 'off';

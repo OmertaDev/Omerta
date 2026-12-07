@@ -11,16 +11,16 @@ import assert from 'node:assert';
 import { recoverTypedDataAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { buildServer } from './server-fixture.js';
-import { recordMeeting } from '../src/contacts.js';
-import { MAX_DEED_IDENTITIES } from '../src/deeds.js';
-import { DEED_BUILDINGS } from '../src/deedbuildings.js';
-import { DEED_DISCOVERY, deedInvestigationRoute } from '../src/deeddiscovery.js';
+import { recordMeeting } from '../src/contacts.ts';
+import { MAX_DEED_IDENTITIES } from '../src/deeds.ts';
+import { DEED_BUILDINGS } from '../src/deedbuildings.ts';
+import { DEED_DISCOVERY, deedInvestigationRoute } from '../src/deeddiscovery.ts';
 import { DEEDS, deedRankOf, deedRenown, deedNeighborhoodsOpen,
          GOODS, goodPriceOf, CONSUMABLES, cityEventOf, dayOf, seasonModOf,
-         OPERATIONS, opSlotsOf, RACKETS, ASSETS, PACING } from '../src/rules.js';
+         OPERATIONS, opSlotsOf, RACKETS, ASSETS, PACING } from '../src/rules.ts';
 import { deedChainConfig, DEED_VOUCHER_TYPES, deedTokenId, markDeedExtracted, reimportDeed,
-         sweepDeedReimports } from '../src/chain.js';
-import { GOODS_RESALE_BPS } from '../src/goodsquote.js';
+         sweepDeedReimports } from '../src/chain.ts';
+import { GOODS_RESALE_BPS } from '../src/goodsquote.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -604,7 +604,7 @@ assert.equal(backHome.onchain_token_id, null, 'the token id is cleared — the d
 assert.equal(backHome.extracted_by_account, null, 'and the extractor with it');
 assert.equal(backHome.extracted_at, null, 'and when they did it');
 assert.equal(backHome.onchain_owner, null, 'and the last on-chain owner — nothing survives to mis-route the next extraction');
-const { deedTargetRows } = await import('../src/stockdeliver.js');
+const { deedTargetRows } = await import('../src/stockdeliver.ts');
 assert.equal((await deedTargetRows(pool)).some((t) => t.name === 'Enzo Alley'), false,
   'and the delivery rail no longer sees a re-imported street as anyone\'s stock target');
 
@@ -759,7 +759,7 @@ assert.equal(await txCount(), chainTx0, 'the on-chain deed lifecycle moves NO §
   const good = await call('POST', '/v1/deeds/buy/' + sellerD.id, { token: buyerD.token });
   assert.equal(good.code, 200, 'a street that is NOT going on-chain still trades — the gate is the pending state, not the market');
 
-  const listSrc = (await import('node:fs')).readFileSync(new URL('../src/deeds.js', import.meta.url), 'utf8')
+  const listSrc = (await import('node:fs')).readFileSync(new URL('../src/deeds.ts', import.meta.url), 'utf8')
     .split('export async function listDeed')[1].split('export async function')[0];
   assert.ok(/FROM street_deeds WHERE account_id=\$1 FOR UPDATE/.test(listSrc),
     'listDeed must LOCK the deed row: reading it unlocked is what let a concurrent extract slip underneath and produce the listed-AND-pending state in the first place');

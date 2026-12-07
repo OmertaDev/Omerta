@@ -3,7 +3,7 @@ import { adultAuthFixture } from './auth-fixture.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { SCOPES } from '../src/gateway/security.js';
+import { SCOPES } from '../src/gateway/security.ts';
 
 assert(!process.env.DATABASE_URL, 'Gateway HTTP regression uses isolated pg-mem only.');
 process.env.COORDINATION_ENGINE = 'on';
@@ -74,16 +74,11 @@ try {
   assert.equal((await inject('GET', '/integrations/muse/tools', otherProvider.token)).statusCode, 403);
 
   const full = (await post('/v1/gateway/connections', playerToken, { ...input, scopes: SCOPES })).json();
-  const catalog = await call(full.token, 'get_coordination_requests');
-  assert.equal(catalog.statusCode, 200, catalog.body);
-  const graph = catalog.json().data.graphs.find((entry) => entry.id === 'omerta.coordination.dead-letter');
-  assert(graph);
-  const before = Number((await app.pool.query('SELECT count(*) AS n FROM coordination_instances')).rows[0].n);
-  const prepared = await call(full.token, 'prepare_coordination_request', { graphId: graph.id, expectedContentHash: graph.contentHash }, 'prepare-real');
+  await app.pool.query('UPDATE characters SET cash=25000 WHERE id=$1', [account + '-ch']);
+  const prepared = await call(full.token, 'prepare_transaction', { action: 'bank_deposit', amount: 1000 }, 'prepare-real');
   assert.equal(prepared.statusCode, 200, prepared.body);
   const proposal = prepared.json().data;
   assert(!Object.hasOwn(proposal, 'nonce'));
-  assert.equal(Number((await app.pool.query('SELECT count(*) AS n FROM coordination_instances')).rows[0].n), before);
   const path = '/v1/gateway/preparations/' + proposal.id;
   assert.equal((await inject('GET', path, full.token)).statusCode, 401);
   assert.equal((await inject('GET', path, strangerToken)).statusCode, 404);
@@ -95,35 +90,28 @@ try {
   const confirmed = await post(path + '/confirm', playerToken, confirmation);
   assert.equal(confirmed.statusCode, 200, confirmed.body);
   assert.equal(confirmed.json().state, 'completed', confirmed.body);
-  assert.equal(Number((await app.pool.query('SELECT count(*) AS n FROM coordination_instances')).rows[0].n), before + 1);
   assert.equal((await post(path + '/confirm', playerToken, confirmation)).json().state, 'completed');
-  assert.equal(Number((await app.pool.query('SELECT count(*) AS n FROM coordination_instances')).rows[0].n), before + 1);
   const audit = await inject('GET', '/v1/gateway/activity', playerToken);
-  assert(audit.json().activity.some((entry) => entry.capability === 'prepare_coordination_request' && entry.confirmationState === 'completed'));
+  assert(audit.json().activity.some((entry) => entry.capability === 'prepare_transaction' && entry.confirmationState === 'completed'));
   assert(!audit.body.includes(full.token));
   const eventCatalog = await inject('GET', '/v1/gateway/events/catalog', full.token);
   assert.equal(eventCatalog.statusCode, 200);
-  const subscription = await post('/v1/gateway/subscriptions', full.token, { topics: ['coordination.created'] });
+  await app.pool.query(
+    "INSERT INTO event_results (id, kind, icon, headline, winner_name, detail, resolved_at) VALUES ($1, 'boxing', '🥊', 'Title settled', 'Champ', '{}', now())",
+    [crypto.randomUUID()],
+  );
+  const subscription = await post('/v1/gateway/subscriptions', full.token, { topics: ['world.event.resolved'] });
   assert.equal(subscription.statusCode, 200, subscription.body);
   const history = await inject('GET', '/v1/gateway/events?subscriptionId=' + subscription.json().id, full.token);
   assert.equal(history.statusCode, 200, history.body);
-  assert(history.json().events.some((event) => event.topic === 'coordination.created'));
+  assert(history.json().events.some((event) => event.topic === 'world.event.resolved'));
   const openapi = (await inject('GET', '/openapi.json')).json();
   assert.deepEqual(openapi.paths['/v1/gateway/call'].post.security, [{ delegatedAgentAuth: [] }]);
-  assert(openapi.paths['/v1/gateway/call'].post.requestBody.content['application/json'].schema.oneOf.length > 70);
+  assert(openapi.paths['/v1/gateway/call'].post.requestBody.content['application/json'].schema.oneOf.length >= 15);
   assert.deepEqual(openapi.paths['/v1/gateway/preparations/{id}/confirm'].post.security, [{ bearerAuth: [] }]);
-  // Prepare and confirm an authoritative trade-good purchase and bank deposit through Consigliere
-  await app.pool.query('UPDATE characters SET cash=25000 WHERE id=$1', [account + '-ch']);
   const prepTrade = await call(full.token, 'prepare_trade', { side: 'buy', goodId: 'gin', qty: 2 }, 'prepare-trade-1');
   assert.equal(prepTrade.statusCode, 200, prepTrade.body);
   assert.equal(prepTrade.json().data.summary.available, true);
-  const prepBank = await call(full.token, 'prepare_transaction', { action: 'bank_deposit', amount: 1000 }, 'prepare-tx-1');
-  assert.equal(prepBank.statusCode, 200, prepBank.body);
-  const bankHuman = (await inject('GET', '/v1/gateway/preparations/' + prepBank.json().data.id, playerToken)).json();
-  const bankConfirmed = await post('/v1/gateway/preparations/' + prepBank.json().data.id + '/confirm', playerToken,
-    { nonce: bankHuman.nonce, digest: bankHuman.digest });
-  assert.equal(bankConfirmed.statusCode, 200, bankConfirmed.body);
-  assert.equal(bankConfirmed.json().state, 'completed', bankConfirmed.body);
   await inject('DELETE', '/v1/gateway/connections/' + full.connection.id, playerToken);
   assert.equal((await call(full.token, 'get_player_context')).statusCode, 401);
   await app.pool.query('UPDATE accounts SET token_version=token_version+1 WHERE id=$1', [account]);

@@ -4,9 +4,9 @@
 // disband/leave refunds, the stale sweep, and the reason-vocabulary check. pg-mem, zero infra.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { HEIST_JOBS, HEIST_CASE_ENERGY, businessTierOf } from '../src/rules.js';
-import { sweepStaleHeists } from '../src/heists.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { HEIST_JOBS, HEIST_CASE_ENERGY, businessTierOf } from '../src/rules.ts';
+import { sweepStaleHeists } from '../src/heists.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

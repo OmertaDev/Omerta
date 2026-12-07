@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { enforceDatabaseRls } from '../src/db-rls.js';
+import { enforceDatabaseRls } from '../src/db-rls.ts';
 
 let calls = 0;
 assert.deepEqual(await enforceDatabaseRls({ query() { calls++; } }, { compatibility: 'pg-mem' }),

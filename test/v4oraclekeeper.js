@@ -4,13 +4,13 @@
 // that exact order; the chain-4663 fork rehearsal proves the RPC implementation itself.
 import assert from 'node:assert/strict';
 import { keccak256 } from 'viem';
-import { makeDb } from '../src/db.js';
+import { makeDb } from '../src/db.ts';
 import {
   classifyV4OracleHealth,
   runV4OracleKeeper,
   uint32Elapsed,
   v4OracleConfig,
-} from '../src/v4oraclekeeper.js';
+} from '../src/v4oraclekeeper.ts';
 
 const ORACLE = `0x${'1'.repeat(40)}`;
 const BOND = `0x${'2'.repeat(40)}`;

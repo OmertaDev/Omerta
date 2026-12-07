@@ -37,7 +37,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 
 // ── finding a browser (the mobile-harness resolver; it fails loudly rather than skipping, because a
 // harness that measures nothing reads exactly like a harness that passes) ───────────────────────

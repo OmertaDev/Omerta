@@ -7,7 +7,7 @@ import { buildPlayerGenesisDeploymentPlan, loadPlayerGenesisArtifact,
   PLAYER_GENESIS_ROLES, predictPlayerGenesisAddresses, minimumGenesisTokenReserve,
   GENESIS_INITIAL_LP_BPS, GENESIS_LIQUIDITY_LOCK_SECONDS } from '../tools/player-genesis-deployment-plan.js';
 import { preflightPlayerGenesis as preflightWithClock } from '../tools/player-genesis-preflight.js';
-import { buildGenesisCadenceEvidence } from '../src/genesiscadence.js';
+import { buildGenesisCadenceEvidence } from '../src/genesiscadence.ts';
 
 const A = n => getAddress(`0x${BigInt(n).toString(16).padStart(40, '0')}`);
 const CODE = '0x6001600055', H = keccak256(CODE), E = 10n ** 18n;

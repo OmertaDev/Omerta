@@ -90,8 +90,8 @@ const PLAYERS = Number(process.env.LOAD_PLAYERS || 30);
 const SECONDS = Number(process.env.LOAD_SECONDS || 20);
 const PVP_BPS = Number(process.env.LOAD_PVP_BPS || 2500);
 
-const { buildServer } = await import('../src/server.js');
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { buildServer } = await import('../src/server.ts');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 // Synthetic adult identity for throwaway harness signups; the real age gate remains enabled.
 const SYNTHETIC_ADULT_BIRTH_DATE = '1990-01-01';
 const app = await buildServer();

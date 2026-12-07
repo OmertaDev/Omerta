@@ -7,9 +7,9 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { VOUCH } from '../src/rules.js';
-import * as Vouch from '../src/vouch.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { VOUCH } from '../src/rules.ts';
+import * as Vouch from '../src/vouch.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 
 const app = await buildServer();
 const pool = app.pool;

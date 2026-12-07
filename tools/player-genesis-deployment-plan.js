@@ -8,7 +8,7 @@ import { encodeDeployData, encodeFunctionData, getAddress, getContractAddress,
   keccak256, concatHex, toHex, zeroAddress } from 'viem';
 import { buildMarketV2DeploymentPlan, loadMarketV2Artifact, MARKET_V2_ROLES,
   RESTRICTED_MARKET_POLICY_ID, RESTRICTED_MARKET_SUPPLY, sqrtAtTick } from './market-v2-deployment-plan.js';
-import { buildGenesisCadenceEvidence, canonicalJson } from '../src/genesiscadence.js';
+import { buildGenesisCadenceEvidence, canonicalJson } from '../src/genesiscadence.ts';
 
 const ROOT = fileURLToPath(new URL('../omerta-contracts/', import.meta.url));
 const EXTRA = {

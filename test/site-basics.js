@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 
 if (process.env.DATABASE_URL) throw new Error('Site checks require a disposable database.');
 const app = await buildServer();

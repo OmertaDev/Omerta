@@ -1,19 +1,15 @@
 import assert from 'node:assert/strict';
-import { resetStartingLevels, registerPgMemCompatibility } from '../src/db.js';
+import { resetStartingLevels, createPglitePool } from '../src/db.ts';
 import { readFileSync } from 'node:fs';
-import { newDb, DataType } from 'pg-mem';
-import { inviteModeEnabled } from '../src/invites.js';
-import { createGuestAccount } from '../src/auth.js';
-import { levelOf } from '../src/rules.js';
+import { inviteModeEnabled } from '../src/invites.ts';
+import { createGuestAccount } from '../src/auth.ts';
+import { levelOf } from '../src/rules.ts';
 
 delete process.env.DATABASE_URL;
 process.env.NODE_ENV = 'test';
 process.env.INVITE_MODE = 'on'; // Stale deployment settings cannot close admission.
 assert.equal(inviteModeEnabled(), false);
-const mem = newDb({ noAstCoverageCheck: true });
-registerPgMemCompatibility(mem, DataType);
-const { Pool } = mem.adapters.createPg();
-const pool = new Pool();
+const pool = await createPglitePool();
 await pool.query(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
 try {
   const accountId = await createGuestAccount(pool, '127.0.0.1');

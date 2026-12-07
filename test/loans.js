@@ -6,11 +6,11 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { LOAN, M3, loanVig, loanOwed, carCollateralValue } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepLoans, voidLoansAtDeath } from '../src/loans.js';
-import { huntWanted } from '../src/social.js';
-import { ledger, notify } from '../src/game.js';
+import { LOAN, M3, loanVig, loanOwed, carCollateralValue } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepLoans, voidLoansAtDeath } from '../src/loans.ts';
+import { huntWanted } from '../src/social.ts';
+import { ledger, notify } from '../src/game.ts';
 import crypto from 'node:crypto';
 
 const app = await buildServer();

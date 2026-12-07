@@ -6,8 +6,8 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { STABLE, PACING } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { STABLE, PACING } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -136,7 +136,7 @@ assert.equal(inv.checks.find((c) => c.name === 'character cash').drift, cashDrif
 assert(inv.checks.find((c) => c.name === 'reason vocabulary').ok, 'stable: rides the §10.4 vocabulary');
 
 // ══════════ STEP TWO: BREEDING + THE STAKES ══════════
-import { sweepStakes } from '../src/stable.js';
+import { sweepStakes } from '../src/stable.ts';
 
 // ── BREEDING: retire two same-kind racers into a foal (a head start, not a cap-skip); a cash SINK ──
 // pin two of aa's dogs to known stats so the foal's inherited range is deterministic

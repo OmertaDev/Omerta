@@ -38,8 +38,8 @@ console.log(`loaded ${set} levers from deploy/fee-splits.env`);
 
 let router, rules;
 try {
-  router = await import(pathToFileURL(path.join(ROOT, 'src/router.js')).href);
-  rules = await import(pathToFileURL(path.join(ROOT, 'src/rules.js')).href);
+  router = await import(pathToFileURL(path.join(ROOT, 'src/router.ts')).href);
+  rules = await import(pathToFileURL(path.join(ROOT, 'src/rules.ts')).href);
 } catch (e) {
   console.error('\n❌ A LOAD GUARD REJECTED THE CONFIG (a split does not sum) — fee-splits.env is invalid:');
   console.error('   ' + e.message);

@@ -10,11 +10,11 @@ process.env.SHOOT_CD_MS = '0';
 process.env.JUMP_CD_MS = '0';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepCrewInvites, CREW_FIRST_CHARACTER_LOCKS, setRecruiting } from '../src/crew.js';
-import { withCharacter } from '../src/game.js';
-import { CREW } from '../src/rules.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepCrewInvites, CREW_FIRST_CHARACTER_LOCKS, setRecruiting } from '../src/crew.ts';
+import { withCharacter } from '../src/game.ts';
+import { CREW } from '../src/rules.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
 import { readFileSync as _readSrc } from 'node:fs';
 
 const app = await buildServer();
@@ -303,8 +303,8 @@ assert.equal((await sweepCrewInvites(pool)).swept >= 2, true, 'the worker sweeps
 
 // ════════════ THE CREW OBJECTIVE — the weekly shared goal ════════════
 {
-  const { bumpCrewObjective } = await import('../src/game.js');
-  const { weekOf, crewObjectiveOf } = await import('../src/rules.js');
+  const { bumpCrewObjective } = await import('../src/game.ts');
+  const { weekOf, crewObjectiveOf } = await import('../src/rules.ts');
 
   // the draw is DETERMINISTIC (same crew + week → same goal) and the target scales with crew size
   const wk = weekOf();
@@ -373,7 +373,7 @@ assert.equal((await sweepCrewInvites(pool)).swept >= 2, true, 'the worker sweeps
   // write, so two crewmates bumping concurrently (each under its own char lock) can't store a stale
   // progress / delay completion a bump. pg-mem is single-caller — a labelled source tripwire.
   {
-    const gameSrc = _readSrc(new URL('../src/game.js', import.meta.url), 'utf8');
+    const gameSrc = _readSrc(new URL('../src/game.ts', import.meta.url), 'utf8');
     const bump = gameSrc.slice(
       gameSrc.indexOf('export async function bumpCrewObjective'),
       gameSrc.indexOf('async function advanceCampaignsInline'),

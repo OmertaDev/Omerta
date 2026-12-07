@@ -25,10 +25,10 @@ process.env.TOURNEY_MS = '5000';        // GENEROUS registration window (test-on
 // via SQL (closeReg below) instead of a wall-clock sleep, so the sweep timing can't flake either.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { CASINO } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepRingTables } from '../src/ring.js';
-import { sweepTournaments } from '../src/casino.js';
+import { CASINO } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepRingTables } from '../src/ring.ts';
+import { sweepTournaments } from '../src/casino.ts';
 
 const app = await buildServer();
 const pool = app.pool;

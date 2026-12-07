@@ -18,12 +18,12 @@ export function taskPuzzlePostgresTarget(raw) {
 export async function runTaskPuzzlePostgres(raw = process.env.TASK_PUZZLE_TEST_DATABASE_URL) {
   const endpoint = taskPuzzlePostgresTarget(raw);
   const { Pool } = await import('pg');
-  const { dbCaps, migrateSchemaUnderLock } = await import('../src/db.js');
-  const { withCharacter, doCrime } = await import('../src/game.js');
-  const { doMission } = await import('../src/growth.js');
-  const { advanceHustle } = await import('../src/hustle.js');
-  const { jobTaskPuzzle } = await import('../src/task-puzzle-jobs.js');
-  const { dayOf, hustleOf } = await import('../src/rules.js');
+  const { migrateSchemaUnderLock } = await import('../src/db.ts');
+  const { withCharacter, doCrime } = await import('../src/game.ts');
+  const { doMission } = await import('../src/growth.ts');
+  const { advanceHustle } = await import('../src/hustle.ts');
+  const { jobTaskPuzzle } = await import('../src/task-puzzle-jobs.ts');
+  const { dayOf, hustleOf } = await import('../src/rules.ts');
   const schema = `task_puzzles_native_${crypto.randomBytes(8).toString('hex')}`;
   assert.match(schema, /^task_puzzles_native_[a-f0-9]{16}$/);
   const connection = { host: endpoint.hostname === '[::1]' ? '::1' : '127.0.0.1', port: Number(endpoint.port || 5432),
@@ -31,7 +31,7 @@ export async function runTaskPuzzlePostgres(raw = process.env.TASK_PUZZLE_TEST_D
     ...(endpoint.password ? { password: decodeURIComponent(endpoint.password) } : {}), ssl: false, connectionTimeoutMillis: 5000 };
   const admin = new Pool({ ...connection, max: 1 });
   const scoped = { ...connection, max: 3, options: `-c search_path=${schema} -c statement_timeout=120000 -c lock_timeout=15000 -c idle_in_transaction_session_timeout=30000` };
-  const pool = new Pool(scoped), peer = new Pool(scoped), caps = { ...dbCaps };
+  const pool = new Pool(scoped), peer = new Pool(scoped);
   let created = false, failure;
   const as = (who, fn, db = pool) => withCharacter(db, who.account, fn);
   const issue = (who, scope, targetId, db = pool) => as(who, (ch, c) => jobTaskPuzzle(ch, { scope, targetId }, c, true), db);
@@ -63,7 +63,6 @@ export async function runTaskPuzzlePostgres(raw = process.env.TASK_PUZZLE_TEST_D
       await boot.query('SELECT pg_advisory_lock(hashtext($1))', [schema]);
       await migrateSchemaUnderLock(boot, { schemaText: fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'), compatibility: 'postgres' });
     } finally { await boot.query('SELECT pg_advisory_unlock(hashtext($1))', [schema]); boot.release(); }
-    Object.assign(dbCaps, { skipLocked: true, indexedTextArrayAny: true, timestampText: true });
     const aPid = (await pool.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
     const bPid = (await peer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
     assert.notEqual(aPid, bPid);
@@ -139,7 +138,7 @@ export async function runTaskPuzzlePostgres(raw = process.env.TASK_PUZZLE_TEST_D
     return { passed: true, nativePostgres: true };
   } catch (error) { failure = error; throw error; }
   finally {
-    Object.assign(dbCaps, caps); await Promise.all([pool.end(), peer.end()]);
+    await Promise.all([pool.end(), peer.end()]);
     try {
       if (created) {
         // Bounded table drops avoid accumulating hundreds of relation locks.

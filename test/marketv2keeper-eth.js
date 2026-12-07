@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {decodeFunctionData,keccak256,zeroAddress} from 'viem';
-import {planMarketV2,validateMarketV2Manifest,marketV2Abi,runMarketV2} from '../src/marketv2keeper.js';
+import {planMarketV2,validateMarketV2Manifest,marketV2Abi,runMarketV2} from '../src/marketv2keeper.ts';
 const A=n=>`0x${n.toString(16).padStart(40,'0')}`,code='0x60006000',hash=keccak256(code),now=1800000300;
 const block={number:100n,timestamp:BigInt(now),hash:`0x${'ab'.repeat(32)}`};
 const raw={schemaVersion:2,chainId:31337,keeper:A(1),governanceSafe:A(2),ethAutomation:{enabled:true,productionEnabled:false},

@@ -4,23 +4,21 @@
 // deterministic CI sharding (--shard=K/N or OMERTA_SUITE_SHARD=K/N), overlaps
 // wall-clock expiry sleepers, pre-warms the SQL AST & V8 compile caches, and runs
 // timing-sensitive / repository-wide static gates in quiescent final waves.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ACCELERATOR_URL = pathToFileURL(path.join(ROOT, 'tools', 'pgmem-accelerator.mjs')).href;
 const COMPILE_CACHE_DIR = path.join(os.tmpdir(), 'omerta-v8-compile-cache');
 const RUNNER_PREFIX = /^node\s+tools\/run-parallel-suites\.mjs\s+\S+\s*&&\s*exit\s+0\s*\|\|\s*exit\s+1\s*&&\s*/;
 
-const META_SUITE_RE = /^node\s+(?:tools\/knowledge-test\.js|test\/(?:docs|gates|preflight|routes|client)\.js)(?:\s|$)/;
-const SERIAL_ISOLATED_RE = /(?:businessrelocation-[a-z-]+-negative|workshopfloor-(?:api|estate)|test\/vig)\.js(?:\s|$)/;
-const HEAVY_CPU_RE = /(?:phase2-lots-property|phase2-scale)\.js(?:\s|$)/;
-const SLEEPER_SUITE_RE = /(?:-expiry|multihopcourier|atomicbarter|commercialnegotiation|freightconsolidation-security|manufacturinglicenses-(?:api|production)|merchantreturns|shoppingbasket-finalization|crossdocking-lifecycle|productionslots-(?:races|recovery))\.js(?:\s|$)/;
-const KNOWLEDGE_READER_RE = /^node\s+(?:tools\/knowledge-test\.js|test\/docs\.js)(?:\s|$)/;
+const META_SUITE_RE = /^node\s+test\/(?:preflight|routes|client)\.js(?:\s|$)/;
+const SERIAL_ISOLATED_RE = /test\/vig\.js(?:\s|$)/;
+const HEAVY_CPU_RE = /(?:growth|client|economy|social)\.js(?:\s|$)/;
+const SLEEPER_SUITE_RE = /(?:-expiry|convoy|watcher)\.js(?:\s|$)/;
 const PER_SUITE_TIMEOUT_MS = Number(process.env.OMERTA_SUITE_TIMEOUT_MS || 25 * 60 * 1000);
 
 function parseArgs(argv) {
@@ -118,7 +116,7 @@ async function runLeafCommand(cmd, env) {
   const tokens = tokenizeNodeArgs(cmd);
   let child;
   if (tokens[0] === 'node') {
-    child = spawn(process.execPath, ['--import', ACCELERATOR_URL, ...tokens.slice(1)], {
+    child = spawn(process.execPath, tokens.slice(1), {
       cwd: ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -220,33 +218,6 @@ async function main() {
     ...process.env,
     NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || COMPILE_CACHE_DIR,
   };
-
-  // Pre-warm the SQL AST cache once in the coordinator so parallel workers hit warm disk immediately.
-  try {
-    await import(ACCELERATOR_URL);
-    const { newDb } = await import('pg-mem');
-    const schemaPath = path.join(ROOT, 'schema.sql');
-    if (fs.existsSync(schemaPath)) {
-      const mem = newDb();
-      const { DataType } = await import('pg-mem');
-      const { registerPgMemCompatibility } = await import('../src/db.js');
-      registerPgMemCompatibility(mem, DataType);
-      mem.public.none(fs.readFileSync(schemaPath, 'utf8'));
-    }
-  } catch {
-    // Workers still fall back gracefully if warm-up is skipped.
-  }
-
-  if (sharded.some((cmd) => KNOWLEDGE_READER_RE.test(cmd))) {
-    const kbStart = performance.now();
-    execFileSync(process.execPath, [path.join(ROOT, 'tools', 'knowledge.js'), 'build'], {
-      cwd: ROOT,
-      env,
-      stdio: 'inherit',
-      windowsHide: true,
-    });
-    console.log(`[suites] built knowledge/generated in ${((performance.now() - kbStart) / 1000).toFixed(1)}s`);
-  }
 
   const metaSuites = [];
   const serialSuites = [];

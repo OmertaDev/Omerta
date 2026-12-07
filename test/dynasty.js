@@ -10,9 +10,9 @@ import { injectWithCrimeMinigame } from './crime-fixture.js';
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { MARRIAGE, SOLDIERS } from '../src/rules.js';
-import { checkScandal } from '../src/dynasty.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { MARRIAGE, SOLDIERS } from '../src/rules.ts';
+import { checkScandal } from '../src/dynasty.ts';
 
 const app = await buildServer();
 const pool = app.pool;

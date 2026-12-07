@@ -2,7 +2,7 @@ import { injectWithCrimeMinigame } from './crime-fixture.js';
 // M1 smoke test: full player journey + ledger invariant. Runs on pg-mem — zero infra.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { PACING, CONSTANTS } from '../src/rules.js';
+import { PACING, CONSTANTS } from '../src/rules.ts';
 
 const app = await buildServer();
 const call = async (method, url, { token, body } = {}) => {

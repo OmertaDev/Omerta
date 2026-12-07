@@ -4,11 +4,11 @@ delete process.env.DATABASE_URL;
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { accrue } from '../src/accrual.js';
-import { BUSINESSES, CONSTANTS, DRUGS, M4, crewCold, crewRehireDebt, crewWageOwed } from '../src/rules.js';
-import { upkeepBps, isCold, payBusinessUpkeep } from '../src/business.js';
-import { hireCrew, layOffCrew, payCrewWages } from '../src/kitchen.js';
-import { withCharacter } from '../src/game.js';
+import { accrue } from '../src/accrual.ts';
+import { BUSINESSES, CONSTANTS, DRUGS, M4, crewCold, crewRehireDebt, crewWageOwed } from '../src/rules.ts';
+import { upkeepBps, isCold, payBusinessUpkeep } from '../src/business.ts';
+import { hireCrew, layOffCrew, payCrewWages } from '../src/kitchen.ts';
+import { withCharacter } from '../src/game.ts';
 import { buildServer } from './server-fixture.js';
 
 const minute = 60000, day = 86400000, start = Date.now(), drug = DRUGS[0];

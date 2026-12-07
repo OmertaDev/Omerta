@@ -15,15 +15,15 @@
 
 import assert from 'node:assert';
 import fs from 'node:fs';
-import { CHAIN_PARAMS, readChainParams, buildParamTx } from '../src/chainparams.js';
-import { BONDS, SELL_TAX, MINT_TRANCHES } from '../src/rules.js';
+import { CHAIN_PARAMS, readChainParams, buildParamTx } from '../src/chainparams.ts';
+import { BONDS, SELL_TAX, MINT_TRANCHES } from '../src/rules.ts';
 
 // ── IT CANNOT SIGN, AND IT MUST NOT BECOME ABLE TO ───────────────────────────────────────────────
 {
   // Comments stripped first, the levers-guard discipline: a signing symbol NAMED in prose is not a
   // signing path, and this file necessarily talks about the signer key it must never touch. Without
   // this the check fires on its own documentation — and a guard that cries wolf gets deleted.
-  const src = fs.readFileSync('src/chainparams.js', 'utf8')
+  const src = fs.readFileSync('src/chainparams.ts', 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\/\/[^\n'"`]*$/gm, '');
   // Every token here is a viem symbol or env name that CONSTITUTES a signing path — none can appear
   // innocently. `_PK` was tried and dropped: it matches VOUCHER_SIGNER_PK, which this module names in
@@ -37,7 +37,7 @@ import { BONDS, SELL_TAX, MINT_TRANCHES } from '../src/rules.js';
       + 'transaction. Every setter it knows is onlyOwner/Safe, so a signing path here would make the '
       + 'shared MOD_KEY equivalent to the multisig.');
   }
-  const routes = fs.readFileSync('src/routes/modtools.js', 'utf8');
+  const routes = fs.readFileSync('src/routes/modtools.ts', 'utf8');
   assert(!/\/v1\/mod\/chain\/(send|execute|write)/.test(routes),
     'no execute route may be mounted for chain parameters — the panel prepares, the Safe signs');
 }

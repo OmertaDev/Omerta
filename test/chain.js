@@ -18,10 +18,10 @@ process.env.WITHDRAW_TAX_BPS = '0'; // legacy exact-amount assertions run toll-f
 process.env.EARLY_SELL_TAX_BPS = '0'; // same for the early-exit surcharge (its own block below re-arms it)
 
 const { buildServer } = await import('./server-fixture.js');
-const { chainConfig, VOUCHER_TYPES, markClaimed, bondChainConfig, BOND_QUOTE_TYPES } = await import('../src/chain.js');
-const { recordBond } = await import('../src/bonds.js');
-const { reconcileFees } = await import('../src/fees.js');
-const { runLedgerInvariants } = await import('../src/invariants.js');
+const { chainConfig, VOUCHER_TYPES, markClaimed, bondChainConfig, BOND_QUOTE_TYPES } = await import('../src/chain.ts');
+const { recordBond } = await import('../src/bonds.ts');
+const { reconcileFees } = await import('../src/fees.ts');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
 
 const app = await buildServer();
 const pool = app.pool;
@@ -225,7 +225,7 @@ assert.equal(Number((await pool.query(`SELECT COUNT(*) n FROM fee_payments WHERE
 
 // ── audit MED-1/MED-2: expired-unclaimed vouchers are RECLAIMED — burned $OMR refunded, the
 // permanently-stuck reserve capacity freed, optimistically-removed gear restored to play ──
-const { reclaimExpiredVouchers } = await import('../src/chain.js');
+const { reclaimExpiredVouchers } = await import('../src/chain.ts');
 const driftPreReclaim = await driftOf('$OMR conservation'); // baseline here (an earlier line raw-credits $OMR)
 await call('POST', '/v1/mod/reserve/fund', { headers: modH, body: { amount: 1000 } }); // fresh headroom
 const omrPreReclaim = (await meOf(token)).omr;
@@ -290,7 +290,7 @@ assert.equal((await meOf(token)).omr, omrPreLegit, 'the burned $OMR came back');
 // the worker's real order (reclaim first, worker.js:480; the deed sweep after, :491) on the ordinary
 // abandoned-extraction path — a player who signs a voucher and never submits the tx.
 {
-  const { sweepDeedVouchers } = await import('../src/chain.js');
+  const { sweepDeedVouchers } = await import('../src/chain.ts');
   await pool.query(`INSERT INTO accounts (id, auth_provider, auth_subject) VALUES ('deedAcc','guest','sub-deedAcc') ON CONFLICT DO NOTHING`);
   await pool.query(`INSERT INTO street_deeds (account_id, name, name_lc, district, onchain_token_id, extracted_by_account, extracted_at)
                     VALUES ('deedAcc','Vine Street','vine street','docks','9911','deedAcc', now())`);
@@ -324,7 +324,7 @@ assert.ok(chainConfig().chainId === 46630, 'chainConfig works again with the env
 // and the Safe keys gearSupplyCap[n]/gearMinted[n] by that number. A MARKET reorder/insert would
 // silently re-point every cap AND change the tokenId of gear players already hold. Pin the known
 // head so any reorder breaks CI loudly (a re-extract must only APPEND).
-const { gearNumId } = await import('../src/chain.js');
+const { gearNumId } = await import('../src/chain.ts');
 // AUDIT-full-system-v2 D-MED3: pin the head AND the current tail — a mid-list insert anywhere before the
 // last class shifts the tail, so pinning `supledger`==51 catches an insertion the head pins would miss
 // (a head-only pin only guards inserts before position 4). An append (a new class AFTER supledger) keeps
@@ -344,7 +344,7 @@ delete process.env.DAILY_CAP_OMR;
 // The `token`/`player` account already linked player.address (SIWE) above. Seed a live oracle price and
 // fund the bond tranche, then sign a quote and prove PARITY (the on-chain OmertaBond recovers our signer).
 {
-  const { BONDS } = await import('../src/rules.js');
+  const { BONDS } = await import('../src/rules.ts');
   await pool.query(
     "INSERT INTO vig_buyback (id, eth_spent, omr_bought, price_omr_per_eth, to_reserve, to_prize) VALUES ('bb-bondtest', 1, 2000, 2000, 0, 0)");
   await call('POST', '/v1/mod/bond/fund', { headers: modH, body: { omr: 100000 } });
@@ -356,7 +356,7 @@ delete process.env.DAILY_CAP_OMR;
     assert.equal(closed.body.error,'bond_unavailable');
   }
   // Build historical records through the original model to retain signer, budget and watcher coverage.
-  const {quoteBond,bondCalldata} = await import('../src/chain.js');
+  const {quoteBond,bondCalldata} = await import('../src/chain.ts');
   const ownerAccount = (await pool.query('SELECT account_id FROM characters WHERE id=$1',[cid])).rows[0].account_id;
   async function historicalResult(promise) {
     try { return {code:200,body:await promise}; }
@@ -370,7 +370,7 @@ delete process.env.DAILY_CAP_OMR;
     const noOffer = await makeHistoricalQuote(1);
     assert.equal(noOffer.body.error, 'no_offering', 'no offering posted → the desk is closed (fail-closed, whatever the tranche holds)');
     // staging TOMORROW does not open TODAY (the window is per-day)
-    const { dayOf } = await import('../src/rules.js');
+    const { dayOf } = await import('../src/rules.ts');
     const stage = await call('POST', '/v1/mod/bond/offer', { headers: modH, body: { omr: 5000, day: dayOf() + 1 } });
     assert.equal(stage.code, 200, 'a future day can be staged');
     assert.equal((await makeHistoricalQuote(1)).body.error, 'no_offering',
@@ -437,7 +437,7 @@ delete process.env.DAILY_CAP_OMR;
   // ══ THE DAILY OFFERING — consumption, exhaustion, the quoted floor ══
   {
     // the 1-ETH quote above CONSUMED today's window at sign time (a quote is a live option)
-    const b1 = {body: await (await import('../src/bonds.js')).bondBoard(pool,ownerAccount)};
+    const b1 = {body: await (await import('../src/bonds.ts')).bondBoard(pool,ownerAccount)};
     assert(Math.abs(b1.body.daily.quotedOmr - q.body.payoutOmr) < 1e-6,
       "a signed quote consumes today's window (quoted == the quote's payout)");
     assert(Math.abs(b1.body.daily.remainingOmr - (100000 - q.body.payoutOmr)) < 1e-6, 'remaining = offered − quoted');
@@ -622,7 +622,7 @@ const d0Toll = await driftOf('$OMR conservation');
 // The exhaustive keeper/journal suite is test/v4oraclekeeper.js. This chain-surface regression pins
 // the established exports, the dormant read, and the /admin envelope that consumes the richer state.
 {
-  const { classifyOracleHealth, bondOracleHealth, ORACLE_LATE_MULT } = await import('../src/chain.js');
+  const { classifyOracleHealth, bondOracleHealth, ORACLE_LATE_MULT } = await import('../src/chain.ts');
   const ORACLE = '0x' + '1'.repeat(40);
   const nowS = 1_800_000_000, period = 3600;
   const snap = { oracleAddress: ORACLE, bondOracleAddress: ORACLE, periodS: period,
@@ -674,7 +674,7 @@ const d0Toll = await driftOf('$OMR conservation');
 // sites to protect one, and an advisory that is mostly wrong gets ignored.
 {
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../src/chain.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/chain.ts', import.meta.url), 'utf8');
   const start = src.indexOf('export async function quoteBond(');
   assert.ok(start > 0, 'quoteBond is where the tripwire says it is');
   const body = src.slice(start, src.indexOf('\nexport ', start + 10));
@@ -696,7 +696,7 @@ const d0Toll = await driftOf('$OMR conservation');
 // of the four contracts sharing one signer key had a signing route; this one did not.
 {
   process.env.DYNASTY_NFT_ADDRESS = '0x4444444444444444444444444444444444444444';
-  const { MINT_VOUCHER_TYPES, dynastyChainConfig, requestDynastyMint, recordDynastyMint, recordDynastyTransfer } = await import('../src/chain.js');
+  const { MINT_VOUCHER_TYPES, dynastyChainConfig, requestDynastyMint, recordDynastyMint, recordDynastyTransfer } = await import('../src/chain.ts');
 
   // the gate is the founder's recorded answer — a made account with a proven wallet, one per account
   const { body: { token: freshTok } } = await call('POST', '/v1/auth/guest');
@@ -733,7 +733,7 @@ const d0Toll = await driftOf('$OMR conservation');
 
   // and the RT#8 allowlist earns its keep one drop later: the new kind is invisible to the
   // VoucherClaim reclaim rail by construction, so nothing tries to "refund" a $OMR-less voucher
-  const { VOUCHER_CLAIM_KINDS, reclaimExpiredVouchers } = await import('../src/chain.js');
+  const { VOUCHER_CLAIM_KINDS, reclaimExpiredVouchers } = await import('../src/chain.ts');
   assert.ok(!VOUCHER_CLAIM_KINDS.includes('dynasty'),
     'a dynasty voucher is not a VoucherClaim voucher — the shared table is read through an allowlist');
   const before = (await pool.query("SELECT status FROM vouchers WHERE kind='dynasty'")).rows[0].status;
@@ -832,7 +832,7 @@ const d0Toll = await driftOf('$OMR conservation');
 // The nonce and timestamp must both come from the same confirmation-depth block on our chain.
 {
   const { createServer } = await import('node:http');
-  const { makeDynastyReader } = await import('../src/chain.js');
+  const { makeDynastyReader } = await import('../src/chain.ts');
   const savedRpc = process.env.CHAIN_RPC_URL, savedDepth = process.env.CHAIN_CONFIRMATIONS;
   let rpcChainId = 46630, chainTime = 1000, used = false;
   const calls = [];
@@ -886,8 +886,8 @@ const d0Toll = await driftOf('$OMR conservation');
 // mis-books the withdrawal reserve's funding source, with every invariant summing either way
 // because they all compare figures derived from the same restated number. Nothing compared them.
 {
-  const { chainParity, __setChainParamsReader, VIG_BPS } = await import('../src/vig.js');
-  const { BONDS } = await import('../src/rules.js');
+  const { chainParity, __setChainParamsReader, VIG_BPS } = await import('../src/vig.ts');
+  const { BONDS } = await import('../src/rules.ts');
 
   __setChainParamsReader(async () => ({ state: 'dormant' }));
   assert.equal((await chainParity()).state, 'dormant', 'no chain, nothing to compare — dormant never alarms');
@@ -927,7 +927,7 @@ const d0Toll = await driftOf('$OMR conservation');
   // ── THE REST OF THE CLASS (red team #10) ──────────────────────────────────────────────────────
   // Enumerating "a value the chain holds and the backend restates" turned up five instances, not
   // two. The three below were uncrossed by anything.
-  const { SELL_TAX, COMMUNITY } = await import('../src/rules.js');
+  const { SELL_TAX, COMMUNITY } = await import('../src/rules.ts');
   const wei = (eth) => String(BigInt(Math.round(eth * 1e18)));
   const MINT_ETH = Number(process.env.MINT_FEE_ETH || 0.01);
   const RESPAWN_ETH = Number(process.env.RESPAWN_FEE_ETH || 0.10);

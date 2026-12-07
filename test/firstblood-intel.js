@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { startFirstBlood } from '../src/firstblood.js';
-import { recordPlayerIntel } from '../src/playerintel.js';
-import { spawnResident, retireResident } from '../src/population.js';
+import { startFirstBlood } from '../src/firstblood.ts';
+import { recordPlayerIntel } from '../src/playerintel.ts';
+import { spawnResident, retireResident } from '../src/population.ts';
 
 const app = await buildServer();
 const pool = app.pool;

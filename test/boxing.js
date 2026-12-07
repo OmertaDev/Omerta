@@ -6,9 +6,9 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { BOXING, UNDERWORLD, PACING } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepMainEvents, enforceBeltDefense } from '../src/boxing.js';
+import { BOXING, UNDERWORLD, PACING } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepMainEvents, enforceBeltDefense } from '../src/boxing.ts';
 
 const app = await buildServer();
 const pool = app.pool;

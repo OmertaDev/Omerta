@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Pool } from 'pg';
-import { consumeGoodsLiquidity, goodsLiquidityBoard, GOODS_MARKET } from '../src/goodsmarket.js';
+import { consumeGoodsLiquidity, goodsLiquidityBoard, GOODS_MARKET } from '../src/goodsmarket.ts';
 
 assert(process.env.GOODS_MARKET_TEST_DATABASE_URL, 'Explicit GOODS_MARKET_TEST_DATABASE_URL required');
 const endpoint = new URL(process.env.GOODS_MARKET_TEST_DATABASE_URL);
@@ -217,7 +217,7 @@ try {
   }
 
   if (process.env.GOODS_MARKET_TEST_EVIDENCE) {
-    const hashes = Object.fromEntries(['src/goodsmarket.js', 'test/goods-market-postgres.js'].map((file) => [file,
+    const hashes = Object.fromEntries(['src/goodsmarket.ts', 'test/goods-market-postgres.js'].map((file) => [file,
       crypto.createHash('sha256').update(fs.readFileSync(new URL('../' + file, import.meta.url))).digest('hex')]));
     hashes['schema.sql:goods_market_liquidity'] = crypto.createHash('sha256').update(table).digest('hex');
     fs.writeFileSync(process.env.GOODS_MARKET_TEST_EVIDENCE, JSON.stringify({

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { WORKER_JOB_LOCK_CLASS, workerJobLockKey, withWorkerJobLease } from '../src/workerlease.js';
-import { createClusterCoordinator, createPostgresNotifyTransport, isRemoteBusEvent } from '../src/cluster.js';
-import { postCityWire, __setDeliver } from '../src/citywire.js';
+import { WORKER_JOB_LOCK_CLASS, workerJobLockKey, withWorkerJobLease } from '../src/workerlease.ts';
+import { createClusterCoordinator, createPostgresNotifyTransport, isRemoteBusEvent } from '../src/cluster.ts';
+import { postCityWire, __setDeliver } from '../src/citywire.ts';
 
 // 1. Worker job lease: same-pool overlap + PostgreSQL session advisory lock & discard discipline
 {

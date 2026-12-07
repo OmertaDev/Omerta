@@ -7,12 +7,12 @@
 // nightly wall, the board, and §10.4-NEUTRALITY (the whole rail writes ZERO transactions rows).
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
-import { makeDb } from '../src/db.js';
+import { makeDb } from '../src/db.ts';
 import {
   deliveryIdFor, deedTbaFor, planStockDeliveries, stageStockDelivery, confirmStockDelivered,
   deliverStock, stockDeliveryBoard, __setTbaResolver,
-} from '../src/stockdeliver.js';
-import { runTreasuryInvariants, allocateStock } from '../src/treasury.js';
+} from '../src/stockdeliver.ts';
+import { runTreasuryInvariants, allocateStock } from '../src/treasury.ts';
 import { srcText } from './lib/srcfiles.js';
 
 const pool = await makeDb();
@@ -187,7 +187,7 @@ assert.equal(await txCount(), tx0, 'the stock delivery rail writes ZERO transact
 // new on-chain owner; from that moment A's allocations must STOP targeting the deed — its ERC-6551
 // vault belongs to the buyer, and pushing A's stock into it would hand A's assets to a stranger.
 {
-  const { recordDeedTransfer } = await import('../src/chain.js');
+  const { recordDeedTransfer } = await import('../src/chain.ts');
   // A's SIWE-linked wallet (the exclusion compares against THIS)
   // the fixture never made an account_persistent row for accA (the rail itself doesn't need one) —
   // the exclusion compares against the SIWE-linked wallet stored there, so seed it
@@ -248,7 +248,7 @@ assert.equal(await txCount(), tx0, 'the stock delivery rail writes ZERO transact
 // confirms. Claim-then-send (the push.js C1 discipline) is the mutation target: without the atomic
 // sent_at claim, every keeper tick re-sends every pending delivery.
 {
-  const { runStockDeliveryKeeper, __setTxSender } = await import('../src/stockdeliver.js');
+  const { runStockDeliveryKeeper, __setTxSender } = await import('../src/stockdeliver.ts');
   const txBefore = await txCount();
   const sends = [];
   __setTxSender(async (d) => { sends.push(d); return '0xkeeper' + sends.length; });
@@ -388,7 +388,7 @@ assert.equal(await txCount(), tx0, 'the stock delivery rail writes ZERO transact
 // beside the exact transfer, so StockVault can require an independent eligibility attestation without
 // publishing internal account ids on-chain.
 {
-  const { deliveryAuthorizationMessage } = await import('../src/stockdeliver.js');
+  const { deliveryAuthorizationMessage } = await import('../src/stockdeliver.ts');
   const { keccak256, toBytes } = await import('viem');
   const message = deliveryAuthorizationMessage({
     deliveryId: '123', epochId: 'e-activity', accountId: 'account-42',
@@ -432,7 +432,7 @@ assert.equal(await txCount(), tx0, 'the stock delivery rail writes ZERO transact
 // one, with `allocated <= held` and `delivered <= allocated` both green because both compare ledger
 // numbers. Now read off the token itself, with NO fallback (a fallback is the guess wearing a hat).
 {
-  const { tokenDecimals, __clearDecimalsCache } = await import('../src/stockdeliver.js');
+  const { tokenDecimals, __clearDecimalsCache } = await import('../src/stockdeliver.ts');
   __clearDecimalsCache();
   let calls = 0;
   const reader = (d) => ({ readContract: async () => { calls++; return d; } });
@@ -450,7 +450,7 @@ assert.equal(await txCount(), tx0, 'the stock delivery rail writes ZERO transact
     'a failed read THROWS — it never falls back to a guessed 18, which is the whole finding');
 
   // the knob is GONE, not merely unread: a stale env value must not be able to come back
-  const src = (await import('node:fs')).readFileSync(new URL('../src/stockdeliver.js', import.meta.url), 'utf8');
+  const src = (await import('node:fs')).readFileSync(new URL('../src/stockdeliver.ts', import.meta.url), 'utf8');
   assert.ok(!/STOCK_TOKEN_DECIMALS/.test(src),
     'the configured-decimals knob is deleted, so nothing can quietly start reading it again');
   __clearDecimalsCache();

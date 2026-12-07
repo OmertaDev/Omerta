@@ -11,8 +11,8 @@
 process.env.MOD_KEY = 'test-mod-key';
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { MEGAPROJECT } from '../src/rules.js';
-import { runLedgerInvariants } from '../src/invariants.js';
+import { MEGAPROJECT } from '../src/rules.ts';
+import { runLedgerInvariants } from '../src/invariants.ts';
 
 const app = await buildServer();
 const pool = app.pool;

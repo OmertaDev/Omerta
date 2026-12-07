@@ -15,7 +15,7 @@
 // Pure arithmetic over the live constants. No server, no database.
 import assert from 'node:assert';
 import test from 'node:test';
-import { ACTIVITY, MASTERY, activityScore, activityTracks, activityQualifies } from '../src/rules.js';
+import { ACTIVITY, MASTERY, activityScore, activityTracks, activityQualifies } from '../src/rules.ts';
 
 test('the activity metric', async (t) => {
   await t.test('LINEARITY: splitting effort across accounts gains nothing', () => {

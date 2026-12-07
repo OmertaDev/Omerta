@@ -9,8 +9,8 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.SOV_WINDOW_OPEN = 'on'; // TEST-ONLY: the vulnerability window is always open for the siege test
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { CAMPAIGNS, HONOR } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { CAMPAIGNS, HONOR } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -196,7 +196,7 @@ let gA, gB, bossA, bossB;
   delete process.env.SOV_SIEGE_P;
 
   // ── TIER-4 §A/§C — the 6-tier ladder + SOV INCOME (a held stronghold yields treasury tribute) ──
-  const inv0 = (await import('../src/invariants.js')).runLedgerInvariants;
+  const inv0 = (await import('../src/invariants.ts')).runLedgerInvariants;
   // the canal Fort (built above, tier 1 Outpost) has accrued a day of income — pin its clock back 1 day
   await pool.query(`UPDATE sov_structures SET income_at = now() - interval '1 day', upkeep_at = now() WHERE district_id='canal'`);
   const cboard = (await call('GET', '/v1/sov', { token: boss.token })).body;

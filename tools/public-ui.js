@@ -4,7 +4,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildServer } from '../src/server.js';
+import { buildServer } from '../src/server.ts';
 import { earnBuildingClaim } from '../test/deed-discovery-fixture.js';
 
 function resolveBrowser() {

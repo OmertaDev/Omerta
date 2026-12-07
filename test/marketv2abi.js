@@ -4,9 +4,9 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {loadBundledMarketV2Abi,MARKET_V2_ETH_ABI_NAMES,MARKET_V2_ETH_ABI_DIGEST,ethAbiPackDigest} from '../src/marketv2abi.js';
+import {loadBundledMarketV2Abi,MARKET_V2_ETH_ABI_NAMES,MARKET_V2_ETH_ABI_DIGEST,ethAbiPackDigest} from '../src/marketv2abi.ts';
 import {buildEthAbiPack,assertEthAbiPackMatchesCompilation} from '../tools/eth-rewards-abi-pack.js';
-const loader=fs.readFileSync('src/marketv2abi.js','utf8'),data=fs.readFileSync('src/data/market-v2-eth-abis.json','utf8'),pack=JSON.parse(data);
+const loader=fs.readFileSync('src/marketv2abi.ts','utf8'),data=fs.readFileSync('src/data/market-v2-eth-abis.json','utf8'),pack=JSON.parse(data);
 let groups=0;
 const test=(name,fn)=>{fn();groups++;console.log(`PASS ${name}`);};
 function removeFixture(dir){
@@ -20,9 +20,9 @@ function isolated({text=data,includeData=true,script}={}){
   try{
     fs.mkdirSync(path.join(dir,'src/data'),{recursive:true});
     fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({type:'module'}));
-    fs.writeFileSync(path.join(dir,'src/marketv2abi.js'),loader);
+    fs.writeFileSync(path.join(dir,'src/marketv2abi.ts'),loader);
     if(includeData)fs.writeFileSync(path.join(dir,'src/data/market-v2-eth-abis.json'),text);
-    const file=pathToFileURL(path.join(dir,'src/marketv2abi.js')).href;
+    const file=pathToFileURL(path.join(dir,'src/marketv2abi.ts')).href;
     const body=`import assert from 'node:assert/strict';import fs from 'node:fs';import {loadBundledMarketV2Abi,MARKET_V2_ETH_ABI_NAMES} from ${JSON.stringify(file)};\n`
       +(script||`assert.equal(fs.existsSync('omerta-contracts/out'),false);assert.equal(fs.existsSync('node_modules'),false);for(const name of MARKET_V2_ETH_ABI_NAMES)assert(loadBundledMarketV2Abi(name).length>0);console.log('runtime-without-artifacts');`);
     return spawnSync(process.execPath,['--input-type=module','-e',body],{cwd:dir,encoding:'utf8',windowsHide:true,timeout:15000});
@@ -43,11 +43,11 @@ test('current keeper resolves native ETH signing ABIs without compiler output an
   try{
     fs.mkdirSync(path.join(dir,'src/data'),{recursive:true});
     fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({type:'module'}));
-    for(const name of ['marketv2keeper.js','keepertransactions.js','marketv2abi.js'])fs.copyFileSync(`src/${name}`,path.join(dir,'src',name));
+    for(const name of ['marketv2keeper.ts','keepertransactions.ts','marketv2abi.ts'])fs.copyFileSync(`src/${name}`,path.join(dir,'src',name));
     const dataPath=path.join(dir,'src/data/market-v2-eth-abis.json');fs.writeFileSync(dataPath,data);
     const dependencies=Object.fromEntries(['viem','viem/accounts'].map(name=>[name,import.meta.resolve(name)]));
     fs.writeFileSync(path.join(dir,'resolve.mjs'),`const dependencies=${JSON.stringify(dependencies)};export async function resolve(name,context,next){return Object.hasOwn(dependencies,name)?{url:dependencies[name],shortCircuit:true}:next(name,context);}`);
-    const keeperUrl=pathToFileURL(path.join(dir,'src/marketv2keeper.js')).href,resolverUrl=pathToFileURL(path.join(dir,'resolve.mjs')).href;
+    const keeperUrl=pathToFileURL(path.join(dir,'src/marketv2keeper.ts')).href,resolverUrl=pathToFileURL(path.join(dir,'resolve.mjs')).href;
     const prefix=`import assert from 'node:assert/strict';import fs from 'node:fs';import {register} from 'node:module';register(${JSON.stringify(resolverUrl)});const {marketV2Abi}=await import(${JSON.stringify(keeperUrl)});assert.equal(fs.existsSync('omerta-contracts/out'),false);`;
     const run=script=>spawnSync(process.execPath,['--input-type=module','-e',prefix+script],{cwd:dir,encoding:'utf8',windowsHide:true,timeout:15000});
     const clean=run(`for(const name of ${JSON.stringify(MARKET_V2_ETH_ABI_NAMES)})assert(marketV2Abi(name).length>0);assert.throws(()=>marketV2Abi('../../secret'),e=>e.keeperCode==='invalid_artifact');`);
@@ -87,7 +87,7 @@ test('returned ABIs cannot be mutated between planning and signing',()=>{
 test('offline pack check verifies the exact current build without rewriting runtime files',()=>{
   const run=spawnSync(process.execPath,['tools/eth-rewards-abi-pack.js','--check'],{encoding:'utf8',windowsHide:true,timeout:30000});
   assert.equal(run.status,0,run.stderr);assert.equal(JSON.parse(run.stdout).contracts,5);
-  assert.equal(fs.readFileSync('src/marketv2abi.js','utf8'),loader);assert.equal(fs.readFileSync('src/data/market-v2-eth-abis.json','utf8'),data);
+  assert.equal(fs.readFileSync('src/marketv2abi.ts','utf8'),loader);assert.equal(fs.readFileSync('src/data/market-v2-eth-abis.json','utf8'),data);
 });
 test('offline regeneration rejects stale source even when an artifact declares the right compiler',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omerta-eth-abi-stale-'));
@@ -153,7 +153,7 @@ test('fresh compilation differences never bypass contract, source or schema guar
   ];
   for(const mutate of mutations){const changed=structuredClone(current);mutate(changed);assert.throws(()=>assertEthAbiPackMatchesCompilation(pack,changed));}
   for(const changed of [null,[],{},'invalid',false,0])assert.throws(()=>assertEthAbiPackMatchesCompilation(pack,changed));
-  assert.equal(fs.readFileSync('src/marketv2abi.js','utf8'),loader);
+  assert.equal(fs.readFileSync('src/marketv2abi.ts','utf8'),loader);
   assert.equal(fs.readFileSync('src/data/market-v2-eth-abis.json','utf8'),data);
 });
 console.log(JSON.stringify({pass:true,groups,contracts:5,semanticDigest:MARKET_V2_ETH_ABI_DIGEST,network:false,productionWrites:false,productionSigning:false}));

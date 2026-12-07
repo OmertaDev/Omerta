@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { sweepDueConcessions } from '../src/syndicate.js';
-import { PACING } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { sweepDueConcessions } from '../src/syndicate.ts';
+import { PACING } from '../src/rules.ts';
 
 assert(!process.env.DATABASE_URL, 'Wave 7 integration suite uses disposable pg-mem.');
 process.env.RATE_LIMIT = 'off';

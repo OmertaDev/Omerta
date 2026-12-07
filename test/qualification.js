@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { dayOf } from '../src/rules.js';
+import { dayOf } from '../src/rules.ts';
 
 const app = await buildServer();
 const pool = app.pool;

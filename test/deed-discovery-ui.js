@@ -4,7 +4,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { chromium } from 'playwright-core';
-import { buildOpenApi } from '../src/agentgateway.js';
+import { buildOpenApi } from '../src/agentgateway.ts';
 
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {

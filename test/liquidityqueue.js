@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { recoverTypedDataAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { makeDb } from '../src/db.js';
-import { drainLiquidityQueue } from '../src/liquidityqueue.js';
+import { makeDb } from '../src/db.ts';
+import { drainLiquidityQueue } from '../src/liquidityqueue.ts';
 import { buildLiquidityManifestExample } from '../tools/liquidity-manifest-example.js';
 
 if (process.argv.includes('--memory')) delete process.env.DATABASE_URL;

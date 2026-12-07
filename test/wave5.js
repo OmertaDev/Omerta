@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
-import { runLedgerInvariants } from '../src/invariants.js';
-import { runPopulation } from '../src/population.js';
-import { runHouseAgents } from '../src/house-agents.js';
-import { commissionStandingOf } from '../src/commission.js';
-import { CONSTANTS, MISSIONS, PACING } from '../src/rules.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { runPopulation } from '../src/population.ts';
+import { runHouseAgents } from '../src/house-agents.ts';
+import { commissionStandingOf } from '../src/commission.ts';
+import { CONSTANTS, MISSIONS, PACING } from '../src/rules.ts';
 
 assert(!process.env.DATABASE_URL, 'Wave 5 integration suite uses disposable pg-mem.');
 process.env.RATE_LIMIT = 'off';

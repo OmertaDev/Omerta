@@ -8,9 +8,9 @@ assert(['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)
 process.env.DATABASE_URL = endpoint.href;
 process.env.NODE_ENV = 'test';
 
-const { accrue } = await import('../src/accrual.js');
-const { makeDb, migrateCrewWageClocks } = await import('../src/db.js');
-const { DRUGS, crewCold, crewWageOwed } = await import('../src/rules.js');
+const { accrue } = await import('../src/accrual.ts');
+const { makeDb, migrateCrewWageClocks } = await import('../src/db.ts');
+const { DRUGS, crewCold, crewWageOwed } = await import('../src/rules.ts');
 
 const pool = await makeDb();
 const id = `crew-wage-${randomUUID()}`;

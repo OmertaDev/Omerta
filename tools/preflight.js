@@ -4,7 +4,7 @@
 // be run on the box with the real environment loaded — the point is that an operator can find out
 // what is wrong from a readable list instead of a stack trace at 3am, and can check BEFORE cutting
 // traffic over. Exits non-zero when anything would refuse the boot, so it drops into a deploy script.
-import { preflight, isHardened, TEST_ONLY_ENV, REQUIRED_ENV, EXPLICIT_ENV } from '../src/preflight.js';
+import { preflight, isHardened, TEST_ONLY_ENV, REQUIRED_ENV, EXPLICIT_ENV } from '../src/preflight.ts';
 
 const { errors, warnings } = preflight();
 
