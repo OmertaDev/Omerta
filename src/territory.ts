@@ -11,6 +11,7 @@ import { postPower } from './roster.ts';
 import { GameError, assertStreetActor, bus } from './game.ts';
 import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
+import { claimMatchingSabotage } from './social/contracts.ts';
 
 const canCommand = (h: ActionContext) => canFieldCommand(h);
 
@@ -86,6 +87,54 @@ async function resolveTerritoryRaid(r: DomainValue, treasury: DomainValue, clien
   }
   await client.query('UPDATE territory_rackets SET scrutiny=$2, scrutiny_at=now() WHERE district_id=$1', [r.district_id, eff]);
   return { raided: false, fine: 0 };
+}
+
+export async function setDistrictPolicy(ch: CharacterRecord, districtId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss sets district policy.');
+  }
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot set district policy from lockup.');
+  if (!DISTRICTS.find((x: DomainValue) => x.id === districtId)) throw new GameError('bad_district', 'No such district.');
+  const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
+  if (!d || !h.owned.gangId || d.holder_gang !== h.owned.gangId) {
+    throw new GameError('turf', 'Your family must hold that district to set its policy.');
+  }
+  let nextProtection = Number(d.protection_bps || 0);
+  if (body?.protectionBps !== undefined && body?.protectionBps !== null) {
+    const p = Math.floor(Number(body.protectionBps));
+    if (!Number.isSafeInteger(p) || p < 0 || p > 1000) {
+      throw new GameError('bad_policy', 'District protection pad must run 0 to 1000 bps (0%–10%).');
+    }
+    nextProtection = p;
+  }
+  let nextToll = Number(d.customs_toll_bps ?? 500);
+  if (body?.customsTollBps !== undefined && body?.customsTollBps !== null) {
+    const t = Math.floor(Number(body.customsTollBps));
+    if (!Number.isSafeInteger(t) || t < 200 || t > 900) {
+      throw new GameError('bad_policy', 'District customs toll must run 200 to 900 bps (2%–9%).');
+    }
+    nextToll = t;
+  }
+  let blockadeUntil = d.customs_blockade_until || null;
+  if (body?.blockade === true) {
+    blockadeUntil = new Date(Date.now() + 12 * 3600 * 1000);
+  } else if (body?.blockade === false) {
+    blockadeUntil = null;
+  }
+  await client.query(
+    'UPDATE districts SET protection_bps=$2, customs_toll_bps=$3, customs_blockade_until=$4 WHERE id=$1',
+    [districtId, nextProtection, nextToll, blockadeUntil],
+  );
+  const blockadeSeconds = blockadeUntil ? Math.max(0, Math.ceil((new Date(blockadeUntil).getTime() - Date.now()) / 1000)) : 0;
+  return {
+    ok: true,
+    op: 'territory_policy',
+    district: districtId,
+    protectionBps: nextProtection,
+    customsTollBps: nextToll,
+    blockadeActive: blockadeSeconds > 0,
+    blockadeSeconds,
+  };
 }
 
 export async function establishRacket(ch: CharacterRecord, districtId: DomainValue, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -263,10 +312,12 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   await h.ledger(client, { currency: 'cash', amount: cut, reason: 'territory:muscle', counterparty: h.owned.gangId });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + cut;
   await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2);
+  const sab = await claimMatchingSabotage(client, ch, h, 'racket', String(districtId), String(districtId));
   bus.emit(`gang:${r.owner_gang}`, { type: 'racket_raided', district: districtId, lost: cut });
   await h.track(client, ch.account_id, 'territory_raid', { district: districtId, win: true, cut });
   return { ok: true, op: 'racket', district: districtId, win: true, cut,
-    cooldownSeconds: Math.round(CONSTANTS.TERRITORY_RIVAL_CD_MS / 1000) };
+    cooldownSeconds: Math.round(CONSTANTS.TERRITORY_RIVAL_CD_MS / 1000),
+    ...(sab.claimed > 0 ? { sabotageClaimed: sab.paid } : {}) };
 }
 
 // ── STEP FIVE — RACKET SPECIALISTS + SPECIAL OPERATIONS ──
@@ -343,7 +394,13 @@ export async function territoryLeaderboard(pool: DbPool) {
 }
 
 export async function territoryOf(pool: DomainValue, gangId: DomainValue) {
-  const rows = (await pool.query('SELECT * FROM territory_rackets WHERE owner_gang=$1', [gangId])).rows;
+  const rows = (await pool.query(
+    `SELECT tr.*, d.protection_bps, d.customs_toll_bps, d.customs_blockade_until
+       FROM territory_rackets tr
+       LEFT JOIN districts d ON d.id = tr.district_id
+      WHERE tr.owner_gang=$1`,
+    [gangId],
+  )).rows;
   if (!rows.length) return [];
   const g = (await pool.query('SELECT charter FROM gangs WHERE id=$1', [gangId])).rows[0];
   const { heatMult, padMult } = await familyMults(pool, gangId, g?.charter);
@@ -358,22 +415,26 @@ export async function territoryOf(pool: DomainValue, gangId: DomainValue) {
     const type = territoryTypeOf(r.kind);
     const specActive = r.specialist ? !!specLiveMap[r.specialist] : false;
     const nx = territoryTierOf(Number(r.tier) + 1);
-    const scr = decayedScrutiny(r, Date.now(), heatMult, specActive);
+    const nowMs = Date.now();
+    const scr = decayedScrutiny(r, nowMs, heatMult, specActive);
     return { district: r.district_id, tier: Number(r.tier), kind: type.id, typeName: type.name,
       name: `${t?.name || '—'} ${type.name}`, incomePerHr: Math.floor((t?.incomePerHr || 0) * type.incomeMult), pending: accrued(r),
       upkeepPerHr: Math.floor((t?.incomePerHr || 0) * type.incomeMult * (CONSTANTS.TERRITORY_UPKEEP_BPS / 10000) * padMult),
-      upkeepOwed: upkeepOwed(r, Date.now(), padMult), cold: isCold(r),
+      upkeepOwed: upkeepOwed(r, nowMs, padMult), cold: isCold(r),
       scrutiny: Math.round(scr), raidThreshold: CONSTANTS.TERRITORY_RAID_THRESHOLD, raidRisk: scr >= CONSTANTS.TERRITORY_RAID_THRESHOLD,
       fortitude: Number(r.fortitude), fortMax: CONSTANTS.TERRITORY_FORT_MAX,
       fortCost: Number(r.fortitude) < CONSTANTS.TERRITORY_FORT_MAX ? territoryFortCost(Number(r.fortitude), Number(r.tier)) : null,
       nextTier: nx ? { tier: nx.tier, name: `${nx.name} ${type.name}`, cost: nx.cost,
         incomePerHr: Math.floor(nx.incomePerHr * type.incomeMult) } : null,
-      raidCdSeconds: r.raid_cd_until ? Math.max(0, Math.ceil((new Date(r.raid_cd_until).getTime() - Date.now()) / 1000)) : 0,
+      raidCdSeconds: r.raid_cd_until ? Math.max(0, Math.ceil((new Date(r.raid_cd_until).getTime() - nowMs) / 1000)) : 0,
       specialist: r.specialist || null, specialistActive: specActive, specFortBonus: specFort(r, specActive),
       opId: r.kind === 'protection' ? 'show_of_force' : r.kind === 'smuggling' ? 'ghost_route' : 'cook_books',
-      opReady: !!r.specialist && !(r.op_at && Date.now() - new Date(r.op_at).getTime() < CONSTANTS.TERRITORY_OP_CD_MS),
-      opCdSeconds: r.op_at ? Math.max(0, Math.ceil((new Date(r.op_at).getTime() + CONSTANTS.TERRITORY_OP_CD_MS - Date.now()) / 1000)) : 0,
-      ghostSeconds: r.op_ghost_until ? Math.max(0, Math.ceil((new Date(r.op_ghost_until).getTime() - Date.now()) / 1000)) : 0 };
+      opReady: !!r.specialist && !(r.op_at && nowMs - new Date(r.op_at).getTime() < CONSTANTS.TERRITORY_OP_CD_MS),
+      opCdSeconds: r.op_at ? Math.max(0, Math.ceil((new Date(r.op_at).getTime() + CONSTANTS.TERRITORY_OP_CD_MS - nowMs) / 1000)) : 0,
+      ghostSeconds: r.op_ghost_until ? Math.max(0, Math.ceil((new Date(r.op_ghost_until).getTime() - nowMs) / 1000)) : 0,
+      protectionBps: Number(r.protection_bps || 0),
+      customsTollBps: Number(r.customs_toll_bps ?? 500),
+      blockadeSeconds: r.customs_blockade_until ? Math.max(0, Math.ceil((new Date(r.customs_blockade_until).getTime() - nowMs) / 1000)) : 0 };
   });
 }
 

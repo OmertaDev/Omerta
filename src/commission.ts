@@ -1,7 +1,8 @@
 ﻿import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE COMMISSION (design: omerta-commission-design.md). The top-SEATS families by standing vote
+import crypto from 'node:crypto';
 import { GameError, bus, ledger } from './game.ts';
-import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, usd } from './rules.ts';
+import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd } from './rules.ts';
 import { approvedStockTokenCatalog } from './stockcatalog.ts';
 
 const bumpStatecraft = (client: PoolClientLike, accountId: DomainValue, n: DomainValue) =>
@@ -284,7 +285,222 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
     try { await pool.query('UPDATE account_persistent SET statecraft = statecraft + $2 WHERE account_id=$1', [acct, COMMISSION.STATECRAFT_ENACTED]); }
     catch (e: DomainValue) { console.error('[settleProposals enacted]', acct, e?.message || e); }
   }
-  return { refunded, forfeited };
+
+  const lobbyCutoff = opts.includeCurrent ? now + 1 : (opts.curWeek != null ? Number(opts.curWeek) + 1 : now);
+  const lobbyWeeks = [...new Set((await pool.query(
+    "SELECT week FROM commission_lobby_pots WHERE status='open' AND week < $1", [lobbyCutoff])).rows.map((r: DomainValue) => Number(r.week)))].sort((a, b) => a - b);
+  let lobbyPaid = 0, lobbyRefunded = 0;
+  for (const week of lobbyWeeks) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const pots = (await client.query(
+        "SELECT * FROM commission_lobby_pots WHERE status='open' AND week=$1 ORDER BY id FOR UPDATE",
+        [week],
+      )).rows;
+      if (!pots.length) { await client.query('COMMIT'); continue; }
+      const decreeWinner = await activeDecree(client, week + 1);
+      const decreeBallots = await rankedBallots(client, week);
+      const ordWinner = await tallyOrdinance(client, week);
+      const ordBallots = await rankedOrdinanceBallots(client, week);
+
+      const charIds = [...new Set(pots.map((p: DomainValue) => p.funder_character).filter(Boolean).map(String))].sort();
+      const liveChars = new Set<string>();
+      for (const cid of charIds) {
+        const cRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
+        if (cRow && cRow.alive) liveChars.add(String(cRow.id));
+      }
+
+      const gangIds = [...new Set([
+        ...pots.map((p: DomainValue) => p.funder_gang).filter(Boolean).map(String),
+        ...decreeBallots.map((b: DomainValue) => String(b.gang_id)),
+        ...ordBallots.map((b: DomainValue) => String(b.gang_id)),
+      ])].sort();
+      const liveGangs = new Set<string>();
+      for (const gid of gangIds) {
+        if ((await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid])).rows[0]) liveGangs.add(gid);
+      }
+      await client.query('SELECT 1 FROM street_tax WHERE id=1 FOR UPDATE');
+
+      for (const pot of pots) {
+        const amt = Number(pot.amount);
+        const isDecree = pot.motion_kind === 'decree';
+        const didEnact = isDecree
+          ? !!(decreeWinner && decreeWinner.id === pot.motion_id)
+          : !!(ordWinner && ordWinner.id === pot.motion_id);
+        const winningVoters = didEnact
+          ? (isDecree
+              ? decreeBallots.filter((b: DomainValue) => b.decree === pot.motion_id && liveGangs.has(String(b.gang_id)))
+              : ordBallots.filter((b: DomainValue) => b.ordinance === pot.motion_id && liveGangs.has(String(b.gang_id))))
+          : [];
+
+        if (didEnact && winningVoters.length > 0) {
+          const baseTake = Math.ceil(amt * 0.05);
+          const distributable = amt - baseTake;
+          const totalStanding = winningVoters.reduce(
+            (s: number, b: DomainValue) => s + Math.max(1, Number(b.standing || 0)),
+            0,
+          );
+          let paidOut = 0;
+          for (const v of winningVoters) {
+            const share = Math.floor(distributable * Math.max(1, Number(v.standing || 0)) / totalStanding);
+            if (share > 0) {
+              await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [v.gang_id, share]);
+              await ledger(client, { characterId: null, currency: 'cash', amount: share, reason: 'lobby:gang:pay', counterparty: v.gang_id });
+              paidOut += share;
+            }
+          }
+          const take = amt - paidOut;
+          if (take > 0) {
+            await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'lobby:take' });
+          }
+          await client.query("UPDATE commission_lobby_pots SET status='paid' WHERE id=$1", [pot.id]);
+          lobbyPaid++;
+        } else if (pot.funder_character && liveChars.has(String(pot.funder_character))) {
+          const take = Math.ceil(amt * 0.05);
+          const refundAmt = amt - take;
+          if (refundAmt > 0) {
+            await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [pot.funder_character, refundAmt]);
+            await ledger(client, { characterId: pot.funder_character, currency: 'cash', amount: refundAmt, reason: 'lobby:refund' });
+          }
+          if (take > 0) {
+            await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'lobby:take' });
+          }
+          await client.query("UPDATE commission_lobby_pots SET status='refunded' WHERE id=$1", [pot.id]);
+          lobbyRefunded++;
+        } else if (pot.funder_gang && liveGangs.has(String(pot.funder_gang))) {
+          const take = Math.ceil(amt * 0.05);
+          const refundAmt = amt - take;
+          if (refundAmt > 0) {
+            await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [pot.funder_gang, refundAmt]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: refundAmt, reason: 'lobby:gang:refund', counterparty: pot.funder_gang });
+          }
+          if (take > 0) {
+            await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'lobby:take' });
+          }
+          await client.query("UPDATE commission_lobby_pots SET status='refunded' WHERE id=$1", [pot.id]);
+          lobbyRefunded++;
+        } else {
+          if (amt > 0) {
+            await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [amt]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: -amt, reason: 'lobby:death' });
+          }
+          await client.query("UPDATE commission_lobby_pots SET status='dead' WHERE id=$1", [pot.id]);
+        }
+      }
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[settleProposals lobby]', week, e?.code || e?.message || e);
+    } finally { client.release(); }
+  }
+  return { refunded, forfeited, lobbyPaid, lobbyRefunded };
+}
+
+const LOBBY_MIN = 25_000;
+const LOBBY_MAX = 50_000_000;
+
+export async function postLobbyPot(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No lobbying from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to lobby the chamber.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars political slush funds.');
+  const motionKind = String(body?.motionKind || '').trim();
+  if (motionKind !== 'decree' && motionKind !== 'ordinance')
+    throw new GameError('bad_kind', "Motion kind must be 'decree' or 'ordinance'.");
+  const rawMotionId = String(body?.motionId ?? body?.decree ?? body?.ordinance ?? '').trim();
+  const motion = motionKind === 'decree' ? decreeOf(rawMotionId) : ordinanceOf(rawMotionId);
+  if (!motion)
+    throw new GameError(motionKind === 'decree' ? 'bad_decree' : 'bad_ordinance', 'No such motion before the Commission.');
+  const amt = Math.floor(Number(body?.amount));
+  if (!Number.isFinite(amt) || amt < LOBBY_MIN || amt > LOBBY_MAX)
+    throw new GameError('amount', `Lobby pots run ${usd(LOBBY_MIN)} to ${usd(LOBBY_MAX)}.`);
+  const fromTreasury = !!body?.fromTreasury;
+  const week = weekOf();
+  const id = crypto.randomUUID();
+
+  if (fromTreasury) {
+    const gangId = h.owned.gangId;
+    if (!gangId) throw new GameError('no_gang', 'Join or found a family first.');
+    if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+      throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
+    const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+    if (!g) throw new GameError('no_gang', 'The family is gone.');
+    if (Number(g.treasury) < amt) throw new GameError('treasury', 'Not enough in the family treasury.');
+    await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, amt]);
+    await client.query(
+      `INSERT INTO commission_lobby_pots (id, week, motion_kind, motion_id, funder_character, funder_gang, amount, status)
+       VALUES ($1,$2,$3,$4,NULL,$5,$6,'open')`,
+      [id, week, motionKind, motion.id, gangId, amt],
+    );
+    await h.ledger(client, { characterId: null, currency: 'cash', amount: -amt, reason: 'lobby:gang:post', counterparty: gangId });
+  } else {
+    if (Number(ch.cash) < amt) throw new GameError('cash', 'Not enough pocket cash.');
+    ch.cash = Number(ch.cash) - amt;
+    await client.query(
+      `INSERT INTO commission_lobby_pots (id, week, motion_kind, motion_id, funder_character, funder_gang, amount, status)
+       VALUES ($1,$2,$3,$4,$5,NULL,$6,'open')`,
+      [id, week, motionKind, motion.id, ch.id, amt],
+    );
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'lobby:post' });
+  }
+  bus.emit('streets', { type: 'commission_lobby', motionKind, motionId: motion.id, name: motion.name, amount: amt });
+  return {
+    ok: true,
+    op: 'commission_lobby',
+    id,
+    week,
+    motionKind,
+    motionId: motion.id,
+    motionName: motion.name,
+    amount: amt,
+    fromTreasury,
+    settlesWeek: week + 1,
+  };
+}
+
+export async function lobbyBoard(db: Queryable, week = weekOf()) {
+  const rows = (await db.query(
+    `SELECT p.id, p.week, p.motion_kind, p.motion_id, p.funder_character, p.funder_gang,
+            p.amount, p.status, p.created_at,
+            c.name AS char_name, g.name AS gang_name, g.tag AS gang_tag
+       FROM commission_lobby_pots p
+       LEFT JOIN characters c ON c.id = p.funder_character
+       LEFT JOIN gangs g ON g.id = p.funder_gang
+      WHERE p.week=$1
+      ORDER BY p.amount DESC, p.created_at ASC`,
+    [week],
+  )).rows;
+  const byMotion = new Map<string, { motionKind: string; motionId: string; motionName: string; totalAmount: number; potsCount: number }>();
+  const pots = rows.map((r: DomainValue) => {
+    const motionName = r.motion_kind === 'decree'
+      ? (decreeOf(r.motion_id)?.name || r.motion_id)
+      : (ordinanceOf(r.motion_id)?.name || r.motion_id);
+    if (r.status === 'open') {
+      const key = `${r.motion_kind}:${r.motion_id}`;
+      const cur = byMotion.get(key) || { motionKind: r.motion_kind, motionId: r.motion_id, motionName, totalAmount: 0, potsCount: 0 };
+      cur.totalAmount += Number(r.amount);
+      cur.potsCount += 1;
+      byMotion.set(key, cur);
+    }
+    return {
+      id: r.id,
+      week: Number(r.week),
+      motionKind: r.motion_kind,
+      motionId: r.motion_id,
+      motionName,
+      amount: Number(r.amount),
+      status: r.status,
+      fromTreasury: !!r.funder_gang,
+      funderName: r.gang_name || r.char_name || 'Anonymous Patron',
+      funderTag: r.gang_tag || null,
+      createdAt: r.created_at,
+    };
+  });
+  const totals = [...byMotion.values()].sort((a, b) => b.totalAmount - a.totalAmount);
+  return { week, pots, totals };
 }
 
 export async function vetoDecree(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -364,6 +580,7 @@ export async function commissionBoard(pool: DbPool) {
   const ovWeight = vetoRow ? await overrideWeightOf(pool, week) : 0;
   const record = await chamberRecord(pool);
   const statesmenTop = (await statesmenLeaderboard(pool)).statesmen.slice(0, 5);
+  const lobby = await lobbyBoard(pool, week);
   const lapsesMs = (week + 1) * 7 * 86400000 - dayOf() * 86400000 - (Date.now() % 86400000);
   return {
     seats: seats.map((s: DomainValue, i: DomainValue) => ({ name: s.name, tag: s.tag, standing: Number(s.standing), weight: COMMISSION.SEATS - i })),
@@ -374,6 +591,7 @@ export async function commissionBoard(pool: DbPool) {
     veto: vetoRow ? { family: vetoRow.name || '(a family now dissolved)', decree: vetoRow.decree } : null,
     override: vetoRow ? { weight: ovWeight, need: COMMISSION.OVERRIDE_WEIGHT, restored: ovWeight >= COMMISSION.OVERRIDE_WEIGHT } : null,
     proposals, proposalDeposit: COMMISSION.PROPOSAL_DEPOSIT,
+    lobbyPots: lobby.totals,
     record, statesmenTop, statesmanRanks: COMMISSION.STATESMAN_RANKS,
     book: COMMISSION.DECREES, seatsCount: COMMISSION.SEATS, week,
   };

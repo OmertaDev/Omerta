@@ -67,12 +67,13 @@ export async function spawnResident(client: PoolClientLike, opts: DomainValue = 
   await client.query('INSERT INTO account_persistent (account_id, npc_flag) VALUES ($1,true)', [accountId]);
 
   const gun = band.id === 'boss' ? 'broom' : band.id === 'capo' ? 'argument' : null;
+  const loc = pick(DISTRICTS).id;
   await client.query(
     `INSERT INTO characters (id, account_id, name, is_npc, season, respect, cash, muscle, cunning, speed, gun, loc, health, energy, nerve)
      VALUES ($1,$2,$3,true,$4,$5,$6,$7,$8,$9,$10,$11,100,50,10)`,
     [charId, accountId, name, Math.floor(dayOf() / 28), respectFor(lvl), cash,
      rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]),
-     gun, pick(DISTRICTS).id]);
+     gun, loc]);
 
   await client.query('UPDATE characters SET npc_seed=$2 WHERE id=$1', [charId, cash]);
 
@@ -107,8 +108,8 @@ export async function spawnResident(client: PoolClientLike, opts: DomainValue = 
     const [kind, tier] = M.FRONTS[band.id];
     const rake = kind === 'casino' ? await checkpointCasinoRakeback(client) : null;
     const frontId = uid();
-    await client.query('INSERT INTO businesses (id, character_id, kind, tier) VALUES ($1,$2,$3,$4)',
-      [frontId, charId, kind, tier]);
+    await client.query('INSERT INTO businesses (id, character_id, kind, tier, district) VALUES ($1,$2,$3,$4,$5)',
+      [frontId, charId, kind, tier, loc]);
     if (rake) await client.query('UPDATE businesses SET rake_cursor=$2, rake_index_cursor=$3 WHERE id=$1',
       [frontId, rake.volume, rake.index]);
   }

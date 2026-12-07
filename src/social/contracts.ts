@@ -1,7 +1,7 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // The contract board — bounties, family contracts, escrow, and the assassin ladder.
 import { GameError, bus, ledger, track, npcTier, bumpStanding, cleanText } from '../game.ts';
-import { M3, M8, LOAN, hitmanRankOf, VENDETTA, LAW, usd } from '../rules.ts';
+import { DISTRICTS, M3, M8, LOAN, hitmanRankOf, VENDETTA, LAW, jailed, safeHoused, witproActive, usd, districtName, coolLeft } from '../rules.ts';
 import { spendOmr } from '../vanity.ts';
 import { fire, jump } from './combat.ts';
 import { canCommand, isWanted, now, takeHouse, uid } from './shared.ts';
@@ -17,6 +17,15 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   if (!BKINDS.has(kind)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
   const t = (await client.query('SELECT id, name, account_id, welsher, wanted_until FROM characters WHERE id=$1 AND alive', [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
+  const imm = (await client.query(
+    'SELECT until FROM bounty_immunities WHERE target_character=$1 AND poster_key=$2 AND until > now()',
+    [targetCharacterId, ch.id],
+  )).rows[0];
+  if (imm) {
+    throw new GameError('sitdown_immunity', 'A sit-down buyout bars you from putting paper on that mark for 24 hours.', {
+      cooldownSeconds: coolLeft(imm.until),
+    });
+  }
   const targetRat = !!(await client.query('SELECT rat FROM account_persistent WHERE account_id=$1', [t.account_id])).rows[0]?.rat;
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === h.owned.gangId && !targetRat && !isWanted(t)) throw new GameError('family', "They're family. Omertà.");
@@ -128,6 +137,15 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   if (!BKINDS.has(kind)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
   const t = (await client.query('SELECT id, name FROM characters WHERE id=$1 AND alive', [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
+  const imm = (await client.query(
+    'SELECT until FROM bounty_immunities WHERE target_character=$1 AND poster_key=$2 AND until > now()',
+    [targetCharacterId, gangId],
+  )).rows[0];
+  if (imm) {
+    throw new GameError('sitdown_immunity', 'A sit-down buyout bars your family from putting paper on that mark for 24 hours.', {
+      cooldownSeconds: coolLeft(imm.until),
+    });
+  }
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === gangId) throw new GameError('family', "They're family. Omertà.");
   const amt = Math.floor(Number(amount) || 0);
@@ -369,6 +387,356 @@ export async function hitmanLeaderboard(pool: DbPool, limit = 20) {
       title: hitmanRankOf(Number(r.hitman_rep)).title, agent: !!r.agent_flag })),
     season: season.map((r: DomainValue) => ({ name: r.name, kills: Number(r.season_kills), agent: !!r.agent_flag })),
   };
+}
+
+export async function buyoutContract(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const k = String(kind || 'kill');
+  if (!BKINDS.has(k)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot broker a sit-down buyout from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before sitting down to buy out paper.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot buy out contracts under witness protection.');
+  const vend = (await client.query(
+    'SELECT 1 FROM vendettas WHERE target_account=$1 AND expires_at > now() LIMIT 1',
+    [ch.account_id],
+  )).rows[0];
+  if (vend) {
+    throw new GameError('vendetta', 'Blood feuds cannot be bought off through the Fixer — settle the vendetta directly.');
+  }
+  const pot = (await client.query(
+    'SELECT * FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE',
+    [ch.id, k],
+  )).rows[0];
+  if (!pot) throw new GameError('no_contract', 'No open contract of that kind on your head.');
+  const potAmt = Math.floor(Number(pot.amount));
+  const fixerTier = npcTier(h, 'fixer');
+  const mult = fixerTier >= 1 ? 1.30 : 1.40;
+  const cost = Math.ceil(potAmt * mult);
+  if (Number(ch.cash) < cost) {
+    throw new GameError('cash', `Buying out that ${usd(potAmt)} contract runs ${usd(cost)}.`);
+  }
+  const funders = (await client.query(
+    'SELECT bc.contributor, bc.amount, bc.funder_gang, c.alive FROM bounty_contributors bc LEFT JOIN characters c ON c.id = bc.contributor WHERE bc.target_character=$1 AND bc.kind=$2 ORDER BY bc.contributor',
+    [ch.id, k],
+  )).rows;
+
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'bounty:buyout', counterparty: ch.id });
+
+  const { refunded } = await refundPot(client, ch.id, k, ch.id);
+  await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2', [ch.id, k]);
+  if (potAmt > refunded) {
+    const rem = potAmt - refunded;
+    await h.ledger(client, { currency: 'cash', amount: rem, reason: 'bounty:wanted:refund', counterparty: ch.id });
+    await takeHouse(client, rem);
+  }
+
+  const profitPool = Math.floor(potAmt * 0.15);
+  let paidProfit = 0;
+  const denom = Math.max(1, potAmt);
+  for (const f of funders) {
+    if (!f.funder_gang && f.contributor !== 'HOUSE' && f.alive && f.contributor !== ch.id) {
+      const share = Math.floor(profitPool * Number(f.amount) / denom);
+      if (share > 0) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [f.contributor, share]);
+        await h.ledger(client, { characterId: f.contributor, currency: 'cash', amount: share, reason: 'bounty:buyout:pay', counterparty: ch.id });
+        paidProfit += share;
+      }
+    }
+  }
+  const houseCut = cost - paidProfit;
+  if (houseCut > 0) await takeHouse(client, houseCut);
+
+  const until = new Date(Date.now() + 24 * 3600 * 1000);
+  const posterKeys = new Set<string>();
+  for (const f of funders) {
+    if (f.contributor && f.contributor !== 'HOUSE') posterKeys.add(String(f.contributor));
+  }
+  if (pot.posted_by) posterKeys.add(String(pot.posted_by));
+  if (pot.posted_by_gang) posterKeys.add(String(pot.posted_by_gang));
+  for (const pk of posterKeys) {
+    await client.query(
+      `INSERT INTO bounty_immunities (target_character, poster_key, until)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (target_character, poster_key) DO UPDATE SET until = EXCLUDED.until`,
+      [ch.id, pk, until],
+    );
+  }
+
+  return {
+    ok: true,
+    op: 'contract_buyout',
+    kind: k,
+    pot: potAmt,
+    cost,
+    fixerDiscount: fixerTier >= 1,
+    contributorsPaid: paidProfit,
+    immunityHours: 24,
+  };
+}
+
+// ═══════════════════ INFRASTRUCTURE SABOTAGE CONTRACTS (Wave 8 Pillar 7) ═══════════════════
+const SABOTAGE_KINDS = new Set(['racket', 'front']);
+const SABOTAGE_MIN_REWARD = 25000;
+const SABOTAGE_MAX_REWARD = 5000000;
+
+export async function sabotageBoard(db: Queryable, viewerCharId: DomainValue = null, viewerGangId: DomainValue = null) {
+  const rows = (await db.query(
+    `SELECT sc.*, g.name AS gang_name, g.tag AS gang_tag
+       FROM sabotage_contracts sc
+       LEFT JOIN gangs g ON g.id = sc.poster_gang
+      WHERE sc.status='open' AND sc.expires_at > now()
+      ORDER BY sc.reward DESC, sc.created_at DESC
+      LIMIT 50`,
+  )).rows;
+  const nowMs = Date.now();
+  return {
+    minReward: SABOTAGE_MIN_REWARD,
+    maxReward: SABOTAGE_MAX_REWARD,
+    takeBps: 300,
+    contracts: rows.map((r: DomainRow) => ({
+      id: r.id,
+      targetKind: r.target_kind,
+      targetId: r.target_id,
+      district: r.district,
+      districtName: districtName(r.district),
+      reward: Math.floor(Number(r.reward)),
+      status: r.status,
+      posterGang: r.gang_name || null,
+      posterGangTag: r.gang_tag || null,
+      isMine: Boolean(
+        (viewerCharId && r.poster_character === viewerCharId)
+        || (viewerGangId && r.poster_gang === viewerGangId),
+      ),
+      expiresSeconds: Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - nowMs) / 1000)),
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+export async function postSabotageContract(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot post sabotage contracts from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before posting sabotage contracts.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot post sabotage contracts under witness protection.');
+  const targetKind = String(body?.targetKind || '').trim();
+  if (!SABOTAGE_KINDS.has(targetKind)) {
+    throw new GameError('bad_kind', "Sabotage targetKind must be 'racket' or 'front'.");
+  }
+  const targetId = String(body?.targetId || '').trim();
+  if (!targetId) throw new GameError('bad_target', 'Specify targetId.');
+  const reward = Math.floor(Number(body?.reward));
+  if (!Number.isSafeInteger(reward) || reward < SABOTAGE_MIN_REWARD || reward > SABOTAGE_MAX_REWARD) {
+    throw new GameError('amount', `Sabotage contract reward must run ${usd(SABOTAGE_MIN_REWARD)} to ${usd(SABOTAGE_MAX_REWARD)}.`);
+  }
+
+  let district = 'docks';
+  if (targetKind === 'front') {
+    const biz = (await client.query(
+      `SELECT b.id, b.character_id, b.district, gm.gang_id
+         FROM businesses b
+         JOIN characters c ON c.id = b.character_id AND c.alive
+         LEFT JOIN gang_members gm ON gm.character_id = c.id
+        WHERE b.id=$1`,
+      [targetId],
+    )).rows[0];
+    if (!biz) throw new GameError('no_target', 'No such active front.');
+    if (biz.character_id === ch.id) throw new GameError('self', 'Cannot post sabotage against your own front.');
+    if (h.owned.gangId && biz.gang_id === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+    district = biz.district || 'docks';
+  } else {
+    if (!DISTRICTS.find((d: DomainValue) => d.id === targetId)) {
+      throw new GameError('bad_district', 'No such district for a territory racket contract.');
+    }
+    const rk = (await client.query(
+      'SELECT district_id, owner_gang FROM territory_rackets WHERE district_id=$1',
+      [targetId],
+    )).rows[0];
+    if (!rk) throw new GameError('no_target', 'No territory racket operates in that district.');
+    if (h.owned.gangId && rk.owner_gang === h.owned.gangId) throw new GameError('family', "That's your own family's racket.");
+    district = rk.district_id;
+  }
+
+  const ttlH = Math.min(168, Math.max(1, Math.floor(Number(body?.hours) || 72)));
+  const expiresAt = new Date(Date.now() + ttlH * 3600 * 1000);
+  const fromTreasury = Boolean(body?.fromTreasury);
+  const id = 'sab_' + uid().replace(/-/g, '').slice(0, 14);
+
+  if (fromTreasury) {
+    if (!canCommand(h) || !h.owned.gangId) {
+      throw new GameError('rank', 'Only the boss or underboss posts family treasury sabotage contracts.');
+    }
+    const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+    if (!g || Number(g.treasury) < reward) {
+      throw new GameError('treasury', `The family treasury needs ${usd(reward)}.`);
+    }
+    await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, reward]);
+    if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - reward;
+    await client.query(
+      `INSERT INTO sabotage_contracts (id, poster_character, poster_gang, target_kind, target_id, district, reward, status, expires_at)
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, 'open', $7)`,
+      [id, h.owned.gangId, targetKind, targetId, district, reward, expiresAt],
+    );
+    await h.ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'sabotage:gang:post', counterparty: id });
+  } else {
+    if (Number(ch.cash) < reward) {
+      throw new GameError('cash', `Posting that sabotage contract requires ${usd(reward)} escrow.`);
+    }
+    ch.cash = Number(ch.cash) - reward;
+    await client.query(
+      `INSERT INTO sabotage_contracts (id, poster_character, poster_gang, target_kind, target_id, district, reward, status, expires_at)
+       VALUES ($1, $2, NULL, $3, $4, $5, $6, 'open', $7)`,
+      [id, ch.id, targetKind, targetId, district, reward, expiresAt],
+    );
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -reward, reason: 'sabotage:post', counterparty: id });
+  }
+
+  return {
+    ok: true,
+    op: 'sabotage_post',
+    id,
+    targetKind,
+    targetId,
+    district,
+    districtName: districtName(district),
+    reward,
+    fromTreasury,
+    expiresHours: ttlH,
+  };
+}
+
+export async function cancelSabotageContract(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const row = (await client.query('SELECT * FROM sabotage_contracts WHERE id=$1 FOR UPDATE', [String(id || '')])).rows[0];
+  if (!row || row.status !== 'open') throw new GameError('no_contract', 'That sabotage contract is no longer open.');
+  const reward = Math.floor(Number(row.reward));
+  if (row.poster_gang) {
+    if (!canCommand(h) || h.owned.gangId !== row.poster_gang) {
+      throw new GameError('rank', 'Only the boss or underboss of the posting family cancels that contract.');
+    }
+    const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [row.poster_gang])).rows[0];
+    if (!g) throw new GameError('no_gang', 'Posting family no longer exists.');
+    await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [row.id]);
+    await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [row.poster_gang, reward]);
+    if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + reward;
+    await h.ledger(client, { characterId: null, currency: 'cash', amount: reward, reason: 'sabotage:gang:refund', counterparty: row.id });
+  } else {
+    if (row.poster_character !== ch.id) throw new GameError('not_yours', 'That is not your sabotage contract.');
+    await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [row.id]);
+    ch.cash = Number(ch.cash) + reward;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'sabotage:refund', counterparty: row.id });
+  }
+  return {
+    ok: true,
+    op: 'sabotage_cancel',
+    id: row.id,
+    refunded: reward,
+    fromTreasury: !!row.poster_gang,
+  };
+}
+
+export async function claimMatchingSabotage(
+  client: PoolClientLike,
+  mercCh: CharacterRecord,
+  h: ActionContext,
+  targetKind: string,
+  targetId: string,
+  _district: string,
+) {
+  const rows = (await client.query(
+    `SELECT * FROM sabotage_contracts
+      WHERE status='open' AND target_kind=$1 AND target_id=$2 AND expires_at > now()
+      ORDER BY created_at ASC, id ASC FOR UPDATE`,
+    [targetKind, targetId],
+  )).rows;
+  let claimed = 0;
+  let paid = 0;
+  for (const row of rows) {
+    if (row.poster_character && row.poster_character === mercCh.id) continue;
+    let posterGang = row.poster_gang || null;
+    if (!posterGang && row.poster_character) {
+      posterGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [row.poster_character])).rows[0]?.gang_id || null;
+    }
+    if (posterGang && h.owned?.gangId && posterGang === h.owned.gangId) continue;
+    const reward = Math.floor(Number(row.reward));
+    const take = Math.ceil(reward * 0.03);
+    const net = reward - take;
+    await client.query("UPDATE sabotage_contracts SET status='claimed', claimed_by=$2 WHERE id=$1", [row.id, mercCh.id]);
+    mercCh.cash = Number(mercCh.cash) + net;
+    await h.ledger(client, { characterId: mercCh.id, currency: 'cash', amount: net, reason: 'sabotage:pay', counterparty: row.id });
+    if (take > 0) {
+      await h.ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'sabotage:take', counterparty: row.id });
+      await takeHouse(client, take);
+    }
+    if (row.poster_character) {
+      await h.notify(client, row.poster_character, 'sabotage_fulfilled', {
+        by: mercCh.name,
+        targetKind,
+        targetId,
+        reward,
+      }).catch(() => {});
+    }
+    claimed++;
+    paid += net;
+  }
+  return { claimed, paid };
+}
+
+export async function sweepExpiredSabotage(pool: DbPool) {
+  const due = (await pool.query(
+    "SELECT id, poster_character, poster_gang FROM sabotage_contracts WHERE status='open' AND expires_at <= now()",
+  )).rows;
+  let swept = 0;
+  let refunded = 0;
+  for (const item of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      let charAlive = false;
+      let gangAlive = false;
+      if (item.poster_character) {
+        const c = (await client.query('SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE', [item.poster_character])).rows[0];
+        charAlive = Boolean(c?.alive);
+      } else if (item.poster_gang) {
+        const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [item.poster_gang])).rows[0];
+        gangAlive = Boolean(g);
+      }
+      const row = (await client.query(
+        "SELECT * FROM sabotage_contracts WHERE id=$1 AND status='open' AND expires_at <= now() FOR UPDATE",
+        [item.id],
+      )).rows[0];
+      if (!row) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const reward = Math.floor(Number(row.reward));
+      await client.query("UPDATE sabotage_contracts SET status='expired' WHERE id=$1", [row.id]);
+      if (row.poster_gang) {
+        if (gangAlive) {
+          await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [row.poster_gang, reward]);
+          await ledger(client, { characterId: null, currency: 'cash', amount: reward, reason: 'sabotage:gang:refund', counterparty: row.id });
+          refunded += reward;
+        } else {
+          await ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'sabotage:death', counterparty: row.id });
+        }
+      } else if (row.poster_character) {
+        if (charAlive) {
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [row.poster_character, reward]);
+          await ledger(client, { characterId: row.poster_character, currency: 'cash', amount: reward, reason: 'sabotage:refund', counterparty: row.id });
+          refunded += reward;
+        } else {
+          await ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'sabotage:death', counterparty: row.id });
+        }
+      } else {
+        await ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'sabotage:death', counterparty: row.id });
+      }
+      swept++;
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[sweepExpiredSabotage]', item.id, e?.code || e?.message || e);
+    } finally {
+      client.release();
+    }
+  }
+  return { swept, refunded };
 }
 
 // ═══════════════════ HIT CONTRACTS (§7.7) ═══════════════════

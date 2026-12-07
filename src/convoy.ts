@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import crypto from 'node:crypto';
 import { postPower } from './roster.ts';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.ts';
-import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf, drugOf, carOf,
+import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf, priceBlock, drugOf, carOf,
   levelOf, weekOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, witproActive, usd, art,
   REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip } from './rules.ts';
 import { activeDecree, activeOrdinance } from './commission.ts';
@@ -479,15 +479,46 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
         h.owned.cargo[m.good_id] = (h.owned.cargo[m.good_id] || 0) + grab;
         await setCargo(client, ch.id, m.good_id, h.owned.cargo[m.good_id]);
         await client.query('UPDATE convoy_cargo SET qty = $3 WHERE convoy_id=$1 AND good_id=$2', [convoyId, m.good_id, Number(m.qty) - grab]);
+        const liqCredit = Math.floor(grab * 0.5);
+        if (liqCredit > 0) {
+          await client.query(
+            'UPDATE goods_market_liquidity SET bought = GREATEST(0, bought - $4) WHERE price_block=$1 AND district=$2 AND good_id=$3',
+            [priceBlock(), c.destination, m.good_id, liqCredit],
+          );
+        }
       }
     }
   }
+  if (taken > 0) {
+    await client.query(
+      `INSERT INTO district_pulse (district, price_block, freight_landed, updated_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (district, price_block)
+       DO UPDATE SET freight_landed = district_pulse.freight_landed + EXCLUDED.freight_landed, updated_at = now()`,
+      [c.destination, priceBlock(), taken],
+    );
+  }
   await bumpFreight(client, ch, 'deliver', collectedValue); // THE TEAMSTER legend (Tier-4) — clean freight landed
   let toll = 0;
-  const holder = (await client.query('SELECT holder_gang FROM districts WHERE id=$1', [c.destination])).rows[0]?.holder_gang;
+  const destRow = (await client.query(
+    'SELECT holder_gang, customs_toll_bps, customs_blockade_until FROM districts WHERE id=$1',
+    [c.destination],
+  )).rows[0];
+  const holder = destRow?.holder_gang;
   if (holder && holder !== c.owner_gang && collectedValue > 0) {
+    let effTollBps = CONVOY.TOLL_BPS;
+    if (destRow?.customs_blockade_until && new Date(destRow.customs_blockade_until) > new Date()) {
+      effTollBps = Number(destRow.customs_toll_bps ?? CONVOY.TOLL_BPS);
+      const shipperGang = c.owner_gang || h.owned?.gangId || null;
+      if (shipperGang) {
+        const sg = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [shipperGang])).rows[0];
+        if (sg && sg.war_with === holder && sg.war_until && new Date(sg.war_until) > new Date()) {
+          effTollBps = Math.min(1200, effTollBps * 2);
+        }
+      }
+    }
     const tollMult = (await haulerRep(client, ch.account_id)).tollMult;
-    toll = Math.min(Math.floor(collectedValue * CONVOY.TOLL_BPS / 10000 * tollMult),
+    toll = Math.min(Math.floor(collectedValue * effTollBps / 10000 * tollMult),
       Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
     if (toll > 0) {
       const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [holder, toll]);

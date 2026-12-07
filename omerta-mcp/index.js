@@ -205,7 +205,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'concessions', 'concession_bid', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'set_will', 'convoy_escort', 'directives', 'set_directives', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
         framework: { type: 'string', description: 'For set_builder: agent framework.' },
@@ -218,6 +218,16 @@ const TOOLS = [
         district: { type: 'string', description: 'For post_retainer: target district id.' },
         reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
         batches: { type: 'integer', description: 'For post_retainer: standing order shifts (1–3).' },
+        targetAgent: { type: 'string', description: 'For post_retainer: optional agent name, refCode, or accountId to reserve for 30m.' },
+        willKind: { type: 'string', description: 'For set_will: "trust", an owned front kind, or "clear".' },
+        convoyId: { type: 'string', description: 'For convoy_escort: in-transit convoy id.' },
+        autoSafeRounds: { type: 'boolean', description: 'For set_directives: auto-run safe syndicate rounds.' },
+        minRoundsTake: { type: 'integer', description: 'For set_directives: minimum pending take ($1,000–$1,000,000).' },
+        autoPadUpkeep: { type: 'boolean', description: 'For set_directives: auto-pay personal front pad upkeep.' },
+        autoRepayMarker: { type: 'boolean', description: 'For set_directives: auto-repay active house marker.' },
+        preferredDistrict: { type: 'string', description: 'For set_directives: preferred operating district id.' },
+        priorityLoop: { type: 'string', description: 'For set_directives: priority loop focus.' },
+        dailySpendCap: { type: 'integer', description: 'For set_directives: daily automated spend cap ($10,000–$5,000,000).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
         role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
@@ -253,8 +263,40 @@ const TOOLS = [
   },
 ];
 
+async function forwardConsigliereRpc(method, params = {}) {
+  const url = new URL('/mcp', BASE + '/');
+  if (url.origin !== new URL(BASE).origin) {
+    throw new Error('Consigliere MCP path must stay on the OMERTA origin');
+  }
+  const res = await fetch(url, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: randomUUID(), method, params }),
+  });
+  const text = await res.text();
+  let payload;
+  try { payload = JSON.parse(text); } catch { payload = null; }
+  if (payload?.error) {
+    if (method === 'tools/call') {
+      return { content: [{ type: 'text', text: JSON.stringify(payload.error, null, 2) }], isError: true };
+    }
+    throw new Error(payload.error.message || 'Delegated Consigliere RPC rejected');
+  }
+  return payload?.result;
+}
+
 const server = new Server({ name: 'omerta', version: '1.5.2' }, { capabilities: { tools: {} } });
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+server.setRequestHandler(ListToolsRequestSchema, async () => {
+  if (typeof token === 'string' && token.startsWith('ogw_')) {
+    const remote = await forwardConsigliereRpc('tools/list', {});
+    return { tools: Array.isArray(remote?.tools) ? remote.tools : [] };
+  }
+  return { tools: TOOLS };
+});
 
 async function handleToolCall(name, args = {}) {
   switch (name) {
@@ -412,6 +454,7 @@ async function handleToolCall(name, args = {}) {
           ...(args.district ? { district: args.district } : {}),
           reward: args.reward,
           ...(args.batches !== undefined ? { batches: args.batches } : {}),
+          ...(args.targetAgent ? { targetAgent: args.targetAgent } : {}),
         }, { operationId: args.operationId }));
       }
       if (op === 'cancel_retainer') {
@@ -452,10 +495,38 @@ async function handleToolCall(name, args = {}) {
       if (op === 'b2b_fill') {
         return ok(await api('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/fill`, {}, { operationId: args.operationId }));
       }
+      if (op === 'b2b_cancel') {
+        return ok(await api('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/cancel`, {}, { operationId: args.operationId }));
+      }
       if (op === 'concessions') return ok(await api('GET', '/v1/concessions'));
       if (op === 'concession_bid') {
         return ok(await api('POST', `/v1/concessions/${encodeURIComponent(args.concessionId || '')}/bid`, {
           amount: args.price,
+        }, { operationId: args.operationId }));
+      }
+      if (op === 'concession_refund') {
+        return ok(await api('POST', '/v1/concessions/claim-refund', {}, { operationId: args.operationId }));
+      }
+      if (op === 'set_will') {
+        const targetKind = args.willKind ?? args.kind ?? 'trust';
+        if (targetKind === 'clear' || targetKind === '') {
+          return ok(await api('DELETE', '/v1/syndicate/will', undefined, { operationId: args.operationId }));
+        }
+        return ok(await api('POST', '/v1/syndicate/will', { kind: targetKind }, { operationId: args.operationId }));
+      }
+      if (op === 'convoy_escort') {
+        return ok(await api('POST', `/v1/convoy/${encodeURIComponent(args.convoyId || '')}/escort`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'directives') return ok(await api('GET', '/v1/syndicate/directives'));
+      if (op === 'set_directives') {
+        return ok(await api('POST', '/v1/syndicate/directives', {
+          ...(args.autoSafeRounds !== undefined ? { autoSafeRounds: args.autoSafeRounds } : {}),
+          ...(args.minRoundsTake !== undefined ? { minRoundsTake: args.minRoundsTake } : {}),
+          ...(args.autoPadUpkeep !== undefined ? { autoPadUpkeep: args.autoPadUpkeep } : {}),
+          ...(args.autoRepayMarker !== undefined ? { autoRepayMarker: args.autoRepayMarker } : {}),
+          ...(args.preferredDistrict !== undefined ? { preferredDistrict: args.preferredDistrict } : {}),
+          ...(args.priorityLoop !== undefined ? { priorityLoop: args.priorityLoop } : {}),
+          ...(args.dailySpendCap !== undefined ? { dailySpendCap: args.dailySpendCap } : {}),
         }, { operationId: args.operationId }));
       }
       if (op === 'vault_annex') {
@@ -484,8 +555,22 @@ async function handleToolCall(name, args = {}) {
   }
 }
 
-server.setRequestHandler(CallToolRequestSchema, async (req) =>
-  handleToolCall(req.params.name, req.params.arguments || {}));
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  if (typeof token === 'string' && token.startsWith('ogw_')) {
+    try {
+      const remote = await forwardConsigliereRpc('tools/call', {
+        name: req.params.name,
+        arguments: req.params.arguments || {},
+      });
+      return remote && Array.isArray(remote.content)
+        ? remote
+        : ok(remote ?? { error: 'empty_gateway_response' });
+    } catch (e) {
+      return { content: [{ type: 'text', text: JSON.stringify({ error: 'network', message: String(e?.message || e) }, null, 2) }], isError: true };
+    }
+  }
+  return handleToolCall(req.params.name, req.params.arguments || {});
+});
 
 function readCliFlag(argv, flag) {
   const idx = argv.indexOf(flag);

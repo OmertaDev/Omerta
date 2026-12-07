@@ -36,6 +36,13 @@ const CHECKS: DomainValue = {
   dn_monument:(ch: CharacterRecord, h: ActionContext, x: DomainValue) => x.builtMonument,
   dn_champ:   (ch: CharacterRecord, h: ActionContext) => n(h.acct?.boxing_wins) >= 10 || n(h.acct?.race_wins) >= 10 || n(h.acct?.duel_wins) >= 5,
   dn_name:    (ch: CharacterRecord) => levelOf(n(ch.respect)) >= 40,
+  cb_chair:     (ch: CharacterRecord, h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss',
+  cb_cartel:    (ch: CharacterRecord, h: ActionContext) => n(h.acct?.smuggled) + n(h.acct?.product_moved) + n(h.acct?.tycoon_earned) >= 500000,
+  cb_syndicate: (ch: CharacterRecord, h: ActionContext) => Object.values(h.owned.mastery || {}).filter((xp: DomainValue) => n(xp) > 0).length >= 5
+    && Object.values(h.owned.mastery || {}).some((xp: DomainValue) => masteryLvlOf(n(xp)) >= 35),
+  cb_warchest:  (ch: CharacterRecord, h: ActionContext) => n(ch.cash) + n(ch.bank) >= 250000 || n(h.owned.gang?.treasury) >= 250000,
+  cb_compound:  (ch: CharacterRecord, h: ActionContext) => !!h.owned.estate && !!h.acct?.minted && n(h.acct?.staked) >= 5,
+  cb_overlord:  (ch: CharacterRecord, h: ActionContext) => levelOf(n(ch.respect)) >= 40 && n(h.acct?.kills) >= 1 && n(h.acct?.heists_pulled) >= 1 && n(h.acct?.intel_ops) >= 1,
 };
 
 async function extraSignals(client: Queryable, ch: CharacterRecord) {

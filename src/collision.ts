@@ -1,6 +1,6 @@
 import type { CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE COLLISION — last-known places of people you have met or heard about.
-import { DISCOVERY, levelOf, districtName } from './rules.ts';
+import { DISCOVERY, levelOf, districtName, priceBlock } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 export async function collisionBoard(client: PoolClientLike, ch: CharacterRecord, onlineIds: DomainValue = []) {
@@ -33,5 +33,47 @@ export async function collisionBoard(client: PoolClientLike, ch: CharacterRecord
     byDistrict.set(r.district, group);
   }
   const hotDistricts = [...byDistrict.values()].sort((a: DomainValue, b: DomainValue) => b.count - a.count).slice(0, 6);
-  return { onlineNow: 0, here, nearby, hotDistricts, you };
+
+  const now = Date.now();
+  let convoysRollingHere = 0;
+  let openRetainersHere = 0;
+  let openB2bHere = 0;
+  let recentDistrictChat1h = 0;
+  let freightLandedBlock = 0;
+  let drugDealtBlock = 0;
+  if (ch.loc) {
+    convoysRollingHere = Number((await client.query(
+      "SELECT COUNT(*)::int AS n FROM convoys WHERE status='transit' AND arrives_at > $2 AND (origin=$1 OR destination=$1)",
+      [ch.loc, new Date(now)],
+    )).rows[0]?.n || 0);
+    openRetainersHere = Number((await client.query(
+      "SELECT COUNT(*)::int AS n FROM agent_retainers WHERE status='open' AND target_agent_account IS NULL AND district=$1",
+      [ch.loc],
+    )).rows[0]?.n || 0);
+    openB2bHere = Number((await client.query(
+      "SELECT COUNT(*)::int AS n FROM business_b2b_orders WHERE status='open' AND district=$1",
+      [ch.loc],
+    )).rows[0]?.n || 0);
+    recentDistrictChat1h = Number((await client.query(
+      'SELECT COUNT(*)::int AS n FROM chat_messages WHERE channel=$1 AND at > $2',
+      [`district:${ch.loc}`, new Date(now - 3600 * 1000)],
+    )).rows[0]?.n || 0);
+    const pulseRow = (await client.query(
+      'SELECT freight_landed, drug_dealt FROM district_pulse WHERE district=$1 AND price_block=$2',
+      [ch.loc, priceBlock(now)],
+    )).rows[0];
+    freightLandedBlock = Number(pulseRow?.freight_landed || 0);
+    drugDealtBlock = Number(pulseRow?.drug_dealt || 0);
+  }
+  const districtPulse = {
+    district: ch.loc || null,
+    convoysRollingHere,
+    openRetainersHere,
+    openB2bHere,
+    recentDistrictChat1h,
+    freightLandedBlock,
+    drugDealtBlock,
+  };
+
+  return { onlineNow: 0, here, nearby, hotDistricts, you, districtPulse };
 }

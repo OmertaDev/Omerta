@@ -245,6 +245,72 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
 
   await client.query('DELETE FROM character_tactical_state WHERE actor_id=$1', [String(victim.id)]);
   await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
+  await client.query('DELETE FROM bounty_immunities WHERE target_character=$1 OR poster_key=$1', [victim.id]);
+
+  // Wave 8 §10.4 death disposition: bodyguard_escrow, sabotage_contracts, commission_lobby_pots, street_deed_offers, war_book_bets.
+  const bgOwn = (await client.query('SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE', [victim.id])).rows[0];
+  if (bgOwn) {
+    const bAmt = Math.max(0, Math.floor(Number(bgOwn.bonus || 0)));
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [victim.id]);
+    if (bAmt > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: victim.id });
+  }
+  const bgGuarding = (await client.query(
+    'SELECT principal_id, bonus FROM bodyguard_escrow WHERE guard_id=$1 ORDER BY principal_id FOR UPDATE',
+    [victim.id],
+  )).rows;
+  for (const row of bgGuarding) {
+    const bAmt = Math.max(0, Math.floor(Number(row.bonus || 0)));
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [row.principal_id]);
+    if (bAmt <= 0) continue;
+    if (opts.killerCh && row.principal_id === opts.killerCh.id) {
+      opts.killerCh.cash = Number(opts.killerCh.cash) + bAmt;
+      await h.ledger(client, { characterId: opts.killerCh.id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: victim.id });
+    } else {
+      const pRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1', [row.principal_id])).rows[0];
+      if (pRow?.alive) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [pRow.id, bAmt]);
+        await h.ledger(client, { characterId: pRow.id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: victim.id });
+      } else {
+        await h.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: victim.id });
+      }
+    }
+  }
+
+  await client.query("SELECT 1 FROM sabotage_contracts WHERE status='open' AND poster_character=$1 FOR UPDATE", [victim.id]);
+  const sabBurn = Number((await client.query(
+    "SELECT COALESCE(SUM(reward),0) s FROM sabotage_contracts WHERE status='open' AND poster_character=$1",
+    [victim.id],
+  )).rows[0].s);
+  if (sabBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -sabBurn, reason: 'sabotage:death', counterparty: victim.id });
+  await client.query("UPDATE sabotage_contracts SET status='dead' WHERE status='open' AND poster_character=$1", [victim.id]);
+
+  await client.query("SELECT 1 FROM commission_lobby_pots WHERE status='open' AND funder_character=$1 FOR UPDATE", [victim.id]);
+  const lobBurn = Number((await client.query(
+    "SELECT COALESCE(SUM(amount),0) s FROM commission_lobby_pots WHERE status='open' AND funder_character=$1",
+    [victim.id],
+  )).rows[0].s);
+  if (lobBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -lobBurn, reason: 'lobby:death', counterparty: victim.id });
+  await client.query("UPDATE commission_lobby_pots SET status='dead' WHERE status='open' AND funder_character=$1", [victim.id]);
+
+  await client.query("SELECT 1 FROM street_deed_offers WHERE status='open' AND buyer_character=$1 FOR UPDATE", [victim.id]);
+  const doBurn = Number((await client.query(
+    "SELECT COALESCE(SUM(amount),0) s FROM street_deed_offers WHERE status='open' AND buyer_character=$1",
+    [victim.id],
+  )).rows[0].s);
+  if (doBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -doBurn, reason: 'deed:offer:death', counterparty: victim.id });
+  await client.query("UPDATE street_deed_offers SET status='dead' WHERE status='open' AND buyer_character=$1", [victim.id]);
+
+  const wbRows = (await client.query(
+    `SELECT b.id, b.amount FROM war_book_bets b
+       JOIN war_book_pools p ON p.id = b.pool_id
+      WHERE b.character_id=$1 AND p.status='open' FOR UPDATE OF b`,
+    [victim.id],
+  )).rows;
+  const wbBurn = wbRows.reduce((acc: number, r: DomainValue) => acc + Math.max(0, Math.floor(Number(r.amount || 0))), 0);
+  if (wbBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -wbBurn, reason: 'war_book:death', counterparty: victim.id });
+  for (const r of wbRows) {
+    await client.query('DELETE FROM war_book_bets WHERE id=$1', [r.id]);
+  }
 
   if (heirloomCarId) {
     await client.query('DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain AND id<>$2', [victim.id, heirloomCarId]);

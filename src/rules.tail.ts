@@ -147,8 +147,37 @@ export const assetEnergyCap=(ids: DomainValue=[])=>ids.reduce((a: DomainValue,id
 export const assetStat=(ids: DomainValue=[],st: DomainValue)=>ids.reduce((a: DomainValue,id: DomainValue)=>{const it: DomainValue=assetOf(id);return a+(it?.stat===st?it.boost:0);},0);
 export const assetsValue=(ids: DomainValue=[])=>ids.reduce((a: DomainValue,id: DomainValue)=>a+(assetOf(id)?.price||0),0);
 export const gearStat=(ids: DomainValue=[],st: DomainValue)=>ids.reduce((a: DomainValue,id: DomainValue)=>{const g: DomainValue=gearOf(id);return a+(g?.stat===st?g.boost:0);},0);
+export const activeGearOf = (ownedIds: DomainValue = [], rawLoadout: DomainValue = null, maxSlots = 3): string[] => {
+  const owned = Array.isArray(ownedIds) ? ownedIds.map(String) : [];
+  if (!owned.length) return [];
+  const ownedSet = new Set(owned);
+  if (rawLoadout != null) {
+    let parsed: DomainValue = null;
+    if (Array.isArray(rawLoadout)) parsed = rawLoadout;
+    else if (typeof rawLoadout === 'string' && rawLoadout.trim().startsWith('[')) {
+      try { parsed = JSON.parse(rawLoadout); } catch { parsed = null; }
+    }
+    if (Array.isArray(parsed)) {
+      const out: string[] = [];
+      for (const raw of parsed) {
+        const id = String(raw || '');
+        if (ownedSet.has(id) && !out.includes(id)) out.push(id);
+        if (out.length >= maxSlots) break;
+      }
+      return out;
+    }
+  }
+  return [...new Set(owned)]
+    .sort((a, b) => Number(gearOf(b)?.boost || 0) - Number(gearOf(a)?.boost || 0) || a.localeCompare(b))
+    .slice(0, maxSlots);
+};
+export const gunConcealOf = (gunId: DomainValue): number | null => {
+  if (!gunId) return null;
+  const g = GUNS.find((x: DomainValue) => x.id === gunId);
+  return g && Number.isFinite(Number(g.cc)) ? Number(g.cc) : null;
+};
 export const cargoCapacity=(ids: DomainValue=[])=>10+ids.reduce((a: DomainValue,id: DomainValue)=>a+(assetOf(id)?.cargo||0),0);
-export const effStat=(base: DomainValue,st: DomainValue,assetIds: DomainValue=[],gearIds: DomainValue=[])=>base+gearStat(gearIds,st)+assetStat(assetIds,st);
+export const effStat=(base: DomainValue,st: DomainValue,assetIds: DomainValue=[],gearIds: DomainValue=[])=>base+gearStat(activeGearOf(gearIds, null, 3),st)+assetStat(assetIds,st);
 
 export function rollStats(rng = Math.random) {
   const min = CONSTANTS.CREATE_STAT_MIN;
@@ -437,7 +466,7 @@ export const M3: DomainValue = {
 
   NPC_DEF_PER_LVL: 0.005, NPC_MAX_SUCCESS: 0.60, NPC_MIN_SUCCESS: 0.02,
   SAFEHOUSE_COST: 25000, SAFEHOUSE_MS: 4 * 3600 * 1000, FIRE_HEAT: 20, WAR_KILL_POINTS: 3,
-  BODYGUARD_MIN_PRICE: 10000, BODYGUARD_MS: 24 * 3600 * 1000, BODYGUARD_HOSP_MS: 4 * 3600 * 1000,
+  BODYGUARD_MIN_PRICE: 10000, BODYGUARD_MS: 24 * 3600 * 1000, BODYGUARD_HOSP_MS: 20 * 60 * 1000,
   CASH_LOOT_RATE: 0.25,
   OMR_LOOT_IDLE: 0.50, OMR_LOOT_COMMITTED: 0.20,
   LOOT_MIN_LVL: 10,
@@ -1039,6 +1068,12 @@ export const SKILLS = {
   MEMORY_MAX: 3, PRESTIGE_PER_SLOT: 8, PRESTIGE_PER_POINT: 10, PRESTIGE_POINT_MAX: 3,
 };
 export const activeOf = (id: DomainValue) => SKILLS.ACTIVES.find((a: DomainValue) => a.id === id) || null;
+export const tier2ActivesList = [
+  { id: 'field_stitch', req: 'doctors_friend', name: 'Field Stitch', desc: 'Restores 50% of max Energy and patches +25 HP on a 4-hour tactical clock.' },
+  { id: 'calm_nerves',  req: 'fence_network',  name: 'Cool the Room', desc: 'Restores 50% of max Nerve and sheds 8 street Heat on a 4-hour tactical clock.' },
+  { id: 'slip_clutch',  req: 'getaway',        name: 'Slip the Clutch', desc: 'Halves remaining Solo Score & Crew Heist cooldowns on a 4-hour tactical clock.' },
+];
+export const tier2ActiveOf = (id: DomainValue) => tier2ActivesList.find((a: DomainValue) => a.id === id) || null;
 export const skillOf = (id: DomainValue) => SKILLS.TREE.find((s: DomainValue) => s.id === id) || null;
 const hasSkillId = (owned: OwnedState, id: DomainValue) => (owned?.has ? owned.has(id) : (owned || []).includes(id));
 export const grandmasteriesFor = (owned: OwnedState) => SKILLS.GRANDMASTERIES.filter((g: DomainValue) => g.reqs.every((r: DomainValue) => hasSkillId(owned, r)));
@@ -2151,10 +2186,10 @@ export const SECRETS: DomainValue = {
   EXTORT_WINDOW_MS: 24 * 3600e3, // pay the hush or it blows
   MAX_HELD: 5,                 // a spy's pocketbook only holds so much
   KINDS: {
-    launderer: { name: 'The Wash Records',  hushCap: 250000, exposeHeat: 25 },
-    killer:    { name: 'The Bodies',        hushCap: 200000, exposeHeat: 20 },
-    cook:      { name: 'The Kitchen Books', hushCap: 150000, exposeHeat: 20 },
-    moneybags: { name: 'The Second Ledger', hushCap: 100000, exposeHeat: 12 },
+    launderer: { name: 'The Wash Records',  hushCap: 250000, exposeHeat: 600 },
+    killer:    { name: 'The Bodies',        hushCap: 200000, exposeHeat: 500 },
+    cook:      { name: 'The Kitchen Books', hushCap: 150000, exposeHeat: 500 },
+    moneybags: { name: 'The Second Ledger', hushCap: 100000, exposeHeat: 350 },
   },
   MONEYBAGS_MIN: 500000,       // the bank floor that makes a second ledger worth keeping
   DEMAND_MIN: 100,             // hush floor — the 2% take never nets the holder ≤ 0 (BODYGUARD_MIN_PRICE precedent)
@@ -2883,6 +2918,14 @@ export const CAREER = {
       { id: 'dn_monument',name: 'Put your name in stone',   cash: 20000, how: 'Contribute to the Megaproject — The City. The plaque is forever.', tab: 'city' },
       { id: 'dn_champ',   name: 'Take a crown',             cash: 20000, how: '10 boxing wins, 10 race wins, or 5 duel wins — any champion’s record.', tab: 'boxing' },
       { id: 'dn_name',    name: 'Become a level-40 name',   cash: 20000, how: 'Level 40. The city knows who you are.', tab: 'streets' },
+    ] },
+    { id: 'commission_boss', name: 'Commission Boss', capstone: 100000, tasks: [
+      { id: 'cb_chair',     name: 'Command a family table',     cash: 35000, how: 'Lead a family as Boss or Underboss — The Family.', tab: 'family' },
+      { id: 'cb_cartel',    name: 'Half-million cartel ledger', cash: 35000, how: 'Cross $500,000 combined contraband smuggled, product moved, or tycoon earnings.', tab: 'port' },
+      { id: 'cb_syndicate', name: 'Master five trades',         cash: 35000, how: 'School five underworld trades and push any trade to Level 35+ — The Trades.', tab: 'life' },
+      { id: 'cb_warchest',  name: 'Build a $250,000 war chest', cash: 35000, how: 'Hold $250,000 in personal cash/bank or your family treasury.', tab: 'streets' },
+      { id: 'cb_compound',  name: 'Anchor the bloodline',       cash: 35000, how: 'Hold an Estate deed, a minted bloodline, and at least 5 staked $OMR.', tab: 'estate' },
+      { id: 'cb_overlord',  name: 'Full-spectrum syndicate',    cash: 35000, how: 'Reach Level 40+ with a confirmed kill, a crew score, and a wire op on your record.', tab: 'city' },
     ] },
   ],
 };

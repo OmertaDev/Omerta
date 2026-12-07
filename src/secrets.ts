@@ -1,8 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // ═══ BLACKMAIL & SECRETS (founder pick #7 — omerta-secrets-collection-design.md, Drop A) ═══
 import crypto from 'node:crypto';
-import { GameError, bus, notify } from './game.ts';
-import { SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, safeHoused, usd , coolLeft, coolWait } from './rules.ts';
+import { GameError, bus, notify, npcTier } from './game.ts';
+import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, safeHoused, usd , coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { requireKnownPlayer } from './playerintel.ts';
 
@@ -127,12 +127,52 @@ export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secre
   if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
   if (s.target_account !== mark.account_id) throw new GameError('wrong_mark', "That dirt isn't on them.");
   const k = secretKindOf(s.kind);
+  if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
   mark.heat_exposure = Number(mark.heat_exposure || 0) + k.exposeHeat;
+  mark.heat = Math.min(100, Number(mark.heat || 0) + 20);
+  await client.query(
+    'UPDATE businesses SET scrutiny = CASE WHEN COALESCE(scrutiny, 0) + 15 > 100 THEN 100 ELSE COALESCE(scrutiny, 0) + 15 END WHERE character_id = $1',
+    [mark.id],
+  );
+  let indicted = false;
+  if (Number(mark.heat_exposure) >= LAW.INDICT_AT && !mark.indicted_at) {
+    mark.indicted_at = new Date();
+    indicted = true;
+    await notify(client, mark.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
+  }
   await client.query('DELETE FROM secrets WHERE id=$1', [secretId]);
   await notify(client, mark.id, 'exposed', { kind: k.name, by: 'the wire' }); // the holder stays unnamed — the feed tells the story
   bus.emit('streets', { type: 'exposed', on: mark.name, kind: k.name });
   await h.track(client, ch.account_id, 'secret_exposed', { kind: s.kind });
-  return { ok: true, kind: k.name, exposeHeat: k.exposeHeat };
+  return { ok: true, kind: k.name, exposeHeat: k.exposeHeat, ...(indicted ? { indicted: true } : {}) };
+}
+
+export async function sellSecretToBroker(ch: CharacterRecord, secretId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const id = String(typeof secretId === 'object' && secretId !== null ? (secretId.secretId ?? secretId.id ?? '') : (secretId ?? '')).trim();
+  const s = (await client.query(
+    'SELECT * FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now() FOR UPDATE',
+    [id, ch.id],
+  )).rows[0];
+  if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
+  if (s.extort_deadline) {
+    throw new GameError('pending', 'The demand is already on their table — you cannot broker active extortion.');
+  }
+  const k = secretKindOf(s.kind);
+  if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
+  const fixerTier = npcTier(h, 'fixer');
+  const pay = Math.floor(Number(k.hushCap || 0) * (0.25 + 0.05 * fixerTier));
+  await client.query('DELETE FROM secrets WHERE id=$1', [s.id]);
+  ch.cash = Number(ch.cash) + pay;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'secret:broker' });
+  return {
+    ok: true,
+    op: 'secret_broker',
+    secretId: s.id,
+    kind: k.name,
+    on: s.target_name,
+    fixerTier,
+    pay,
+  };
 }
 
 export async function secretsBoard(ch: CharacterRecord, client: Queryable) {
@@ -177,8 +217,20 @@ export async function sweepSecrets(pool: DbPool) {
       if (!row || !row.extort_deadline || new Date(row.extort_deadline) > new Date()) { await client.query('ROLLBACK'); continue; }
       const k = secretKindOf(row.kind);
       if (mark && k) {
-        await client.query('UPDATE characters SET heat_exposure=$2 WHERE id=$1',
-          [mark.id, Number(mark.heat_exposure || 0) + k.exposeHeat]);
+        const nextExposure = Number(mark.heat_exposure || 0) + k.exposeHeat;
+        const nextHeat = Math.min(100, Number(mark.heat || 0) + 20);
+        const newlyIndicted = nextExposure >= LAW.INDICT_AT && !mark.indicted_at;
+        await client.query(
+          'UPDATE characters SET heat_exposure=$2, heat=$3, indicted_at=COALESCE(indicted_at, $4) WHERE id=$1',
+          [mark.id, nextExposure, nextHeat, newlyIndicted ? new Date() : null],
+        );
+        await client.query(
+          'UPDATE businesses SET scrutiny = CASE WHEN COALESCE(scrutiny, 0) + 15 > 100 THEN 100 ELSE COALESCE(scrutiny, 0) + 15 END WHERE character_id = $1',
+          [mark.id],
+        );
+        if (newlyIndicted) {
+          await notify(client, mark.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
+        }
         await notify(client, mark.id, 'exposed', { kind: k.name, by: 'the wire' });
         bus.emit('streets', { type: 'exposed', on: mark.name, kind: k.name });
       }

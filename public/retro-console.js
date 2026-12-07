@@ -20,8 +20,8 @@
       map: 'city', city: 'city', world: 'city', deeds: 'city', desk: 'city', fieldwork: 'city', den: 'city', speakeasy: 'city', boxing: 'city', races: 'city', stable: 'city', deck: 'city', guide: 'city',
     };
     const TAB_UNLOCK_LEVELS = {
-      deeds: 5, law: 5, wire: 8, port: 10, world: 10, desk: 10,
-      empire: 15, business: 15, speakeasy: 15, estate: 15, portfolio: 20, deck: 20,
+      portfolio: 1, empire: 3, law: 5, port: 10, world: 10, desk: 10,
+      business: 12, deeds: 15, wire: 18, deck: 20, speakeasy: 26, estate: 30,
     };
     const RACK_CHANNELS = [
       ['retro-street-wire', 'CH-01 // STREET WIRE'],
@@ -343,8 +343,9 @@
         const key = document.createElement('button');
         key.type = 'button';
         key.className = 'retro-atlas-district';
-        key.textContent = d.name;
+        key.textContent = (d.isHere ? '● ' : '') + d.name + (d.flashpoint ? ' ⚡' : '');
         key.dataset.atlasDistrict = d.id;
+        if (d.isHere) key.dataset.atlasHere = 'true';
         key.addEventListener('click', () => {
           target.focus();
           target.scrollIntoView({block:'nearest'});
@@ -859,8 +860,9 @@
         + '<div><dt>Your convoy</dt><dd data-score-convoy></dd></div>'
         + '</dl><nav aria-label="Score sections"></nav>';
       const job=heists?.mine, cargo=convoys?.mine;
+      const scoreCd = Math.max(Number(me?.heistSeconds) || 0, Number(me?.crewHeistSeconds) || 0);
       panel.querySelector('[data-score-solo]').textContent=Number.isFinite(me?.heistSeconds)
-        ?me.heistSeconds>0?'On cooldown':'No cooldown':'Unavailable';
+        ?scoreCd>0?'On cooldown':'No cooldown':'Unavailable';
       panel.querySelector('[data-score-crew]').textContent=job
         ?job.expired?'Plan expired':job.crewReady?'Crew ready':job.crewNeeded>0
           ?job.crewNeeded+' crew seat'+(job.crewNeeded===1?'':'s')+' open':'Crew not ready'

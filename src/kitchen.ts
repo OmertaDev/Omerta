@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bumpFamilyTask, skillMult, trunkCap, bumpMastery, masteryFx } from './game.ts';
 import {
   DRUGS, KITCHENS, TRADE_RANKS, CONSTANTS, M4, COMMISSION, SKILLS, KITCHEN,
-  drugOf, kitchenOf, tradeRankIdx, cityEventOf, dayOf,
+  drugOf, kitchenOf, tradeRankIdx, cityEventOf, dayOf, priceBlock,
   makingsPriceOf, demandOf, effStat, crewWageOwed, crewRehireDebt, crewCold, HONOR,
   labModuleCost, kingpinRankOf, seasonModOf, pathFx, pathAdd , jailed, safeHoused, usd, art,
   REGIMEN, disciplineLvlOf, PACING } from './rules.ts';
@@ -158,9 +158,25 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
   const cornerPremium = rankIdx === 0 ? (CONSTANTS.KITCHEN_ONRAMP_BONUS || 0) : 0;
   const ordDealMult = (await activeOrdinance(client))?.dealMult || 1;
+  const blk = priceBlock();
+  const priorDealt = Number((await client.query(
+    'SELECT drug_dealt FROM district_pulse WHERE district=$1 AND price_block=$2',
+    [ch.loc, blk],
+  )).rows[0]?.drug_dealt || 0);
+  const satActive = priorDealt >= 150 || (priorDealt >= 50 && Number(ch.trade_rep || 0) > 0);
+  const saturationMult = !satActive
+    ? 1
+    : Math.max(0.85, 1 - 0.15 * Math.min(1, (priorDealt - 40) / 160));
   const unit = d.base * demandOf(drugId, ch.loc) * Number(s.quality || 1) * (ev.drugDemand || 1)
-    * (1 + TRADE_RANKS[rankIdx].bonus) * (1 + cornerPremium) * ordDealMult;
+    * (1 + TRADE_RANKS[rankIdx].bonus) * (1 + cornerPremium) * ordDealMult * saturationMult;
   const gross = Math.floor(unit * n);
+  await client.query(
+    `INSERT INTO district_pulse (district, price_block, drug_dealt, updated_at)
+     VALUES ($1, $2, $3, now())
+     ON CONFLICT (district, price_block)
+     DO UPDATE SET drug_dealt = district_pulse.drug_dealt + EXCLUDED.drug_dealt, updated_at = now()`,
+    [ch.loc, blk, n],
+  );
   const fee = Math.ceil(gross * 0.01), tax = Math.ceil(gross * 0.01);
   const net = gross - fee - tax;
   const heatGain = d.heat * n * 0.1 * (ev.drugHeat || 1) * pathFx(ch, 'dealHeat') * pl.heatMult; // PATHS v2 (kitchen keeps its exact 0.75)
@@ -181,6 +197,7 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   return { ok: true, op: 'deal', drug: drugId, name: d.name, units: n, earned: net, heat: Math.round(heatGain * 10) / 10,
     play: pl.id, nerve: nerveCost, cooldownMs: PACING.STREET_ACTION_CD_MS,
     cornerPremium: cornerPremium > 0,
+    ...(saturationMult < 1 ? { cornerSaturationMult: Math.round(saturationMult * 1000) / 1000 } : {}),
     tradeRank: tradeRankIdx(Number(ch.trade_rep)) };
 }
 

@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ═══ FIVE PILLARS #4 — UNDERWORLD CAMPAIGNS (RuneScape quests × Fable choices) ═══
-import { GameError, bumpStanding } from './game.ts';
-import { CAMPAIGNS, campaignOf, CAMPAIGN_MIN_STANDING } from './rules.ts';
+import { GameError, bumpStanding, gainRespect } from './game.ts';
+import { CAMPAIGNS, campaignOf, CAMPAIGN_MIN_STANDING, levelOf } from './rules.ts';
 import { bumpHonor } from './honor.ts';
 
 const stepOf = (c: DomainValue, i: DomainValue) => c.steps[i] || null;
@@ -58,10 +58,12 @@ export async function claimCampaign(ch: CharacterRecord, campaignId: DomainValue
     ch.cash = Number(ch.cash) + cash;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'campaign:reward', counterparty: c.npc });
   }
+  const respect = 25 * levelOf(Number(ch.respect || 0));
+  gainRespect(h, ch, respect);
   const hit = c.reward.honor ? await bumpHonor(client, ch, c.reward.honor) : null;
   if (c.reward.standing) await bumpStanding(client, h, ch, c.npc, c.reward.standing, { business: false });
   if (c.reward.title) ch.title = c.reward.title;
-  return { ok: true, campaign: c.name, cash, honor: hit ? hit.applied : 0,
+  return { ok: true, campaign: c.name, cash, respect, honor: hit ? hit.applied : 0,
     honorNow: hit ? hit.honor : Number(ch.honor || 0), honorAsked: c.reward.honor || 0,
     standing: c.reward.standing || 0, title: c.reward.title || null };
 }

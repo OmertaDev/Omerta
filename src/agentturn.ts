@@ -17,7 +17,7 @@ import { careerBoard } from './career.ts';
 import { exploreBoard } from './explore.ts';
 import { crimeRequiresMinigame } from './crime-minigame.ts';
 import { REQUIRED_PUZZLE_MISSIONS } from './task-puzzle-jobs.ts';
-import { manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
+import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
 
 const RANKING = Object.freeze({
   method: 'cash_equivalent', cashUnit: 'dollars', respectCashValue: 25,
@@ -1094,7 +1094,11 @@ async function progressionActions(
   if (Number(ch.flashpoint_claimed_slot || 0) < fp.slot) {
     const lvl = levelOf(Number(ch.respect));
     const surgeCash = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
-    const workedWindow = Boolean(ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+    const workedWindow = Boolean(
+      ch.street_action_at
+      && (Number(ch.crime_puzzle_revision || 0) > 0 || Number(ch.trade_rep || 0) > 0)
+      && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt),
+    );
     if (ch.loc === fp.districtId && workedWindow) {
       out.push(valued({
         id: 'flashpoint:claim', kind: 'flashpoint_claim', label: `Claim ${fp.title} Flashpoint surge`,
@@ -1180,6 +1184,37 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         }, { cash: net, respect: 1.5, confidence: 0.95, basis: 'Claims an escrowed outrider escort bounty on a departing convoy in your district.' }));
       }
     }
+    const myConcBids = (await db.query(
+      `SELECT b.concession_id, b.amount, m.settled_at, m.closes_at
+         FROM cash_auction_bids b
+         LEFT JOIN municipal_concessions m ON m.id = b.concession_id
+        WHERE b.account_id = $1`,
+      [ch.account_id],
+    )).rows;
+    let refundable = 0;
+    const nowMs = Date.now();
+    for (const mb of myConcBids) {
+      const settledOrClosed = Boolean(mb.settled_at) || Boolean(mb.closes_at && new Date(mb.closes_at).getTime() <= nowMs);
+      if (settledOrClosed) {
+        refundable += Math.floor(Number(mb.amount || 0));
+        continue;
+      }
+      const topBid = (await db.query(
+        'SELECT account_id FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC LIMIT 1',
+        [mb.concession_id],
+      )).rows[0];
+      if (topBid && topBid.account_id !== ch.account_id) {
+        refundable += Math.floor(Number(mb.amount || 0));
+      }
+    }
+    if (refundable > 0) {
+      out.push(valued({
+        id: 'concession:refund', kind: 'empire_growth', label: `Claim $${refundable} outbid charter refund`,
+        method: 'POST', path: '/v1/concessions/claim-refund', body: {}, executable: true,
+        cost: {}, reward: { cash: { gross: refundable, net: refundable } }, risk: { level: 'none' },
+      }, { cash: refundable, confidence: 1,
+        basis: 'Recovers outbid or settled municipal concession escrow directly into pocket cash.' }));
+    }
     const conc = (await db.query(
       `SELECT id, kind, winning_bid, holder_account FROM municipal_concessions
         WHERE district=$1 AND closes_at > now() AND settled_at IS NULL
@@ -1188,14 +1223,26 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     )).rows[0];
     const rsv = Number(policy?.cashReserve || POLICY.cashReserve);
     if (conc && conc.holder_account !== ch.account_id && levelOf(Number(ch.respect)) >= 15) {
-      const minNext = Number(conc.winning_bid || 0) > 0 ? Math.ceil(Number(conc.winning_bid) * 1.1) : 25000;
-      if (minNext <= 150000 && Number(ch.cash) - minNext >= rsv + 50000) {
-        out.push(valued({
-          id: `concession:bid:${conc.id}`, kind: 'empire_growth', label: `Bid $${minNext} on ${conc.kind.replace(/_/g, ' ')} charter`,
-          method: 'POST', path: `/v1/concessions/${conc.id}/bid`, body: { amount: minNext }, executable: true,
-          cost: { cash: minNext }, reward: { districtCharter: conc.kind }, risk: { level: 'low' },
-        }, { cash: -Math.round(minNext * 0.15), respect: 4, confidence: 0.8,
-          basis: 'Places a bounded surplus-cash bid on an open weekly district municipal concession charter.' }));
+      const top = (await db.query(
+        'SELECT account_id, amount FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC LIMIT 1',
+        [conc.id],
+      )).rows[0] || null;
+      if (top?.account_id !== ch.account_id) {
+        const myPrior = (await db.query(
+          'SELECT amount FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2',
+          [conc.id, ch.account_id],
+        )).rows[0] || null;
+        const cat = MUNICIPAL_CONCESSIONS.find((x: DomainValue) => x.kind === conc.kind);
+        const minNext = top ? Math.floor(Number(top.amount)) + CONCESSION_MIN_RAISE : (cat?.minBid || 100000);
+        const delta = minNext - Math.floor(Number(myPrior?.amount || 0));
+        if (minNext <= 250000 && delta > 0 && Number(ch.cash) - delta >= rsv + 50000) {
+          out.push(valued({
+            id: `concession:bid:${conc.id}`, kind: 'empire_growth', label: `Bid $${minNext} on ${conc.kind.replace(/_/g, ' ')} charter`,
+            method: 'POST', path: `/v1/concessions/${conc.id}/bid`, body: { amount: minNext }, executable: true,
+            cost: { cash: delta }, reward: { districtCharter: conc.kind }, risk: { level: 'low' },
+          }, { cash: -Math.round(delta * 0.15), respect: 4, confidence: 0.8,
+            basis: 'Places a bounded surplus-cash bid on an open weekly district municipal concession charter.' }));
+        }
       }
     }
   }
@@ -1220,10 +1267,12 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     const retainers = (await db.query(
       `SELECT id, employer_name, duty, district, reward
          FROM agent_retainers
-        WHERE status = 'open' AND employer_account <> $1
+        WHERE status = 'open'
+          AND employer_account <> $1
+          AND (target_agent_account IS NULL OR target_agent_account = $1 OR created_at <= $2)
         ORDER BY reward DESC, created_at ASC
         LIMIT 3`,
-      [ch.account_id],
+      [ch.account_id, new Date(Date.now() - 30 * 60 * 1000)],
     )).rows;
     for (const r of retainers) {
       const reward = Number(r.reward || 0);

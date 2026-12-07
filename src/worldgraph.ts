@@ -4,14 +4,28 @@ import crypto from 'node:crypto';
 import { GameError } from './game.ts';
 import { levelOf } from './rules.ts';
 import { inventoryBoard, grantMaterial, consumeMaterial, mintItem } from './items.ts';
+import { unclaimedCityIntelCountOf } from './syndicate.ts';
 
 export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   'material:salvaged_steel': { title: 'Salvaged Steel', description: 'Recovered chassis steel from stripped iron.' },
   'material:hardened_steel': { title: 'Hardened Steel', description: 'Heat-treated steel stock from the Foundry.' },
+  'mat:scrap_steel': { title: 'Scrap Steel', description: 'Salvaged structural steel plates from waterfront and foundry yards.' },
+  'mat:wire': { title: 'Copper Wire', description: 'Insulated copper wiring stripped from switchboards and cargo rigs.' },
+  'mat:salvage_parts': { title: 'Salvage Parts', description: 'Machined gears, linkages, and fittings recovered from industrial scrap.' },
   'item:precision_lock_tool': {
     title: 'Precision Lock Tool',
     description: 'Balanced tension wrench and feeler picks for sealed lockboxes.',
     characterAssignable: true,
+  },
+  'item:quiet_pier_manifest': {
+    title: 'Quiet Pier Manifest',
+    description: 'Forged dockmaster clearance sheet for quiet pier operations.',
+    characterAssignable: true,
+  },
+  'item:chassis_armor_kit': {
+    title: 'Chassis Armor Kit',
+    description: 'Reinforced steel plating kit to restore a damaged garage car.',
+    characterAssignable: false,
   },
   'item:belladonna_artifact': {
     title: 'Belladonna Keepsake',
@@ -21,6 +35,36 @@ export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   'item:neighborhood_notebook': {
     title: 'Neighborhood Notebook',
     description: "A worn notebook with Elena's correction tucked inside.",
+    characterAssignable: false,
+  },
+  'item:district_docks_keepsake': {
+    title: 'Docks Harbor Ledger',
+    description: 'Salt-stained manifest keepsake preserved from the Docks case.',
+    characterAssignable: false,
+  },
+  'item:district_neon_keepsake': {
+    title: 'Neon Mile Marquee Token',
+    description: 'Brass checkroom token preserved from the Neon Mile investigation.',
+    characterAssignable: false,
+  },
+  'item:district_foundry_keepsake': {
+    title: 'Foundry Assay Stamp',
+    description: 'Heavy iron assay die preserved from the Foundry case.',
+    characterAssignable: false,
+  },
+  'item:district_brick_keepsake': {
+    title: 'Brick Ward Tenement Key',
+    description: 'Worn skeleton key preserved from the Brick Ward inquiry.',
+    characterAssignable: false,
+  },
+  'item:district_canal_keepsake': {
+    title: 'Canal Lockhouse Brass Seal',
+    description: 'Stamped lockhouse wax seal preserved from the Canal case.',
+    characterAssignable: false,
+  },
+  'item:district_cathedral_keepsake': {
+    title: 'Cathedral Vestry Medallion',
+    description: 'Tarnished vestry medallion preserved from the Cathedral Heights inquiry.',
     characterAssignable: false,
   },
 });
@@ -46,7 +90,85 @@ export const RECIPES = Object.freeze([
     inputs: [{ templateId: 'material:salvaged_steel', title: 'Salvaged Steel', quantity: 2 }],
     outputs: [{ templateId: 'item:precision_lock_tool', title: 'Precision Lock Tool', quantity: 1 }],
   },
+  {
+    id: 'recipe:scrap_lock_tool',
+    title: 'Assemble Scrap Lock Tool',
+    description: 'Shape scrap steel and copper wire into a precision lock tool at the Foundry bench.',
+    kind: 'craft',
+    district: 'foundry',
+    cashCost: 300,
+    inputs: [
+      { templateId: 'mat:scrap_steel', title: 'Scrap Steel', quantity: 2 },
+      { templateId: 'mat:wire', title: 'Copper Wire', quantity: 1 },
+    ],
+    outputs: [{ templateId: 'item:precision_lock_tool', title: 'Precision Lock Tool', quantity: 1 }],
+  },
+  {
+    id: 'recipe:chassis_armor_kit',
+    title: 'Weld Chassis Armor Kit',
+    description: 'Rivet scrap steel and salvage parts into a reinforced chassis repair kit.',
+    kind: 'craft',
+    district: 'foundry',
+    cashCost: 500,
+    inputs: [
+      { templateId: 'mat:scrap_steel', title: 'Scrap Steel', quantity: 2 },
+      { templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 1 },
+    ],
+    outputs: [{ templateId: 'item:chassis_armor_kit', title: 'Chassis Armor Kit', quantity: 1 }],
+  },
+  {
+    id: 'recipe:quiet_pier_manifest',
+    title: 'Draft Quiet Pier Manifest',
+    description: 'Wire a dockside stamp rig and salvage fittings into a clean pier clearance manifest.',
+    kind: 'craft',
+    district: 'docks',
+    cashCost: 400,
+    inputs: [
+      { templateId: 'mat:wire', title: 'Copper Wire', quantity: 1 },
+      { templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 1 },
+    ],
+    outputs: [{ templateId: 'item:quiet_pier_manifest', title: 'Quiet Pier Manifest', quantity: 1 }],
+  },
 ]);
+
+function districtStoryGraph(district: string, title: string, leadTitle: string, closeTitle: string) {
+  const leadId = `mystery:district-${district}-lead`;
+  const closeId = `mystery:district-${district}-close`;
+  return {
+    id: `district-${district}-story`,
+    version: 1,
+    season: 'core',
+    title,
+    description: `Investigate the ${district} district case file, verify the local evidence, and preserve a keepsake.`,
+    nodes: [
+      {
+        id: leadId,
+        type: 'mystery_step',
+        visibility: 'public',
+        district,
+        minLevel: 10,
+        interactionId: `district_${district}_lead`,
+        title: leadTitle,
+        description: `Open the ${district} street inquiry and gather first-hand witness notes.`,
+        requires: [],
+        discovers: [closeId],
+      },
+      {
+        id: closeId,
+        type: 'mystery_step',
+        visibility: 'discovered',
+        district,
+        minLevel: 10,
+        interactionId: `district_${district}_close`,
+        terminal: true,
+        title: closeTitle,
+        description: `Corroborate the ${district} evidence and seal the district case record.`,
+        requires: [leadId],
+        discovers: [],
+      },
+    ],
+  };
+}
 
 export const MYSTERY_GRAPHS: DomainValue = Object.freeze({
   'belladonna-demo': {
@@ -169,6 +291,12 @@ export const MYSTERY_GRAPHS: DomainValue = Object.freeze({
       },
     ],
   },
+  'district-docks-story': districtStoryGraph('docks', 'Tidewater Ledger', 'Canvas the Pier Sheds', 'Seal the Harbor Ledger'),
+  'district-neon-story': districtStoryGraph('neon', 'After-Hours Marquee', 'Check the Backstage Coatroom', 'Archive the Marquee Token'),
+  'district-foundry-story': districtStoryGraph('foundry', 'Cold Pour at Mill Three', 'Inspect the Slag Pit Moulds', 'Recover the Assay Stamp'),
+  'district-brick-story': districtStoryGraph('brick', 'The Fourth-Floor Latch', 'Question the Courtyard Super', 'Preserve the Tenement Key'),
+  'district-canal-story': districtStoryGraph('canal', 'Low Water at Lock Seven', 'Read the Night Sluice Log', 'Claim the Lockhouse Seal'),
+  'district-cathedral-story': districtStoryGraph('cathedral', 'Bells Before Matins', 'Examine the Vestry Register', 'Secure the Vestry Medallion'),
 });
 
 const seg = (v: DomainValue) => encodeURIComponent(String(v));
@@ -428,6 +556,16 @@ export async function completeMysteryNode(client: PoolClientLike, accountId: Dom
   }
   if (node.terminal) {
     await client.query(`UPDATE mystery_instances SET status='completed', completed_at=now() WHERE id=$1`, [inst.id]);
+    const owner = { scope: 'account' as const, id: String(accountId) };
+    if (graph.id === 'belladonna-demo') {
+      await mintItem(client, owner, 'item:belladonna_artifact');
+    } else if (graph.id === 'neighborhood-initiation') {
+      await mintItem(client, owner, 'item:neighborhood_notebook');
+    } else if (typeof graph.id === 'string' && graph.id.startsWith('district-') && graph.id.endsWith('-story')) {
+      const dist = graph.id.slice('district-'.length, -'-story'.length);
+      const keepsakeId = `item:district_${dist}_keepsake`;
+      if (ITEM_TEMPLATES[keepsakeId]) await mintItem(client, owner, keepsakeId);
+    }
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
 }
@@ -480,7 +618,7 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: Doma
   }
   const created: DomainValue[] = [];
   for (const out of recipe.outputs) {
-    if (out.templateId.startsWith('material:')) {
+    if (out.templateId.startsWith('material:') || out.templateId.startsWith('mat:')) {
       await grantMaterial(client, { scope: 'account', id: accountId }, out.templateId, out.quantity);
     } else {
       for (let i = 0; i < out.quantity; i++) {
@@ -489,4 +627,26 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: Doma
     }
   }
   return { ok: true, recipeId, items: created };
+}
+
+export async function cityOpportunitiesBoard(db: Queryable, ch: CharacterRecord, acct: DomainValue, owned: OwnedState) {
+  const accountId = String(ch.account_id || acct?.account_id || '');
+  const rawAccountInv = await inventoryBoard(db, { scope: 'account', id: accountId });
+  const rawCharInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
+  const mysteries = await mysteryCatalogForCharacter(db, accountId, ch);
+  const recipes = recipeCatalogView(ch, owned, rawAccountInv);
+  const unclaimedIntelCount = await unclaimedCityIntelCountOf(db, accountId, ch);
+  const accountInv = decorateInventory(rawAccountInv, { assignable: true });
+  const characterInv = decorateInventory(rawCharInv);
+  return {
+    district: ch.loc,
+    mysteries,
+    recipes,
+    unclaimedIntelCount,
+    inventory: {
+      ...accountInv,
+      account: accountInv,
+      character: characterInv,
+    },
+  };
 }

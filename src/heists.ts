@@ -8,11 +8,16 @@ import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_RAT_BPS, 
          CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, usd, businessOf , coolLeft, coolWait } from './rules.ts';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
+import { wearItemDurability } from './items.ts';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
-const cooling = (ch: DomainValue) => coolLeft(ch.heist_at);
+const cooling = (ch: DomainValue, now = Date.now()) =>
+  !ch?.heist_at ? 0
+    : ch.crew_heist_at ? coolLeft(ch.crew_heist_at, now)
+    : ch.solo_heist_at ? 0
+    : coolLeft(ch.heist_at, now);
 const stale = (row: DomainValue) => Date.now() - new Date(row.created_at).getTime() > HEIST_PLAN_TTL_MS;
 
 async function activeMembership(client: PoolClientLike, characterId: DomainValue) {
@@ -47,7 +52,7 @@ const DEPUTY_TRIGGER_WAIT_MS = 10 * 60 * 1000;
 
 async function syncHeistReadyClock(client: PoolClientLike, heistId: DomainValue, job: DomainValue) {
   const crew = (await client.query(
-    `SELECT c.id AS character_id, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at,
+    `SELECT c.id AS character_id, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, c.crew_heist_at, c.solo_heist_at,
             m.role, m.hired, m.committed_until
        FROM crew_heist_members m
        JOIN characters c ON c.id = m.character_id
@@ -460,6 +465,12 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   }
 
   const doneAt = new Date(Date.now() + M4.HEIST_CD_MS);
+  const stampCrewClock = (m: DomainValue): [Date, Date | null] => {
+    const keepSolo = m.heist_at && m.solo_heist_at && new Date(m.solo_heist_at).getTime() > Date.now()
+      ? new Date(m.solo_heist_at) : null;
+    const nextHeist = keepSolo && keepSolo.getTime() > doneAt.getTime() ? keepSolo : doneAt;
+    return [nextHeist, keepSolo];
+  };
   const setMember = async (id: DomainValue, cols: DomainValue, params: DomainValue) => client.query(`UPDATE characters SET ${cols} WHERE id=$1`, [id, ...params]);
   await client.query("UPDATE crew_heists SET status='done' WHERE id=$1", [heistId]);
   await client.query('DELETE FROM heist_automation WHERE heist_id=$1', [heistId]);
@@ -472,11 +483,14 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     for (const m of crewRows) {
       const isRat = rats.includes(m.id);
       const pay = isRat && share > 0 ? share : 0;
+      const [nextHeist, keepSolo] = stampCrewClock(m);
       if (m.id === ch.id) {
-        ch.heist_at = doneAt; ch.jail_until = jailTo;
+        ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo; ch.jail_until = jailTo;
         if (pay) ch.cash = Number(ch.cash) + pay;
+        await setMember(ch.id, 'crew_heist_at=$2, solo_heist_at=$3', [doneAt, keepSolo]);
       } else {
-        await setMember(m.id, 'cash=$2, jail_until=$3, heist_at=$4', [Number(m.cash) + pay, jailTo, doneAt]);
+        await setMember(m.id, 'cash=$2, jail_until=$3, heist_at=$4, crew_heist_at=$5, solo_heist_at=$6',
+          [Number(m.cash) + pay, jailTo, nextHeist, doneAt, keepSolo]);
         await h.notify(client, m.id, 'heist_blown', { job: job.name });
       }
       if (pay) await h.ledger(client, { characterId: m.id, currency: 'cash', amount: pay, reason: 'heist:crew:rat' });
@@ -492,10 +506,18 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   const standinSeats = members.filter((m: DomainValue) => m.hired && m.committed_until).length;
   const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m: DomainValue) => m.cased).length * HEIST_CASE_STEP + standinSeats * 0.02);
   let lockToolBonus = 0;
+  let lockToolHolder: DomainValue = null;
   for (const m of realCrew) {
     if (await hasActivePrecisionLockTool(client, m.account_id, m.id)) {
       lockToolBonus = 0.08;
+      lockToolHolder = m;
       break;
+    }
+  }
+  if (lockToolBonus > 0 && lockToolHolder) {
+    const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(lockToolHolder.account_id) }, 'item:precision_lock_tool', 25);
+    if (!wornAcct.worn) {
+      await wearItemDurability(client, { scope: 'character', id: String(lockToolHolder.id) }, 'item:precision_lock_tool', 25);
     }
   }
   let crewPactSynergy = false;
@@ -540,16 +562,25 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     const hot = row.fenced && !biz;
     for (const m of crewRows) {
       if (hiredIds.has(m.id)) continue;
+      const [nextHeist, keepSolo] = stampCrewClock(m);
       if (hot) {
         await client.query('UPDATE characters SET heist_loot = heist_loot + $2 WHERE id=$1', [m.id, shares[m.id]]);
-        if (m.id === ch.id) { gainRespect(h, ch, rep); ch.heist_at = doneAt; }
-        else { await setMember(m.id, 'respect=$2, heist_at=$3', [Number(m.respect) + rep, doneAt]);
-          await h.notify(client, m.id, 'heist_score', { job: job.name, hot: shares[m.id] }); }
+        if (m.id === ch.id) {
+          gainRespect(h, ch, rep); ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo;
+          await setMember(ch.id, 'crew_heist_at=$2, solo_heist_at=$3', [doneAt, keepSolo]);
+        } else {
+          await setMember(m.id, 'respect=$2, heist_at=$3, crew_heist_at=$4, solo_heist_at=$5',
+            [Number(m.respect) + rep, nextHeist, doneAt, keepSolo]);
+          await h.notify(client, m.id, 'heist_score', { job: job.name, hot: shares[m.id] });
+        }
       } else {
-        if (m.id === ch.id) { ch.cash = Number(ch.cash) + shares[m.id]; gainRespect(h, ch, rep); ch.heist_at = doneAt; }
-        else {
-          await setMember(m.id, 'cash=$2, respect=$3, heist_at=$4',
-            [Number(m.cash) + shares[m.id], Number(m.respect) + rep, doneAt]);
+        if (m.id === ch.id) {
+          ch.cash = Number(ch.cash) + shares[m.id]; gainRespect(h, ch, rep);
+          ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo;
+          await setMember(ch.id, 'crew_heist_at=$2, solo_heist_at=$3', [doneAt, keepSolo]);
+        } else {
+          await setMember(m.id, 'cash=$2, respect=$3, heist_at=$4, crew_heist_at=$5, solo_heist_at=$6',
+            [Number(m.cash) + shares[m.id], Number(m.respect) + rep, nextHeist, doneAt, keepSolo]);
           await h.notify(client, m.id, 'heist_score', { job: job.name, share: shares[m.id] });
         }
         await h.ledger(client, { characterId: m.id, currency: 'cash', amount: shares[m.id], reason });
@@ -576,8 +607,15 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
 
   const jailTo = new Date(Date.now() + job.jailS * 1000);
   for (const m of crewRows) {
-    if (m.id === ch.id) { ch.jail_until = jailTo; ch.heist_at = doneAt; }
-    else { await setMember(m.id, 'jail_until=$2, heist_at=$3', [jailTo, doneAt]); await h.notify(client, m.id, 'heist_bust', { job: job.name, jailS: job.jailS }); }
+    const [nextHeist, keepSolo] = stampCrewClock(m);
+    if (m.id === ch.id) {
+      ch.jail_until = jailTo; ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo;
+      await setMember(ch.id, 'crew_heist_at=$2, solo_heist_at=$3', [doneAt, keepSolo]);
+    } else {
+      await setMember(m.id, 'jail_until=$2, heist_at=$3, crew_heist_at=$4, solo_heist_at=$5',
+        [jailTo, nextHeist, doneAt, keepSolo]);
+      await h.notify(client, m.id, 'heist_bust', { job: job.name, jailS: job.jailS });
+    }
   }
   if (biz) await h.notify(client, biz.character_id, 'inside_job_failed', { kind: biz.kind, kindName: businessOf(biz.kind)?.name || biz.kind });
   bus.emit('streets', { type: 'heist_bust', job: job.name, crew: crewRows.length });
@@ -603,7 +641,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
   let my: DomainValue = null;
   if (mine) {
     const crew = (await pool.query(
-      'SELECT c.id AS character_id, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, m.role, m.cased, m.hired, m.committed_until FROM crew_heist_members m JOIN characters c ON c.id = m.character_id WHERE m.heist_id=$1', [mine.id])).rows;
+      'SELECT c.id AS character_id, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, c.crew_heist_at, c.solo_heist_at, m.role, m.cased, m.hired, m.committed_until FROM crew_heist_members m JOIN characters c ON c.id = m.character_id WHERE m.heist_id=$1', [mine.id])).rows;
     const j = heistJobOf(mine.job);
     const row = (await pool.query('SELECT fenced, open_to_agents FROM crew_heists WHERE id=$1', [mine.id])).rows[0];
     const autoRow = (await pool.query('SELECT auto_go, ready_since FROM heist_automation WHERE heist_id=$1', [mine.id])).rows[0];
@@ -630,7 +668,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
       rolesOpen: j.roles.filter((x: DomainValue) => !crew.map((c: DomainValue) => c.role).includes(x)) };
   }
   const meRow = (await pool.query(
-    `SELECT c.heist_loot, c.respect, c.muscle, c.cunning, c.speed, c.jail_until, c.hosp_until, c.safe_until, c.heist_at,
+    `SELECT c.heist_loot, c.respect, c.muscle, c.cunning, c.speed, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, c.crew_heist_at, c.solo_heist_at,
             ap.heists_pulled
        FROM characters c JOIN account_persistent ap ON ap.account_id=c.account_id WHERE c.id=$1`, [characterId])).rows[0] || {};
   const pulled = Number(meRow.heists_pulled || 0);

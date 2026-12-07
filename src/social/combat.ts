@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS } from '../game.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { bumpHonor } from '../honor.ts';
 import { recordRival, revengeOwed } from '../rivals.ts';
@@ -273,9 +273,11 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     return callOff('crew', "They run with your crew now. The hit's off.");
   if (victim.loc !== ch.loc) throw new GameError('district', 'Your tail lost them — get a fresh fix before firing.');
 
+  const concealHeatCut = (ch.gun && (gunConcealOf(ch.gun) ?? 0) >= 7) ? 2 : 0;
+  const fireHeat = Math.max(0, M3.FIRE_HEAT - concealHeatCut);
   ch.energy = Number(ch.energy) - M3.FIRE_ENERGY;
   ch.ammo = Number(ch.ammo) - fired;
-  ch.heat = Math.min(100, Number(ch.heat || 0) + M3.FIRE_HEAT); // §7 interlock: wet work draws law heat, like a deal
+  ch.heat = Math.min(100, Number(ch.heat || 0) + fireHeat); // §7 interlock: wet work draws law heat, like a deal
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -fired, reason: 'fire' });
   ch.shoot_cd_until = new Date(Date.now() + shootCdMs());
   const shootCdSeconds = Math.ceil(shootCdMs() / 1000);
@@ -470,7 +472,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     await alertMentor(client, victim.account_id, victim.name, ch.name, 'killed'); // THE MENTOR — the had-my-back moment: the protégé's mentor hears of the killing
     bus.emit('streets', { type: 'kill', by: ch.name, victim: victim.name });
     return { ok: true, kill: true, rep, chop, loot, omrLoot, gearLoot, gearLootName: gearLoot ? (gearOf(gearLoot)?.name || gearLoot) : null,
-      heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, lootable,
+      heat: fireHeat, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, lootable,
       contraLoot, matLoot, matLootName: matLoot > 0 ? SHIPMENT.MATERIAL : null,
       orderLoot: estate.orderLoot || 0, bounty, jammed, warKill, hitman: hit, shootCdSeconds,
       ...(empireLoot ? { empireLoot } : {}), ...(ammoBack ? { ammoBack } : {}), vendetta: !!vend, ...(grudges.length ? { grudges } : {}), estate: { heirId: estate.heirId } };
@@ -502,7 +504,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     await h.notify(client, victim.id, 'attempt', { from: ch.name, dmg, criticalWound: true, hospSeconds: 1200 });
     return {
       ok: true, kill: false, criticalWound: true, hospitalized: true, hospSeconds: 1200, crippledSeconds: 7200,
-      bounty, warWound, dmg, jammed, effective, btk, heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0),
+      bounty, warWound, dmg, jammed, effective, btk, heat: fireHeat, heatNow: Number(ch.heat || 0),
       fired, energy: M3.FIRE_ENERGY, shootCdSeconds,
       ...(soldierIntercept ? { soldierIntercepted: soldierIntercept.name, soldierKia: soldierIntercept.kia } : {}),
     };
@@ -511,7 +513,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   const dmg = rand(5, 15);
   victim.health = Math.max(1, Number(victim.health) - dmg);
   await h.notify(client, victim.id, 'attempt', { from: ch.name, dmg });
-  return { ok: true, kill: false, jammed, effective, btk, heat: M3.FIRE_HEAT, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, shootCdSeconds };
+  return { ok: true, kill: false, jammed, effective, btk, heat: fireHeat, heatNow: Number(ch.heat || 0), fired, energy: M3.FIRE_ENERGY, shootCdSeconds };
 }
 
 // ═══════════════════ SAFEHOUSE — EARNABLE DEFENSE (M7 Phase 4) ═══════════════════
@@ -603,15 +605,26 @@ export async function huntWanted(pool: DbPool) {
               await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
             }
             outcome = { kind: 'absorbed' };
-          } else if (Number(victimAcct.respawn_tokens || 0) > 0) {
-            await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1 WHERE account_id=$1', [victim.account_id]);
-            await client.query('UPDATE characters SET health=100 WHERE id=$1', [victim.id]);
-            await notify(client, victim.id, 'revived', { from: 'a bounty hunter' });
-            outcome = { kind: 'revived' };
           } else {
-            await runEstate(client, h, victim, 'A BOUNTY HUNTER');
-            await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
-            outcome = { kind: 'killed', name: victim.name };
+            const sGuard = await activeGuardSoldier(client, victim.id);
+            if (sGuard) {
+              await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
+              await client.query(
+                'UPDATE soldiers SET injured_until=$2 WHERE id=$1',
+                [sGuard.id, new Date(Date.now() + 2 * 3600 * 1000)],
+              );
+              await notify(client, victim.id, 'attempt', { from: 'a bounty hunter', dmg: 0, soldier: sGuard.name, kia: false });
+              outcome = { kind: 'absorbed' };
+            } else if (Number(victimAcct.respawn_tokens || 0) > 0) {
+              await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1 WHERE account_id=$1', [victim.account_id]);
+              await client.query('UPDATE characters SET health=100 WHERE id=$1', [victim.id]);
+              await notify(client, victim.id, 'revived', { from: 'a bounty hunter' });
+              outcome = { kind: 'revived' };
+            } else {
+              await runEstate(client, h, victim, 'A BOUNTY HUNTER');
+              await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
+              outcome = { kind: 'killed', name: victim.name };
+            }
           }
         }
         await client.query('COMMIT');

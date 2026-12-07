@@ -10,7 +10,7 @@ import { activeOrdinance } from './commission.ts';
 import { EventEmitter } from 'node:events';
 import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
          levelOf, rankIdxOf, cityEventOf, dayOf, referralXpBonus,
-         assetEnergyCap, effStat, assetsValue, cargoCapacity, tradeRankIdx,
+         assetEnergyCap, effStat, activeGearOf, gunConcealOf, assetsValue, cargoCapacity, tradeRankIdx,
          gangLevelOf, roleMultOf, weekOf, familyTaskOf, M3, M4,
          gunsValue, fleetValue, racketsValue, hitmanRankOf, sealOf, SKILLS, skillOf, UNDERWORLD, leadTaskOf, ONBOARD_TASKS,
          crewWageOwed, crewRehireDebt, crewCold, LAW, rapStageOf, bribeCostOf, retainerActive, witproActive,
@@ -36,6 +36,8 @@ import { speakeasyOwnedOf } from './speakeasy.ts';
 import { fightersOf } from './boxing.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
+import { crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
+import { wearItemDurability } from './items.ts';
 
 const uid = () => crypto.randomUUID();
 import { startFirstBlood } from './firstblood.ts';   // THE AHA MOMENT — assign a fresh player their first rival
@@ -344,7 +346,9 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     cars: cars.rows.filter((c: DomainValue) => !c.minted_onchain),
     nftCars: cars.rows.filter((c: DomainValue) => c.minted_onchain), // out of play: the board renders them, nothing else may touch them
     cargo: cargoMap(cargo.rows), items: itemMap(items.rows),
-    gear: idList(gear.rows, 'gear_id'), guns: idList(guns.rows, 'gun_id'),
+    gear: idList(gear.rows, 'gear_id'),
+    equippedGear: activeGearOf(idList(gear.rows, 'gear_id'), ch.gear_loadout, 3),
+    guns: idList(guns.rows, 'gun_id'),
     gearOnchain: idList(gearnft.rows, 'gear_id'), // extracted gear: boosts nothing, but blocks a re-mint and dedupes kill-loot (the row still holds the PK)
     gangId, gangRole: gm.rows[0]?.role || null, gangJoinedAt: gm.rows[0]?.joined_at || null, gang, held,
     deedPerk, deedSeat, deedActiveFrom, // controlled corners and their eligible passive interval
@@ -759,8 +763,11 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
         ch.energy = maxE;
         ch.nerve = maxN;
       } else {
+        const flatN = after >= 30
+          ? Math.max(Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * 0.40))
+          : Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10);
         ch.energy = Math.min(maxE, Number(ch.energy) + PACING.LEVEL_UP_REFILL_FLAT_ENERGY);
-        ch.nerve = Math.min(maxN, Number(ch.nerve) + PACING.LEVEL_UP_REFILL_FLAT_NERVE);
+        ch.nerve = Math.min(maxN, Number(ch.nerve) + flatN);
       }
     }
   }
@@ -1126,12 +1133,13 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
   const obGameplayDone = obGameplay.filter((t: DomainValue) => onboard[t.id]).length;
   const skillSet = owned.skills instanceof Set ? owned.skills : new Set(owned.skills || []);
   const skillSpent = [...skillSet].reduce((a: DomainValue, id: DomainValue) => a + (skillOf(id)?.cost || 0), 0);
-  const skillPts = Math.floor(lvl / SKILLS.LVL_PER_POINT)
+  const skillPts = Math.min(20, Math.floor(lvl / SKILLS.LVL_PER_POINT))
     + Math.min(SKILLS.PRESTIGE_POINT_MAX, Math.floor(Number(acct.prestige || 0) / SKILLS.PRESTIGE_PER_POINT))
     - skillSpent;
+  const equippedGear = Array.isArray(owned.equippedGear) ? owned.equippedGear : activeGearOf(owned.gear || [], ch.gear_loadout, 3);
   const freeMintMission = MISSIONS.find((m: DomainValue) => Number(m.reward?.mintCredit) > 0);
   const freeMintReady = Boolean(freeMintMission
-    && effStat(ch.cunning, 'cunning', owned.assets || [], owned.gear || []) >= (freeMintMission.req?.cunning || 0)
+    && effStat(ch.cunning, 'cunning', owned.assets || [], equippedGear) >= (freeMintMission.req?.cunning || 0)
     && (GUNS.find((g: DomainValue) => g.id === ch.gun)?.fp || 0) >= (freeMintMission.req?.fp || 0));
   const work = owned.work || {};
   const dailyJobs = dailyLiveFor(work.dailyClaimedIds || [], { gangId: owned.gangId });
@@ -1170,7 +1178,11 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
       .find(Boolean) || null,
     flashpointReady: (() => {
       const fp = flashpointOf();
-      const fpWorked = Boolean(ch.street_action_at && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt));
+      const fpWorked = Boolean(
+        ch.street_action_at
+        && (Number(ch.crime_puzzle_revision || 0) > 0 || Number(ch.trade_rep || 0) > 0)
+        && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt),
+      );
       return ch.loc === fp.districtId && fpWorked && Number(ch.flashpoint_claimed_slot || 0) < fp.slot;
     })(),
   };
@@ -1190,7 +1202,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
   const lvl = levelOf(Number(ch.respect));
   const assets = owned.assets || [];
   const gear = owned.gear || [];
-  const eff = (s: DomainValue) => effStat(ch[s], s, assets, gear);
+  const equippedGear = Array.isArray(owned.equippedGear) ? owned.equippedGear : activeGearOf(gear, ch.gear_loadout, 3);
+  const eff = (s: DomainValue) => effStat(ch[s], s, assets, equippedGear);
   const checkinState = checkinStateOf(ch, acct);
   const checkinQuote = checkinQuoteOf(ch, acct, dayOf(), !!owned.checkinClaimed);
   return { id: ch.id, name: ch.name, generation: ch.generation, level: lvl, onchainCrafting: false,
@@ -1276,12 +1289,12 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       peak: Number(acct?.honor_peak || 0), peakTier: honorTierOf(acct?.honor_peak || 0).name,
       low: Number(acct?.honor_low || 0), lowTier: honorTierOf(acct?.honor_low || 0).name },
     skillPoints: (() => {
-      const fromLevel = Math.floor(lvl / SKILLS.LVL_PER_POINT);
+      const fromLevel = Math.min(20, Math.floor(lvl / SKILLS.LVL_PER_POINT));
       const prestigeBonus = Math.min(SKILLS.PRESTIGE_POINT_MAX, Math.floor(Number(acct?.prestige || 0) / SKILLS.PRESTIGE_PER_POINT));
       const total = fromLevel + prestigeBonus;
       const spent = [...(owned.skills || [])].reduce((a: DomainValue, id: DomainValue) => a + (skillOf(id)?.cost || 0), 0);
       return { total, spent, available: Math.max(0, total - spent) }; })(),
-    rackets: owned.rackets || [], assets, businesses: owned.businesses || [], speakeasy: owned.speakeasy || null, fighters: owned.fighters || [], cargo: owned.cargo || {}, items: owned.items || {}, gear,
+    rackets: owned.rackets || [], assets, businesses: owned.businesses || [], speakeasy: owned.speakeasy || null, fighters: owned.fighters || [], cargo: owned.cargo || {}, items: owned.items || {}, gear, gearLoadout: equippedGear, gearSlots: 3,
     racketLevels: owned.racketLevels || {},
     racketIncomePerHr: Object.fromEntries((owned.rackets || []).map((id: DomainValue) =>
       [id, Math.floor(racketIncomeLeveled(id, owned.racketLevels?.[id]) * 60)])),
@@ -1341,7 +1354,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
         perkNextAt: mi < MASTERY.MILESTONES.length - 1 ? MASTERY.MILESTONES[mi + 1] : null };
     }),
     ...(ch._leveled ? { leveled: ch._leveled } : {}),
-    heistSeconds: ch.heist_at ? Math.max(0, Math.ceil((new Date(ch.heist_at).getTime() - Date.now()) / 1000)) : 0,
+    heistSeconds: !ch.heist_at ? 0 : ch.solo_heist_at ? coolLeft(ch.solo_heist_at, now) : ch.crew_heist_at ? 0 : coolLeft(ch.heist_at, now),
+    crewHeistSeconds: !ch.heist_at ? 0 : ch.crew_heist_at ? coolLeft(ch.crew_heist_at, now) : ch.solo_heist_at ? 0 : coolLeft(ch.heist_at, now),
     trainSeconds: ch.train_at ? Math.max(0, Math.ceil((new Date(ch.train_at).getTime() - Date.now()) / 1000)) : 0,
     jumpSeconds: coolLeft(ch.jump_at),
     stimLeft: stimLeft(ch),
@@ -1397,13 +1411,56 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   if (Number(ch.nerve) < c.nerve) throw new GameError('nerve', `Takes ${c.nerve} nerve.`);
   const streetCool = coolLeft(ch.street_action_at);
   if (streetCool) throw new GameError('cooldown', `Let the street settle. Next job or deal in ${coolWait(streetCool)}.`, { cooldownSeconds: streetCool });
+  const nowMs = Date.now();
+  let minigameResult: DomainValue = minigame;
+  let crackedPattern = false;
+  if (crimeRequiresMinigame(c)) {
+    const lockToolRows = (await client.query(
+      `SELECT i.id, COALESCE(s.remaining, 100) AS remaining
+         FROM item_instances i
+         LEFT JOIN item_durability_states s ON s.item_id = i.id
+        WHERE i.template_id = 'item:precision_lock_tool'
+          AND i.state = 'active'
+          AND i.definition_hash IS NULL
+          AND ((i.owner_scope = 'account' AND i.owner_id = $1)
+            OR (i.owner_scope = 'character' AND i.owner_id = $2))
+        LIMIT 5`,
+      [ch.account_id, ch.id],
+    )).rows;
+    const hasLockTool = lockToolRows.some((r: DomainValue) => Number(r.remaining) >= 10);
+    if (minigame && typeof minigame === 'object' && 'token' in minigame) {
+      const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+      const hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
+      minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, { forgiveMistake: (hasLockTool ? 1 : 0) + (hasRig ? 1 : 0) });
+    }
+    if (!minigameResult) {
+      const cpRow = (await client.query(
+        'SELECT cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2',
+        [ch.account_id, c.id],
+      )).rows[0];
+      if (cpRow?.cracked_until && new Date(cpRow.cracked_until).getTime() > nowMs) {
+        crackedPattern = true;
+      } else {
+        throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
+      }
+    } else if (hasLockTool && Number(minigameResult.mistakes) >= 1) {
+      const rawMult = Number(minigameResult.mistakes) >= 3 ? 0 : 1 - 0.15 * Number(minigameResult.mistakes);
+      if (Number(minigameResult.multiplier) > rawMult + 1e-6) {
+        const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:precision_lock_tool', 20);
+        if (!wornAcct.worn) {
+          await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:precision_lock_tool', 20);
+        }
+      }
+    }
+  } else if (minigame && typeof minigame === 'object' && 'token' in minigame) {
+    minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame);
+  }
   const puzzleFeedback = puzzle !== undefined
     ? await consumeTaskPuzzle(ch, await taskPuzzleContext(ch, { scope: 'crime', targetId: crimeId }, client), puzzle, client) : null;
   await consumeStreetActionCooldown(ch, client);
   await client.query('UPDATE characters SET crime_puzzle_revision=crime_puzzle_revision+1 WHERE id=$1', [ch.id]);
   const ap = M3.CRIME_APPROACHES[approach] || M3.CRIME_APPROACHES.standard;
   ch.nerve = Number(ch.nerve) - c.nerve;
-  const nowMs = Date.now();
   const tactRow = (await client.query('SELECT rattled_until, wire_rig_until, cloak_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
   const rattledActive = Boolean(tactRow?.rattled_until && new Date(tactRow.rattled_until).getTime() > nowMs);
   const wireRigActive = Boolean(tactRow?.wire_rig_until && new Date(tactRow.wire_rig_until).getTime() > nowMs);
@@ -1422,23 +1479,37 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       LIMIT 1`,
     [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
   )).rows[0];
+  const cc = ch.gun != null ? gunConcealOf(ch.gun) : null;
   const heatMult = (wireRigActive ? 0.85 : 1) * (cloakActive ? 0.75 : 1) * (policeConc ? 0.75 : 1);
-  if (ap.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + Math.max(0, Math.round(ap.heat * heatMult)));
+  const baseHeat = (ap.heat || 0) + (cc != null && ap.id === 'loud' && cc <= 4 ? 1 : 0);
+  if (baseHeat > 0) ch.heat = Math.min(100, Number(ch.heat || 0) + Math.max(0, Math.round(baseHeat * heatMult)));
   const ev = cityEventOf(dayOf());
   const rIdx = rankIdxOf(lvl);
   const held = [...(h.owned?.held || []), ...(h.owned?.deedPerk || [])];
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned?.assets || [], h.owned?.gear || []);
+  const equippedGear = Array.isArray(h.owned?.equippedGear) ? h.owned.equippedGear : activeGearOf(h.owned?.gear || [], ch.gear_loadout, 3);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned?.assets || [], equippedGear);
   const gangLevel = h.owned?.gang ? gangLevelOf(h.owned.gang.treasury) : 0;
   const cs = M3.CRIME_STAT;
-  const statEdge = eff('cunning') * cs.CUN + eff('speed') * cs.SPD - cs.OFFSET;
+  let statEdge = eff('cunning') * cs.CUN + eff('speed') * cs.SPD - cs.OFFSET;
+  if (c.lvl >= 35) {
+    if (statEdge < 0.22) {
+      const buildPower = eff('cunning') + eff('speed') + (ap.id === 'loud' ? eff('muscle') * 0.6 : 0);
+      const lift = Math.min(0.22 - statEdge, Math.max(0, buildPower - 15) / (buildPower + 90) * 0.16);
+      statEdge = Math.min(0.22, statEdge + lift);
+    } else if (statEdge > 0.45) {
+      statEdge = 0.45 + (statEdge - 0.45) * 0.45;
+    }
+  }
+  const concealBonus = (cc != null && (ap.id === 'quiet' || ap.id === 'standard') && cc >= 7) ? (cc - 5) * 0.006 : 0;
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
   const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigame?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
   const roll = Math.random();
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
-    ...(minigame ? { minigame, successChance: chance } : {}),
+    ...(minigameResult ? { minigame: minigameResult, successChance: chance } : {}),
+    ...(crackedPattern ? { crackedPattern: true, successChance: chance } : {}),
   };
   const second = await assignedSoldier(client, ch.id);
   let markRow: DomainValue = null;
@@ -1451,7 +1522,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     const mark = markRow ? markRow.name
       : `${SOLDIERS.FIRST[Math.floor(roll * 1000) % SOLDIERS.FIRST.length]} ${SOLDIERS.LAST[Math.floor(roll * 100000) % SOLDIERS.LAST.length]}`;
     if (roll < chance) {
+      const loudGunPayMult = (cc != null && ap.id === 'loud' && cc <= 4) ? 1 + (5 - cc) * 0.025 : 1;
       const payM = ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
+        * loudGunPayMult
         * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1)
         * (keepsakeRow ? 1.05 : 1);
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
@@ -1491,6 +1564,28 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       await bumpMastery(client, h, ch, 'larceny', 'crime'); // THE TRADES — a pulled job is the larceny grind
       await bumpCrewObjective(client, h, ch, { crimes: 1, earn: take }); // THE CREW OBJECTIVE — a job feeds the crimes/earn goals
       await logCollect(client, ch.account_id, 'crimes', c.id); // THE COLLECTION — first pull of each job
+      let crackedUntilIso: string | null = null;
+      if (crimeRequiresMinigame(c) && minigameResult && minigameResult.completed && Number(minigameResult.mistakes) === 0) {
+        const cpCur = (await client.query(
+          'SELECT clean_wins, cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2 FOR UPDATE',
+          [ch.account_id, c.id],
+        )).rows[0];
+        const nextClean = Number(cpCur?.clean_wins || 0) + 1;
+        const justCracked = nextClean >= 3 && nextClean % 3 === 0;
+        const nextUntil = justCracked ? new Date(Date.now() + 60 * 60 * 1000) : (cpCur?.cracked_until || null);
+        if (cpCur) {
+          await client.query(
+            'UPDATE crime_cracked_patterns SET clean_wins=$3, cracked_until=$4, updated_at=now() WHERE account_id=$1 AND crime_id=$2',
+            [ch.account_id, c.id, nextClean, nextUntil],
+          );
+        } else {
+          await client.query(
+            'INSERT INTO crime_cracked_patterns (account_id, crime_id, clean_wins, cracked_until, updated_at) VALUES ($1, $2, $3, $4, now())',
+            [ch.account_id, c.id, nextClean, nextUntil],
+          );
+        }
+        if (justCracked && nextUntil) crackedUntilIso = new Date(nextUntil).toISOString();
+      }
       const soldier = second ? await soldierResult(client, h, ch, second, { success: true }) : null;
       let clue: DomainValue = null;
       try {
@@ -1537,9 +1632,13 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       } catch { /* inside tip is non-blocking */ }
       return { ok: true, success: true, approach: ap.id, take, rep, crates, makingsDrop, clue,
         ...(insideTip ? { insideTip } : {}),
+        ...(crackedUntilIso ? { crackedUntil: crackedUntilIso } : {}),
         cooldownMs: PACING.STREET_ACTION_CD_MS,
         victim: mark, markTook: funded, soldier: soldier ? { ...soldier, cut: soldierCut } : null,
         ...extra };
+    }
+    if (cc != null && (ap.id === 'quiet' || ap.id === 'standard') && cc >= 7) {
+      ch.heat = Math.max(0, Number(ch.heat || 0) - 1);
     }
     const baseJail = c.jail > 0 ? Math.max(c.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
     const rookieGrace = (h?.acct && !h.acct.agent_flag && lvl < FIRST_SESSION_GRACE.MAX_LEVEL) ? FIRST_SESSION_GRACE.JAIL_MULT : 1;
@@ -1578,8 +1677,11 @@ export function quoteCrime(ch: CharacterRecord, h: DomainValue, crime: DomainVal
   const lvl = levelOf(Number(ch.respect || 0));
   const rank = rankIdxOf(lvl);
   const ev: DomainValue = cityEventOf(dayOf());
+  const cc = ch.gun != null ? gunConcealOf(ch.gun) : null;
+  const loudGunPayMult = (cc != null && ap.id === 'loud' && cc <= 4) ? 1 + (5 - cc) * 0.025 : 1;
   const payMult = (rank >= 1 ? 1.05 : 1) * (rank >= 8 ? 1.10 : 1)
     * roleMultOf(h?.owned?.gangRole) * (ev.jobPay || 1) * ap.payMult * (ap.id === 'loud' ? (M3.CRIME_LOUD_CASH_PREMIUM ?? 1) : 1)
+    * loudGunPayMult
     * (hasActiveInsideTip(ch, ch.loc) ? CRIME_SYNERGY.INSIDE_TIP_CASH_MULT : 1);
   return {
     cashRange: {

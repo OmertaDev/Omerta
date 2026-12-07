@@ -132,6 +132,8 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
         return Business.fillB2bOrder(ch, tail('/v1/business/b2b/').replace(/\/fill$/, ''), client, h);
       if (action.path.startsWith('/v1/convoy/') && action.path.endsWith('/escort'))
         return Convoy.claimConvoyEscort(ch, tail('/v1/convoy/').replace(/\/escort$/, ''), client, h);
+      if (action.path === '/v1/concessions/claim-refund')
+        return Syndicate.claimConcessionRefund(ch, client, h);
       if (action.path.startsWith('/v1/concessions/') && action.path.endsWith('/bid'))
         return Syndicate.bidConcession(ch, tail('/v1/concessions/').replace(/\/bid$/, ''), action.body?.amount, client, h);
       if (action.path === '/v1/races/npc')
