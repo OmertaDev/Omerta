@@ -115,44 +115,8 @@ export async function joinHeist(ch, heistId, wantRole, client, h) {
   return { ok: true, op: 'heist', id: heistId, job: job.id, name: job.name, role, crew: taken.length + 1, crewNeeded: job.crew - taken.length - 1 };
 }
 
-// FILL — the leader hires an NPC RESIDENT into an open seat (residents-in-crews). A hired hand is a
-// real is_npc character (so executeHeist's per-member lock/roll/gates are unchanged), but its pot
-// share is FORFEITED at execute — never minted, so the co-op faucet only shrinks and §10.4 is
-// untouched. HEIST_FILL_MAX caps fillers so the marquee jobs stay multiplayer; a HEIST_FILL_FEE cash
-// sink makes hiring a real decision. A hand never rats and earns no legend/xp/rwa/respect.
-export async function fillHeist(ch, heistId, wantRole, client, h) {
-  if (HEIST_FILL_MAX <= 0) throw new GameError('no_fill', 'The crews want real bodies.');
-  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
-  if (!row) throw new GameError('no_heist', 'That job is gone.');
-  if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader hires the crew.');
-  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
-  const job = heistJobOf(row.job);
-  const members = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
-  if (members.length >= job.crew) throw new GameError('full', 'The crew is set.');
-  const hiredCount = members.filter((m) => m.hired).length;
-  if (hiredCount >= HEIST_FILL_MAX)
-    throw new GameError('fill_capped', `${job.name} takes at most ${HEIST_FILL_MAX} hired hand${HEIST_FILL_MAX === 1 ? '' : 's'} — the rest are real bodies.`);
-  if (Number(ch.cash) < HEIST_FILL_FEE) throw new GameError('cash', `A hand wants ${usd(HEIST_FILL_FEE)} up front — tools and their cut.`);
-  const role = pickRole(job, wantRole, members.map((m) => m.role));
-  // pick a FREE resident — same readiness a real crewman needs at execute, so a hand can never be the
-  // reason a go fails; and NOT already on a live plan (residentAct/retire skip committed residents).
-  // prefer a resident standing in the leader's district (flavour), else any free body. Two flat
-  // queries — pg-mem can't parse a CASE-in-ORDER-BY over an alias (the /v1/gangs precedent).
-  // AUDIT-hired-hand LOW: FOR UPDATE SKIP LOCKED so two concurrent fills take DIFFERENT bodies (the
-  // chosen resident is locked until this txn commits; a racing fill skips it — the THE TAKE / dbCaps
-  // pattern). pg-mem parses neither, so its fallback picks correctly and just doesn't prevent the race
-  // (which pg-mem, single-caller, cannot exercise). Locking the resident LAST (after leader + heist row)
-  // can't cycle: a candidate is by definition NOT in any planning heist, so executeHeist never holds it.
-  const lock = dbCaps.skipLocked ? 'FOR UPDATE SKIP LOCKED' : '';
-  const freeQ = (extra, params) => client.query(
-    `SELECT id FROM characters WHERE is_npc AND alive
-       AND (jail_until IS NULL OR jail_until < now())
-       AND (hosp_until IS NULL OR hosp_until < now())
-       AND (safe_until IS NULL OR safe_until < now())
-       AND id NOT IN (SELECT m.character_id FROM crew_heist_members m
-                        JOIN crew_heists ch2 ON ch2.id = m.heist_id WHERE ch2.status='planning')
-       ${extra} ORDER BY id LIMIT 1 ${lock}`, params);
-  const free = (await freeQ('AND loc = $1', [ch.loc])).rows[0] || (await freeQ('', [])).rows[0];
+async function freeHeistHand(client, loc) {
+  const free = await freeHeistHand(client, ch.loc);
   if (!free) throw new GameError('no_hand', 'Nobody on the street will take the job right now.');
   ch.cash = Number(ch.cash) - HEIST_FILL_FEE;
   await client.query('INSERT INTO crew_heist_members (heist_id, character_id, role, hired) VALUES ($1,$2,$3,true)', [heistId, free.id, role]);
@@ -194,18 +158,7 @@ export async function standInHeist(ch, heistId, body, client, h) {
     throw new GameError('cash', `A specialist stand-in demands ${usd(fee)} up front.`);
   }
   const role = pickRole(job, body?.role, members.map((m) => m.role));
-  const lock = dbCaps.skipLocked ? 'FOR UPDATE SKIP LOCKED' : '';
-  const freeQ = (extra, params) => client.query(
-    `SELECT id FROM characters WHERE is_npc AND alive
-       AND (jail_until IS NULL OR jail_until < now())
-       AND (hosp_until IS NULL OR hosp_until < now())
-       AND (safe_until IS NULL OR safe_until < now())
-       AND id NOT IN (SELECT m.character_id FROM crew_heist_members m
-                        JOIN crew_heists ch2 ON ch2.id = m.heist_id WHERE ch2.status='planning')
-       ${extra} ORDER BY id LIMIT 1 ${lock}`,
-    params,
-  );
-  const free = (await freeQ('AND loc = $1', [ch.loc])).rows[0] || (await freeQ('', [])).rows[0];
+  const free = await freeHeistHand(client, ch.loc);
   if (!free) throw new GameError('no_hand', 'No specialist on the street is free to stand in right now.');
   const committedUntil = new Date(Date.now() + HEIST_PLAN_TTL_MS);
   ch.cash = Number(ch.cash) - fee;
