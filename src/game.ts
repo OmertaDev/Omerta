@@ -2260,6 +2260,8 @@ const referralOriginState = (rows: DomainValue) => {
 };
 
 // ── §7.13 REFERRAL QUALIFICATION ──
+export const referralPrechainMode = () => (process.env.REFERRAL_PRECHAIN_MODE || 'off') === 'on';
+
 export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: DomainValue) {
   const pre = (await pool.query('SELECT referred_by, ref_paid, agent_flag, npc_flag, referral_same_ip_hold FROM account_persistent WHERE account_id=$1', [recruitAccountId])).rows[0];
   if (!pre || !pre.referred_by || pre.ref_paid || pre.agent_flag || pre.npc_flag
@@ -2287,20 +2289,24 @@ export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: Domai
       || recruiterAcct.npc_flag || acct.referral_same_ip_hold === true) { await client.query('ROLLBACK'); return null; }
     const agentRecruiter = !!recruiterAcct.agent_flag;
 
+    const ips = (await client.query(
+      'SELECT id, auth_provider, created_ip, created_ip_authority FROM accounts WHERE id IN ($1,$2)',
+      [recruitAccountId, recruiterAccountId],
+    )).rows;
+    const recruitOriginRow = ips.find((r: DomainValue) => r.id === recruitAccountId);
+    const identityAnchored = !!acct.minted
+      || (referralPrechainMode() && (!!acct.wallet_address || (!!recruitOriginRow?.auth_provider && recruitOriginRow.auth_provider !== 'guest')));
+
     const owned = await loadOwned(client, recruit);
     const netWorth = Number(recruit.cash) + Number(recruit.bank) + assetsValue(owned.assets)
       + gunsValue(owned.guns) + fleetValue(owned.cars) + racketsValue(owned.rackets);
-    const qualified = !!acct.minted
+    const qualified = identityAnchored
       && levelOf(Number(recruit.respect)) >= M4.REF_GATES.level
       && Number(recruit.lc_crime) >= M4.REF_GATES.jobs
       && Number(acct.checkins_lifetime) >= M4.REF_GATES.checkins
       && netWorth >= M4.REF_GATES.netWorth;
     if (!qualified) { await client.query('ROLLBACK'); return null; }
 
-    const ips = (await client.query(
-      'SELECT id, created_ip, created_ip_authority FROM accounts WHERE id IN ($1,$2)',
-      [recruitAccountId, recruiterAccountId],
-    )).rows;
     const origin = referralOriginState(ips);
     if (!origin.trusted && acct.referral_same_ip_hold !== false) {
       await client.query('ROLLBACK');

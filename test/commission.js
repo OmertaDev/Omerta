@@ -456,7 +456,8 @@ for (const id of ['smugglers_moon', 'open_roads', 'blood_oath'])
 // (the audit's purchasable-standing fix: parked lifetime wealth no longer owns the head seat)
 const { runSeasonRollover } = await import('../src/worker.ts');
 assert(Number((await pool.query('SELECT COALESCE(SUM(season_tribute),0) s FROM gangs')).rows[0].s) > 0, 'the season ladder is live pre-rollover');
-await runSeasonRollover(pool, { season: Math.floor(Date.now() / 86400000 / 28) + 1 }); // force the next season
+const { seasonIdxOf } = await import('../src/rules.ts');
+await runSeasonRollover(pool, { season: seasonIdxOf() + 1 }); // force the next season
 assert.equal(Number((await pool.query('SELECT COALESCE(SUM(season_tribute) + SUM(season_wars),0) s FROM gangs')).rows[0].s), 0,
   'rollover zeroes season tribute + wars — every family starts the season from the street');
 r = await call('GET', '/v1/commission');

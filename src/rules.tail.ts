@@ -2552,6 +2552,8 @@ export const clueStepOf = (salt: DomainValue, step: DomainValue) => {
 };
 
 // ═══ SEASONAL LEAGUE MODIFIERS (slate #6 — the PoE league twist). THE ONE DROP THAT TOUCHES
+export const SEASON_LEN = 90;   // 3-month (90-day) seasonal arc — single source of truth across rules, worker, arena, syndicate
+export const SEASON_RICO_WINDOW_START = SEASON_LEN - 7;   // final 7 days of the 90-day season (days 84–90)
 export const SEASON_MODS = [
   { id: 'dead_quiet', name: 'Dead Quiet', blurb: 'The city holds its breath. No twist this season — play it straight.' },
   { id: 'the_crackdown', name: 'The Crackdown', blurb: 'The Bureau is everywhere. Cases build faster; the judges are cheap.',
@@ -2561,14 +2563,14 @@ export const SEASON_MODS = [
   { id: 'the_gold_rush', name: 'The Gold Rush', blurb: 'Trade fever. Every good sells rich — move freight while it lasts.',
     tradeSellMult: 1.03 },
 ];
-export const seasonIdxOf = (day = dayOf()) => Math.floor(day / 28);
+export const seasonIdxOf = (day = dayOf()) => Math.floor(day / SEASON_LEN);
 export const seasonModOf = (seasonIdx = seasonIdxOf()) => {
   const ov = process.env.SEASON_MOD; // TEST-ONLY (boot-guard listed)
   if (ov != null) return SEASON_MODS.find((m: DomainValue) => m.id === ov) || SEASON_MODS[0];
   if ((process.env.SEASON_MODS || 'on') !== 'on') return SEASON_MODS[0];
   return SEASON_MODS[Math.floor(hash01(`seasonmod:${seasonIdx}:${MARKET_SEED}`) * SEASON_MODS.length)];
 };
-export const seasonDaysLeft = (day = dayOf()) => 28 - (day % 28);
+export const seasonDaysLeft = (day = dayOf()) => SEASON_LEN - (day % SEASON_LEN);
 
 // ═══ THE WEEKLY BULLETIN — "the word this week" ══════════════════════════════════════════════════
 export const BULLETIN = {
@@ -2658,15 +2660,14 @@ export const MAP = {
   ADJACENT_MULT: 0.85,
 };
 
-// ═══ THE SEASON HAS AN ENDING (the strategy package's ARC) ═══════════════════════════════════════
-const SEASON_LEN = 28;   // MUST match seasonIdxOf above AND worker.js runSeasonRollover (`dayOf()/28`)
+// ═══ THE SEASON HAS AN ENDING (the strategy package's ARC — 90-day / 3-month campaign) ═════════
 export const SEASON_PHASES = [
   { id: 'opening', name: 'The Opening', from: 0,
-    blurb: 'A fresh season. Positions are cheap and nothing is settled — take ground while it is quiet.' },
-  { id: 'long_game', name: 'The Long Game', from: 7,
+    blurb: 'A fresh three-month season. Positions are cheap and nothing is settled — take ground while it is quiet.' },
+  { id: 'long_game', name: 'The Long Game', from: 14,
     blurb: 'The city has found its shape. Build, hold, and watch who is climbing.' },
-  { id: 'reckoning', name: 'The Reckoning', from: 21,
-    blurb: 'The last week. Turf is cheap to challenge, the windows are short and contests settle fast — whatever you are holding when the books close is what the city remembers.',
+  { id: 'reckoning', name: 'The Reckoning', from: 76,
+    blurb: 'The final two weeks. Turf is cheap to challenge, the windows are short and contests settle fast — whatever you are holding when the books close is what the city remembers.',
     contestMsMult: 0.5,      // sealed contests resolve twice as fast → several can land in a night
     floorMult: 0.75,         // the price of challenging held turf drops → incumbents get contested
     watchWindowMult: 0.5 },  // a holder's cheap window halves → you cannot hide behind a declared hour

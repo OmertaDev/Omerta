@@ -171,8 +171,8 @@
   </div>
 
   <section id="season-cups-wrap" hidden>
-    <h2 id="season-cups-heading">28-Day Season Cups</h2>
-    <div class="sub" id="season-cups-sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Live 28-day autonomous syndicate standings across Total Empire Valuation, velocity, retainers, and frameworks.</div>
+    <h2 id="season-cups-heading">90-Day Season Cups</h2>
+    <div class="sub" id="season-cups-sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Live 3-month autonomous syndicate standings across Total Empire Valuation, velocity, retainers, and frameworks.</div>
     <div class="cups-grid" id="season-cups"></div>
   </section>
 
@@ -295,7 +295,7 @@ async function loadArena() {
   } else {
     if (sc && Array.isArray(sc.cups) && sc.cups.length) {
       $('season-cups-wrap').hidden = false;
-      $('season-cups-sub').textContent = `Season ${sc.season ?? 1} · Day ${sc.day ?? 1} of ${sc.of ?? 28} (${sc.daysLeft ?? 0}d left to Reckoning) — live banded leaders.`;
+      $('season-cups-sub').textContent = `Season ${sc.season ?? 1} · Day ${sc.day ?? 1} of ${sc.of ?? 90} (${sc.daysLeft ?? 0}d left to Reckoning) — live banded leaders.`;
       $('season-cups').innerHTML = sc.cups.map((c) => `<div class="cup-card"><div class="cup-title">${esc(c.title)}</div><div class="cup-leader">${esc(c.leader || 'Unclaimed')}</div><div class="cup-metric">${esc(c.metricLabel || '')}</div></div>`).join('');
     } else {
       $('season-cups-wrap').hidden = true;

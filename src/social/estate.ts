@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
-import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
+import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath } from '../loans.ts';
@@ -480,7 +480,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const stake = 500 + 100 * Number(acct.prestige);
   await client.query(
     'INSERT INTO characters (id, account_id, name, generation, season, cash, minted, honor, is_npc, npc_seed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-    [heirId, victim.account_id, heirName, Number(victim.generation) + 1, Math.floor(dayOf() / 28), stake, !!acct.minted,
+    [heirId, victim.account_id, heirName, Number(victim.generation) + 1, seasonIdxOf(), stake, !!acct.minted,
      Math.round(Number(victim.honor || 0) * HONOR.HEIR_KEEP), !!victim.is_npc, victim.is_npc ? stake : 0]);
   if (stake > 500) await h.ledger(client, { characterId: heirId, currency: 'cash', amount: stake - 500, reason: 'death:legacy' });
   if (isVoluntaryRetire && retireCarry > 0) {

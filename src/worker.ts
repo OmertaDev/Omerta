@@ -6,7 +6,7 @@ import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
 import { testOnlyLeaks } from './preflight.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
-import { levelOf, dayOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.ts';
+import { levelOf, dayOf, seasonIdxOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.ts';
 import { ledger } from './game.ts';
 import { recordReckoning, applySeasonDecompression } from './season.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
@@ -176,7 +176,7 @@ export async function runTimedWorkerJob<T>(
 }
 
 export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
-  const current = opts.season ?? Math.floor(dayOf() / 28); // MUST match rules.js seasonIdxOf (the same 28-day clock)
+  const current = opts.season ?? seasonIdxOf(); // single source of truth: 90-day (3-month) season clock
   let converted = 0;
   const s0 = await pool.connect();
   let rows: DomainValue;

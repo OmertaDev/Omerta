@@ -143,6 +143,8 @@ envVarGroups:
       - key: EMAIL_API_KEY
         sync: false              # OPTIONAL, retention: transactional email provider key (Resend/Postmark) for
                                  # opt-in lapsed-player city digests (src/dispatch.ts). Requires LEGAL_POSTAL_ADDRESS.
+      - key: REFERRAL_PRECHAIN_MODE
+        value: "on"              # Pre-chain referral mode: verified non-guest / wallet-linked recruits qualify at L8 + 40 jobs + 3 check-ins + $25k NW without waiting for dormant on-chain minting.
 
 services:
   # 1) the game server — serves the website (/), the admin dashboard (/admin), the wiki (/wiki), and the API

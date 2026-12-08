@@ -111,6 +111,78 @@ export async function removeSubscription(pool: DbPool, accountId: DomainValue, e
   return { ok: true, subscribed: false };
 }
 
+const DISCORD_WEBHOOK_RE = /^https:\/\/(discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)\/api\/webhooks\/\d{15,24}\/[A-Za-z0-9._-]{20,160}$/;
+const TELEGRAM_BOT_TOKEN_RE = /^\d{6,16}:[A-Za-z0-9_-]{20,80}$/;
+const TELEGRAM_CHAT_ID_RE = /^-?\d{4,20}$/;
+
+function maskChannelEndpoint(kind: string, endpoint: string, target?: string | null) {
+  if (kind === 'telegram') {
+    const t = String(target || '');
+    return `telegram:chat:${t.length > 4 ? `***${t.slice(-4)}` : '***'}`;
+  }
+  const tail = String(endpoint || '').slice(-6);
+  return `discord:webhook:...${tail}`;
+}
+
+export async function listAlertChannels(pool: DbPool, accountId: DomainValue) {
+  const rows = (await pool.query(
+    'SELECT kind, endpoint, target, enabled, created_at FROM alert_channels WHERE account_id=$1 ORDER BY kind',
+    [accountId],
+  )).rows;
+  return {
+    channels: rows.map((r: DomainValue) => ({
+      kind: r.kind,
+      enabled: !!r.enabled,
+      masked: maskChannelEndpoint(String(r.kind), String(r.endpoint), r.target),
+      createdAt: r.created_at,
+    })),
+    supported: ['discord', 'telegram'],
+  };
+}
+
+export async function saveAlertChannel(pool: DbPool, accountId: DomainValue, body: DomainValue = {}) {
+  const kind = String(body?.kind || '').trim().toLowerCase();
+  if (kind === 'discord') {
+    const webhookUrl = String(body?.webhookUrl || body?.url || '').trim();
+    if (!DISCORD_WEBHOOK_RE.test(webhookUrl) || !(await endpointAllowed(webhookUrl))) {
+      throw new GameError('bad_channel', 'Supply a valid https://discord.com/api/webhooks/... URL.');
+    }
+    await pool.query(
+      `INSERT INTO alert_channels (id, account_id, kind, endpoint, target, enabled)
+       VALUES ($1,$2,'discord',$3,NULL,true)
+       ON CONFLICT (account_id, kind) DO UPDATE SET endpoint=$3, target=NULL, enabled=true`,
+      [uid(), accountId, webhookUrl],
+    );
+    return { ok: true, kind: 'discord', enabled: true, masked: maskChannelEndpoint('discord', webhookUrl) };
+  }
+  if (kind === 'telegram') {
+    const botToken = String(body?.botToken || '').trim();
+    const chatId = String(body?.chatId || '').trim();
+    if (!TELEGRAM_BOT_TOKEN_RE.test(botToken) || !TELEGRAM_CHAT_ID_RE.test(chatId)) {
+      throw new GameError('bad_channel', 'Supply a valid Telegram botToken and numeric chatId.');
+    }
+    const endpoint = `https://api.telegram.org/bot${botToken}/sendMessage`;
+    await pool.query(
+      `INSERT INTO alert_channels (id, account_id, kind, endpoint, target, enabled)
+       VALUES ($1,$2,'telegram',$3,$4,true)
+       ON CONFLICT (account_id, kind) DO UPDATE SET endpoint=$3, target=$4, enabled=true`,
+      [uid(), accountId, endpoint, chatId],
+    );
+    return { ok: true, kind: 'telegram', enabled: true, masked: maskChannelEndpoint('telegram', endpoint, chatId) };
+  }
+  throw new GameError('bad_channel', 'Supported alert channels: discord, telegram.');
+}
+
+export async function removeAlertChannel(pool: DbPool, accountId: DomainValue, kind: DomainValue) {
+  const k = String(kind || '').trim().toLowerCase();
+  if (k && k !== 'discord' && k !== 'telegram') {
+    throw new GameError('bad_channel', 'Supported alert channels: discord, telegram.');
+  }
+  if (k) await pool.query('DELETE FROM alert_channels WHERE account_id=$1 AND kind=$2', [accountId, k]);
+  else await pool.query('DELETE FROM alert_channels WHERE account_id=$1', [accountId]);
+  return { ok: true, removed: k || 'all' };
+}
+
 let deliver = async (pool: DbPool, sub: DomainValue, payload: DomainValue) => {
   try {
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
@@ -121,14 +193,46 @@ let deliver = async (pool: DbPool, sub: DomainValue, payload: DomainValue) => {
 };
 export function __setDeliver(fn: DomainValue) { deliver = fn; }   // test seam only
 
+let deliverChannel = async (pool: DbPool, channel: DomainValue, title: string, body: string) => {
+  try {
+    const text = `**OMERTÀ — ${title}**\n${body}`;
+    const payload = channel.kind === 'telegram'
+      ? { chat_id: channel.target, text: `OMERTÀ — ${title}\n${body}`, disable_web_page_preview: true }
+      : { content: text };
+    const res = await fetch(channel.endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(8_000),
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401 || res.status === 404 || res.status === 410) {
+      await pool.query('UPDATE alert_channels SET enabled=false WHERE id=$1', [channel.id]).catch(() => {});
+    }
+  } catch { /* best-effort: never stall the worker */ }
+};
+export function __setChannelDeliver(fn: DomainValue) { deliverChannel = fn; }   // test seam only
+
 async function pushToAccount(pool: DbPool, accountId: DomainValue, title: DomainValue, body: DomainValue, url: DomainValue) {
-  const subs = (await pool.query('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE account_id=$1', [accountId])).rows;
-  if (!subs.length) return 0;
-  const payload = JSON.stringify({ title, body, url: url || '/' });
   let sent = 0;
-  for (const s of subs) {
-    if (!(await endpointAllowed(s.endpoint))) continue;
-    await deliver(pool, s, payload);
+  if (configured) {
+    const subs = (await pool.query('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE account_id=$1', [accountId])).rows;
+    if (subs.length) {
+      const payload = JSON.stringify({ title, body, url: url || '/' });
+      for (const s of subs) {
+        if (!(await endpointAllowed(s.endpoint))) continue;
+        await deliver(pool, s, payload);
+        sent++;
+      }
+    }
+  }
+  const channels = (await pool.query(
+    'SELECT id, kind, endpoint, target FROM alert_channels WHERE account_id=$1 AND enabled',
+    [accountId],
+  )).rows;
+  for (const ch of channels) {
+    if (ch.kind === 'discord' && (!DISCORD_WEBHOOK_RE.test(String(ch.endpoint)) || !(await endpointAllowed(ch.endpoint)))) continue;
+    if (ch.kind === 'telegram' && !String(ch.endpoint || '').startsWith('https://api.telegram.org/bot')) continue;
+    await deliverChannel(pool, ch, String(title || 'OMERTÀ'), String(body || ''));
     sent++;
   }
   return sent;
@@ -146,8 +250,10 @@ function digest(claimed: DomainValue) {
   return { title: `${claimed.length} things need you`, body: `${shown}${more}. Open OMERTÀ.` };
 }
 
+const SUBSCRIBED_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM push_subscriptions UNION SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
+
 export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowMs?: number } = {}) {
-  const subs = (await pool.query('SELECT DISTINCT account_id FROM push_subscriptions')).rows;
+  const subs = (await pool.query(`SELECT account_id FROM ${SUBSCRIBED_ACCOUNTS_SQL} s LIMIT 1`)).rows;
   if (!subs.length) return 0;
   let inserted = 0;
   const nowMs = Number(opts?.nowMs || Date.now());
@@ -159,7 +265,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT b.id AS item_id, b.drug_id, c.id AS character_id
        FROM batches b
        JOIN characters c ON c.id = b.character_id AND c.alive
-       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE b.done_at <= now()
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
@@ -181,7 +287,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT cv.id AS item_id, cv.destination, c.id AS character_id
        FROM convoys cv
        JOIN characters c ON c.id = cv.owner_character AND c.alive
-       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE cv.status = 'transit' AND cv.arrives_at <= now()
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
@@ -203,7 +309,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT bt.id AS item_id, bt.kind, bt.run_route, c.id AS character_id
        FROM boats bt
        JOIN characters c ON c.id = bt.character_id AND c.alive
-       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE bt.run_until IS NOT NULL AND bt.run_until <= now()
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
@@ -226,7 +332,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT b.id AS item_id, b.kind, floor(extract(epoch from b.last_collect_at))::bigint AS epoch_s, c.id AS character_id
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
-       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE b.last_collect_at <= $1::timestamptz - interval '24 hours'
       LIMIT 100`,
     [nowDate.toISOString()],
@@ -251,7 +357,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT h.id AS heist_id, h.job, c.id AS character_id, COUNT(m.character_id)::int AS seat_count
        FROM crew_heists h
        JOIN characters c ON c.id = h.leader_character AND c.alive
-       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
        LEFT JOIN crew_heist_members m ON m.heist_id = h.id
       WHERE h.status = 'planning'
         AND NOT EXISTS (
@@ -281,7 +387,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       `SELECT c.id AS character_id, ap.login_streak
          FROM account_persistent ap
          JOIN characters c ON c.account_id = ap.account_id AND c.alive
-         JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = ap.account_id
+         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = ap.account_id
         WHERE NOT COALESCE(ap.agent_flag, false)
           AND NOT COALESCE(ap.npc_flag, false)
           AND ap.login_day = $1
@@ -313,7 +419,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       `SELECT c.id AS character_id
          FROM account_persistent ap
          JOIN characters c ON c.account_id = ap.account_id AND c.alive
-         JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = ap.account_id
+         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = ap.account_id
         WHERE NOT COALESCE(ap.agent_flag, false)
           AND NOT COALESCE(ap.npc_flag, false)
           AND NOT EXISTS (
@@ -338,7 +444,10 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
 }
 
 export async function sweepPush(pool: DbPool) {
-  if (!configured) return;
+  if (!configured) {
+    const hasChannel = (await pool.query('SELECT 1 FROM alert_channels WHERE enabled LIMIT 1')).rows.length > 0;
+    if (!hasChannel) return;
+  }
   await enqueueMaturedPullNotifications(pool);
   const types = Object.keys(PUSH_TITLES);
   const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');

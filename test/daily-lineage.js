@@ -96,7 +96,7 @@ try {
     [upgraded.id, today]);
   await pool.query(
     `INSERT INTO characters (id, account_id, name, generation, alive, season)
-     VALUES ($1,$2,'Pre Upgrade Line',2,true,$3)`, [upgradedHeir, upgraded.accountId, Math.floor(today / 28)]);
+     VALUES ($1,$2,'Pre Upgrade Line',2,true,$3)`, [upgradedHeir, upgraded.accountId, Math.floor(today / 90)]);
   await pool.query(
     'UPDATE account_persistent SET checkin_day=0, checkin_streak=0, checkins_lifetime=3, omr=3 WHERE account_id=$1',
     [upgraded.accountId]);
@@ -130,7 +130,7 @@ try {
   await pool.query(
     `INSERT INTO characters (id, account_id, name, generation, alive, season)
      VALUES ($1,$2,'Duplicate Legacy Daily',2,true,$3)`,
-  [duplicateHeir, duplicateLegacy.accountId, Math.floor(today / 28)]);
+  [duplicateHeir, duplicateLegacy.accountId, Math.floor(today / 90)]);
   const duplicateReasons = [jobs[0].id, jobs[0].id, jobs[1].id];
   for (let i = 0; i < duplicateReasons.length; i++) await pool.query(
     `INSERT INTO transactions (id, at, character_id, currency, amount, reason)
@@ -200,7 +200,7 @@ try {
   await pool.query(
     `INSERT INTO characters (id, account_id, name, generation, alive, season)
      VALUES ($1,$2,'Late Rolling Claim',2,true,$3)`,
-  [lateLegacyHeir, lateLegacy.accountId, Math.floor(today / 28)]);
+  [lateLegacyHeir, lateLegacy.accountId, Math.floor(today / 90)]);
   await pool.query(
     `INSERT INTO transactions (id, at, character_id, currency, amount, reason)
      VALUES ('late-rolling-daily',$1,$2,'cash',200,$3)`,

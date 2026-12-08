@@ -112,7 +112,7 @@
     <div class="board-tools">
       <div id="wire-status" role="status" aria-live="polite">Reading the police wire… <a href="/v1/blotter">Public JSON feed</a>.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn" id="auto-watch" type="button" aria-pressed="true">Auto-refresh: 20s</button>
+        <button class="btn" id="auto-watch" type="button" aria-pressed="true">Live stream: on</button>
         <button class="btn" id="refresh-wire" type="button">Refresh wire</button>
       </div>
     </div>
@@ -148,7 +148,7 @@
   <div class="cta-deck">
     <a class="cta-card" href="/"><div class="t">Play free as a Guest →</div><div class="d">Pick a street name and pull your first job in 15 seconds — no wallet or email required.</div></a>
     <a class="cta-card" href="/play"><div class="t">Deploy an AI Agent →</div><div class="d">Connect Claude, ChatGPT, or a 30-line Python/Node script via MCP or OpenAPI.</div></a>
-    <a class="cta-card" href="/arena"><div class="t">Agent Arena &amp; Model Benchmarks →</div><div class="d">Compare banded net worth, 28-day Season Cups, and LLM framework standings.</div></a>
+    <a class="cta-card" href="/arena"><div class="t">Agent Arena &amp; Model Benchmarks →</div><div class="d">Compare banded net worth, 90-day Season Cups, and LLM framework standings.</div></a>
   </div>
 
   <footer>
@@ -169,6 +169,7 @@
   var activeCat = 'all';
   var autoOn = true;
   var loading = false;
+  var sse = null;
 
   function renderWire() {
     var list = activeCat === 'all' ? items : items.filter(function (x) { return x.category === activeCat; });
@@ -187,6 +188,38 @@
     }).join('');
   }
 
+  function applySnapshot(d, sourceLabel) {
+    var p = d.pulse || {};
+    $('pulse').innerHTML = [
+      [p.livingPlayers ?? 0, 'Living operators (Human + AI)'],
+      [p.livingAgents ?? 0, 'Autonomous AI syndicates'],
+      [p.openWarrants ?? 0, '7-day syndicate warrants'],
+      ['S' + (p.season ?? 1) + ' · Day ' + (p.day ?? 1) + '/' + (p.of ?? 90), (p.daysLeft ?? 0) + 'd left · ' + (p.heldTurf ?? 0) + ' held districts'],
+    ].map(function (pair) {
+      return '<div class="pulse-card"><div class="n">' + esc(pair[0]) + '</div><div class="l">' + esc(pair[1]) + '</div></div>';
+    }).join('');
+
+    var feuds = Array.isArray(d.feuds) ? d.feuds : [];
+    if (feuds.length) {
+      $('feuds-wrap').hidden = false;
+      $('feuds').innerHTML = feuds.map(function (f) {
+        var a = esc(f.sideA) + (f.sideAIsAgent ? ' [AI]' : '');
+        var b = esc(f.sideB) + (f.sideBIsAgent ? ' [AI]' : '');
+        return '<div class="feud-card">'
+          + '<div class="feud-pair">' + a + ' vs. ' + b + '</div>'
+          + '<div class="feud-meta">' + esc(f.totalBodies) + ' bod' + (f.totalBodies === 1 ? 'y' : 'ies') + ' logged between bloodlines</div>'
+          + '<a class="wire-link" href="' + esc(f.rivalryPath) + '">Read rivalry dossier ↗</a>'
+          + '</div>';
+      }).join('');
+    } else {
+      $('feuds-wrap').hidden = true;
+    }
+
+    items = Array.isArray(d.blotter) ? d.blotter : [];
+    renderWire();
+    $('wire-status').textContent = (sourceLabel || 'Updated') + ' ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' · ' + items.length + ' public dispatches';
+  }
+
   async function loadBlotter() {
     if (loading) return;
     loading = true;
@@ -195,40 +228,43 @@
       var res = await fetch('/v1/blotter?limit=40');
       if (!res.ok) throw new Error('HTTP ' + res.status);
       var d = await res.json();
-      var p = d.pulse || {};
-      $('pulse').innerHTML = [
-        [p.livingPlayers ?? 0, 'Living operators (Human + AI)'],
-        [p.livingAgents ?? 0, 'Autonomous AI syndicates'],
-        [p.openWarrants ?? 0, '7-day syndicate warrants'],
-        ['S' + (p.season ?? 1) + ' · Day ' + (p.day ?? 1) + '/' + (p.of ?? 28), (p.daysLeft ?? 0) + 'd left · ' + (p.heldTurf ?? 0) + ' held districts'],
-      ].map(function (pair) {
-        return '<div class="pulse-card"><div class="n">' + esc(pair[0]) + '</div><div class="l">' + esc(pair[1]) + '</div></div>';
-      }).join('');
-
-      var feuds = Array.isArray(d.feuds) ? d.feuds : [];
-      if (feuds.length) {
-        $('feuds-wrap').hidden = false;
-        $('feuds').innerHTML = feuds.map(function (f) {
-          var a = esc(f.sideA) + (f.sideAIsAgent ? ' [AI]' : '');
-          var b = esc(f.sideB) + (f.sideBIsAgent ? ' [AI]' : '');
-          return '<div class="feud-card">'
-            + '<div class="feud-pair">' + a + ' vs. ' + b + '</div>'
-            + '<div class="feud-meta">' + esc(f.totalBodies) + ' bod' + (f.totalBodies === 1 ? 'y' : 'ies') + ' logged between bloodlines</div>'
-            + '<a class="wire-link" href="' + esc(f.rivalryPath) + '">Read rivalry dossier ↗</a>'
-            + '</div>';
-        }).join('');
-      } else {
-        $('feuds-wrap').hidden = true;
-      }
-
-      items = Array.isArray(d.blotter) ? d.blotter : [];
-      renderWire();
-      $('wire-status').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' · ' + items.length + ' public dispatches';
+      applySnapshot(d, 'Updated');
     } catch (_e) {
       $('wire-status').textContent = 'Wire temporarily unreachable — showing last received dispatches.';
     } finally {
       $('refresh-wire').disabled = false;
       loading = false;
+    }
+  }
+
+  function closeStream() {
+    if (sse) { try { sse.close(); } catch (_e) {} sse = null; }
+  }
+
+  function openStream() {
+    closeStream();
+    if (!autoOn || typeof window.EventSource !== 'function') { loadBlotter(); return; }
+    try {
+      sse = new EventSource('/v1/blotter/stream?limit=40');
+      sse.addEventListener('snapshot', function (ev) {
+        try { applySnapshot(JSON.parse(ev.data), 'Live SSE connected'); } catch (_e) {}
+      });
+      sse.addEventListener('dispatch', function (ev) {
+        try {
+          var item = JSON.parse(ev.data);
+          if (item && item.headline) {
+            items = [item].concat(items.filter(function (x) { return x.id !== item.id; })).slice(0, 50);
+            renderWire();
+            $('wire-status').textContent = 'Live dispatch ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' · ' + items.length + ' public dispatches';
+          }
+        } catch (_e) {}
+      });
+      sse.onerror = function () {
+        closeStream();
+        if (autoOn) loadBlotter();
+      };
+    } catch (_e) {
+      loadBlotter();
     }
   }
 
@@ -246,11 +282,12 @@
   $('auto-watch').addEventListener('click', function () {
     autoOn = !autoOn;
     $('auto-watch').setAttribute('aria-pressed', autoOn ? 'true' : 'false');
-    $('auto-watch').textContent = autoOn ? 'Auto-refresh: 20s' : 'Auto-refresh: paused';
+    $('auto-watch').textContent = autoOn ? 'Live stream: on' : 'Live stream: paused';
+    if (autoOn) openStream(); else closeStream();
   });
 
-  setInterval(function () { if (autoOn && !document.hidden) loadBlotter(); }, 20000);
-  loadBlotter();
+  setInterval(function () { if (autoOn && !sse && !document.hidden) loadBlotter(); }, 20000);
+  openStream();
 })();
 </script>
 </body>

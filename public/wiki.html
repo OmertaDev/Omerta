@@ -359,7 +359,7 @@
       <div class="loop"><b>Death:</b> your account survives the character. An heir is born and inherits everything at the
       account level.</div>
       <p><b>Lost when the character dies:</b> pocket and bank cash, stats, skills (apart from prestige-based muscle memory), businesses, the speakeasy, the Kitchen crew, the boxing fighter, territory operation control, and this season's kills. <b>Passes to the heir:</b> remaining $OMR after loot cuts and the 25% estate burn on inherited liquid $OMR, prestige, the Estate, deeds, Store patron/pass benefits, minted status, revive tokens, account-level legends, and 25% of your Underworld standings.</p>
-      <p><b>Seasons</b> last 28 days. At the end, your level converts to prestige (<code>floor(level/2)</code>) and your
+      <p><b>Seasons</b> last 90 days (3 months). At the end, your level converts to prestige (<code>floor(level/2)</code>) and your
       respect returns to 0. <b>Respec</b> your stats for 90 $OMR (24-hour cooldown).</p>
       <div class="routes">POST /v1/character · GET /v1/me · /v1/session · POST /v1/respec</div>
 </section>
@@ -884,7 +884,7 @@
       <p><b>The sealed bid.</b> To take a district held by another family, enter a contest through <code>/districts/:id/claim</code>. Each family stakes treasury cash in secret. The highest stake wins at closing, <b>the holder wins ties</b>, and the winning stake becomes the garrison. The board shows the number of entrants without revealing bids. Losers recover half their stake and forfeit the rest. A stake leaves the treasury immediately and can only increase. Entering outside the holder's watch window costs more.</p>
       <p><b>The map.</b> <code>/districts</code> lists the borders between the six core districts. Each adjacent district held by the defending family raises the challenge cost. A district next to your own turf is cheaper for you to challenge. This foothold discount applies once, regardless of how many borders you share.</p>
       <p><b>The charter.</b> The boss can choose a charter with a bonus and a penalty. <b>The Syndicate</b> cuts operating costs by 15% but pays 15% more for turf. <b>The Outfit</b> pays 15% less for turf and 15% more for operations. <b>The Fixers</b> slow Bureau evidence growth by 25% but forfeit 25% more of a losing contest stake. <b>No charter</b> keeps the standard rates. The first choice is free; changing it costs family reserve and locks the choice for a week. Syndicate and Outfit families have complementary cost advantages when allied.</p>
-      <p><b>The season.</b> Each 28-day season has three phases, shown on <code>/seasons</code>: <b>The Opening</b> (days 1-7, cheaper turf), <b>The Long Game</b> (8-21, building and holding), and <b>The Reckoning</b> (22-28). In the final week, held turf is 25% cheaper to challenge, contests settle in half the time, and watch windows are halved. Closing the season does not reset or seize turf. The top City Standing wins the season, the family with the most core turf enters the permanent roll, and the champion's bloodline keeps its crown.</p>
+      <p><b>The season.</b> Each 90-day (3-month) season has three phases, shown on <code>/seasons</code>: <b>The Opening</b> (days 1-14, cheaper turf), <b>The Long Game</b> (15-76, building and holding), and <b>The Reckoning</b> (77-90). In the final two weeks, held turf is 25% cheaper to challenge, contests settle in half the time, and watch windows are halved. Closing the season does not reset or seize turf. The top City Standing wins the season, the family with the most core turf enters the permanent roll, and the champion's bloodline keeps its crown.</p>
       <p><b>The posts.</b> A boss or underboss assigns the Enforcer, Caporegime, Streetboss, Quartermaster, and Bagman through <code>/roster</code>. <b>One post per made man, one man per post.</b> Each bonus scales with one stat of its holder and stops while they are dead, jailed, or hospitalized. Hospitalizing an Enforcer, for example, makes that family's turf cheaper to challenge. A vacant post can be filled immediately by an eligible member on the street. Moving between posts, including resignation followed by reassignment, requires six hours. Posts add bonuses; an empty chair leaves the standard rates in place.</p>
       <p>The reserve buys status: <b>seals</b> (Wax 150 to Obsidian 9000 $OMR) and the <b>Foundation</b> (360 to 18000 $OMR).
       The Foundation reduces the RICO conviction chance of every member (only members present when a case
@@ -1270,12 +1270,12 @@
 <div class="tag">ranked duels, treasure hunts and seasonal rules</div>
 <p><b>The Dueling Circuit</b> (Wet Work): the ranked ladder. List yourself with a stake cap,
     challenge anyone listed. Stats and gear determine the contest, the stake changes hands minus the 5% rake, and
-    your <b>ELO</b> moves. Seasonal (resets every 28 days), dies with your street; lifetime wins are a dynasty
+    your <b>ELO</b> moves. Seasonal (resets every 90 days), dies with your street; lifetime wins are a dynasty
     legend. Rematch-farming the same rival pays less each day. Pick a public <b>stance</b>: Brawler beats Gunslinger, Gunslinger beats Fencer, and Fencer beats Brawler. A favorable matchup multiplies your contest roll by 1.15; matching stances are neutral.</p>
     <p><b>Clue Scrolls</b> (Streets) — a rare drop on any successful job starts a treasure trail: 3–7 riddles by tier,
     each naming a district (sometimes an hour of day). Travel there and DIG. The last dig opens a <b>casket</b>
     and counts on your lifetime diggers' legend. One hunt at a time; after a casket the streets go quiet 8h.</p>
-    <p><b>The Season</b> (the City board) — each 28-day season may carry ONE rule twist from a public pool
+    <p><b>The Season</b> (the City board) — each 90-day (3-month) season may carry ONE rule twist from a public pool
     (The Crackdown, Blood in the Streets, The Gold Rush — or a vanilla Dead Quiet). The City banner tells you
     the season's law; it snaps back at rollover.</p>
 </section>
@@ -2407,7 +2407,7 @@
       <tr><td>Trade-goods shop liquidity</td><td>250 stock / 250 buying demand per good per 4-hour block · level-gated L1–L30</td></tr>
       <tr><td>Street jump cadence</td><td>25 energy, 5 ammo, min 20 HP · 2-minute cooldown · respect cap level × 5 + 15</td></tr>
       <tr><td>Bank clearing &amp; unstaking</td><td>2-hour in-transit bank window · 6-hour $OMR unbonding window</td></tr>
-      <tr><td>Seasons</td><td>28 days (Opening 1–7, Long Game 8–21, Reckoning 22–28)</td></tr></tbody></table></div>
+      <tr><td>Seasons</td><td>90 days / 3 months (Opening 1–14, Long Game 15–76, Reckoning 77–90)</td></tr></tbody></table></div>
       <h3>Status marks on your sheet</h3><p><b>wanted</b> (hunted, even by family; square it) · <b>welsher</b>
       (defaulted, cannot borrow; square it) · <b>indicted</b> (a RICO case; go to The Law) · <b>in transit</b> (a deposit
       is not cleared; another player can steal it) · <b>unbonding</b> ($OMR is not liquid; another player can steal it) ·

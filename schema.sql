@@ -610,6 +610,20 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 
 CREATE INDEX IF NOT EXISTS ix_push_subs_account ON push_subscriptions (account_id);
 
+-- opt-in personal alert channels (Discord webhook or Telegram bot/chat) for absent players
+CREATE TABLE IF NOT EXISTS alert_channels (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  target TEXT,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (account_id, kind)
+);
+
+CREATE INDEX IF NOT EXISTS ix_alert_channels_account ON alert_channels (account_id);
+
 -- ── M4 the Kitchen (spec §3.2, §7.10) ──
 CREATE TABLE IF NOT EXISTS makings (
   character_id TEXT NOT NULL,

@@ -1,6 +1,6 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
-// THE SEASON HAS AN ENDING — the arc over the 28-day season.
-import { SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
+// THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
+import { SEASON_LEN, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
          seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import crypto from 'node:crypto';
@@ -14,7 +14,7 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
     'SELECT * FROM season_records ORDER BY season DESC LIMIT $1', [limit])).rows;
   return {
     season,
-    day: seasonDayOf() + 1, of: 28,
+    day: seasonDayOf() + 1, of: SEASON_LEN,
     daysLeft: seasonDaysLeft(),
     twist: { id: mod.id, name: mod.name, blurb: mod.blurb },
     phase: { id: phase.id, name: phase.name, blurb: phase.blurb, daysLeft: seasonPhaseLeft() },

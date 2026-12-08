@@ -51,7 +51,7 @@ assert.equal(seasonModOf().id, 'dead_quiet', 'the test-only override pins the se
 // ── the public surface ──
 let r = await call('GET', '/v1/city');
 assert(r.body.season && r.body.season.mod.id === 'dead_quiet', '/v1/city carries the season');
-assert(r.body.season.daysLeft >= 1 && r.body.season.daysLeft <= 28, 'the countdown is sane');
+assert(r.body.season.daysLeft >= 1 && r.body.season.daysLeft <= 90, 'the countdown is sane');
 r = await call('GET', '/v1/rules');
 assert.equal(r.body.seasonMods.pool.length, SEASON_MODS.length, 'the pool is a public catalog');
 
@@ -160,17 +160,17 @@ assert.equal(Number(lootRow.amount), Math.floor(markCash * Math.min(0.5, M3.CASH
 // pins SEASON_PHASE (test-only) — an exact-number claim resting on today's date is the recorded
 // date-flake class.
 {
-  // ── THE CLOCK: the phase derives from the day inside the 28, and the boundaries are the pins ──
+  // ── THE CLOCK: the phase derives from the day inside the 90-day (3-month) season, and the boundaries are the pins ──
   delete process.env.SEASON_PHASE;
   assert.equal(seasonPhaseOf(0).id, 'opening', 'day 1 of a season opens it');
-  assert.equal(seasonPhaseOf(6).id, 'opening', 'the opening runs to day 7');
-  assert.equal(seasonPhaseOf(7).id, 'long_game', 'day 8 is the long game');
-  assert.equal(seasonPhaseOf(20).id, 'long_game', 'the long game runs to day 21');
-  assert.equal(seasonPhaseOf(21).id, 'reckoning', 'the last week is the reckoning');
-  assert.equal(seasonPhaseOf(27).id, 'reckoning', 'and it runs to the close');
-  assert.equal(seasonPhaseOf(28).id, 'opening', 'then the next season opens');
-  assert.equal(seasonPhaseLeft(21), 7, 'a week to go when the reckoning opens');
-  assert.equal(seasonPhaseLeft(27), 1, 'one day left at the close');
+  assert.equal(seasonPhaseOf(13).id, 'opening', 'the opening runs to day 14');
+  assert.equal(seasonPhaseOf(14).id, 'long_game', 'day 15 is the long game');
+  assert.equal(seasonPhaseOf(75).id, 'long_game', 'the long game runs to day 76');
+  assert.equal(seasonPhaseOf(76).id, 'reckoning', 'the final two weeks are the reckoning');
+  assert.equal(seasonPhaseOf(89).id, 'reckoning', 'and it runs to the close');
+  assert.equal(seasonPhaseOf(90).id, 'opening', 'then the next 3-month season opens');
+  assert.equal(seasonPhaseLeft(76), 14, 'two weeks to go when the reckoning opens');
+  assert.equal(seasonPhaseLeft(89), 1, 'one day left at the close');
 
   // the escalation reader is a NO-OP outside the reckoning, which is what lets every touchpoint be
   // an unbranched multiply
@@ -259,7 +259,7 @@ assert.equal(Number(lootRow.amount), Math.floor(markCash * Math.min(0.5, M3.CASH
   //    read is not a deadline ──
   process.env.SEASON_PHASE = 'reckoning';
   const sb = (await call('GET', '/v1/seasons', {})).body;
-  assert.equal(sb.of, 28, 'the board publishes the season length');
+  assert.equal(sb.of, 90, 'the board publishes the 90-day (3-month) season length');
   assert.equal(sb.phase.id, 'reckoning', 'and which phase the city is in');
   assert(sb.reckoning && sb.reckoning.floorMult === 0.75, 'the escalation is stated, not hidden');
   assert.equal(sb.phases.length, 3, 'the whole shape of a season is published up front');

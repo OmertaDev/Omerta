@@ -1,5 +1,5 @@
 import type { DomainValue } from './types.ts';
-import { cityEventOf, goodPriceOf, pathFx, priceBlock, seasonModOf } from './rules.ts';
+import { cityEventOf, goodPriceOf, pathFx, priceBlock, seasonIdxOf, seasonModOf } from './rules.ts';
 
 export const GOODS_RESALE_BPS = 7000;
 export const GOODS_SLIPPAGE_BPS_PER_100 = 500;
@@ -34,7 +34,7 @@ export function goodsSellQuote(good: DomainValue, district: DomainValue, quantit
   const day = Math.floor(block / 6);
   const eventMult = terms.eventMult ?? (cityEventOf(day).tradeMult || 1);
   const pathMult = terms.pathMult ?? pathFx(ch, 'goodsSell');
-  const seasonMult = terms.seasonMult ?? (seasonModOf(Math.floor(day / 28)).tradeSellMult || 1);
+  const seasonMult = terms.seasonMult ?? (seasonModOf(seasonIdxOf(day)).tradeSellMult || 1);
   const impactMult = terms.depletedUnits > 0 ? Math.max(0.8, 1 - goodsDepthImpactBps(terms.depletedUnits) / 10000) : 1;
   const rawUnit = Math.round(goodPriceOf(good, district, block)
     * GOODS_RESALE_BPS / 10000
