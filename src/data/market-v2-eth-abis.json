@@ -898,7 +898,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "f07ca6d72c39e4e5291d5471782184d069707fccdd0d7c46c89aa880f0502ca7",
+      "artifactSha256": "b61fc5db721ed0a250441eff085e30aca1c7d0cb21e34d2e96bad64c3a4e0277",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -2015,7 +2015,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "7741ed5041e54cd94ca0d7741b77721261214fba03366b693590abd95997dbe5",
+      "artifactSha256": "4c9cb9c35503c57edb92155f1e730199c87737d99e3a5338308c6565ae730fa6",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -2023,8 +2023,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": true
       },
-      "creationBytecodeHash": "0x5a9346b22a0a63a11d220e87500fcd310076f4e1c177ed9eddc9dbf12c1f4f13",
-      "runtimeTemplateHash": "0x583bfe40b681e94f84e48c945484eda463900373cd47dc3cad55cf139c20a747",
+      "creationBytecodeHash": "0x32451f948ef7427f53ad6ba766694c96760826041063bbeb842320ea3e6c28fe",
+      "runtimeTemplateHash": "0xcb49f28d5d7fcb6a736fdf75d2d5bad6301d71f24daa0204782f8027a7e5e3c6",
       "source": "src/market-v2/OmertaEthStakingV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/access/Ownable.sol": "0xff6d0bb2e285473e5311d9d3caacb525ae3538a80758c10649a4d61029b017bb",
@@ -3983,7 +3983,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "14a751ba718e4f5bcbfc8e530789f9f4ec7f4c6bf4c18aeecf24011fd711c60b",
+      "artifactSha256": "613e69511cad34ef59c25b086e7c76c649aebae1dcada65e6941e317ec980a8f",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -4271,7 +4271,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "ad3824d7dd5a532533f3b0a6808f3ae7c1dc5266ad2ed68980b627a848c50e4d",
+      "artifactSha256": "e555f6e4eafa56ddfb89233358dfbb14fe932d8fb750d7da933b2560697df48a",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -6035,7 +6035,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "99989be619a6090377fdcb0b10c9429df7c6de836595480321093df160a0c27b",
+      "artifactSha256": "854aeaa781fa0d39848516636ca55e614139c20df77527c686520e077de4bdfb",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,

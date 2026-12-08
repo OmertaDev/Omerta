@@ -105,12 +105,12 @@ async function windowFor(pool: DbPool, source: DomainValue, stream: DomainValue,
   const head = Number(await source.head());
   const safeHead = head - Number(confirmations || 0);
   if (!Number.isFinite(safeHead) || safeHead < 0) return null;
-  // first run with no cursor: seed at startBlock - 1 (so startBlock itself is included on scan)
-  // when an explicit startBlock > 0 is configured, or at safeHead when unset.
+  // first run with no cursor: seed at startBlock when configured (scanning from startBlock + 1),
+  // or at safeHead when unset so a fresh deploy starts from chain tip.
   const explicitStart = startBlock != null ? Math.max(0, Math.floor(Number(startBlock))) : null;
-  const seed = explicitStart != null ? (explicitStart > 0 ? explicitStart - 1 : 0) : safeHead;
+  const seed = explicitStart != null ? explicitStart : safeHead;
   const cursor = await getCursor(pool, stream, seed);
-  const from = explicitStart === 0 && cursor === 0 ? 0 : cursor + 1;
+  const from = cursor + 1;
   if (safeHead < from) return null;
   const chunk = Math.max(1, Math.floor(Number(maxChunk || MAX_LOG_CHUNK)));
   const to = Math.min(safeHead, from + chunk - 1);

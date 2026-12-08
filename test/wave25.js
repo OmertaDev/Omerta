@@ -160,7 +160,7 @@ try {
       omrDepositLogs: async (from, to) => { scannedRanges.push([from, to]); return []; },
     };
     await syncOmrDepositEvents(pool, chunkSrc, { confirmations: 5, startBlock: 100 });
-    assert.deepEqual(scannedRanges[0], [100, 2099], 'explicit startBlock=100 scans inclusively from 100 capped by WATCHER_MAX_LOG_CHUNK (2000)');
+    assert.deepEqual(scannedRanges[0], [101, 2100], 'startBlock=100 seeds cursor at 100 and chunks scan [101, 2100] by WATCHER_MAX_LOG_CHUNK (2000)');
 
     const zeroHeadSrc = {
       head: async () => 2,
