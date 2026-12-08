@@ -102,11 +102,6 @@ const WORLDGRAPH_EMPTY_BODY = { type: 'object', additionalProperties: false, pro
 const WORLDGRAPH_INTERACTION_BODY = {
   type: 'object', additionalProperties: false, properties: { interactionId: WORLDGRAPH_CANONICAL_IDENTIFIER },
 };
-const WORLDGRAPH_CHOICE_BODY = {
-  type: 'object', additionalProperties: false, required: ['optionId'], properties: {
-    optionId: WORLDGRAPH_CANONICAL_IDENTIFIER, interactionId: WORLDGRAPH_CANONICAL_IDENTIFIER,
-  },
-};
 const WORLDGRAPH_MYSTERY_CANCEL_BODY = {
   type: 'object', additionalProperties: false, required: ['instanceId'], properties: {
     instanceId: WORLDGRAPH_CANONICAL_IDENTIFIER,
@@ -252,11 +247,11 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/heists/:id/commit': { operationId: 'commitHeistRole', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/heists/:id/join': {
     operationId: 'joinHeistRole',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] }, commit: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] }, commit: { type: 'boolean' } } },
   },
   'POST /v1/heists/:id/standin': {
     operationId: 'standInHeistRole',
-    requestSchema: { type: 'object', additionalProperties: false, properties: { role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'] }, openToAgents: { type: 'boolean' }, autoGoWhenReady: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] }, openToAgents: { type: 'boolean' }, autoGoWhenReady: { type: 'boolean' } } },
   },
   'POST /v1/heists/:id/kick': {
     operationId: 'kickHeistMember',
@@ -542,6 +537,37 @@ const OPERATION_CONTRACTS: DomainValue = {
       },
     },
   },
+  'POST /v1/auth/email/request': {
+    operationId: 'requestEmailAuthCode',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', maxLength: 160 }, inviteCode: { type: 'string', maxLength: 128 } } },
+  },
+  'POST /v1/auth/email/verify': {
+    operationId: 'verifyEmailAuthCode',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['email', 'code'], properties: { email: { type: 'string', maxLength: 160 }, code: { type: 'string', minLength: 6, maxLength: 16 } } },
+  },
+  'POST /v1/auth/email/upgrade/request': {
+    operationId: 'requestGuestEmailUpgrade',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', maxLength: 160 } } },
+  },
+  'POST /v1/auth/email/upgrade/verify': {
+    operationId: 'verifyGuestEmailUpgrade',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['email', 'code'], properties: { email: { type: 'string', maxLength: 160 }, code: { type: 'string', minLength: 6, maxLength: 16 } } },
+  },
+  'POST /v1/daily/checkin': { operationId: 'claimUnifiedDailyCheckin', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crimes/push-luck': { operationId: 'pushCrimeLuck', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'GET /v1/alerts/channels': { operationId: 'listAlertChannels' },
+  'POST /v1/alerts/channels': {
+    operationId: 'upsertAlertChannel',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['kind', 'endpoint'], properties: { kind: { type: 'string', enum: ['discord', 'telegram'] }, endpoint: { type: 'string', maxLength: 400 }, target: { type: 'string', maxLength: 120 }, enabled: { type: 'boolean' } } },
+  },
+  'DELETE /v1/alerts/channels/:kind': { operationId: 'deleteAlertChannel' },
+  'GET /v1/leaderboard/flagship': { operationId: 'getFlagshipLeaderboard' },
+  'GET /v1/city/opportunities': { operationId: 'getCityOpportunities' },
+  'GET /v1/city/home/interior': { operationId: 'getCityHomeInterior' },
+  'POST /v1/city/home/activate': { operationId: 'activateCityHomeInterior', requestSchema: { type: 'object', properties: { furnishings: { type: 'array', items: { type: 'string' } } } } },
+  'POST /v1/city/home/layout': { operationId: 'updateCityHomeLayout', requestSchema: { type: 'object', properties: { furnishings: { type: 'array', items: { type: 'string' } } } } },
+  'POST /v1/city/home/host': { operationId: 'hostCityHomeActivity', requestSchema: { type: 'object', properties: { puzzleId: { type: 'string' } } } },
+  'POST /v1/city/home/activities/:activityId/solve': { operationId: 'solveCityHomeActivity', requestSchema: { type: 'object', properties: { answer: { type: 'string' } } } },
   'GET /v1/content': { operationId: 'getAuthoredContent', responseSchema: { $ref: '#/components/schemas/ContentBoard' } },
   'POST /v1/worldgraph/items/:itemId/assign-current-character': worldGraphMutation('assignWorldGraphItemToCurrentCharacter'),
   'GET /v1/worldgraph/inventory': worldGraphRead('getWorldGraphInventory', '#/components/schemas/WorldGraphInventory'),
@@ -550,20 +576,10 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/worldgraph/recipes/:recipeId/salvage/:carId': worldGraphMutation('salvageCarWithWorldGraphRecipe'),
   'GET /v1/worldgraph/mysteries': worldGraphRead('getWorldGraphMysteries', '#/components/schemas/WorldGraphMysteryDiscovery'),
   'POST /v1/worldgraph/mysteries/:graphId/start': worldGraphMutation('startWorldGraphMystery'),
-  'POST /v1/worldgraph/mysteries/:graphId/explore': worldGraphMutation('exploreWorldGraphMystery'),
   'GET /v1/worldgraph/mysteries/:graphId': worldGraphRead('getWorldGraphMystery', '#/components/schemas/WorldGraphMysteryBoard'),
-  'POST /v1/worldgraph/mysteries/:graphId/nodes/:nodeId/discover': worldGraphMutation('discoverWorldGraphMysteryNode', WORLDGRAPH_INTERACTION_BODY),
   'POST /v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete': worldGraphMutation('completeWorldGraphMysteryNode', WORLDGRAPH_INTERACTION_BODY),
-  'POST /v1/worldgraph/mysteries/:graphId/choices/:nodeId': worldGraphMutation('commitWorldGraphMysteryChoice', WORLDGRAPH_CHOICE_BODY),
   'POST /v1/worldgraph/mysteries/:graphId/cancel': worldGraphMutation('cancelWorldGraphMystery', WORLDGRAPH_MYSTERY_CANCEL_BODY),
   'GET /v1/worldgraph/operations': worldGraphRead('getWorldGraphOperations', '#/components/schemas/WorldGraphOperationDiscovery'),
-  'POST /v1/worldgraph/operations/:graphId/:operationNodeId/open': worldGraphMutation('openWorldGraphOperation'),
-  'GET /v1/worldgraph/operations/:operationId': worldGraphRead('getWorldGraphOperation', '#/components/schemas/WorldGraphOperationBoard'),
-  'GET /v1/worldgraph/operations/:operationId/role': worldGraphRead('getWorldGraphOperationRole', '#/components/schemas/WorldGraphRoleBoard'),
-  'POST /v1/worldgraph/operations/:operationId/roles/:roleId': worldGraphMutation('assignWorldGraphOperationRole'),
-  'POST /v1/worldgraph/operations/:operationId/contributions/:nodeId': worldGraphMutation('contributeToWorldGraphOperation', WORLDGRAPH_INTERACTION_BODY),
-  'POST /v1/worldgraph/operations/:operationId/complete': worldGraphMutation('completeWorldGraphOperation'),
-  'POST /v1/worldgraph/operations/:operationId/cancel': worldGraphMutation('cancelWorldGraphOperation'),
 };
 
 const AGENT_SCHEMAS = {
@@ -605,24 +621,16 @@ const AGENT_SCHEMAS = {
     properties: { mysteries: { type: 'array', items: { type: 'object' } }, historicalInstances: { type: 'array', items: { type: 'object' } } },
   },
   WorldGraphMysteryBoard: {
-    type: 'object', required: ['instanceId', 'graph', 'status', 'nodes', 'choices'],
+    type: 'object', required: ['instanceId', 'graph', 'status', 'nodes'],
     properties: { instanceId: { type: 'string' }, graph: { type: 'object' }, status: { type: 'string' }, nodes: { type: 'array', items: { type: 'object' } }, choices: { type: 'array', items: { type: 'object' } } },
   },
   WorldGraphOperationDiscovery: {
     type: 'object', required: ['operations'],
     properties: { operations: { type: 'array', items: { type: 'object' } }, recoverableOperations: { type: 'array', items: { type: 'object' } } },
   },
-  WorldGraphOperationBoard: {
-    type: 'object', required: ['operationId', 'graph', 'status', 'roles', 'nodes'],
-    properties: { operationId: { type: 'string' }, graph: { type: 'object' }, status: { type: 'string' }, roles: { type: 'array', items: { type: 'object' } }, nodes: { type: 'array', items: { type: 'object' } } },
-  },
-  WorldGraphRoleBoard: {
-    type: 'object', required: ['operationId', 'graph', 'status', 'role', 'nodes'],
-    properties: { operationId: { type: 'string' }, graph: { type: 'object' }, status: { type: 'string' }, role: { type: 'object' }, nodes: { type: 'array', items: { type: 'object' } } },
-  },
   WorldGraphMutationReceipt: {
-    type: 'object', required: ['ok'],
-    properties: { ok: { type: 'boolean' }, kind: { type: 'string' } },
+    type: 'object', additionalProperties: true,
+    properties: { ok: { type: 'boolean' }, kind: { type: 'string' }, instanceId: { type: 'string' }, status: { type: 'string' } },
   },
   AgentEV: {
     type: 'object', additionalProperties: false,
@@ -748,8 +756,8 @@ export function buildOpenApi(routes: DomainValue, { baseUrl = 'https://www.omert
   for (const r of routes) {
     const { method, url } = r;
     if (DOC_PATHS.has(url)) continue;
-    if (!url.startsWith('/v1/') && url !== '/mcp') continue;
-    if (url.startsWith('/v1/ws')) continue;
+    if (!url.startsWith('/v1/') && url !== '/mcp' && !url.startsWith('/integrations/muse')) continue;
+    if (url.startsWith('/v1/ws') || url === '/v1/csp-report') continue;
     const isMod = (r.isMod !== undefined) ? r.isMod : url.startsWith('/v1/mod/');
     if (isMod) continue;
     const p = oapiPath(url);
@@ -906,7 +914,7 @@ export function llmsTxt({ baseUrl = 'https://www.omerta.fun' }: DomainValue = {}
 - [Mysteries](${baseUrl}/v1/worldgraph/mysteries): discover and start a graph, read its board, then deliberately discover/complete/choose. Keep the server-issued instanceId so POST /v1/worldgraph/mysteries/:graphId/cancel can recover historical escrow after character replacement. Generic owner/depositor tuples are immutable history, not estate assets: death/replacement never wipes, rewrites, inherits, or duplicates them; release returns once to the exact historical depositor, and an heir cannot drive or claim the old instance. Current play is unique per owner + graph + version; an exact old instance remains release-only after a version bump or package retirement and cannot execute retired content.
 - [Crew operations](${baseUrl}/v1/worldgraph/operations): discover/open, read shared or assigned-role boards, claim one role, contribute, then complete or cancel. Shared boards never reveal role-private evidence. Only the authenticated stored opener account can cancel an old-version or retired operation and release its recorded escrow, independent of current Crew membership. The Crew is a historical association, not cancellation authority; recovery never interprets retired nodes, effects, or rewards.
 - Every mutation requires a fresh Idempotency-Key; exact retries replay. Missing, foreign, hidden, and otherwise unavailable private identifiers use non-enumerating errors.
-- The only cash movement is the exact $300 craft:recipe:hardened_steel sink; all other Phase 1 actions are cash-neutral and every action is $OMR-neutral. item_stacks, permanent item_instances, exact-quality item_events, operation_escrow, and completed zero-cash salvage guards are authority; collection_log is not. Aggregates lock the global item guard before revalidating the living character and locking domain/item rows.
+- Phase 1 world-graph recipes use explicit declared cash/material costs from GET /v1/worldgraph/recipes and are completely $OMR-neutral. item_stacks, permanent item_instances, exact-quality item_events, operation_escrow, and completed zero-cash salvage guards are authority; collection_log is not. Aggregates lock the global item guard before revalidating the living character and locking domain/item rows.
 - Operators and server boot run npm run worldgraph:check's same closed executable-definition and exact economy policy over the canonical CORE + AUTOMOTIVE + BELLADONNA manifest. It is separate from the authored-content compiler and content:check.
 - These world-graph actions are direct-only. Discovery and boards grant no POST /v1/agent/act authority, and the autonomous queue does not execute them.
 

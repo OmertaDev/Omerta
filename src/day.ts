@@ -89,11 +89,19 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   const items: DomainValue[] = [];
 
   const checkinQ = checkinQuoteOf(ch, h.acct, undefined, !!h.owned?.checkinClaimed);
-  const unifiedAvailable = !checkinQ.done || (!streak.claimedToday && !h.acct?.agent_flag);
-  items.push({ id: 'streak', label: 'Daily check-in & streak', tab: 'start',
-    state: streak.claimedToday ? 'done' : 'ready',
-    ...(!streak.claimedToday ? { actionMethod: 'POST', actionPath: '/v1/daily/checkin', actionBody: {} } : {}),
-    detail: streak.claimedToday ? `day ${streak.streak} claimed` : `claim day ${streak.todayDay} — $${streak.todayReward}${!checkinQ.done ? ' + 20 energy' : ''}` });
+  const isAgent = Boolean(h.acct?.agent_flag);
+  const streakItemDone = isAgent ? checkinQ.done : streak.claimedToday;
+  const unifiedAvailable = !checkinQ.done || (!streak.claimedToday && !isAgent);
+  items.push({ id: 'streak', label: isAgent ? 'Daily check-in' : 'Daily check-in & streak', tab: 'start',
+    state: streakItemDone ? 'done' : 'ready',
+    unifiedAvailable,
+    checkinAvailable: !checkinQ.done,
+    ...(!streakItemDone ? { actionMethod: 'POST', actionPath: '/v1/daily/checkin', actionBody: {} } : {}),
+    detail: isAgent
+      ? (checkinQ.done ? 'daily check-in claimed' : `claim daily check-in — $${checkinQ.pay ?? 0} + 20 energy`)
+      : (streak.claimedToday
+        ? (checkinQ.done ? `day ${streak.streak} claimed` : `day ${streak.streak} claimed (+20 energy check-in available)`)
+        : `claim day ${streak.todayDay} — $${streak.todayReward}${!checkinQ.done ? ' + 20 energy' : ''}`) });
 
   // 2) daily contracts — count only the LIVE ones (a solo player's gang-gated tribute is not "todo",
   // it's out of reach — the coach work-board discipline, so the number never points at a dead task)

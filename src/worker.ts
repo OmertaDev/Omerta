@@ -21,7 +21,8 @@ import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
 import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, settleWars, huntWanted, sweepContests } from './social.ts';
-import { sweepCapoDirectives } from './syndicate.ts';
+import { sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
+import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
 import { sweepUncreditedFees } from './fees.ts';
 import { sweepGrandReferrals } from './game.ts';
@@ -281,16 +282,42 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const pool = await makeDb();
   console.log('OMERTÀ worker up — hourly: buyback + season check; daily: §10.4 invariant sweep.');
   let lastInvariantDay = -1;
-  let currentJob: DomainValue = null;
+  const activeJobs = new Set<string>();
+  const lockSkipCounts = new Map<string, number>();
   const safe = async (label: DomainValue, fnRaw: DomainValue, opts?: DomainValue) => {
-    currentJob = label;
-    const fn = () => runTimedWorkerJob(label, () => withWorkerJobLease(pool, label, fnRaw, opts));
-    try { return await fn(); } catch (e: DomainValue) {
-      console.error(`worker: ${label} failed`, e);
-      void reportUnhandledError(e, { service: 'omerta-worker', surface: 'worker', job: String(label) });
+    const jobKey = String(label);
+    const timeoutMs = Number(opts?.timeoutMs ?? process.env.WORKER_JOB_TIMEOUT_MS ?? 180_000);
+    const slowWarnMs = Number(opts?.slowWarnMs ?? process.env.WORKER_JOB_SLOW_MS ?? 10_000);
+    const lockedSentinel = Symbol('worker_job_locked');
+    activeJobs.add(jobKey);
+    const started = Date.now();
+    try {
+      const out = await withWorkerJobLease(pool, jobKey, fnRaw, {
+        ...opts,
+        onLocked: lockedSentinel,
+        timeoutMs,
+      });
+      if (out === lockedSentinel) {
+        const skips = (lockSkipCounts.get(jobKey) || 0) + 1;
+        lockSkipCounts.set(jobKey, skips);
+        if (skips >= 3) {
+          console.warn(JSON.stringify({ level: 'warn', msg: 'worker_job_locked_repeatedly', job: jobKey, consecutiveSkips: skips }));
+        }
+        return opts && Object.hasOwn(opts, 'onLocked') ? opts.onLocked : null;
+      }
+      lockSkipCounts.delete(jobKey);
+      const elapsedMs = Date.now() - started;
+      if (slowWarnMs > 0 && elapsedMs >= slowWarnMs) {
+        console.warn(JSON.stringify({ level: 'warn', msg: 'slow_worker_job', job: jobKey, elapsedMs }));
+      }
+      return out;
+    } catch (e: DomainValue) {
+      console.error(`worker: ${jobKey} failed`, e);
+      void reportUnhandledError(e, { service: 'omerta-worker', surface: 'worker', job: jobKey });
       return null;
+    } finally {
+      activeJobs.delete(jobKey);
     }
-    finally { currentJob = null; }
   };
   let dbDownTicks = 0;
   let archiverAlerted = false;
@@ -340,6 +367,9 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('deed offer sweep', () => sweepExpiredDeedOffers(pool));
     await safe('family pvp war settle', () => settleWars(pool));
     await safe('capo directives', () => sweepCapoDirectives(pool));
+    const cs = await safe('concession sweep', () => sweepDueConcessions(pool));
+    if (cs?.settled > 0) console.log(`🏛️  concessions: settled ${cs.settled} expired charter auction(s)`);
+    await safe('weekly bulletin snapshot', () => snapshotWeeklyBulletin(pool));
     const fs = await safe('fee reconcile', () => sweepUncreditedFees(pool));
     if (fs?.credited > 0) console.log(`💳 fees: reconciled ${fs.credited} stranded payment(s) to linked wallets`);
     const st = await safe('store reconcile', () => sweepUncreditedStore(pool));
@@ -362,6 +392,10 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       [new Date(Date.now() - 89 * 86400000).toISOString().slice(0, 10)]));
     await safe('oauth state sweep', () => pool.query('DELETE FROM oauth_states WHERE created_at < $1',
       [new Date(Date.now() - 30 * 60000)])); // single-use PKCE states die in 30 min regardless
+    await safe('notifications retention', () => pool.query(
+      "DELETE FROM notifications WHERE (delivered AND created_at < now() - interval '30 days') OR created_at < now() - interval '60 days'"));
+    await safe('email auth code retention', () => pool.query(
+      "DELETE FROM email_auth_codes WHERE expires_at < now() - interval '1 day'"));
     const gr = await safe('grand-referral reconcile', () => sweepGrandReferrals(pool));
     if (gr?.paid > 0) console.log(`🌳 referral: reconciled ${gr.paid} tier-2 fee(s)`);
     await safe('social claims sweep', () => sweepSocialClaims(pool)); // drop spent Spread-the-Word rows (housekeeping)
@@ -425,9 +459,6 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const ha = await safe('house agents', () => runHouseAgents(pool));
       if (ha && ha.acted > 0)
         console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
-      const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
-      if (mp && mp.acted > 0)
-        console.log(`🏟️ marquee promoter: ${Object.entries(mp.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
     }
     const cp = await safe('commission proposals', () => settleProposals(pool));
     if (cp && (cp.refunded || cp.forfeited)) console.log(`\u2696\ufe0f commission: settled proposals (${cp.refunded} refunded, ${cp.forfeited} forfeited)`);
@@ -562,7 +593,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     const watchdog = setInterval(() => {
       hangWarnings++;
       console.error(`🚨 worker: this tick has been running ${Math.round((Date.now() - started) / 60000)}m`
-        + (currentJob ? `, stuck in '${currentJob}'` : '')
+        + (activeJobs.size ? `, active jobs: [${[...activeJobs].join(', ')}]` : '')
         + ' — every timed settlement and every alarm is blocked behind it, and /health reports the '
         + 'heartbeat stale. Restart the worker service.');
       if (hangWarnings >= HANG_EXIT_WARNINGS) {
@@ -586,9 +617,6 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const ha = await safe('house agents', () => runHouseAgents(pool));
       if (ha && ha.acted > 0)
         console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
-      const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
-      if (mp && mp.acted > 0)
-        console.log(`🏟️ marquee promoter: ${Object.entries(mp.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
     } finally { houseAgentTicking = false; }
   };
   setInterval(guardedHouseAgentsTick, 90000);

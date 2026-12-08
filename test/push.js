@@ -27,6 +27,15 @@ const mk = async (name) => {
   const { body: { token } } = await call('POST', '/v1/auth/guest');
   await call('POST', '/v1/character', { token, body: { name } });
   const me = (await call('GET', '/v1/me', { token })).body.character;
+  // Pre-ack today's (and next UTC day's) Prime Time alert so wall-clock Prime Time hours don't inject
+  // an extra pull notification into unrelated single-event push/digest assertions.
+  const today = Math.floor(Date.now() / 86400000);
+  for (const d of [today, today + 1]) {
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload, delivered, pushed) VALUES ($1,$2,$3,$4,true,true)',
+      [uid(), me.id, 'prime_time', JSON.stringify({ key: `pt:${d}`, day: d })],
+    );
+  }
   return { token, id: me.id };
 };
 const acctOf = async (id) => (await pool.query('SELECT account_id a FROM characters WHERE id=$1', [id])).rows[0].a;

@@ -58,7 +58,7 @@ server-side and written to `rng_audit`.
 
 ### 3.1 Core loop (M1–M2)
 Auth (guest / X / Privy / agent keys, invite gate) · character creation with randomised
-total-conserved stats · 29 crimes with three risk approaches (case it / standard / go loud) · the gym ·
+total-conserved stats · 46 crimes with three risk approaches (case it / standard / go loud) · the gym ·
 the doc · bank with in-transit clearing · travel · 6 districts · the garage (60-car catalog, boost,
 melt, fence, repair) · the workshop and consumables · trade goods on the deterministic §7.11 price hash ·
 rackets and assets with lazy income · the one-way OMR-to-cash Window · stake commitments with loss exposure ·
@@ -150,7 +150,7 @@ campaign, **The Long Count**.
 **THE WIRE** — wiretaps, sweeps, the tiered subscription, the bug trace, the dossier, disinformation,
 informants, the spymaster ladder, the watchdog, the standing watch.
 **Secrets & Blackmail** · **The Collection** · **THE MEGAPROJECT** · **The Estate** and **Auction
-House** (with player consignment) · **The Portfolio / Dynasty Fund** (dividends, tiers, family books) ·
+House** (with player consignment) · **The Portfolio** (retired in D11) ·
 **The Store** and **The Ledger** season pass · **Landmarks** · **Vanity** · **Clue Scrolls** ·
 **The Dueling Ladder** (ELO, divisions, weapon styles, the season belt) · **Seasonal League Modifiers** ·
 **Honor & Infamy** · **Diplomacy** (pacts, coalitions) · **Sovereignty** (strongholds, sieges, income) ·
@@ -161,8 +161,8 @@ metric) · **THE CELLPHONE** (inbox, DMs, blocked lines).
 **Phase 1 World Graph** — one canonical CORE + AUTOMOTIVE + BELLADONNA manifest drives conserved
 materials, permanent unique items, car salvage, graph-declared crafting, a character-scoped mystery,
 and a four-distinct-account Crew operation. `item_stacks`, `item_instances`, `item_events`, mutation
-guards, and `operation_escrow` are the authority; `collection_log` is not. The only cash movement is
-the exact `$300` `craft:recipe:hardened_steel` sink, every other action is cash-neutral, and the entire
+guards, and `operation_escrow` are the authority; `collection_log` is not. Phase 1 recipes use
+explicit declared cash/material costs from `GET /v1/worldgraph/recipes`, and the entire
 phase is $OMR-neutral. Generic owner and escrow-depositor tuples are immutable historical ledger state,
 not estate assets: death and replacement never wipe, rewrite, auto-inherit, or duplicate them. An
 account-authorized historical cancellation releases once to the exact recorded depositor, while the
@@ -211,7 +211,7 @@ The social follow-up adds **The Two-Man Rule**, a two-seat Crew/Extended Family 
 Watcher and Signatory branches converge on one value-neutral, all-participant memento. Forming
 content lobbies expire without erasing their audit row, abandoned slots can be re-formed, and active
 stories never expire. The runtime also supports root-only season-phase entry gates and immutable
-once-per-season run keys derived from the canonical 28-day clock; phase changes never strand a run
+once-per-season run keys derived from the canonical 90-day (3-month) clock; phase changes never strand a run
 that already started and never authorize a payout.
 The production seasonal case is **The Books Open at Midnight**, a personal Opening-phase,
 once-per-season case with two normalized-answer puzzles, a three-way resolution, and one recurring

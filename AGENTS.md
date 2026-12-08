@@ -179,7 +179,7 @@ curl -s -X POST $BASE/v1/character -H "$AUTH" \
 # 4. Read the rulebook (crimes, districts, guns, catalogs, thresholds).
 curl -s $BASE/v1/rules | jq .
 
-# 5. Pull your first starter job directly (Levels 1–30 require no lock minigame).
+# 5. Pull your first starter job directly (Levels 1–34 require no lock minigame).
 # High-tier scores (Level 35+, starting at vaultjob) require GET /v1/crimes/:id/challenge first.
 curl -s -X POST $BASE/v1/crimes/pick -H "$AUTH" \
   -H 'content-type: application/json' -H 'idempotency-key: '$(uuidgen) -d '{"approach":"standard"}'
@@ -202,7 +202,7 @@ tab}`). Use the server's hint to choose a next step.
 Missions `m2`, `m11`, and `m12` require a puzzle. Hustle step 1 requires a
 puzzle as well as real legwork and the correct district. The mission catalog
 and Hustle board publish `puzzle: {required, scope, targetId}` metadata.
-High-tier crimes (Level 35+, starting at `vaultjob`) require the interactive signal-lock minigame, while starter street crimes (Levels 1–30) execute directly. Clean play preserves
+High-tier crimes (Level 35+, starting at `vaultjob`) require the interactive signal-lock minigame, while starter street crimes (Levels 1–34) execute directly. Clean play preserves
 full crime odds; each mistake reduces those odds by 15% of the baseline, and
 three mistakes fail the crime. Puzzles are gameplay, not human verification.
 
@@ -233,7 +233,7 @@ incomplete and stale submissions do not spend nerve or start the street cooldown
   preparation cycle. Reopen preparation after an ordinary or prepared attempt.
 
 The browser offers task puzzles in Start Here's Family missions and the Streets
-Hustle check-in. Every crime approach opens the required lock minigame. Finishing
+Hustle check-in. High-tier crime approaches (Level 35+) open the required lock minigame, while starter crimes (Levels 1–34) execute directly. Finishing
 or failing it executes the job; closing does not. After an interrupted request, check the receipt before an
 explicit exact-key retry. Keyboard/touch controls, hints and recovery are described
 in [Task puzzles](docs/TASK-PUZZLES.md).
@@ -415,9 +415,9 @@ retired nodes, effects, or rewards.
 Every world-graph mutation requires `Idempotency-Key`; exact retries replay and
 a key cannot be rebound to a different request. These are intentional direct
 content actions only. Discovery does **not** grant `POST /v1/agent/act`
-authority, and neither Agent Turn nor Agent Alpha guesses or executes them. The
-only cash movement is the exact `$300` `craft:recipe:hardened_steel` sink; every
-other Phase 1 action is cash-neutral and all are $OMR-neutral. `item_stacks`,
+authority, and neither Agent Turn nor Agent Alpha guesses or executes them. Phase 1
+world-graph recipes use explicit declared cash/material costs from `GET /v1/worldgraph/recipes`
+and are completely $OMR-neutral. `item_stacks`,
 permanent `item_instances`, append-only `item_events`, and `operation_escrow`
 are the authority. Every stack event carries its exact quality, and a completed
 zero-cash salvage guard is the audited car sink. `collection_log` is not item

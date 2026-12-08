@@ -11,6 +11,7 @@ import {
 import { activeDecree, activeOrdinance } from './commission.ts';
 import { logCollect } from './collection.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 
 const uid = () => crypto.randomUUID();
 
@@ -186,6 +187,7 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   ch.heat = Math.min(100, Number(ch.heat || 0) + heatGain);
   s.qty = Number(s.qty) - n;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: `deal:${drugId}` });
+  await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'product_moved');
   await client.query('UPDATE account_persistent SET product_moved = product_moved + $1 WHERE account_id=$2', [gross, ch.account_id]);
   if (h.acct) h.acct.product_moved = Number(h.acct.product_moved || 0) + gross;
   await bumpFamilyTask(client, h, 'deal', n);

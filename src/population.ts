@@ -231,19 +231,39 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
     if (l.borrower_character) await notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_gone' }).catch(() => {});
   }
+  let held = Number(c.cash) + Number(c.bank) + reclaimed;
   const activeBorrows = (await client.query(
-    "SELECT id, lender_character, collateral_car FROM loans WHERE borrower_character=$1 AND status='active' FOR UPDATE", [charId])).rows;
+    "SELECT id, lender_character, principal, rate, collateral_car FROM loans WHERE borrower_character=$1 AND status='active' ORDER BY id ASC FOR UPDATE", [charId])).rows;
   for (const l of activeBorrows) {
     if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
-    await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
     if (l.lender_character && l.lender_character !== 'HOUSE') {
-      await notify(client, l.lender_character, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+      const lender = (await client.query(
+        'SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [l.lender_character])).rows[0];
+      if (lender && held > 0) {
+        const owed = loanOwed(Math.floor(Number(l.principal || 0)), Number(l.rate || 0));
+        const pay = Math.min(held, owed);
+        if (pay > 0) {
+          held -= pay;
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, pay]);
+          await client.query(
+            'INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+            [uid(), charId, 'cash', -pay, 'loan:repay', lender.id]);
+          await client.query(
+            'INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
+            [uid(), lender.id, 'cash', pay, 'loan:repay', charId]);
+          await notify(client, lender.id, 'loan_repaid', { by: c.name, amount: pay }).catch(() => {});
+        } else {
+          await notify(client, lender.id, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+        }
+      } else {
+        await notify(client, l.lender_character, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+      }
     }
+    await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
   }
   await client.query('DELETE FROM contact_calls WHERE npc_character=$1', [charId]);
   await client.query('DELETE FROM contacts WHERE owner_account=$1 OR contact_account=$1', [c.account_id]);
 
-  const held = Number(c.cash) + Number(c.bank) + reclaimed;
   if (held > 0) {
     await client.query(
       'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
@@ -305,7 +325,9 @@ const POP_LOCK_CLASS = 0x504f;  // 'PO' — distinct from the wage epoch's class
 const NOT_ON_A_JOB = `AND id NOT IN (SELECT m.character_id FROM crew_heist_members m
                         JOIN crew_heists ch2 ON ch2.id = m.heist_id WHERE ch2.status='planning')
                       AND id NOT IN (SELECT wm.character_id FROM world_raid_members wm
-                        JOIN world_raids wr ON wr.id = wm.raid_id WHERE wr.status='planning')`;
+                        JOIN world_raids wr ON wr.id = wm.raid_id WHERE wr.status='planning')
+                      AND id NOT IN (SELECT l.borrower_character FROM loans l
+                        WHERE l.status='active' AND l.borrower_character IS NOT NULL AND l.lender_character <> 'HOUSE')`;
 
 async function runPopulationInner(pool: DbPool) {
   const out: DomainValue = { spawned: 0, retired: 0, drained: 0, population: 0, turnoverLeft: 0 };
@@ -738,7 +760,7 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
   // 1.9 SOLVENT PLAYER-LOAN DEMAND
   const myActiveBorrows = Number((await client.query(
     "SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [r.id])).rows[0].n);
-  if (myActiveBorrows === 0 && spendable(cash) >= 6000) {
+  if (myActiveBorrows === 0 && spendable(cash, r.npc_seed) >= 6000) {
     const openPlayerLoan = (await client.query(
       `SELECT l.id, l.lender_character, l.principal, l.rate, l.hours
          FROM loans l
@@ -758,7 +780,7 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
       const principal = Math.floor(Number(openPlayerLoan.principal));
       const owed = loanOwed(principal, Number(openPlayerLoan.rate));
       const interestNeed = Math.max(0, owed - principal) + 2500;
-      if (spendable(cash) >= interestNeed) {
+      if (spendable(cash, r.npc_seed) >= interestNeed) {
         const dueAt = new Date(Date.now() + Number(openPlayerLoan.hours) * 3600 * 1000);
         await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [r.id, principal]);
         await client.query(

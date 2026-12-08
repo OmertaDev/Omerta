@@ -349,6 +349,8 @@ try {
   const bAlly = await req('POST', '/v1/port/boat/skiff', ally.token, {});
   assert.equal(bDon.status, 200);
   assert.equal(bAlly.status, 200);
+  // Pin common rarity so a random hold bonus on don's skiff never exceeds ally's skiff hold (#57).
+  await pool.query("UPDATE boats SET rarity = 'common' WHERE id IN ($1, $2)", [bDon.json.boat.id, bAlly.json.boat.id]);
   const rdvOpen = await req('POST', `/v1/port/boat/${bAlly.json.boat.id}/rendezvous`, ally.token, { open: true, fee: 5000 });
   assert.equal(rdvOpen.status, 200, JSON.stringify(rdvOpen.json));
   const runBoat = await req('POST', `/v1/port/run/${bDon.json.boat.id}`, don.token, { route: 'coastal', escort: false });

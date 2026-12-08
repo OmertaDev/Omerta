@@ -78,9 +78,11 @@ try {
     [boat1, c1.id],
   );
 
-  const enqueued1 = await enqueueMaturedPullNotifications(pool);
+  // Pin midday UTC (outside Prime Time and streak-at-risk hours) so this check tests only the 3 matured timers.
+  const quietNoonMs = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const enqueued1 = await enqueueMaturedPullNotifications(pool, { nowMs: quietNoonMs });
   assert.equal(enqueued1, 3, 'Enqueues kitchen_ready, convoy_arrived, and boat_arrived for subscribed player');
-  const enqueuedDup = await enqueueMaturedPullNotifications(pool);
+  const enqueuedDup = await enqueueMaturedPullNotifications(pool, { nowMs: quietNoonMs });
   assert.equal(enqueuedDup, 0, 'Idempotent deduplication prevents duplicate pull notifications');
   const unsubCount = Number((await pool.query('SELECT COUNT(*) n FROM notifications WHERE character_id=$1', [c2.id])).rows[0].n);
   assert.equal(unsubCount, 0, 'Unsubscribed players receive zero background notification table bloat');

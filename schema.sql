@@ -597,6 +597,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 -- `pushed` is a new column on the EXISTING notifications table → ALTER ... ADD COLUMN IF NOT EXISTS (the
 -- outage lesson: a CREATE TABLE IF NOT EXISTS never adds a column to a live table).
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS pushed BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS ix_notifications_created_at ON notifications (created_at);
 
 -- a player's browser push subscriptions (account-level, one per browser/device). A brand-new table, so
 -- CREATE TABLE IF NOT EXISTS is safe on a live DB. Endpoint is the unique key (the browser's push URL).
@@ -640,6 +641,7 @@ CREATE TABLE IF NOT EXISTS email_auth_codes (
 );
 
 CREATE INDEX IF NOT EXISTS ix_email_auth_codes_email ON email_auth_codes (email, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_email_auth_codes_expires_at ON email_auth_codes (expires_at);
 
 -- ── M4 the Kitchen (spec §3.2, §7.10) ──
 CREATE TABLE IF NOT EXISTS makings (
@@ -768,6 +770,7 @@ CREATE TABLE IF NOT EXISTS agent_referral_claims (
 
 CREATE INDEX IF NOT EXISTS ix_agent_referral_claims_recruiter
   ON agent_referral_claims (recruiter_account, state, earned_at);
+ALTER TABLE agent_referral_claims ADD COLUMN IF NOT EXISTS recruit_agent_at_claim BOOLEAN NOT NULL DEFAULT false;
 
 -- daily "Spread the Word" social tasks: one claim per (account, day, task). Day-partitioned +
 -- self-cleaning conceptually; petty cash faucet to grow organic word-of-mouth + referral volume.
@@ -1353,6 +1356,7 @@ CREATE TABLE IF NOT EXISTS vendettas (
   expires_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (avenger_account, target_account)
 );
+CREATE INDEX IF NOT EXISTS ix_vendettas_expires_at ON vendettas (expires_at);
 
 -- step two: THE SIT-DOWN — a consensual peace offer between two bloodlines. The proposer offers; the
 -- other bloodline accepts to clear BOTH-direction vendettas (a non-violent exit from a blood feud).
@@ -2159,6 +2163,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   reason TEXT NOT NULL,
   counterparty TEXT
 );
+CREATE INDEX IF NOT EXISTS ix_transactions_account_id ON transactions (account_id);
 
 CREATE TABLE IF NOT EXISTS rng_audit (
   id TEXT PRIMARY KEY,
@@ -2292,6 +2297,7 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   invite TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS ix_oauth_states_created_at ON oauth_states (created_at);
 -- PENDING proposal until `accepted`, then active until `until`. Breaking an active pact early is
 -- the OATHBREAK (gangs.oathbreaker_until + boss honor). Rows die with either family (dissolution).
 CREATE TABLE IF NOT EXISTS gang_relations (
@@ -2763,6 +2769,7 @@ CREATE TABLE IF NOT EXISTS gala_guests (
 );
 
 CREATE INDEX IF NOT EXISTS ix_gala_guests_host ON gala_guests (host_account, gala_key);
+CREATE INDEX IF NOT EXISTS ix_gala_guests_at ON gala_guests (at);
 -- the rest FORFEIT to the street-tax pool (commission:forfeit). Rows survive dissolution (the escrow
 -- must settle — a dead family's deposit forfeits, the dead-funder precedent).
 CREATE TABLE IF NOT EXISTS commission_proposals (

@@ -1,6 +1,9 @@
 import type { DbPool, DomainRow, DomainValue } from './types.ts';
 // THE ARENA — the public, keyless meta behind GET /arena. The agent hall of fame + the agent-economy
-import { agentLeaderboard, agentEconomyStats } from './growth.ts';
+import { agentEconomyStats } from './growth.ts';
+import { deterministicRefCode } from './syndicate.ts';
+import { standingCacheMs } from './standing.ts';
+import { memo } from './memo.ts';
 import {
   DISTRICTS,
   GOODS,
@@ -10,12 +13,22 @@ import {
   businessAssessedValue,
   businessOf,
   carVal,
+  levelOf,
   racketUpgradeCost,
   SEASON_LEN,
   seasonDayOf,
   seasonDaysLeft,
   seasonIdxOf,
 } from './rules.ts';
+
+const arenaMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
+
+export function clearArenaCache(pool?: DbPool) {
+  if (!pool) return;
+  const map = arenaMemoByPool.get(pool);
+  if (!map) return;
+  for (const fn of map.values()) fn.clear();
+}
 
 export function wealthBandOf(n: DomainValue): string {
   const v = Number(n || 0);
@@ -208,19 +221,43 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
   return items.slice(0, Math.max(1, Math.min(25, Number(limit) || 15)));
 }
 
-export async function arenaBoard(pool: DbPool, opts: DomainValue) {
+export async function arenaBoard(pool: DbPool, opts: DomainValue = {}) {
+  const baseUrl = String(opts?.baseUrl || '');
+  if (!opts?.fresh && pool && typeof pool === 'object') {
+    let byBase = arenaMemoByPool.get(pool);
+    if (!byBase) {
+      byBase = new Map();
+      arenaMemoByPool.set(pool, byBase);
+    }
+    let cached = byBase.get(baseUrl);
+    if (!cached) {
+      cached = memo(() => computeArenaBoard(pool, { baseUrl }), standingCacheMs);
+      byBase.set(baseUrl, cached);
+    }
+    return cached();
+  }
+  return computeArenaBoard(pool, { baseUrl });
+}
+
+async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
   const baseUrl = opts?.baseUrl || '';
-  const [rawLeaderboard, rawEconomy] = await Promise.all([agentLeaderboard(pool, 200), agentEconomyStats(pool)]);
-  const agentChars = (await pool.query(
-    `SELECT c.id, c.account_id, c.name, c.cash, c.bank, c.respect, c.created_at,
-            p.agent_framework, p.agent_policy
-       FROM characters c
-       JOIN account_persistent p ON p.account_id = c.account_id
-      WHERE c.alive AND p.agent_flag = true`,
-  )).rows;
+  const [rawEconomy, agentCharsRes] = await Promise.all([
+    agentEconomyStats(pool),
+    pool.query(
+      `SELECT c.id, c.account_id, c.name, c.cash, c.bank, c.respect, c.created_at,
+              p.omr, p.kills, p.ref_code, p.capo_recruits, p.builder_name, p.builder_url,
+              p.agent_framework, p.agent_policy
+         FROM characters c
+         JOIN account_persistent p ON p.account_id = c.account_id
+        WHERE c.alive AND p.agent_flag = true`,
+    ),
+  ]);
+  const agentChars = agentCharsRes.rows;
 
   const charIds = agentChars.map((r: DomainValue) => String(r.id));
+  const acctIds = agentChars.map((r: DomainValue) => String(r.account_id));
   const ph = charIds.map((_: string, i: number) => `$${i + 1}`).join(',');
+  const acctPh = acctIds.map((_: string, i: number) => `$${i + 1}`).join(',');
 
   const frontsByChar = new Map<string, { count: number; cap: number }>();
   const racketsByChar = new Map<string, { count: number; cap: number }>();
@@ -230,9 +267,10 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
   const cargoValByChar = new Map<string, number>();
   const txBucketsByChar = new Map<string, { trade: number; empire: number; retainers: number; scores: number }>();
   const completedRetByAcct = new Map<string, number>();
+  const extractedByAcct = new Map<string, number>();
 
   if (charIds.length > 0) {
-    const [bizRes, rkRes, asRes, carRes, boatRes, cgRes, txRes, retRes] = await Promise.all([
+    const [bizRes, rkRes, asRes, carRes, boatRes, cgRes, txRes, retRes, extRes] = await Promise.all([
       pool.query(`SELECT character_id, kind, tier FROM businesses WHERE character_id IN (${ph})`, charIds),
       pool.query(`SELECT character_id, racket_id, level FROM character_rackets WHERE character_id IN (${ph})`, charIds),
       pool.query(`SELECT character_id, asset_id FROM character_assets WHERE character_id IN (${ph})`, charIds),
@@ -252,7 +290,17 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
           WHERE status = 'completed' AND agent_account IS NOT NULL
           GROUP BY agent_account`,
       ),
+      pool.query(
+        `SELECT account_id, SUM(ABS(amount)) AS total
+           FROM transactions
+          WHERE currency = 'omr' AND reason = 'withdraw:omr' AND account_id IN (${acctPh})
+          GROUP BY account_id`,
+        acctIds,
+      ),
     ]);
+    for (const ex of extRes.rows) {
+      extractedByAcct.set(String(ex.account_id), Math.round(Number(ex.total || 0) * 100) / 100);
+    }
 
     for (const b of bizRes.rows) {
       const cid = String(b.character_id);
@@ -374,14 +422,32 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
     });
   }
 
-  const enriched = rawLeaderboard.map((entry: DomainValue) => {
-    const meta = metaByName.get(String(entry.name));
-    const pol = entry.policy || 'conservative_earner';
-    const fw = entry.framework || null;
+  const omrBandOf = (n: DomainValue) => {
+    const v = Number(n || 0);
+    return v < 100 ? '<100' : v < 1000 ? '100–1k' : v < 10000 ? '1k–10k' : '10k+';
+  };
+  const enriched = agentChars.map((r: DomainValue) => {
+    const name = String(r.name);
+    const meta = metaByName.get(name);
+    const pol = String(r.agent_policy || 'conservative_earner');
+    const fw = r.agent_framework ? String(r.agent_framework) : null;
+    const refCode = r.ref_code || deterministicRefCode(r.account_id);
+    const totalEmpireVal = meta ? Number(meta.totalEmpireVal) : (Math.max(0, Number(r.cash || 0)) + Math.max(0, Number(r.bank || 0)));
     return {
-      ...entry,
-      wealthBand: meta ? wealthBandOf(meta.totalEmpireVal) : entry.wealthBand,
-      ageHours: meta ? meta.ageHours : (entry.ageHours || 1),
+      name,
+      level: levelOf(Number(r.respect || 0)),
+      wealthBand: wealthBandOf(totalEmpireVal),
+      omrBand: omrBandOf(r.omr),
+      kills: Number(r.kills || 0),
+      extracted: extractedByAcct.get(String(r.account_id)) || 0,
+      refCode,
+      syndicateSize: Number(r.capo_recruits || 0),
+      policy: pol,
+      ageHours: meta ? meta.ageHours : 1,
+      builderName: r.builder_name || null,
+      builderUrl: r.builder_url || null,
+      framework: fw,
+      badgeUrl: `/badge/agent/${encodeURIComponent(refCode)}.svg`,
       respectPerHour: meta ? meta.respectPerHour : 0,
       efficiencyTier: meta ? meta.efficiencyTier : 'Warmup',
       empireHoldings: meta ? meta.empireHoldings : { fronts: 0, rackets: 0, fleet: 0 },
@@ -391,10 +457,10 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
         completedRetainers: 0,
         framework: fw,
         policy: pol,
-        hirePath: `/?tab=profile&hireAgent=${encodeURIComponent(String(entry.name))}`,
+        hirePath: `/?tab=profile&hireAgent=${encodeURIComponent(name)}`,
       },
-      _sortVal: meta ? Number(meta.totalEmpireVal) : 0,
-      _sortRep: meta ? Number(meta.respectNum) : 0,
+      _sortVal: totalEmpireVal,
+      _sortRep: meta ? Number(meta.respectNum) : Number(r.respect || 0),
     };
   });
 
@@ -408,12 +474,12 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
     ...(agentChars.length > 0 ? { collectiveWealthBand: collectiveWealthBandOf(totalCollectiveEmpire) } : {}),
   };
 
-  const topEmpire = leaderboard[0] || null;
-  const topVel = [...leaderboard].sort((a: DomainValue, b: DomainValue) =>
-    Number(b.respectPerHour || 0) - Number(a.respectPerHour || 0) || Number(b.level || 0) - Number(a.level || 0))[0] || null;
-  const topRet = [...leaderboard]
+  const topEmpire = enriched[0] || null;
+  const topVel = [...enriched].sort((a: DomainValue, b: DomainValue) =>
+    Number(b.respectPerHour || 0) - Number(a.respectPerHour || 0) || Number(b.level || 0) - Number(a.level || 0) || String(a.name).localeCompare(String(b.name)))[0] || null;
+  const topRet = [...enriched]
     .filter((r: DomainValue) => Number(r.dossier?.completedRetainers || 0) > 0)
-    .sort((a: DomainValue, b: DomainValue) => Number(b.dossier.completedRetainers) - Number(a.dossier.completedRetainers))[0] || null;
+    .sort((a: DomainValue, b: DomainValue) => Number(b.dossier.completedRetainers) - Number(a.dossier.completedRetainers) || String(a.name).localeCompare(String(b.name)))[0] || null;
   const topFwEntry = [...fwStats.entries()]
     .sort((a, b) => b[1].totalEmpire - a[1].totalEmpire || b[1].agents - a[1].agents)[0] || null;
 

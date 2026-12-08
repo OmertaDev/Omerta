@@ -607,9 +607,13 @@ export async function runMarqueePromoter(
     [minCashFloor, nowDate],
   )).rows[0]?.n || 0);
   if (solventNpcs < 3) {
+    const totalLivingNpcs = Number((await pool.query(
+      'SELECT COUNT(*) n FROM characters WHERE alive AND is_npc',
+    )).rows[0]?.n || 0);
+    const headroom = Math.max(0, Number(POPULATION.TARGET || 48) - totalLivingNpcs);
     const bossBand = POPULATION.BANDS.find((b: DomainValue) => b.id === 'boss')
       || POPULATION.BANDS.find((b: DomainValue) => b.id === 'capo');
-    const need = 3 - solventNpcs;
+    const need = Math.min(3 - solventNpcs, headroom);
     for (let i = 0; i < need; i++) {
       const client = await pool.connect();
       try {

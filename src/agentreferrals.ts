@@ -1,4 +1,5 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
+import { ledger as defaultLedger } from './game.ts';
 // Agent recruiter cash is intentionally separate from the human referral profile. This module is
 
 export const AGENT_REFERRAL_QUALIFIER_VERSION = 'agent_human_v1';
@@ -14,8 +15,8 @@ async function recordHeld(client: PoolClientLike, {
   await client.query(
     `INSERT INTO agent_referral_claims
        (recruit_account, milestone, recruiter_account, campaign_id, budget_id,
-        qualifier_version, amount, state, hold_reason)
-     VALUES ($1,$2,$3,$4,$5,$6,0,'held',$7)
+        qualifier_version, amount, state, hold_reason, recruit_agent_at_claim)
+     VALUES ($1,$2,$3,$4,$5,$6,0,'held',$7,false)
      ON CONFLICT (recruit_account, milestone) DO NOTHING`,
     [recruitAccountId, AGENT_QUALIFIED_MILESTONE, recruiterAccountId, campaignId,
       budgetId, AGENT_REFERRAL_QUALIFIER_VERSION, reason],
@@ -94,8 +95,8 @@ export async function claimQualifiedAgentReferral(client: PoolClientLike, {
     await client.query(
       `INSERT INTO agent_referral_claims
          (recruit_account, milestone, recruiter_account, campaign_id, budget_id,
-          qualifier_version, amount, state, paid_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'paid',now())`,
+          qualifier_version, amount, state, paid_at, recruit_agent_at_claim)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'paid',now(),false)`,
       [recruitAccountId, AGENT_QUALIFIED_MILESTONE, recruiterAccountId, campaignId,
         budget.id, AGENT_REFERRAL_QUALIFIER_VERSION, amount],
     );
@@ -138,25 +139,63 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
   }
   const reserve = (qCash + rCash) * maxR;
   const budgetId = String(id || `${campaignId}:${epochKey}`).slice(0, 80);
-  await pool.query(
-    `INSERT INTO agent_acquisition_budgets
-       (id, campaign_id, epoch_key, liability_cap, reserved, paid, qualified_cash,
-        retained_cash, max_recruits, qualified_claims_paid, retained_claims_paid, active, expires_at)
-     VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,0,0,$9,$10)
-     ON CONFLICT (id) DO UPDATE SET
-       liability_cap = GREATEST(agent_acquisition_budgets.paid, EXCLUDED.liability_cap),
-       reserved = GREATEST(agent_acquisition_budgets.paid, EXCLUDED.reserved),
-       qualified_cash = EXCLUDED.qualified_cash,
-       retained_cash = EXCLUDED.retained_cash,
-       max_recruits = GREATEST(agent_acquisition_budgets.qualified_claims_paid, EXCLUDED.max_recruits),
-       active = EXCLUDED.active,
-       expires_at = EXCLUDED.expires_at`,
-    [budgetId, String(campaignId), String(epochKey), reserve, reserve, qCash, rCash, maxR, !!active, expiresAt || null],
-  );
-  return { ok: true, id: budgetId, campaignId: String(campaignId), epochKey: String(epochKey), reserved: reserve, qualifiedCash: qCash, maxRecruits: maxR, active: !!active };
+  const client = await pool.connect();
+  let effectiveReserved = reserve;
+  let effectiveMaxRecruits = maxR;
+  try {
+    await client.query('BEGIN');
+    if (active) {
+      await client.query(
+        'UPDATE agent_acquisition_budgets SET active=false WHERE campaign_id=$1 AND active=true AND id <> $2',
+        [String(campaignId), budgetId],
+      );
+    }
+    const existing = (await client.query(
+      'SELECT paid, qualified_claims_paid, retained_claims_paid FROM agent_acquisition_budgets WHERE id=$1 FOR UPDATE',
+      [budgetId],
+    )).rows[0];
+    const paid = Number(existing?.paid || 0);
+    const qPaid = Number(existing?.qualified_claims_paid || 0);
+    const rPaid = Number(existing?.retained_claims_paid || 0);
+    effectiveMaxRecruits = Math.max(maxR, qPaid, rPaid);
+    const worstCase = (qCash + rCash) * effectiveMaxRecruits;
+    effectiveReserved = Math.max(paid, worstCase);
+    await client.query(
+      `INSERT INTO agent_acquisition_budgets
+         (id, campaign_id, epoch_key, liability_cap, reserved, paid, qualified_cash,
+          retained_cash, max_recruits, qualified_claims_paid, retained_claims_paid, active, expires_at)
+       VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,0,0,$9,$10)
+       ON CONFLICT (id) DO UPDATE SET
+         liability_cap = $4,
+         reserved = $5,
+         qualified_cash = $6,
+         retained_cash = $7,
+         max_recruits = $8,
+         active = $9,
+         expires_at = $10`,
+      [budgetId, String(campaignId), String(epochKey), effectiveReserved, effectiveReserved,
+        qCash, rCash, effectiveMaxRecruits, !!active, expiresAt || null],
+    );
+    await client.query('COMMIT');
+  } catch (e: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  return {
+    ok: true,
+    id: budgetId,
+    campaignId: String(campaignId),
+    epochKey: String(epochKey),
+    reserved: effectiveReserved,
+    qualifiedCash: qCash,
+    maxRecruits: effectiveMaxRecruits,
+    active: !!active,
+  };
 }
 
-export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'organic', limit = 25, ledgerFn = null }: DomainValue = {}) {
+export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'organic', limit = 25, ledgerFn = defaultLedger }: DomainValue = {}) {
   const heldRows = (await pool.query(
     `SELECT recruit_account, recruiter_account
        FROM agent_referral_claims
@@ -176,15 +215,25 @@ export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'orga
         [row.recruiter_account],
       )).rows[0];
       if (!recruiterCh) { await client.query('ROLLBACK'); continue; }
-      const sortedAccounts = [row.recruit_account, row.recruiter_account].sort();
-      for (const aid of sortedAccounts) {
-        await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
-      }
-      const recruitAcct = (await client.query(
-        'SELECT referral_same_ip_hold FROM account_persistent WHERE account_id=$1',
+      const recruitCh = (await client.query(
+        'SELECT id FROM characters WHERE account_id=$1 ORDER BY alive DESC, created_at DESC LIMIT 1',
         [row.recruit_account],
       )).rows[0];
-      if (!recruitAcct || recruitAcct.referral_same_ip_hold === true) { await client.query('ROLLBACK'); continue; }
+      const sortedAccounts = [row.recruit_account, row.recruiter_account].sort();
+      const lockedAccts: Record<string, DomainValue> = {};
+      for (const aid of sortedAccounts) {
+        lockedAccts[aid] = (await client.query(
+          'SELECT agent_flag, npc_flag, referral_same_ip_hold FROM account_persistent WHERE account_id=$1 FOR UPDATE',
+          [aid],
+        )).rows[0];
+      }
+      const recruitAcct = lockedAccts[row.recruit_account];
+      const recruiterAcct = lockedAccts[row.recruiter_account];
+      if (!recruitAcct || !recruiterAcct || !recruiterAcct.agent_flag || recruiterAcct.npc_flag
+        || recruitAcct.agent_flag || recruitAcct.npc_flag || recruitAcct.referral_same_ip_hold === true) {
+        await client.query('ROLLBACK');
+        continue;
+      }
       const claim = (await client.query(
         `SELECT * FROM agent_referral_claims
           WHERE recruit_account=$1 AND milestone=$2
@@ -214,7 +263,7 @@ export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'orga
         if (!valid) continue;
         await client.query(
           `UPDATE agent_referral_claims
-              SET state='paid', hold_reason=NULL, budget_id=$3, amount=$4, paid_at=now()
+              SET state='paid', hold_reason=NULL, budget_id=$3, amount=$4, paid_at=now(), recruit_agent_at_claim=false
             WHERE recruit_account=$1 AND milestone=$2`,
           [row.recruit_account, AGENT_QUALIFIED_MILESTONE, bid, amount],
         );
@@ -225,9 +274,14 @@ export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'orga
           [bid, amount],
         );
         await client.query('UPDATE characters SET cash=$2 WHERE id=$1', [recruiterCh.id, Number(recruiterCh.cash) + amount]);
-        if (ledgerFn) {
-          await ledgerFn(client, { characterId: recruiterCh.id, currency: 'cash', amount, reason: 'referral:agent_qualified' });
-        }
+        const writeLedger = typeof ledgerFn === 'function' ? ledgerFn : defaultLedger;
+        await writeLedger(client, {
+          characterId: recruiterCh.id,
+          currency: 'cash',
+          amount,
+          reason: 'referral:agent_qualified',
+          counterparty: recruitCh?.id || row.recruit_account,
+        });
         settled = true;
         released++;
         totalPaid += amount;

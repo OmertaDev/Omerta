@@ -42,7 +42,7 @@ You start as a new player in the Docks district. You have $500 and no reputation
 to earn cash. Train your stats. Put your cash in the bank. Set up income sources that pay you while you are
 away. Increase your level.**
 
-**Crimes** (`GET /v1/crimes/:id/challenge`, `POST /v1/crimes/:id`): there are 43 jobs. The first job is Pickpocket
+**Crimes** (`GET /v1/crimes/:id/challenge`, `POST /v1/crimes/:id`): there are 46 jobs. The first job is Pickpocket
 (L1, 2 nerve, $40–120). The last job is Empty the Federal Depository (L110, 35 nerve, $160k–400k). Each job has a
 level requirement, a nerve cost, a cash range, and a chance of jail if you fail (failed jail-bearing crimes floor at
 a **45-second** base stint). Crimes share a **30-second street cooldown** with Kitchen dealing, and every crime
@@ -2379,13 +2379,13 @@ pools. These obligations and their activation are separate from the market contr
 
 ## 30. Growth
 
-**Paths** (`POST /v1/path`) unlock at L5 for $10k. Switching costs 150 $OMR and has a 7-day cooldown.
+**Paths** (`POST /v1/path`) unlock at L5 for $0 (free first choice). Switching costs 150 $OMR and has a 7-day cooldown.
 **The Gun**, **The Ledger**, **The Kitchen**, **The Wheel**, **The Shadow**, and **The Ring** each have a
 bonus, a penalty, home trades (×1.5 mastery XP), and rival trades (×0.6 XP).
 
-**Task puzzles:** Family Missions `m2`, `m11`, `m12` and the Hustle legwork check-in require a short puzzle in addition to their normal requirements. Open them from Family missions or the Streets check-in. The manual Streets crime flow has a required lock challenge before the result (three rounds of 3, 4, and 5 signals): clean play keeps full crime odds, each mistake reduces odds by 15% of baseline, and 3 mistakes fail the crime. Completing it submits an attempt, not a guaranteed win; backing out before settlement does not spend Nerve or record an attempt. All four task-puzzle mechanics support keyboard/touch, hints and refresh-stable challenges. After an interrupted request, check task status before an explicit exact-key retry. API clients use `POST /v1/task-puzzles` + `puzzle:{id,answer}` for missions/Hustle, and `GET /v1/crimes/:id/challenge?approach=...` + `minigame:{token,moves}` for crimes. Puzzles are gameplay, not human verification; agents play on equal terms. See [controls, API and recovery](TASK-PUZZLES.md).
+**Task puzzles:** Family Missions `m2`, `m11`, `m12` and the Hustle legwork check-in require a short puzzle in addition to their normal requirements. Open them from Family missions or the Streets check-in. Manual Streets crimes at Level 35+ (starting at `vaultjob`) have a required lock challenge before the result (three rounds of 3, 4, and 5 signals), while starter crimes (Levels 1–34) execute directly: clean play keeps full crime odds, each mistake reduces odds by 15% of baseline, and 3 mistakes fail the crime. Completing it submits an attempt, not a guaranteed win; backing out before settlement does not spend Nerve or record an attempt. All four task-puzzle mechanics support keyboard/touch, hints and refresh-stable challenges. After an interrupted request, check task status before an explicit exact-key retry. API clients use `POST /v1/task-puzzles` + `puzzle:{id,answer}` for missions/Hustle, and `GET /v1/crimes/:id/challenge?approach=...` + `minigame:{token,moves}` for crimes. Puzzles are gameplay, not human verification; agents play on equal terms. See [controls, API and recovery](TASK-PUZZLES.md).
 
-**Missions** (`/v1/missions/:id`): 36 pay-once jobs with level and stat requirements. They pay cash, respect,
+**Missions** (`/v1/missions/:id`): 39 pay-once jobs with level and stat requirements. They pay cash, respect,
 sometimes $OMR (a legal source, one time for each account), and titles.
 
 **Daily contracts** (`GET /v1/daily`, `/daily/:id/claim`): 3 drawn each day. Complete all three for a $OMR
@@ -2841,7 +2841,7 @@ These risks affect trades, withdrawals, and in-game holdings. The figures below 
 |---|---|
 | Energy regeneration | 3/min base · 4/min from L22 Runner (+1/min) |
 | Nerve regeneration | 3/min base · 3.5/min from L80 Capo (+0.5/min) · +35% on Cathedral Hill |
-| Level-up refills | Full tank through L15; +25 energy / +10 nerve at L16+ (rolling cap of 4/24h) |
+| Level-up refills | Full tank through L15; +25 energy / +10 nerve at L16+ (rolling cap of 6/24h) |
 | District travel | $250 and 3 energy (blocked while jailed) |
 | Street crime clock & jail floor | 30s shared street cooldown · 45s base jail floor on failed jail-bearing crimes |
 | Gym & Regimen training | 10 energy per session · 3-minute shared cooldown |

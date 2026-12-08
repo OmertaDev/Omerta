@@ -341,6 +341,9 @@ const CHECKS: DomainValue = {
 };
 
 export async function funnelStats(pool: DbPool) {
+  const l5 = PACING.LEVEL_DIVISOR * 4 * 4;
+  const l10 = PACING.LEVEL_DIVISOR * 9 * 9;
+  const l20 = PACING.LEVEL_DIVISOR * 19 * 19;
   const [
     charRow,
     gangMemberRow,
@@ -358,14 +361,15 @@ export async function funnelStats(pool: DbPool) {
       `SELECT COUNT(*) AS total,
               COUNT(*) FILTER (WHERE alive) AS alive,
               COUNT(*) FILTER (WHERE NOT alive) AS dead,
-              COUNT(*) FILTER (WHERE alive AND respect < 64) AS lvl_1_4,
-              COUNT(*) FILTER (WHERE alive AND respect >= 64 AND respect < 324) AS lvl_5_9,
-              COUNT(*) FILTER (WHERE alive AND respect >= 324 AND respect < 1444) AS lvl_10_19,
-              COUNT(*) FILTER (WHERE alive AND respect >= 1444) AS lvl_20_plus,
+              COUNT(*) FILTER (WHERE alive AND respect < $1) AS lvl_1_4,
+              COUNT(*) FILTER (WHERE alive AND respect >= $1 AND respect < $2) AS lvl_5_9,
+              COUNT(*) FILTER (WHERE alive AND respect >= $2 AND respect < $3) AS lvl_10_19,
+              COUNT(*) FILTER (WHERE alive AND respect >= $3) AS lvl_20_plus,
               COUNT(*) FILTER (WHERE alive AND lc_crime > 0) AS pulled_a_job,
               COUNT(*) FILTER (WHERE alive AND path IS NOT NULL) AS declared_path
          FROM characters
         WHERE NOT is_npc`,
+      [l5, l10, l20],
     ),
     pool.query('SELECT COUNT(DISTINCT character_id) AS n FROM gang_members'),
     pool.query(
@@ -742,6 +746,20 @@ export async function claimReferral(ch: CharacterRecord, code: DomainValue, clie
     throw new GameError('self', "You can't have sent yourself.");
   const rec = await resolveReferralCode(client, name, h.accountId);
   if (!rec) throw new GameError('unknown_code', `Nobody on the streets goes by "${name}". Check the spelling with them.`);
+  // Prevent referral cycles (A->B->A, A->B->C->A, etc.) by walking ancestor links from the proposed recruiter.
+  let cursor: string | null = String(rec.accountId);
+  const seen = new Set<string>([String(h.accountId)]);
+  for (let hop = 0; hop < 32 && cursor; hop++) {
+    if (seen.has(cursor)) {
+      throw new GameError('cycle', 'That referral chain loops back to your own account.');
+    }
+    seen.add(cursor);
+    const parent: DomainValue = (await client.query(
+      'SELECT referred_by FROM account_persistent WHERE account_id=$1',
+      [cursor],
+    )).rows[0];
+    cursor = parent?.referred_by ? String(parent.referred_by) : null;
+  }
   const upd = await client.query(
     'UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL',
     [rec.accountId, h.accountId]);

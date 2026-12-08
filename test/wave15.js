@@ -212,8 +212,8 @@ try {
   const pushedCount = await sweepPush(pool);
   assert.equal(pushedCount, 1, 'sweepPush delivered matured pull alert without VAPID keys');
   assert.equal(sentChannels.length, 2, 'delivered to both Discord and Telegram channels');
-  assert(sentChannels.some((s) => s.kind === 'discord' && s.title.includes('Kitchen')), 'Discord received kitchen_ready');
-  assert(sentChannels.some((s) => s.kind === 'telegram' && s.title.includes('Kitchen')), 'Telegram received kitchen_ready');
+  assert(sentChannels.some((s) => s.kind === 'discord' && `${s.title} ${s.body}`.includes('Kitchen')), 'Discord received kitchen_ready');
+  assert(sentChannels.some((s) => s.kind === 'telegram' && `${s.title} ${s.body}`.includes('Kitchen')), 'Telegram received kitchen_ready');
 
   const delDiscord = await call('DELETE', '/v1/alerts/channels/discord', { token: alertUser.token });
   assert.equal(delDiscord.code, 200);

@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE LIVING WORLD Phase 2 — NPC RIVAL FAMILIES (design omerta-living-world-design.md).
 import crypto from 'node:crypto';
 import { GameError, bus, assignedSoldier, soldierResult } from './game.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -234,7 +235,10 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
   let after = strength - loot;
   ch.cash = Number(ch.cash) + loot;
   if (loot > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: loot, reason: 'world:raid', counterparty: fixture.id });
-  if (loot > 0) await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, loot]);
+  if (loot > 0) {
+    await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'cartel_damage');
+    await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, loot]);
+  }
 
   const floorVal = fixture.max * WORLD.ROUT_FLOOR_BPS / 10000;
   let routed = false, routBonus = 0, newEnraged = enragedUntil, routUnits = 0;
@@ -242,6 +246,7 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     routed = true; routBonus = fixture.routBonus;
     ch.cash = Number(ch.cash) + routBonus;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: routBonus, reason: 'world:raid', counterparty: fixture.id });
+    await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'cartel_damage');
     await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, routBonus]);
     newEnraged = new Date(now.getTime() + WORLD.ENRAGE_MS); // the cartel goes to high alert — harder to raid for a window
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name });
@@ -459,6 +464,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
     else { await setMember(m.id, 'cash=$2', [Number(m.cash) + share]); await h.notify(client, m.id, 'world_raid_score', { npc: fixture.name, share, routed }); }
     if (share > 0) {
       await h.ledger(client, { characterId: m.id, currency: 'cash', amount: share, reason: 'world:raid', counterparty: fixture.id });
+      await ensureWeeklyBulletinSnapshot(client, m.account_id, 'cartel_damage');
       await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [m.account_id, share]);
     }
   }
