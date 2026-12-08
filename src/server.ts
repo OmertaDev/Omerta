@@ -984,10 +984,12 @@ export async function buildServer() {
     const role = modKeyOk(req.headers['x-mod-key'], isRead);
     if (!role) return reply.code(401).send({ error: 'mod_auth' });
     req[moderatorAuthenticated] = role;
-    if (!isRead)
+    if (!isRead) {
+      const concretePath = String(req.url || req.routeOptions?.url || '').split('?')[0] || (req.routeOptions?.url || '/');
       pool.query('INSERT INTO mod_actions (id, ip, method, path) VALUES ($1,$2,$3,$4)',
-        [uid(), req.clientIp, req.method, req.routeOptions?.url || req.url])
+        [uid(), req.clientIp, req.method, concretePath])
         .catch((e: DomainValue) => console.error('mod_actions audit write failed (non-fatal)', e?.message));
+    }
   };
   app.addHook('onRequest', async (req: DomainValue, reply: DomainValue) => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
@@ -997,8 +999,11 @@ export async function buildServer() {
   registerSiteAnalytics(app, { pool, modAuth, baseUrl });
   app.get('/v1/mod/actions', { preHandler: modAuth }, async (req: DomainValue) => {
     const n = Math.min(200, Math.max(1, Number(req.query?.limit) || 100));
-    const rows = (await pool.query('SELECT id, at, ip, method, path FROM mod_actions ORDER BY at DESC LIMIT $1', [n])).rows;
-    return { actions: rows };
+    const [rows, recentBans] = await Promise.all([
+      pool.query('SELECT id, at, ip, method, path FROM mod_actions ORDER BY at DESC LIMIT $1', [n]),
+      pool.query('SELECT account_id, kind, reason, by_mod, created_at FROM bans ORDER BY created_at DESC LIMIT $1', [Math.min(50, n)]),
+    ]);
+    return { actions: rows.rows, recentBans: recentBans.rows };
   });
 
   // ── the live intel-feed socket registry ────────────────────────────────────────────────────────
@@ -1747,7 +1752,7 @@ export async function buildServer() {
       durationMinutes: Math.round(b.durationMs / 60000),
       oncePerAccount: !!b.oncePerAccount, maxLevel: b.maxLevel || null,
     })),
-    share: { gameUrl: SOCIAL_GAME_URL, xHandle: SOCIAL_X_HANDLE }, // brag-on-X: prefilled intents carry the player's name as a referral code
+    share: { gameUrl: SOCIAL_GAME_URL, xHandle: SOCIAL_X_HANDLE, rewardsLive: W.socialRewardsLive() }, // brag-on-X: prefilled intents carry the player's name as a referral code
     emission: { faucet: null, note: 'No $OMR is minted in game. Every $OMR in the city was bought or taken.' },
     made: { omr: MADE.OMR, days: Math.round(MADE.MS / 86400000), estateTier: MADE.ESTATE_TIER,
       buysPower: true, ceilingOmr: MADE_LADDER.RUNGS[MADE_LADDER.RUNGS.length - 1].min,
@@ -2984,6 +2989,40 @@ export async function buildServer() {
   const wsReserving = new Map<DomainValue, DomainValue>(); // accountId -> in-flight connection count (TOCTOU-safe cap)
   const WS_MAX_PER_ACCOUNT = 8; // (red-team R7 DoS) one token can't open unlimited sockets — each adds a
   const WS_PING_MS = Number(process.env.WS_PING_MS || 30_000); // heartbeat: reap half-open/dead sockets
+  let pendingLocBatch: { ids: Set<string>; promise: Promise<Map<string, string>> } | null = null;
+  const resolveLiveCharacterLoc = async (charId: string, accountIdForCov?: string) => {
+    if (!pendingLocBatch) {
+      const ids = new Set<string>();
+      const promise = new Promise<Map<string, string>>((resolve, reject) => {
+        queueMicrotask(async () => {
+          pendingLocBatch = null;
+          const list = [...ids];
+          if (!list.length) { resolve(new Map()); return; }
+          try {
+            const ph = list.map((_, i) => `$${i + 1}`).join(',');
+            const rows = (await pool.query(
+              `SELECT id, loc FROM characters WHERE id IN (${ph}) AND alive`,
+              list,
+            )).rows;
+            const map = new Map<string, string>();
+            for (const r of rows) map.set(String(r.id), String(r.loc));
+            resolve(map);
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+      pendingLocBatch = { ids, promise };
+    }
+    pendingLocBatch.ids.add(String(charId));
+    const map = await pendingLocBatch.promise;
+    const loc = map.get(String(charId)) || null;
+    if (loc && accountIdForCov) {
+      const cov = wsCoverage.get(accountIdForCov);
+      if (cov && cov.characterId === charId) cov.loc = loc;
+    }
+    return loc;
+  };
   app.get('/v1/ws', { websocket: true }, async (socket: DomainValue, req: DomainValue) => {
     let accountId: DomainValue, tokenTv: DomainValue;
     const sub = String(req.headers['sec-websocket-protocol'] || '').split(',').map((s: DomainValue) => s.trim());
@@ -3034,8 +3073,8 @@ export async function buildServer() {
       for (const d of DISTRICTS) {
         subs.push([`district:${d.id}`, async (event: DomainValue) => {
           try {
-            const cur = (await pool.query('SELECT loc FROM characters WHERE id=$1 AND alive', [me.id])).rows[0];
-            if (cur?.loc === d.id) send('district')(event);
+            const curLoc = await resolveLiveCharacterLoc(me.id, accountId);
+            if (curLoc === d.id) send('district')(event);
           } catch { /* transient DB blip: drop live frame */ }
         }]);
       }

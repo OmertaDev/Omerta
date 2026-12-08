@@ -11,56 +11,103 @@ const num = (v: DomainValue) => Number(v || 0);
 const safeParse = (p: DomainValue) => { try { return typeof p === 'string' ? JSON.parse(p) : (p || {}); } catch { return {}; } };
 
 export async function opsOverview(pool: DbPool) {
-  const one = async (q: DomainValue, p: DomainValue = []) => num((await pool.query(q, p)).rows[0]?.n);
   const row = async (q: DomainValue, p: DomainValue = []) => (await pool.query(q, p)).rows[0] || {};
   const rows = async (q: DomainValue, p: DomainValue = []) => (await pool.query(q, p)).rows;
 
+  const [
+    acctAgg,
+    charAgg,
+    apAgg,
+    gangAgg,
+    popState,
+    resSeedToday,
+    amm,
+    tax,
+    stake,
+    den,
+    aucBidRow,
+    topPlayers,
+    topGangs,
+    backups,
+  ] = await Promise.all([
+    row(
+      `SELECT COUNT(*) FILTER (WHERE auth_provider <> 'npc') AS accounts,
+              COUNT(*) FILTER (WHERE status = 'banned') AS banned
+         FROM accounts`,
+    ),
+    row(
+      `SELECT COUNT(*) FILTER (WHERE NOT is_npc) AS total,
+              COUNT(*) FILTER (WHERE alive AND NOT is_npc) AS alive,
+              COUNT(*) FILTER (WHERE NOT alive AND NOT is_npc) AS dead,
+              COUNT(*) FILTER (WHERE alive AND NOT is_npc AND last_accrued_at > now() - interval '24 hours') AS active24h,
+              COUNT(*) FILTER (WHERE alive AND is_npc) AS residents,
+              COUNT(*) FILTER (WHERE alive AND NOT is_npc AND jail_until > now()) AS jailed,
+              COUNT(*) FILTER (WHERE alive AND NOT is_npc AND indicted_at IS NOT NULL) AS indicted,
+              COALESCE(SUM(cash + bank), 0) AS char_wealth
+         FROM characters`,
+    ),
+    row(
+      `SELECT COUNT(*) FILTER (WHERE agent_flag) AS agents,
+              COUNT(*) FILTER (WHERE minted AND NOT drop_free_mint) AS paid_minted,
+              COALESCE(SUM(omr + staked + unbonding), 0) AS omr_held,
+              COALESCE(SUM(staked), 0) AS omr_staked
+         FROM account_persistent`,
+    ),
+    row(
+      `SELECT COUNT(*) AS cnt,
+              COALESCE(SUM(treasury), 0) AS treasury,
+              COALESCE(SUM(omr_reserve), 0) AS omr_reserve
+         FROM gangs`,
+    ),
+    row('SELECT retired n FROM population_state WHERE id=1'),
+    seededToday(pool),
+    row('SELECT cash_reserve, omr_reserve FROM amm_pool WHERE id=1'),
+    row('SELECT pool, fund, last_buyback FROM street_tax WHERE id=1'),
+    row('SELECT balance, lifetime_funded, lifetime_paid FROM stake_pool WHERE id=1'),
+    row('SELECT total, profit, distributed FROM den_volume WHERE id=1'),
+    row("SELECT COALESCE(SUM(current_bid),0) n FROM auctions WHERE status='live'"),
+    rows('SELECT name, respect, cash, bank FROM characters WHERE alive ORDER BY respect DESC LIMIT 8'),
+    rows('SELECT name, tag, treasury, wars_won FROM gangs ORDER BY treasury DESC LIMIT 8'),
+    archiverHealth(pool),
+  ]);
+
   const players = {
-    accounts: await one('SELECT COUNT(*) n FROM accounts WHERE auth_provider <> $1', ['npc']),
-    banned: await one("SELECT COUNT(*) n FROM accounts WHERE status='banned'"),
-    total: await one('SELECT COUNT(*) n FROM characters WHERE NOT is_npc'),
-    alive: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc'),
-    dead: await one('SELECT COUNT(*) n FROM characters WHERE NOT alive AND NOT is_npc'),
-    active24h: await one("SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND last_accrued_at > now() - interval '24 hours'"),
-    agents: await one('SELECT COUNT(*) n FROM account_persistent WHERE agent_flag'),
-    residents: await one('SELECT COUNT(*) n FROM characters WHERE alive AND is_npc'),
-    residentTurnoverToday: await one('SELECT retired n FROM population_state WHERE id=1'),
+    accounts: num(acctAgg.accounts),
+    banned: num(acctAgg.banned),
+    total: num(charAgg.total),
+    alive: num(charAgg.alive),
+    dead: num(charAgg.dead),
+    active24h: num(charAgg.active24h),
+    agents: num(apAgg.agents),
+    residents: num(charAgg.residents),
+    residentTurnoverToday: num(popState.n),
     residentTurnoverCap: POPULATION.TURNOVER.PER_DAY,
-    residentSeedToday: await seededToday(pool),
-    jailed: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND jail_until > now()'),
-    indicted: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND indicted_at IS NOT NULL'),
+    residentSeedToday: resSeedToday,
+    jailed: num(charAgg.jailed),
+    indicted: num(charAgg.indicted),
   };
 
-  const amm = await row('SELECT cash_reserve, omr_reserve FROM amm_pool WHERE id=1');
-  const tax = await row('SELECT pool, fund, last_buyback FROM street_tax WHERE id=1');
-  const stake = await row('SELECT balance, lifetime_funded, lifetime_paid FROM stake_pool WHERE id=1');
-  const den = await row('SELECT total, profit, distributed FROM den_volume WHERE id=1');
   const ammPrice = num(amm.omr_reserve) > 0 ? num(amm.cash_reserve) / num(amm.omr_reserve) : 0;
-
-  const omrSupply = await one('SELECT COALESCE(SUM(omr+staked+unbonding),0) n FROM account_persistent')
+  const omrSupply = num(apAgg.omr_held)
     + num(amm.omr_reserve) + num(tax.fund)
-    + await one('SELECT COALESCE(SUM(omr_reserve),0) n FROM gangs')
+    + num(gangAgg.omr_reserve)
     + num(stake.balance)
-    + await one("SELECT COALESCE(SUM(current_bid),0) n FROM auctions WHERE status='live'");
+    + num(aucBidRow.n);
 
-  const topPlayers = await rows('SELECT name, respect, cash, bank FROM characters WHERE alive ORDER BY respect DESC LIMIT 8');
-  const topGangs = await rows('SELECT name, tag, treasury, wars_won FROM gangs ORDER BY treasury DESC LIMIT 8');
+  const minted = num(apAgg.paid_minted);
+  const t = mintTierOf(minted);
+  const liveEth = Number(process.env.MINT_FEE_ETH || 0.01);
 
   return {
     at: null, // stamped by the client on receipt (Date.now() is unavailable server-side in some paths)
-    backups: await archiverHealth(pool),
+    backups,
     social: { ...socialProviders(), rewardsLive: socialRewardsLive() },
     alerting: { webhook: !!process.env.INVARIANT_WEBHOOK_URL },
-    mintTier: await (async () => {
-      const minted = await one('SELECT COUNT(*) n FROM account_persistent WHERE minted AND NOT drop_free_mint');
-      const t = mintTierOf(minted);
-      const liveEth = Number(process.env.MINT_FEE_ETH || 0.01);
-      return {
-        minted, tier: t.tier, of: MINT_TRANCHES.length, through: t.flat ? null : t.through,
-        priceEth: t.eth, priceOmr: null, flat: t.flat, liveEth, liveOmr: null,
-        offSchedule: Math.abs(liveEth - t.eth) > 1e-9,
-      };
-    })(),
+    mintTier: {
+      minted, tier: t.tier, of: MINT_TRANCHES.length, through: t.flat ? null : t.through,
+      priceEth: t.eth, priceOmr: null, flat: t.flat, liveEth, liveOmr: null,
+      offSchedule: Math.abs(liveEth - t.eth) > 1e-9,
+    },
     players,
     economy: {
       ammPrice: Math.round(ammPrice * 100) / 100,
@@ -68,11 +115,11 @@ export async function opsOverview(pool: DbPool) {
       taxPool: Math.floor(num(tax.pool)), eventFund: Math.round(num(tax.fund) * 100) / 100, lastBuyback: tax.last_buyback || null,
       stakePool: Math.round(num(stake.balance) * 1000) / 1000, stakeFunded: Math.round(num(stake.lifetime_funded) * 1000) / 1000, stakePaid: Math.round(num(stake.lifetime_paid) * 1000) / 1000,
       den: { total: Math.floor(num(den.total)), profit: Math.floor(num(den.profit)), distributed: Math.floor(num(den.distributed)) },
-      gangCount: await one('SELECT COUNT(*) n FROM gangs'),
-      gangTreasury: await one('SELECT COALESCE(SUM(treasury),0) n FROM gangs'),
-      charWealth: await one('SELECT COALESCE(SUM(cash+bank),0) n FROM characters'),
+      gangCount: num(gangAgg.cnt),
+      gangTreasury: num(gangAgg.treasury),
+      charWealth: num(charAgg.char_wealth),
       omrSupply: Math.round(omrSupply * 1000) / 1000,
-      omrStaked: Math.round(await one('SELECT COALESCE(SUM(staked),0) n FROM account_persistent') * 1000) / 1000,
+      omrStaked: Math.round(num(apAgg.omr_staked) * 1000) / 1000,
     },
     top: {
       players: topPlayers.map((p: DomainValue) => ({ name: p.name, respect: num(p.respect), netWorth: Math.floor(num(p.cash) + num(p.bank)) })),
@@ -107,6 +154,21 @@ export function integrationsStatus() {
       why: 'Posts city drama (kills, wars, monuments) to your community Discord — the genre audience shares beef, so every server war becomes free organic reach.',
       needs: ['CITY_WIRE_WEBHOOK_URL'],
       steps: 'Create a Discord CHANNEL webhook (a PUBLIC community channel, distinct from the private INVARIANT_WEBHOOK_URL ops alarm), set CITY_WIRE_WEBHOOK_URL on the API.' },
+    { id: 'x_social_verify', name: 'X post verification (Overdrives & Spread the Word)', kind: 'funnel',
+      live: socialRewardsLive(),
+      why: 'Verifies player X posts so Growth-Tweet Overdrives (debut/buzz/brag) and Spread-the-Word rewards pay out under SOCIAL_VERIFY_MODE=live.',
+      needs: ['X_BEARER_TOKEN', 'X_TARGET_USER_ID (optional follow check)', 'SOCIAL_VERIFY_MODE=live'],
+      steps: 'Set X_BEARER_TOKEN (and optionally X_TARGET_USER_ID) in the shared env group alongside SOCIAL_VERIFY_MODE=live.' },
+    { id: 'email_digest', name: 'Lapsed-player email digest (The Dispatch)', kind: 'retention',
+      live: has('EMAIL_API_KEY') && has('LEGAL_POSTAL_ADDRESS'),
+      why: 'Sends opt-in 36-hour lapsed players a personalized "while you were gone" city digest to recover D1/D2 churn.',
+      needs: ['EMAIL_API_KEY', 'LEGAL_POSTAL_ADDRESS', 'EMAIL_FROM (optional)'],
+      steps: 'Set EMAIL_API_KEY (Resend/Postmark compatible) and LEGAL_POSTAL_ADDRESS on BOTH API and worker via the shared env group.' },
+    { id: 'ops_webhook', name: 'Invariant & ops alarm webhook', kind: 'ops',
+      live: has('INVARIANT_WEBHOOK_URL'),
+      why: 'Pages your private ops Slack/Discord channel immediately on §10.4 ledger drift, stale worker heartbeat, or WAL archiver failures.',
+      needs: ['INVARIANT_WEBHOOK_URL'],
+      steps: 'Set INVARIANT_WEBHOOK_URL to a PRIVATE ops Slack/Discord webhook in the shared env group.' },
     { id: 'wallet_connect', name: 'WalletConnect (mobile chain)', kind: 'chain',
       live: has('WALLETCONNECT_PROJECT_ID'),
       why: 'Mobile wallet linking for on-chain $OMR extraction (mainnet-gated — lower priority until the chain is live).',
