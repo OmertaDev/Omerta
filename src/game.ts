@@ -1027,47 +1027,39 @@ export async function withCharacterReadLocked(pool: DbPool, accountId: DomainVal
 }
 
 export async function withCharacterRead(pool: DbPool, accountId: DomainValue, fn: DomainValue) {
-  if (typeof pool.query === 'function') {
-    try {
+  const usePool = typeof pool.query === 'function';
+  const client = usePool ? null : await pool.connect();
+  const runner = (usePool ? pool : client) as unknown as PoolClientLike;
+  try {
+    let ch: DomainValue;
+    let acct: DomainValue;
+    if (usePool) {
       const [r, acctRes] = await Promise.all([
         pool.query('SELECT * FROM characters WHERE account_id = $1 AND alive', [accountId]),
         pool.query('SELECT * FROM account_persistent WHERE account_id = $1', [accountId]),
       ]);
       if (!r.rows.length) throw new GameError('no_character', 'Create a character first.');
-      const ch = r.rows[0];
-      const acct = acctRes.rows[0];
-      const owned = await loadOwned(pool, ch);
-
-      const before = accrualMark(ch, acct);
-      accrueInMemory(ch, acct, owned, { preview: true }); // never rolls the Bureau raid — a read rolls nothing
-      if (accrualMark(ch, acct) !== before) return null; // caller re-runs under the lock (see below)
-
-      const h = { ledger, rngLog, notify, track, bumpDaily, acct, owned, accountId, readOnly: true };
-      const result = await fn(ch, readOnlyClient(pool as unknown as PoolClientLike), h);
-      let character: DomainValue = null;
-      try { character = view(ch, acct, owned); } catch (e: DomainValue) { console.error('view render (read, non-fatal)', e?.code || e); }
-      return { character, ...result };
-    } catch (e: DomainValue) { throw deadlockToRetry(e); }
-  }
-  const client = await pool.connect();
-  try {
-    const r = await client.query('SELECT * FROM characters WHERE account_id = $1 AND alive', [accountId]);
-    if (!r.rows.length) throw new GameError('no_character', 'Create a character first.');
-    const ch = r.rows[0];
-    const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id = $1', [accountId])).rows[0];
-    const owned = await loadOwned(client, ch);
+      ch = r.rows[0];
+      acct = acctRes.rows[0];
+    } else {
+      const r = await runner.query('SELECT * FROM characters WHERE account_id = $1 AND alive', [accountId]);
+      if (!r.rows.length) throw new GameError('no_character', 'Create a character first.');
+      ch = r.rows[0];
+      acct = (await runner.query('SELECT * FROM account_persistent WHERE account_id = $1', [accountId])).rows[0];
+    }
+    const owned = await loadOwned(runner, ch);
 
     const before = accrualMark(ch, acct);
     accrueInMemory(ch, acct, owned, { preview: true }); // never rolls the Bureau raid — a read rolls nothing
     if (accrualMark(ch, acct) !== before) return null; // caller re-runs under the lock (see below)
 
     const h = { ledger, rngLog, notify, track, bumpDaily, acct, owned, accountId, readOnly: true };
-    const result = await fn(ch, readOnlyClient(client), h);
+    const result = await fn(ch, readOnlyClient(runner), h);
     let character: DomainValue = null;
     try { character = view(ch, acct, owned); } catch (e: DomainValue) { console.error('view render (read, non-fatal)', e?.code || e); }
     return { character, ...result };
   } catch (e: DomainValue) { throw deadlockToRetry(e); }
-  finally { client.release(); }
+  finally { if (client) client.release(); }
 }
 
 const WRITE_HEAD = /^\s*(?:insert|update|delete|truncate|drop|alter|create|grant|revoke|merge|copy)\b/i;
