@@ -767,6 +767,28 @@
     $('snapshot-detail').textContent = stale ? 'The last observation is too old to use.' : data.status?.reason ? humanize(data.status.reason) : (snapshot.observedAt ? 'Observation from ' + dateLabel(snapshot.observedAt) : 'The latest snapshot did not publish an observation time.');
   }
 
+  function renderEvidence(data) {
+    const host = $('evidence');
+    if (!host) return;
+    const ev = data.evidence || {};
+    const warnings = array(ev.warnings);
+    const rows = [
+      ['Source', ev.source || 'omerta-backend'],
+      ['Release phase', humanize(ev.releasePhase || data.status?.phase || (data.configured === false ? 'dormant' : 'unreported'))],
+      ['Pool identity', ev.poolIdentity ? String(ev.poolIdentity) : 'Not published'],
+      ['Snapshot observed', dateLabel(ev.observedAt || data.snapshot?.observedAt)],
+    ];
+    host.innerHTML = '<dl class="tx-review">'
+      + rows.map(([term, val]) => '<div><dt>' + esc(term) + '</dt><dd>' + esc(val) + '</dd></div>').join('')
+      + '</dl>'
+      + (warnings.length
+        ? '<ul style="margin:12px 0 0;padding-left:18px;color:var(--dim)">'
+          + warnings.map((w) => '<li>' + esc(w) + '</li>').join('')
+          + '</ul>'
+        : '');
+    host.removeAttribute('aria-busy');
+  }
+
   function render(data) {
     renderHero(data);
     renderMetrics(data);
@@ -776,6 +798,7 @@
     renderAccount();
     renderActions();
     renderActivity(data);
+    renderEvidence(data);
   }
 
   async function loadDefi(options = {}) {
@@ -959,6 +982,12 @@
     if ($('wallet-dialog').open) renderWalletOptions();
   }
 
+  function canConnectWallet() {
+    if (snapshotMissing) return false;
+    if (!projection) return true;
+    return projection.configured === true && projection.snapshot?.stale !== true;
+  }
+
   function cancelWalletConnection() {
     walletConnectionAttempt++;
     walletConnectionPending = false;
@@ -966,7 +995,7 @@
     $('wallet-dialog-status').textContent = '';
     $('wallet-dialog-status').classList.remove('bad');
     $('wallet-retry').hidden = true;
-    $('connect-wallet').disabled = false;
+    $('connect-wallet').disabled = !activeAddress && !canConnectWallet();
     $('connect-wallet').removeAttribute('aria-busy');
     $('wallet-options').removeAttribute('aria-busy');
   }
@@ -1052,7 +1081,7 @@
     } finally {
       if (attempt === walletConnectionAttempt) {
         walletConnectionPending = false;
-        button.disabled = false;
+        button.disabled = !activeAddress && !canConnectWallet();
         button.removeAttribute('aria-busy');
         $('wallet-options').removeAttribute('aria-busy');
         renderWalletOptions();
