@@ -339,8 +339,8 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
        JOIN characters c ON c.id = b.character_id AND c.alive
        JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE b.last_collect_at <= $1::timestamptz - interval '24 hours'
-        AND (b.upkeep_at IS NULL OR b.upkeep_at > $1::timestamptz - interval '72 hours')
-        AND (b.torched_until IS NULL OR b.torched_until <= $1::timestamptz)
+        AND (b.upkeep_at IS NULL OR b.upkeep_at > now() - interval '72 hours')
+        AND (b.torched_until IS NULL OR b.torched_until <= now())
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
            WHERE n.character_id = c.id
