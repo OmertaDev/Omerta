@@ -56,12 +56,25 @@ export async function runLedgerInvariants(pool: DbPool, { alert = true }: Domain
   return res;
 }
 
+const SCALE_18 = 10n ** 18n;
+
+function parseDecimal18(raw: DomainValue): bigint {
+  const s = String(raw ?? '0').trim();
+  if (!s || s === '0') return 0n;
+  const neg = s.startsWith('-');
+  const clean = neg || s.startsWith('+') ? s.slice(1) : s;
+  const [intPart = '0', fracPart = ''] = clean.split('.');
+  const paddedFrac = (fracPart + '000000000000000000').slice(0, 18);
+  const val = BigInt(intPart || '0') * SCALE_18 + BigInt(paddedFrac || '0');
+  return neg ? -val : val;
+}
+
 type TxGroup = {
   currency: string;
   reason: string;
   hasChar: boolean;
-  totalMicro: number;
-  recentMicro: number;
+  totalScaled18: bigint;
+  recentScaled18: bigint;
   cnt: number;
 };
 
@@ -132,22 +145,22 @@ function evalTxWhere(txGroups: TxGroup[], where: string): number | null {
   }
   if (!pred) return null;
 
-  let accMicro = 0;
+  let accScaled18 = 0n;
   for (const g of txGroups) {
     if (g.currency !== currency) continue;
     if (hasChar !== undefined && g.hasChar !== hasChar) continue;
     if (!pred(g.reason)) continue;
-    accMicro += recent ? g.recentMicro : g.totalMicro;
+    accScaled18 += recent ? g.recentScaled18 : g.totalScaled18;
   }
-  return accMicro / 1e6;
+  return Number(accScaled18) / 1e18;
 }
 
 async function collectLedgerChecks(pool: DomainValue) {
   const checks: DomainValue[] = [];
   const push = (name: DomainValue, lhs: DomainValue, rhs: DomainValue, tolerance = 0, extra: DomainValue = {}) => {
-    const roundedLhs = Math.round(lhs * 1e6) / 1e6;
-    const roundedRhs = Math.round(rhs * 1e6) / 1e6;
-    const drift = Math.round((lhs - rhs) * 1e6) / 1e6;
+    const roundedLhs = Math.round(lhs * 1e6) / 1e6 || 0;
+    const roundedRhs = Math.round(rhs * 1e6) / 1e6 || 0;
+    const drift = Math.round((lhs - rhs) * 1e6) / 1e6 || 0;
     checks.push({ name, lhs: roundedLhs, rhs: roundedRhs, drift, ok: Math.abs(drift) <= tolerance, ...extra });
   };
 
@@ -156,8 +169,8 @@ async function collectLedgerChecks(pool: DomainValue) {
     `SELECT currency,
             reason,
             (character_id IS NOT NULL) AS has_char,
-            COALESCE(SUM(amount), 0) AS total_sum,
-            COALESCE(SUM(CASE WHEN at >= now() - interval '1 day' THEN amount ELSE 0 END), 0) AS recent_sum,
+            COALESCE(SUM(amount), 0)::text AS total_sum,
+            COALESCE(SUM(CASE WHEN at >= now() - interval '1 day' THEN amount ELSE 0 END), 0)::text AS recent_sum,
             COUNT(*) AS cnt
        FROM transactions
       GROUP BY currency, reason, (character_id IS NOT NULL)`,
@@ -165,8 +178,8 @@ async function collectLedgerChecks(pool: DomainValue) {
     currency: String(r.currency || ''),
     reason: String(r.reason || ''),
     hasChar: Boolean(r.has_char),
-    totalMicro: Math.round(Number(r.total_sum || 0) * 1e6),
-    recentMicro: Math.round(Number(r.recent_sum || 0) * 1e6),
+    totalScaled18: parseDecimal18(r.total_sum),
+    recentScaled18: parseDecimal18(r.recent_sum),
     cnt: Number(r.cnt || 0),
   }));
   const sum = async (db: DbPool, where: DomainValue) => {

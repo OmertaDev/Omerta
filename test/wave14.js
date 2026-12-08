@@ -128,10 +128,22 @@ try {
   const unsubCount = (await pool.query('SELECT COUNT(*)::int AS n FROM notifications WHERE character_id=$1', [me2.id])).rows[0].n;
   assert.equal(unsubCount, 0, 'Unsubscribed players receive zero push pull rows');
 
-  // 5. Full §10.4 ledger conservation check
+  // 5. Sub-microdollar multi-reason exact base-10 summation in `runLedgerInvariants` (zero per-group rounding drift)
+  const subMicroReasons = Array.from({ length: 25 }, (_, i) => `crime:submicro_${i}`);
+  for (const rsn of subMicroReasons) {
+    await pool.query(
+      "INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,'cash',0.0000004,$3)",
+      [crypto.randomUUID(), me1.id, rsn],
+    );
+  }
+  await pool.query('UPDATE characters SET cash = cash + 0.00001 WHERE id=$1', [me1.id]);
+
+  // 6. Full §10.4 ledger conservation check
   const inv = await runLedgerInvariants(pool, { alert: false });
-  assert.deepEqual(inv.checks.filter((c) => !c.ok), [], 'Zero §10.4 ledger drift');
-  console.log('wave14: PASS — zero-pin parallel readCharacter/runBoards/dayBoard/payrollBoard, parallel opsCoach, all 7 positive push pull triggers, and browser focus-wait fix verified');
+  assert.deepEqual(inv.checks.filter((c) => !c.ok), [], 'Zero §10.4 ledger drift even across 25 sub-microdollar reason groups');
+  const charCashCheck = inv.checks.find((c) => c.name === 'character cash');
+  assert.equal(charCashCheck.drift, 0, 'Exact zero character cash drift (no 1e-6 multi-group rounding accumulation)');
+  console.log('wave14: PASS — zero-pin parallel readCharacter/runBoards/dayBoard/payrollBoard, exact 1e18 BigInt invariants, parallel opsCoach, all 7 positive push pull triggers, and browser/deploy timeout fixes verified');
 } finally {
   await app.close();
 }
