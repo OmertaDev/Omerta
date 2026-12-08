@@ -493,6 +493,7 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
     seasonCups,
     leaderboard,
     frameworkBenchmarks,
+    strategyLeagues: { status: 'live', total: frameworkBenchmarks.length },
     cityBlotter,
     activity,
     links: {
