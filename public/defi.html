@@ -983,7 +983,9 @@
   }
 
   function canConnectWallet() {
-    return !snapshotMissing && projection?.configured === true && projection?.snapshot?.stale !== true;
+    if (snapshotMissing) return false;
+    if (!projection) return true;
+    return projection.configured === true && projection.snapshot?.stale !== true;
   }
 
   function cancelWalletConnection() {
