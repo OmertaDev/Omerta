@@ -2,7 +2,7 @@ import { injectWithCrimeMinigame } from './crime-fixture.js';
 // M1 smoke test: full player journey + ledger invariant. Runs on pg-mem — zero infra.
 import assert from 'node:assert';
 import { buildServer } from './server-fixture.js';
-import { PACING, CONSTANTS } from '../src/rules.ts';
+import { PACING, CONSTANTS, FIRST_SESSION_GRACE } from '../src/rules.ts';
 
 const app = await buildServer();
 const call = async (method, url, { token, body } = {}) => {
@@ -44,14 +44,16 @@ const loud = await call('POST', '/v1/crimes/pick', { token, body: { approach: 'l
 assert.equal(loud.code, 200, 'a loud job runs');
 assert.equal(loud.body.approach, 'loud', 'the response echoes the chosen approach');
 let post = (await call('GET', '/v1/me', { token })).body.character;
-assert.equal(post.heat, Math.min(100, pre.heat + rules.crimeApproaches.find((a) => a.id === 'loud').heat), 'Go Loud drew law heat on the attempt');
-// STANDARD (and an unknown approach → standard fallback) draws no heat
+const loudSlipHeat = loud.body.alleySlip ? FIRST_SESSION_GRACE.ALLEY_SLIP_HEAT : 0;
+assert.equal(post.heat, Math.min(100, pre.heat + rules.crimeApproaches.find((a) => a.id === 'loud').heat + loudSlipHeat), 'Go Loud drew law heat on the attempt');
+// STANDARD (and an unknown approach → standard fallback) draws no approach heat
 pre = await readyForCrime();
 const std = await call('POST', '/v1/crimes/pick', { token, body: { approach: 'nonsense' } });
 assert.equal(std.code, 200, 'an unknown approach falls back to standard (no 400)');
 assert.equal(std.body.approach, 'standard', 'the unknown approach resolved to standard');
 post = (await call('GET', '/v1/me', { token })).body.character;
-assert.equal(post.heat, pre.heat, 'standard/fallback adds no heat');
+const stdSlipHeat = std.body.alleySlip ? FIRST_SESSION_GRACE.ALLEY_SLIP_HEAT : 0;
+assert.equal(post.heat, Math.min(100, pre.heat + stdSlipHeat), 'standard/fallback adds no heat');
 me = (await call('GET', '/v1/me', { token })).body.character;
 
 // train (energy check), bank round trip, travel, checkin

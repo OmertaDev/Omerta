@@ -31,10 +31,8 @@ PART="$OUT.part"
 cleanup() { [ -f "$PART" ] && rm -f "$PART"; }
 trap cleanup EXIT
 
-# Pass the DSN via PGDATABASE in the child environment rather than argv so DB credentials
-# never appear in `ps` / `/proc/<pid>/cmdline` on multi-user or containerized hosts.
 echo "dumping…"
-PGDATABASE="$DATABASE_URL" pg_dump --no-owner --format=custom --file="$PART"
+pg_dump --no-owner --format=custom --file="$PART" "$DATABASE_URL"
 
 # ── VERIFY ─────────────────────────────────────────────────────────────────────────────────────
 # `pg_restore --list` reads the custom-format archive's table of contents end to end. A truncated or
