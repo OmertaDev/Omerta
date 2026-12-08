@@ -1798,11 +1798,14 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const rep = Math.round(c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult) + streakRepBonus;
       const isFirstCrime = Number(ch.lc_crime || 0) === 0;
       ch.cash = Number(ch.cash) + take; gainRespect(h, ch, rep); ch.lc_crime += 1;
+      const pushLuckEligible = lvl <= 15 && take > 0;
+      const pushLuckPot = pushLuckEligible ? Math.min(2500, Math.max(30, take)) : 0;
+      const pushLuckUntil = pushLuckEligible ? new Date(nowMs + 60_000) : null;
       await client.query(
-        `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (actor_id) DO UPDATE SET crime_streak=$2, buzz_jobs_left=$3`,
-        [String(ch.id), nextStreak, nextBoostJobsLeft],
+        `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left, push_luck_until, push_luck_crime, push_luck_pot)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (actor_id) DO UPDATE SET crime_streak=$2, buzz_jobs_left=$3, push_luck_until=$4, push_luck_crime=$5, push_luck_pot=$6`,
+        [String(ch.id), nextStreak, nextBoostJobsLeft, pushLuckUntil, pushLuckEligible ? c.id : null, pushLuckPot],
       );
       if (h.owned?.tactical) {
         h.owned.tactical.crimeStreak = nextStreak;
@@ -1924,6 +1927,15 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         ...(hotHand ? { hotHand } : {}),
         ...(starterDrop ? { starterDrop } : {}),
         ...(boostState ? { boostApplied: boostState.kind } : {}),
+        ...(pushLuckEligible ? {
+          pushLuck: {
+            available: true,
+            expiresInSeconds: 60,
+            winPct: 58,
+            potentialBonus: Math.max(25, Math.min(2500, Math.round(pushLuckPot * 0.85))),
+            bustFine: Math.floor(pushLuckPot * 0.60),
+          },
+        } : {}),
         crimeStreak: nextStreak,
         cooldownMs: effectiveCdMs,
         victim: mark, markTook: funded, soldier: soldier ? { ...soldier, cut: soldierCut } : null,
@@ -2120,6 +2132,52 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
     energyGained: Math.max(0, Number(ch.energy) - energyBefore),
     ...(hasCrimeCurator ? { nerveGained } : {}),
     ...(ch.streak < was ? { wasStreak: was } : {}) };
+}
+
+// ── EARLY-GAME PUSH-YOUR-LUCK MICRO-BEAT (L1–L15) ──
+// After any successful street job at level <= 15, players get a 60-second window to reach back in
+// for one extra envelope before sirens pull up (58% win for +85% bonus cash + rep, 42% bust for
+// a 60% fine into street_tax + 30s lockup). Server-authoritative, single-use, §10.4 ledgered.
+export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'Sirens already caught up — no double-dipping from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  const lvl = levelOf(Number(ch.respect));
+  if (lvl > 15) throw new GameError('level', 'Push-your-luck double-dips are for street newcomers up to level 15.');
+  const tact = (await client.query(
+    'SELECT push_luck_until, push_luck_crime, push_luck_pot FROM character_tactical_state WHERE actor_id=$1 FOR UPDATE',
+    [String(ch.id)],
+  )).rows[0];
+  const pot = Number(tact?.push_luck_pot || 0);
+  const untilMs = tact?.push_luck_until ? new Date(tact.push_luck_until).getTime() : 0;
+  if (!pot || untilMs <= Date.now()) {
+    throw new GameError('expired', 'The street cleared out — pull a fresh job to open a push-your-luck window.');
+  }
+  await client.query(
+    'UPDATE character_tactical_state SET push_luck_until=NULL, push_luck_crime=NULL, push_luck_pot=0 WHERE actor_id=$1',
+    [String(ch.id)],
+  );
+  ch.heat = Math.min(100, Number(ch.heat || 0) + 3);
+  const winP = process.env.PUSH_LUCK_P != null ? Number(process.env.PUSH_LUCK_P) : 0.58;
+  const roll = Math.random();
+  if (roll < winP) {
+    const bonusCash = Math.max(25, Math.min(2500, Math.round(pot * 0.85)));
+    const bonusRep = Math.max(1, Math.min(12, Math.round(lvl * 0.8)));
+    ch.cash = Number(ch.cash) + bonusCash;
+    gainRespect(h, ch, bonusRep);
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: bonusCash, reason: 'crime:push_luck' });
+    await h.rngLog(client, ch.id, 'crime:push_luck', roll, `win (+$${bonusCash}, +${bonusRep} rep)`);
+    return { ok: true, win: true, crimeId: tact.push_luck_crime || null, bonusCash, bonusRep, heatAdded: 3 };
+  }
+  const fine = Math.min(Math.max(0, Math.floor(Number(ch.cash))), Math.floor(pot * 0.60));
+  if (fine > 0) {
+    ch.cash = Number(ch.cash) - fine;
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [fine]);
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fine, reason: 'crime:push_luck:bust' });
+  }
+  const jailSeconds = 30;
+  ch.jail_until = new Date(Date.now() + jailSeconds * 1000);
+  await h.rngLog(client, ch.id, 'crime:push_luck', roll, `bust (-$${fine}, ${jailSeconds}s lockup)`);
+  return { ok: true, win: false, crimeId: tact.push_luck_crime || null, fine, jailSeconds, heatAdded: 3 };
 }
 
 export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {

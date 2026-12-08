@@ -1351,6 +1351,32 @@ export async function buildServer() {
     reply.header('Cache-Control', 'no-store').header('Set-Cookie', accessCookie(res.accountId, res.tokenVersion));
     return { ok: true, token, agent: res.agent, nextRecoveryCode: res.nextRecoveryCode };
   });
+  app.post('/v1/auth/email/start', async (req: DomainValue) => {
+    let accountId: DomainValue = null;
+    try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = cross-device login */ }
+    if (accountId) {
+      const a = (await pool.query('SELECT status, token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
+      const revoked = req.user.tv !== undefined && Number(req.user.tv) !== Number(a?.token_version);
+      if (!a || a.status === 'banned' || revoked) accountId = null;
+    }
+    return A.startEmailAuth(pool, {
+      email: req.body?.email,
+      accountId,
+      inviteCode: req.body?.inviteCode,
+    });
+  });
+  app.post('/v1/auth/email/verify', async (req: DomainValue, reply: DomainValue) => {
+    const res = await A.verifyEmailAuth(pool, {
+      email: req.body?.email,
+      code: req.body?.code,
+      ip: req.clientIp,
+      createdIpAuthority: req.clientIpAuthority,
+    });
+    const token = await signFor(res.accountId, {}, '30d', res.created ? 0 : undefined);
+    const claims: DomainValue = app.jwt.verify(token);
+    reply.header('Cache-Control', 'no-store').header('Set-Cookie', accessCookie(res.accountId, claims.tv));
+    return { ok: true, token, created: res.created, upgraded: res.upgraded, email: res.email };
+  });
 
   // ── character ──
   app.post('/v1/character', { preHandler: auth }, async (req: DomainValue) => {
@@ -1419,6 +1445,8 @@ export async function buildServer() {
   // ── M1 actions (crimes/gym/doc/checkin/bank/travel) ──
   app.get('/v1/crimes/:id/challenge', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord) => crimeChallenge(ch, req.params.id, req.query?.approach)));
+  app.post('/v1/crimes/push-luck', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.pushYourLuck(ch, client, h)));
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id)
       .then((forgiveMistake: DomainValue) => G.doCrime(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
@@ -1457,6 +1485,31 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.heal(ch, client, h)));
   app.post('/v1/checkin', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.checkin(ch, client, h)));
+  app.post('/v1/daily/checkin', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      let checkinRes: DomainValue = null;
+      let streakRes: DomainValue = null;
+      try { checkinRes = await G.checkin(ch, client, h); }
+      catch (e: DomainValue) { if (!(e instanceof G.GameError) || e.code !== 'done') throw e; }
+      if (!h.acct?.agent_flag) {
+        try { streakRes = await Streak.claimStreak(ch, client, h); }
+        catch (e: DomainValue) { if (!(e instanceof G.GameError) || (e.code !== 'claimed' && e.code !== 'agent')) throw e; }
+      }
+      if (!checkinRes && !streakRes) {
+        throw new G.GameError('done', 'You already claimed your daily check-in and streak today.');
+      }
+      const totalCash = Number(checkinRes?.pay || 0)
+        + Number(streakRes?.cash || 0)
+        + Number(streakRes?.milestone?.bonus || 0);
+      return {
+        ok: true,
+        unified: true,
+        totalCash,
+        energyGained: Number(checkinRes?.energyGained || 0),
+        ...(checkinRes ? { checkin: checkinRes } : {}),
+        ...(streakRes ? { streak: streakRes } : {}),
+      };
+    }));
   app.post('/v1/streets/diner', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.buyDinerCoffee(ch, client, h)));
   app.post('/v1/streets/second-wind', { preHandler: auth }, async (req: DomainValue) =>
@@ -1803,7 +1856,7 @@ export async function buildServer() {
     walletConnect: process.env.WALLETCONNECT_PROJECT_ID
       ? { projectId: process.env.WALLETCONNECT_PROJECT_ID, chainId: Number(process.env.CHAIN_ID) || 1 }
       : null,
-    auth: { xOAuth: A.xOAuthConfigured() },
+    auth: { xOAuth: A.xOAuthConfigured(), emailAuth: A.emailAuthConfigured() },
 
     rackets: RACKETS.map((r: DomainValue) => ({ id: r.id, name: r.name, lvl: r.lvl, cost: r.cost, income: r.income, desc: r.desc })),
     assets: ASSETS.map((a: DomainValue) => ({ id: a.id, name: a.name, cat: a.cat, price: a.price, stat: a.stat, boost: a.boost, cargo: a.cargo, desc: a.desc })),

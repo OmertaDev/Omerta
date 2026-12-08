@@ -64,6 +64,48 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
     app.get('/v1/leaderboard/hitmen', { preHandler: auth }, async () => S.hitmanLeaderboard(pool));
     app.get('/v1/leaderboard/city', { preHandler: auth }, async (req: DomainValue) => ({
       board: await Standing.cityStanding(pool), you: await Standing.myStanding(pool, req.user.sub) }));
+    const flagshipBoard = memo(async () => {
+      const [city, hitmen, tycoons, agents, recruiters, familiesRes] = await Promise.all([
+        Standing.cityStanding(pool, 10),
+        S.hitmanLeaderboard(pool),
+        E.tycoonLeaderboard(pool),
+        W.agentLeaderboard(pool),
+        W.recruiterLeaderboard(pool),
+        pool.query(
+          `SELECT g.id, g.name, g.tag, g.season_tribute, g.season_wars, g.season_crowns,
+                  COUNT(d.id)::int AS districts
+             FROM gangs g
+             LEFT JOIN districts d ON d.holder_gang = g.id
+            WHERE NOT COALESCE(g.npc_flag, false)
+            GROUP BY g.id
+            ORDER BY COUNT(d.id) DESC, (COALESCE(g.season_tribute,0) + 10000 * COALESCE(g.season_wars,0)) DESC, g.id ASC
+            LIMIT 10`,
+        ),
+      ]);
+      const families = familiesRes.rows.map((g: DomainValue, i: number) => ({
+        rank: i + 1,
+        id: g.id,
+        name: g.name,
+        tag: g.tag,
+        districts: Number(g.districts || 0),
+        seasonCrowns: Number(g.season_crowns || 0),
+        standing: Number(g.season_tribute || 0) + 10000 * Number(g.season_wars || 0),
+      }));
+      return {
+        pillars: [
+          { id: 'city', title: 'City Standing', route: '/v1/leaderboard/city', top: (city || []).slice(0, 10) },
+          { id: 'families', title: 'Top Families', route: '/v1/gangs', top: families },
+          { id: 'hitmen', title: 'Top Hitmen', route: '/v1/leaderboard/hitmen', top: (hitmen?.legend || []).slice(0, 10) },
+          { id: 'tycoons', title: 'Empire Tycoons', route: '/v1/leaderboard/tycoons', top: (tycoons?.tycoons || []).slice(0, 10) },
+          { id: 'agents', title: 'AI Syndicate Arena', route: '/v1/leaderboard/agents', top: (agents || []).slice(0, 10) },
+          { id: 'recruiters', title: 'Top Recruiters', route: '/v1/leaderboard/recruiters', top: (recruiters || []).slice(0, 10) },
+        ],
+      };
+    }, Standing.standingCacheMs);
+    app.get('/v1/leaderboard/flagship', { preHandler: auth }, async (req: DomainValue) => ({
+      ...(await flagshipBoard()),
+      you: await Standing.myStanding(pool, req.user.sub),
+    }));
     const recruitersBoard = memo(async () => ({
       recruiters: await W.recruiterLeaderboard(pool), families: await W.recruitingFamilyLeaderboard(pool),
       push: await G.referralPushStatus(pool) }), Standing.standingCacheMs);

@@ -624,6 +624,22 @@ CREATE TABLE IF NOT EXISTS alert_channels (
 
 CREATE INDEX IF NOT EXISTS ix_alert_channels_account ON alert_channels (account_id);
 
+-- single-use 15-min email magic-link / 6-digit cross-device login & guest upgrade codes
+CREATE TABLE IF NOT EXISTS email_auth_codes (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  account_id TEXT,
+  invite_code TEXT,
+  attempts INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_email_auth_codes_email ON email_auth_codes (email, created_at DESC);
+
 -- ── M4 the Kitchen (spec §3.2, §7.10) ──
 CREATE TABLE IF NOT EXISTS makings (
   character_id TEXT NOT NULL,
@@ -5078,8 +5094,14 @@ CREATE TABLE IF NOT EXISTS character_tactical_state (
   buzz_cash_mult NUMERIC NOT NULL DEFAULT 1,
   buzz_success_bonus NUMERIC NOT NULL DEFAULT 0,
   buzz_jobs_left INTEGER,
-  buzz_nerve_mult NUMERIC NOT NULL DEFAULT 1
+  buzz_nerve_mult NUMERIC NOT NULL DEFAULT 1,
+  push_luck_until TIMESTAMPTZ,
+  push_luck_crime TEXT,
+  push_luck_pot INTEGER NOT NULL DEFAULT 0
 );
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_until TIMESTAMPTZ;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_crime TEXT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_pot INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS collateral_loan_requests (
   id TEXT PRIMARY KEY,

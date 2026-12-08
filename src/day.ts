@@ -7,6 +7,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 //
 // PURE READ — it reuses the existing board readers (streak / daily / hustle / corner / drills), so the
 // number here and the number on each tab can never disagree. ZERO §10.4 (no value moves, no row written).
+import { checkinQuoteOf } from './game.ts';
 import { streakBoard } from './streak.ts';
 import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
@@ -87,9 +88,12 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   }
   const items: DomainValue[] = [];
 
-  items.push({ id: 'streak', label: 'Daily streak', tab: 'start',
+  const checkinQ = checkinQuoteOf(ch, h.acct, undefined, !!h.owned?.checkinClaimed);
+  const unifiedAvailable = !checkinQ.done || (!streak.claimedToday && !h.acct?.agent_flag);
+  items.push({ id: 'streak', label: 'Daily check-in & streak', tab: 'start',
     state: streak.claimedToday ? 'done' : 'ready',
-    detail: streak.claimedToday ? `day ${streak.streak} claimed` : `claim day ${streak.todayDay} — $${streak.todayReward}` });
+    ...(!streak.claimedToday ? { actionMethod: 'POST', actionPath: '/v1/daily/checkin', actionBody: {} } : {}),
+    detail: streak.claimedToday ? `day ${streak.streak} claimed` : `claim day ${streak.todayDay} — $${streak.todayReward}${!checkinQ.done ? ' + 20 energy' : ''}` });
 
   // 2) daily contracts — count only the LIVE ones (a solo player's gang-gated tribute is not "todo",
   // it's out of reach — the coach work-board discipline, so the number never points at a dead task)
@@ -226,5 +230,17 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     });
   }
 
-  return { items, alerts, ready: readyN, done: doneN, total: items.length };
+  return {
+    items,
+    alerts,
+    ready: readyN,
+    done: doneN,
+    total: items.length,
+    unifiedCheckin: {
+      available: unifiedAvailable,
+      checkinDone: checkinQ.done,
+      streakDone: !!streak.claimedToday,
+      actionPath: '/v1/daily/checkin',
+    },
+  };
 }
