@@ -797,8 +797,20 @@ contract OmertaTest is Test {
     function test_voucher_claim_rejects_zero_omr_or_gear() public {
         vm.expectRevert("VC: zero omr");
         new VoucherClaim(safe, signer, IERC20(address(0)), IGearVault(address(gear)), 10_000 ether);
-        vm.expectRevert("VC: zero gear");
-        new VoucherClaim(safe, signer, omr, IGearVault(address(0)), 10_000 ether);
+        // OMR-only mode allows gear_ == address(0) at deploy, but refuses KIND_GEAR claims cleanly.
+        VoucherClaim omrOnly = new VoucherClaim(safe, signer, omr, IGearVault(address(0)), 10_000 ether);
+        VoucherClaim.Voucher memory v = VoucherClaim.Voucher({
+            to: makeAddr("bob"),
+            amount: 1,
+            kind: 1,
+            gearId: 1,
+            nonce: 1,
+            deadline: block.timestamp + 1 hours
+        });
+        bytes32 digest = omrOnly.hashVoucher(v);
+        (uint8 rv, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
+        vm.expectRevert("VC: gear disabled");
+        omrOnly.claim(v, abi.encodePacked(r, s, rv));
     }
 }
 
