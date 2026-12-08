@@ -145,8 +145,83 @@ function digest(claimed: DomainValue) {
   return { title: `${claimed.length} things need you`, body: `${shown}${more}. Open OMERTÀ.` };
 }
 
+export async function enqueueMaturedPullNotifications(pool: DbPool) {
+  const subs = (await pool.query('SELECT DISTINCT account_id FROM push_subscriptions')).rows;
+  if (!subs.length) return 0;
+  let inserted = 0;
+
+  const readyBatches = (await pool.query(
+    `SELECT b.id AS item_id, b.drug_id, c.id AS character_id
+       FROM batches b
+       JOIN characters c ON c.id = b.character_id AND c.alive
+       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+      WHERE b.done_at <= now()
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'kitchen_ready'
+             AND n.payload LIKE '%' || b.id || '%'
+        )
+      LIMIT 100`,
+  )).rows;
+  for (const r of readyBatches) {
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'kitchen_ready', JSON.stringify({ batchId: r.item_id, drug: r.drug_id })],
+    );
+    inserted++;
+  }
+
+  const readyConvoys = (await pool.query(
+    `SELECT cv.id AS item_id, cv.destination, c.id AS character_id
+       FROM convoys cv
+       JOIN characters c ON c.id = cv.owner_character AND c.alive
+       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+      WHERE cv.status = 'transit' AND cv.arrives_at <= now()
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'convoy_arrived'
+             AND n.payload LIKE '%' || cv.id || '%'
+        )
+      LIMIT 100`,
+  )).rows;
+  for (const r of readyConvoys) {
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'convoy_arrived', JSON.stringify({ convoyId: r.item_id, to: r.destination })],
+    );
+    inserted++;
+  }
+
+  const readyBoats = (await pool.query(
+    `SELECT bt.id AS item_id, bt.kind, bt.run_route, c.id AS character_id
+       FROM boats bt
+       JOIN characters c ON c.id = bt.character_id AND c.alive
+       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+      WHERE bt.run_until IS NOT NULL AND bt.run_until <= now()
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'boat_arrived'
+             AND n.payload LIKE '%' || bt.id || '%'
+        )
+      LIMIT 100`,
+  )).rows;
+  for (const r of readyBoats) {
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'boat_arrived', JSON.stringify({ boatId: r.item_id, boat: r.kind, route: r.run_route })],
+    );
+    inserted++;
+  }
+
+  return inserted;
+}
+
 export async function sweepPush(pool: DbPool) {
   if (!configured) return;
+  await enqueueMaturedPullNotifications(pool);
   const types = Object.keys(PUSH_TITLES);
   const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
   const rows = (await pool.query(

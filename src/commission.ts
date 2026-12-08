@@ -129,7 +129,9 @@ async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight
 export async function activeOrdinance(db: Queryable, week = weekOf()) {
   const prior = await tallyOrdinance(db, week - 1);
   if (prior) return prior;
-  return tallyOrdinance(db, week, { minTotalWeight: 6 });
+  const seats = await seatedGangs(db);
+  const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
+  return tallyOrdinance(db, week, { minTotalWeight });
 }
 
 export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: DomainValue, client: PoolClientLike, h: ActionContext) {

@@ -37,8 +37,6 @@ const burnSql = () => "currency='omr' AND ("
   + [...DESK.SINK_REASONS, DESK_RECYCLE_REASON]
     .map((p: DomainValue) => (p.endsWith('%') ? `reason LIKE '${p}'` : `reason='${p}'`)).join(' OR ') + ')';
 
-const sum = async (pool: DbPool, where: DomainValue) =>
-  Number((await pool.query(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE ${where}`)).rows[0].s);
 const one = async (pool: DbPool, q: DomainValue) => Number((await pool.query(q)).rows[0].s);
 
 export async function runLedgerInvariants(pool: DbPool, { alert = true }: DomainValue = {}) {
@@ -58,6 +56,92 @@ export async function runLedgerInvariants(pool: DbPool, { alert = true }: Domain
   return res;
 }
 
+type TxGroup = {
+  currency: string;
+  reason: string;
+  hasChar: boolean;
+  totalMicro: number;
+  recentMicro: number;
+  cnt: number;
+};
+
+function matchOrTerm(reason: string, term: string): boolean | null {
+  const t = term.trim();
+  let m = /^reason='([^']+)'$/.exec(t);
+  if (m) return reason === m[1];
+  m = /^reason LIKE '([^'%]+)%'$/.exec(t);
+  if (m) return reason.startsWith(m[1]);
+  return null;
+}
+
+function evalTxWhere(txGroups: TxGroup[], where: string): number | null {
+  let rest = where.trim();
+  const curMatch = /^currency='([^']+)'(?:\s+AND\s+([\s\S]+))?$/.exec(rest);
+  if (!curMatch) return null;
+  const currency = curMatch[1];
+  rest = (curMatch[2] || '').trim();
+
+  let recent = false;
+  const recentSuffix = "AND at >= now() - interval '1 day'";
+  if (rest.endsWith(recentSuffix)) {
+    recent = true;
+    rest = rest.slice(0, -recentSuffix.length).trim();
+  }
+
+  let hasChar: boolean | undefined;
+  if (rest === 'character_id IS NOT NULL') {
+    hasChar = true;
+    rest = '';
+  } else if (rest.endsWith('AND character_id IS NULL')) {
+    hasChar = false;
+    rest = rest.slice(0, -'AND character_id IS NULL'.length).trim();
+  } else if (rest.endsWith('AND character_id IS NOT NULL')) {
+    hasChar = true;
+    rest = rest.slice(0, -'AND character_id IS NOT NULL'.length).trim();
+  }
+
+  let pred: ((reason: string) => boolean) | null = null;
+  if (!rest) {
+    pred = () => true;
+  } else {
+    let m = /^reason='([^']+)'$/.exec(rest);
+    if (m) {
+      const target = m[1];
+      pred = (r) => r === target;
+    } else if ((m = /^reason LIKE '([^'%]+)%'$/.exec(rest))) {
+      const prefix = m[1];
+      pred = (r) => r.startsWith(prefix);
+    } else if ((m = /^reason LIKE '([^'%]+)%' AND reason <> '([^']+)'$/.exec(rest))) {
+      const prefix = m[1];
+      const excl = m[2];
+      pred = (r) => r.startsWith(prefix) && r !== excl;
+    } else if ((m = /^reason IN \(([^)]+)\)$/.exec(rest))) {
+      const items = m[1].split(',').map((s) => s.trim().replace(/^'|'$/g, ''));
+      const set = new Set(items);
+      pred = (r) => set.has(r);
+    } else if ((m = /^\(([\s\S]+)\)$/.exec(rest))) {
+      const parts = m[1].split(/\s+OR\s+/);
+      const matchers: ((r: string) => boolean)[] = [];
+      for (const p of parts) {
+        const probe = matchOrTerm('__probe__', p);
+        if (probe === null) return null;
+        matchers.push((r) => Boolean(matchOrTerm(r, p)));
+      }
+      pred = (r) => matchers.some((fn) => fn(r));
+    }
+  }
+  if (!pred) return null;
+
+  let accMicro = 0;
+  for (const g of txGroups) {
+    if (g.currency !== currency) continue;
+    if (hasChar !== undefined && g.hasChar !== hasChar) continue;
+    if (!pred(g.reason)) continue;
+    accMicro += recent ? g.recentMicro : g.totalMicro;
+  }
+  return accMicro / 1e6;
+}
+
 async function collectLedgerChecks(pool: DomainValue) {
   const checks: DomainValue[] = [];
   const push = (name: DomainValue, lhs: DomainValue, rhs: DomainValue, tolerance = 0, extra: DomainValue = {}) => {
@@ -65,6 +149,30 @@ async function collectLedgerChecks(pool: DomainValue) {
     const roundedRhs = Math.round(rhs * 1e6) / 1e6;
     const drift = Math.round((lhs - rhs) * 1e6) / 1e6;
     checks.push({ name, lhs: roundedLhs, rhs: roundedRhs, drift, ok: Math.abs(drift) <= tolerance, ...extra });
+  };
+
+  // Single-pass transactions aggregation: replaces ~173 separate SUM/COUNT/DISTINCT scans per check run.
+  const txGroups: TxGroup[] = (await pool.query(
+    `SELECT currency,
+            reason,
+            (character_id IS NOT NULL) AS has_char,
+            COALESCE(SUM(amount), 0) AS total_sum,
+            COALESCE(SUM(CASE WHEN at >= now() - interval '1 day' THEN amount ELSE 0 END), 0) AS recent_sum,
+            COUNT(*) AS cnt
+       FROM transactions
+      GROUP BY currency, reason, (character_id IS NOT NULL)`,
+  )).rows.map((r: DomainValue) => ({
+    currency: String(r.currency || ''),
+    reason: String(r.reason || ''),
+    hasChar: Boolean(r.has_char),
+    totalMicro: Math.round(Number(r.total_sum || 0) * 1e6),
+    recentMicro: Math.round(Number(r.recent_sum || 0) * 1e6),
+    cnt: Number(r.cnt || 0),
+  }));
+  const sum = async (db: DbPool, where: DomainValue) => {
+    const fast = evalTxWhere(txGroups, String(where));
+    if (fast !== null) return fast;
+    return Number((await db.query(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE ${where}`)).rows[0].s);
   };
 
   const charWealth = await one(pool, 'SELECT COALESCE(SUM(cash+bank),0) s FROM characters');
@@ -183,8 +291,8 @@ async function collectLedgerChecks(pool: DomainValue) {
 
   const carsHeld = await one(pool, 'SELECT COUNT(*) s FROM cars');
   const boosts = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='gta' AND outcome='success'");
-  const melts = await one(pool, "SELECT COUNT(*) s FROM transactions WHERE reason='melt' AND currency='ammo' AND character_id IS NOT NULL");
-  const fences = await one(pool, "SELECT COUNT(*) s FROM transactions WHERE reason='fence'");
+  const melts = txGroups.reduce((n, g) => n + (g.currency === 'ammo' && g.reason === 'melt' && g.hasChar ? g.cnt : 0), 0);
+  const fences = txGroups.reduce((n, g) => n + (g.reason === 'fence' ? g.cnt : 0), 0);
   const deaths = (await pool.query("SELECT props FROM telemetry WHERE event='death'")).rows;
   const deathCars = deaths.reduce((a: DomainValue, r: DomainValue) => a + (JSON.parse(r.props).cars || 0), 0);
   const npcCarGrants = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='grant'");
@@ -449,13 +557,14 @@ async function collectLedgerChecks(pool: DomainValue) {
   const negativeStacks = await one(pool, 'SELECT COUNT(*) s FROM item_stacks WHERE quantity < 0');
   push('world graph stack conservation', negativeStacks, 0, 0);
 
-  const unknown: DomainValue[] = [];
+  const unknownSet = new Set<string>();
   for (const [cur, prefixes] of Object.entries(KNOWN_REASONS)) {
-    const rows = (await pool.query('SELECT DISTINCT reason FROM transactions WHERE currency=$1', [cur])).rows;
-    for (const r of rows) {
-      if (!prefixes.some((p: DomainValue) => knownReasonMatches(r.reason, p))) unknown.push(`${cur}:${r.reason}`);
+    for (const g of txGroups) {
+      if (g.currency !== cur || !g.reason) continue;
+      if (!prefixes.some((p: DomainValue) => knownReasonMatches(g.reason, p))) unknownSet.add(`${cur}:${g.reason}`);
     }
   }
+  const unknown: DomainValue[] = [...unknownSet];
   push('reason vocabulary', unknown.length, 0, 0, { unknown });
 
   const ok = checks.every((c: DomainValue) => c.ok);
