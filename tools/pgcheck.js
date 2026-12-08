@@ -1086,7 +1086,7 @@ console.log('\n9e. THE POT/FUNDER CYCLE LANDS AS CONTENTION, NEVER A 500');
   const funderCashBefore = await cashOf(funder.id);
 
   const holder = await pool.connect();
-  let inflight = null, requestOutcome = null, holderTook = null, holderResult = null;
+  let inflight = null, requestOutcome = null, holderResult = null;
   let fixtureError = null, raced = null;
   try {
     await holder.query('BEGIN');
@@ -1098,7 +1098,7 @@ console.log('\n9e. THE POT/FUNDER CYCLE LANDS AS CONTENTION, NEVER A 500');
     await holder.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [funder.id]);
     inflight = observePromiseOutcome(call('POST', `/v1/streets/${mark.id}/bounty`, {
       token: poster.token, body: { amount: stake, kind: 'kill' },
-    }));
+    }), () => {});
     await new Promise((r) => setTimeout(r, 150));
     const potSql = 'SELECT 1 FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE NOWAIT';
     holderResult = await holder.query(potSql, [mark.id, 'kill'])
@@ -1229,6 +1229,7 @@ console.log('\n9f. THE LISTING/BIDDER CYCLE LANDS AS CONTENTION, NEVER A 500');
     await holderM.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [bidder.id]);
     inflightM = observePromiseOutcome(
       call('POST', `/v1/market/${listingId}/cancel`, { token: seller.token }),
+      () => {},
     );
     await new Promise((r) => setTimeout(r, 150));
     const listingSql = 'SELECT 1 FROM market_listings WHERE id=$1 FOR UPDATE NOWAIT';
