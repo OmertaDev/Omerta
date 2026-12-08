@@ -24,6 +24,11 @@ Two classes of number:
 Measurements: `tools/sim.js` (honest-money simulation, §10.4 drift-0 on every run) — latest run
 2026-07-16.
 
+### Season Cadence Sign-Off (Wave 15 — 2026-12-08)
+- **Season Length (`SEASON_LEN`):** Extended from 28 days to **90 days (3 months)** per founder directive so families and bloodlines can execute multi-month territorial campaigns without abrupt 4-week resets.
+- **Season Phases (`SEASON_PHASES`):** Scaled proportionally to Opening (days 1–14), The Long Game (days 15–76), and The Reckoning (days 77–90, final two weeks; `contestMsMult: 0.5`, `floorMult: 0.75`, `watchWindowMult: 0.5` unchanged).
+- **Post-Rollover Front Efficiency (`seasonalStandingEfficiency`):** Preserved fronts above a character's current seasonal level start at 25% skeleton-crew output at Level 1 and ramp linearly back to 100% upon reaching the front's level requirement, preventing Level-1 post-rollover runaway passive faucets.
+
 ---
 
 ## 1. The verdict — what the three balance waves achieved
