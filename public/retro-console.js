@@ -29,17 +29,17 @@
       ['retro-atlas', 'CH-03 // DISTRICT ATLAS'],
       ['retro-switchboard', 'CH-04 // FAMILY SWITCHBOARD'],
       ['retro-crew-dispatch', 'CH-05 // CREW DISPATCH'],
-      ['retro-scores-board', 'CH-06 // BIG SCORES'],
+      ['retro-score-ops', 'CH-06 // BIG SCORES'],
       ['retro-player-record', 'CH-07 // PLAYER RECORD'],
       ['retro-credit-ledger', 'CH-08 // CREDIT LEDGER'],
-      ['retro-market-counter', 'CH-09 // BLACK MARKET'],
-      ['retro-estate-registry', 'CH-10 // ESTATE REGISTRY'],
-      ['retro-empire-ledger', 'CH-11 // EMPIRE LEDGER'],
-      ['retro-harbor-control', 'CH-12 // HARBOR CONTROL'],
-      ['retro-capital-desk', 'CH-13 // CAPITAL DESK'],
+      ['retro-market-exchange', 'CH-09 // BLACK MARKET'],
+      ['retro-estate-register', 'CH-10 // ESTATE REGISTRY'],
+      ['retro-front-office', 'CH-11 // EMPIRE LEDGER'],
+      ['retro-capital-account', 'CH-13 // CAPITAL DESK'],
       ['retro-case-docket', 'CH-14 // CASE DOCKET'],
       ['retro-pen-intake', 'CH-15 // PEN INTAKE'],
       ['retro-dossier', 'CH-16 // CITY TERMINAL'],
+      ['retro-harbor-control', 'CH-12 // HARBOR CONTROL'],
     ];
     const CHORD_ROUTES = {
       s: 'streets', m: 'map', b: 'streets:bank', k: 'kitchen', f: 'family',
@@ -181,6 +181,9 @@
       } else if (!opts?.keepFocus) {
         if (typeof document.querySelector === 'function') {
           const focusScreen = () => {
+            if (lastFocus.id) return;
+            const active = document.activeElement;
+            if (active && active !== document.body && active.closest?.(`#tab-${id}`)) return;
             const target = id === 'bank'
               ? document.querySelector('#bank-amt')
               : (document.querySelector(`#tab-${id} h2, #noir-screen-heading h2`) || directory?.querySelector?.('summary'));
@@ -1614,6 +1617,7 @@
       }
     }
 
+    let keysReturnFocus = null;
     function toggleKeysDialog(forceOpen) {
       if (typeof document.createElement !== 'function' || !document.body) return;
       if (!keysDialog) {
@@ -1672,13 +1676,35 @@
         box.append(bar, title, dl, foot);
         keysDialog.append(box);
         keysDialog.addEventListener('click', event => { if (event.target === keysDialog) toggleKeysDialog(false); });
+        keysDialog.addEventListener('keydown', event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleKeysDialog(false);
+            return;
+          }
+          if (event.key === 'Tab') {
+            const focusables = [...keysDialog.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+              .filter(el => !el.disabled && el.offsetParent !== null);
+            if (!focusables.length) return;
+            const first = focusables[0], last = focusables[focusables.length - 1];
+            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+          }
+        });
         document.body.append(keysDialog);
       }
-      const open = typeof forceOpen === 'boolean' ? forceOpen : keysDialog.classList.contains('hidden');
+      const wasOpen = !keysDialog.classList.contains('hidden');
+      const open = typeof forceOpen === 'boolean' ? forceOpen : !wasOpen;
+      if (open && !wasOpen) keysReturnFocus = document.activeElement;
       keysDialog.classList.toggle('hidden', !open);
       if (open) {
         retroSfx('click');
         keysDialog.querySelector('.retro-keys-foot button')?.focus?.();
+      } else if (wasOpen && keysReturnFocus && typeof keysReturnFocus.focus === 'function') {
+        const ret = keysReturnFocus;
+        keysReturnFocus = null;
+        if (ret.isConnected !== false) ret.focus({ preventScroll: true });
       }
     }
 

@@ -140,10 +140,11 @@
       const current = mega.current, pct = current ? Math.max(0, Math.min(100, num(current.progress) / Math.max(1, num(current.target)) * 100)) : 0;
       return `${current ? `<article>${projectSvg(pct)}<h4>${esc(current.name || current.monument || 'Current public work')}</h4><p>${fmt(current.progress)} / ${fmt(current.target)} · ${Math.round(pct)}% recorded construction</p><small>The illustrated construction stage follows actual progress. Contributions use the existing City controls.</small></article>` : '<p>No monument is currently under construction.</p>'}<div class="ux-world-skyline">${list(mega.skyline).map(project => `<article>${projectSvg(100, true)}<h4>${esc(project.name)}</h4><p>${esc(project.district)} · Architect ${esc(project.architect || 'record unavailable')}</p></article>`).join('')}</div>`;
     }
+    const fmtAt = (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? new Date(ms).toLocaleString() : '—'; };
     function learningMarkup() {
       const me = state().me, samples = list(data().samples).filter(sample => sample.id === me.id).slice(-80), tracks = list(me.trades);
       if (metric !== 'respect' && !tracks.some(track => track.id === metric)) metric = 'respect';
-      return `<label>Learning curve <select data-world-metric aria-label="Learning curve metric"><option value="respect">Respect</option>${tracks.map(track => `<option value="${esc(track.id)}" ${metric === track.id ? 'selected' : ''}>${esc(track.name)} XP</option>`).join('')}</select></label><p>Recorded changes for this character, synchronized through your workspace. Earlier unrecorded play is not reconstructed.</p>${samples.length > 1 ? curveSvg(samples, metric) : '<p>Your next recorded progression change will give this curve its second point.</p>'}<details data-section="learning-values"><summary>Read recorded values</summary><table><thead><tr><th>Recorded</th><th>Value</th><th>Level</th></tr></thead><tbody>${samples.map(sample => `<tr><td>${esc(new Date(sample.at).toLocaleString())}</td><td>${fmt(metric === 'respect' ? sample.respect : sample.trades?.[metric])}</td><td>${fmt(sample.level)}</td></tr>`).join('')}</tbody></table></details>`;
+      return `<label>Learning curve <select data-world-metric aria-label="Learning curve metric"><option value="respect">Respect</option>${tracks.map(track => `<option value="${esc(track.id)}" ${metric === track.id ? 'selected' : ''}>${esc(track.name)} XP</option>`).join('')}</select></label><p>Recorded changes for this character, synchronized through your workspace. Earlier unrecorded play is not reconstructed.</p>${samples.length > 1 ? curveSvg(samples, metric) : '<p>Your next recorded progression change will give this curve its second point.</p>'}<details data-section="learning-values"><summary>Read recorded values</summary><table><thead><tr><th>Recorded</th><th>Value</th><th>Level</th></tr></thead><tbody>${samples.map(sample => `<tr><td>${esc(fmtAt(sample.at))}</td><td>${fmt(metric === 'respect' ? sample.respect : sample.trades?.[metric])}</td><td>${fmt(sample.level)}</td></tr>`).join('')}</tbody></table></details>`;
     }
     function memoriesMarkup() {
       const me = state().me, board = boards.underworld;
@@ -152,7 +153,7 @@
         const task = board.lead?.npc === npc.id && board.lead?.done ? board.lead.taskLabel : null;
         if (!memory && !task) return '';
         const line = task ? `You handled ${task}. That work is in my book.` : memory.dialogue;
-        return `<article class="ux-npc-memory"><img src="/v1/art/npc/${encodeURIComponent(npc.id)}" alt="" loading="lazy"><div><h4>${esc(npc.name)}</h4><blockquote>${esc(line)}</blockquote><small>${task ? 'From your current server lead record.' : `Based on your confirmed dealing recorded ${esc(new Date(memory.at).toLocaleString())}.`}</small></div></article>`;
+        return `<article class="ux-npc-memory"><img src="/v1/art/npc/${encodeURIComponent(npc.id)}" alt="" loading="lazy"><div><h4>${esc(npc.name)}</h4><blockquote>${esc(line)}</blockquote><small>${task ? 'From your current server lead record.' : `Based on your confirmed dealing recorded ${esc(fmtAt(memory.at))}.`}</small></div></article>`;
       }).join('') || '<p>Complete a named NPC’s lead or deal with them to record a specific remembered exchange here.</p>';
     }
     async function refreshFacts() {
@@ -162,6 +163,8 @@
         if (account !== owner || state().currentTab !== tab) return;
         for (const reply of replies) if (reply.code >= 400) notify('Some city records could not be refreshed. You can try again.', true);
         panelSignature = ''; render();
+      }).catch(() => {
+        if (account === owner) notify('City records could not be refreshed right now. Try again.', true);
       }).finally(() => { if (owner === account) request = null; }); return request;
     }
     function render() {
@@ -213,9 +216,11 @@
       if (!detail) return;
       const current = data(); workspace.set('world', { ...current, memories: [...list(current.memories), { characterId: after?.id || state().me.id, npc: body.npc, npcName: name, dialogue: detail, at: receipt.atIso }].slice(-40) });
     }
-    workspace?.subscribe(syncStatus);
-    for (const event of ['omerta:identity-rendered', 'omerta:ux-panels-changed']) document.addEventListener(event, orderPanels);
-    document.addEventListener('omerta:fieldwork-rendered', () => { if (state().currentTab === 'fieldwork') orderPanels(); });
-    return { render, observe, recordOperation, afterRender() { orderPanels(); }, projectSvg, curveSvg };
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const sig = ac ? { signal: ac.signal } : undefined;
+    const unsub = workspace?.subscribe(syncStatus);
+    for (const event of ['omerta:identity-rendered', 'omerta:ux-panels-changed']) document.addEventListener(event, orderPanels, sig);
+    document.addEventListener('omerta:fieldwork-rendered', () => { if (state().currentTab === 'fieldwork') orderPanels(); }, sig);
+    return { render, observe, recordOperation, afterRender() { orderPanels(); }, projectSvg, curveSvg, destroy() { ac?.abort(); if (typeof unsub === 'function') unsub(); } };
   };
 })();

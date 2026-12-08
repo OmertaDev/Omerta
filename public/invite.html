@@ -48,7 +48,7 @@
       <p class="status" id="gate-status" role="status" aria-live="polite"></p>
       <div class="returning"><p>Already have an account?</p><button class="secondary" id="return-x" type="button">Sign in with X</button>
         <details><summary>Use an existing account token</summary><form id="token-form">
-          <label for="token-kind">Sign-in provider</label><select id="token-kind"><option value="omerta">OMERTÀ account token</option value="privy">Privy token</option><option value="x">X access token</option></select>
+          <label for="token-kind">Sign-in provider</label><select id="token-kind"><option value="omerta">OMERTÀ account token</option><option value="privy">Privy token</option><option value="x">X access token</option></select>
           <label for="account-token">Your existing token</label><input type="password" id="account-token" required autocomplete="off">
           <button class="secondary" type="submit">Return to your account</button>
         </form></details>
@@ -116,7 +116,7 @@
         let token = document.querySelector('#account-token').value.trim();
         const provider = document.querySelector('#token-kind').value;
         if (provider !== 'omerta') token = (await request('/v1/auth/' + provider, { token })).token;
-        await request('/v1/access/session', {}, token); await enter(token);
+        await enter(token);
       }
       catch (error) { message(error.message, true); }
     };
@@ -124,7 +124,7 @@
       try {
         const saved = incomingToken || localStorage.getItem('omerta_token');
         if (!saved) return;
-        message('Signing you in…'); await request('/v1/access/session', {}, saved); await enter(saved);
+        message('Signing you in…'); await enter(saved);
       } catch { message('Sign in again to return to your account, or enter an unused invitation.', true); }
     })();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

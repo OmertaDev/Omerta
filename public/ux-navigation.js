@@ -212,17 +212,17 @@
         const changed = c.wasWaiting && remaining === 0 && !delivered.has(c.id);
         if (changed) { delivered.add(c.id); notify(`${c.label} cooldown ended. Check the board for current requirements.`); }
         const time = remaining ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : c.id === 'batch' ? 'Check collection' : 'Clock clear';
-        return `<button type="button" class="ux-clock${changed ? ' ux-clock--ready' : ''}" data-ux-clock="${esc(c.tab)}" title="The server checks all requirements when you act"><span>${esc(c.label)}</span><b>${time}</b></button>`;
+        return `<button type="button" class="ux-clock${changed ? ' ux-clock--ready' : ''}" data-ux-clock="${esc(c.tab)}" data-ux-clock-id="${esc(c.id)}" title="The server checks all requirements when you act"><span>${esc(c.label)}</span><b>${time}</b></button>`;
       }).join('')}<small>Clocks only · open a board to check all requirements.</small>`;
       if (dock.dataset.markup !== markup) {
-        const focus = dock.contains(document.activeElement) ? document.activeElement?.dataset.uxClock : '';
+        const focusId = dock.contains(document.activeElement) ? (document.activeElement?.dataset.uxClockId || document.activeElement?.dataset.uxClock) : '';
         dock.innerHTML = markup; dock.dataset.markup = markup;
         dock.querySelectorAll('[data-ux-clock]').forEach((b) => b.onclick = () => {
-          const acknowledged = clocks.find((c) => c.tab === b.dataset.uxClock && c.end <= Date.now());
+          const acknowledged = clocks.find((c) => c.id === b.dataset.uxClockId && c.end <= Date.now());
           if (acknowledged) acknowledged.wasWaiting = false;
           go(b.dataset.uxClock);
         });
-        if (focus) [...dock.querySelectorAll('button')].find((b) => b.dataset.uxClock === focus)?.focus({ preventScroll: true });
+        if (focusId) ([...dock.querySelectorAll('button')].find((b) => b.dataset.uxClockId === focusId) || [...dock.querySelectorAll('button')].find((b) => b.dataset.uxClock === focusId))?.focus({ preventScroll: true });
       }
     }
     function restorePocket() {

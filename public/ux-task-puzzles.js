@@ -82,10 +82,13 @@
         save(v);
       }));
       v.dialog.querySelectorAll('[data-route-add], [data-route-undo], [data-route-reset]').forEach(button => button.addEventListener('click', () => {
+        if (!Array.isArray(v.draft?.path)) v.draft = blank(p);
+        if (!Array.isArray(v.draft?.path)) v.draft = { path: [] };
         if (button.hasAttribute('data-route-add')) v.draft.path.push(button.dataset.routeAdd);
-        if (button.hasAttribute('data-route-undo')) v.draft.path.pop();
+        if (button.hasAttribute('data-route-undo') && v.draft.path.length > 0) v.draft.path.pop();
         if (button.hasAttribute('data-route-reset')) v.draft = blank(p);
-        save(v); paint(v, v.draft.path.length > 1 ? '[data-route-undo]' : '[data-route-reset]');
+        const pathLen = Array.isArray(v.draft?.path) ? v.draft.path.length : 0;
+        save(v); paint(v, pathLen > 1 ? '[data-route-undo]' : '[data-route-reset]');
       }));
       if (focus) v.dialog.querySelector(focus)?.focus();
     }

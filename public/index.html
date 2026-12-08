@@ -1072,9 +1072,9 @@
   /* THE LIVING PLATE — the screen header's ambient clip, dimmed under the same scrim as the still */
   #tabart .tabvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; }
 
-  /* ── the mobile bottom nav: one thumb-bar of the seven groups (hidden on desktop) ── */
+  /* ── the mobile & tablet bottom nav: one thumb-bar of the main groups (hidden on desktop) ── */
   #bnav { display: none; }
-  @media (max-width: 760px) {
+  @media (max-width: 1000px) {
     #bnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; display: flex;
       justify-content: space-around; align-items: stretch; gap: 0;
       padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
@@ -1584,6 +1584,17 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       <button class="act cta" id="btn-xoauth">CONTINUE WITH 𝕏 →</button>
       <div class="sub" style="color:var(--dim);margin-top:4px">Authorize with X, then return here signed in.</div>
     </div>
+    <details id="email-signin" class="hidden" style="margin-bottom:8px"><summary class="sub" style="color:var(--gold,#c9a227);cursor:pointer">Sign in with an email code</summary>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center">
+        <label class="visually-hidden" for="email-auth-addr">Email address</label>
+        <input id="email-auth-addr" type="email" placeholder="you@email.com" size="24" autocomplete="email" style="max-width:100%;box-sizing:border-box">
+        <button class="act" id="btn-email-start" type="button">SEND 6-DIGIT CODE</button>
+        <label class="visually-hidden" for="email-auth-code">6-digit email verification code</label>
+        <input id="email-auth-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" size="12" autocomplete="one-time-code" class="hidden">
+        <button class="act prime hidden" id="btn-email-verify" type="button">VERIFY &amp; SIGN IN</button>
+        <div id="email-auth-status" class="sub" role="status" aria-live="polite" style="color:var(--dim);flex-basis:100%;margin-top:4px"></div>
+      </div>
+    </details>
     <details id="signin-faq"><summary class="sub" style="color:var(--gold,#c9a227);cursor:pointer">Signing in with X</summary>
       <div class="sub" style="color:var(--dim);margin-top:6px;max-width:560px;margin-left:auto;margin-right:auto;text-align:left">
         <p style="margin:4px 0"><b>1.</b> Tap <b>CONTINUE WITH 𝕏</b> and authorize with X. You'll return here signed in without pasting a token.</p>
@@ -1931,7 +1942,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // screen. Game PROSE (job names, event copy, toasts) stays English this pass — the pack
   // structure makes each further surface a pure dictionary add. Arabic flips the page RTL. ═══
   const I18N = {
-    en: { name: 'English', t_start: 'Start Here', t_profile: 'My Profile', t_streets: 'Streets', t_garage: 'The Garage', t_life: 'The Life', t_city: 'City events', t_kitchen: 'The Kitchen', t_empire: 'The Empire', t_scores: 'Big Scores', t_market: 'Black Market', t_port: 'The Port', t_den: 'The Den', t_speakeasy: 'The Speakeasy', t_boxing: 'The Fights', t_races: 'Street Races', t_stable: 'The Stable', t_pvp: 'Wet Work', t_loans: 'The Shylock', t_law: 'The Law', t_pen: 'The Pen', t_wire: 'The Wire', t_family: 'The Family', t_map: 'The Map', t_deeds: 'Street Deeds', t_crew: 'The Crew', t_discover: 'Find People', t_portfolio: 'Going Legit', t_estate: 'The Estate', t_store: 'The Store', t_desk: 'Content Desk', t_deck: 'The Console', g_streets: 'Streets', g_earners: 'Earners', g_vice: 'Vice', g_blood: 'Blood', g_family: 'Family', g_legit: 'Legit', g_desk: 'Desk', k_bank: 'bank', k_respect: 'respect', k_energy: 'energy', k_nerve: 'nerve', k_health: 'health', k_heat: 'heat', k_stats: 'muscle / cunning / speed', k_gun: 'gun', k_ammo: 'ammo / crates', k_cars: 'cars', k_liquid: 'liquid', k_staked: 'staked', k_intransit: 'in transit', b_heal: 'heal', b_checkin: 'check in', b_refresh: 'refresh', b_takeme: 'take me there →', b_send: 'send', b_burn: 'burn the papers', b_wholecity: '+ the whole city…', w_sheet: 'The Sheet', w_lastword: 'Last Word', w_panel: 'The Street', w_feed: 'LIVE FEED', w_city: 'CITY CHAT', w_family: 'FAMILY', w_sayit: 'say it to the city…', w_famonly: 'family only — talk business…', w_incity: 'in the city', e_ghost: 'PLAY AS A GUEST', e_bones: 'ENTER THE CITY →' },
+    en: { name: 'English', t_start: 'Start Here', t_profile: 'My Profile', t_streets: 'Streets', t_garage: 'The Garage', t_life: 'The Life', t_city: 'City events', t_kitchen: 'The Kitchen', t_empire: 'The Empire', t_scores: 'Big Scores', t_market: 'Black Market', t_port: 'The Port', t_den: 'The Den', t_speakeasy: 'The Speakeasy', t_boxing: 'The Fights', t_races: 'Street Races', t_stable: 'The Stable', t_pvp: 'Wet Work', t_loans: 'The Shylock', t_law: 'The Law', t_pen: 'The Pen', t_wire: 'The Wire', t_family: 'The Family', t_map: 'The Map', t_world: 'Command Center', t_deeds: 'Street Deeds', t_crew: 'The Crew', t_discover: 'Find People', t_portfolio: 'Going Legit', t_estate: 'The Estate', t_store: 'The Store', t_desk: 'Content Desk', t_deck: 'The Console', g_streets: 'Streets', g_earners: 'Earners', g_vice: 'Vice', g_blood: 'Blood', g_family: 'Family', g_legit: 'Legit', g_desk: 'Desk', k_bank: 'bank', k_respect: 'respect', k_energy: 'energy', k_nerve: 'nerve', k_health: 'health', k_heat: 'heat', k_stats: 'muscle / cunning / speed', k_gun: 'gun', k_ammo: 'ammo / crates', k_cars: 'cars', k_liquid: 'liquid', k_staked: 'staked', k_intransit: 'in transit', b_heal: 'heal', b_checkin: 'check in', b_refresh: 'refresh', b_takeme: 'take me there →', b_send: 'send', b_burn: 'burn the papers', b_wholecity: '+ the whole city…', w_sheet: 'The Sheet', w_lastword: 'Last Word', w_panel: 'The Street', w_feed: 'LIVE FEED', w_city: 'CITY CHAT', w_family: 'FAMILY', w_sayit: 'say it to the city…', w_famonly: 'family only — talk business…', w_incity: 'in the city', e_ghost: 'PLAY AS A GUEST', e_bones: 'ENTER THE CITY →' },
     es: { name: 'Español', t_start: 'Empieza Aquí', t_profile: 'Mi Perfil', t_streets: 'Las Calles', t_garage: 'El Garaje', t_life: 'La Vida', t_city: 'La Ciudad', t_kitchen: 'La Cocina', t_empire: 'El Imperio', t_scores: 'Grandes Golpes', t_market: 'Mercado Negro', t_port: 'El Puerto', t_den: 'El Casino', t_speakeasy: 'El Clandestino', t_boxing: 'Las Peleas', t_races: 'Carreras Callejeras', t_stable: 'El Establo', t_pvp: 'Trabajo Sucio', t_loans: 'El Usurero', t_law: 'La Ley', t_pen: 'La Prisión', t_wire: 'El Cable', t_family: 'La Familia', t_map: 'El Mapa', t_crew: 'La Banda', t_discover: 'Buscar Gente', t_portfolio: 'A Lo Legal', t_estate: 'La Mansión', t_store: 'La Tienda', t_deck: 'La Consola', g_streets: 'Calles', g_earners: 'Negocios', g_vice: 'Vicio', g_blood: 'Sangre', g_family: 'Familia', g_legit: 'Legal', k_bank: 'banco', k_respect: 'respeto', k_energy: 'energía', k_nerve: 'nervio', k_health: 'salud', k_heat: 'calor policial', k_stats: 'músculo / astucia / velocidad', k_gun: 'arma', k_ammo: 'munición / cajas', k_cars: 'autos', k_liquid: 'líquido', k_staked: 'en staking', k_intransit: 'en tránsito', b_heal: 'curarse', b_checkin: 'pasar lista', b_refresh: 'actualizar', b_takeme: 'llévame ahí →', b_send: 'enviar', b_burn: 'quemar los papeles', b_wholecity: '+ toda la ciudad…', w_sheet: 'La Ficha', w_lastword: 'Última Palabra', w_panel: 'La Calle', w_feed: 'EN VIVO', w_city: 'CHAT CIUDAD', w_family: 'FAMILIA', w_sayit: 'dilo a la ciudad…', w_famonly: 'solo familia — hablemos de negocios…', w_incity: 'en la ciudad', e_ghost: 'ENTRA COMO FANTASMA', e_bones: 'HAZTE UN NOMBRE →' },
     pt: { name: 'Português', t_start: 'Comece Aqui', t_profile: 'Meu Perfil', t_streets: 'As Ruas', t_garage: 'A Garagem', t_life: 'A Vida', t_city: 'A Cidade', t_kitchen: 'A Cozinha', t_empire: 'O Império', t_scores: 'Grandes Golpes', t_market: 'Mercado Negro', t_port: 'O Porto', t_den: 'O Cassino', t_speakeasy: 'O Clandestino', t_boxing: 'As Lutas', t_races: 'Rachas de Rua', t_stable: 'O Estábulo', t_pvp: 'Serviço Sujo', t_loans: 'O Agiota', t_law: 'A Lei', t_pen: 'A Cadeia', t_wire: 'A Escuta', t_family: 'A Família', t_map: 'O Mapa', t_crew: 'O Bando', t_discover: 'Achar Gente', t_portfolio: 'Na Legalidade', t_estate: 'A Mansão', t_store: 'A Loja', t_deck: 'O Console', g_streets: 'Ruas', g_earners: 'Negócios', g_vice: 'Vício', g_blood: 'Sangue', g_family: 'Família', g_legit: 'Legal', k_bank: 'banco', k_respect: 'respeito', k_energy: 'energia', k_nerve: 'coragem', k_health: 'saúde', k_heat: 'pressão policial', k_stats: 'músculo / astúcia / velocidade', k_gun: 'arma', k_ammo: 'munição / caixas', k_cars: 'carros', k_liquid: 'líquido', k_staked: 'em staking', k_intransit: 'em trânsito', b_heal: 'curar', b_checkin: 'dar presença', b_refresh: 'atualizar', b_takeme: 'me leva lá →', b_send: 'enviar', b_burn: 'queimar os papéis', b_wholecity: '+ a cidade inteira…', w_sheet: 'A Ficha', w_lastword: 'Última Palavra', w_panel: 'A Rua', w_feed: 'AO VIVO', w_city: 'CHAT CIDADE', w_family: 'FAMÍLIA', w_sayit: 'fala pra cidade…', w_famonly: 'só família — papo de negócios…', w_incity: 'na cidade', e_ghost: 'ENTRE COMO FANTASMA', e_bones: 'FAÇA SEU NOME →' },
     fr: { name: 'Français', t_start: 'Commencer Ici', t_profile: 'Mon Profil', t_streets: 'La Rue', t_garage: 'Le Garage', t_life: 'La Vie', t_city: 'La Ville', t_kitchen: 'La Cuisine', t_empire: "L'Empire", t_scores: 'Les Gros Coups', t_market: 'Marché Noir', t_port: 'Le Port', t_den: 'Le Tripot', t_speakeasy: 'Le Clandestin', t_boxing: 'La Boxe', t_races: 'Courses de Rue', t_stable: "L'Écurie", t_pvp: 'Basses Œuvres', t_loans: "L'Usurier", t_law: 'La Loi', t_pen: 'La Taule', t_wire: 'Les Écoutes', t_family: 'La Famille', t_map: 'La Carte', t_crew: "L'Équipe", t_discover: 'Trouver du Monde', t_portfolio: 'Devenir Clean', t_estate: 'Le Domaine', t_store: 'La Boutique', t_deck: 'La Console', g_streets: 'Rue', g_earners: 'Affaires', g_vice: 'Vice', g_blood: 'Sang', g_family: 'Famille', g_legit: 'Légal', k_bank: 'banque', k_respect: 'respect', k_energy: 'énergie', k_nerve: 'cran', k_health: 'santé', k_heat: 'pression policière', k_stats: 'muscle / ruse / vitesse', k_gun: 'arme', k_ammo: 'munitions / caisses', k_cars: 'voitures', k_liquid: 'liquide', k_staked: 'en staking', k_intransit: 'en transit', b_heal: 'se soigner', b_checkin: 'pointer', b_refresh: 'actualiser', b_takeme: 'emmène-moi →', b_send: 'envoyer', b_burn: 'brûler les papiers', b_wholecity: '+ toute la ville…', w_sheet: 'La Fiche', w_lastword: 'Dernier Mot', w_panel: 'La Rue', w_feed: 'EN DIRECT', w_city: 'CHAT VILLE', w_family: 'FAMILLE', w_sayit: 'dis-le à la ville…', w_famonly: 'famille seulement — parlons affaires…', w_incity: 'en ville', e_ghost: 'ENTRER EN FANTÔME', e_bones: 'FAIS TES PREUVES →' },
@@ -1951,7 +1962,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // lang= stamp invited Chrome's Google Translate to machine-translate the English game prose,
   // which mangles the noir jargon and breaks the live-updating DOM). A language is applied ONLY
   // when the player explicitly picks one from the 🌐 menu; the choice is remembered.
-  I18N.en.t_world = 'Command Center';
   const LANG = (() => {
     const saved = localStorage.getItem('omerta_lang');
     return (saved && I18N[saved]) ? saved : 'en';
@@ -2437,6 +2447,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const { bg, close } = dialog(`<h2>${esc(title)}</h2><div class="mbody">${bodyHtml}</div>
       <div style="margin-top:14px;text-align:right"><button class="act" data-x>close</button></div>`, { wide: true });
     bg.querySelector('[data-x]').onclick = close;
+    return { bg, close };
   }
   // a leaderboard rendered as ranked rows rather than a \n-joined string
   const rankRows = (rows, empty) => rows?.length
@@ -2665,7 +2676,13 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   let readinessSnapshotAt = null;
   // THE BROADCAST — frictionless referral attribution: a shared link (/u/<name>?ref=<name>) drops
   // ?ref, we stash it, and character creation auto-fills it as the referralCode (no code to type).
-  try { const _r = new URLSearchParams(location.search).get('ref'); if (_r) localStorage.setItem('omerta_ref', _r.slice(0, 40)); } catch {}
+  try {
+    const _sp = new URLSearchParams(location.search);
+    const _r = _sp.get('ref'); if (_r) localStorage.setItem('omerta_ref', _r.slice(0, 40));
+    const _ha = _sp.get('hireAgent'); if (_ha) sessionStorage.setItem('omerta_hire_agent', _ha.slice(0, 40));
+  } catch {}
+  let pushLuckOffer = null;
+  let wsRetryTimer = null;
 
   // ── the street talks back: turn a raw response into one human line ──
   // known single-word server rejections → plain talk (the server returns codes, not sentences)
@@ -5402,7 +5419,15 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     },
     unauthorized: () => {
       token = null; localStorage.removeItem('omerta_token');
-      if (ws) { ws.close(); ws = null; }
+      session = null; me = null; pushLuckOffer = null;
+      if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+      if (ws) { try { ws.close(); } catch {} ws = null; }
+      for (const sel of ['#feed', '#chat-city', '#chat-gang', '#sheet-body', '#claim-card', '#resp']) {
+        const el = $(sel); if (el) el.innerHTML = '';
+      }
+      for (const key of Object.keys(TABS)) {
+        const pane = $('#tab-' + key); if (pane) pane.innerHTML = '';
+      }
       show('screen-auth');
     },
   });
@@ -5831,7 +5856,8 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (clean && clean.length <= 72) return clean;
     const crime = /^\/v1\/crimes\/([a-z0-9_]+)$/i.exec(path);
     if (crime) return (rules?.crimes || []).find((c) => c.id === crime[1])?.name || 'pull the job';
-    if (path === '/v1/checkin') return 'check in';
+    if (path === '/v1/checkin' || path === '/v1/daily/checkin') return 'check in';
+    if (path === '/v1/crimes/push-luck') return 'push your luck';
     if (path === '/v1/heal') return 'heal';
     if (path === '/v1/bank/deposit') return 'deposit cash';
     if (path === '/v1/bank/withdraw') return 'withdraw cash';
@@ -6085,6 +6111,14 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           // a CRIME result plays its vignette — the job's scene plate, stamped with the outcome
           const cm = method === 'POST' && /^\/v1\/crimes\/([a-z0-9_]+)$/.exec(path);
           if (cm && typeof r.body?.success === 'boolean') {
+            if (r.body.pushLuck?.available) {
+              pushLuckOffer = {
+                ...r.body.pushLuck,
+                expiresAt: Date.now() + Number(r.body.pushLuck.expiresInSeconds || 60) * 1000,
+              };
+            } else {
+              pushLuckOffer = null;
+            }
             // every job is against SOMEBODY (founder): the mark's name rides the result card
             const mk = r.body.victim ? ` · the mark: ${r.body.victim}` : '';
             playVignette({ art: `/v1/art/crime/${cm[1]}`, good: r.body.success,
@@ -6849,11 +6883,46 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   $('#btn-guest').onclick = enterAsGhost;
   { const g2 = $('#btn-guest2'); if (g2) g2.onclick = enterAsGhost; } // the secondary CTA at the foot of the pitch
   $('#btn-xoauth').onclick = startXOAuth;
-  // show the one-click button only when the server says the redirect flow is configured
+  // show the one-click / email auth controls only when the server advertises them
   fetch('/v1/rules').then((x) => x.json()).then((ru) => {
     rules = rules || ru;
     if (ru?.auth?.xOAuth) $('#xoauth-row').classList.remove('hidden');
+    if (ru?.auth?.emailAuth) $('#email-signin')?.classList.remove('hidden');
   }).catch(() => {});
+  {
+    const btnStart = $('#btn-email-start'), btnVerify = $('#btn-email-verify');
+    const addrIn = $('#email-auth-addr'), codeIn = $('#email-auth-code'), stOut = $('#email-auth-status');
+    if (btnStart) btnStart.onclick = async () => {
+      const email = (addrIn?.value || '').trim();
+      if (!email) return toast('Enter your email address first.', true);
+      btnStart.disabled = true;
+      if (stOut) stOut.textContent = 'Sending 6-digit code…';
+      try {
+        const r = await api('POST', '/v1/auth/email/start', { email });
+        if (r.code < 400) {
+          codeIn?.classList.remove('hidden'); btnVerify?.classList.remove('hidden');
+          if (stOut) stOut.textContent = 'Check your email for the 6-digit code, then enter it above.';
+          codeIn?.focus();
+        } else {
+          if (stOut) stOut.textContent = r.body?.message || 'Could not send email code.';
+          toast(r.body?.message || 'Could not send email code.', true);
+        }
+      } finally { btnStart.disabled = false; }
+    };
+    if (btnVerify) btnVerify.onclick = async () => {
+      const email = (addrIn?.value || '').trim(), code = (codeIn?.value || '').trim();
+      if (!email || !code) return toast('Enter your email and 6-digit code.', true);
+      btnVerify.disabled = true;
+      if (stOut) stOut.textContent = 'Verifying code…';
+      try {
+        const r = await api('POST', '/v1/auth/email/verify', { email, code });
+        if (await landToken(r)) {
+          if (stOut) stOut.textContent = '';
+          if (codeIn) codeIn.value = '';
+        } else if (stOut) stOut.textContent = r.body?.message || 'Verification failed.';
+      } finally { btnVerify.disabled = false; }
+    };
+  }
 
   // SCENES FROM THE CITY — editorial flavor, not an authoritative activity feed. It is marked as
   // editorial in the DOM and never announced as live system status. Motion-sensitive visitors get
@@ -6976,7 +7045,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const stamp = projections.snapshot(), identity = cityIdentity(), navigation = navigationRevision;
     const result = await refresh();
     if (result.code < 400 && projections.current(stamp) && identity === cityIdentity()
-      && navigation === navigationRevision && currentTab === 'map') renderActive({ afterAction: true });
+      && navigation === navigationRevision) renderActive({ afterAction: true });
   };
   // the glossary (the ? up top) + the first-session welcome (shown once per browser)
   $('#btn-help').onclick = () => $('#glossary').classList.remove('hidden');
@@ -7103,10 +7172,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (next !== input) next.scrollIntoView({ block: 'nearest' });
   });
   document.addEventListener('keydown', (e) => {
-    // "/" opens the jump — but never steal the key from a field the player is typing in
+    // "/" opens the jump — but never steal the key while logged out, behind shortcuts, or typing in a field
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (!token || !me || $('#screen-main')?.classList.contains('hidden')) return;
     const t = e.target; if (t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable)) return;
-    if (document.querySelector('.modal-bg:not(.hidden),dialog[open]')) return; // an open dialog keeps its keys
+    if (document.querySelector('.modal-bg:not(.hidden),dialog[open],#retro-keys-dialog:not(.hidden)')) return; // an open dialog keeps its keys
     e.preventDefault(); openJump();
   });
   // ── THE TOUR — the illustrated multi-step welcome. Content matches the glossary/codex register
@@ -7257,7 +7327,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       <div class="card" style="margin-top:8px"><span class="t">THE BLACK BOOK — numbers you hold</span>
         <div class="d" style="color:var(--dim);font-size:11.5px">${book.lines || 0} line${(book.lines || 0) === 1 ? '' : 's'} — <b style="color:var(--neon)">${esc(book.rank || '')}</b>${book.nextRank ? ` · ${book.nextRank.need} more to ${esc(book.nextRank.title)}` : ''}</div>
         ${lines.length ? lines.slice(0, 30).map((c) => `
-          <div class="ph-thread" data-th="${c.street.id}">
+          <div class="ph-thread" role="button" tabindex="0" data-th="${c.street.id}">
             <span class="nm">${esc(c.street.name)}${c.street.npc ? ' <span class="chip cold">RESIDENT</span>' : ''} <span class="chip">${HOW_CHIP[c.how] || esc(c.how)}</span>${c.jobs ? ` <span class="chip good">${c.jobs} job${c.jobs === 1 ? '' : 's'} · ${esc(c.standing)}</span>` : ''}</span>
             <span class="lp">${c.street.level != null ? `last known level ${c.street.level} · ` : ''}${c.street.loc ? `last seen in ${esc(c.street.loc)}` : 'whereabouts unknown'}</span>
           </div>`).join('') : '<div class="d">empty. A number is EARNED: meet someone (any face-to-face — a jump, a hire, a fade), put a wire on them, or answer when they call you.</div>'}
@@ -7270,7 +7340,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           <button class="act" id="ph-intel-share"${intelRows.length && opts ? '' : ' disabled'}>share what you know</button></div></div>
       <div class="card" style="margin-top:8px"><span class="t">THE LINE — your threads</span>
         ${b.threads.length ? b.threads.map((t) => `
-          <div class="ph-thread" data-th="${t.characterId || ''}">
+          <div class="ph-thread" role="button" tabindex="0" data-th="${t.characterId || ''}">
             <span class="nm">${esc(t.name)}${t.unread ? ` <span class="chip" style="color:var(--neon)">${t.unread} new</span>` : ''}</span>
             <span class="lp">${t.last.fromMe ? 'you: ' : ''}${esc(t.last.text)}</span>
             ${t.blocked ? '<span class="chip" style="color:var(--bad)">BLOCKED</span>' : ''}${t.replyable ? '' : '<span class="chip cold">line dead</span>'}
@@ -7302,11 +7372,17 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         pay: Number($('#fv-pay').value), district: $('#fv-dist').value, note: '', public: Boolean($('#fv-public')?.checked) }).then(() => renderPhone()); }
     $('#ph-intel-share').onclick = () =>
       act('POST', `/v1/intel/share/${$('#ph-intel-to').value}`, { targetId: $('#ph-intel-about').value }).then(() => renderPhone());
-    m.querySelectorAll('.ph-thread').forEach((row) => { row.onclick = () => {
-      const cid = row.dataset.th;
-      if (cid) openPhoneThread(cid);
-      else if (!row.querySelector('[data-unblock]')) toast('that line is dead — nobody living to answer. The heir will read what you already sent.', true);
-    }; });
+    m.querySelectorAll('.ph-thread').forEach((row) => {
+      const openRow = () => {
+        const cid = row.dataset.th;
+        if (cid) openPhoneThread(cid);
+        else if (!row.querySelector('[data-unblock]')) toast('that line is dead — nobody living to answer. The heir will read what you already sent.', true);
+      };
+      row.onclick = openRow;
+      row.onkeydown = (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === row) { e.preventDefault(); openRow(); }
+      };
+    });
     m.querySelectorAll('[data-unblock]').forEach((bt) => { bt.onclick = async (e) => {
       e.stopPropagation();
       const r = await api('DELETE', '/v1/phone/block/' + bt.dataset.unblock);
@@ -7356,8 +7432,10 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // home screen. The SW makes the game open instantly + survive a flaky connection; installing gives it
   // an icon + fullscreen, and on iPhone is what makes web push work at all (installed PWAs only).
   const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  let deferredInstall = null;
+  let deferredInstall = null, pwaRegistered = false;
   function registerPWA() {
+    if (pwaRegistered) return;
+    pwaRegistered = true;
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     if (isStandalone() || localStorage.getItem('omerta_install_dismissed') === '1') return;
     // Android / desktop Chrome: the browser hands us the prompt — stash it and offer install once engaged.
@@ -7445,14 +7523,19 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     } catch {}
     localStorage.removeItem('omerta_push'); updateAlertsBtn(); toast('alerts off');
   }
+  function isPushActive() {
+    return localStorage.getItem('omerta_push') === '1' && Notification?.permission === 'granted';
+  }
   function updateAlertsBtn() {
     const btn = $('#btn-alerts'); if (!btn) return;
-    const on = localStorage.getItem('omerta_push') === '1' && Notification?.permission === 'granted';
+    const on = isPushActive();
     btn.classList.toggle('hidden', !(rules?.push?.publicKey && pushSupported()));
-    btn.textContent = on ? '🔔' : '🔕';
+    btn.textContent = on ? '🔔 Alerts on' : '🔕 Alerts';
+    btn.setAttribute('aria-pressed', String(on));
+    btn.setAttribute('aria-label', on ? 'Phone alerts on — turn off' : 'Turn on phone alerts');
     btn.title = on ? 'phone alerts are ON — tap to turn off' : 'get a phone alert when something happens to you while you\'re away';
   }
-  $('#btn-alerts').onclick = () => (localStorage.getItem('omerta_push') === '1' ? disablePush() : enablePush());
+  $('#btn-alerts').onclick = () => (isPushActive() ? disablePush() : enablePush());
   $('#phone-close').onclick = () => { $('#phone').classList.add('hidden'); phoneOpenThread = null; };
   $('#phone').onclick = (e) => { if (e.target.id === 'phone') { $('#phone').classList.add('hidden'); phoneOpenThread = null; } };
   $('#death-go').onclick = () => { $('#deathmodal').classList.add('hidden'); setTab('streets'); };
@@ -7801,12 +7884,23 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const claim = $('#claim-card');
     if (claim && session?.provider === 'guest') {
       const oneClick = rules?.auth?.xOAuth;
+      const emailOn = rules?.auth?.emailAuth;
       claim.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--neon)">
         <span class="t" style="color:var(--neon)">CLAIM YOUR ACCOUNT</span>
-        <div class="d">You're playing as a guest in this browser. Link your street to X to keep access to your progress.</div>
+        <div class="d">You're playing as a guest in this browser. Link your street to keep access to your progress.</div>
         ${oneClick
           ? '<button class="act cta" id="claim-x">LINK TO 𝕏 →</button><div class="d" style="margin-top:4px">Authorize with X, then return here with your current street linked.</div>'
           : '<div class="d" style="margin-top:4px">X account linking is unavailable on this server. You can keep playing as a guest.</div>'}
+        ${emailOn ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
+          <div class="d" style="margin-bottom:4px"><b>Link by email code</b> — keep this guest street across devices.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <input id="claim-email-addr" type="email" placeholder="you@email.com" size="20" autocomplete="email">
+            <button class="act" id="claim-email-start" type="button">send code</button>
+            <input id="claim-email-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" size="10" class="hidden">
+            <button class="act prime hidden" id="claim-email-verify" type="button">verify &amp; link</button>
+          </div>
+          <div id="claim-email-status" class="d" role="status" aria-live="polite" style="margin-top:4px"></div>
+        </div>` : ''}
         <details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
           <div style="margin-top:6px">
             <select id="claim-provider"><option value="x">X</option><option value="privy">Privy</option></select>
@@ -7826,6 +7920,37 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         const r = await api('POST', '/v1/auth/x/start', {});
         if (r.body?.url) location.href = r.body.url;
         else toast(r.body?.message || 'one-click claim is not configured here yet', true);
+      };
+      const ces = claim.querySelector('#claim-email-start'), cev = claim.querySelector('#claim-email-verify');
+      if (ces) ces.onclick = async () => {
+        const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
+        const st = claim.querySelector('#claim-email-status');
+        if (!email) return toast('Enter an email address first.', true);
+        ces.disabled = true;
+        try {
+          const r = await api('POST', '/v1/auth/email/start', { email });
+          if (r.code < 400) {
+            claim.querySelector('#claim-email-code')?.classList.remove('hidden');
+            cev?.classList.remove('hidden');
+            if (st) st.textContent = 'Check your email for the 6-digit code.';
+          } else {
+            if (st) st.textContent = r.body?.message || 'Could not send verification code.';
+            toast(r.body?.message || 'Could not send verification code.', true);
+          }
+        } finally { ces.disabled = false; }
+      };
+      if (cev) cev.onclick = async () => {
+        const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
+        const code = (claim.querySelector('#claim-email-code')?.value || '').trim();
+        if (!email || !code) return toast('Enter both email and 6-digit code.', true);
+        cev.disabled = true;
+        try {
+          const r = await api('POST', '/v1/auth/email/verify', { email, code });
+          if (r.code < 400 && r.body?.token) {
+            toast('Your email is linked to this street.');
+            await landToken(r);
+          } else toast(r.body?.message || 'Verification failed.', true);
+        } finally { cev.disabled = false; }
       };
       const crb = claim.querySelector('#claim-recovery-btn');
       if (crb) crb.onclick = async () => {
@@ -8177,7 +8302,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   const SPOT = {
     streets: '.verbrow .prime', garage: '[data-do="POST /v1/garage/boost"]',
     start: '[data-obclaim], [data-obgo]', family: '#fam-found, [data-joingang], [data-join]',
-    portfolio: '#wal-link, #wallet-connect', life: '[data-learn]', pen: '[data-do="POST /v1/pen/work"]',
+    portfolio: '#wallet-link, #wallet-connect', life: '[data-learn]', pen: '[data-do="POST /v1/pen/work"]',
   };
   function spotlight(sel, focus = false) {
     if (!sel) return;
@@ -8257,12 +8382,17 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     document.body.dataset.group = grp;
     AMBIENT.set(id, grp);   // the part of town decides the bed under it
     const bn = $('#bnav');
-    if (bn) for (const b of bn.children) {
-      const directGroups = ['start', 'streets', 'earners', 'family'];
-      const on = b.dataset.go ? groupOf(b.dataset.go) === grp
-        : b.hasAttribute('data-more') && !directGroups.includes(grp);
-      b.classList.toggle('on', !!on);
-      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    if (bn) {
+      const bnavBtns = [...bn.children].filter((b) => !b.classList.contains('hidden'));
+      const goBtns = bnavBtns.filter((b) => b.dataset.go);
+      const exactBtn = goBtns.find((b) => b.dataset.go === id);
+      const groupBtn = exactBtn || goBtns.find((b) => groupOf(b.dataset.go) === grp) || null;
+      const activeBtn = groupBtn || bnavBtns.find((b) => b.hasAttribute('data-more')) || null;
+      for (const b of bn.children) {
+        const on = b === activeBtn;
+        b.classList.toggle('on', on);
+        if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      }
     }
     const renderRoot = $('#tab-' + id);
     uxCall('beforeRender', renderRoot);
@@ -10943,7 +11073,9 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // and the newest faces. The front door to THE CREW: flag yourself "looking", or invite someone you
   // find. No money, no odds — reads + a toggle. ──
   let discFilters = { district: '', nofam: false, online: false };   // persists across re-renders (module-scoped)
+  let _discoverRenderSeq = 0;
   async function renderDiscover() {
+    const seq = ++_discoverRenderSeq;
     const t = $('#tab-discover');
     await refresh();
     const qp = [];
@@ -10956,6 +11088,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const mme = mm.me || {}, offers = mm.offers || [], myProteges = mm.proteges || [], seekingNewcomers = mm.seekingNewcomers || [];
     const vch = (await api('GET', '/v1/vouches')).body || {};   // THE VOUCH — your reputation + who you vouch
     const clf = (await api('GET', '/v1/classifieds')).body || {};
+    if (seq !== _discoverRenderSeq) return;
     const myVouched = new Set((vch.given || []).map((g) => g.id));   // ids you already stake your name on
     const vchSlots = vch.slotsLeft || 0;
     const districts = (rules && rules.districts) || [];
@@ -11012,9 +11145,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         <div class="row" style="margin-top:6px"><a href="#" data-dgo-lb="mentors" style="font-size:11px">the mentors leaderboard →</a></div></div>` : ''}
 
       <div class="card" style="margin-top:8px"><span class="t">Filter</span>
-        <div class="d" style="margin-top:4px">
+        <div class="d" style="margin-top:4px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <select id="disc-district"><option value="">any district</option>${districts.map((d) => `<option value="${esc(d.id)}"${discFilters.district === d.id ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
-          ${discFilters.district || discFilters.nofam || discFilters.online ? '<button class="act" id="disc-clear" style="margin-left:8px">clear</button>' : ''}</div></div>
+          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="disc-nofam"${discFilters.nofam ? ' checked' : ''}> solo only</label>
+          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="disc-online"${discFilters.online ? ' checked' : ''}> active now</label>
+          ${discFilters.district || discFilters.nofam || discFilters.online ? '<button class="act" id="disc-clear">clear</button>' : ''}</div></div>
 
       ${!dm.inCrew && crews.length ? `<div class="card" style="margin-top:8px;border-color:var(--gold)"><span class="t" style="color:var(--gold)">Crews recruiting — near you</span>
         <span class="d" style="font-size:11px">open crews looking for members</span>
@@ -11832,9 +11967,10 @@ async function renderStart() {
     };
     // THE CITY STANDING — your own aggregate score across the six pillars + the top of the board (the spine).
     bindLazySect('start-standing', () => {
-      api('GET', '/v1/leaderboard/city').then((r) => {
+      Promise.all([api('GET', '/v1/leaderboard/city'), api('GET', '/v1/leaderboard/flagship')]).then(([r, flR]) => {
         const el = $('#city-standing'); if (!el) return;
-        const you = r.body?.you, board = r.body?.board || [];
+        const you = r.body?.you || flR.body?.you, board = r.body?.board || [];
+        const pillars = Array.isArray(flR.body?.pillars) ? flR.body.pillars : [];
         const pk = ['blood', 'empire', 'power', 'legit', 'hustle', 'honor'];
         const names = you?.pillarNames || { blood: 'Blood', empire: 'Empire', power: 'Power', legit: 'Legit', hustle: 'Hustle', honor: 'Honor' };
         const bars = you ? pk.map((k) => {
@@ -11849,7 +11985,13 @@ async function renderStart() {
         const top = board.slice(0, 8).map((b, i) =>
           `<div class="card"><span class="t">${i + 1}. ${esc(b.name)} <span class="chip">${esc(b.title)}</span></span>
             <div class="d">standing ${b.standing} · lvl ${b.level}</div></div>`).join('');
-        el.innerHTML = mine + `<div class="grid" style="margin-top:8px">${top || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>`;
+        const flagship = pillars.length ? `<div style="margin-top:10px"><div class="d" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)">Flagship 6-Pillar Leaders</div>
+          <div class="grid" style="margin-top:6px">${pillars.map((pl) => {
+            const lead = (pl.top || [])[0];
+            return `<div class="card"><span class="t">${esc(pl.title)}</span>
+              <div class="d">${lead ? `<b>#1 ${esc(lead.name || lead.tag || 'Leader')}</b>${lead.level != null ? ` · lvl ${lead.level}` : ''}${lead.standing != null ? ` · ${fmt(lead.standing)}` : ''}` : 'No leader yet'}</div></div>`;
+          }).join('')}</div></div>` : '';
+        el.innerHTML = mine + `<div class="grid" style="margin-top:8px">${top || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>` + flagship;
         el.style.color = ''; el.style.fontSize = '';
       });
     });
@@ -11872,7 +12014,7 @@ async function renderStart() {
     t.querySelectorAll('[data-obclaim]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/onboard/${b.dataset.obclaim}/claim`).then(() => renderStart()));
     const streakBtn = t.querySelector('#streak-claim');
-    if (streakBtn) streakBtn.onclick = () => act('POST', '/v1/streak/claim', {}).then(() => renderStart());
+    if (streakBtn) streakBtn.onclick = () => act('POST', '/v1/daily/checkin', {}).then(() => renderStart());
     const refBtn = t.querySelector('#ref-claim-btn');
     if (refBtn) refBtn.onclick = () => {
       const nm = (t.querySelector('#ref-claim-name')?.value || '').trim();
@@ -11940,17 +12082,17 @@ async function renderStart() {
     }).join('');
     const blood = h.bloodOwed > 0 ? `their line owes yours <b>${h.bloodOwed}</b> bod${h.bloodOwed === 1 ? 'y' : 'ies'}`
       : h.bloodOwed < 0 ? `your line owes theirs <b>${-h.bloodOwed}</b>` : 'the blood is even';
-    sheetModal(`YOU & ${esc(name || h.them?.name || 'THEM')}`, `
+    const { bg: storyBg, close: closeStory } = sheetModal(`YOU & ${name || h.them?.name || 'THEM'}`, `
       <div class="d" style="margin-bottom:6px">kills — yours ${h.kills?.ours ?? 0} · theirs ${h.kills?.theirs ?? 0} · ${blood}</div>
       ${lines || '<div class="d" style="color:var(--dim)">no history between your bloodlines — yet.</div>'}
       <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">
         <button type="button" class="act prime" id="story-open-pvp">⚔️ Open Wet Work</button>
         <button type="button" class="act" id="story-open-wire">🕵️ Tap Wire &amp; Bounties</button>
       </div>`);
-    const spvp = $('#sheet-body #story-open-pvp');
-    if (spvp) spvp.onclick = () => { $('#sheet-modal')?.classList.remove('open'); setTab('pvp'); };
-    const swire = $('#sheet-body #story-open-wire');
-    if (swire) swire.onclick = () => { $('#sheet-modal')?.classList.remove('open'); setTab('wire'); };
+    const spvp = storyBg.querySelector('#story-open-pvp');
+    if (spvp) spvp.onclick = () => { closeStory(); setTab('pvp'); };
+    const swire = storyBg.querySelector('#story-open-wire');
+    if (swire) swire.onclick = () => { closeStory(); setTab('wire'); };
   }
   function wireStory(scope) {
     scope.querySelectorAll('[data-story]').forEach((b) => b.onclick = () =>
@@ -11963,9 +12105,12 @@ async function renderStart() {
   // the idiom the mirror guard (test/client.js check 4) can read, so every field here is verified
   // against what the route really returns. A nested shape passed the guard VACUOUSLY (mutations
   // survived) — see task: the raw-bind idiom is a guard blind spot across 14 older renderers. ──
+  let _profileRenderSeq = 0;
   async function renderProfile() {
+    const seq = ++_profileRenderSeq;
     const t = $('#tab-profile');
     const p = (await api('GET', '/v1/profile')).body;
+    if (seq !== _profileRenderSeq) return;
     if (!p?.name) { t.innerHTML = `<div class="card"><span class="t">MY PROFILE</span><div class="d">couldn't pull your file — try again in a moment.</div></div>`; return; }
     const portrait = me?.id ? (await api('GET', `/v1/identity/${encodeURIComponent(me.id)}`)).body : null;
     const portraitRevealed = portrait?.status === 'revealed';
@@ -11974,6 +12119,29 @@ async function renderStart() {
     const dg = (await api('GET', '/v1/digest')).body || {};
     const syn = (await api('GET', '/v1/syndicate')).body || {};
     const ret = (await api('GET', '/v1/syndicate/retainers')).body || {};
+    const alertCh = (await api('GET', '/v1/alerts/channels')).body || {};
+    if (seq !== _profileRenderSeq) return;
+    let hireAgentTarget = '';
+    try { hireAgentTarget = sessionStorage.getItem('omerta_hire_agent') || ''; } catch {}
+    const channels = alertCh.channels || [];
+    const discordCh = channels.find((c) => c.kind === 'discord');
+    const telegramCh = channels.find((c) => c.kind === 'telegram');
+    const alertsChannelsBox = `
+        <div class="msp-h" style="margin-top:8px">Off-Session Alert Channels <span style="text-transform:none;font-weight:400">— Discord &amp; Telegram</span></div>
+        <div class="msp-box">
+          <div class="d" style="font-size:12px">Route urgent hits, bounties, raid warnings, and maturing timers straight to Discord or Telegram while you are away.</div>
+          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <input id="alch-discord-url" type="url" placeholder="https://discord.com/api/webhooks/..." style="flex:1;min-width:180px">
+            <button type="button" class="act" id="alch-discord-save">${discordCh ? 'update Discord' : 'connect Discord'}</button>
+            ${discordCh ? `<span class="chip good">Discord ${esc(discordCh.masked || 'connected')}</span> <button type="button" class="act" data-alch-del="discord">remove</button>` : ''}
+          </div>
+          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <input id="alch-tg-token" type="password" placeholder="Telegram bot token" autocomplete="off" style="flex:1;min-width:140px">
+            <input id="alch-tg-chat" placeholder="Chat ID" size="12" autocomplete="off">
+            <button type="button" class="act" id="alch-tg-save">${telegramCh ? 'update Telegram' : 'connect Telegram'}</button>
+            ${telegramCh ? `<span class="chip good">Telegram ${esc(telegramCh.masked || 'connected')}</span> <button type="button" class="act" data-alch-del="telegram">remove</button>` : ''}
+          </div>
+        </div>`;
     const digestBox = dg.available ? `
         <div class="msp-h">Stay in the loop</div>
         <div class="msp-box">
@@ -12057,6 +12225,7 @@ async function renderStart() {
             <div class="row" style="margin-top:4px"><button class="act" id="prof-bio-save" style="border-color:var(--neon)">save your story</button>
               <span class="d" style="font-size:11px;color:var(--dim)">free · shows on your public page · clear it to go back to the auto-blurb</span></div></div></div>
         ${digestBox}
+        ${alertsChannelsBox}
         <div class="msp-h">Syndicate Roster <span style="text-transform:none;font-weight:400">— associates you brought in${p.recruitRank ? ` · ${esc(p.recruitRank)}` : ''}</span></div>
         <div class="msp-box">
           ${p.recruitsTotal === 0 ? `<div class="d" style="font-size:12.5px">Nobody yet. Eight open seats — send your link and fill the row.</div>` : ''}
@@ -12089,7 +12258,8 @@ async function renderStart() {
           ${(syn.warrants || []).length ? `<div style="margin-top:6px">${(syn.warrants || []).map((w) => `<div class="d" style="font-size:11.5px;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="chip">${esc(w.kind)}</span> <b>${esc(w.headline)}</b> · <a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">open card →</a> · <a href="${xIntent(w.headline, `${location.origin}${w.url}`)}" target="_blank" rel="noopener noreferrer">post on X ↗</a></div>`).join('')}</div>` : ''}
         </div>
         <div class="msp-h" style="margin-top:8px">Agent Cash Retainers &amp; Standing Orders <span style="text-transform:none;font-weight:400">— hire autonomous runners</span></div>
-        <div class="msp-box">
+        <div class="msp-box" id="prof-retainer-box">
+          ${hireAgentTarget ? `<div class="card" style="border-color:var(--neon);margin-bottom:8px"><span class="t" style="color:var(--neon)">🤖 Retaining Arena Runner: ${esc(hireAgentTarget)}</span><div class="d">Post a Patrol, Rounds, or Recon standing order below to put street cash in escrow for autonomous runners like <b>${esc(hireAgentTarget)}</b>.</div><button type="button" class="act" id="ret-clear-hire" style="margin-top:4px">dismiss</button></div>` : ''}
           <div class="d" style="font-size:12px">Escrow street cash ($${fmt(ret.minReward || 5000)}–$${fmt(ret.maxReward || 500000)} + ${(ret.vigBps || 500) / 100}% house vig) for autonomous agents: <b>Patrol</b> shields fronts 6h &amp; cools heat; <b>Rounds</b> extends front pad 4h &amp; cools heat; <b>Recon</b> drops a 2h Inside Tip.</div>
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <select id="ret-duty" aria-label="Retainer duty" style="max-width:100%">${(ret.duties || []).map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select>
@@ -12138,6 +12308,27 @@ async function renderStart() {
       act('POST', `/v1/syndicate/retainers/${b.dataset.retcancel}/cancel`, {}).then(() => renderProfile()));
     { const pwt = t.querySelector('#prof-will-trust'); if (pwt) pwt.onclick = () => act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderProfile()); }
     { const pwc = t.querySelector('#prof-will-clear'); if (pwc) pwc.onclick = () => act('DELETE', '/v1/syndicate/will', {}).then(() => renderProfile()); }
+    { const dsave = t.querySelector('#alch-discord-save'); if (dsave) dsave.onclick = () => {
+      const webhookUrl = (t.querySelector('#alch-discord-url')?.value || '').trim();
+      if (!webhookUrl) return toast('Enter a Discord webhook URL.', true);
+      act('POST', '/v1/alerts/channels', { kind: 'discord', webhookUrl }).then(() => renderProfile());
+    }; }
+    { const tsave = t.querySelector('#alch-tg-save'); if (tsave) tsave.onclick = () => {
+      const botToken = (t.querySelector('#alch-tg-token')?.value || '').trim();
+      const chatId = (t.querySelector('#alch-tg-chat')?.value || '').trim();
+      if (!botToken || !chatId) return toast('Enter both Telegram bot token and chat ID.', true);
+      act('POST', '/v1/alerts/channels', { kind: 'telegram', botToken, chatId }).then(() => renderProfile());
+    }; }
+    t.querySelectorAll('[data-alch-del]').forEach((b) => b.onclick = () =>
+      act('DELETE', `/v1/alerts/channels/${encodeURIComponent(b.dataset.alchDel)}`, {}).then(() => renderProfile()));
+    { const rch = t.querySelector('#ret-clear-hire'); if (rch) rch.onclick = () => {
+      try { sessionStorage.removeItem('omerta_hire_agent'); } catch {}
+      renderProfile();
+    }; }
+    if (hireAgentTarget) {
+      const rbox = t.querySelector('#prof-retainer-box');
+      if (rbox) rbox.scrollIntoView({ block: 'center', behavior: REDUCED ? 'auto' : 'smooth' });
+    }
   }
 
   let _streetsRenderSeq = 0;
@@ -12471,9 +12662,15 @@ async function renderStart() {
       <span class="t">👥 On Your Block (${esc(me?.loc || 'here')})</span> <span class="chip good">${nearbyHere.length} nearby</span>
       <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${nearbyHere.map((s) => `<span class="chip" style="display:inline-flex;align-items:center;gap:5px">${s.name ? `<b>${esc(s.name)}</b>` : 'Unintroduced face'}${s.level != null ? ` L${s.level}` : ''}${s.gangTag ? ` [${esc(s.gangTag)}]` : ''}${s.npc ? ' · resident' : ''}${s.jailed ? ' · lockup' : ''}${s.hospitalized ? ' · hosp' : ''}${!s.name ? ` <button type="button" class="act" data-meetstreet="${esc(s.id)}" style="padding:1px 6px;font-size:10.5px">Introduce yourself</button>` : ''}</span>`).join('')}</div>
     </div>` : '';
+    const pushLuckBanner = (pushLuckOffer && pushLuckOffer.expiresAt > Date.now() && lvl <= 15 && !(me?.jailSeconds > 0)) ? `<div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,rgba(232,179,75,.10),transparent);margin-bottom:8px">
+      <span class="t" style="color:var(--gold)">🎲 PUSH YOUR LUCK — DOUBLE-DIP WINDOW</span>
+      <span class="chip good">${pushLuckOffer.winPct || 58}% win · +$${fmt(pushLuckOffer.potentialBonus || 0)}</span>
+      <div class="d">Reach back for one extra envelope before the sirens pull up (${Math.max(1, Math.ceil((pushLuckOffer.expiresAt - Date.now()) / 1000))}s left). Win for +$${fmt(pushLuckOffer.potentialBonus || 0)} + rep; bust pays a $${fmt(pushLuckOffer.bustFine || 0)} fine and 30s lockup.</div>
+      <div style="margin-top:6px"><button type="button" class="act prime" id="st-push-luck"${groundOff('Pushing your luck')}>🎲 Push Your Luck (+$${fmt(pushLuckOffer.potentialBonus || 0)})</button></div>
+    </div>` : '';
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
-      ${activeBoostBanner}${firstBloodBanner}${firstSkillCard}${dinerStrip}${lowNervePivotCard}${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${hotHandBar}${streetActionClock()}
+      ${pushLuckBanner}${activeBoostBanner}${firstBloodBanner}${firstSkillCard}${dinerStrip}${lowNervePivotCard}${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${hotHandBar}${streetActionClock()}
       <div class="grid noir-job-grid">${crimes || restCrimes && '<span class="d" style="color:var(--dim)">no jobs at your level yet — open the full book below</span>' || ''}</div>
       ${streetsOverdriveCard}
       ${rest.length ? sect('crimes-all', 'The Full Book', `every job in the city (${allCrimes.length})`, `<div class="grid noir-job-grid">${restCrimes}</div>`) : ''}
@@ -12574,6 +12771,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-trainheavy]').forEach((b) => b.onclick = () => act('POST', '/v1/train', { stat: b.dataset.trainheavy, reps: 3 }).then(renderStreets));
     t.querySelectorAll('[data-daily]').forEach((b) => b.onclick = () => act('POST', `/v1/daily/${b.dataset.daily}/claim`, {}).then(renderStreets));
     t.querySelectorAll('[data-dailyreroll]').forEach((b) => b.onclick = () => act('POST', `/v1/daily/${b.dataset.dailyreroll}/reroll`, {}).then(renderStreets));
+    { const plBtn = t.querySelector('#st-push-luck'); if (plBtn) plBtn.onclick = () => {
+      pushLuckOffer = null;
+      act('POST', '/v1/crimes/push-luck', {}).then(renderStreets);
+    }; }
     { const dc = t.querySelector('#st-diner-coffee'); if (dc) dc.onclick = () => act('POST', '/v1/streets/diner', {}).then(renderStreets); }
     { const sw = t.querySelector('#st-second-wind'); if (sw) sw.onclick = () => act('POST', '/v1/streets/second-wind', {}).then(renderStreets); }
     { const sr = t.querySelector('#st-safe-rounds'); if (sr) sr.onclick = () => act('POST', '/v1/syndicate/rounds', { safeOnly: true }).then(renderStreets); }
@@ -13258,7 +13459,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── WET WORK: the contract board, the streets roster, your hunt, your defenses ──
   const huntKey = () => 'omerta_hunt_' + (me?.id || '');
+  let _pvpRenderSeq = 0;
   async function renderPvp() {
+    const seq = ++_pvpRenderSeq;
     const t = $('#tab-pvp');
     await refresh();
     const board = (await api('GET', '/v1/contracts')).body?.contracts || [];
@@ -13283,6 +13486,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const duels = duelsRes.code < 400 ? duelsRes.body : null; // (red-team MED) an error must not blank Wet Work
     const sabRes = await api('GET', '/v1/contracts/sabotage');
     const sab = sabRes.code < 400 ? sabRes.body : {};
+    if (seq !== _pvpRenderSeq) return;
     const rivalsRes = await api('GET', '/v1/rivals');
     const rivals = rivalsRes.code < 400 ? (rivalsRes.body?.rivals || []) : [];
     const rivalIds = new Set(rivals.map((r) => r.street && r.street.id).filter(Boolean));
@@ -13489,22 +13693,36 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${s.guardPrice != null ? `<input data-bghazard="${s.id}" type="number" min="0" step="5000" placeholder="hazard bonus $" style="width:108px"> <button class="act" data-hire="${s.id}"${noBody || ''} title="${fmt(s.guardPrice)} up front + optional escrowed hazard bonus paid when he takes a bullet (20m trauma).">hire guard</button>` : ''}
           <button class="act" data-feud="${s.id}">feud</button></div>`; }).join('')}</div>`;
 
+    const confirmRisk = async (b, title) => !b.dataset.confirm
+      || await ask(title, b.dataset.confirm, { yes: 'do it', no: 'back off', danger: true });
     t.querySelectorAll('[data-meet]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/streets/${b.dataset.meet}/meet`, {}).then(() => renderPvp()));
-    t.querySelectorAll('[data-psteal]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/streets/${b.dataset.psteal}/steal`, {}).then(() => renderPvp()));
-    t.querySelectorAll('[data-prob]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/business/${b.dataset.prob}/rob`, {}).then(() => renderPvp()));
-    t.querySelectorAll('[data-pshake]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/business/${b.dataset.pshake}/shakedown`, {}).then(() => renderPvp()));
-    t.querySelectorAll('[data-ptorch]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/business/${b.dataset.ptorch}/torch`, {}).then(() => renderPvp()));
-    t.querySelectorAll('[data-ptakeover]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/business/${b.dataset.ptakeover}/takeover`, {}).then(() => renderPvp()));
+    t.querySelectorAll('[data-psteal]').forEach((b) => b.onclick = async () => {
+      if (!await confirmRisk(b, 'Boost their car?')) return;
+      act('POST', `/v1/streets/${b.dataset.psteal}/steal`, {}).then(() => renderPvp());
+    });
+    t.querySelectorAll('[data-prob]').forEach((b) => b.onclick = async () => {
+      if (!await confirmRisk(b, 'Rob their front?')) return;
+      act('POST', `/v1/business/${b.dataset.prob}/rob`, {}).then(() => renderPvp());
+    });
+    t.querySelectorAll('[data-pshake]').forEach((b) => b.onclick = async () => {
+      if (!await confirmRisk(b, 'Shake down their front?')) return;
+      act('POST', `/v1/business/${b.dataset.pshake}/shakedown`, {}).then(() => renderPvp());
+    });
+    t.querySelectorAll('[data-ptorch]').forEach((b) => b.onclick = async () => {
+      if (!await confirmRisk(b, 'Torch their front?')) return;
+      act('POST', `/v1/business/${b.dataset.ptorch}/torch`, {}).then(() => renderPvp());
+    });
+    t.querySelectorAll('[data-ptakeover]').forEach((b) => b.onclick = async () => {
+      if (!await confirmRisk(b, 'Hostile takeover?')) return;
+      act('POST', `/v1/business/${b.dataset.ptakeover}/takeover`, {}).then(() => renderPvp());
+    });
     t.querySelectorAll('[data-ptrunk]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/streets/${b.dataset.ptrunk}/trunk`, {}).then(() => renderPvp()));
-    t.querySelectorAll('[data-pboat]').forEach((b) => b.onclick = () =>
-      act('POST', `/v1/streets/${b.dataset.pboat}/boat`, {}).then(() => renderPvp()));
+    t.querySelectorAll('[data-pboat]').forEach((b) => b.onclick = async () => {
+      if (!await confirmRisk(b, 'Steal their boat?')) return;
+      act('POST', `/v1/streets/${b.dataset.pboat}/boat`, {}).then(() => renderPvp());
+    });
     t.querySelectorAll('[data-psab]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/streets/${b.dataset.psab}/sabotage`, {}).then(() => renderPvp()));
     t.querySelectorAll('[data-pullstake]').forEach((b) => b.onclick = () => {
@@ -13667,13 +13885,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   }
 
   // ── THE LAW: the investigation meter, the escapes, the courtroom, the informant's door ──
+  let _lawRenderSeq = 0;
   async function renderLaw() {
+    const seq = ++_lawRenderSeq;
     const t = $('#tab-law');
     await refresh();
     const r = await api('GET', '/v1/law');
+    if (seq !== _lawRenderSeq) return;
     if (r.code >= 400) { t.innerHTML = '<span class="d">the docket is sealed.</span>'; return; }
     const L = r.body;
     const rico = (await api('GET', '/v1/syndicate/rico')).body || {};
+    if (seq !== _lawRenderSeq) return;
     const meterMax = Math.max(L.thresholds.indict * 1.2, L.exposure);
     const mark = (v) => `${Math.min(100, 100 * v / meterMax)}%`;
     const stageColor = { clean: 'var(--ok)', watched: 'var(--neon)', investigation: 'var(--neon)', indicted: 'var(--bad)' }[L.stage] || 'var(--dim)';
@@ -13989,7 +14211,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px" data-retro-dossier-target="store-owned">What You Hold</h2>
       <div class="grid">
         <div class="card"><span class="t">${o.minted ? 'MINTED' : 'Not minted'}</span><div class="d">${o.minted ? 'identity minted; extraction still requires an active launch rail' : `${o.mintCredits} mint credit(s)${o.mintCredits ? ': use a credit to mint your identity' : ''}`}</div></div>
-        <div class="card"><span class="t">Revives</span><div class="d">${o.respawnTokens} pre-paid revive token(s)</div></div>
+        <div class="card"><span class="t">Revives</span>${(o.seasonRevivesUsed ?? 0) >= (o.seasonRevivesCap ?? 3) ? ' <span class="chip bad">SEASON CAP REACHED</span>' : ''}<div class="d">${o.respawnTokens} pre-paid revive token(s) · <b>${o.seasonRevivesUsed ?? 0} / ${o.seasonRevivesCap ?? 3}</b> revives used this season${(o.seasonRevivesUsed ?? 0) >= (o.seasonRevivesCap ?? 3) ? ' (next death raises an heir until next season)' : ''}</div></div>
         <div class="card"><span class="t">${o.patron ? '★ PATRON' : 'Patron'}</span><div class="d">${o.patron ? 'the permanent patron badge is yours' : 'not a patron yet'}</div></div>
         ${o.patronStanding ? `<div class="card"><span class="t">${esc(o.patronStanding.tierName)}</span> <span class="chip good">${eth(o.patronStanding.spentEth)} contributed</span>
           <div class="d">${o.patronStanding.nextTier ? `${eth(o.patronStanding.nextTier.delta)} to ${esc(o.patronStanding.nextTier.name)}` : 'top patron tier'}${o.pass.seasons ? ` · ${o.pass.prestigeName} (${o.pass.seasons} season${o.pass.seasons > 1 ? 's' : ''})` : ''} <span style="color:var(--dim)">(survives death)</span></div></div>` : ''}
@@ -14226,7 +14448,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       const [kind, id] = b.dataset.rup.split(':');
       act('POST', `/v1/nft/${kind}/${id}/upgrade`, {}).then(() => renderGarage());
     });
-    t.querySelectorAll('[data-rnft]').forEach((b) => b.onclick = () => {
+    t.querySelectorAll('[data-rnft]').forEach((b) => b.onclick = async () => {
+      if (b.dataset.confirm && !await ask('Take item on-chain?', b.dataset.confirm, { yes: 'extract NFT', no: 'keep in garage', danger: true })) return;
       const [kind, id] = b.dataset.rnft.split(':');
       act('POST', `/v1/nft/${kind}/${id}/withdraw`, {}).then(() => renderGarage());
     });
@@ -14248,7 +14471,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   }
 
   // ── THE EMPIRE: personal fronts — income, the pad, PvP risk + the Bureau (heat from earning) ──
+  let _empireRenderSeq = 0;
   async function renderEmpire() {
+    const seq = ++_empireRenderSeq;
     const t = $('#tab-empire');
     await refresh();
     const frontsReply = await api('GET', '/v1/business');
@@ -14258,6 +14483,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const dir = (await api('GET', '/v1/business/directory')).body || {};
     const b2b = (await api('GET', '/v1/business/b2b')).body || {};
     const capo = (await api('GET', '/v1/syndicate/directives')).body || {};
+    if (seq !== _empireRenderSeq) return;
     const ownedKinds = new Set(owned.map((b) => b.kind));
     const emp = rules?.empire || {};
     // THE HERO BAND — the two numbers that matter on this screen: what the empire earns, and what's
@@ -14297,9 +14523,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         </div>
       </div>
       ${owned.length ? `<div class="grid">${owned.map((b) => `
-        <div class="card">${aart('business', b.kind)}<span class="t">${esc(b.name)} · tier ${b.tier}</span> <span class="chip">📍 ${esc(b.district || 'docks')}</span>${b.protectionBps > 0 ? ` <span class="chip">turf pad ${(b.protectionBps / 100).toFixed(1)}%</span>` : ''}${b.refuseProtection ? ' <span class="chip bad">DEFIANT</span>' : ''}
+        <div class="card">${aart('business', b.kind)}<span class="t">${esc(b.name)} · tier ${b.tier}</span> <span class="chip">📍 ${esc(b.district || 'docks')}</span>${b.standingEfficiencyPct != null && b.standingEfficiencyPct < 100 ? ` <span class="chip warn">${b.standingEfficiencyPct}% standing efficiency</span>` : ''}${b.protectionBps > 0 ? ` <span class="chip">turf pad ${(b.protectionBps / 100).toFixed(1)}%</span>` : ''}${b.refuseProtection ? ' <span class="chip bad">DEFIANT</span>' : ''}
           ${b.cold ? '<span class="chip bad">COLD — pay the pad</span>' : ''}${b.raidRisk ? '<span class="chip bad">FEDS WATCHING</span>' : ''}${b.torched ? `<span class="chip bad">SCORCHED (${mins(b.torchedSeconds || 0)})</span>` : ''}${b.stocked ? `<span class="chip good">STOCKED +20% (${mins(b.stockedSeconds || 0)})</span>` : ''}${me.willBusinessKind === b.kind ? '<span class="chip good">WILL HEIRLOOM</span>' : ''}
-          <div class="d">$${fmt(b.incomePerHr)}/hr · pending $${fmt(b.pending)} · the pad $${fmt(b.upkeepPerHr)}/hr, owed $${fmt(b.upkeepOwed)}</div>
+          <div class="d">$${fmt(b.incomePerHr)}/hr${b.standingEfficiencyPct != null && b.standingEfficiencyPct < 100 ? ` (${b.standingEfficiencyPct}% eff · reaches 100% at lvl ${b.requiredLevel || '?'})` : ''} · pending $${fmt(b.pending)} · the pad $${fmt(b.upkeepPerHr)}/hr, owed $${fmt(b.upkeepOwed)}</div>
           <div style="margin:4px 0;display:flex;flex-wrap:wrap;gap:4px;align-items:center">
             <select data-bizreloc-dist="${b.id}">${(rules?.districts || []).filter((d) => (d.id || d) !== b.district).map((d) => `<option value="${esc(d.id || d)}">${esc(d.name || d.id || d)}</option>`).join('')}</select>
             <button class="act" data-bizreloc="${b.id}"${groundOff('Relocating a front')}>relocate ($25k)</button>
@@ -15286,12 +15512,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       } finally { if (navigationRevision === revision) t.setAttribute('aria-busy', 'false'); }
       return;
     }
-    if (!t.querySelector('#capital-overview')) t.innerHTML = `
+    try {
+      if (!t.querySelector('#capital-overview')) t.innerHTML = `
       <section class="capital-desk" role="status" aria-live="polite">
         <div class="capital-desk__head"><div><span class="capital-desk__eyebrow">$OMR / capital operations</span>
           <h2 class="capital-desk__title">Reading the books…</h2><p class="capital-desk__lede">Checking launch, market, reserve and wallet state.</p></div></div>
       </section>`;
-    await refresh();
+      await refresh();
     // eight serial awaits before a single pixel painted. Issuing them together doesn't make the
     // AUTHED ones concurrent (api() queues those on purpose — same-account calls serialize on the
     // character row at the database anyway), but it removes the client-side turnaround between each
@@ -15823,7 +16050,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         { yes: 'lock it in', danger: true })) return;
       act('POST', '/v1/stake/lock', { tier: t.id }).then(() => renderPortfolio());
     }; });
-
+    } finally {
+      if (navigationRevision === revision) t.setAttribute('aria-busy', 'false');
+    }
   }
 
   // ── THE ESTATE: the compound — a tiered, furnishable home that displays your legend ──
@@ -17031,7 +17260,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const base = Math.min(30000, 2000 * Math.pow(1.6, wsRetries));
     return Math.round(base * (0.7 + Math.random() * 0.6));
   };
+  const FATAL_WS_CLOSE_CODES = new Set([4001, 4003, 4004, 4008]);
   function connectWs() {
+    if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
     if (ws || !token || projections.snapshot().token !== token) return;
     const socketToken = token;
     try {
@@ -17040,7 +17271,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       // access/proxy logs + browser history, and this is the same full bearer token (→ account takeover).
       const socket = new WebSocket(`${proto}://${location.host}/v1/ws`, ['bearer', token]);
       ws = socket;
-      socket.onopen = () => { if (ws !== socket || token !== socketToken) return; wsRetries = 0; const d = $('#ws-dot'); d.style.color = 'var(--ok)'; d.classList.add('live'); pollOnline(); projections.world(worldSelection, worldMysterySelection); };
+      socket.onopen = () => { if (ws !== socket || token !== socketToken) return; wsRetries = 0; if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; } const d = $('#ws-dot'); d.style.color = 'var(--ok)'; d.classList.add('live'); pollOnline(); projections.world(worldSelection, worldMysterySelection); };
       socket.onmessage = (m) => {
         try {
           if (ws !== socket || token !== socketToken || projections.snapshot().token !== token) return;
@@ -17061,8 +17292,16 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             else if (ev.channel !== 'chat' && ev.channel !== 'activity' && ev.channel !== 'hello') renderActive();
         } catch { /* noise */ }
       };
-      socket.onclose = () => { if (ws !== socket) return; const d = $('#ws-dot'); d.style.color = 'var(--bad)'; d.classList.remove('live'); ws = null;
-        if (token === socketToken && projections.snapshot().token === token) { wsRetries++; setTimeout(connectWs, wsRetryMs()); } };
+      socket.onclose = (ev) => {
+        if (ws !== socket) return;
+        const d = $('#ws-dot'); d.style.color = 'var(--bad)'; d.classList.remove('live'); ws = null;
+        if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+        if (FATAL_WS_CLOSE_CODES.has(Number(ev?.code))) return;
+        if (token === socketToken && projections.snapshot().token === token) {
+          wsRetries++;
+          wsRetryTimer = setTimeout(() => { wsRetryTimer = null; connectWs(); }, wsRetryMs());
+        }
+      };
     } catch { /* headless */ }
   }
 
