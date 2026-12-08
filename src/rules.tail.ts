@@ -829,7 +829,8 @@ export const jailSecondsLeft = (ch: CharacterRecord, now = Date.now()) =>
   ch.jail_until ? Math.max(0, Math.ceil((new Date(ch.jail_until).getTime() - now) / 1000)) : 0;
 export const penSafe = (ch: DomainValue, now = Date.now()) =>
   !!ch.pen_safe_until && new Date(ch.pen_safe_until).getTime() > now && jailed(ch, now);
-export const inHole = (ch: DomainValue, now = Date.now()) => !!ch.hole_until && new Date(ch.hole_until).getTime() > now;
+export const inHole = (ch: DomainValue, now = Date.now()) =>
+  !!ch.hole_until && new Date(ch.hole_until).getTime() > now && jailed(ch, now);
 
 export const jailed = (ch: DomainValue, now = Date.now()) => !!ch?.jail_until && new Date(ch.jail_until).getTime() > now;
 export const hospitalized = (ch: DomainValue, now = Date.now()) => !!ch?.hosp_until && new Date(ch.hosp_until).getTime() > now;

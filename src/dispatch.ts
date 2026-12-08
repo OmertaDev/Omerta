@@ -141,7 +141,7 @@ async function digestFor(client: Queryable, charId: DomainValue, since: DomainVa
 
 const HEAD: DomainValue = {
   whacked: 'your street was killed — your heir is up', indicted: 'the Bureau indicted you',
-  bounty_on_you: 'a contract was put on your head', sacked: 'a rival seized one of your fronts',
+  bounty_on_you: 'a contract was put on your head', sacked: 'you seized a rival front',
   robbed: 'your business got hit', car_stolen: 'your car was stolen', attack: 'you were jumped',
   extortion: "you're being extorted", npc_aggression: 'a family opened hostilities', first_blood: 'someone called you out',
   loan_defaulted: 'a debt came due', protege_attacked: 'your protégé was attacked', made: 'you got made',
@@ -216,7 +216,8 @@ export async function sweepDispatch(pool: DbPool) {
       LIMIT 500`, [cooldownBefore])).rows;
   if (!cands.length) return 0;
 
-  const acts = await pool.query('SELECT account_id, MAX(at) last FROM telemetry GROUP BY account_id');
+  const candIds = cands.map((c: DomainValue) => c.account_id);
+  const acts = await pool.query('SELECT account_id, MAX(at) last FROM telemetry WHERE account_id = ANY($1::text[]) GROUP BY account_id', [candIds]);
   const lastActive = new Map(acts.rows.map((r: DomainValue) => [r.account_id, new Date(r.last).getTime()]));
 
   let sent = 0;

@@ -56,7 +56,7 @@ export const PUSH_TITLES: DomainValue = {
 
 function bodyFor(type: DomainValue, p: DomainValue) {
   switch (type) {
-    case 'whacked': return `${p.by || 'Someone'} put you in the ground — your heir is up.`;
+    case 'whacked': return `${p.from || p.by || 'Someone'} put you in the ground — your heir is up.`;
     case 'indicted': return 'The clock is ticking — square it or stand trial.';
     case 'bounty_on_you': return p.amount
       ? `$${Number(p.amount).toLocaleString('en-US')} on your head. Lie low or square your name.`
@@ -89,8 +89,11 @@ export async function endpointAllowed(endpoint: DomainValue) {
   if (isIpLiteral) return !isPrivateAddr(bare);
   try {
     const addrs = await dns.lookup(host, { all: true });
-    if (addrs.some((a: DomainValue) => isPrivateAddr(a.address))) return false;
-  } catch { /* DNS lookup failed — rely on the literal guard */ }
+    if (!addrs.length || addrs.some((a: DomainValue) => isPrivateAddr(a.address))) return false;
+  } catch {
+    if (process.env.NODE_ENV === 'production') return false;
+    /* In dev/test without external DNS (e.g. push.example), fall back to the literal guard */
+  }
   return true;
 }
 
@@ -185,7 +188,7 @@ export async function removeAlertChannel(pool: DbPool, accountId: DomainValue, k
 
 let deliver = async (pool: DbPool, sub: DomainValue, payload: DomainValue) => {
   try {
-    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { timeout: 8_000 });
   } catch (e: DomainValue) {
     const code = e && e.statusCode;
     if (code === 404 || code === 410) await pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [sub.endpoint]).catch(() => {});
@@ -205,7 +208,8 @@ let deliverChannel = async (pool: DbPool, channel: DomainValue, title: string, b
       signal: AbortSignal.timeout(8_000),
       body: JSON.stringify(payload),
     });
-    if (res.status === 401 || res.status === 404 || res.status === 410) {
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410
+      || (channel.kind === 'telegram' && res.status === 400)) {
       await pool.query('UPDATE alert_channels SET enabled=false WHERE id=$1', [channel.id]).catch(() => {});
     }
   } catch { /* best-effort: never stall the worker */ }
@@ -306,7 +310,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
   }
 
   const readyBoats = (await pool.query(
-    `SELECT bt.id AS item_id, bt.kind, bt.run_route, c.id AS character_id
+    `SELECT bt.id AS item_id, bt.kind, bt.run_route, floor(extract(epoch from bt.run_until))::bigint AS run_epoch, c.id AS character_id
        FROM boats bt
        JOIN characters c ON c.id = bt.character_id AND c.alive
        JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
@@ -315,35 +319,39 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
           SELECT 1 FROM notifications n
            WHERE n.character_id = c.id
              AND n.type = 'boat_arrived'
-             AND n.payload LIKE '%' || bt.id || '%'
+             AND n.payload LIKE '%' || bt.id || ':' || floor(extract(epoch from bt.run_until))::bigint || '%'
         )
       LIMIT 100`,
   )).rows;
   for (const r of readyBoats) {
+    const dedupeKey = `${r.item_id}:${r.run_epoch}`;
     await pool.query(
       'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
-      [uid(), r.character_id, 'boat_arrived', JSON.stringify({ boatId: r.item_id, boat: r.kind, route: r.run_route })],
+      [uid(), r.character_id, 'boat_arrived', JSON.stringify({ key: dedupeKey, boatId: r.item_id, boat: r.kind, route: r.run_route })],
     );
     inserted++;
   }
 
-  // 4) 24-hour capped business registers (`till_capped`)
+  // 4) 24-hour capped business registers (`till_capped`) — exclude cold/torched fronts and deduplicate in SQL
   const cappedFronts = (await pool.query(
     `SELECT b.id AS item_id, b.kind, floor(extract(epoch from b.last_collect_at))::bigint AS epoch_s, c.id AS character_id
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
        JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE b.last_collect_at <= $1::timestamptz - interval '24 hours'
+        AND (b.upkeep_at IS NULL OR b.upkeep_at > $1::timestamptz - interval '72 hours')
+        AND (b.torched_until IS NULL OR b.torched_until <= $1::timestamptz)
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'till_capped'
+             AND n.payload LIKE '%' || b.id || ':' || floor(extract(epoch from b.last_collect_at))::bigint || '%'
+        )
       LIMIT 100`,
     [nowDate.toISOString()],
   )).rows;
   for (const r of cappedFronts) {
     const dedupeKey = `${r.item_id}:${r.epoch_s}`;
-    const exists = (await pool.query(
-      "SELECT 1 FROM notifications WHERE character_id = $1 AND type = 'till_capped' AND payload LIKE $2 LIMIT 1",
-      [r.character_id, `%${dedupeKey}%`],
-    )).rows.length > 0;
-    if (exists) continue;
     const bizName = businessOf(r.kind)?.name || r.kind;
     await pool.query(
       'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
@@ -444,6 +452,9 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
 }
 
 export async function sweepPush(pool: DbPool) {
+  if (!configured && process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+    initPush();
+  }
   if (!configured) {
     const hasChannel = (await pool.query('SELECT 1 FROM alert_channels WHERE enabled LIMIT 1')).rows.length > 0;
     if (!hasChannel) return;
@@ -453,9 +464,11 @@ export async function sweepPush(pool: DbPool) {
   const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
   const rows = (await pool.query(
     `SELECT n.id, n.type, n.payload, c.account_id
-       FROM notifications n JOIN characters c ON c.id=n.character_id AND c.alive
+       FROM notifications n
+       JOIN characters c ON c.id=n.character_id AND (c.alive OR n.type = 'whacked')
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE NOT n.pushed AND NOT n.delivered AND n.type IN (${inList})
-        AND n.created_at > now() - interval '1 hour'
+        AND n.created_at > now() - interval '2 hours'
       ORDER BY c.account_id, n.created_at LIMIT 200`, types)).rows;
   if (!rows.length) return 0;
   const activeMin = Number(process.env.PUSH_SKIP_ACTIVE_MIN ?? 3);

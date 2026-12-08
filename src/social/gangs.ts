@@ -1122,6 +1122,9 @@ export async function buyWarBond(ch: CharacterRecord, bondId: DomainValue, clien
   if (!targetId) throw new GameError('no_bond', 'Select a war bond to fund.');
   const bond = (await client.query('SELECT * FROM gang_war_bonds WHERE id=$1 FOR UPDATE', [targetId])).rows[0];
   if (!bond || bond.status !== 'open') throw new GameError('gone', 'That war bond is no longer open.');
+  if (h.owned?.gangId && h.owned.gangId === bond.gang_id) {
+    throw new GameError('own_family', 'Members cannot subscribe to their own family war bonds.');
+  }
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [bond.gang_id])).rows[0];
   if (!g) throw new GameError('no_gang', 'Issuing family no longer exists.');
   const principal = Math.floor(Number(bond.principal));

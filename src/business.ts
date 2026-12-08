@@ -1207,13 +1207,20 @@ export async function postB2bOrder(ch: CharacterRecord, body: DomainValue = {}, 
   }
   const distId = DISTRICTS.find((d: DomainValue) => d.id === (body?.district || ch.loc))?.id;
   if (!distId) throw new GameError('bad_district', 'Choose a valid delivery district.');
+  const openCount = Number((await client.query(
+    "SELECT COUNT(*) n FROM business_b2b_orders WHERE buyer_account=$1 AND status='open'",
+    [h.accountId],
+  )).rows[0]?.n || 0);
+  if (openCount >= 10) {
+    throw new GameError('b2b_cap', 'You can carry at most 10 open B2B supply contracts at once.');
+  }
   if (Number(ch.cash) < price) throw new GameError('cash', `Posting that B2B supply order requires ${usd(price)} escrow.`);
   ch.cash = Number(ch.cash) - price;
   const id = 'b2b_' + crypto.randomUUID().replace(/-/g, '').slice(0, 14);
   await client.query(
-    `INSERT INTO business_b2b_orders (id, buyer_account, buyer_name, district, item_kind, qty, price, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'open')`,
-    [id, h.accountId, ch.name, distId, itemKind, qty, price],
+    `INSERT INTO business_b2b_orders (id, buyer_account, buyer_character, buyer_name, district, item_kind, qty, price, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open')`,
+    [id, h.accountId, ch.id, ch.name, distId, itemKind, qty, price],
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'b2b:post', counterparty: id });
   return {
@@ -1315,7 +1322,9 @@ export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, cl
 
 export async function cancelB2bOrder(ch: CharacterRecord, orderId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const order = (await client.query('SELECT * FROM business_b2b_orders WHERE id=$1 FOR UPDATE', [String(orderId || '')])).rows[0];
-  if (!order || order.buyer_account !== h.accountId) throw new GameError('not_yours', 'No such B2B supply order under your account.');
+  if (!order || order.buyer_account !== h.accountId || (order.buyer_character && order.buyer_character !== ch.id)) {
+    throw new GameError('not_yours', 'No such B2B supply order under your character.');
+  }
   if (order.status !== 'open') throw new GameError('closed', 'That B2B supply order is no longer open.');
   const price = Math.floor(Number(order.price));
   await client.query("UPDATE business_b2b_orders SET status='cancelled' WHERE id=$1", [order.id]);

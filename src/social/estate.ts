@@ -340,6 +340,46 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await client.query('DELETE FROM war_book_bets WHERE id=$1', [r.id]);
   }
 
+  // Void open B2B supply orders belonging to the dead character so escrowed cash cannot be smuggled across permadeath.
+  const b2bRows = (await client.query(
+    `SELECT id, price FROM business_b2b_orders
+      WHERE status='open' AND (buyer_character=$1 OR (buyer_character IS NULL AND buyer_account=$2))
+      FOR UPDATE`,
+    [victim.id, victim.account_id],
+  )).rows;
+  const b2bBurn = b2bRows.reduce((acc: number, r: DomainValue) => acc + Math.max(0, Math.floor(Number(r.price || 0))), 0);
+  if (b2bBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -b2bBurn, reason: 'b2b:death', counterparty: victim.id });
+  for (const r of b2bRows) {
+    await client.query("UPDATE business_b2b_orders SET status='voided' WHERE id=$1", [r.id]);
+  }
+
+  // Revoke any hosted deed home activities and rotate deed room authority on character death/retirement.
+  await client.query(
+    `UPDATE city_home_activities
+        SET status='closed', close_reason='host_dead', closed_at=now()
+      WHERE host_character_id=$1 AND status='open'`,
+    [victim.id],
+  );
+  await client.query(
+    `UPDATE street_deeds
+        SET home_authority_token=$2
+      WHERE account_id=$1 AND onchain_token_id IS NULL`,
+    [victim.account_id, uid()],
+  );
+
+  // Forfeit ALL feud tribute escrows posted by the dying/retiring account (not only the killer pair) so feud escrow cannot act as a death-proof cash vault.
+  await client.query(
+    'SELECT 1 FROM feud_tribute_escrow WHERE from_account=$1 FOR UPDATE',
+    [victim.account_id],
+  );
+  const allFeudBurn = Number((await client.query(
+    'SELECT COALESCE(SUM(tribute_cash),0) s FROM feud_tribute_escrow WHERE from_account=$1',
+    [victim.account_id],
+  )).rows[0].s);
+  if (allFeudBurn > 0) await h.ledger(client, { currency: 'cash', amount: -allFeudBurn, reason: 'feud:forfeit', counterparty: victim.id });
+  await client.query('DELETE FROM feud_tribute_escrow WHERE from_account=$1', [victim.account_id]);
+  await client.query('DELETE FROM feud_peace_offers WHERE from_account=$1', [victim.account_id]);
+
   const repoLoanCars = (await client.query(
     `SELECT DISTINCT cr.id
        FROM loans l
@@ -688,12 +728,30 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
   const t = await acctOfTarget(client, targetId);
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
   if (t.account_id === ch.account_id) throw new GameError('self', 'You are not at war with yourself.');
-  if (!(await activeFeudBetween(client, ch.account_id, t.account_id))) throw new GameError('no_feud', 'No blood between your lines to settle.');
   const rawTribute = opts?.tributeCash !== undefined && opts?.tributeCash !== null ? Number(opts.tributeCash) : 0;
   if (!Number.isFinite(rawTribute) || rawTribute < 0 || rawTribute > 100_000_000) {
     throw new GameError('amount', `Blood-money reparations must be between ${usd(0)} and ${usd(100_000_000)}.`);
   }
   const tributeCash = Math.floor(rawTribute);
+  const hasFeud = await activeFeudBetween(client, ch.account_id, t.account_id);
+  if (!hasFeud) {
+    // Allow refunding any stale expired escrow when tributeCash === 0 so funds are never permanently locked.
+    if (tributeCash === 0) {
+      const staleEsc = (await client.query(
+        'SELECT tribute_cash FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2 FOR UPDATE',
+        [ch.account_id, t.account_id],
+      )).rows[0];
+      const staleAmt = Number(staleEsc?.tribute_cash || 0);
+      if (staleAmt > 0) {
+        ch.cash = Number(ch.cash) + staleAmt;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: staleAmt, reason: 'feud:refund' });
+        await client.query('DELETE FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2', [ch.account_id, t.account_id]);
+        await client.query('DELETE FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [ch.account_id, t.account_id]);
+        return { ok: true, proposedTo: t.name, refunded: staleAmt };
+      }
+    }
+    throw new GameError('no_feud', 'No blood between your lines to settle.');
+  }
   if (tributeCash > 0 && tributeCash < 1000) {
     throw new GameError('amount', `Minimum blood-money offer is ${usd(1000)}.`);
   }
@@ -721,11 +779,11 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
     await client.query('INSERT INTO feud_tribute_escrow (from_account, target_account, tribute_cash) VALUES ($1,$2,$3)',
       [ch.account_id, t.account_id, tributeCash]);
   }
-  const upd = await client.query('UPDATE feud_peace_offers SET at=now() WHERE from_account=$1 AND target_account=$2', [ch.account_id, t.account_id]);
-  if (!upd.rowCount) {
-    try { await client.query('INSERT INTO feud_peace_offers (from_account, target_account) VALUES ($1,$2)', [ch.account_id, t.account_id]); }
-    catch { /* raced to the same offer — already standing */ }
-  }
+  await client.query(
+    `INSERT INTO feud_peace_offers (from_account, target_account, at) VALUES ($1,$2,now())
+     ON CONFLICT (from_account, target_account) DO UPDATE SET at=now()`,
+    [ch.account_id, t.account_id],
+  );
   await h.notify(client, targetId, 'feud_peace_offer', { from: ch.name, ...(tributeCash > 0 ? { tributeCash } : {}) });
   return { ok: true, proposedTo: t.name, ...(tributeCash > 0 ? { tributeCash } : {}) };
 }
@@ -733,6 +791,9 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
 export async function acceptPeace(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const t = await acctOfTarget(client, targetId);
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
+  if (!(await activeFeudBetween(client, ch.account_id, t.account_id))) {
+    throw new GameError('no_feud', 'No active blood feud between your lines to settle.');
+  }
   const offer = (await client.query('SELECT 1 FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [t.account_id, ch.account_id])).rows[0];
   if (!offer) throw new GameError('no_offer', "They haven't offered peace.");
   const escRows = (await client.query(

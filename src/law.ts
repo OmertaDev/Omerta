@@ -140,7 +140,8 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:forfeit' });
   }
   ch.heat_exposure = 0;             // the sheet is spent (they can be built up and busted again)
-  ch.jail_until = new Date(Date.now() + LAW.BUST_JAIL_S * 1000);
+  const bustBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
+  ch.jail_until = new Date(bustBase + LAW.BUST_JAIL_S * 1000);
   await notify(client, ch.id, 'busted', { forfeited: total, jailSeconds: LAW.BUST_JAIL_S });
   bus.emit('streets', { type: 'busted', who: ch.name });
   await track(client, ch.account_id, 'rico', { convicted: true, forfeited: total, forced });
@@ -162,7 +163,8 @@ export async function plea(ch: CharacterRecord, client: PoolClientLike, h: Actio
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:plea' });
   }
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
-  ch.jail_until = new Date(Date.now() + LAW.PLEA_JAIL_S * 1000);
+  const pleaBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
+  ch.jail_until = new Date(pleaBase + LAW.PLEA_JAIL_S * 1000);
   await track(client, ch.account_id, 'rico', { plea: true, forfeited: total });
   return { ok: true, forfeited: total, jailSeconds: LAW.PLEA_JAIL_S };
 }
@@ -204,7 +206,8 @@ export async function flip(ch: CharacterRecord, victim: CharacterRecord, client:
   if (!ch.indicted_at) throw new GameError('not_indicted', "You've nothing to trade — no case against you.");
   if (h.acct.rat) throw new GameError('already_rat', "You've already turned. There's no lower to go.");
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
-  ch.jail_until = new Date(Date.now() + LAW.FLIP_JAIL_S * 1000);
+  const flipBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
+  ch.jail_until = new Date(flipBase + LAW.FLIP_JAIL_S * 1000);
   h.acct.rat = true; // the permanent badge — follows the bloodline (persistAccount)
   await bumpHonor(client, ch, HONOR.RAT); // #1: the deepest stain there is
   victim.heat_exposure = Number(victim.heat_exposure || 0) + LAW.FLIP_SEED;

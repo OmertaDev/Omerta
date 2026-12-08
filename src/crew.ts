@@ -361,6 +361,10 @@ async function crewObjective(client: Queryable, crewId: DomainValue, accountId: 
   if (limit !== undefined) contrib = contrib.slice(0, limit);
   const mine = limit === undefined ? contrib.find((r: DomainValue) => r.account_id === accountId)
     : (await client.query('SELECT n,claimed FROM crew_objective_progress WHERE crew_id=$1 AND week=$2 AND account_id=$3', [crewId, week, accountId])).rows[0];
+  const weekClaimed = !!mine?.claimed || !!(await client.query(
+    'SELECT 1 FROM crew_objective_claims WHERE account_id=$1 AND week=$2',
+    [accountId, week],
+  )).rows[0];
   const objectivesDone = Number((await client.query(
     'SELECT COUNT(*) n FROM crew_objectives WHERE crew_id=$1 AND done', [crewId],
   )).rows[0].n);
@@ -373,8 +377,8 @@ async function crewObjective(client: Queryable, crewId: DomainValue, accountId: 
     pct: target ? Math.min(100, Math.round(progress / target * 100)) : 0,
     done, reward: effectiveReward,
     mine: mine ? Number(mine.n) : 0,
-    claimed: !!mine?.claimed,
-    claimable: done && !mine?.claimed,   // you must have contributed to claim (a progress row exists)
+    claimed: weekClaimed,
+    claimable: done && !!mine && !weekClaimed,   // you must have contributed to claim (a progress row exists)
     contributions: contrib.map((r: DomainValue) => ({ name: r.name, n: Number(r.n), claimed: !!r.claimed })),
     pivotedThisWeek: Number(crewRow?.pivot_week || 0) === week,
     ...(limit === undefined ? {} : { truncated }),
@@ -386,6 +390,13 @@ export async function claimObjective(ch: CharacterRecord, client: PoolClientLike
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const week = weekOf();
+  const alreadyClaimedThisWeek = (await client.query(
+    'SELECT 1 FROM crew_objective_claims WHERE account_id=$1 AND week=$2 UNION ALL SELECT 1 FROM crew_objective_progress WHERE account_id=$1 AND week=$2 AND claimed LIMIT 1',
+    [ch.account_id, week],
+  )).rows[0];
+  if (alreadyClaimedThisWeek) {
+    throw new GameError('claimed', 'You already collected your crew objective cut this week.');
+  }
   const obj = (await client.query('SELECT done FROM crew_objectives WHERE crew_id=$1 AND week=$2 FOR UPDATE', [crewId, week])).rows[0];
   if (!obj || !obj.done) throw new GameError('not_done', "The week's job isn't cracked yet.");
   const claim = await client.query(
@@ -395,6 +406,13 @@ export async function claimObjective(ch: CharacterRecord, client: PoolClientLike
     const has = (await client.query('SELECT claimed FROM crew_objective_progress WHERE crew_id=$1 AND week=$2 AND account_id=$3', [crewId, week, ch.account_id])).rows[0];
     if (!has) throw new GameError('no_share', "You didn't work this week's job — no cut to collect.");
     throw new GameError('claimed', "You already collected your cut this week.");
+  }
+  const acctLatch = await client.query(
+    'INSERT INTO crew_objective_claims (account_id, week, crew_id) VALUES ($1,$2,$3) ON CONFLICT (account_id, week) DO NOTHING RETURNING account_id',
+    [ch.account_id, week, crewId],
+  );
+  if (!acctLatch.rowCount) {
+    throw new GameError('claimed', 'You already collected your crew objective cut this week.');
   }
   const objectivesDone = Number((await client.query(
     'SELECT COUNT(*) n FROM crew_objectives WHERE crew_id=$1 AND done', [crewId],

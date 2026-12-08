@@ -105,6 +105,26 @@ const CHARTER_TAX_RATE = 0.15;
 
 export async function applySeasonDecompression(client: PoolClientLike, season: number) {
   const nextSeason = Math.floor(Number(season));
+  // Atomic once-per-season latch so a retried rollover can NEVER re-tax gangs or re-halve garrisons/landmarks.
+  await client.query(
+    'INSERT INTO season_records (season, mod_id, crowned, decompressed) VALUES ($1, $2, false, false) ON CONFLICT (season) DO NOTHING',
+    [nextSeason, seasonModOf(nextSeason).id],
+  );
+  const latch = await client.query(
+    'UPDATE season_records SET decompressed=true WHERE season=$1 AND NOT decompressed RETURNING season',
+    [nextSeason],
+  );
+  if (!latch.rowCount) {
+    return {
+      season: nextSeason,
+      alreadyDecompressed: true,
+      garrisonsDecayed: 0,
+      gangsTaxed: 0,
+      totalCharterTax: 0,
+      landmarksDecayed: 0,
+      snapshotsCaptured: 0,
+    };
+  }
   const base = Number(M3.SEIZE_BASE || 350_000);
   // Lock districts BEFORE gangs per canonical lock order.
   const heldDistricts = (await client.query(
