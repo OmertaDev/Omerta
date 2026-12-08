@@ -143,7 +143,12 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   }
 
   const rows = (await pool.query(
-    "SELECT account_id, event, props, at FROM telemetry WHERE at >= $1 AND event <> 'website_count' LIMIT $2", [since, MAX_ROWS])).rows;
+    `SELECT account_id, event,
+            CASE WHEN event LIKE 'path_%' OR event = 'agent_turn_action' THEN props ELSE NULL END AS props,
+            at
+       FROM telemetry
+      WHERE at >= $1 AND event <> 'website_count'
+      LIMIT $2`, [since, MAX_ROWS])).rows;
 
   const perSystem = new Map<DomainValue, DomainValue>();          // system -> {accounts:Set, events:n, last:Date}
   const agentActions = new Map<DomainValue, DomainValue>();       // action kind -> {events, recommended}

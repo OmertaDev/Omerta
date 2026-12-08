@@ -230,7 +230,7 @@ button, summary, a { -webkit-tap-highlight-color: transparent; }
 #screen-main .start-first-week { margin-top: 10px; }
 #screen-main .start-week-heading { gap: 16px; margin: 24px 0 14px; }
 #screen-main .start-week-heading h2 { font: 27px/1.2 var(--serif); letter-spacing: -.02em; }
-#screen-main .start-eyebrow { font: 9px/1.5 var(--om-font-body); letter-spacing: .17em; color: var(--gold); }
+#screen-main .start-eyebrow { font: 10.5px/1.5 var(--om-font-body); letter-spacing: .16em; color: var(--gold); }
 #screen-main .start-next-card { padding: 26px; background: #1d2223; border-color: #c8aa7840; border-radius: 8px; }
 #screen-main .start-next-card h3.t { font: 27px/1.2 var(--serif); letter-spacing: -.03em; margin-bottom: 12px; }
 #screen-main .start-next-card .d { max-width: 70ch; }
@@ -330,11 +330,11 @@ button, summary, a { -webkit-tap-highlight-color: transparent; }
   #screen-main .noir-job-content .verbrow .act { min-height: 44px; }
   #screen-main .noir-jobs-heading { margin-top: 24px; }
   #screen-main .noir-jobs-heading h2 { font-size: 23px; }
-  .noir-jobs-heading > span { font-size: 9px; }
+  .noir-jobs-heading > span { font-size: 10.5px; }
   #screen-main .card { padding: 18px; }
   #screen-main .noir-job-card { padding: 0; }
   #screen-main .sect > summary { flex-wrap: wrap; gap: 4px; }
-  #screen-main .sect > summary .d { max-width: 100%; font-size: 10px; }
+  #screen-main .sect > summary .d { max-width: 100%; font-size: 11px; }
   #screen-main .start-week-heading h2 { font-size: 24px; }
   #screen-main .start-next-card { padding: 22px; }
   #screen-main .start-next-card h3.t { font-size: 24px; }

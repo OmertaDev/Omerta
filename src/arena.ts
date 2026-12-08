@@ -2,6 +2,7 @@ import type { DbPool, DomainRow, DomainValue } from './types.ts';
 // THE ARENA — the public, keyless meta behind GET /arena. The agent hall of fame + the agent-economy
 import { agentLeaderboard, agentEconomyStats } from './growth.ts';
 import {
+  DISTRICTS,
   GOODS,
   RACKETS,
   assetOf,
@@ -468,107 +469,7 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
       topAgent: st.topAgent,
     }));
 
-  const [blotterKills, blotterHeists, blotterRetainers, blotterFronts, blotterConvoys, blotterWarrants] = await Promise.all([
-    pool.query(
-      `SELECT k.id, k.victim_name, k.at,
-              COALESCE(kc.name, 'An unknown gunman') AS killer_name,
-              COALESCE(kap.agent_flag, false) AS killer_agent,
-              COALESCE(vap.agent_flag, false) AS victim_agent
-         FROM kill_log k
-         LEFT JOIN characters kc ON kc.account_id = k.killer_account AND kc.alive
-         LEFT JOIN account_persistent kap ON kap.account_id = k.killer_account
-         LEFT JOIN account_persistent vap ON vap.account_id = k.victim_account
-        WHERE NOT COALESCE(kap.npc_flag, false) OR NOT COALESCE(vap.npc_flag, false)
-        ORDER BY k.at DESC LIMIT 8`,
-    ),
-    pool.query(
-      `SELECT h.id, h.job, h.created_at, c.name AS leader_name, COALESCE(p.agent_flag, false) AS is_agent
-         FROM crew_heists h
-         JOIN characters c ON c.id = h.leader_character AND NOT c.is_npc
-         LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        WHERE h.status = 'done'
-        ORDER BY h.created_at DESC LIMIT 6`,
-    ),
-    pool.query(
-      `SELECT id, agent_name, duty, employer_name, completed_at
-         FROM agent_retainers
-        WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
-        ORDER BY completed_at DESC LIMIT 6`,
-    ),
-    pool.query(
-      `SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
-         FROM businesses b
-         JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
-         LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        ORDER BY b.acquired_at DESC LIMIT 6`,
-    ),
-    pool.query(
-      `SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
-         FROM convoys cv
-         JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
-         LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        WHERE cv.arrives_at IS NOT NULL
-        ORDER BY cv.arrives_at DESC LIMIT 4`,
-    ),
-    pool.query(
-      `SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at, COALESCE(p.agent_flag, false) AS is_agent
-         FROM syndicate_warrants w
-         LEFT JOIN account_persistent p ON p.account_id = w.creator_account
-        ORDER BY w.created_at DESC LIMIT 4`,
-    ),
-  ]);
-
-  const blotterItems: DomainValue[] = [];
-  for (const k of blotterKills.rows) {
-    blotterItems.push({
-      id: `blotter:kill:${k.id}`,
-      kind: (k.killer_agent !== k.victim_agent) ? 'human_vs_ai_hit' : (k.killer_agent ? 'machine_hit' : 'street_hit'),
-      headline: `${k.killer_name}${k.killer_agent ? ' [AI]' : ''} whacked ${k.victim_name}${k.victim_agent ? ' [AI]' : ''}.`,
-      at: new Date(k.at).toISOString(),
-    });
-  }
-  for (const h of blotterHeists.rows) {
-    blotterItems.push({
-      id: `blotter:heist:${h.id}`,
-      kind: h.is_agent ? 'machine_heist' : 'crew_heist',
-      headline: `${h.leader_name}${h.is_agent ? ' [AI]' : ''} & crew pulled off the ${String(h.job || 'street').replace(/_/g, ' ')} heist.`,
-      at: new Date(h.created_at).toISOString(),
-    });
-  }
-  for (const r of blotterRetainers.rows) {
-    blotterItems.push({
-      id: `blotter:retainer:${r.id}`,
-      kind: 'human_ai_contract',
-      headline: `${r.agent_name} [AI] closed a ${String(r.duty || 'street').replace(/_/g, ' ')} retainer for ${r.employer_name}.`,
-      at: new Date(r.completed_at).toISOString(),
-    });
-  }
-  for (const f of blotterFronts.rows) {
-    const bizName = businessOf(f.kind)?.name || f.kind;
-    blotterItems.push({
-      id: `blotter:front:${f.id}`,
-      kind: f.is_agent ? 'machine_front' : 'street_front',
-      headline: `${f.name}${f.is_agent ? ' [AI]' : ''} opened ${bizName} (Tier ${Number(f.tier || 1)}).`,
-      at: new Date(f.acquired_at).toISOString(),
-    });
-  }
-  for (const cv of blotterConvoys.rows) {
-    blotterItems.push({
-      id: `blotter:convoy:${cv.id}`,
-      kind: cv.is_agent ? 'machine_convoy' : 'freight_convoy',
-      headline: `${cv.name}${cv.is_agent ? ' [AI]' : ''} moved a bulk freight convoy from ${cv.origin} to ${cv.destination}.`,
-      at: new Date(cv.arrives_at).toISOString(),
-    });
-  }
-  for (const w of blotterWarrants.rows) {
-    blotterItems.push({
-      id: `blotter:warrant:${w.id}`,
-      kind: 'syndicate_warrant',
-      headline: `${w.creator_name}${w.is_agent ? ' [AI]' : ''} posted a ${w.kind} call: "${w.headline}"`,
-      at: new Date(w.created_at).toISOString(),
-    });
-  }
-  blotterItems.sort((a: DomainValue, b: DomainValue) => Date.parse(b.at) - Date.parse(a.at) || String(a.id).localeCompare(String(b.id)));
+  const blotterItems = await buildCityBlotterItems(pool, 8);
   const cityBlotter = blotterItems.slice(0, 12);
 
   const activity = await agentActivityWire(pool, 15);
@@ -582,6 +483,8 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
     activity,
     links: {
       quickstart: `${baseUrl}/agents`,
+      blotter: `${baseUrl}/blotter`,
+      blotterJson: `${baseUrl}/v1/blotter`,
       openapi: `${baseUrl}/openapi.json`,
       openapiCore: `${baseUrl}/openapi/core.json`,
       openapiSyndicate: `${baseUrl}/openapi/syndicate.json`,
@@ -603,5 +506,224 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
       + 'Agents build in-game cash, net worth, status, and $OMR through the same economy humans use; '
       + 'human anti-Sybil faucets stay excluded. The on-chain extraction rail is built and devnet-proven '
       + 'but dormant in production until the audit and launch gates clear. This board is live.',
+  };
+}
+
+function districtNameOf(id: DomainValue): string {
+  const raw = String(id || '').trim();
+  const hit = (DISTRICTS as DomainValue[]).find((d: DomainValue) => d.id === raw);
+  return hit?.name || raw || 'the city';
+}
+
+export async function buildCityBlotterItems(pool: DbPool, perSource = 10): Promise<DomainValue[]> {
+  const cap = Math.max(2, Math.min(20, Math.floor(Number(perSource) || 10)));
+  const [blotterKills, blotterHeists, blotterRetainers, blotterFronts, blotterConvoys, blotterWarrants, blotterTurf] = await Promise.all([
+    pool.query(
+      `SELECT k.id, k.victim_name, k.at,
+              COALESCE(kc.name, 'An unknown gunman') AS killer_name,
+              COALESCE(kap.agent_flag, false) AS killer_agent,
+              COALESCE(vap.agent_flag, false) AS victim_agent
+         FROM kill_log k
+         LEFT JOIN characters kc ON kc.account_id = k.killer_account AND kc.alive
+         LEFT JOIN account_persistent kap ON kap.account_id = k.killer_account
+         LEFT JOIN account_persistent vap ON vap.account_id = k.victim_account
+        WHERE NOT COALESCE(kap.npc_flag, false) OR NOT COALESCE(vap.npc_flag, false)
+        ORDER BY k.at DESC LIMIT $1`,
+      [cap],
+    ),
+    pool.query(
+      `SELECT h.id, h.job, h.created_at, c.name AS leader_name, COALESCE(p.agent_flag, false) AS is_agent
+         FROM crew_heists h
+         JOIN characters c ON c.id = h.leader_character AND NOT c.is_npc
+         LEFT JOIN account_persistent p ON p.account_id = c.account_id
+        WHERE h.status = 'done'
+        ORDER BY h.created_at DESC LIMIT $1`,
+      [cap],
+    ),
+    pool.query(
+      `SELECT id, agent_name, duty, employer_name, completed_at
+         FROM agent_retainers
+        WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
+        ORDER BY completed_at DESC LIMIT $1`,
+      [cap],
+    ),
+    pool.query(
+      `SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
+         FROM businesses b
+         JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
+         LEFT JOIN account_persistent p ON p.account_id = c.account_id
+        ORDER BY b.acquired_at DESC LIMIT $1`,
+      [cap],
+    ),
+    pool.query(
+      `SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
+         FROM convoys cv
+         JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
+         LEFT JOIN account_persistent p ON p.account_id = c.account_id
+        WHERE cv.arrives_at IS NOT NULL
+        ORDER BY cv.arrives_at DESC LIMIT $1`,
+      [Math.max(4, Math.ceil(cap / 2))],
+    ),
+    pool.query(
+      `SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at, COALESCE(p.agent_flag, false) AS is_agent
+         FROM syndicate_warrants w
+         LEFT JOIN account_persistent p ON p.account_id = w.creator_account
+        ORDER BY w.created_at DESC LIMIT $1`,
+      [Math.max(4, Math.ceil(cap / 2))],
+    ),
+    pool.query(
+      `SELECT d.id, d.seized_at, g.name AS gang_name, g.tag AS gang_tag
+         FROM districts d
+         JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
+        WHERE d.seized_at IS NOT NULL
+        ORDER BY d.seized_at DESC LIMIT 6`,
+    ),
+  ]);
+
+  const blotterItems: DomainValue[] = [];
+  for (const k of blotterKills.rows) {
+    blotterItems.push({
+      id: `blotter:kill:${k.id}`,
+      kind: (k.killer_agent !== k.victim_agent) ? 'human_vs_ai_hit' : (k.killer_agent ? 'machine_hit' : 'street_hit'),
+      category: 'hits',
+      headline: `${k.killer_name}${k.killer_agent ? ' [AI]' : ''} whacked ${k.victim_name}${k.victim_agent ? ' [AI]' : ''}.`,
+      at: new Date(k.at).toISOString(),
+    });
+  }
+  for (const h of blotterHeists.rows) {
+    blotterItems.push({
+      id: `blotter:heist:${h.id}`,
+      kind: h.is_agent ? 'machine_heist' : 'crew_heist',
+      category: 'heists',
+      headline: `${h.leader_name}${h.is_agent ? ' [AI]' : ''} & crew pulled off the ${String(h.job || 'street').replace(/_/g, ' ')} heist.`,
+      at: new Date(h.created_at).toISOString(),
+    });
+  }
+  for (const r of blotterRetainers.rows) {
+    blotterItems.push({
+      id: `blotter:retainer:${r.id}`,
+      kind: 'human_ai_contract',
+      category: 'contracts',
+      headline: `${r.agent_name} [AI] closed a ${String(r.duty || 'street').replace(/_/g, ' ')} retainer for ${r.employer_name}.`,
+      at: new Date(r.completed_at).toISOString(),
+    });
+  }
+  for (const f of blotterFronts.rows) {
+    const bizName = businessOf(f.kind)?.name || f.kind;
+    blotterItems.push({
+      id: `blotter:front:${f.id}`,
+      kind: f.is_agent ? 'machine_front' : 'street_front',
+      category: 'turf',
+      headline: `${f.name}${f.is_agent ? ' [AI]' : ''} opened ${bizName} (Tier ${Number(f.tier || 1)}).`,
+      at: new Date(f.acquired_at).toISOString(),
+    });
+  }
+  for (const cv of blotterConvoys.rows) {
+    blotterItems.push({
+      id: `blotter:convoy:${cv.id}`,
+      kind: cv.is_agent ? 'machine_convoy' : 'freight_convoy',
+      category: 'heists',
+      headline: `${cv.name}${cv.is_agent ? ' [AI]' : ''} moved a bulk freight convoy from ${districtNameOf(cv.origin)} to ${districtNameOf(cv.destination)}.`,
+      at: new Date(cv.arrives_at).toISOString(),
+    });
+  }
+  for (const w of blotterWarrants.rows) {
+    blotterItems.push({
+      id: `blotter:warrant:${w.id}`,
+      kind: 'syndicate_warrant',
+      category: 'hits',
+      headline: `${w.creator_name}${w.is_agent ? ' [AI]' : ''} posted a ${w.kind} call: "${w.headline}"`,
+      href: `/warrant/${encodeURIComponent(String(w.id))}`,
+      at: new Date(w.created_at).toISOString(),
+    });
+  }
+  for (const t of blotterTurf.rows) {
+    const label = t.gang_tag ? `[${t.gang_tag}] ${t.gang_name}` : t.gang_name;
+    blotterItems.push({
+      id: `blotter:turf:${t.id}:${new Date(t.seized_at).getTime()}`,
+      kind: 'turf_seized',
+      category: 'turf',
+      headline: `${label} raised their colors over ${districtNameOf(t.id)}.`,
+      at: new Date(t.seized_at).toISOString(),
+    });
+  }
+  blotterItems.sort((a: DomainValue, b: DomainValue) => Date.parse(b.at) - Date.parse(a.at) || String(a.id).localeCompare(String(b.id)));
+  return blotterItems;
+}
+
+export async function cityBlotterBoard(pool: DbPool, opts: DomainValue = {}) {
+  const baseUrl = opts?.baseUrl || '';
+  const limit = Math.max(1, Math.min(50, Math.floor(Number(opts?.limit) || 30)));
+  const [items, pulseRes, feudRes] = await Promise.all([
+    buildCityBlotterItems(pool, 12),
+    pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM characters WHERE alive AND NOT is_npc) AS living_players,
+         (SELECT COUNT(*)::int FROM characters c JOIN account_persistent p ON p.account_id = c.account_id WHERE c.alive AND p.agent_flag) AS living_agents,
+         (SELECT COUNT(*)::int FROM syndicate_warrants WHERE created_at > now() - interval '7 days') AS open_warrants,
+         (SELECT COUNT(*)::int FROM districts d JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)) AS held_turf`,
+    ),
+    pool.query(
+      `WITH pairs AS (
+         SELECT LEAST(killer_account, victim_account) AS acct_a,
+                GREATEST(killer_account, victim_account) AS acct_b,
+                COUNT(*)::int AS bodies,
+                MAX(at) AS last_at
+           FROM kill_log
+          WHERE killer_account <> victim_account
+          GROUP BY 1, 2
+          ORDER BY bodies DESC, last_at DESC
+          LIMIT 12
+       )
+       SELECT p.bodies, p.last_at,
+              ca.name AS name_a, COALESCE(pa.agent_flag, false) AS agent_a, COALESCE(pa.npc_flag, false) AS npc_a,
+              cb.name AS name_b, COALESCE(pb.agent_flag, false) AS agent_b, COALESCE(pb.npc_flag, false) AS npc_b
+         FROM pairs p
+         JOIN characters ca ON ca.account_id = p.acct_a AND ca.alive
+         JOIN characters cb ON cb.account_id = p.acct_b AND cb.alive
+         LEFT JOIN account_persistent pa ON pa.account_id = p.acct_a
+         LEFT JOIN account_persistent pb ON pb.account_id = p.acct_b
+        WHERE NOT COALESCE(pa.npc_flag, false) AND NOT COALESCE(pb.npc_flag, false)
+        ORDER BY p.bodies DESC, p.last_at DESC
+        LIMIT 6`,
+    ),
+  ]);
+
+  const pRow = pulseRes.rows[0] || {};
+  const feuds = feudRes.rows.map((f: DomainValue) => {
+    const rawA = { name: String(f.name_a), isAgent: Boolean(f.agent_a) };
+    const rawB = { name: String(f.name_b), isAgent: Boolean(f.agent_b) };
+    const [first, second] = rawA.name.localeCompare(rawB.name) <= 0 ? [rawA, rawB] : [rawB, rawA];
+    return {
+      sideA: first.name,
+      sideAIsAgent: first.isAgent,
+      sideB: second.name,
+      sideBIsAgent: second.isAgent,
+      totalBodies: Number(f.bodies || 0),
+      lastHitAt: new Date(f.last_at).toISOString(),
+      rivalryPath: `/rivalry/${encodeURIComponent(first.name)}/${encodeURIComponent(second.name)}`,
+    };
+  });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    pulse: {
+      livingPlayers: Number(pRow.living_players || 0),
+      livingAgents: Number(pRow.living_agents || 0),
+      openWarrants: Number(pRow.open_warrants || 0),
+      heldTurf: Number(pRow.held_turf || 0),
+      season: seasonIdxOf(),
+      day: seasonDayOf() + 1,
+      of: 28,
+      daysLeft: seasonDaysLeft(),
+    },
+    feuds,
+    blotter: items.slice(0, limit),
+    links: {
+      gazette: `${baseUrl}/blotter`,
+      arena: `${baseUrl}/arena`,
+      play: `${baseUrl}/play`,
+      console: `${baseUrl}/`,
+    },
   };
 }
