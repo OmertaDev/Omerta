@@ -237,8 +237,33 @@
     }
   }
 
+  var reconnectTimer = null;
+  var reconnectDelayMs = 2000;
+
+  function clearReconnect() {
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  }
+
   function closeStream() {
+    clearReconnect();
     if (sse) { try { sse.close(); } catch (_e) {} sse = null; }
+  }
+
+  function sameDispatch(a, b) {
+    if (!a || !b) return false;
+    if (a.id != null && b.id != null && String(a.id) === String(b.id)) return true;
+    return Boolean(a.headline && b.headline && a.headline === b.headline && a.at && b.at && String(a.at) === String(b.at));
+  }
+
+  function scheduleReconnect() {
+    clearReconnect();
+    if (!autoOn || typeof window.EventSource !== 'function') return;
+    var wait = reconnectDelayMs;
+    reconnectDelayMs = Math.min(30000, Math.round(reconnectDelayMs * 1.8));
+    reconnectTimer = setTimeout(function () {
+      reconnectTimer = null;
+      if (autoOn && !sse && !document.hidden) openStream();
+    }, wait);
   }
 
   function openStream() {
@@ -247,26 +272,38 @@
     try {
       sse = new EventSource('/v1/blotter/stream?limit=40');
       sse.addEventListener('snapshot', function (ev) {
+        reconnectDelayMs = 2000;
         try { applySnapshot(JSON.parse(ev.data), 'Live SSE connected'); } catch (_e) {}
       });
       sse.addEventListener('dispatch', function (ev) {
+        reconnectDelayMs = 2000;
         try {
           var item = JSON.parse(ev.data);
           if (item && item.headline) {
-            items = [item].concat(items.filter(function (x) { return x.id !== item.id; })).slice(0, 50);
+            items = [item].concat(items.filter(function (x) { return !sameDispatch(x, item); })).slice(0, 50);
             renderWire();
             $('wire-status').textContent = 'Live dispatch ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' · ' + items.length + ' public dispatches';
           }
         } catch (_e) {}
       });
       sse.onerror = function () {
-        closeStream();
-        if (autoOn) loadBlotter();
+        if (sse) { try { sse.close(); } catch (_e) {} sse = null; }
+        if (autoOn) {
+          loadBlotter();
+          scheduleReconnect();
+        }
       };
     } catch (_e) {
       loadBlotter();
+      scheduleReconnect();
     }
   }
+
+  window.addEventListener('pagehide', closeStream);
+  window.addEventListener('beforeunload', closeStream);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && autoOn && !sse) openStream();
+  });
 
   document.querySelectorAll('[data-cat]').forEach(function (btn) {
     btn.addEventListener('click', function () {

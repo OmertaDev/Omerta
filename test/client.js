@@ -696,7 +696,7 @@ const CATALOGS = {
   // racket type. Check 2 scans literals without route context, so this is the UNION — it catches
   // the real failure (a typo, `hospitalise`) but not a value that belongs to a different route.
   // Binding a value to its own route is check 3's job, and it does that for the field NAMES.
-  kind: new Set(['kill', 'hospitalize', 'cb', 'ammo', 'item', 'trust', 'precursor', 'contraband', 'boat', 'gun', 'crime', 'gta', 'product', 'earn', 'crew', 'heist', 'family', 'rival', ...TERRITORY_TYPES.map((t) => t.id)]),
+  kind: new Set(['kill', 'hospitalize', 'cb', 'ammo', 'item', 'trust', 'precursor', 'contraband', 'boat', 'gun', 'crime', 'gta', 'product', 'earn', 'crew', 'heist', 'family', 'rival', 'discord', 'telegram', ...TERRITORY_TYPES.map((t) => t.id)]),
 };
 // Everything else the two literal regexes pick up is NOT an API value: the i18n dictionary (k_*
 // labels, b_* buttons — these grow with every translated string, so they go by prefix) and a
@@ -1675,6 +1675,7 @@ async function seedLists() {
   // THE VOUCH — a MUTUAL vouch between the two streets, so /v1/vouches (given/mutuals/vouchers) and the
   // vouches leaderboard all come back non-empty (an empty list is never a pass — the mirror rule).
   await q(`INSERT INTO vouches (voucher_account, target_account, from_name) VALUES ($1,$2,'Me'),($2,$1,'Mirror Two') ON CONFLICT DO NOTHING`, [acct, acct2]);
+  await q(`INSERT INTO alert_channels (id, account_id, kind, endpoint, target, enabled) VALUES ('ch-mirror-discord',$1,'discord','https://discord.com/api/webhooks/123/tok',NULL,true) ON CONFLICT DO NOTHING`, [acct]);
 
   // an NPC family for THE BLOOD WAR board (npc_flag + a war_pool to raid) — a third street founds it so
   // `two` stays gangless for the two-party board seeds below

@@ -136,6 +136,12 @@
   async function loadPreparation(id) {
     preparation = await api(`/preparations/${encodeURIComponent(id)}`);
     $('approval-section').hidden = false;
+    $('approve').hidden = false;
+    $('approval-result').textContent = '';
+    $('approval-kind').textContent = 'Proposed action';
+    $('approval-heading').textContent = 'Review your adviser’s proposal';
+    $('approval-payload-label').textContent = 'Action arguments';
+    $('approval-payload').open = false;
     const target = $('approval-details');
     target.replaceChildren(element('h3', preparation.capability.replaceAll('_', ' ')));
     target.append(element('p', typeof preparation.summary === 'string' ? preparation.summary : JSON.stringify(preparation.summary)));

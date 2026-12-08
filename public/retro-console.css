@@ -1550,9 +1550,9 @@ html[data-omerta-skin="retro"] #screen-main #tab-garage :is([data-do="POST /v1/g
 html[data-omerta-skin="retro"] #screen-main #tab-port :is(#pt-charter,#pt-run-go,[data-collect],[data-collect-run],[data-do^="POST /v1/port/"]):not(:disabled),
 html[data-omerta-skin="retro"] #screen-main #tab-estate :is([data-buy-prop],[data-do^="POST /v1/estate/"],#est-bid-go):not(:disabled),
 html[data-omerta-skin="retro"] #screen-main #tab-business :is([data-do^="POST /v1/business/"],[data-biz-act]):not(:disabled),
-html[data-omerta-skin="retro"] #screen-main #tab-empire :is([data-emp-buy],[data-do="POST /v1/empire/collect"],[data-do="POST /v1/empire/upkeep"]):not(:disabled),
+html[data-omerta-skin="retro"] #screen-main #tab-empire :is([data-bizbuy],[data-bizup],[data-do="POST /v1/business/collect"],[data-do="POST /v1/business/upkeep"],#emp-rounds-go):not(:disabled),
 html[data-omerta-skin="retro"] #screen-main #tab-store :is([data-plex],#pass-claim):not(:disabled),
-html[data-omerta-skin="retro"] #screen-main #tab-portfolio :is(#wal-link,#wallet-connect,#wal-sign,[data-do^="POST /v1/window"],[data-do^="POST /v1/bonds/"]):not(:disabled) {
+html[data-omerta-skin="retro"] #screen-main #tab-portfolio :is(#wallet-link,#wallet-connect,#wal-sign,[data-do^="POST /v1/window"],[data-do^="POST /v1/bonds/"]):not(:disabled) {
   background: var(--retro-amber);
   color: #1f1608;
   border-color: #f3cb88;
@@ -1803,6 +1803,7 @@ html[data-omerta-skin="retro"] #screen-main #retro-command-dock {
 @media (min-width: 1080px) {
   html[data-omerta-skin="retro"] #screen-main #status-strips {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1813,6 +1814,12 @@ html[data-omerta-skin="retro"] #screen-main #retro-command-dock {
     border-bottom: 1px solid var(--retro-chrome);
     box-shadow: inset 0 1px #d7c79f24, inset 0 -2px #090c08;
     padding-inline-end: 10px;
+  }
+  html[data-omerta-skin="retro"] #screen-main #status-strips .city-pulse-strip,
+  html[data-omerta-skin="retro"] #screen-main #status-strips #city-pulse-strip {
+    width: auto;
+    flex: 1 1 160px;
+    min-width: 0;
   }
   html[data-omerta-skin="retro"][data-retro-theme="winamp"] #screen-main #status-strips {
     background: linear-gradient(180deg, #212a38, #131924);
@@ -2082,13 +2089,16 @@ html[data-omerta-skin="retro"] #screen-main :is(
   .retro-street-live dd,
   .retro-bank-readings dd,
   .retro-credit-ledger dd,
-  .retro-market-counter dd,
-  .retro-estate-registry dd,
-  .retro-empire-ledger dd,
+  .retro-market-exchange dd,
+  .retro-estate-register dd,
+  .retro-front-office dd,
   .retro-harbor-control dd,
   .retro-crew-dispatch dd,
-  .retro-scores-board dd,
-  .retro-capital-desk dd
+  .retro-score-ops dd,
+  .retro-capital-account dd,
+  .retro-case-docket dd,
+  .retro-pen-intake dd,
+  .retro-dossier dd
 ) {
   background: var(--retro-well);
   border: 1px solid color-mix(in srgb, var(--retro-chrome) 55%, transparent);
