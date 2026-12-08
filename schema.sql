@@ -5501,3 +5501,100 @@ CREATE TABLE IF NOT EXISTS welsher_debts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (borrower_id, lender_id)
 );
+
+-- Wave 23: Deed home invitations, UX planning/community/mentors, and community mystery workshop (zero §10.4 currency mutations)
+CREATE TABLE IF NOT EXISTS city_home_invitations (
+  id TEXT PRIMARY KEY,
+  home_key TEXT NOT NULL,
+  authority_token TEXT NOT NULL,
+  owner_account_id TEXT NOT NULL,
+  guest_account_id TEXT NOT NULL,
+  guest_character_id TEXT NOT NULL,
+  guest_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_city_home_inv_owner ON city_home_invitations (owner_account_id, status);
+
+CREATE INDEX IF NOT EXISTS ix_city_home_inv_guest ON city_home_invitations (guest_account_id, status);
+
+CREATE TABLE IF NOT EXISTS ux_crew_planning (
+  id TEXT PRIMARY KEY,
+  crew_id TEXT NOT NULL,
+  operation_id TEXT,
+  kind TEXT NOT NULL,
+  subject_id TEXT NOT NULL DEFAULT 'crew',
+  account_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  data_json TEXT NOT NULL DEFAULT '{}',
+  votes_json TEXT NOT NULL DEFAULT '{}',
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_ux_crew_planning_crew ON ux_crew_planning (crew_id, kind);
+
+CREATE TABLE IF NOT EXISTS ux_crew_community (
+  id TEXT PRIMARY KEY,
+  crew_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  anchor_kind TEXT,
+  anchor_id TEXT,
+  account_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  revision INT NOT NULL DEFAULT 1,
+  data_json TEXT NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_ux_crew_community_crew ON ux_crew_community (crew_id, kind);
+
+CREATE TABLE IF NOT EXISTS ux_mentor_subjects (
+  account_id TEXT PRIMARY KEY,
+  character_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  specialties_json TEXT NOT NULL DEFAULT '[]',
+  help_subject TEXT NOT NULL DEFAULT '',
+  published_until TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ux_community_mysteries (
+  id TEXT PRIMARY KEY,
+  author_account_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  scene_id TEXT NOT NULL,
+  culprit_id TEXT NOT NULL,
+  clue_ids_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'draft',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  published_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS ix_ux_comm_mysteries_status ON ux_community_mysteries (status, published_at DESC);
+
+CREATE TABLE IF NOT EXISTS ux_community_mystery_solves (
+  mystery_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  solved BOOLEAN NOT NULL DEFAULT false,
+  rating INT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (mystery_id, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS ux_questing_practice (
+  account_id TEXT NOT NULL,
+  exercise_id TEXT NOT NULL,
+  solved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, exercise_id)
+);

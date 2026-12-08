@@ -29,16 +29,16 @@ try{
     assert.equal(await nav.getByRole('link').count(),javaScriptEnabled?5:1,'Readers can reach the available sections without connecting a wallet');
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     if(javaScriptEnabled){
-      assert.equal((await snapshotResponse).status(),404,'Exact candidate keeps the live snapshot route unmounted');
-      await page.getByRole('status').filter({hasText:'Live snapshot not published'}).waitFor();
-      assert(await page.getByRole('button',{name:'Connect wallet',exact:true}).isDisabled(),'Missing live status does not prompt a wallet connection');
-      assert.equal(await page.locator('main [aria-busy=true]').count(),0,'No panel keeps showing a busy spinner after unavailability is known');
+      assert.equal((await snapshotResponse).status(),200,'Live /v1/defi endpoint returns honest dormant snapshot');
+      await page.getByRole('status').filter({hasText:'Deployment not configured'}).waitFor();
+      assert(await page.getByRole('button',{name:'Connect wallet',exact:true}).isDisabled(),'Dormant deployment keeps wallet connection disabled');
+      assert.equal(await page.locator('main [aria-busy=true]').count(),0,'No panel keeps showing a busy spinner after snapshot loads');
       assert.equal(await page.locator('.metric__value').filter({hasText:/^0/}).count(),0,'Unknown values are not displayed as zero reserves');
       if(process.env.OMERTA_DEFI_CAPTURE) await page.screenshot({path:process.env.OMERTA_DEFI_CAPTURE+'-'+width+'.png',animations:'disabled'});
       const next=page.waitForResponse(r=>r.url()===origin+'/v1/defi');
       await page.getByRole('button',{name:'Refresh snapshot'}).press('Enter');
-      assert.equal((await next).status(),404);
-      await page.getByRole('status').filter({hasText:'Live snapshot not published'}).waitFor();
+      assert.equal((await next).status(),200);
+      await page.getByRole('status').filter({hasText:'Deployment not configured'}).waitFor();
       assert(await page.getByRole('button',{name:'Connect wallet',exact:true}).isDisabled());
     }else{
       await page.locator('.desk-noscript').waitFor();

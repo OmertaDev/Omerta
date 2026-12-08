@@ -138,6 +138,8 @@ import { register as registerWire } from './routes/wire.ts';
 import { register as registerMarket } from './routes/market.ts';
 import { register as registerAlerts } from './routes/alerts.ts';
 import { register as registerSocialHub } from './routes/social-hub.ts';
+import { register as registerDefi } from './routes/defi.ts';
+import { register as registerUx } from './routes/ux.ts';
 import { fastifyLoggerConfig, reportUnhandledError, recordCspViolation } from './observability.ts';
 import { emailAuthStartBodySchema, emailAuthVerifyBodySchema, broadcastSharedBodySchema, screensBodySchema } from './schemas.ts';
 import * as Phone from './phone.ts';
@@ -486,6 +488,7 @@ export async function buildServer() {
     ['vendor/strategy-city-renderer.LICENSE.txt', 'text/plain'],
     ['site-analytics.js', 'application/javascript'],
     ['world-fieldwork.js', 'application/javascript'], ['world-fieldwork.css', 'text/css'],
+    ['city-adventure-ui.js', 'application/javascript'], ['city-home-ui.js', 'application/javascript'],
     ['ux-feedback.js', 'application/javascript'], ['ux-feedback.css', 'text/css'],
     ['ux-progression.js', 'application/javascript'], ['ux-progression.css', 'text/css'],
     ['ux-social.js', 'application/javascript'], ['ux-social.css', 'text/css'],
@@ -2260,6 +2263,8 @@ export async function buildServer() {
   registerWorldGraph(app, { pool, auth });
   registerCommands(app, { pool, auth });
   registerGateway(app, { pool, auth });
+  registerDefi(app, { pool });
+  registerUx(app, { pool, auth });
   app.post('/v1/loans/square', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.squareWanted(ch, client, h)));
   app.post('/v1/loans/settle-debt', { preHandler: auth }, async (req: DomainValue) =>

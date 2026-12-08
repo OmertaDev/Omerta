@@ -1,0 +1,159 @@
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+// Authenticated UX companion, crew workspace/community, mentor subjects, investigation/story
+// reader, questing legacy, and community mystery workshop routes (Wave 23 #63).
+import * as G from '../game.ts';
+import {
+  tacticsBoard,
+  crewWorkspaceBoard,
+  mutateCrewWorkspace,
+  crewCommunityBoard,
+  mutateCrewCommunity,
+  crewPortraitSvg,
+  crewOperationPlayback,
+  mentorSubjectsBoard,
+  saveMentorSubjects,
+  investigationsCatalog,
+  investigationDetail,
+  investigationHint,
+  investigationItemsBoard,
+  storyOverview,
+  storyCaseDetail,
+  questingBoard,
+  submitQuestingPractice,
+  questWorkshopBoard,
+  createCommunityMystery,
+  getCommunityMystery,
+  publishCommunityMystery,
+  solveCommunityMystery,
+  rateCommunityMystery,
+} from '../ux.ts';
+
+const stripChar = (r: DomainValue) => {
+  const { character: _c, ...rest } = r;
+  return rest;
+};
+
+export function register(app: DomainValue, { pool, auth }: DomainValue) {
+  app.get('/v1/ux/tactics', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      tacticsBoard(client, ch, h, req.query || {}),
+    ).then(stripChar));
+
+  app.get('/v1/ux/crew-workspace', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      crewWorkspaceBoard(client, ch),
+    ).then(stripChar));
+
+  app.post('/v1/ux/crew-workspace', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      mutateCrewWorkspace(client, ch, req.body || {}),
+    ).then(stripChar));
+
+  app.get('/v1/ux/community', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      crewCommunityBoard(client, ch),
+    ).then(stripChar));
+
+  app.post('/v1/ux/community', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
+    try {
+      const out = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+        mutateCrewCommunity(client, ch, req.body || {}));
+      return stripChar(out);
+    } catch (e: DomainValue) {
+      if (e?.code === 'community_conflict') {
+        return reply.code(409).send({ error: 'community_conflict', message: e.message });
+      }
+      throw e;
+    }
+  });
+
+  app.get('/v1/ux/community/portraits/:id', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      crewPortraitSvg(client, ch, req.params.id),
+    ).then(stripChar));
+
+  app.get('/v1/ux/community/operations/:id/playback', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      crewOperationPlayback(client, ch, req.params.id),
+    ).then(stripChar));
+
+  app.get('/v1/ux/mentor-subjects', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      mentorSubjectsBoard(client, ch),
+    ).then(stripChar));
+
+  app.post('/v1/ux/mentor-subjects', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      saveMentorSubjects(client, ch, req.body || {}),
+    ).then(stripChar));
+
+  app.get('/v1/ux/investigations', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      investigationsCatalog(client, req.user.sub, ch),
+    ).then(stripChar));
+
+  app.get('/v1/ux/investigations/:graphId', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      investigationDetail(client, req.user.sub, ch, req.params.graphId),
+    ).then(stripChar));
+
+  app.get('/v1/ux/investigations/:graphId/nodes/:nodeId/hints/:level', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      investigationHint(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.params.level),
+    ).then(stripChar));
+
+  app.get('/v1/ux/investigation-items', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      investigationItemsBoard(client, req.user.sub, ch),
+    ).then(stripChar));
+
+  app.get('/v1/ux/story', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      storyOverview(client, req.user.sub, ch),
+    ).then(stripChar));
+
+  app.get('/v1/ux/story/:graphId', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      storyCaseDetail(client, req.user.sub, ch, req.params.graphId),
+    ).then(stripChar));
+
+  app.get('/v1/questing', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      questingBoard(client, req.user.sub, ch),
+    ).then(stripChar));
+
+  app.post('/v1/questing/practice', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
+      submitQuestingPractice(client, req.user.sub, req.body || {}),
+    ).then(stripChar));
+
+  app.get('/v1/quest-workshop', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
+      questWorkshopBoard(client, req.user.sub),
+    ).then(stripChar));
+
+  app.post('/v1/quest-workshop', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      createCommunityMystery(client, ch, req.body || {}),
+    ).then(stripChar));
+
+  app.get('/v1/quest-workshop/:id', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
+      getCommunityMystery(client, req.user.sub, req.params.id),
+    ).then(stripChar));
+
+  app.post('/v1/quest-workshop/:id/publish', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
+      publishCommunityMystery(client, req.user.sub, req.params.id),
+    ).then(stripChar));
+
+  app.post('/v1/quest-workshop/:id/solve', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
+      solveCommunityMystery(client, req.user.sub, req.params.id, req.body || {}),
+    ).then(stripChar));
+
+  app.post('/v1/quest-workshop/:id/rate', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
+      rateCommunityMystery(client, req.user.sub, req.params.id, req.body || {}),
+    ).then(stripChar));
+}

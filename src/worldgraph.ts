@@ -378,7 +378,7 @@ export function activeTimedWorldGraphs(now = Date.now()) {
   ];
 }
 
-function resolveMysteryGraph(graphId: DomainValue, now = Date.now()) {
+export function resolveMysteryGraph(graphId: DomainValue, now = Date.now()) {
   const key = String(graphId || '');
   if (MYSTERY_GRAPHS[key]) return MYSTERY_GRAPHS[key];
   return activeTimedWorldGraphs(now).find((g: DomainValue) => g.id === key) || null;
@@ -799,10 +799,12 @@ export async function cityOpportunitiesBoard(db: Queryable, ch: CharacterRecord,
   const unclaimedIntelCount = await unclaimedCityIntelCountOf(db, accountId, ch);
   const accountInv = decorateInventory(rawAccountInv, { assignable: true });
   const characterInv = decorateInventory(rawCharInv);
+  const npcs = await listDistrictContacts(db, ch);
   return {
     district: ch.loc,
     mysteries,
     recipes,
+    npcs,
     unclaimedIntelCount,
     inventory: {
       ...accountInv,
@@ -839,11 +841,33 @@ function safeParseFurnishings(raw: DomainValue): string[] {
   }
 }
 
-export async function getHomeInterior(pool: Queryable, ch: CharacterRecord) {
-  const deed = (await pool.query(
-    'SELECT name, name_lc, district, home_authority_token FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1',
+export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawHomeKey?: DomainValue) {
+  const requestedKey = typeof rawHomeKey === 'string' && rawHomeKey.trim() ? rawHomeKey.trim().toLowerCase() : null;
+  const ownDeed = (await pool.query(
+    'SELECT name, name_lc, district, account_id, home_authority_token FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1',
     [ch.account_id],
   )).rows[0] || null;
+  let deed = ownDeed;
+  if (requestedKey && requestedKey !== ownDeed?.name_lc) {
+    const other = (await pool.query(
+      `SELECT sd.name, sd.name_lc, sd.district, sd.account_id, sd.home_authority_token,
+              (SELECT c.name FROM characters c WHERE c.account_id=sd.account_id AND c.alive LIMIT 1) AS owner_name
+         FROM street_deeds sd
+        WHERE sd.name_lc=$1 AND sd.onchain_token_id IS NULL
+        LIMIT 1`,
+      [requestedKey],
+    )).rows[0] || null;
+    if (other) {
+      const invited = (await pool.query(
+        `SELECT 1 FROM city_home_invitations
+          WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND status='accepted'
+          LIMIT 1`,
+        [other.name_lc, other.home_authority_token || '', ch.account_id],
+      )).rows[0];
+      if (invited || other.district === ch.loc) deed = other;
+    }
+  }
+  const mine = Boolean(deed && deed.account_id === ch.account_id);
   const room = deed?.home_authority_token
     ? (await pool.query(
         'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2',
@@ -866,7 +890,15 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord) {
   )).rows[0] || null;
   return {
     district: ch.loc,
-    deed: deed ? { name: deed.name, homeKey: deed.name_lc, district: deed.district, activated: Boolean(room) } : null,
+    home: deed ? {
+      key: deed.name_lc,
+      name: deed.name,
+      district: deed.district,
+      activated: Boolean(room),
+      mine,
+      ownerName: mine ? ch.name : (deed.owner_name || 'Deed Holder'),
+    } : null,
+    deed: deed ? { name: deed.name, homeKey: deed.name_lc, district: deed.district, activated: Boolean(room), mine } : null,
     room: room ? {
       homeKey: room.home_key,
       district: deed.district,
@@ -1100,5 +1132,528 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     district: act.district,
     nerveGained,
     prepBuffExpiresAt: expiresAt.toISOString(),
+  };
+}
+
+// ── CITY 1.5 DISTRICT PvE DRILLS, NPC CONTACTS & DEED HOME EXTENSIONS (Wave 23 #62) ──────────────
+export const DISTRICT_DRILLS = Object.freeze([
+  { id: 'docks-patrol', district: 'docks', title: 'Pier Nine Watch Spar', enemyName: 'Harbor Watchman', enemyRole: 'Dockside Patrol', summary: 'Read the patrol lantern feints on the wet timber pier without alerting the port authority.' },
+  { id: 'neon-patrol', district: 'neon', title: 'Velvet Rope Standoff', enemyName: 'Club Doorman', enemyRole: 'Neon Mile Bouncer', summary: 'Outmaneuver a veteran door heavy in the alley behind the marquee.' },
+  { id: 'foundry-patrol', district: 'foundry', title: 'Slag Yard Test', enemyName: 'Foundry Foreman', enemyRole: 'Shift Enforcer', summary: 'Hold your footing in the iron yard against telegraphed wrench swings.' },
+  { id: 'brick-patrol', district: 'brick', title: 'Courtyard Tenement Drill', enemyName: 'Brick Ward Runner', enemyRole: 'Rooftop Lookout', summary: 'Counter quick alleyway feints and talk down the courtyard watch.' },
+  { id: 'canal-patrol', district: 'canal', title: 'Lockhouse Night Drill', enemyName: 'Sluice Keeper', enemyRole: 'Canal Guard', summary: 'Navigate tight lockhouse catwalks with disciplined guard and counters.' },
+  { id: 'cathedral-patrol', district: 'cathedral', title: 'Cloister Bell-Tower Drill', enemyName: 'Vestry Steward', enemyRole: 'Cathedral Warden', summary: 'Match wits and poise beneath the stone arches without breaking silence.' },
+]);
+
+const DISTRICT_CONTACTS = Object.freeze([
+  { id: 'contact-docks', district: 'docks', name: 'Irene Bell', role: 'Harbor Registry Clerk', graphId: 'district-docks-story' },
+  { id: 'contact-neon', district: 'neon', name: 'Nico Bellini', role: 'Neon Mile Fixer', graphId: 'district-neon-story' },
+  { id: 'contact-foundry', district: 'foundry', name: 'Marco Ferri', role: 'Foundry Toolmaker', graphId: 'district-foundry-story' },
+  { id: 'contact-brick', district: 'brick', name: 'Sal Romano', role: 'Brick Ward Super', graphId: 'district-brick-story' },
+  { id: 'contact-canal', district: 'canal', name: 'Clara Voss', role: 'Canal Lockhouse Keeper', graphId: 'district-canal-story' },
+  { id: 'contact-cathedral', district: 'cathedral', name: 'Father Anselm', role: 'Cathedral Archivist', graphId: 'district-cathedral-story' },
+]);
+
+const ENEMY_INTENTS = Object.freeze(['heavy_swing', 'guard_stance', 'feint_jab', 'press_advantage'] as const);
+const DRILL_MOVES = Object.freeze(['strike', 'guard', 'feint', 'negotiate', 'retreat'] as const);
+
+function nextDrillIntent(drillId: string, turn: number): string {
+  const hash = crypto.createHash('sha256').update(`${drillId}:${turn}`).digest()[0];
+  return ENEMY_INTENTS[hash % ENEMY_INTENTS.length];
+}
+
+function intentTelegraph(intent: string): string {
+  switch (intent) {
+    case 'heavy_swing': return 'Winding up a heavy swing (Guard counters and staggers)';
+    case 'guard_stance': return 'Bracing behind a tight guard (Feint breaks stance)';
+    case 'feint_jab': return 'Setting up a quick feint (Strike punishes the opening)';
+    default: return 'Pressing forward aggressively (Strike or Guard holds the line)';
+  }
+}
+
+function parseEncounterModel(raw: DomainValue) {
+  let m: DomainValue = {};
+  try { m = JSON.parse(String(raw || '{}')); } catch { m = {}; }
+  return {
+    playerHp: Number(m.playerHp ?? 30),
+    playerMaxHp: Number(m.playerMaxHp ?? 30),
+    playerStamina: Number(m.playerStamina ?? 12),
+    playerMaxStamina: Number(m.playerMaxStamina ?? 12),
+    enemyHp: Number(m.enemyHp ?? 28),
+    enemyMaxHp: Number(m.enemyMaxHp ?? 28),
+    enemyIntent: String(m.enemyIntent || 'heavy_swing'),
+    turn: Number(m.turn ?? 1),
+    log: Array.isArray(m.log) ? m.log : [],
+  };
+}
+
+function formatEncounterRow(row: DomainValue) {
+  const drill = DISTRICT_DRILLS.find((d) => d.id === row.scenario_id) || DISTRICT_DRILLS[0];
+  const m = parseEncounterModel(row.model_json);
+  const active = row.status === 'active';
+  const moves = active
+    ? DRILL_MOVES.map((move) => issuedAction(
+        `drill:${row.id}:${move}`,
+        move === 'strike' ? 'Strike' : move === 'guard' ? 'Guard' : move === 'feint' ? 'Feint' : move === 'negotiate' ? 'Negotiate' : 'Retreat',
+        `/v1/city/encounters/${seg(row.id)}/act`,
+        { move },
+        move === 'feint' && m.playerStamina < 3 ? [{ code: 'stamina', required: 3, current: m.playerStamina }] : [],
+        move === 'retreat' ? 'Exit the tactical drill safely (no core health change).' : 'Spend drill turn; core character health and cash are unaffected.',
+      ))
+    : [];
+  return {
+    id: row.id,
+    drillId: row.scenario_id,
+    scenarioId: row.scenario_id,
+    district: row.district,
+    title: drill.title,
+    enemyName: drill.enemyName,
+    enemyRole: drill.enemyRole,
+    status: row.status,
+    revision: Number(row.revision || 1),
+    turn: m.turn,
+    player: { hp: m.playerHp, maxHp: m.playerMaxHp, stamina: m.playerStamina, maxStamina: m.playerMaxStamina },
+    enemy: { hp: m.enemyHp, maxHp: m.enemyMaxHp, intent: m.enemyIntent, telegraph: intentTelegraph(m.enemyIntent) },
+    log: m.log.slice(-8),
+    actions: moves,
+  };
+}
+
+export async function cityEncountersBoard(db: Queryable, ch: CharacterRecord) {
+  const gen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const activeRow = (await db.query(
+    `SELECT * FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status='active' ORDER BY created_at DESC LIMIT 1`,
+    [ch.id, gen],
+  )).rows[0] || null;
+  const completedRows = (await db.query(
+    `SELECT DISTINCT scenario_id FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status='won'`,
+    [ch.id, gen],
+  )).rows;
+  const completedIds = completedRows.map((r: DomainValue) => String(r.scenario_id));
+  const drills = DISTRICT_DRILLS.map((d) => {
+    const blockedBy: DomainValue[] = [];
+    if (ch.loc !== d.district) blockedBy.push({ code: 'location', required: d.district });
+    if (activeRow) blockedBy.push({ code: 'encounter_active', encounterId: activeRow.id });
+    return {
+      ...d,
+      completed: completedIds.includes(d.id),
+      actions: [issuedAction(
+        `start:${d.id}`,
+        completedIds.includes(d.id) ? 'Replay district drill' : 'Start district drill',
+        '/v1/city/encounters/start',
+        { drillId: d.id },
+        blockedBy,
+        'Uses separate drill health and stamina; never modifies core HP, cash, or heat.',
+      )],
+    };
+  });
+  return {
+    district: ch.loc,
+    active: activeRow ? formatEncounterRow(activeRow) : null,
+    drills,
+    completedIds,
+  };
+}
+
+export async function startCityEncounter(client: PoolClientLike, ch: CharacterRecord, body: DomainValue) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot run district drills from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Recover from the hospital before starting a tactical drill.');
+  const gen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const drillId = String(body?.drillId || body?.scenarioId || '').trim();
+  const drill = DISTRICT_DRILLS.find((d) => d.id === drillId)
+    || (!drillId ? DISTRICT_DRILLS.find((d) => d.district === ch.loc) : null);
+  if (!drill) throw new GameError('bad_drill', 'Unknown district drill.');
+  if (ch.loc !== drill.district) throw new GameError('location', `Travel to ${drill.district} to run ${drill.title}.`, { district: drill.district });
+  const existing = (await client.query(
+    `SELECT * FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status='active' FOR UPDATE`,
+    [ch.id, gen],
+  )).rows[0];
+  if (existing) {
+    return { ok: true, encounter: formatEncounterRow(existing) };
+  }
+  const id = crypto.randomUUID();
+  const intent = nextDrillIntent(drill.id, 1);
+  const model = {
+    playerHp: 30,
+    playerMaxHp: 30,
+    playerStamina: 12,
+    playerMaxStamina: 12,
+    enemyHp: 28,
+    enemyMaxHp: 28,
+    enemyIntent: intent,
+    turn: 1,
+    log: [{ turn: 0, text: `${drill.enemyName} squares up in ${drill.district}. ${intentTelegraph(intent)}.` }],
+  };
+  await client.query(
+    `INSERT INTO city_encounters
+       (id, owner_character_id, owner_generation, scenario_id, district, revision, status, model_json, completed_at)
+     VALUES ($1,$2,$3,$4,$5,1,'active',$6,NULL)`,
+    [id, ch.id, gen, drill.id, drill.district, JSON.stringify(model)],
+  );
+  const row = (await client.query('SELECT * FROM city_encounters WHERE id=$1', [id])).rows[0];
+  return { ok: true, encounter: formatEncounterRow(row) };
+}
+
+export async function actCityEncounter(client: PoolClientLike, ch: CharacterRecord, encounterId: DomainValue, body: DomainValue) {
+  const move = String(body?.move || '').trim();
+  if (!DRILL_MOVES.includes(move as typeof DRILL_MOVES[number])) {
+    throw new GameError('bad_move', 'Choose strike, guard, feint, negotiate, or retreat.');
+  }
+  const gen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const row = (await client.query(
+    'SELECT * FROM city_encounters WHERE id=$1 AND owner_character_id=$2 AND owner_generation=$3 FOR UPDATE',
+    [String(encounterId || ''), ch.id, gen],
+  )).rows[0];
+  if (!row || row.status !== 'active') throw new GameError('encounter_closed', 'That tactical drill is no longer active.');
+  const m = parseEncounterModel(row.model_json);
+  let pHp = m.playerHp;
+  let pStam = m.playerStamina;
+  let eHp = m.enemyHp;
+  const turn = m.turn;
+  const intent = m.enemyIntent;
+  const log = [...m.log];
+  let status = 'active';
+  let note = '';
+
+  if (move === 'retreat') {
+    status = 'retreated';
+    note = 'You stepped out of the drill cleanly. Core health and cash are untouched.';
+  } else if (move === 'feint') {
+    if (pStam < 3) throw new GameError('stamina', 'Feint requires 3 drill stamina — Guard to recover stamina.');
+    pStam -= 3;
+    const dmg = intent === 'guard_stance' ? 12 : 7;
+    const incoming = intent === 'heavy_swing' ? 6 : 3;
+    eHp = Math.max(0, eHp - dmg);
+    pHp = Math.max(0, pHp - incoming);
+    note = intent === 'guard_stance'
+      ? `Your feint cracked their guard for ${dmg} drill damage (took ${incoming}).`
+      : `Quick feint landed for ${dmg} drill damage (took ${incoming}).`;
+  } else if (move === 'guard') {
+    pStam = Math.min(m.playerMaxStamina, pStam + 4);
+    const counter = intent === 'heavy_swing' ? 9 : 3;
+    const incoming = intent === 'heavy_swing' ? 1 : 2;
+    eHp = Math.max(0, eHp - counter);
+    pHp = Math.max(0, pHp - incoming);
+    note = intent === 'heavy_swing'
+      ? `Clean parry off the heavy swing — countered for ${counter} drill damage and recovered stamina.`
+      : `Held guard (+4 stamina), chipped ${counter} drill damage (took ${incoming}).`;
+  } else if (move === 'negotiate') {
+    pStam = Math.min(m.playerMaxStamina, pStam + 2);
+    if (eHp <= 10) {
+      eHp = 0;
+      note = 'You talked them down once they were on the back foot — drill settled cleanly.';
+    } else {
+      const wear = 5;
+      const incoming = intent === 'guard_stance' ? 1 : 4;
+      eHp = Math.max(0, eHp - wear);
+      pHp = Math.max(0, pHp - incoming);
+      note = `Measured words wore down their resolve (−${wear} enemy composure, took ${incoming}).`;
+    }
+  } else {
+    pStam = Math.max(0, pStam - 2);
+    const dmg = intent === 'feint_jab' || intent === 'press_advantage' ? 10 : intent === 'guard_stance' ? 4 : 8;
+    const incoming = intent === 'heavy_swing' ? 8 : intent === 'guard_stance' ? 3 : 4;
+    eHp = Math.max(0, eHp - dmg);
+    pHp = Math.max(0, pHp - incoming);
+    note = intent === 'guard_stance'
+      ? `Struck into their guard for ${dmg} drill damage (took ${incoming}).`
+      : `Solid strike landed for ${dmg} drill damage (took ${incoming}).`;
+  }
+
+  if (status === 'active') {
+    if (eHp <= 0) {
+      status = 'won';
+      note += ' Drill won — district intel record filed.';
+    } else if (pHp <= 0) {
+      status = 'lost';
+      note += ' Drill ended — shake it off and retry anytime (core health unchanged).';
+    }
+  }
+
+  const nextTurn = turn + 1;
+  const nextIntent = nextDrillIntent(String(row.scenario_id), nextTurn);
+  log.push({ turn, move, intent, text: note });
+  const nextModel = {
+    playerHp: pHp,
+    playerMaxHp: m.playerMaxHp,
+    playerStamina: pStam,
+    playerMaxStamina: m.playerMaxStamina,
+    enemyHp: eHp,
+    enemyMaxHp: m.enemyMaxHp,
+    enemyIntent: nextIntent,
+    turn: nextTurn,
+    log: log.slice(-10),
+  };
+
+  await client.query(
+    `UPDATE city_encounters
+        SET revision=revision+1, status=$2, model_json=$3, completed_at=CASE WHEN $2='active' THEN NULL ELSE now() END
+      WHERE id=$1`,
+    [row.id, status, JSON.stringify(nextModel)],
+  );
+
+  if (status === 'won') {
+    await client.query(
+      'INSERT INTO city_intel_claims (account_id, source_id) VALUES ($1, $2) ON CONFLICT (account_id, source_id) DO NOTHING',
+      [String(ch.account_id), `drill:${row.scenario_id}`],
+    );
+    await grantDistrictResidentFavor(client, ch, row.district);
+  }
+
+  const updated = (await client.query('SELECT * FROM city_encounters WHERE id=$1', [row.id])).rows[0];
+  return { ok: true, encounter: formatEncounterRow(updated) };
+}
+
+async function listDistrictContacts(db: Queryable, ch: CharacterRecord) {
+  const liveNpcs = (await db.query(
+    'SELECT id, name, loc, generation FROM characters WHERE alive AND is_npc AND loc=$1 ORDER BY id LIMIT 6',
+    [ch.loc],
+  )).rows;
+  const favorRows = (await db.query(
+    'SELECT npc_character_id, favor FROM city_npc_favors WHERE owner_character_id=$1 AND owner_generation=$2',
+    [ch.id, Math.max(1, Math.floor(Number(ch.generation || 1)))],
+  )).rows;
+  const favorMap = new Map(favorRows.map((r: DomainValue) => [String(r.npc_character_id), Number(r.favor || 0)]));
+  const contacts = DISTRICT_CONTACTS.map((c) => {
+    const localLive = liveNpcs.find((n: DomainValue) => n.loc === c.district);
+    const favor = localLive ? (favorMap.get(String(localLive.id)) || 0) : 0;
+    return {
+      id: c.id,
+      name: c.name,
+      role: c.role,
+      district: c.district,
+      graphRef: c.graphId,
+      favor,
+      inDistrict: ch.loc === c.district,
+    };
+  });
+  return contacts;
+}
+
+export async function cityNpcGraphDetail(db: Queryable, accountId: DomainValue, ch: CharacterRecord, npcId: DomainValue, graphRef: DomainValue) {
+  const idStr = String(npcId || '').trim();
+  const refStr = String(graphRef || '').trim();
+  const contact = DISTRICT_CONTACTS.find((c) => c.id === idStr);
+  let npc: DomainValue = contact ? { id: contact.id, name: contact.name, role: contact.role, district: contact.district } : null;
+  if (!npc) {
+    const live = (await db.query('SELECT id, name, loc, generation FROM characters WHERE id=$1 AND alive AND is_npc', [idStr])).rows[0];
+    if (!live) throw new GameError('no_npc', 'That district contact could not be found.');
+    npc = { id: live.id, name: live.name, role: 'District Resident', district: live.loc };
+  }
+  const graph = resolveMysteryGraph(refStr);
+  if (!graph) throw new GameError('mystery_graph', 'No such district case file.');
+  const existing = (await db.query(
+    `SELECT id, status FROM mystery_instances
+      WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4`,
+    [ch.id, accountId, graph.id, graph.version],
+  )).rows[0] || null;
+  const projection = existing ? await loadMysteryProjection(db, accountId, ch, graph.id) : null;
+  const startBlocked: DomainValue[] = [];
+  if (ch.loc !== npc.district) startBlocked.push({ code: 'location', required: npc.district });
+  return {
+    npc,
+    graph: { id: graph.id, version: graph.version, title: graph.title, description: graph.description },
+    started: Boolean(existing && existing.status !== 'canceled'),
+    projection,
+    actions: !existing || existing.status === 'canceled'
+      ? [issuedAction(`start:${graph.id}`, `Open ${graph.title}`, `/v1/worldgraph/mysteries/${seg(graph.id)}/start`, {}, startBlocked, 'Opens this district case file in your journal.')]
+      : (projection?.actions || []),
+  };
+}
+
+export async function listCityHomes(db: Queryable, ch: CharacterRecord, rawDistrict?: DomainValue) {
+  const district = typeof rawDistrict === 'string' && rawDistrict.trim() ? rawDistrict.trim().toLowerCase() : String(ch.loc || 'docks');
+  const rows = (await db.query(
+    `SELECT sd.name, sd.name_lc, sd.district, sd.account_id, sd.home_authority_token,
+            (r.home_key IS NOT NULL) AS activated,
+            (SELECT c.name FROM characters c WHERE c.account_id=sd.account_id AND c.alive LIMIT 1) AS owner_name
+       FROM street_deeds sd
+       LEFT JOIN city_home_rooms r ON r.home_key = sd.name_lc AND r.authority_token = sd.home_authority_token
+      WHERE sd.onchain_token_id IS NULL AND (sd.district = $1 OR sd.account_id = $2)
+      ORDER BY (sd.account_id = $2) DESC, sd.claimed_at ASC
+      LIMIT 40`,
+    [district, ch.account_id],
+  )).rows;
+  const homes = rows.map((r: DomainValue) => ({
+    key: r.name_lc,
+    name: r.name,
+    district: r.district,
+    activated: Boolean(r.activated),
+    mine: r.account_id === ch.account_id,
+    ownerName: r.owner_name || 'Deed Holder',
+  }));
+  const myHome = homes.find((h: DomainValue) => h.mine) || null;
+  return { district, myHome, homes: homes.filter((h: DomainValue) => h.district === district || h.mine), total: homes.length };
+}
+
+export async function getHomeInvitations(db: Queryable, ch: CharacterRecord) {
+  const ownDeed = (await db.query(
+    'SELECT name_lc, home_authority_token FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1',
+    [ch.account_id],
+  )).rows[0] || null;
+  const incoming = (await db.query(
+    `SELECT i.*, sd.name AS street_name, sd.district,
+            (SELECT c.name FROM characters c WHERE c.account_id=i.owner_account_id AND c.alive LIMIT 1) AS host_name
+       FROM city_home_invitations i
+       JOIN street_deeds sd ON sd.name_lc = i.home_key AND sd.home_authority_token = i.authority_token AND sd.onchain_token_id IS NULL
+      WHERE i.guest_account_id=$1
+      ORDER BY i.created_at DESC LIMIT 20`,
+    [ch.account_id],
+  )).rows;
+  const outgoing = ownDeed?.home_authority_token
+    ? (await db.query(
+        `SELECT * FROM city_home_invitations
+          WHERE owner_account_id=$1 AND home_key=$2 AND authority_token=$3
+          ORDER BY created_at DESC LIMIT 20`,
+        [ch.account_id, ownDeed.name_lc, ownDeed.home_authority_token],
+      )).rows
+    : [];
+  return {
+    myHomeKey: ownDeed?.name_lc || null,
+    incoming: incoming.map((r: DomainValue) => ({
+      id: r.id,
+      homeKey: r.home_key,
+      streetName: r.street_name,
+      district: r.district,
+      hostName: r.host_name || 'Deed Holder',
+      status: r.status,
+      createdAt: new Date(r.created_at).toISOString(),
+    })),
+    outgoing: outgoing.map((r: DomainValue) => ({
+      id: r.id,
+      homeKey: r.home_key,
+      guestCharacterId: r.guest_character_id,
+      guestName: r.guest_name,
+      status: r.status,
+      createdAt: new Date(r.created_at).toISOString(),
+    })),
+  };
+}
+
+export async function createHomeInvitation(client: PoolClientLike, ch: CharacterRecord, body: DomainValue) {
+  const deed = (await client.query(
+    'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+    [ch.account_id],
+  )).rows[0];
+  if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
+  if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior before inviting guests.');
+  const targetId = String(body?.guestCharacterId || '').trim();
+  const targetName = String(body?.guestName || '').trim();
+  if (!targetId && !targetName) throw new GameError('bad_guest', 'Choose a living street player to invite.');
+  const guest = targetId
+    ? (await client.query('SELECT id, account_id, name FROM characters WHERE id=$1 AND alive', [targetId])).rows[0]
+    : (await client.query('SELECT id, account_id, name FROM characters WHERE LOWER(name)=LOWER($1) AND alive LIMIT 1', [targetName])).rows[0];
+  if (!guest) throw new GameError('no_target', 'No living player with that name was found.');
+  if (guest.account_id === ch.account_id) throw new GameError('self_invite', 'You already own this deed room.');
+  const existing = (await client.query(
+    `SELECT id, status FROM city_home_invitations
+      WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND status IN ('pending','accepted')
+      LIMIT 1`,
+    [deed.name_lc, deed.home_authority_token, guest.account_id],
+  )).rows[0];
+  if (existing) return { ok: true, id: existing.id, status: existing.status, guestName: guest.name };
+  const id = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO city_home_invitations
+       (id, home_key, authority_token, owner_account_id, guest_account_id, guest_character_id, guest_name, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'pending')`,
+    [id, deed.name_lc, deed.home_authority_token, ch.account_id, guest.account_id, guest.id, guest.name],
+  );
+  return { ok: true, id, homeKey: deed.name_lc, guestCharacterId: guest.id, guestName: guest.name, status: 'pending' };
+}
+
+export async function respondHomeInvitation(client: PoolClientLike, ch: CharacterRecord, invitationId: DomainValue, body: DomainValue) {
+  const inv = (await client.query(
+    'SELECT * FROM city_home_invitations WHERE id=$1 FOR UPDATE',
+    [String(invitationId || '')],
+  )).rows[0];
+  if (!inv) throw new GameError('no_invitation', 'That home invitation does not exist.');
+  const isOwner = inv.owner_account_id === ch.account_id;
+  const isGuest = inv.guest_account_id === ch.account_id;
+  if (!isOwner && !isGuest) throw new GameError('forbidden', 'You cannot modify that home invitation.');
+  let nextStatus = inv.status;
+  if (isOwner && body?.revoke) {
+    nextStatus = 'revoked';
+  } else if (isGuest && typeof body?.accept === 'boolean') {
+    if (inv.status !== 'pending' && inv.status !== 'accepted') throw new GameError('invitation_closed', 'That invitation is already closed.');
+    nextStatus = body.accept ? 'accepted' : 'declined';
+  } else {
+    throw new GameError('bad_action', 'Specify accept: true/false (guest) or revoke: true (owner).');
+  }
+  await client.query('UPDATE city_home_invitations SET status=$2, updated_at=now() WHERE id=$1', [inv.id, nextStatus]);
+  return { ok: true, id: inv.id, status: nextStatus };
+}
+
+export async function getHomeRecovery(db: Queryable, ch: CharacterRecord) {
+  const archived = (await db.query(
+    `SELECT id, template_id, state, owner_scope, created_at
+       FROM item_instances
+      WHERE owner_scope='account' AND owner_id=$1 AND state <> 'active'
+      ORDER BY created_at DESC LIMIT 30`,
+    [ch.account_id],
+  )).rows;
+  const canceledMysteries = (await db.query(
+    `SELECT id, graph_id, status, canceled_at
+       FROM mystery_instances
+      WHERE authority_account_id=$1 AND status='canceled'
+      ORDER BY canceled_at DESC LIMIT 10`,
+    [ch.account_id],
+  )).rows;
+  return {
+    items: archived.map((r: DomainValue) => ({
+      id: r.id,
+      templateId: r.template_id,
+      title: ITEM_TEMPLATES[r.template_id]?.title || r.template_id,
+      state: r.state,
+      createdAt: new Date(r.created_at).toISOString(),
+    })),
+    recoverableCases: canceledMysteries.map((m: DomainValue) => ({
+      instanceId: m.id,
+      graphId: m.graph_id,
+      title: MYSTERY_GRAPHS[m.graph_id]?.title || m.graph_id,
+      canceledAt: m.canceled_at ? new Date(m.canceled_at).toISOString() : null,
+    })),
+    archivedCount: archived.length,
+    message: archived.length
+      ? `${archived.length} archived custody record(s) found for your account.`
+      : 'No archived room items require custody recovery.',
+  };
+}
+
+export async function getHomeActivityHistory(db: Queryable, ch: CharacterRecord) {
+  const hosted = (await db.query(
+    `SELECT id, home_key, puzzle_id, status, close_reason, created_at, closed_at
+       FROM city_home_activities
+      WHERE host_account_id=$1
+      ORDER BY created_at DESC LIMIT 20`,
+    [ch.account_id],
+  )).rows;
+  const solved = (await db.query(
+    `SELECT c.activity_id, c.completed_at, a.home_key, a.puzzle_id, sd.name AS street_name, sd.district
+       FROM city_home_activity_completions c
+       JOIN city_home_activities a ON a.id = c.activity_id
+       LEFT JOIN street_deeds sd ON sd.name_lc = a.home_key
+      WHERE c.character_id=$1
+      ORDER BY c.completed_at DESC LIMIT 20`,
+    [ch.id],
+  )).rows;
+  return {
+    hosted: hosted.map((r: DomainValue) => ({
+      id: r.id,
+      homeKey: r.home_key,
+      puzzleId: r.puzzle_id,
+      status: r.status,
+      closeReason: r.close_reason || null,
+      createdAt: new Date(r.created_at).toISOString(),
+      closedAt: r.closed_at ? new Date(r.closed_at).toISOString() : null,
+    })),
+    solved: solved.map((r: DomainValue) => ({
+      activityId: r.activity_id,
+      homeKey: r.home_key,
+      streetName: r.street_name || r.home_key,
+      district: r.district || null,
+      puzzleId: r.puzzle_id,
+      completedAt: new Date(r.completed_at).toISOString(),
+    })),
   };
 }

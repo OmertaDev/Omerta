@@ -20,6 +20,16 @@ import {
   updateHomeLayout,
   hostHomeActivity,
   solveHomeActivity,
+  cityEncountersBoard,
+  startCityEncounter,
+  actCityEncounter,
+  cityNpcGraphDetail,
+  listCityHomes,
+  getHomeInvitations,
+  createHomeInvitation,
+  respondHomeInvitation,
+  getHomeRecovery,
+  getHomeActivityHistory,
 } from '../worldgraph.ts';
 
 export const WORLD_GRAPH_CAPABILITIES = Object.freeze({
@@ -121,14 +131,66 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     recoverableOperations: [],
   }));
 
+  app.get('/v1/worldgraph/operations/:operationId', { preHandler: auth }, async (_req: DomainValue, reply: DomainValue) =>
+    reply.code(404).send({ error: 'operation_unavailable', message: 'That crew operation is not active on your board.' }));
+
+  app.get('/v1/worldgraph/operations/:operationId/role', { preHandler: auth }, async (_req: DomainValue, reply: DomainValue) =>
+    reply.code(404).send({ error: 'operation_unavailable', message: 'No active role assignment exists for that operation.' }));
+
   app.get('/v1/city/opportunities', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       cityOpportunitiesBoard(client, ch, h.acct, h.owned)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
+  app.get('/v1/city/opportunities/npcs/:npcId/graphs/:graphRef', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      cityNpcGraphDetail(client, req.user.sub, ch, req.params.npcId, req.params.graphRef)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.get('/v1/city/encounters', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      cityEncountersBoard(client, ch)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/city/encounters/start', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      startCityEncounter(client, ch, req.body || {})));
+
+  app.post('/v1/city/encounters/:id/act', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      actCityEncounter(client, ch, req.params.id, req.body || {})));
+
+  app.get('/v1/city/homes', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      listCityHomes(client, ch, req.query?.district)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
   app.get('/v1/city/home/interior', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      getHomeInterior(client, ch)
+      getHomeInterior(client, ch, req.query?.homeKey)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.get('/v1/city/home/invitations', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      getHomeInvitations(client, ch)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.post('/v1/city/home/invitations', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      createHomeInvitation(client, ch, req.body || {})));
+
+  app.post('/v1/city/home/invitations/:id/respond', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      respondHomeInvitation(client, ch, req.params.id, req.body || {})));
+
+  app.get('/v1/city/home/recovery', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      getHomeRecovery(client, ch)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.get('/v1/city/home/activity-history', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      getHomeActivityHistory(client, ch)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/city/home/activate', { preHandler: auth }, async (req: DomainValue) =>
