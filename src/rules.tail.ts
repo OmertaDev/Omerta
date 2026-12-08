@@ -2604,12 +2604,16 @@ export const PRIME_TIME = {
   SIEGE_NEED: 3,               // fighters needed to crack it → target = SIEGE_NEED × SIEGE_STRIKE
   SIEGE_CASH: 3000,            // value: the spoils each fighter takes on a WON siege (bounded, once/night)
   SIEGE_TITLE: 'Stormed the Gates',   // honor: the badge for cracking it
+  // Curated global overlap peak UTC hours (Americas evening, APAC/EU overlap, EU/Americas overlap)
+  // so small/medium playerbases reliably overlap instead of drawing dead 04:00-11:00 UTC desert hours.
+  PEAK_HOURS_UTC: [0, 1, 2, 13, 14, 18, 19, 20, 21, 22, 23],
 };
 export const primeTimeOf = (day = dayOf()) => {
   const M = PRIME_TIME.MECHANICS;
   const mech = process.env.PRIME_TIME_MECH || M[Math.floor(hash01(`pt:mech:${day}:${MARKET_SEED}`) * M.length)];
   const mode = process.env.PRIME_TIME_MODE || (hash01(`pt:mode:${day}:${MARKET_SEED}`) < 0.5 ? 'value' : 'honor');
-  const hour = Math.floor(hash01(`pt:hour:${day}:${MARKET_SEED}`) * 24);
+  const peakHours = PRIME_TIME.PEAK_HOURS_UTC;
+  const hour = peakHours[Math.floor(hash01(`pt:hour:${day}:${MARKET_SEED}`) * peakHours.length)];
   const title = PRIME_TIME.TITLES[Math.floor(hash01(`pt:title:${day}:${MARKET_SEED}`) * PRIME_TIME.TITLES.length)];
   return { day, mechanic: mech, mode, hour, title };
 };

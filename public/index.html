@@ -11626,7 +11626,7 @@ async function renderStart() {
       </div>`;
     })() : '';
     const eligibleStartBoosts = boostList.filter((b) => b.eligible);
-    const rookieBoostSpotlight = (lvlNow <= 10 && eligibleStartBoosts.length) ? `
+    const rookieBoostSpotlight = (sw.enabled && lvlNow >= 2 && lvlNow <= 10 && eligibleStartBoosts.length) ? `
       <div class="card" style="border-color:var(--neon);margin-bottom:12px">
         <span class="t" style="color:var(--neon)">🚀 INSTANT OVERDRIVE — SHARE ON X</span>
         <span class="chip good">Instant nerve + half cooldowns</span>
@@ -12422,7 +12422,7 @@ async function renderStart() {
       <span class="t">📡 Street Counter-Surveillance</span> ${mh.tailDetection ? `<span class="chip good">LIVE (${(mh.sources || []).join(', ')})</span>` : '<span class="chip">BLIND</span>'}
       <div class="d">${mh.tailDetection ? 'No hunters currently locked onto your trail. Evade ($' + fmt(mh.evadeCost || 10000) + ') and Decoy ($' + fmt(mh.decoyCost || 15000) + ') unlock automatically if a tail starts.' : esc(mh.hint || 'Raise cunning to 25+, tap The Wire, or earn Favor 3 locally to spot incoming tails.')}</div>
       <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
-        <button class="act" id="st-post-recon"${groundOff('Posting a recon retainer')}>🤖 post $5,000 AI Recon Retainer (2h Inside Tip)</button>
+        ${(lvl >= 3 || (Number(me?.cash || 0) + Number(me?.bank || 0)) >= 5000) ? `<button class="act" id="st-post-recon"${groundOff('Posting a recon retainer')}>🤖 post $5,000 AI Recon Retainer (2h Inside Tip)</button>` : ''}
         ${!me?.willBusinessKind ? '<button class="act" id="st-seal-trust">📜 seal free Bloodline Trust Will</button>' : ''}
       </div>
     </div>` : '';
@@ -12452,7 +12452,7 @@ async function renderStart() {
       buzz: `Running the streets in OMERTÀ — a noir mob RPG with live turf and rackets. Join my crew. @${stShareHandle}`,
       brag: `Just scored a milestone win in OMERTÀ — come take the city. @${stShareHandle}`,
     };
-    const streetsOverdriveCard = `<div class="card" id="st-overdrive-card" style="margin-top:8px;border-color:var(--neon)">
+    const streetsOverdriveCard = (rules?.share?.rewardsLive !== false && lvl >= 2) ? `<div class="card" id="st-overdrive-card" style="margin-top:8px;border-color:var(--neon)">
       <span class="t" style="color:var(--neon)">🚀 Street Overdrive — Share on X for Instant Power-Up</span>
       <div class="d">Share a fresh X post tagging <b>@${esc(stShareHandle)}</b> with your referral link, then paste the post link to trigger instant cooldown halving, respect/cash multipliers, and nerve refills.</div>
       <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px;align-items:center">
@@ -12465,7 +12465,7 @@ async function renderStart() {
         <input id="st-boost-proof" value="${esc(stBoostDraft)}" placeholder="paste your X post link" style="flex:1;min-width:160px">
         <button type="button" class="act prime" id="st-boost-claim">activate overdrive</button>
       </div>
-    </div>`;
+    </div>` : '';
     const nearbyHere = stRoster.filter((s) => s.nearby).sort((a, b) => Number(Boolean(a.npc)) - Number(Boolean(b.npc)) || Number(Boolean(b.name)) - Number(Boolean(a.name))).slice(0, 8);
     const onYourBlockCard = nearbyHere.length ? `<div class="card" style="margin-top:8px;border-color:var(--neon)">
       <span class="t">👥 On Your Block (${esc(me?.loc || 'here')})</span> <span class="chip good">${nearbyHere.length} nearby</span>

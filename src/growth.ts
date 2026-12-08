@@ -341,73 +341,121 @@ const CHECKS: DomainValue = {
 };
 
 export async function funnelStats(pool: DbPool) {
-  const one = async (q: DomainValue, p: DomainValue = []) => Number((await pool.query(q, p)).rows[0].n);
+  const [
+    charRow,
+    gangMemberRow,
+    apRow,
+    refRow,
+    lateClaimsRow,
+    fwRows,
+    shRows,
+    shSharersRow,
+    careerRows,
+    careerCashRow,
+    scRows,
+  ] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total,
+              COUNT(*) FILTER (WHERE alive) AS alive,
+              COUNT(*) FILTER (WHERE NOT alive) AS dead,
+              COUNT(*) FILTER (WHERE alive AND respect < 64) AS lvl_1_4,
+              COUNT(*) FILTER (WHERE alive AND respect >= 64 AND respect < 324) AS lvl_5_9,
+              COUNT(*) FILTER (WHERE alive AND respect >= 324 AND respect < 1444) AS lvl_10_19,
+              COUNT(*) FILTER (WHERE alive AND respect >= 1444) AS lvl_20_plus,
+              COUNT(*) FILTER (WHERE alive AND lc_crime > 0) AS pulled_a_job,
+              COUNT(*) FILTER (WHERE alive AND path IS NOT NULL) AS declared_path
+         FROM characters
+        WHERE NOT is_npc`,
+    ),
+    pool.query('SELECT COUNT(DISTINCT character_id) AS n FROM gang_members'),
+    pool.query(
+      `SELECT COUNT(*) FILTER (WHERE NOT npc_flag) AS accounts,
+              COUNT(*) FILTER (WHERE wallet_address IS NOT NULL) AS linked_wallet,
+              COUNT(*) FILTER (WHERE referred_by IS NOT NULL AND NOT npc_flag) AS referred,
+              COUNT(*) FILTER (WHERE referral_same_ip_hold IS TRUE AND NOT npc_flag) AS held,
+              COUNT(*) FILTER (WHERE ref_spark AND referral_same_ip_hold IS NOT TRUE AND NOT npc_flag) AS sparked,
+              COUNT(*) FILTER (WHERE ref_paid AND referral_same_ip_hold IS NOT TRUE AND NOT npc_flag) AS qualified
+         FROM account_persistent`,
+    ),
+    pool.query(
+      `SELECT COUNT(*) AS total_recruits,
+              COUNT(DISTINCT r.recruiter_account) FILTER (WHERE NOT recruiter.npc_flag) AS recruiters,
+              COUNT(DISTINCT r.recruiter_account) FILTER (
+                WHERE NOT recruiter.npc_flag
+                  AND recruiter.referred_by IS NOT NULL
+                  AND recruiter.referral_same_ip_hold IS NOT TRUE
+              ) AS re_referred
+         FROM referrals r
+         JOIN account_persistent a ON a.account_id = r.recruit_account
+         LEFT JOIN account_persistent recruiter ON recruiter.account_id = r.recruiter_account
+        WHERE r.qualified_at IS NOT NULL
+          AND a.referral_same_ip_hold IS NOT TRUE
+          AND NOT a.npc_flag`,
+    ),
+    pool.query("SELECT COUNT(*) AS n FROM telemetry WHERE event='referral_claim_late'"),
+    pool.query("SELECT props FROM telemetry WHERE event='first_week_step' ORDER BY at DESC LIMIT 50000"),
+    pool.query("SELECT props FROM telemetry WHERE event='broadcast_share' ORDER BY at DESC LIMIT 50000"),
+    pool.query("SELECT COUNT(DISTINCT account_id) AS n FROM telemetry WHERE event='broadcast_share'"),
+    pool.query('SELECT account_id, task_id FROM career_claims'),
+    pool.query("SELECT COALESCE(SUM(amount),0) AS n FROM transactions WHERE reason LIKE 'career:%'"),
+    pool.query("SELECT account_id, props FROM telemetry WHERE event='screen_open' ORDER BY at DESC LIMIT 50000"),
+  ]);
+
+  const cr = charRow.rows[0] || {};
+  const ar = apRow.rows[0] || {};
+  const rr = refRow.rows[0] || {};
   const characters = {
-    total: await one('SELECT COUNT(*) n FROM characters WHERE NOT is_npc'),
-    alive: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc'),
-    dead: await one('SELECT COUNT(*) n FROM characters WHERE NOT alive AND NOT is_npc'),
+    total: Number(cr.total || 0),
+    alive: Number(cr.alive || 0),
+    dead: Number(cr.dead || 0),
   };
-  const levels = { // alive, by respect band
-    lvl_1_4: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND respect < 64'),
-    lvl_5_9: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND respect >= 64 AND respect < 324'),
-    lvl_10_19: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND respect >= 324 AND respect < 1444'),
-    lvl_20_plus: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND respect >= 1444'),
+  const levels = {
+    lvl_1_4: Number(cr.lvl_1_4 || 0),
+    lvl_5_9: Number(cr.lvl_5_9 || 0),
+    lvl_10_19: Number(cr.lvl_10_19 || 0),
+    lvl_20_plus: Number(cr.lvl_20_plus || 0),
   };
   const progression = {
-    pulled_a_job: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND lc_crime > 0'),
-    declared_path: await one('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc AND path IS NOT NULL'),
-    in_a_family: await one('SELECT COUNT(DISTINCT character_id) n FROM gang_members'),
-    linked_wallet: await one('SELECT COUNT(*) n FROM account_persistent WHERE wallet_address IS NOT NULL'),
+    pulled_a_job: Number(cr.pulled_a_job || 0),
+    declared_path: Number(cr.declared_path || 0),
+    in_a_family: Number(gangMemberRow.rows[0]?.n || 0),
+    linked_wallet: Number(ar.linked_wallet || 0),
   };
   const firstWeek: DomainRow = {};
   let capstone = 0;
   for (const t of ONBOARD_TASKS) firstWeek[t.id] = 0;
-  const fw = (await pool.query("SELECT props FROM telemetry WHERE event='first_week_step'")).rows;
-  for (const r of fw) {
+  for (const r of fwRows.rows) {
     const p = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
     if (p.task && firstWeek[p.task] !== undefined) firstWeek[p.task]++;
     if (p.capstone) capstone++;
   }
-  const accounts = await one('SELECT COUNT(*) n FROM account_persistent WHERE NOT npc_flag');
+  const accounts = Number(ar.accounts || 0);
   const referral: DomainValue = {
     accounts,
-    referred: await one('SELECT COUNT(*) n FROM account_persistent WHERE referred_by IS NOT NULL AND NOT npc_flag'), // came in on a code
-    held: await one('SELECT COUNT(*) n FROM account_persistent WHERE referral_same_ip_hold IS TRUE AND NOT npc_flag'), // shared-origin edges held from value
-    sparked: await one('SELECT COUNT(*) n FROM account_persistent WHERE ref_spark AND referral_same_ip_hold IS NOT TRUE AND NOT npc_flag'), // eligible early gate
-    qualified: await one('SELECT COUNT(*) n FROM account_persistent WHERE ref_paid AND referral_same_ip_hold IS NOT TRUE AND NOT npc_flag'), // eligible full gate
-    recruiters: await one(`SELECT COUNT(DISTINCT r.recruiter_account) n FROM referrals r
-      JOIN account_persistent a ON a.account_id=r.recruit_account
-      JOIN account_persistent recruiter ON recruiter.account_id=r.recruiter_account
-      WHERE r.qualified_at IS NOT NULL AND a.referral_same_ip_hold IS NOT TRUE
-        AND NOT a.npc_flag AND NOT recruiter.npc_flag`),
-    totalRecruits: await one(`SELECT COUNT(*) n FROM referrals r
-      JOIN account_persistent a ON a.account_id=r.recruit_account
-      WHERE r.qualified_at IS NOT NULL AND a.referral_same_ip_hold IS NOT TRUE AND NOT a.npc_flag`),
-    reReferred: await one(`SELECT COUNT(DISTINCT r.recruiter_account) n FROM referrals r
-      JOIN account_persistent a ON a.account_id=r.recruit_account
-      JOIN account_persistent recruiter ON recruiter.account_id=r.recruiter_account
-      WHERE r.qualified_at IS NOT NULL AND a.referral_same_ip_hold IS NOT TRUE
-        AND recruiter.referred_by IS NOT NULL
-        AND recruiter.referral_same_ip_hold IS NOT TRUE
-        AND NOT a.npc_flag AND NOT recruiter.npc_flag`), // an eligible recruit who then recruited (viral depth)
-    lateClaims: await one("SELECT COUNT(*) n FROM telemetry WHERE event='referral_claim_late'"),
+    referred: Number(ar.referred || 0),
+    held: Number(ar.held || 0),
+    sparked: Number(ar.sparked || 0),
+    qualified: Number(ar.qualified || 0),
+    recruiters: Number(rr.recruiters || 0),
+    totalRecruits: Number(rr.total_recruits || 0),
+    reReferred: Number(rr.re_referred || 0),
+    lateClaims: Number(lateClaimsRow.rows[0]?.n || 0),
   };
   referral.kFactor = accounts ? Math.round((referral.totalRecruits / accounts) * 100) / 100 : 0;
   referral.sparkToQualified = referral.sparked ? Math.round((referral.qualified / referral.sparked) * 100) / 100 : 0;
   const broadcast: DomainValue = { shares: 0, byKind: {} };
-  const sh = (await pool.query("SELECT props FROM telemetry WHERE event='broadcast_share'")).rows;
-  for (const r of sh) {
+  for (const r of shRows.rows) {
     const p = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
     broadcast.shares++;
     const k = p.kind || 'dossier';
     broadcast.byKind[k] = (broadcast.byKind[k] || 0) + 1;
   }
-  broadcast.sharers = await one("SELECT COUNT(DISTINCT account_id) n FROM telemetry WHERE event='broadcast_share'");
+  broadcast.sharers = Number(shSharersRow.rows[0]?.n || 0);
   broadcast.referredPerShare = broadcast.shares ? Math.round((referral.referred / broadcast.shares) * 100) / 100 : 0;
   const career: DomainValue = { started: 0, reached: {}, completed: {}, tasks: {}, cashPaid: 0 };
   for (const t of CAREER.TIERS) { career.reached[t.id] = 0; career.completed[t.id] = 0; for (const k of t.tasks) career.tasks[k.id] = 0; }
   const byAccount = new Map<DomainValue, DomainValue>();
-  for (const r of (await pool.query('SELECT account_id, task_id FROM career_claims')).rows) {
+  for (const r of careerRows.rows) {
     if (career.tasks[r.task_id] !== undefined) career.tasks[r.task_id]++;
     if (!byAccount.has(r.account_id)) byAccount.set(r.account_id, new Set());
     byAccount.get(r.account_id).add(r.task_id);
@@ -422,10 +470,10 @@ export async function funnelStats(pool: DbPool) {
       prevDone = done;
     }
   }
-  career.cashPaid = Number((await pool.query("SELECT COALESCE(SUM(amount),0) n FROM transactions WHERE reason LIKE 'career:%'")).rows[0].n);
+  career.cashPaid = Number(careerCashRow.rows[0]?.n || 0);
   const screens: DomainValue = { reporters: 0, opens: {} };
   const byScreenAccount = new Map<DomainValue, DomainValue>();
-  const sc = (await pool.query("SELECT account_id, props FROM telemetry WHERE event='screen_open'")).rows;
+  const sc = scRows.rows;
   for (const r of sc) {
     const p = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
     if (!Array.isArray(p.screens)) continue;
