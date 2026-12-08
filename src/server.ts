@@ -170,7 +170,7 @@ import { arenaBoard, cityBlotterBoard } from './arena.ts';
 import { agentTurn } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic, bulletinBoard, claimBulletin } from './bulletin.ts';
-import { rateLimitsEnabled, initRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
+import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
 import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          levelOf, GOODS, DRUGS, DISTRICTS, CONSTANTS, sealOf, CRIMES, GUNS, VESTS, CARS, KITCHENS, CONSUMABLES, TRADE_RANKS, M3, M4, M8, PATHS,
@@ -285,10 +285,12 @@ export async function buildServer() {
           : 'Content-Security-Policy-Report-Only';
         const imgSrc = mediaOrigin ? `img-src 'self' ${mediaOrigin} data: blob:;` : "img-src 'self' data: blob:;";
         const mediaSrc = mediaOrigin ? `media-src 'self' ${mediaOrigin};` : "media-src 'self';";
+        const fontSrc = mediaOrigin ? `font-src 'self' ${mediaOrigin};` : "font-src 'self';";
+        const connectOrigin = mediaOrigin ? ` ${mediaOrigin}` : '';
         reply.header(cspHeader,
           "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; "
           + "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-          + `${imgSrc} ${mediaSrc} font-src 'self'; connect-src 'self' https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; `
+          + `${imgSrc} ${mediaSrc} ${fontSrc} connect-src 'self'${connectOrigin} https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; `
           + "manifest-src 'self'; worker-src 'self' blob:; report-uri /v1/csp-report");
       }
     } else if (ct.startsWith('image/svg')) {
@@ -610,6 +612,9 @@ export async function buildServer() {
   const maybeRedirectMedia = (req: DomainValue, reply: DomainValue, file: DomainValue) => {
     if (!mediaBaseUrl) return null;
     if (!safeMediaFile(file)) return reply.code(404).send({ error: 'not_found' });
+    const name = String(file || '').toLowerCase();
+    // Keep same-origin fonts and JSON manifests local so CORS/fetch and font-src never fail across CDN redirects.
+    if (name.endsWith('.woff2') || name.endsWith('.woff') || name.endsWith('.json')) return null;
     const pathname = String(req.url || '').split('?')[0];
     return reply.code(302)
       .header('cache-control', 'public, max-age=3600')
@@ -1021,7 +1026,8 @@ export async function buildServer() {
       const limited = await checkRateLimit({ accountId: req.user.sub, agent: true, path: routeUrl,
         capoRecruits: effectiveCapoRecruits(a.capo_recruits, a.capo_recruits_at),
         turnObservation: routeUrl === '/v1/agent/turn',
-        crimeChallenge: routeUrl === '/v1/crimes/:id/challenge' });
+        crimeChallenge: routeUrl === '/v1/crimes/:id/challenge',
+        agentRead: true });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
@@ -1051,7 +1057,7 @@ export async function buildServer() {
     }
     if (rateLimitsEnabled()) {
       const limited = isRead
-        ? await checkReadLimit({ ip: 'mod-read:' + req.clientIp })
+        ? await checkReadLimit({ accountId: 'mod-read:' + req.clientIp })
         : await checkAuthRateLimit({ ip: 'mod-write:' + req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
@@ -1071,7 +1077,8 @@ export async function buildServer() {
   });
   registerSiteAnalytics(app, { pool, modAuth, baseUrl });
   app.get('/v1/mod/actions', { preHandler: modAuth }, async (req: DomainValue) => {
-    const n = Math.min(200, Math.max(1, Number(req.query?.limit) || 100));
+    const rawLimit = Number(req.query?.limit);
+    const n = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 100));
     const [rows, recentBans] = await Promise.all([
       pool.query('SELECT id, at, ip, method, path FROM mod_actions ORDER BY at DESC LIMIT $1', [n]),
       pool.query('SELECT account_id, kind, reason, by_mod, created_at FROM bans ORDER BY created_at DESC LIMIT $1', [Math.min(50, n)]),
@@ -1079,12 +1086,21 @@ export async function buildServer() {
     return { actions: rows.rows, recentBans: recentBans.rows };
   });
 
-  // ── the live intel-feed socket registry ────────────────────────────────────────────────────────
+  // ── the live intel-feed socket & SSE registries ────────────────────────────────────────────────
   const wsClients = new Map<DomainValue, DomainValue>(); // accountId -> Set<socket>
   const wsCoverage = new Map<DomainValue, DomainValue>(); // accountId -> { accountId, characterId, loc, gangId, agent, npc }
+  const agentSseStreams = new Map<string, Set<() => void>>(); // accountId -> Set<closeFn>
+  const blotterSseStreams = new Set<() => void>();
+  const AGENT_SSE_MAX_PER_ACCOUNT = 4;
   const localCloseSockets = (accountId: DomainValue, code: DomainValue, reason: DomainValue) => {
-    const s = wsClients.get(accountId); if (!s) return;
-    for (const sock of [...s]) { try { sock.close(code, reason); } catch { /* already gone */ } }
+    const s = wsClients.get(accountId);
+    if (s) {
+      for (const sock of [...s]) { try { sock.close(code, reason); } catch { /* already gone */ } }
+    }
+    const sse = agentSseStreams.get(String(accountId));
+    if (sse) {
+      for (const closeFn of [...sse]) { try { closeFn(); } catch { /* already gone */ } }
+    }
   };
   const cluster = createClusterCoordinator({
     bus: G.bus,
@@ -1097,6 +1113,14 @@ export async function buildServer() {
   app.decorate('cluster', cluster);
     app.addHook('onClose', async () => {
       elLoopDelay.disable();
+      for (const s of [...wsClients.values()]) {
+        for (const sock of [...s]) { try { sock.close(1001, 'shutdown'); } catch { /* already gone */ } }
+      }
+      for (const s of [...agentSseStreams.values()]) {
+        for (const closeFn of [...s]) { try { closeFn(); } catch { /* already gone */ } }
+      }
+      for (const closeFn of [...blotterSseStreams]) { try { closeFn(); } catch { /* already gone */ } }
+      await closeRateLimiter();
       await cluster.close();
       if (pool.isPglite) await pool.end();
     });
@@ -1114,7 +1138,7 @@ export async function buildServer() {
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
     if (!Invites.inviteModeEnabled() || !['GET', 'HEAD'].includes(req.method)) return;
     const path = req.routeOptions?.url || req.url.split('?')[0];
-    const isView = ['/wiki', '/arena', '/blotter'].includes(path) || /^\/(?:u|beef|card|deed)\//.test(path);
+    const isView = ['/wiki', '/arena', '/blotter'].includes(path) || /^\/(?:u|beef|rivalry|card|deed)\//.test(path);
     const route = routeRegistry.find((r: DomainValue) => r.method === 'GET' && r.url === path);
     const isBoard = path.startsWith('/v1/') && route && !route.hasAuth && !publicLaunchReads.has(path)
       && !/^\/v1\/(?:auth|access|art|avatar|identity|digest|rwa|deeds\/plate)\//.test(path);
@@ -1126,8 +1150,8 @@ export async function buildServer() {
     return reply.code(403).send({ error: 'invite_required', message: 'An invite is required to view the city. Sign in to continue.' });
   });
   await initRateLimiter();
-  const guarded = (req: DomainValue) => (req.method === 'POST' || req.method === 'DELETE')
-    && req.url.startsWith('/v1') && req.url !== '/v1/path-quiz'
+  const guarded = (req: DomainValue) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+    && req.url.startsWith('/v1') && req.url !== '/v1/path-quiz' && req.url !== '/v1/csp-report'
     && !req.url.startsWith('/v1/auth') && !req.url.startsWith('/v1/access') && !req.url.startsWith('/v1/mod');
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
     if (rateLimitsEnabled() && req.method === 'POST' && (req.url.startsWith('/v1/auth') || req.url.startsWith('/v1/access'))) {
@@ -1137,7 +1161,7 @@ export async function buildServer() {
     }
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
       && (req.url.startsWith('/card/') || req.url.startsWith('/u/') || req.url.startsWith('/beef/')
-        || req.url.startsWith('/warrant/') || req.url.startsWith('/badge/') || req.url.startsWith('/deed/'))) {
+        || req.url.startsWith('/rivalry/') || req.url.startsWith('/warrant/') || req.url.startsWith('/badge/') || req.url.startsWith('/deed/'))) {
       const limited = await checkPublicRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
@@ -1225,8 +1249,13 @@ export async function buildServer() {
 
   // ── auth (§4): guest, X, Privy — all behind the invite gate when INVITE_MODE=on ──
   const signFor = async (accountId: DomainValue, extra: DomainValue = {}, expiresIn = '30d', knownTv?: DomainValue) => {
-    const tv = knownTv ?? ((await pool.query('SELECT token_version FROM accounts WHERE id=$1', [accountId])).rows[0]?.token_version ?? 0);
-    return app.jwt.sign({ sub: accountId, tv, ...extra }, { expiresIn });
+    const row = (await pool.query(
+      'SELECT a.token_version, COALESCE(ap.agent_flag,false) AS agent FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id WHERE a.id=$1',
+      [accountId],
+    )).rows[0];
+    const tv = knownTv ?? (row?.token_version ?? 0);
+    const agentClaim = row?.agent ? { agent: true } : {};
+    return app.jwt.sign({ sub: accountId, tv, ...agentClaim, ...extra }, { expiresIn });
   };
   const pathQuestionById = new Map(PATH_QUIZ_QUESTIONS.map((question: DomainValue) => [question.id, question]));
   const pathEvents = new Set(['start', 'answer', 'complete', 'result_view', 'cta_click', 'share']);
@@ -1350,6 +1379,7 @@ export async function buildServer() {
   });
   app.get('/v1/auth/x/callback', async (req: DomainValue, reply: DomainValue) => {
     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    reply.header('Cache-Control', 'private, no-store').header('Referrer-Policy', 'no-referrer');
     reply.header('Set-Cookie', `omerta_oauth=; Path=/v1/auth/x; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
     try {
       if (!req.query?.state || cookieVal(req, 'omerta_oauth') !== req.query.state) {
@@ -1408,10 +1438,14 @@ export async function buildServer() {
     return { ok: true, token, agent: res.agent, nextRecoveryCode: res.nextRecoveryCode };
   });
   app.post('/v1/csp-report', { bodyLimit: 8192 }, async (req: DomainValue, reply: DomainValue) => {
+    if (rateLimitsEnabled()) {
+      const limited = await checkPublicRateLimit({ ip: 'csp:' + req.clientIp });
+      if (limited) return reply.code(429).header('retry-after', limited.retryAfter).send({ error: 'rate_limited' });
+    }
     recordCspViolation(req.body || {});
     return reply.code(204).send();
   });
-  app.post('/v1/auth/email/start', { schema: { body: emailAuthStartBodySchema } }, async (req: DomainValue) => {
+  app.post('/v1/auth/email/start', { schema: { body: emailAuthStartBodySchema } }, async (req: DomainValue, reply: DomainValue) => {
     let accountId: DomainValue = null;
     try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = cross-device login */ }
     if (accountId) {
@@ -1419,22 +1453,45 @@ export async function buildServer() {
       const revoked = req.user.tv !== undefined && Number(req.user.tv) !== Number(a?.token_version);
       if (!a || a.status === 'banned' || revoked) accountId = null;
     }
-    return A.startEmailAuth(pool, {
+    const started = await A.startEmailAuth(pool, {
       email: req.body?.email,
       accountId,
       inviteCode: req.body?.inviteCode,
     });
+    if (started.purpose === 'upgrade' && accountId) {
+      const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+      const binding = A.signEmailUpgradeBinding(String(accountId));
+      reply.header('Set-Cookie', `omerta_email_up=${binding}; Path=/v1/auth/email; HttpOnly; SameSite=Lax; Max-Age=900${secure}`);
+    }
+    return started;
   });
   app.post('/v1/auth/email/verify', { schema: { body: emailAuthVerifyBodySchema } }, async (req: DomainValue, reply: DomainValue) => {
+    let callerAccountId: DomainValue = null;
+    try {
+      await req.jwtVerify();
+      const a = (await pool.query('SELECT status, token_version FROM accounts WHERE id=$1', [req.user.sub])).rows[0];
+      const revoked = req.user.tv !== undefined && Number(req.user.tv) !== Number(a?.token_version);
+      if (a && a.status !== 'banned' && !revoked) callerAccountId = req.user.sub;
+    } catch { /* no bearer — fall back to HttpOnly upgrade cookie if present */ }
+    if (!callerAccountId) {
+      const cookieAcct = A.verifyEmailUpgradeBinding(cookieVal(req, 'omerta_email_up'));
+      if (cookieAcct) callerAccountId = cookieAcct;
+    }
     const res = await A.verifyEmailAuth(pool, {
       email: req.body?.email,
       code: req.body?.code,
       ip: req.clientIp,
       createdIpAuthority: req.clientIpAuthority,
+      callerAccountId,
     });
+    if (res.upgraded) closeAccountSockets(res.accountId, 4008, 'token_revoked');
     const token = await signFor(res.accountId, {}, '30d', res.created ? 0 : undefined);
     const claims: DomainValue = app.jwt.verify(token);
-    reply.header('Cache-Control', 'no-store').header('Set-Cookie', accessCookie(res.accountId, claims.tv));
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    reply.header('Cache-Control', 'no-store').header('Set-Cookie', [
+      accessCookie(res.accountId, claims.tv),
+      `omerta_email_up=; Path=/v1/auth/email; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+    ]);
     return { ok: true, token, created: res.created, upgraded: res.upgraded, email: res.email };
   });
 
@@ -2374,11 +2431,24 @@ export async function buildServer() {
         sseHeader: 'Accept: text/event-stream',
       };
     }
+    const acctKey = String(req.user.sub);
+    const existingSet = agentSseStreams.get(acctKey);
+    if ((existingSet?.size || 0) >= AGENT_SSE_MAX_PER_ACCOUNT) {
+      return reply.code(429).send({ error: 'too_many_streams', message: 'Too many open agent event streams for this account.' });
+    }
+    let abortedEarly = false;
+    const onEarlyClose = () => { abortedEarly = true; };
+    req.raw.on('close', onEarlyClose);
     const initial = await Syndicate.readAgentEvents(pool, req.user.sub, {
       after: req.query?.after,
       limit: 25,
       topics: req.query?.topics,
     });
+    req.raw.off('close', onEarlyClose);
+    if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) return;
+    if ((agentSseStreams.get(acctKey)?.size || 0) >= AGENT_SSE_MAX_PER_ACCOUNT) {
+      return reply.code(429).send({ error: 'too_many_streams', message: 'Too many open agent event streams for this account.' });
+    }
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
@@ -2388,12 +2458,33 @@ export async function buildServer() {
     });
     let cursor = initial.nextCursor;
     let closed = false;
-    const writeEvent = (ev: DomainValue) => {
-      if (closed || res.writableEnded) return;
-      res.write(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
+    let hb: DomainValue = null;
+    let onWake: DomainValue = null;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (hb) clearInterval(hb);
+      if (onWake) G.bus.off('agent:wakeup', onWake);
+      const bucket = agentSseStreams.get(acctKey);
+      if (bucket) {
+        bucket.delete(cleanup);
+        if (!bucket.size) agentSseStreams.delete(acctKey);
+      }
+      if (!res.writableEnded) { try { res.end(); } catch { /* gone */ } }
     };
-    res.write(': ready\n\n');
-    for (const ev of initial.events) writeEvent(ev);
+    let bucket = agentSseStreams.get(acctKey);
+    if (!bucket) { bucket = new Set(); agentSseStreams.set(acctKey, bucket); }
+    bucket.add(cleanup);
+    req.raw.on('close', cleanup);
+    res.on('close', cleanup);
+    const safeWrite = (chunk: string) => {
+      if (closed || res.writableEnded || res.destroyed) { cleanup(); return false; }
+      if (!res.write(chunk)) { cleanup(); return false; }
+      return true;
+    };
+    const writeEvent = (ev: DomainValue) => safeWrite(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
+    if (!safeWrite(': ready\n\n')) return;
+    for (const ev of initial.events) { if (!writeEvent(ev)) return; }
     let draining = false;
     const drain = async () => {
       if (closed || draining || res.writableEnded) return;
@@ -2405,26 +2496,18 @@ export async function buildServer() {
           topics: req.query?.topics,
         });
         cursor = page.nextCursor;
-        for (const ev of page.events) writeEvent(ev);
+        for (const ev of page.events) { if (!writeEvent(ev)) return; }
       } catch { /* stream closed or cursor error */ }
       finally { draining = false; }
     };
-    const onWake = (msg: DomainValue) => {
+    onWake = (msg: DomainValue) => {
       if (!msg?.accountId || msg.accountId === req.user.sub) void drain();
     };
     G.bus.on('agent:wakeup', onWake);
-    const hb = setInterval(() => {
-      if (!closed && !res.writableEnded) res.write(`: heartbeat ${Date.now()}\n\n`);
+    hb = setInterval(() => {
+      safeWrite(`: heartbeat ${Date.now()}\n\n`);
     }, 25000);
     hb.unref?.();
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(hb);
-      G.bus.off('agent:wakeup', onWake);
-    };
-    req.raw.on('close', cleanup);
-    res.on('close', cleanup);
   });
   app.post('/v1/agent/webhooks', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.registerAgentWebhook(pool, req.user.sub, {
@@ -2813,7 +2896,7 @@ export async function buildServer() {
       case 'crime': {
         const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
         return G.doCrime(ch, cmd.crimeId, client, h, cmd.approach, cmd.puzzle,
-          verifyCrimeMinigame(ch, cmd.crimeId, cmd.approach, cmd.minigame, { forgiveMistake }));
+          verifyCrimeMinigame(ch, cmd.crimeId, cmd.approach, cmd.minigame, { forgiveMistake, isAgent: !!h.acct?.agent_flag }));
       }
       case 'business_buy': return Business.buyBusiness(ch, cmd.businessKind, client, h);
       case 'business_upkeep': return Business.payBusinessUpkeep(ch, client, h, { maxCash: cmd.maxCash, minimumReserve: cmd.minimumReserve });
@@ -2967,13 +3050,18 @@ export async function buildServer() {
           : 'contracts'
   );
   app.get('/v1/blotter/stream', async (req: DomainValue, reply: DomainValue) => {
+    let abortedEarly = false;
+    const onEarlyClose = () => { abortedEarly = true; };
+    req.raw.on('close', onEarlyClose);
     const snapshot = await cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit || 30 });
+    req.raw.off('close', onEarlyClose);
     const wantSse = String(req.headers?.accept || '').includes('text/event-stream')
       || String(req.query?.stream || '') === '1'
       || String(req.query?.once || '') === '1';
     if (!wantSse) {
       return { ...snapshot, streamAvailable: true, sseHeader: 'Accept: text/event-stream' };
     }
+    if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) return;
     if (activeBlotterSse >= BLOTTER_SSE_MAX) {
       return reply.code(503).send({ error: 'busy', message: 'Public blotter stream is at capacity — poll /v1/blotter instead.' });
     }
@@ -2995,7 +3083,26 @@ export async function buildServer() {
       return;
     }
     let closed = false;
-    const onStreet = (ev: DomainValue) => {
+    let hb: DomainValue = null;
+    let onStreet: DomainValue = null;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      activeBlotterSse = Math.max(0, activeBlotterSse - 1);
+      blotterSseStreams.delete(cleanup);
+      if (hb) clearInterval(hb);
+      if (onStreet) G.bus.off('streets', onStreet);
+      if (!res.writableEnded) { try { res.end(); } catch { /* gone */ } }
+    };
+    blotterSseStreams.add(cleanup);
+    req.raw.on('close', cleanup);
+    res.on('close', cleanup);
+    const safeWrite = (chunk: string) => {
+      if (closed || res.writableEnded || res.destroyed) { cleanup(); return false; }
+      if (!res.write(chunk)) { cleanup(); return false; }
+      return true;
+    };
+    onStreet = (ev: DomainValue) => {
       if (closed || res.writableEnded) return;
       const rawLine = cityWireLine(ev);
       if (!rawLine) return;
@@ -3007,22 +3114,13 @@ export async function buildServer() {
         headline,
         at: new Date().toISOString(),
       };
-      res.write(`id: ${item.id}\nevent: dispatch\ndata: ${JSON.stringify(item)}\n\n`);
+      safeWrite(`id: ${item.id}\nevent: dispatch\ndata: ${JSON.stringify(item)}\n\n`);
     };
     G.bus.on('streets', onStreet);
-    const hb = setInterval(() => {
-      if (!closed && !res.writableEnded) res.write(`: heartbeat ${Date.now()}\n\n`);
+    hb = setInterval(() => {
+      safeWrite(`: heartbeat ${Date.now()}\n\n`);
     }, 25_000);
     hb.unref?.();
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      activeBlotterSse = Math.max(0, activeBlotterSse - 1);
-      clearInterval(hb);
-      G.bus.off('streets', onStreet);
-    };
-    req.raw.on('close', cleanup);
-    res.on('close', cleanup);
   });
   app.get('/v1/feud/:characterId', { preHandler: auth }, async (req: DomainValue) => {
     const myAcct = req.user.sub;
@@ -3192,17 +3290,25 @@ export async function buildServer() {
     if (live + reserving >= WS_MAX_PER_ACCOUNT) { socket.close(4008, 'too_many'); return; }
     wsReserving.set(accountId, reserving + 1);
     const releaseReservation = () => { const n = (wsReserving.get(accountId) || 1) - 1; if (n > 0) wsReserving.set(accountId, n); else wsReserving.delete(accountId); };
+    let closedEarly = socket.readyState !== 1;
+    const onEarlyWsClose = () => { closedEarly = true; };
+    socket.on('close', onEarlyWsClose);
     try {
+      if (closedEarly) return;
       const acct = (await pool.query(
         `SELECT a.status, a.token_version, COALESCE(ap.agent_flag,false) AS agent,
                 COALESCE(ap.npc_flag,false) AS npc
            FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id WHERE a.id=$1`, [accountId])).rows[0];
+      if (closedEarly || socket.readyState !== 1) return;
       if (!acct || acct.status === 'banned') { socket.close(4003, 'banned'); return; }
       if (tokenTv !== undefined && Number(tokenTv) !== Number(acct.token_version)) { socket.close(4008, 'token_revoked'); return; }
       const me = (await pool.query('SELECT id, loc, is_npc FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+      if (closedEarly || socket.readyState !== 1) return;
       if (!me) { socket.close(4004, 'no_character'); return; }
       const gm = (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [me.id])).rows[0];
       const cm = (await pool.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [accountId])).rows[0];
+      if (closedEarly || socket.readyState !== 1) return;
+      socket.off?.('close', onEarlyWsClose);
       const send = (channel: DomainValue) => (event: DomainValue) => { try { if (wsSendable(socket)) socket.send(JSON.stringify({ channel, ...event })); } catch { /* gone */ } };
       const privateSend = (kind: DomainValue, groupId: DomainValue, channel: DomainValue) => async (event: DomainValue) => {
         try {
@@ -3592,15 +3698,15 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.extortSecret(ch, req.params.id, req.body?.demand, client, h)));
   app.post('/v1/secrets/:id/pay', { preHandler: auth }, async (req: DomainValue) => {
     const s = (await pool.query('SELECT holder_character FROM secrets WHERE id=$1', [req.params.id])).rows[0];
-    if (!s) return { error: 'no_secret', message: 'That page has already turned.' };
+    if (!s) throw new G.GameError('no_secret', 'That page has already turned.');
     return G.withTwoCharacters(pool, req.user.sub, s.holder_character,
       (ch: CharacterRecord, holder: DomainValue, client: PoolClientLike, h: ActionContext) => Secrets.payHush(ch, holder, req.params.id, client, h), { meet: false, requireKnown: false });
   });
   app.post('/v1/secrets/:id/expose', { preHandler: auth }, async (req: DomainValue) => {
     const s = (await pool.query('SELECT target_account FROM secrets WHERE id=$1', [req.params.id])).rows[0];
-    if (!s) return { error: 'no_secret', message: 'That page has already turned.' };
+    if (!s) throw new G.GameError('no_secret', 'That page has already turned.');
     const mark = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [s.target_account])).rows[0];
-    if (!mark) return { error: 'gone', message: 'The dirt died with them.' };
+    if (!mark) throw new G.GameError('gone', 'The dirt died with them.');
     return G.withTwoCharacters(pool, req.user.sub, mark.id,
       (ch: CharacterRecord, markCh: DomainValue, client: PoolClientLike, h: ActionContext) => Secrets.exposeSecret(ch, markCh, req.params.id, client, h), { meet: false, requireKnown: true });
   });

@@ -8,7 +8,7 @@ import { createAgentGateway } from '../gateway/service.ts';
 import { createEventGateway } from '../gateway/events.ts';
 import { registerMcpHttp } from '../mcp-http.ts';
 import { checkAuthRateLimit, rateLimitsEnabled } from '../ratelimit.ts';
-import { bus } from '../game.ts';
+import { bus, GameError } from '../game.ts';
 
 const TOOL_ALIASES: DomainValue = Object.freeze({
   get_player_context: 'get_my_omerta_status',
@@ -126,6 +126,9 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     reply.header('cache-control', 'private, no-store').header('referrer-policy', 'no-referrer');
     try { return await handler(req, reply); }
     catch (error: DomainValue) {
+      if (error instanceof GameError) {
+        return reply.code(400).send({ error: error.code || 'bad_request' });
+      }
       const status = Number(error.statusCode);
       const known = error instanceof GatewayError || (status >= 400 && status <= 499 && /^[a-z][a-z0-9_]{1,79}$/.test(error.code || ''));
       const code = known ? error.code : 'gateway_unavailable';
@@ -145,6 +148,10 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   Object.defineProperty(gatewayAuth, 'name', { value: 'gatewayAuth' });
   const playerOnly = respond(async (req: DomainValue) => {
     if (req.user?.agent === true) fail('player_confirmation_required', 403);
+    const ap = req.user?.sub
+      ? (await pool.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [req.user.sub])).rows[0]
+      : null;
+    if (ap?.agent_flag) fail('player_confirmation_required', 403);
     if (req.headers.origin) {
       let host: DomainValue;
       try { host = new URL(req.headers.origin).host; } catch { fail('invalid_origin', 403); }
@@ -206,17 +213,30 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'private, no-store',
       'x-accel-buffering': 'no', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     let stream: DomainValue;
+    let backpressureClosed = false;
     try {
       stream = await events.stream(req.gatewayPrincipal, { ...input,
-        onEvent: (event: DomainValue) => reply.raw.write(`id: ${event.cursor}\nevent: ${event.topic}\ndata: ${JSON.stringify(event)}\n\n`),
+        onEvent: (event: DomainValue) => {
+          if (reply.raw.destroyed) return;
+          if (!reply.raw.write(`id: ${event.cursor}\nevent: ${event.topic}\ndata: ${JSON.stringify(event)}\n\n`)) {
+            backpressureClosed = true;
+            stream?.close('backpressure');
+            reply.raw.end();
+          }
+        },
         onHeartbeat: ({ cursor }: DomainValue) => {
           if (!reply.raw.destroyed && !reply.raw.write(`event: cursor\ndata: ${JSON.stringify({ cursor })}\n\n`)) {
+            backpressureClosed = true;
             stream?.close('backpressure');
             reply.raw.end();
           }
         },
         onClose: () => { if (stream) streams.delete(stream); reply.raw.end(); },
       });
+      if (backpressureClosed || reply.raw.destroyed) {
+        stream.close(backpressureClosed ? 'backpressure' : 'disconnect');
+        return;
+      }
       if (!stream.closed) streams.add(stream);
       reply.raw.on('close', () => { stream.close(); streams.delete(stream); });
       if (reply.raw.destroyed) stream.close();

@@ -43,6 +43,8 @@ export const screensBodySchema = {
   type: 'object',
   additionalProperties: true,
   properties: {
+    // Legacy screen compatibility endpoint intentionally remains a 200 no-op for oversized/malformed batches.
+    screens: {},
     screen: { type: 'string', maxLength: 64 },
     tab: { type: 'string', maxLength: 64 },
   },

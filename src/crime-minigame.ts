@@ -84,15 +84,15 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
     return { kind: KIND, completed: true, mistakes: 1, bypassed: true, multiplier: 0.85 };
   }
   const rounds = roundsOf(payload.nonce);
+  const maxMistakes = MAX_MISTAKES + forgiveCount;
   let round = 0, progress = 0, mistakes = 0;
   for (const move of submission.moves) {
-    if (round === rounds.length || mistakes === MAX_MISTAKES) throw bad();
+    if (round === rounds.length || mistakes === maxMistakes) throw bad();
     if (move !== rounds[round][progress]) { mistakes++; progress = 0; }
     else if (++progress === rounds[round].length) { round++; progress = 0; }
   }
   const completed = round === rounds.length;
-  if (!completed && mistakes !== MAX_MISTAKES) throw bad();
+  if (!completed && mistakes !== maxMistakes) throw bad();
   const effMistakes = forgiveCount > 0 ? Math.max(0, mistakes - forgiveCount) : mistakes;
-  const effCompleted = completed || (forgiveCount > 0 && effMistakes < MAX_MISTAKES);
-  return { kind: KIND, completed: effCompleted, mistakes, multiplier: effCompleted ? 1 - 0.15 * effMistakes : 0 };
+  return { kind: KIND, completed, mistakes, multiplier: completed ? Math.max(0, 1 - 0.15 * effMistakes) : 0 };
 }

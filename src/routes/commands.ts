@@ -12,6 +12,15 @@ function safeError(error: DomainValue, _req: DomainValue, reply: DomainValue) {
   if (['contention', '40001', '40P01', '55P03'].includes(error?.code)) {
     return reply.code(409).send({ error: 'contention', message: 'Refresh before trying again.' });
   }
+  if (error instanceof G.GameError) {
+    return reply.code(400).send({ error: error.code || 'bad_request', message: error.message || 'Invalid command request.' });
+  }
+  if (Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500) {
+    return reply.code(Number(error.statusCode)).send({
+      error: typeof error?.code === 'string' && /^[A-Za-z0-9_]+$/.test(error.code) ? error.code : 'bad_request',
+      message: error?.message || 'Invalid request.',
+    });
+  }
   return reply.code(500).send({ error: 'internal', message: 'The view could not be loaded.' });
 }
 

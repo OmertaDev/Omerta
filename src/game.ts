@@ -1646,7 +1646,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     if (minigame && typeof minigame === 'object' && 'token' in minigame) {
       const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
       const hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
-      minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, { forgiveMistake: (hasLockTool ? 1 : 0) + (hasRig ? 1 : 0) });
+      minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, {
+        forgiveMistake: (hasLockTool ? 1 : 0) + (hasRig ? 1 : 0),
+        isAgent: !!h.acct?.agent_flag,
+      });
     }
     if (!minigameResult) {
       const cpRow = (await client.query(
@@ -1668,7 +1671,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
     }
   } else if (minigame && typeof minigame === 'object' && 'token' in minigame) {
-    minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame);
+    minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, { isAgent: !!h.acct?.agent_flag });
   }
   const puzzleFeedback = puzzle !== undefined
     ? await consumeTaskPuzzle(ch, await taskPuzzleContext(ch, { scope: 'crime', targetId: crimeId }, client), puzzle, client) : null;

@@ -143,7 +143,7 @@ async function api(method, path, body, { operationId } = {}) {
   // (red-team R20) redirect:'manual' — the origin hard-assert above validates only the initial URL; an
   // on-origin open redirect would otherwise be FOLLOWED off-origin (undici strips Authorization cross-origin,
   // so no token leak, but keep it defense-in-depth). A real route never 3xx-redirects.
-  const opts = { method, headers, redirect: 'manual' };
+  const opts = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) };
   let opId;
   if (method !== 'GET' && method !== 'HEAD') {
     // An operation id names one LOGICAL action. Reusing it retries safely with the same server key;
@@ -271,6 +271,7 @@ async function forwardConsigliereRpc(method, params = {}) {
   const res = await fetch(url, {
     method: 'POST',
     redirect: 'manual',
+    signal: AbortSignal.timeout(30_000),
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${token}`,
@@ -280,6 +281,13 @@ async function forwardConsigliereRpc(method, params = {}) {
   const text = await res.text();
   let payload;
   try { payload = JSON.parse(text); } catch { payload = null; }
+  if (!res.ok) {
+    const errObj = payload?.error || { code: res.status, message: `Gateway HTTP ${res.status}` };
+    if (method === 'tools/call') {
+      return { content: [{ type: 'text', text: JSON.stringify(errObj, null, 2) }], isError: true };
+    }
+    throw new Error(errObj.message || `Gateway HTTP ${res.status}`);
+  }
   if (payload?.error) {
     if (method === 'tools/call') {
       return { content: [{ type: 'text', text: JSON.stringify(payload.error, null, 2) }], isError: true };
@@ -367,7 +375,7 @@ async function handleToolCall(name, args = {}) {
         ...(invite ? { inviteCode: invite } : {}) });
       if (admission.status !== 200 || !admission.body?.token) return ok({ step: 'agent_signup', ...admission });
       try { writeBootstrapSession(admission.body.token, bootstrapSecret); }
-      catch (e) { return ok({ authed: true, agent: true, error: 'session_write',
+      catch (e) { return ok({ authed: false, agent: true, error: 'session_write',
         message: `Agent created but its durable session could not be saved: ${e?.message || e}` }); }
       token = admission.body.token;
       bootstrapSecret = null;
@@ -634,7 +642,7 @@ async function runAutopilotCli(argv) {
       process.stdout.write(`${JSON.stringify({ ok: true, phase: 'idle', step, executed, nextWakeAt: turn.nextWakeAt || null })}\n`);
       return;
     }
-    await new Promise((r) => setTimeout(r, intervalMs));
+    if (step > 1) await new Promise((r) => setTimeout(r, intervalMs));
     const actWrap = await unwrap('omerta_act', { actionId: recId, solveChallenge: true });
     executed += actWrap.status === 200 ? 1 : 0;
     process.stdout.write(`${JSON.stringify({
@@ -645,8 +653,13 @@ async function runAutopilotCli(argv) {
       status: actWrap.status,
       error: actWrap.body?.error || actWrap.error || null,
     })}\n`);
+    if (actWrap.status === 429) {
+      const retrySec = Math.min(30, Math.max(1, Number(actWrap.body?.retryAfter || 3)));
+      const backoffMs = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : retrySec * 1000;
+      await new Promise((r) => setTimeout(r, backoffMs));
+      continue;
+    }
     if (actWrap.status !== 200 && actWrap.status !== 409) break;
-    if (step < maxActions) await new Promise((r) => setTimeout(r, intervalMs));
   }
   process.stdout.write(`${JSON.stringify({ ok: true, phase: 'complete', executed, maxActions })}\n`);
 }

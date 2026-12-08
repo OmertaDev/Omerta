@@ -6,7 +6,7 @@ const buckets = new Map<DomainValue, DomainValue>(); // key → {tokens, updated
 const BUCKET_TTL_MS = 5 * 60_000;
 let sweeper: DomainValue = null;
 function ensureSweeper() {
-  if (sweeper || process.env.REDIS_URL) return;
+  if (sweeper) return;
   sweeper = setInterval(() => {
     const cutoff = Date.now() - BUCKET_TTL_MS;
     for (const [k, b] of buckets) if (b.updatedAt < cutoff) buckets.delete(k);
@@ -25,26 +25,58 @@ function takeMemory(key: DomainValue, ratePerSec: DomainValue, burst: DomainValu
 }
 
 let redis: DomainValue = null;
-const REDIS_TAKE_LUA = `
-local n = redis.call('INCR', KEYS[1])
-local ttl = redis.call('PTTL', KEYS[1])
-if n == 1 or ttl < 0 then
-  redis.call('PEXPIRE', KEYS[1], ARGV[1])
-  ttl = tonumber(ARGV[1])
+const REDIS_TOKEN_BUCKET_LUA = `
+local rate = tonumber(ARGV[1])
+local burst = tonumber(ARGV[2])
+local now_ms = tonumber(ARGV[3])
+local ttl_ms = tonumber(ARGV[4])
+local vals = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local tokens = tonumber(vals[1])
+local ts = tonumber(vals[2])
+if tokens == nil or ts == nil then
+  tokens = burst
+  ts = now_ms
+else
+  local elapsed = math.max(0, (now_ms - ts) / 1000.0)
+  tokens = math.min(burst, tokens + elapsed * rate)
+  ts = now_ms
 end
-return { n, ttl }
+local ok = 0
+local retry_ms = 1000
+if tokens >= 1.0 then
+  tokens = tokens - 1.0
+  ok = 1
+  retry_ms = 0
+else
+  retry_ms = math.ceil(((1.0 - tokens) / rate) * 1000.0)
+end
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', tostring(ts))
+redis.call('PEXPIRE', KEYS[1], ttl_ms)
+return { ok, retry_ms }
 `;
 async function takeRedis(key: DomainValue, ratePerSec: DomainValue, burst: DomainValue) {
-  const windowMs = Math.max(1000, Math.ceil((burst / ratePerSec) * 1000));
+  const ttlMs = Math.max(5000, Math.ceil((burst / ratePerSec) * 1000 * 2));
   try {
-    const res = await redis.eval(REDIS_TAKE_LUA, 1, `rl:${key}`, windowMs);
-    const n = Number(Array.isArray(res) ? res[0] : res);
-    const ttl = Math.max(1000, Number(Array.isArray(res) ? res[1] : windowMs));
-    if (n <= burst) return { ok: true };
-    return { ok: false, retryAfter: Math.max(1, Math.ceil(ttl / 1000)) };
+    const res = await redis.eval(REDIS_TOKEN_BUCKET_LUA, 1, `rl:${key}`, String(ratePerSec), String(burst), String(Date.now()), String(ttlMs));
+    const ok = Number(Array.isArray(res) ? res[0] : 0) === 1;
+    const retryMs = Math.max(1000, Number(Array.isArray(res) ? res[1] : 1000));
+    if (ok) return { ok: true };
+    return { ok: false, retryAfter: Math.max(1, Math.ceil(retryMs / 1000)) };
   } catch (err: DomainValue) {
     console.warn('[ratelimit] redis fallback to local memory bucket:', err?.message || err);
     return takeMemory(key, ratePerSec, burst);
+  }
+}
+
+export async function closeRateLimiter() {
+  if (sweeper) {
+    clearInterval(sweeper);
+    sweeper = null;
+  }
+  const r = redis;
+  redis = null;
+  if (r) {
+    try { await r.quit(); } catch { try { r.disconnect(); } catch { /* ignore */ } }
   }
 }
 
@@ -103,12 +135,18 @@ export async function checkPublicRateLimit({ ip }: DomainValue) {
   return r.ok ? null : { retryAfter: r.retryAfter };
 }
 
-export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0, turnObservation = false, crimeChallenge = false }: DomainValue) {
+export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0, turnObservation = false, crimeChallenge = false, agentRead = false }: DomainValue) {
   const take = redis ? takeRedis : takeMemory;
   const humanRate = Number(process.env.RATE_HUMAN_PER_SEC || 1);
   const humanBurst = Number(process.env.RATE_HUMAN_BURST || 5);
   const agentRate = agent ? (capoPerksOf(capoRecruits).rate || AGENT_RATE) : null;
-  const agentKey = turnObservation ? `a:turn:${accountId}` : crimeChallenge ? `a:challenge:${accountId}` : `a:${accountId}`;
+  const agentKey = turnObservation
+    ? `a:turn:${accountId}`
+    : crimeChallenge
+      ? `a:challenge:${accountId}`
+      : agentRead
+        ? `a:read:${accountId}`
+        : `a:${accountId}`;
   const main = agent
     ? await take(agentKey, agentRate, AGENT_BURST)
     : await take(`h:${accountId}`, humanRate, humanBurst);
