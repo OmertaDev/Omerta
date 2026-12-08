@@ -96,8 +96,10 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       finally { client.release(); }
     });
     app.post('/v1/mod/invites', { preHandler: modAuth }, async (req: DomainValue) => {
-      const count = Math.min(100, Math.max(1, Math.floor(Number(req.body?.count) || 1)));
-      const uses = Math.max(1, Math.floor(Number(req.body?.uses) || 1));
+      const rawCount = Number(req.body?.count);
+      const rawUses = Number(req.body?.uses);
+      const count = Math.min(100, Math.max(1, Number.isFinite(rawCount) ? Math.floor(rawCount) : 1));
+      const uses = Math.min(10000, Math.max(1, Number.isFinite(rawUses) ? Math.floor(rawUses) : 1));
       const codes: DomainValue[] = [];
       for (let i = 0; i < count; i++) {
         const code = generateInviteCode();
@@ -230,15 +232,15 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     });
     app.post('/v1/mod/dev/claim', { preHandler: modAuth }, async (req: DomainValue) => {
       const accountId = String(req.body?.accountId || '');
-      if (!accountId) return { error: 'account', message: 'accountId required' };
+      if (!accountId) throw new G.GameError('account', 'accountId required');
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         const acct = (await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
-        if (!acct) { await client.query('ROLLBACK'); return { error: 'no_account' }; }
+        if (!acct) { await client.query('ROLLBACK'); throw new G.GameError('no_account', 'No such account.'); }
         const d = (await client.query('SELECT omr FROM dev_fund WHERE id=1 FOR UPDATE')).rows[0];
         const amt = Number(d?.omr || 0);
-        if (!(amt > 0)) { await client.query('ROLLBACK'); return { error: 'empty', message: 'nothing to claim' }; }
+        if (!(amt > 0)) { await client.query('ROLLBACK'); throw new G.GameError('empty', 'nothing to claim'); }
         await client.query('UPDATE dev_fund SET omr = 0 WHERE id=1');
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, amt]);
         await client.query('INSERT INTO transactions (id, account_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',

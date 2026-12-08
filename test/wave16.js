@@ -65,6 +65,7 @@ try {
 
   // Wrong code increments attempts and rejects
   const badVerify = await call('POST', '/v1/auth/email/verify', {
+    token: guest.token,
     body: { email: 'frankie@example.com', code: '000000' },
   });
   assert.equal(badVerify.code, 400);
@@ -72,6 +73,7 @@ try {
 
   // Right code upgrades guest in place (preserving character & cash!)
   const okUpgrade = await call('POST', '/v1/auth/email/verify', {
+    token: guest.token,
     body: { email: 'frankie@example.com', code: upCodeMatch[1] },
   });
   assert.equal(okUpgrade.code, 200);

@@ -174,6 +174,13 @@ function tokenCacheKey(bearer: DomainValue) {
   return createHash('sha256').update(String(bearer)).digest('hex').slice(0, 32);
 }
 
+const STREAM_PATHS = new Set([
+  '/v1/blotter/stream',
+  '/v1/agent/events/stream',
+  '/v1/gateway/events/stream',
+  '/v1/ws',
+]);
+
 function safeInternalPath(rawPath: DomainValue) {
   if (typeof rawPath !== 'string' || !rawPath.startsWith('/') || rawPath.startsWith('//')) return null;
   let parsed: DomainValue;
@@ -184,10 +191,11 @@ function safeInternalPath(rawPath: DomainValue) {
   }
   if (parsed.origin !== 'https://omerta.internal') return null;
   const p = parsed.pathname;
-  if (p.startsWith('/v1/mod') || p === '/mcp') return null;
+  if (p.startsWith('/v1/mod') || p === '/mcp' || STREAM_PATHS.has(p)) return null;
   if (p.startsWith('/v1/') || p === '/openapi.json' || p === '/openapi/core.json'
       || p === '/openapi/syndicate.json' || p === '/openapi/markets.json'
       || p === '/agents' || p === '/AGENTS.md' || p === '/llms.txt') {
+    parsed.searchParams.delete('stream');
     return parsed.pathname + parsed.search;
   }
   return null;
@@ -196,9 +204,9 @@ function safeInternalPath(rawPath: DomainValue) {
 export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValue) {
   async function injectApi(method: DomainValue, rawPath: DomainValue, body: DomainValue, { bearer, operationId, clientIp, cfConnectingIp, remoteAddress }: DomainValue = {}) {
     const url = safeInternalPath(rawPath);
-    if (!url) return { status: 0, body: { error: 'bad_path', message: 'Path must target a public or player /v1 route on this origin.' } };
+    if (!url) return { status: 0, body: { error: 'bad_path', message: 'Path must target a public or player non-streaming /v1 route on this origin.' } };
     const upper = String(method || 'GET').toUpperCase();
-    const headers: DomainRow = {};
+    const headers: DomainRow = { accept: 'application/json' };
     if (bearer) headers.authorization = `Bearer ${bearer}`;
     if (cfConnectingIp) headers['cf-connecting-ip'] = cfConnectingIp;
     if (clientIp) headers['x-forwarded-for'] = clientIp;
@@ -269,7 +277,10 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
               : 'No character is present. Call omerta_start with a valid name to create one.',
           });
         }
-        const secret = typeof args.bootstrapSecret === 'string' && /^[A-Za-z0-9_-]{43}$/.test(args.bootstrapSecret)
+        if (args.bootstrapSecret !== undefined && (typeof args.bootstrapSecret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(args.bootstrapSecret))) {
+          return textResult({ authed: false, step: 'agent_signup', error: 'bootstrap_credential', message: 'bootstrapSecret must be a 43-character unpadded base64url 32-byte secret.' }, true);
+        }
+        const secret = typeof args.bootstrapSecret === 'string'
           ? args.bootstrapSecret
           : randomBytes(32).toString('base64url');
         const admission = await injectApi('POST', '/v1/auth/agent', {
@@ -595,14 +606,16 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         if (typeof toolName !== 'string' || !toolName) {
           return rpcErr(id, -32602, 'Tool name is required.');
         }
-        const rawReqId = String(params?._meta?.requestId || id || randomUUID()).replace(/[^!-~]/g, '_').slice(0, 120) || randomUUID();
+        const explicitReqId = typeof params?._meta?.requestId === 'string' ? params._meta.requestId.trim() : '';
+        const rawReqId = (explicitReqId ? explicitReqId.replace(/[^!-~]/g, '_').slice(0, 120) : '') || randomUUID();
         try {
           const envelope = await muse.callTool(principal, {
             name: toolName,
             arguments: toolArgs,
             requestId: `mcp_${rawReqId}`,
           });
-          return rpcOk(id, textResult(envelope, envelope?.status === 'refused'));
+          const isErr = envelope?.status === 'refused' || envelope?.status === 'error' || Boolean(envelope?.error);
+          return rpcOk(id, textResult(envelope, isErr));
         } catch (err: DomainValue) {
           if (err?.code === 'unknown_tool') return rpcErr(id, -32602, err.message, { error: err.code });
           const code = err instanceof GatewayError ? err.code : 'gateway_error';

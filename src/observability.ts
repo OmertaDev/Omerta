@@ -11,6 +11,7 @@ export function fastifyLoggerConfig(env: DomainValue = null) {
       paths: [
         'req.headers.authorization',
         'req.headers.cookie',
+        'req.headers["sec-websocket-protocol"]',
         'req.headers["x-mod-key"]',
         'req.headers["x-rwa-reviewer-key"]',
         '*.bootstrapSecret',
@@ -87,7 +88,7 @@ let transport = async (kind: 'sentry' | 'webhook', url: string, payload: ErrorRe
           stack: payload.stack.slice(0, 1500),
         },
       });
-      await fetch(url, {
+      const sentryRes = await fetch(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/x-sentry-envelope',
@@ -96,15 +97,17 @@ let transport = async (kind: 'sentry' | 'webhook', url: string, payload: ErrorRe
         signal: AbortSignal.timeout(5_000),
         body: `${header}\n${itemHeader}\n${body}`,
       });
+      await sentryRes.body?.cancel().catch(() => {});
       return;
     }
     const line = `🚨 **OMERTÀ 5xx (${payload.surface})** ${payload.method || payload.job || ''} ${payload.url || ''} — \`${payload.name}: ${payload.message}\` (reqId: ${payload.reqId || 'n/a'})`.trim();
-    await fetch(url, {
+    const whRes = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: AbortSignal.timeout(5_000),
       body: JSON.stringify({ content: line, text: line }),
     });
+    await whRes.body?.cancel().catch(() => {});
   } catch {
     /* never throw from error telemetry */
   }
@@ -169,13 +172,22 @@ interface CspReportEntry {
 }
 
 const CSP_RING_MAX = 50;
+const CSP_ALLOWED_DIRECTIVES = new Set([
+  'default-src', 'script-src', 'script-src-elem', 'script-src-attr',
+  'style-src', 'style-src-elem', 'style-src-attr', 'img-src', 'media-src',
+  'font-src', 'connect-src', 'frame-src', 'frame-ancestors', 'object-src',
+  'base-uri', 'form-action', 'manifest-src', 'worker-src', 'child-src',
+  'navigate-to', 'upgrade-insecure-requests', 'unknown',
+]);
 const cspRing: CspReportEntry[] = [];
 let cspTotal = 0;
 const cspByDirective = new Map<string, number>();
 
 export function recordCspViolation(raw: DomainValue) {
   const rep = raw?.['csp-report'] && typeof raw['csp-report'] === 'object' ? raw['csp-report'] : raw;
-  const directive = String(rep?.['effective-directive'] || rep?.['violated-directive'] || 'unknown').slice(0, 80);
+  const rawDirective = String(rep?.['effective-directive'] || rep?.['violated-directive'] || 'unknown')
+    .trim().toLowerCase().split(/\s+/)[0].slice(0, 80);
+  const directive = CSP_ALLOWED_DIRECTIVES.has(rawDirective) ? rawDirective : 'other';
   const blockedUri = String(rep?.['blocked-uri'] || 'unknown').split('?')[0].slice(0, 200);
   const documentUri = String(rep?.['document-uri'] || '/').split('?')[0].slice(0, 200);
   const entry: CspReportEntry = { directive, blockedUri, documentUri, at: new Date().toISOString() };

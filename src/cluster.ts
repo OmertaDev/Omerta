@@ -58,15 +58,31 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
   let pubClient: DomainValue = null;
   let closed = false;
   let reconnectTimer: DomainValue = null;
+  let subPingTimer: DomainValue = null;
   let subConnecting: DomainValue = null;
   let pubConnecting: DomainValue = null;
   let pubQueue = Promise.resolve();
+  let pubQueueDepth = 0;
+  const MAX_PUB_QUEUE = 256;
   let listener: DomainValue = null;
 
   const makeClient = async () => {
     if (typeof createClient === 'function') return createClient(connectionString);
     const { Client } = await import('pg');
-    return new Client({ connectionString });
+    return new Client({
+      connectionString,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 15_000,
+    });
+  };
+
+  const clearSubPing = () => {
+    if (subPingTimer) {
+      clearInterval(subPingTimer);
+      subPingTimer = null;
+    }
   };
 
   const clearReconnect = () => {
@@ -133,6 +149,17 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
           return;
         }
         subClient = client;
+        clearSubPing();
+        subPingTimer = setInterval(() => {
+          if (closed || subClient !== client) { clearSubPing(); return; }
+          void Promise.resolve(client.query('SELECT 1')).catch(() => {
+            if (subClient === client) subClient = null;
+            clearSubPing();
+            try { client.end().catch(() => {}); } catch {}
+            scheduleReconnect();
+          });
+        }, 30_000);
+        subPingTimer.unref?.();
       } catch {
         if (client) {
           try { await client.end(); } catch {}
@@ -189,20 +216,26 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
       void connectSubscriber();
     },
     publish(envelope: DomainValue) {
-      if (closed) return Promise.resolve(false);
-      const raw = JSON.stringify(envelope);
+      if (closed || pubQueueDepth >= MAX_PUB_QUEUE) return Promise.resolve(false);
+      let raw: string;
+      try { raw = JSON.stringify(envelope); } catch { return Promise.resolve(false); }
       if (Buffer.byteLength(raw, 'utf8') > MAX_NOTIFY_BYTES) return Promise.resolve(false);
+      pubQueueDepth++;
       const run = async () => {
-        if (closed) return false;
-        const client = await ensurePublisher();
-        if (!client || closed) return false;
         try {
-          await client.query('SELECT pg_notify($1, $2)', [CLUSTER_CHANNEL, raw]);
-          return true;
-        } catch {
-          if (pubClient === client) pubClient = null;
-          try { await client.end(); } catch {}
-          return false;
+          if (closed) return false;
+          const client = await ensurePublisher();
+          if (!client || closed) return false;
+          try {
+            await client.query('SELECT pg_notify($1, $2)', [CLUSTER_CHANNEL, raw]);
+            return true;
+          } catch {
+            if (pubClient === client) pubClient = null;
+            try { await client.end(); } catch {}
+            return false;
+          }
+        } finally {
+          pubQueueDepth = Math.max(0, pubQueueDepth - 1);
         }
       };
       const next = pubQueue.then(run, run);
@@ -213,6 +246,7 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
       closed = true;
       listener = null;
       clearReconnect();
+      clearSubPing();
       await Promise.allSettled([pubQueue, subConnecting]);
       await dropSubscriber();
       const pub = pubClient;

@@ -23,7 +23,7 @@ import { dynastyBoard } from '../dynasty.ts';
 import { diplomacyBoard } from '../diplomacy.ts';
 import { accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } from '../business.ts';
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, unclaimedCityIntelCountOf } from '../syndicate.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, loanOwed, weekOf } from '../rules.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, loanOwed, weekOf, jailed, hospitalized } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
 
 const pick = (value: DomainValue, keys: DomainValue) => Object.fromEntries(keys.filter((key: DomainValue) => value?.[key] !== undefined).map((key: DomainValue) => [key, value[key]]));
@@ -93,6 +93,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       if (!ch) fail('no_character', 'Create a character first.');
       const acct = (await pool.query('SELECT * FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
       const owned = await G.loadOwned(pool, ch);
+      G.accrueInMemory(ch, acct, owned, { preview: true });
       const view = {
         ...G.view(ch, acct, owned),
         heatExposure: Math.round(Number(ch.heat_exposure || 0)),
@@ -288,23 +289,24 @@ export function createContextGateway({ pool }: DomainValue = {}) {
 
     async function events(args: DomainValue = {}) {
       const { ch } = await snapshot();
-      const rows = (await pool.query('SELECT id,type,payload,created_at FROM notifications WHERE character_id=$1 AND created_at>$2 ORDER BY created_at DESC,id LIMIT $3',
-        [ch.id, args.since || new Date(Date.now() - 7 * 86400000).toISOString(), Math.min(args.limit || 30, 100)],
-      )).rows;
       const policy = {
         'player.read': ['attack', 'attempt', 'whacked', 'busted', 'raid'],
         'mysteries.read': ['clue_found'],
         'economy.read': ['sale', 'market_outbid', 'order_filled', 'market_sold', 'order_expired', 'market_reserve', 'market_won'],
       };
-      const visibleTypes = new Set(Object.entries(policy).filter(([scope]: DomainValue) => has(scope)).flatMap(([, types]: DomainValue) => types));
+      const visibleTypes = [...new Set(Object.entries(policy).filter(([scope]: DomainValue) => has(scope)).flatMap(([, types]: DomainValue) => types))];
+      if (!visibleTypes.length) return { events: [], payloadsOmitted: true };
+      const rows = (await pool.query(
+        'SELECT id,type,payload,created_at FROM notifications WHERE character_id=$1 AND created_at>$2 AND type = ANY($4::text[]) ORDER BY created_at DESC,id LIMIT $3',
+        [ch.id, args.since || new Date(Date.now() - 7 * 86400000).toISOString(), Math.min(args.limit || 30, 100), visibleTypes],
+      )).rows;
       return {
-        events: rows.filter((row: DomainValue) => visibleTypes.has(row.type))
-          .map((row: DomainValue) => ({
-            id: row.id,
-            type: row.type,
-            occurredAt: row.created_at,
-            summary: sanitizeEventSummary(row.payload),
-          })),
+        events: rows.map((row: DomainValue) => ({
+          id: row.id,
+          type: row.type,
+          occurredAt: row.created_at,
+          summary: sanitizeEventSummary(row.payload),
+        })),
         payloadsOmitted: true,
       };
     }
@@ -880,13 +882,21 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'safehouse') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'safehouse takes no extra parameters.');
           const inSafe = Boolean(ch.safe_until && new Date(ch.safe_until).getTime() > Date.now());
-          return { available: !inSafe && !ch.jail_until, action: name, kind: 'safehouse', alreadySafe: inSafe };
+          return { available: !inSafe && !jailed(ch), action: name, kind: 'safehouse', alreadySafe: inSafe };
         }
         if (args.action === 'travel') {
           if (!args.district || args.amount || args.loanId) fail('gateway_bad_input', 'Provide district for travel.');
           const validDist = DISTRICTS.find((d: DomainValue) => d.id === args.district);
           if (!validDist) fail();
-          return { available: ch.loc !== validDist.id && Number(ch.energy) >= 5 && Number(ch.cash) >= 250, action: name, kind: 'travel', from: ch.loc, to: validDist.id, districtName: validDist.name };
+          return {
+            available: ch.loc !== validDist.id && !jailed(ch) && !hospitalized(ch)
+              && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && Number(ch.cash) >= CONSTANTS.TRAVEL_COST,
+            action: name,
+            kind: 'travel',
+            from: ch.loc,
+            to: validDist.id,
+            districtName: validDist.name,
+          };
         }
         if (args.action === 'business_buy') {
           if (!args.businessKind || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessKind for business_buy.');
@@ -929,7 +939,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const prior = mine ? Math.floor(Number(mine.amount)) : 0;
           const delta = Number(args.amount) - prior;
           const closed = Boolean(conc && (conc.settled_at || new Date(conc.closes_at).getTime() <= Date.now()));
-          const available = !closed && !ch.jail_until && Number(args.amount) >= minNext && delta > 0 && Number(ch.cash) >= delta;
+          const available = !closed && !jailed(ch) && Number(args.amount) >= minNext && delta > 0 && Number(ch.cash) >= delta;
           return { available, action: name, kind: 'concession_bid', concessionId: concId, charterName: cat.name, amount: args.amount, addedEscrow: Math.max(0, delta), minNextBid: minNext };
         }
         if (args.action === 'concession_refund') {
@@ -943,8 +953,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           )).rows;
           let refundable = 0;
           for (const mb of myBids) {
-            const closed = Boolean(mb.settled_at) || Boolean(mb.closes_at && new Date(mb.closes_at).getTime() <= Date.now());
-            if (closed) {
+            if (mb.settled_at) {
               refundable += Math.floor(Number(mb.amount || 0));
               continue;
             }
@@ -989,7 +998,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'city_intel takes optional sourceId only.');
           const unclaimed = await unclaimedCityIntelCountOf(pool, accountId, ch);
           return {
-            available: !ch.jail_until && !ch.hosp_until && unclaimed > 0,
+            available: !jailed(ch) && !hospitalized(ch) && unclaimed > 0,
             action: name,
             kind: 'city_intel',
             unclaimedCount: unclaimed,

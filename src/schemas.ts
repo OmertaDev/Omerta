@@ -43,6 +43,11 @@ export const screensBodySchema = {
   type: 'object',
   additionalProperties: true,
   properties: {
+    screens: {
+      type: 'array',
+      maxItems: 16,
+      items: { type: 'string', maxLength: 64 },
+    },
     screen: { type: 'string', maxLength: 64 },
     tab: { type: 'string', maxLength: 64 },
   },
