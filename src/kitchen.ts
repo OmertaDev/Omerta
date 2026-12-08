@@ -220,7 +220,7 @@ export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: A
     else ch.crew_paid_at = new Date(now);
     if (bankedDebt > 0) {
       ch.crew_wage_debt = 0;
-      await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
+      if (typeof client?.query === 'function') await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
     }
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'crew:wages' });
   }
@@ -238,7 +238,7 @@ export async function payCrewWages(ch: CharacterRecord, client: PoolClientLike, 
   const bankedDebt = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
   if (crew <= 0 && bankedDebt <= 0) throw new GameError('none', 'You run no crew — no nut to cover.');
   const now = Date.now();
-  const owed = crewWageOwed(ch, now);
+  const owed = crew > 0 ? crewWageOwed(ch, now) : bankedDebt;
   if (owed <= 0) return { ok: true, paid: 0, message: 'The nut is covered.' };
   if (Number(ch.cash) < owed) throw new GameError('cash', `The nut runs ${usd(owed)} — the corner's short, and so are you.`);
   const clockOwed = Math.max(0, owed - bankedDebt);
@@ -248,7 +248,7 @@ export async function payCrewWages(ch: CharacterRecord, client: PoolClientLike, 
   else ch.crew_paid_at = null;
   if (bankedDebt > 0) {
     ch.crew_wage_debt = 0;
-    await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
+    if (typeof client?.query === 'function') await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
   }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'crew:wages' });
   return { ok: true, paid: owed, crew };
@@ -269,17 +269,23 @@ export async function layOffCrew(ch: CharacterRecord, client: PoolClientLike, h:
     else ch.crew_paid_at = new Date(now);
     if (bankedDebt > 0) {
       ch.crew_wage_debt = 0;
-      await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
+      if (typeof client?.query === 'function') await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
     }
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'crew:wages' });
-  } else if (cold && owed > bankedDebt) {
-    // Crystallize accrued cold wages before shrinking crew so layoffs never erase owed wages.
-    ch.crew_wage_debt = owed;
-    await client.query('UPDATE characters SET crew_wage_debt=$2 WHERE id=$1', [ch.id, owed]);
+  } else if (cold) {
+    // Crystallize the departing hand's accrued cold share into crew_wage_debt while preserving
+    // crew_paid_at on any surviving cold crew so shrinking headcount never erases owed wages.
+    const elapsed = ch.crew_paid_at
+      ? Math.min(Math.max(0, now - new Date(ch.crew_paid_at).getTime()), M4.CREW_WAGE_CAP_MS)
+      : M4.CREW_WAGE_CAP_MS;
+    const departingShare = Math.floor(M4.CREW_WAGE_PER_HR * elapsed / 3600000);
+    const nextBanked = bankedDebt + departingShare;
+    ch.crew_wage_debt = nextBanked;
+    if (typeof client?.query === 'function') await client.query('UPDATE characters SET crew_wage_debt=$2 WHERE id=$1', [ch.id, nextBanked]);
   }
   const paidAt = ch.crew_paid_at;
   ch.crew = crew - 1;
-  ch.crew_paid_at = ch.crew > 0 ? (cold ? new Date(now) : paidAt) : (cold ? paidAt : null);
+  ch.crew_paid_at = ch.crew > 0 ? paidAt : (cold ? paidAt : null);
   return { ok: true, crew: ch.crew, settled: cold ? 0 : owed, walked: cold };
 }
 

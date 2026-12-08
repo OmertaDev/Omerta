@@ -465,7 +465,7 @@ async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, o
 async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolClientLike, h: ActionContext, limits: DomainValue = null, padCountRows: DomainValue = rows) {
   let paid = 0; const settled: DomainValue[] = []; let stillOwed = 0;
   const now = Date.now();
-  const ownerLvl = levelOf(Number(ch.respect || 0));
+  const ownerLvl = ch?.respect != null && Number.isFinite(Number(ch.respect)) ? levelOf(Number(ch.respect)) : null;
   const discountMult = await padUpkeepDiscountMult(client, ch, h);
   for (const r of rows) {
     const count = rowPadCount(r, padCountRows);

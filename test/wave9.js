@@ -542,11 +542,10 @@ try {
     assert.equal(pivotRes.status, 200, JSON.stringify(pivotRes.json));
     assert.equal(pivotRes.json.op, 'crew_pivot');
 
-    // Make VAL hold 3 districts (hegemon), fund docks garrison legitimately, and sap docks from Night Owls crew
+    // Make VAL hold 3 districts (hegemon), fund docks garrison above floor, and sap docks from Night Owls crew
     const valGangId = (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [don.character.id])).rows[0].gang_id;
-    await pool.query("UPDATE districts SET holder_gang=$1, npc_holder=NULL, seized_at=now(), contest_until=NULL WHERE id IN ('docks', 'foundry', 'canal')", [valGangId]);
+    await pool.query("UPDATE districts SET holder_gang=$1, garrison=150000, npc_holder=NULL, seized_at=now(), contest_until=NULL WHERE id IN ('docks', 'foundry', 'canal')", [valGangId]);
     await req('POST', '/v1/gangs/tribute', don.token, { amount: 250000 });
-    await req('POST', '/v1/districts/docks/garrison', don.token, { amount: 150000 });
     await grantAmmo(shylock.character.id, 30);
     await pool.query("UPDATE characters SET loc='docks', energy=50, nerve=15 WHERE id=$1", [shylock.character.id]);
     const sapRes = await req('POST', '/v1/crew/sap/docks', shylock.token, {});

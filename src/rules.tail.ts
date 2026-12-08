@@ -329,9 +329,9 @@ export const M4: DomainValue = {
   REF_PUSH_MAX_MULT: 5, REF_PUSH_MAX_HOURS: 336,
 };
 export const crewWageOwed = (ch: CharacterRecord, now = Date.now()) => {
-  const banked = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
   const crew = Number(ch.crew || 0);
-  if (crew <= 0 || !ch.crew_paid_at) return banked; // preserve crystallized wage debt even at 0 crew
+  if (crew <= 0 || !ch.crew_paid_at) return 0; // active nut only while crew > 0 (deferred tab lives in crewRehireDebt)
+  const banked = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
   const elapsed = Math.min(now - new Date(ch.crew_paid_at).getTime(), M4.CREW_WAGE_CAP_MS);
   return banked + Math.floor(crew * M4.CREW_WAGE_PER_HR * Math.max(0, elapsed) / 3600000);
 };

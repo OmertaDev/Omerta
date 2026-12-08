@@ -159,25 +159,19 @@ try {
   await pool.query("UPDATE characters SET crew_paid_at = now() - interval '72 hours' WHERE id=$1", [chef.id]);
   const lay1 = await call('DELETE', '/v1/kitchen/crew', { token: chef.token });
   assert.equal(lay1.code, 200, JSON.stringify(lay1.body));
-  const wageDebt = Number((await pool.query('SELECT crew_wage_debt FROM characters WHERE id=$1', [chef.id])).rows[0].crew_wage_debt);
-  assert.ok(wageDebt > 0, `laying off cold crew crystallizes crew_wage_debt (${wageDebt})`);
-  // Second layoff cannot erase crystallized debt: it forces settlement of wageDebt!
+  const wageDebt1 = Number((await pool.query('SELECT crew_wage_debt FROM characters WHERE id=$1', [chef.id])).rows[0].crew_wage_debt);
+  assert.ok(wageDebt1 > 0, `first cold layoff crystallizes departing hand debt (${wageDebt1})`);
+  // Second cold layoff (1->0) preserves BOTH hands' crystallized debt!
   const lay2 = await call('DELETE', '/v1/kitchen/crew', { token: chef.token });
   assert.equal(lay2.code, 200, JSON.stringify(lay2.body));
-  assert.equal(lay2.body.settled, wageDebt, 'subsequent layoff settles crystallized crew_wage_debt');
-  const wageDebtAfter = Number((await pool.query('SELECT crew_wage_debt FROM characters WHERE id=$1', [chef.id])).rows[0].crew_wage_debt);
-  assert.equal(wageDebtAfter, 0, 'crew_wage_debt cleared once settled');
-  // Also verify 1->0 cold layoff collects crystallized debt on rehire
+  const wageDebt2 = Number((await pool.query('SELECT crew_wage_debt FROM characters WHERE id=$1', [chef.id])).rows[0].crew_wage_debt);
+  assert.equal(wageDebt2, wageDebt1 * 2, '2->1->0 cold layoffs preserve full 2-hand crew_wage_debt without erasing debt');
+  // Rehiring after 2->1->0 cold layoffs settles the full 2-hand debt and clears crew_wage_debt
   const hire2 = await call('POST', '/v1/kitchen/crew/hire', { token: chef.token, body: {} });
   assert.equal(hire2.code, 200, JSON.stringify(hire2.body));
-  await pool.query("UPDATE characters SET crew_paid_at = now() - interval '72 hours' WHERE id=$1", [chef.id]);
-  const lay3 = await call('DELETE', '/v1/kitchen/crew', { token: chef.token });
-  assert.equal(lay3.code, 200, JSON.stringify(lay3.body));
-  const coldDebt1 = Number((await pool.query('SELECT crew_wage_debt FROM characters WHERE id=$1', [chef.id])).rows[0].crew_wage_debt);
-  assert.ok(coldDebt1 > 0, '1->0 cold layoff crystallizes crew_wage_debt');
-  const hire3 = await call('POST', '/v1/kitchen/crew/hire', { token: chef.token, body: {} });
-  assert.equal(hire3.code, 200, JSON.stringify(hire3.body));
-  assert.equal(hire3.body.settled, coldDebt1, 'rehiring after cold layoff settles crystallized crew_wage_debt');
+  assert.equal(hire2.body.settled, wageDebt2, 'rehiring after cold layoffs settles full crystallized crew_wage_debt');
+  const wageDebtAfter = Number((await pool.query('SELECT crew_wage_debt FROM characters WHERE id=$1', [chef.id])).rows[0].crew_wage_debt);
+  assert.equal(wageDebtAfter, 0, 'crew_wage_debt cleared once settled on rehire');
 
   // #49: recordOmrDeposit floors fractional wei down to 6dp via BigInt (no float round-up)
   const depUser = await signup('DepFloor');
