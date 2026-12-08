@@ -849,6 +849,8 @@ export async function blackjackDeal(ch: CharacterRecord, amount: DomainValue, cl
 }
 
 export async function blackjackHit(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const hand = (await client.query('SELECT * FROM blackjack_hands WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!hand) throw new GameError('no_hand', 'No hand in play — deal first.');
   const player = parseCards(hand.player), dealer = parseCards(hand.dealer);
@@ -867,12 +869,16 @@ export async function blackjackHit(ch: CharacterRecord, client: PoolClientLike, 
 }
 
 export async function blackjackStand(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const hand = (await client.query('SELECT * FROM blackjack_hands WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!hand) throw new GameError('no_hand', 'No hand in play — deal first.');
   return resolveDealer(ch, client, h, hand, parseCards(hand.player), parseCards(hand.dealer), hand.dbl);
 }
 
 export async function blackjackDouble(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const hand = (await client.query('SELECT * FROM blackjack_hands WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!hand) throw new GameError('no_hand', 'No hand in play — deal first.');
   const player = parseCards(hand.player), dealer = parseCards(hand.dealer);
@@ -883,6 +889,7 @@ export async function blackjackDouble(ch: CharacterRecord, client: PoolClientLik
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -bet, reason: 'casino:bet:blackjack' });
   await bumpProfit(client, bet);
   await bumpVolume(client, bet);
+  await takeHouse(client, h, Math.ceil(bet * 0.01), bet);
   const card = drawCard(); player.push(card); // exactly one card, then stand
   const pv = handValue(player);
   await h.rngLog(client, ch.id, 'casino:blackjack:double', card, `double ${card} -> ${pv.total}`);
@@ -1354,13 +1361,16 @@ export async function settleWarBookPool(
   client: PoolClientLike,
   refId: DomainValue,
   winnerSide: DomainValue = null,
-  inMemoryActor: CharacterRecord | null = null,
+  inMemoryActor: CharacterRecord | CharacterRecord[] | null = null,
 ) {
   const pools = (await client.query(
     "SELECT * FROM war_book_pools WHERE ref_id=$1 AND status='open' ORDER BY id FOR UPDATE",
     [String(refId || '')],
   )).rows;
   if (!pools.length) return { settled: 0 };
+  const actors = Array.isArray(inMemoryActor)
+    ? inMemoryActor.filter(Boolean)
+    : (inMemoryActor ? [inMemoryActor] : []);
   let settled = 0;
   for (const p of pools) {
     const bets = (await client.query(
@@ -1381,8 +1391,10 @@ export async function settleWarBookPool(
     const creditBettor = async (charId: string, amt: number, reason: string) => {
       if (amt <= 0) return;
       await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, amt]);
-      if (inMemoryActor && inMemoryActor.id === charId) {
-        inMemoryActor.cash = Number(inMemoryActor.cash) + amt;
+      for (const act of actors) {
+        if (act && act.id === charId) {
+          act.cash = Number(act.cash) + amt;
+        }
       }
       await ledger(client, { characterId: charId, currency: 'cash', amount: amt, reason, counterparty: p.id });
     };
@@ -1406,9 +1418,22 @@ export async function settleWarBookPool(
 
     const totalPool = liveBets.reduce((s: number, b: DomainRow) => s + Math.floor(Number(b.amount)), 0);
     const winPool = winBets.reduce((s: number, b: DomainRow) => s + Math.floor(Number(b.amount)), 0);
-    const rake = Math.floor(totalPool * 0.05);
+    const totalLose = Math.max(0, totalPool - winPool);
+    if (totalLose <= 0) {
+      // Unopposed winners get 100% principal refunded with zero rake loss.
+      for (const b of winBets) {
+        await creditBettor(String(b.character_id), Math.floor(Number(b.amount)), 'war_book:refund');
+      }
+      await client.query(
+        "UPDATE war_book_pools SET status='settled', winner_side=$2, settled_at=now() WHERE id=$1",
+        [p.id, winSide],
+      );
+      settled++;
+      continue;
+    }
+    const rake = Math.floor(totalLose * 0.05);
     const distributable = totalPool - rake;
-    const purseWanted = Math.floor(totalPool * 0.01);
+    const purseWanted = Math.floor(totalLose * 0.01);
     let pursePaid = 0;
     if (purseWanted > 0) {
       const gUpd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [winSide, purseWanted]);
@@ -1541,8 +1566,12 @@ export async function placeWarBookBet(
   if (!Number.isSafeInteger(amt) || amt < CASINO.MIN_BET) {
     throw new GameError('min', `Minimum war book ticket is ${usd(CASINO.MIN_BET)}.`);
   }
-  if (amt > maxBet) {
-    throw new GameError('max', `Maximum war book ticket is ${usd(maxBet)}.`);
+  const priorStake = Number((await client.query(
+    'SELECT COALESCE(SUM(amount), 0) AS s FROM war_book_bets WHERE pool_id=$1 AND account_id=$2',
+    [p.id, ch.account_id],
+  )).rows[0]?.s || 0);
+  if (priorStake + amt > maxBet) {
+    throw new GameError('max', `Maximum cumulative war book stake on one pool is ${usd(maxBet)} (already holding ${usd(priorStake)}).`);
   }
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket.');
   ch.cash = Number(ch.cash) - amt;

@@ -1,8 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE CREW (omerta-crew-design.md) — the lightweight 2-4 player mutual-aid pact.
 import crypto from 'node:crypto';
-import { GameError, cleanText, notify, notifyOnce, bus, gainRespect } from './game.ts';
-import { CREW, DISTRICTS, M3, levelOf, weekOf, crewObjectiveOf, crewRankOf, districtName, jailed, hospitalized, safeHoused } from './rules.ts';
+import { GameError, assertStreetActor, cleanText, notify, notifyOnce, bus, gainRespect } from './game.ts';
+import { CREW, DISTRICTS, M3, levelOf, weekOf, crewObjectiveOf, crewRankOf, districtName, jailed, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 const uid = () => crypto.randomUUID();
@@ -459,11 +459,22 @@ export async function pivotCrewObjective(ch: CharacterRecord, body: DomainValue,
 }
 
 export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No sapping turf from lockup.');
-  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
-  if (safeHoused(ch)) throw new GameError('safe', "Can't sap turf while hiding in a safehouse.");
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No sapping turf from lockup.',
+    hosp: "You're laid up under the Doc's care.",
+    safe: "Can't sap turf while hiding in a safehouse.",
+    witpro: "You're in witness protection — no running ops against turf.",
+  } });
   const distId = String(districtId || ch.loc || '').trim();
   if (!DISTRICTS.some((d: DomainValue) => d.id === distId)) throw new GameError('bad_district', 'No such district.');
+  if (ch.loc !== distId) {
+    throw new GameError('district', `Travel to ${districtName(distId)} before sapping their garrison.`, { district: distId });
+  }
+  const sapCdMs = Number(process.env.CREW_SAP_CD_MS ?? 5 * 60 * 1000);
+  const sapCool = sapCdMs > 0 ? coolLeft(ch.sap_at) : 0;
+  if (sapCool) {
+    throw new GameError('cooldown', `Your crew is lying low — ready to sap again in ${coolWait(sapCool)}.`, { cooldownSeconds: sapCool });
+  }
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const memberCount = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
@@ -474,16 +485,27 @@ export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValu
   const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [distId])).rows[0];
   if (!d || !d.holder_gang) throw new GameError('unheld', 'No family holds that district.');
   if (h.owned?.gangId && d.holder_gang === h.owned.gangId) throw new GameError('own_family', "You don't sap your own family's garrison.");
+  if (d.contest_until && new Date(d.contest_until) > new Date()) {
+    throw new GameError('contested', 'A turf contest is already live in that district — let the war settle it.');
+  }
   const hegemonCount = Number((await client.query('SELECT COUNT(*) n FROM districts WHERE holder_gang=$1', [d.holder_gang])).rows[0].n);
   if (hegemonCount < 3) throw new GameError('not_hegemon', 'Crew sapping only targets hegemon families holding 3 or more districts.');
+  const beforeGarrison = Math.floor(Number(d.garrison || 0));
+  const afterGarrison = Math.max(Number(M3.SEIZE_BASE), Math.floor(beforeGarrison * 0.95));
+  const shaved = Math.max(0, beforeGarrison - afterGarrison);
+  if (shaved <= 0) {
+    throw new GameError('floor', 'That garrison is already down to the bare floor — nothing left to sap.');
+  }
   ch.energy = Number(ch.energy) - 10;
   ch.nerve = Number(ch.nerve) - 4;
   ch.ammo = Number(ch.ammo) - 20;
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -20, reason: 'family:sap', counterparty: d.holder_gang });
-  const beforeGarrison = Math.floor(Number(d.garrison || 0));
-  const afterGarrison = Math.max(Number(M3.SEIZE_BASE), Math.floor(beforeGarrison * 0.95));
-  const shaved = Math.max(0, beforeGarrison - afterGarrison);
   await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [distId, afterGarrison]);
+  if (sapCdMs > 0) {
+    const nextSap = new Date(Date.now() + sapCdMs);
+    await client.query('UPDATE characters SET sap_at=$2 WHERE id=$1', [ch.id, nextSap]);
+    ch.sap_at = nextSap;
+  }
   const respectGained = gainRespect(h, ch, 15);
   return {
     ok: true,

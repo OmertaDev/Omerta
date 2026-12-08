@@ -43,7 +43,7 @@ async function activeHumanCount(client: PoolClientLike) {
        FROM characters c
        LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
       WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(ap.agent_flag, false)
-        AND (c.active_at IS NULL OR c.active_at > $1)`,
+        AND (c.last_accrued_at > $1 OR c.street_action_at > $1 OR c.train_at > $1)`,
     [cutoff],
   )).rows[0];
   return Number(row?.c || 0);

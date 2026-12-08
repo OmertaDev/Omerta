@@ -272,6 +272,10 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       const crates = Math.max(2, Math.floor(Number(boat.run_hold) / 3));
       h.owned.makings[drug.id] = (h.owned.makings[drug.id] || 0) + makingsQty;
       ch.cb = Number(ch.cb || 0) + crates;
+      await client.query(
+        'UPDATE account_persistent SET smuggled_precursors = COALESCE(smuggled_precursors, 0) + 1 WHERE account_id=$1',
+        [ch.account_id],
+      );
       await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: 'port:crates' });
       await clearRun();
       await h.track(client, ch.account_id, 'port', { act: 'precursors', route: route.id, drug: drug.id, makingsQty, crates });
@@ -423,6 +427,14 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
     }
   }
   let fee = 0;
+  const minHold = Math.max(0, Math.floor(Number(opts?.minHold ?? opts?.min_hold ?? 0) || 0));
+  const routeFilter = opts?.route ? String(opts.route).trim() : null;
+  if (open && routeFilter && !portRouteOf(routeFilter)) {
+    throw new GameError('bad_route', 'No such smuggling route filter.');
+  }
+  const targetChar = opts?.targetCharacter || opts?.target_character
+    ? String(opts.targetCharacter || opts.target_character).trim()
+    : null;
   if (open && opts?.fee != null && Number(opts.fee) > 0) {
     fee = Math.floor(Number(opts.fee));
     if (!Number.isSafeInteger(fee) || fee < 5000 || fee > 500000) {
@@ -430,14 +442,24 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
     }
     if (Number(ch.cash) < fee) throw new GameError('cash', `Escrowing a ${usd(fee)} rendezvous handoff fee requires cash on hand.`);
     ch.cash = Number(ch.cash) - fee;
-    await client.query(
-      'INSERT INTO port_rendezvous_offers (boat_id, owner_id, fee) VALUES ($1, $2, $3)',
-      [boatId, String(ch.id), fee],
-    );
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'port:rendezvous:escrow', counterparty: boatId });
   }
+  if (open && (fee > 0 || minHold > 0 || routeFilter || targetChar)) {
+    await client.query(
+      'INSERT INTO port_rendezvous_offers (boat_id, owner_id, fee, min_hold, route, target_character) VALUES ($1, $2, $3, $4, $5, $6)',
+      [boatId, String(ch.id), fee, minHold, routeFilter, targetChar],
+    );
+  }
   await client.query('UPDATE boats SET rendezvous=$2 WHERE id=$1', [boatId, !!open]);
-  return { ok: true, rendezvous: !!open, ...(fee > 0 ? { escrowedFee: fee } : {}), ...(prevFee > 0 && !open ? { refundedFee: prevFee } : {}) };
+  return {
+    ok: true,
+    rendezvous: !!open,
+    ...(fee > 0 ? { escrowedFee: fee } : {}),
+    ...(minHold > 0 ? { minHold } : {}),
+    ...(routeFilter ? { route: routeFilter } : {}),
+    ...(targetChar ? { targetCharacter: targetChar } : {}),
+    ...(prevFee > 0 && !open ? { refundedFee: prevFee } : {}),
+  };
 }
 export const postRendezvous = setRendezvous;
 
@@ -462,7 +484,26 @@ export async function rendezvous(ch: CharacterRecord, myBoatId: DomainValue, par
   if (atSea(partner)) throw new GameError('partner_busy', 'The receiving boat is already out.');
   const route = portRouteOf(mine.run_route), spec = boatOf(partner.kind);
   if (effSpeed(partner, spec) < (route?.minSpeed || 0)) throw new GameError('partner_slow', `Their boat can't make ${art(route?.name)} (needs ${route?.minSpeed}+ knots).`);
-  const offer = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [partner.id])).rows[0];
+  if (effHold(partner, spec) < Number(mine.run_hold)) {
+    throw new GameError('partner_hold', `Their boat only holds ${effHold(partner, spec)} units — too small for a ${Number(mine.run_hold)}-unit load.`);
+  }
+  const partnerOwner = (await client.query('SELECT id, name, alive, respect FROM characters WHERE id=$1', [partner.character_id])).rows[0];
+  if (!partnerOwner || !partnerOwner.alive) throw new GameError('no_partner', 'That captain is no longer on the street.');
+  if (levelOf(Number(partnerOwner.respect || 0)) < (route?.minLvl || 0)) {
+    throw new GameError('partner_level', `That captain isn't seasoned enough for ${art(route?.name)} (needs level ${route?.minLvl}).`);
+  }
+  const offer = (await client.query('SELECT fee, min_hold, route, target_character FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [partner.id])).rows[0];
+  if (offer) {
+    if (Number(offer.min_hold || 0) > 0 && Number(mine.run_hold) < Number(offer.min_hold)) {
+      throw new GameError('min_hold', `That rendezvous offer requires at least ${Number(offer.min_hold)} units of cargo.`);
+    }
+    if (offer.route && String(offer.route) !== String(mine.run_route)) {
+      throw new GameError('route_mismatch', `That rendezvous offer only accepts cargo from ${offer.route}.`);
+    }
+    if (offer.target_character && String(offer.target_character) !== String(ch.id)) {
+      throw new GameError('directed', 'That rendezvous offer is reserved for another captain.');
+    }
+  }
   const feeGross = Math.floor(Number(offer?.fee || 0));
   let feeNet = 0, feeTake = 0;
   if (offer) {

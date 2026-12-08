@@ -215,6 +215,21 @@ export async function transferItem(
   );
   if (!res.rowCount) throw new GameError('item_unavailable', 'That item is unavailable.');
   const r = res.rows[0];
+  const eventId = crypto.randomUUID();
+  const guardKey = `transfer:${r.id}:${eventId}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'transfer_item', $2, $3, $4, $5, '{}', now())`,
+    [guardKey, to.scope, to.id, reqHash, r.id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality, from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'transferred:0', 'transferred', 'transferred', $2, $3, 'standard', $4, $5, $6, $7, 'transfer_item', $8)`,
+    [eventId, r.id, r.template_id, from.scope, from.id, to.scope, to.id, guardKey],
+  );
   return {
     id: String(r.id),
     templateId: String(r.template_id),

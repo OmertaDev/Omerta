@@ -57,17 +57,16 @@ export async function upgradeLab(ch: CharacterRecord, client: PoolClientLike, h:
   return { ok: true, lab: next.id, name: next.name, cap: next.cap, cost: next.cost, omr: next.omr || 0 };
 }
 
-async function hasSmuggledPrecursors(client: PoolClientLike, accountId: DomainValue) {
+async function consumeSmuggledPrecursor(client: PoolClientLike, accountId: DomainValue) {
   if (!accountId) return false;
-  const row = (await client.query(
-    `SELECT 1 FROM telemetry
-      WHERE account_id=$1
-        AND ((event='port' AND props LIKE '%"act":"precursors"%')
-          OR (event='market_buy' AND props LIKE '%"kind":"precursor"%'))
-      LIMIT 1`,
+  const upd = await client.query(
+    `UPDATE account_persistent
+        SET smuggled_precursors = smuggled_precursors - 1
+      WHERE account_id=$1 AND COALESCE(smuggled_precursors, 0) > 0
+      RETURNING smuggled_precursors`,
     [accountId],
-  )).rows[0];
-  return !!row;
+  );
+  return Boolean(upd.rowCount);
 }
 
 // ── COOK (§7.10): rank-gated, batch cap by kitchen, 1 📦/20 units, prod = demo×12 ──
@@ -91,12 +90,12 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -crates, reason: `cook:${drugId}` });
   const tierCookScale = ({ bathtub: 4 / 12, cellar: 6 / 12, basement: 8 / 12, facility: 10 / 12, cathedral: 1 } as Record<string, number>)[k.id] ?? 1;
   const doneAt = new Date(Date.now() + Math.max(60000, Math.round(k.mins * CONSTANTS.COOK_MULT * tierCookScale * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000));
-  const smuggledBonus = await hasSmuggledPrecursors(client, ch.account_id);
-  const batchQty = smuggledBonus ? Math.ceil(n * 1.15) : n;
+  const smuggledBonus = await consumeSmuggledPrecursor(client, ch.account_id);
+  const batchQty = smuggledBonus ? Math.max(n, Math.floor(n * 1.15)) : n;
   const id = uid();
-  await client.query('INSERT INTO batches (id, character_id, drug_id, qty, done_at) VALUES ($1,$2,$3,$4,$5)',
-    [id, ch.id, drugId, batchQty, doneAt]);
-  h.owned.batch = { id, character_id: ch.id, drug_id: drugId, qty: batchQty, done_at: doneAt };
+  await client.query('INSERT INTO batches (id, character_id, drug_id, qty, done_at, smuggled) VALUES ($1,$2,$3,$4,$5,$6)',
+    [id, ch.id, drugId, batchQty, doneAt, smuggledBonus]);
+  h.owned.batch = { id, character_id: ch.id, drug_id: drugId, qty: batchQty, done_at: doneAt, smuggled: smuggledBonus };
   await logCollect(client, ch.account_id, 'drugs', drugId); // THE COLLECTION — first cook of each line
   return { ok: true, op: 'cook', drug: drugId, name: d.name, qty: batchQty, crates, readyAt: doneAt, ...(smuggledBonus ? { smuggledPrecursorBonus: true } : {}) };
 }
@@ -119,7 +118,7 @@ export async function collect(ch: CharacterRecord, client: PoolClientLike, h: Ac
   }
   const cunning = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
   // LAB MODULE (Tier-4) — the Purity Rig lifts the quality floor
-  const smuggledBonus = await hasSmuggledPrecursors(client, ch.account_id);
+  const smuggledBonus = Boolean(b.smuggled);
   const rawQ = Math.min(1.6, Math.max(0.6,
     0.7 + cunning * 0.004 + k.q + Number(ch.lab_purity || 0) * KITCHEN.MODULES.purity.step
     + pathAdd(ch, 'cookQuality') + (Math.random() * 0.2 - 0.1))); // PATHS v2 (kitchen keeps its exact +0.15)
@@ -207,7 +206,9 @@ export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: A
   if (crew >= M4.CREW_MAX) throw new GameError('max', 'Five corners is all one person can keep honest.');
   const cost = M4.CREW_COST_STEP * (crew + 1);
   const now = Date.now();
-  const owed = crewWageOwed(ch, now) + crewRehireDebt(ch, now);
+  const bankedDebt = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
+  const clockOwed = crew > 0 ? Math.max(0, crewWageOwed(ch, now) - bankedDebt) : crewRehireDebt(ch, now);
+  const owed = crew > 0 ? bankedDebt + clockOwed : Math.max(bankedDebt, clockOwed);
   const liabilityCrew = crew > 0 ? crew : 1;
   const total = cost + owed;
   if (Number(ch.cash) < total) throw new GameError('cash', owed > 0
@@ -215,7 +216,12 @@ export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: A
     : `The next crew member wants ${usd(cost)} up front.`);
   if (owed > 0) {
     ch.cash = Number(ch.cash) - owed;
-    ch.crew_paid_at = crewPaidThrough(ch, liabilityCrew, owed, now);
+    if (clockOwed > 0 && ch.crew_paid_at) ch.crew_paid_at = crewPaidThrough(ch, liabilityCrew, clockOwed, now);
+    else ch.crew_paid_at = new Date(now);
+    if (bankedDebt > 0) {
+      ch.crew_wage_debt = 0;
+      await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
+    }
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'crew:wages' });
   }
   const residualMs = ch.crew_paid_at
@@ -229,13 +235,21 @@ export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: A
 
 export async function payCrewWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const crew = Number(ch.crew || 0);
-  if (crew <= 0) throw new GameError('none', 'You run no crew — no nut to cover.');
+  const bankedDebt = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
+  if (crew <= 0 && bankedDebt <= 0) throw new GameError('none', 'You run no crew — no nut to cover.');
   const now = Date.now();
   const owed = crewWageOwed(ch, now);
   if (owed <= 0) return { ok: true, paid: 0, message: 'The nut is covered.' };
   if (Number(ch.cash) < owed) throw new GameError('cash', `The nut runs ${usd(owed)} — the corner's short, and so are you.`);
+  const clockOwed = Math.max(0, owed - bankedDebt);
   ch.cash = Number(ch.cash) - owed;
-  ch.crew_paid_at = crewPaidThrough(ch, crew, owed, now);
+  if (crew > 0 && clockOwed > 0 && ch.crew_paid_at) ch.crew_paid_at = crewPaidThrough(ch, crew, clockOwed, now);
+  else if (crew > 0) ch.crew_paid_at = new Date(now);
+  else ch.crew_paid_at = null;
+  if (bankedDebt > 0) {
+    ch.crew_wage_debt = 0;
+    await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
+  }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'crew:wages' });
   return { ok: true, paid: owed, crew };
 }
@@ -245,16 +259,27 @@ export async function layOffCrew(ch: CharacterRecord, client: PoolClientLike, h:
   if (crew <= 0) throw new GameError('none', 'You run no crew.');
   const now = Date.now();
   const cold = crewCold(ch, now);
+  const bankedDebt = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
   const owed = crewWageOwed(ch, now);
   if (!cold && owed > 0) {
     if (Number(ch.cash) < owed) throw new GameError('nut', `Square the nut first — ${usd(owed)} for the time they worked.`);
+    const clockOwed = Math.max(0, owed - bankedDebt);
     ch.cash = Number(ch.cash) - owed;
-    ch.crew_paid_at = crewPaidThrough(ch, crew, owed, now);
+    if (clockOwed > 0 && ch.crew_paid_at) ch.crew_paid_at = crewPaidThrough(ch, crew, clockOwed, now);
+    else ch.crew_paid_at = new Date(now);
+    if (bankedDebt > 0) {
+      ch.crew_wage_debt = 0;
+      await client.query('UPDATE characters SET crew_wage_debt=0 WHERE id=$1', [ch.id]);
+    }
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'crew:wages' });
+  } else if (cold && owed > bankedDebt) {
+    // Crystallize accrued cold wages before shrinking crew so layoffs never erase owed wages.
+    ch.crew_wage_debt = owed;
+    await client.query('UPDATE characters SET crew_wage_debt=$2 WHERE id=$1', [ch.id, owed]);
   }
   const paidAt = ch.crew_paid_at;
   ch.crew = crew - 1;
-  ch.crew_paid_at = ch.crew > 0 || cold ? paidAt : null;
+  ch.crew_paid_at = ch.crew > 0 ? (cold ? new Date(now) : paidAt) : (cold ? paidAt : null);
   return { ok: true, crew: ch.crew, settled: cold ? 0 : owed, walked: cold };
 }
 

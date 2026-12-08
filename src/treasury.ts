@@ -48,7 +48,7 @@ export async function stockBudget(db: Queryable) {
   return { heldEth: held, allocatedEth: allocated, spentEth: spentOnStock, spendableEth: available };
 }
 
-export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpent, txHash = null, bootstrap = false }: DomainValue = {}) {
+export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpent, txHash = null, bootstrap = false, checkBudget = false }: DomainValue = {}) {
   const key = String(ref || '').trim();
   const tk = String(ticker || '').trim().toUpperCase();
   if (!key) throw new GameError('ref', 'A fill needs a ref (txHash:logIndex).');
@@ -77,9 +77,18 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (real && bookedEth > 0 && process.env.DATABASE_URL) {
+      await client.query('SELECT pg_advisory_xact_lock($1)', [0x45544856]); // serialize with claimVaulted ('ETHV')
+    }
     if ((await client.query('SELECT 1 FROM stock_buys WHERE ref=$1', [key])).rows[0]) {
       await client.query('COMMIT');
       return { recorded: false, duplicate: true };
+    }
+    if (checkBudget && real && bookedEth > 0) {
+      const { available } = await heldAndAllocated(client);
+      if (bookedEth > available + 1e-6) {
+        throw new GameError('budget', `Only ${available} ETH is available in the treasury — cannot book ${bookedEth} ETH stock buy.`);
+      }
     }
     await client.query(
       'INSERT INTO stock_buys (ref, ticker, units, eth_spent, price_eth_per_unit, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
@@ -138,7 +147,7 @@ async function runStockBuybackInner(pool: DbPool, { ticker, priceEthPerUnit, max
 
   const units = round6(eth / price);
   if (!(units > 0)) return { bought: false, reason: 'dust', ticker: tk };
-  const rec = await recordStockBuy(pool, { ref: ref || `keeper:${tk}:${crypto.randomUUID()}`, ticker: tk, units, ethSpent: eth, txHash });
+  const rec = await recordStockBuy(pool, { ref: ref || `keeper:${tk}:${crypto.randomUUID()}`, ticker: tk, units, ethSpent: eth, txHash, checkBudget: true });
   return { bought: rec.recorded, ...rec, ticker: tk, price, lastPrint: ref0, spendableEth };
 }
 

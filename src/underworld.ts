@@ -127,7 +127,8 @@ export async function claimFavor(ch: CharacterRecord, npcId: DomainValue, client
     worst.dmg = 0;
     favor = { repaired: worst.id };
   } else if (npcId === 'harbor') {             // dock hands load for you today
-    ch.energy = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+    const energyMax = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+    ch.energy = Math.max(Number(ch.energy || 0), energyMax);
     favor = { energy: Math.floor(Number(ch.energy)) };
   } else if (npcId === 'cornerman') {          // the corner patches up your whole stable overnight
     const hurtFighters = Number((await client.query("SELECT COUNT(*) n FROM fighters WHERE character_id=$1 AND injured_until > now()", [ch.id])).rows[0].n);
@@ -137,7 +138,8 @@ export async function claimFavor(ch: CharacterRecord, npcId: DomainValue, client
     await client.query('UPDATE racers SET injured_until=NULL WHERE character_id=$1', [ch.id]);
     favor = { healedFighters: hurtFighters, ...(hurtRacers > 0 ? { healedRacers: hurtRacers } : {}) };
   } else {                                     // madame: a night off the clock
-    ch.nerve = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve'));
+    const nerveMax = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+    ch.nerve = Math.max(Number(ch.nerve || 0), nerveMax);
     favor = { nerve: Math.floor(Number(ch.nerve)) };
   }
   await client.query('INSERT INTO npc_favors (character_id, week, npc_id) VALUES ($1,$2,$3)', [ch.id, week, npcId]);

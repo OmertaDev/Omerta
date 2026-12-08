@@ -457,6 +457,10 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
     const { net } = await paySeller(client, h, l.seller_character, gross);
     if (l.kind === 'precursor') {
       h.owned.makings[l.good_id] = (h.owned.makings[l.good_id] || 0) + n;
+      await client.query(
+        'UPDATE account_persistent SET smuggled_precursors = COALESCE(smuggled_precursors, 0) + 1 WHERE account_id=$1',
+        [ch.account_id],
+      );
     } else {
       const addBook = n * 2500;
       const nextBook = Math.floor(Number(ch.contraband || 0)) + addBook;
@@ -510,16 +514,25 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
 
 export async function cancelListing(ch: CharacterRecord, listingId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  const pre = (await client.query('SELECT bidder FROM market_listings WHERE id=$1', [listingId])).rows[0];
+  if (pre?.bidder && pre.bidder !== ch.id) {
+    await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [pre.bidder]);
+  }
   const l = (await client.query(
     "SELECT * FROM market_listings WHERE id=$1 AND status IN ('live','expired') FOR UPDATE", [listingId])).rows[0];
   if (!l || l.seller_character !== ch.id) throw new GameError('no_listing', 'Not your listing.');
   const belowUnmetReserve = l.kind === 'car' && l.reserve != null && l.bidder && Number(l.bid) < Number(l.reserve);
   if (l.bidder && !belowUnmetReserve) throw new GameError('bid_standing', 'Someone holds a bid that can take it — the hammer decides now.');
   if (l.kind === 'car') {
-    if (l.bidder && Number(l.bid) > 0) { // refund the locked-out under-reserve bidder (third party → SQL)
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [l.bidder, Number(l.bid)]);
-      await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
-      await notify(client, l.bidder, 'market_outbid', { listing: l.id, cancelled: true });
+    if (l.bidder && Number(l.bid) > 0) { // refund the locked-out under-reserve bidder if alive; otherwise burn dead escrow
+      const bidderRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE', [l.bidder])).rows[0];
+      if (bidderRow?.alive) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [l.bidder, Number(l.bid)]);
+        await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+        await notify(client, l.bidder, 'market_outbid', { listing: l.id, cancelled: true });
+      } else {
+        await h.ledger(client, { currency: 'cash', amount: -Number(l.bid), reason: 'market:death', counterparty: l.bidder });
+      }
     }
     await client.query('UPDATE cars SET listed=false WHERE id=$1', [l.car_id]);
     const car = h.owned.cars.find((c: DomainValue) => c.id === l.car_id);
@@ -535,7 +548,12 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
   } else if (l.kind === 'boat') {
     await client.query('UPDATE boats SET listed=false WHERE id=$1', [l.boat_id]);
   } else if (l.kind === 'gun') {
-    await client.query('INSERT INTO character_guns (character_id, gun_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ch.id, l.gun_id]);
+    const alreadyOwned = (Array.isArray(h.owned?.guns) && h.owned.guns.includes(l.gun_id))
+      || Boolean((await client.query('SELECT 1 FROM character_guns WHERE character_id=$1 AND gun_id=$2', [ch.id, l.gun_id])).rows[0]);
+    if (alreadyOwned) {
+      throw new GameError('owned', 'You already carry that piece in your armory — let the listing sell or clear your duplicate first.');
+    }
+    await client.query('INSERT INTO character_guns (character_id, gun_id) VALUES ($1,$2)', [ch.id, l.gun_id]);
     if (Array.isArray(h.owned?.guns) && !h.owned.guns.includes(l.gun_id)) h.owned.guns.push(l.gun_id);
     if (!ch.gun) {
       ch.gun = l.gun_id;
@@ -548,6 +566,9 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
     ch.contraband = nextBook;
     await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, nextBook]);
   } else {
+    if (l.district && ch.loc !== l.district) {
+      throw new GameError('district', `Reclaim your freight at ${districtName(l.district)} — goods don't teleport across town.`, { district: l.district });
+    }
     const back = (h.owned.cargo[l.good_id] || 0) + Number(l.qty);
     if (cargoCount(h.owned.cargo) + Number(l.qty) > trunkCap(h))
       throw new GameError('cargo', 'The trunk cannot take it all back — sell or make room first.');

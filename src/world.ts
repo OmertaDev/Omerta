@@ -20,19 +20,28 @@ const invadeCost = (garrison: DomainValue, fixtureMax: DomainValue) => Math.max(
 const cooling = (ch: CharacterRecord) => coolLeft(ch.world_raid_at);
 
 async function currentStrength(client: PoolClientLike, fixture: DomainValue, now: DomainValue = new Date()) {
-  let row = (await client.query('SELECT strength, strength_at, enraged_until FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [fixture.id])).rows[0];
+  let row = (await client.query(
+    'SELECT strength, strength_at, enraged_until, held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE',
+    [fixture.id],
+  )).rows[0];
   if (!row) {
-    try {
-      await client.query('INSERT INTO world_npcs (npc_id, strength, strength_at) VALUES ($1,$2,$3)', [fixture.id, fixture.max, now]);
-      return { strength: fixture.max, enragedUntil: null };
-    } catch (e: DomainValue) {
-      if (e?.code !== '23505') throw e;
-      row = (await client.query('SELECT strength, strength_at, enraged_until FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [fixture.id])).rows[0];
-    }
+    await client.query(
+      'INSERT INTO world_npcs (npc_id, strength, strength_at) VALUES ($1,$2,$3) ON CONFLICT (npc_id) DO NOTHING',
+      [fixture.id, fixture.max, now],
+    );
+    row = (await client.query(
+      'SELECT strength, strength_at, enraged_until, held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE',
+      [fixture.id],
+    )).rows[0];
   }
   const hrs = Math.max(0, (now - new Date(row.strength_at).getTime()) / 3600000);
   const regened = Math.min(fixture.max, Number(row.strength) + fixture.regenPerHr * hrs);
-  return { strength: regened, enragedUntil: row.enraged_until };
+  return {
+    strength: regened,
+    enragedUntil: row.enraged_until,
+    heldByGang: row.held_by_gang || null,
+    garrison: Number(row.garrison || 0),
+  };
 }
 
 export async function outfitStrengthFrac(client: Queryable, fixture: DomainValue) {
@@ -73,7 +82,7 @@ export async function worldBoard(pool: DomainValue, ch: DomainValue = null, h: D
       const members = mrows.map((m: DomainValue) => ({ name: m.name, hired: !!m.hired, leader: m.character_id === r.leader_character }));
       const crew = members.length, hired = members.filter((m: DomainValue) => m.hired).length;
       const leader = r.leader_character === ch.id;
-      myRaid = { id: r.id, npc: r.npc_id, name: WORLD_NPCS[r.npc_id]?.name, leader, crew, hired, members, crewMax: WORLD.COOP_MAX_CREW,
+      myRaid = { id: r.id, npc: r.npc_id, name: worldNpcOf(r.npc_id)?.name || r.npc_id, leader, crew, hired, members, crewMax: WORLD.COOP_MAX_CREW,
         needMore: Math.max(0, WORLD.COOP_MIN - crew),   // how many more bodies before the go is legal
         canHire: leader && crew < WORLD.COOP_MAX_CREW && hired < WORLD.HIRE_MAX, hireFee: WORLD.HIRE_FEE };
     }
@@ -196,7 +205,7 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
 
   const now = new Date();
   const patrol = cityHourOf(now.getTime()).patrol;
-  const { strength, enragedUntil } = await currentStrength(client, fixture, now); // regened + row-locked
+  const { strength, enragedUntil, heldByGang: prevHeldGang, garrison: prevGarrison } = await currentStrength(client, fixture, now); // regened + row-locked
   const enraged = enragedNow(enragedUntil, now); // a recently-routed cartel defends harder
   const rising = risingNow(fixture); // step six: an outfit mid-uprising defends harder
 
@@ -239,10 +248,13 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
   }
   if (routed) {
     const heldGang = h.owned.gangId || null;
-    const garrison = heldGang ? WORLD.FRONTIER.ROUT_GARRISON : 0;
-    await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=$6, garrison=$7, tribute_at=$8 WHERE npc_id=$1',
+    const sameHolder = Boolean(heldGang && prevHeldGang && heldGang === prevHeldGang);
+    const garrison = heldGang
+      ? (sameHolder ? Math.max(Number(prevGarrison || 0), WORLD.FRONTIER.ROUT_GARRISON) : WORLD.FRONTIER.ROUT_GARRISON)
+      : 0;
+    await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=CASE WHEN held_by_gang=$5 THEN COALESCE(held_since,$6) ELSE $6 END, garrison=$7, tribute_at=CASE WHEN held_by_gang=$5 THEN COALESCE(tribute_at,$8) ELSE $8 END WHERE npc_id=$1',
       [fixture.id, after, now, newEnraged, heldGang, now, garrison, heldGang ? now : null]);
-    if (heldGang) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
+    if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
   } else {
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }
@@ -389,7 +401,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
 
   const now = new Date();
   const patrol = cityHourOf(now.getTime()).patrol;
-  const { strength, enragedUntil } = await currentStrength(client, fixture, now); // regened + row-locked (singleton, last)
+  const { strength, enragedUntil, heldByGang: prevHeldGang, garrison: prevGarrison } = await currentStrength(client, fixture, now); // regened + row-locked (singleton, last)
   const enraged = enragedNow(enragedUntil, now);
   await client.query("UPDATE world_raids SET status='done' WHERE id=$1", [raidId]);
 
@@ -403,7 +415,16 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
     await h.ledger(client, { characterId: m.id, currency: 'ammo', amount: -WORLD.RAID_AMMO, reason: 'world:raid' });
   }
 
-  const sumPower = crewRows.reduce((a: DomainValue, m: DomainValue) => a + raiderPower(m, m.id === ch.id ? h : null), 0);
+  const crewPowerContexts: Record<string, DomainValue> = { [ch.id]: h };
+  for (const m of crewRows) {
+    if (m.id === ch.id) continue;
+    const mAssets = (await client.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [m.id])).rows.map((a: DomainValue) => a.asset_id);
+    const mGear = m.account_id
+      ? (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [m.account_id])).rows.map((g: DomainValue) => g.gear_id)
+      : [];
+    crewPowerContexts[m.id] = { owned: { assets: mAssets, gear: mGear } };
+  }
+  const sumPower = crewRows.reduce((a: DomainValue, m: DomainValue) => a + raiderPower(m, crewPowerContexts[m.id] || null), 0);
   const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (risingNow(fixture) ? WORLD.UPRISING.DEF : 0);
   const p = process.env.WORLD_RAID_P != null ? Number(process.env.WORLD_RAID_P)
     : Math.max(0.1, Math.min(WORLD.COOP_MAX_P, fixture.base + (sumPower - def) / WORLD.COOP_SCALE));
@@ -460,11 +481,14 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
 
   const heldGang = routed ? (h.owned.gangId || null) : undefined;
   if (routed) {
-    const garrison = heldGang ? WORLD.FRONTIER.ROUT_GARRISON : 0;
-    await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=$6, garrison=$7, tribute_at=$8 WHERE npc_id=$1',
+    const sameHolder = Boolean(heldGang && prevHeldGang && heldGang === prevHeldGang);
+    const garrison = heldGang
+      ? (sameHolder ? Math.max(Number(prevGarrison || 0), WORLD.FRONTIER.ROUT_GARRISON) : WORLD.FRONTIER.ROUT_GARRISON)
+      : 0;
+    await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=CASE WHEN held_by_gang=$5 THEN COALESCE(held_since,$6) ELSE $6 END, garrison=$7, tribute_at=CASE WHEN held_by_gang=$5 THEN COALESCE(tribute_at,$8) ELSE $8 END WHERE npc_id=$1',
       [fixture.id, after, now, newEnraged, heldGang, now, garrison, heldGang ? now : null]);
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name, crew: crewRows.length });
-    if (heldGang) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
+    if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
   } else {
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }

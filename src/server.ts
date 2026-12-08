@@ -2946,7 +2946,7 @@ export async function buildServer() {
       case 'port_collect_run': return Port.collectRun(ch, cmd.runId, cmd.warehouseOrOpts, client, h);
       case 'port_fence': return Port.fenceContraband(ch, client, h);
       case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
-      case 'heist_join': return Heists.joinHeist(ch, cmd.heistId, cmd.role, client, h);
+      case 'heist_join': return Heists.joinHeist(ch, cmd.heistId, cmd.role, client, h, { commit: Boolean(action.body?.commit) });
       case 'heist_commit': return Heists.commitHeistRole(ch, cmd.heistId, client, h);
       case 'cellblock_work': return Syndicate.workCellblockAngle(ch, client, h);
       case 'syndicate_claim': return Syndicate.claimSyndicateTribute(ch, client, h);
@@ -2999,7 +2999,10 @@ export async function buildServer() {
       remaining: current.exploration.progress.remaining,
       blockerCodes,
     });
-    return { ...result, ...(viralHook ? { viralHook } : {}) };
+    const autoExecuteHeistId = result?.ok && (action.kind === 'heist_commit' || (action.kind === 'heist_join' && action.body?.commit))
+      ? String(action.path || '').replace(/^\/v1\/heists\//, '').replace(/\/(commit|join)$/, '')
+      : null;
+    return { ...result, ...(viralHook ? { viralHook } : {}), ...(autoExecuteHeistId ? { _autoExecuteHeistId: autoExecuteHeistId } : {}) };
   };
   app.post('/v1/agent/act', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     const turnId = typeof req.body?.turnId === 'string' ? req.body.turnId : '';
@@ -3033,10 +3036,17 @@ export async function buildServer() {
         message: 'That turn was invalidated. Use the replacement turn and choose again.', turn });
     }
 
+    const { viralHook, _autoExecuteHeistId, ...actionResult } = result;
+    if (_autoExecuteHeistId) {
+      const autoRes = await Heists.maybeAutoExecuteHeist(pool, _autoExecuteHeistId).catch(() => null);
+      if (autoRes?.ok) {
+        actionResult.autoExecuted = true;
+        actionResult.execution = autoRes;
+      }
+    }
     let turn: DomainValue = null;
     try { turn = await readAgentTurn(req.user.sub); }
     catch (e: DomainValue) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
-    const { viralHook, ...actionResult } = result;
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });
   app.get('/v1/arena', async () => arenaBoard(pool, { baseUrl }));

@@ -115,7 +115,18 @@ export async function phoneBoard(pool: DbPool, accountId: DomainValue) {
       `SELECT id, name, account_id FROM characters WHERE alive AND account_id IN (${ph})`, others)).rows;
     for (const c of live) {
       const t = threads.get(c.account_id);
-      if (t) { t.name = c.name; t.characterId = c.id; }
+      if (t) { t.name = c.name; t.characterId = c.id; t.alive = true; }
+    }
+    const deadOthers = others.filter((acct: DomainValue) => !threads.get(acct)?.characterId);
+    if (deadOthers.length) {
+      const dph = deadOthers.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+      const dead = (await pool.query(
+        `SELECT id, name, account_id, created_at FROM characters WHERE account_id IN (${dph}) ORDER BY created_at DESC`,
+        deadOthers)).rows;
+      for (const c of dead) {
+        const t = threads.get(c.account_id);
+        if (t && !t.characterId) { t.characterId = c.id; t.alive = false; }
+      }
     }
   }
   let inbox: DomainValue[] = [], unreadInbox = 0;
@@ -127,8 +138,8 @@ export async function phoneBoard(pool: DbPool, accountId: DomainValue) {
     unreadInbox = inbox.filter((n: DomainValue) => n.unread).length;
   }
   const blocks = await blockList(pool, accountId);
-  return { threads: [...threads.values()].map(({ account, ...t }: DomainValue) =>
-      ({ ...t, replyable: !!t.characterId, blocked: blocks.set.has(account) })),
+  return { threads: [...threads.values()].map(({ account, alive, ...t }: DomainValue) =>
+      ({ ...t, replyable: !!alive, blocked: blocks.set.has(account) })),
     blocks: blocks.list, unreadDm, inbox, unreadInbox };
 }
 
@@ -159,10 +170,21 @@ async function blockList(pool: DbPool, accountId: DomainValue) {
     [accountId])).rows;
   if (!rows.length) return { list: [], set: new Set() };
   const ph = rows.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+  const accts = rows.map((r: DomainValue) => r.blocked_account);
   const live = (await pool.query(
     `SELECT id, account_id FROM characters WHERE alive AND account_id IN (${ph})`,
-    rows.map((r: DomainValue) => r.blocked_account))).rows;
+    accts)).rows;
   const byAcct = new Map(live.map((c: DomainValue) => [c.account_id, c]));
+  const deadAccts = accts.filter((a: DomainValue) => !byAcct.has(a));
+  if (deadAccts.length) {
+    const dph = deadAccts.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+    const dead = (await pool.query(
+      `SELECT id, account_id, created_at FROM characters WHERE account_id IN (${dph}) ORDER BY created_at DESC`,
+      deadAccts)).rows;
+    for (const c of dead) {
+      if (!byAcct.has(c.account_id)) byAcct.set(c.account_id, c);
+    }
+  }
   return {
     list: rows.map((r: DomainValue) => { const c = byAcct.get(r.blocked_account);
       return { name: r.name, characterId: c?.id || null }; }),

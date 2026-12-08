@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { GameError, ledger } from './game.ts';
 import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY, M4 } from './rules.ts';
-import { fundReserve, onchainParams } from './chain.ts';
+import { drainQueue, fundReserveInTx, onchainParams } from './chain.ts';
 
 const uid = () => crypto.randomUUID();
 const num = (x: DomainValue) => Number(x || 0);
@@ -92,8 +92,9 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
       'INSERT INTO vig_buyback (id, eth_spent, omr_bought, price_omr_per_eth, to_reserve, to_prize, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
       [uid(), spentBooked, boughtBooked, price, reserveBooked, prizeBooked, txHash || null, real]);
     if (prizeBooked > 0) await client.query('UPDATE vig_prize_pool SET balance = balance + $1 WHERE id=1', [prizeBooked]);
+    if (reserveBooked > 0) await fundReserveInTx(client, reserveBooked);
     await client.query('COMMIT');
-    if (reserveBooked > 0) await fundReserve(pool, reserveBooked);
+    if (reserveBooked > 0) await drainQueue(pool);
     return { ethSpent: spentBooked, omrBought: boughtBooked, toReserve: reserveBooked, toPrize: prizeBooked, real };
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
@@ -119,8 +120,9 @@ export async function payPrizes(pool: DbPool, winners: DomainValue) {
       paid = round6(paid + omr); toReserve = round6(toReserve + omr);
     }
     await client.query('UPDATE vig_prize_pool SET balance=$1, paid_total = paid_total + $2 WHERE id=1', [balance, paid]);
+    if (toReserve > 0) await fundReserveInTx(client, toReserve);
     await client.query('COMMIT');
-    if (toReserve > 0) await fundReserve(pool, toReserve); // back the freshly-credited $OMR so it can be withdrawn
+    if (toReserve > 0) await drainQueue(pool); // drain queued withdrawals once funded_omr commits
     return { paid, winners: (winners || []).length };
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
@@ -141,8 +143,9 @@ export async function fundEventPoolFromPrizes(pool: DbPool, maxOmr = M4.EVENT_FU
     await client.query('UPDATE vig_prize_pool SET balance = balance - $1, paid_total = paid_total + $1 WHERE id=1', [moved]);
     await client.query('UPDATE street_tax SET fund = fund + $1 WHERE id=1', [moved]);
     await ledger(client, { currency: 'omr', amount: moved, reason: 'prize:omr', counterparty: 'event_fund' });
+    await fundReserveInTx(client, moved);
     await client.query('COMMIT');
-    await fundReserve(pool, moved);
+    await drainQueue(pool);
     return { moved };
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }

@@ -342,6 +342,10 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   if (arrived(c)) throw new GameError('arrived', 'It already reached the docks.');
   if (c.owner_character === ch.id) throw new GameError('own', "It's your own truck.");
   if (c.owner_gang && h.owned.gangId === c.owner_gang) throw new GameError('family', "That's the family's freight. Omertà.");
+  const preContract = (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0];
+  if (preContract?.escort_id === ch.id) {
+    throw new GameError('escort', "You're riding shotgun on this convoy — you can't ambush your own escort contract.");
+  }
   const prior = Number(c.ambushes || 0); // = prior HIJACKS
   if (prior >= CONVOY.MAX_AMBUSHES) throw new GameError('spent', 'That road has seen enough — the law is thick out there now.');
   const mine = (await client.query('SELECT 1 FROM convoy_ambushes WHERE convoy_id=$1 AND character_id=$2', [convoyId, ch.id])).rows[0];

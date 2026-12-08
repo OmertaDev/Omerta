@@ -34,8 +34,11 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
       await closeSocketsOnKill(r, req.params.targetId);
       return r;
     });
-    app.post('/v1/pen/burner/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.burnerHit(ch, victim, client, h, req.body?.tier), { meet: false, requireKnown: true }));
+    app.post('/v1/pen/burner/:targetId', { preHandler: auth }, async (req: DomainValue) => {
+      const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.burnerHit(ch, victim, client, h, req.body?.tier), { meet: false, requireKnown: true });
+      await closeSocketsOnKill(r, req.params.targetId);
+      return r;
+    });
     app.post('/v1/pen/faction/:id', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.joinFaction(ch, req.params.id, client, h)));
     app.post('/v1/pen/faction', { preHandler: auth }, async (req: DomainValue) =>

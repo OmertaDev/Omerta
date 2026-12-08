@@ -194,7 +194,6 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
     await client.query('DELETE FROM gang_invites WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM family_policies WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gang_portfolios WHERE gang_id=$1', [gangId]);
-    await client.query('DELETE FROM turf_contest_contributions WHERE lead_gang_id=$1 OR contributor_gang_id=$1', [gangId]);
     await client.query('DELETE FROM gang_war_bonds WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gangs WHERE id=$1', [gangId]);
     return { dissolved: true };
@@ -392,7 +391,11 @@ export async function drawArmory(ch: CharacterRecord, rounds: DomainValue, clien
 
 // ═══════════════════ WARS (§5.5) ═══════════════════
 
-export async function resolveWarIfDue(client: PoolClientLike, gangId: DomainValue, inMemoryActor: CharacterRecord | null = null) {
+export async function resolveWarIfDue(
+  client: PoolClientLike,
+  gangId: DomainValue,
+  inMemoryActor: CharacterRecord | CharacterRecord[] | null = null,
+) {
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1', [gangId])).rows[0];
   if (!g || !g.war_with || new Date(g.war_until) > new Date()) return null;
   const [id1, id2] = [g.id, g.war_with].sort();
@@ -1120,13 +1123,18 @@ export async function buyWarBond(ch: CharacterRecord, bondId: DomainValue, clien
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before subscribing to war bonds.');
   const targetId = String(typeof bondId === 'object' && bondId !== null ? (bondId.bondId ?? bondId.id ?? '') : (bondId ?? '')).trim();
   if (!targetId) throw new GameError('no_bond', 'Select a war bond to fund.');
+  const pre = (await client.query('SELECT gang_id FROM gang_war_bonds WHERE id=$1', [targetId])).rows[0];
+  if (!pre) throw new GameError('gone', 'That war bond is no longer open.');
+  if (h.owned?.gangId && h.owned.gangId === pre.gang_id) {
+    throw new GameError('own_family', 'Members cannot subscribe to their own family war bonds.');
+  }
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [pre.gang_id])).rows[0];
+  if (!g) throw new GameError('no_gang', 'Issuing family no longer exists.');
   const bond = (await client.query('SELECT * FROM gang_war_bonds WHERE id=$1 FOR UPDATE', [targetId])).rows[0];
-  if (!bond || bond.status !== 'open') throw new GameError('gone', 'That war bond is no longer open.');
+  if (!bond || bond.status !== 'open' || bond.gang_id !== g.id) throw new GameError('gone', 'That war bond is no longer open.');
   if (h.owned?.gangId && h.owned.gangId === bond.gang_id) {
     throw new GameError('own_family', 'Members cannot subscribe to their own family war bonds.');
   }
-  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [bond.gang_id])).rows[0];
-  if (!g) throw new GameError('no_gang', 'Issuing family no longer exists.');
   const principal = Math.floor(Number(bond.principal));
   if (Number(ch.cash) < principal) {
     throw new GameError('cash', `Subscribing to that war bond requires ${usd(principal)} in pocket.`);
@@ -1166,11 +1174,11 @@ export async function repayWarBond(
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss repays family war bonds.');
   const targetId = String(typeof bondId === 'object' && bondId !== null ? (bondId.bondId ?? bondId.id ?? '') : (bondId ?? '')).trim();
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
   const bond = (await client.query('SELECT * FROM gang_war_bonds WHERE id=$1 FOR UPDATE', [targetId])).rows[0];
   if (!bond || bond.gang_id !== h.owned.gangId) throw new GameError('no_bond', 'No such war bond on your family books.');
   if (bond.status !== 'active') throw new GameError('not_active', 'Only an active funded war bond can be repaid.');
-  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
-  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
   const remaining = Math.max(0, Math.floor(Number(bond.repay_cap) - Number(bond.repaid || 0)));
   if (remaining <= 0) {
     await client.query("UPDATE gang_war_bonds SET status='repaid' WHERE id=$1", [bond.id]);

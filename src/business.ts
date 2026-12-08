@@ -48,11 +48,23 @@ export function accrued(row: DomainValue, ownerLevel?: number | null) {
   const tier = businessTierOf(row.kind, row.tier);
   if (!tier) return 0;
   const now = Date.now();
-  const elapsed = Math.min(now - new Date(row.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
-  const mult = (isTorched(row, now) ? 0.5 : 1)
-    * (isStocked(row, now) ? STOCK_INCOME_MULT : 1)
-    * seasonalStandingEfficiency(row.kind, ownerLevel);
-  return Math.floor(tier.incomePerHr * mult * Math.max(0, elapsed) / 3600000);
+  const lastCollectMs = new Date(row.last_collect_at).getTime();
+  const winStart = Math.max(lastCollectMs, now - CONSTANTS.BUSINESS_CAP_MS);
+  const elapsed = Math.max(0, now - winStart);
+  if (elapsed <= 0) return 0;
+  const baseMult = (isTorched(row, now) ? 0.5 : 1) * seasonalStandingEfficiency(row.kind, ownerLevel);
+  const launderEndMs = row?.launder_at ? new Date(row.launder_at).getTime() : 0;
+  let stockedMs = 0;
+  if (launderEndMs > winStart + 1000) {
+    const stockedStartMs = row?.stocked_from_at
+      ? Math.max(winStart, new Date(row.stocked_from_at).getTime())
+      : (launderEndMs > now + 1000 ? winStart : now);
+    const stockedEndMs = Math.min(now, launderEndMs);
+    stockedMs = Math.max(0, stockedEndMs - stockedStartMs);
+  }
+  const unstockedMs = Math.max(0, elapsed - stockedMs);
+  const effMs = unstockedMs + stockedMs * STOCK_INCOME_MULT;
+  return Math.floor(tier.incomePerHr * baseMult * effMs / 3600000);
 }
 
 async function creditFrontIncome(ch: CharacterRecord, raw: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -77,14 +89,15 @@ export const effectivePadCount = (rows: DomainValue[] = []) =>
 export const rowPadCount = (row: DomainValue, rows: DomainValue[] = []) =>
   (businessOf(row?.kind)?.lvl || 15) < 15 ? 1 : effectivePadCount(rows);
 
-export const upkeepPerHr = (tier: DomainValue, count = 1) =>
-  Math.floor((tier?.incomePerHr || 0) * (upkeepBps(count) / 10000));
+export const upkeepPerHr = (tier: DomainValue, count = 1, standingEff = 1) =>
+  Math.floor((tier?.incomePerHr || 0) * standingEff * (upkeepBps(count) / 10000));
 
-export function upkeepOwed(row: DomainValue, count = 1, now = Date.now()) {
+export function upkeepOwed(row: DomainValue, count = 1, now = Date.now(), ownerLevel?: number | null) {
   const tier = businessTierOf(row.kind, row.tier);
   if (!tier) return 0;
   const elapsed = Math.min(now - new Date(row.upkeep_at).getTime(), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
-  return Math.floor(tier.incomePerHr * (upkeepBps(count) / 10000) * Math.max(0, elapsed) / 3600000);
+  const eff = seasonalStandingEfficiency(row.kind, ownerLevel);
+  return Math.floor(tier.incomePerHr * eff * (upkeepBps(count) / 10000) * Math.max(0, elapsed) / 3600000);
 }
 export const isCold = (row: DomainValue, now = Date.now()) =>
   now - new Date(row.upkeep_at).getTime() >= CONSTANTS.BUSINESS_UPKEEP_COLD_MS;
@@ -108,7 +121,8 @@ async function resolveScrutiny(ch: CharacterRecord, row: DomainValue, client: Po
   const elapsedHrs = Math.max(0, now - new Date(row.scrutiny_at).getTime()) / 3600000;
   const scr = Math.max(0, scr0 - elapsedHrs * CONSTANTS.BUSINESS_SCRUTINY_DECAY_HR * specDecayMult(row)); // THE FIXER cools 2×
   if (scr0 >= CONSTANTS.BUSINESS_RAID_THRESHOLD) {
-    const hrsAbove = Math.min(elapsedHrs, (scr0 - CONSTANTS.BUSINESS_RAID_THRESHOLD) / CONSTANTS.BUSINESS_SCRUTINY_DECAY_HR);
+    const decayRate = CONSTANTS.BUSINESS_SCRUTINY_DECAY_HR * specDecayMult(row);
+    const hrsAbove = Math.min(elapsedHrs, (scr0 - CONSTANTS.BUSINESS_RAID_THRESHOLD) / Math.max(1e-6, decayRate));
     const minAbove = Math.min(1440, hrsAbove * 60);
     const p = Number(process.env.BUSINESS_RAID_P ?? CONSTANTS.BUSINESS_RAID_P_PER_MIN);
     const pWindow = 1 - Math.pow(1 - p, minAbove);
@@ -448,12 +462,14 @@ async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, o
   return delta;
 }
 
-async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolClientLike, h: ActionContext, limits: DomainValue = null) {
+async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolClientLike, h: ActionContext, limits: DomainValue = null, padCountRows: DomainValue = rows) {
   let paid = 0; const settled: DomainValue[] = []; let stillOwed = 0;
   const now = Date.now();
+  const ownerLvl = levelOf(Number(ch.respect || 0));
   const discountMult = await padUpkeepDiscountMult(client, ch, h);
   for (const r of rows) {
-    const rawOwed = upkeepOwed(r, rowPadCount(r, rows), now); // starter fronts (< L15) never inflate premier empire pad
+    const count = rowPadCount(r, padCountRows);
+    const rawOwed = upkeepOwed(r, count, now, ownerLvl); // starter fronts (< L15) never inflate premier empire pad
     if (rawOwed <= 0) continue;
     const owed = discountMult !== 1 ? Math.max(1, Math.floor(rawOwed * discountMult)) : rawOwed;
     if (Number(ch.cash) >= owed) {
@@ -462,7 +478,8 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
       ch.cash = Number(ch.cash) - owed;
       paid += owed;
       const elapsed = Math.min(Math.max(0, now - new Date(r.upkeep_at).getTime()), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
-      const rate = businessTierOf(r.kind, r.tier).incomePerHr * upkeepBps(rowPadCount(r, rows)) / 10000;
+      const eff = seasonalStandingEfficiency(r.kind, ownerLvl);
+      const rate = Math.max(1e-6, businessTierOf(r.kind, r.tier).incomePerHr * eff * upkeepBps(count) / 10000);
       const paidThrough = discountMult !== 1
         ? new Date(now)
         : new Date(Math.min(now, now - elapsed + Math.floor(owed * 3600000 / rate)));
@@ -506,25 +523,49 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   if (jailed(ch)) throw new GameError('jailed', "You can't run the books from a cell.");
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — the books wait until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection.");
-  const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
+  const allRows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
+  const r = allRows.find((b: DomainValue) => b.id === businessId);
   if (!r) throw new GameError('not_yours', "That's not your business.");
   const cat: DomainValue = businessOf(r.kind);
   const next = businessTierOf(r.kind, Number(r.tier) + 1);
   if (!next) throw new GameError('maxed', `Your ${cat.name} already runs at full strength.`);
   if (isCold(r)) throw new GameError('cold', `${art(cat.name, 'The')} is dark — pay the pad before you pour money into it.`);
+  const ownerLvl = levelOf(Number(ch.respect));
   const raid = await resolveScrutiny(ch, r, client, h); // a raid seizes the pending before it banks
-  const rawPending = raid.raided ? 0 : accrued(r, levelOf(Number(ch.respect)));
+  const rawPending = raid.raided ? 0 : accrued(r, ownerLvl);
   const pending = Math.floor(rawPending * pathFx(ch, 'frontIncome'));
-  if (Number(ch.cash) + pending < next.cost) throw new GameError('cash', `Upgrading ${art(cat.name)} costs ${usd(next.cost)}.`);
-  await creditFrontIncome(ch, rawPending, client, h);
+  const discountMult = await padUpkeepDiscountMult(client, ch, h);
+  const rawPad = upkeepOwed(r, rowPadCount(r, allRows), Date.now(), ownerLvl);
+  const padDue = rawPad > 0 ? (discountMult !== 1 ? Math.max(1, Math.floor(rawPad * discountMult)) : rawPad) : 0;
+  if (Number(ch.cash) + pending < next.cost + padDue) {
+    throw new GameError('cash', padDue > 0
+      ? `Upgrading ${art(cat.name)} costs ${usd(next.cost)} plus ${usd(padDue)} accrued upkeep.`
+      : `Upgrading ${art(cat.name)} costs ${usd(next.cost)}.`);
+  }
+  let protectionPaid = 0;
+  let garnished = 0;
+  if (rawPending > 0) {
+    const banked = await creditFrontIncome(ch, rawPending, client, h);
+    await addIncomeScrutiny(r, rawPending, client, ch);
+    protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h);
+    garnished = await garnishWelsherDebt(client, ch, banked, h.ledger);
+    if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
+  }
+  const padRes = await settlePad(ch, [r], client, h, null, allRows);
+  if (padRes.stillOwed > 0 || Number(ch.cash) < next.cost) {
+    throw new GameError('cash', `Upgrading ${art(cat.name)} costs ${usd(next.cost)} after pad upkeep and deductions.`);
+  }
   ch.cash = Number(ch.cash) - next.cost;
-  if (rawPending > 0) await addIncomeScrutiny(r, rawPending, client, ch);
   await client.query('UPDATE businesses SET tier=$2, last_collect_at=now(), upkeep_at=now() WHERE id=$1', [businessId, next.tier]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -next.cost, reason: 'business:upgrade' });
   h.owned.businesses = await businessesOf(client, ch.id);
+  const standingEff = seasonalStandingEfficiency(r.kind, ownerLvl);
   return { ok: true, id: businessId, kind: r.kind, name: cat.name, tier: next.tier, collected: pending,
     cost: next.cost, incomePerHr: next.incomePerHr,
-    upkeepPerHr: upkeepPerHr(next, rowPadCount(r, h.owned.businesses)),
+    upkeepPerHr: upkeepPerHr(next, rowPadCount(r, h.owned.businesses), standingEff),
+    ...(padRes.paid > 0 ? { padPaid: padRes.paid } : {}),
+    ...(protectionPaid > 0 ? { protectionPaid } : {}),
+    ...(garnished > 0 ? { garnished } : {}),
     ...(raid.raided ? { raid } : {}) };
 }
 
@@ -585,7 +626,7 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
 
   if (atk > def) {
     const effRate = rob && revenge ? rate * RIVALS.REVENGE_CUT_MULT : rate;
-    const pending = npcPendingScale(victim.is_npc, accrued(r));
+    const pending = npcPendingScale(victim.is_npc, accrued(r, levelOf(Number(victim.respect || 0))));
     const cut = Math.floor(pending * effRate);
     const elapsed = Math.min(Date.now() - new Date(r.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
     await client.query('UPDATE businesses SET last_collect_at=$2 WHERE id=$1',
@@ -750,8 +791,16 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   }
   const raid = await resolveScrutiny(ch, r, client, h);
   const rawPending = raid.raided ? 0 : accrued(r, levelOf(Number(ch.respect)));
-  const banked = rawPending > 0 ? await creditFrontIncome(ch, rawPending, client, h) : 0;
-  if (rawPending > 0) await addIncomeScrutiny(r, rawPending, client, ch);
+  let banked = 0;
+  let protectionPaid = 0;
+  let garnished = 0;
+  if (rawPending > 0) {
+    banked = await creditFrontIncome(ch, rawPending, client, h);
+    await addIncomeScrutiny(r, rawPending, client, ch);
+    protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h);
+    garnished = await garnishWelsherDebt(client, ch, banked, h.ledger);
+    if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
+  }
   if (goodUsed) {
     const left = (h.owned.cargo[goodUsed] || 0) - STOCK_LOT_UNITS;
     h.owned.cargo[goodUsed] = left;
@@ -765,7 +814,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   const chefBonus = Boolean(drugEntry && ch.path === 'kitchen' && levelOf(Number(ch.respect)) >= 25);
   const stockDurationMs = chefBonus ? 18 * 3600 * 1000 : STOCK_DURATION_MS;
   const stockedUntil = new Date(Date.now() + stockDurationMs);
-  await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2 WHERE id=$1', [businessId, stockedUntil]);
+  await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2, stocked_from_at=now() WHERE id=$1', [businessId, stockedUntil]);
   h.owned.businesses = await businessesOf(client, ch.id);
   return {
     ok: true,
@@ -776,6 +825,8 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     supplied: goodUsed || drugEntry?.drug_id || 'contraband',
     qty: usedContraband ? CONTRABAND_STOCK_BOOK : STOCK_LOT_UNITS,
     collected: banked,
+    ...(protectionPaid > 0 ? { protectionPaid } : {}),
+    ...(garnished > 0 ? { garnished } : {}),
     stockedHours: Math.round(stockDurationMs / 3600000),
     incomeMult: STOCK_INCOME_MULT,
     ...(chefBonus ? { kitchenSignature: true } : {}),
@@ -823,9 +874,13 @@ export async function stockAlliedBusiness(ch: CharacterRecord, ally: CharacterRe
   }
   const chefSignature = ch.path === 'kitchen' && levelOf(Number(ch.respect)) >= 25;
   const durationMs = chefSignature ? 18 * 3600 * 1000 : STOCK_DURATION_MS;
-  const baseMs = Math.max(Date.now(), r.launder_at ? new Date(r.launder_at).getTime() : 0);
-  const stockedUntil = new Date(baseMs + durationMs);
-  await client.query('UPDATE businesses SET launder_at=$2 WHERE id=$1', [businessId, stockedUntil]);
+  const nowMs = Date.now();
+  const alreadyStocked = isStocked(r, nowMs);
+  const baseMs = Math.max(nowMs, r.launder_at ? new Date(r.launder_at).getTime() : 0);
+  const maxStockMs = nowMs + CONSTANTS.BUSINESS_CAP_MS;
+  const stockedUntil = new Date(Math.min(maxStockMs, baseMs + durationMs));
+  const stockedFrom = alreadyStocked && r.stocked_from_at ? new Date(r.stocked_from_at) : new Date(nowMs);
+  await client.query('UPDATE businesses SET launder_at=$2, stocked_from_at=$3 WHERE id=$1', [businessId, stockedUntil, stockedFrom]);
   await h.notify(client, ally.id, 'front_stocked_ally', {
     from: ch.name,
     kind: r.kind,
@@ -928,7 +983,7 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
 
 export async function businessDirectory(pool: Queryable, viewerId: DomainValue = null, limit = 60) {
   const rows = (await pool.query(
-    `SELECT b.*, c.name AS owner_name, c.is_npc AS owner_npc, c.indicted_at AS owner_indicted, gm.gang_id AS owner_gang
+    `SELECT b.*, c.name AS owner_name, c.is_npc AS owner_npc, c.respect AS owner_respect, c.indicted_at AS owner_indicted, gm.gang_id AS owner_gang
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
        LEFT JOIN gang_members gm ON gm.character_id = c.id
@@ -977,7 +1032,7 @@ export async function businessDirectory(pool: Queryable, viewerId: DomainValue =
         distressed,
         ...(viewerLedger25 ? {
           forensicIntel: {
-            pendingAccrued: npcPendingScale(!!r.owner_npc, accrued(r)),
+            pendingAccrued: npcPendingScale(!!r.owner_npc, accrued(r, levelOf(Number(r.owner_respect || 0)))),
             cold,
             coldSecondsLeft: coldSeconds(r),
             ownerIndicted: !!r.owner_indicted,
@@ -1032,9 +1087,9 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
       incomePerHr: tier?.incomePerHr || 0, pending,
       requiredLevel: Number(cat?.lvl || 1),
       standingEfficiencyPct: Math.round(standingEff * 100),
-      upkeepOwed: upkeepOwed(r, rowPadCount(r, rows)), upkeepPerHr: upkeepPerHr(tier, rowPadCount(r, rows)),
+      upkeepOwed: upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl), upkeepPerHr: upkeepPerHr(tier, rowPadCount(r, rows), standingEff),
       cold: isCold(r), coldSeconds: coldSeconds(r),
-      padOutran: upkeepOwed(r, rowPadCount(r, rows)) > pending,
+      padOutran: upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl) > pending,
       shutterValue: Math.floor(businessAssessedValue(r.kind, r.tier) * (CONSTANTS.BUSINESS_SHUTTER_BPS / 10000)),
       launderCapDay: tier?.launderCapDay || 0, launderHeadroom: Math.max(0, (tier?.launderCapDay || 0) - usedToday),
       scrutiny: Math.round(decayedScrutiny(r)), raidRisk: decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
@@ -1259,6 +1314,31 @@ export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, cl
   if (!goodUsed) {
     throw new GameError('no_cargo', `You need ${qty} units of ${order.item_kind === 'stock_any' ? 'hospitality cargo' : order.item_kind} in your trunk to fill this order.`);
   }
+  const buyerCh = (await client.query(
+    'SELECT id, account_id FROM characters WHERE account_id=$1 AND alive LIMIT 1 FOR UPDATE',
+    [order.buyer_account],
+  )).rows[0];
+  if (!buyerCh) {
+    throw new GameError('gone', 'The buyer is no longer on the street to receive this delivery.');
+  }
+  const buyerFronts = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY tier DESC FOR UPDATE', [buyerCh.id])).rows;
+  const unstocked = buyerFronts.find((f: DomainValue) => !isCold(f) && !isStocked(f));
+  let remQty = qty;
+  let stockLots = 0;
+  if (unstocked && remQty >= STOCK_LOT_UNITS) {
+    stockLots = Math.min(2, Math.floor(remQty / STOCK_LOT_UNITS));
+    remQty -= stockLots * STOCK_LOT_UNITS;
+  }
+  if (remQty > 0) {
+    const bAssets = (await client.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [buyerCh.id])).rows.map((r: DomainValue) => r.asset_id);
+    const bSkills = new Set((await client.query('SELECT skill_id FROM character_skills WHERE character_id=$1', [buyerCh.id])).rows.map((r: DomainValue) => r.skill_id));
+    const bAcct = (await client.query('SELECT staked, stake_lock_mult, stake_lock_until, made_until FROM account_persistent WHERE account_id=$1', [buyerCh.account_id])).rows[0] || null;
+    const bCap = trunkCap({ acct: bAcct, owned: { assets: bAssets, skills: bSkills } });
+    const bLoad = Number((await client.query('SELECT COALESCE(SUM(qty),0) n FROM character_cargo WHERE character_id=$1', [buyerCh.id])).rows[0]?.n || 0);
+    if (bLoad + remQty > bCap) {
+      throw new GameError('buyer_full', "The buyer's trunk cannot hold the overflow units right now.");
+    }
+  }
   const left = (h.owned.cargo[goodUsed] || 0) - qty;
   h.owned.cargo[goodUsed] = left;
   await setCargo(client, ch.id, goodUsed, left);
@@ -1280,32 +1360,25 @@ export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, cl
     [order.district, priceBlock(), qty],
   );
   let autoStockedKind: string | null = null;
-  const buyerCh = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [order.buyer_account])).rows[0];
-  if (buyerCh) {
-    const buyerFronts = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY tier DESC FOR UPDATE', [buyerCh.id])).rows;
-    const unstocked = buyerFronts.find((f: DomainValue) => !isCold(f) && !isStocked(f));
-    let remQty = qty;
-    if (unstocked && remQty >= STOCK_LOT_UNITS) {
-      const lots = Math.floor(remQty / STOCK_LOT_UNITS);
-      remQty -= lots * STOCK_LOT_UNITS;
-      const stockedUntil = new Date(Date.now() + lots * STOCK_DURATION_MS);
-      await client.query('UPDATE businesses SET launder_at=$2 WHERE id=$1', [unstocked.id, stockedUntil]);
-      autoStockedKind = unstocked.kind;
-    }
-    if (remQty > 0) {
-      const curBuyerCargo = Number((await client.query(
-        'SELECT qty FROM character_cargo WHERE character_id=$1 AND good_id=$2 FOR UPDATE',
-        [buyerCh.id, goodUsed],
-      )).rows[0]?.qty || 0);
-      await setCargo(client, buyerCh.id, goodUsed, curBuyerCargo + remQty);
-    }
-    await h.notify(client, buyerCh.id, 'b2b_filled', {
-      seller: ch.name,
-      goodId: goodUsed,
-      qty,
-      autoStockedKind,
-    }).catch(() => {});
+  if (unstocked && stockLots > 0) {
+    const nowMs = Date.now();
+    const stockedUntil = new Date(Math.min(nowMs + CONSTANTS.BUSINESS_CAP_MS, nowMs + stockLots * STOCK_DURATION_MS));
+    await client.query('UPDATE businesses SET launder_at=$2, stocked_from_at=$3 WHERE id=$1', [unstocked.id, stockedUntil, new Date(nowMs)]);
+    autoStockedKind = unstocked.kind;
   }
+  if (remQty > 0) {
+    const curBuyerCargo = Number((await client.query(
+      'SELECT qty FROM character_cargo WHERE character_id=$1 AND good_id=$2 FOR UPDATE',
+      [buyerCh.id, goodUsed],
+    )).rows[0]?.qty || 0);
+    await setCargo(client, buyerCh.id, goodUsed, curBuyerCargo + remQty);
+  }
+  await h.notify(client, buyerCh.id, 'b2b_filled', {
+    seller: ch.name,
+    goodId: goodUsed,
+    qty,
+    autoStockedKind,
+  }).catch(() => {});
   return {
     ok: true,
     op: 'b2b_fill',

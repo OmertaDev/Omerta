@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE LEDGER — the Season Pass reward track (design omerta-eth-store-design.md deferred item). A
 import { GameError, ledger } from './game.ts';
-import { fundReserve } from './chain.ts';
+import { drainQueue, fundReserveInTx } from './chain.ts';
 import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap, energyCapOf, ladderFx , coolLeft, coolWait } from './rules.ts';
 
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
@@ -77,8 +77,9 @@ export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
     await client.query('UPDATE account_persistent SET omr = omr + $2, pass_owed = pass_owed - $2 WHERE account_id=$1', [accountId, pay]);
     await ledger(client, { accountId, currency: 'omr', amount: pay, reason: 'prize:omr' }); // backed below
     await client.query('UPDATE vig_prize_pool SET balance = balance - $1, paid_total = paid_total + $1 WHERE id=1', [pay]);
+    await fundReserveInTx(client, pay);
     await client.query('COMMIT');
-    await fundReserve(pool, pay); // back the freshly-credited $OMR so it stays extractable (the payPrizes pattern)
+    await drainQueue(pool); // drain queued withdrawals once funded_omr commits
     return { paid: pay, owed: round6(owed - pay) };
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }

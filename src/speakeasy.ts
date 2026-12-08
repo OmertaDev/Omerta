@@ -108,16 +108,19 @@ export async function upgradeSpeakeasy(ch: CharacterRecord, client: PoolClientLi
   const raid = await resolveRaid(ch, row, client, h);
   if (raid.raided) return { ok: true, district: row.district_id, raid };
   if (isShut(row)) throw new GameError('shut', 'The place is dark — wait out the shutter before you renovate.');
-  const pending = accruedIncome(row);
+  const gross = accruedIncome(row);
+  const upkeep = gross > 0 ? Math.floor(gross * SPEAKEASY.UPKEEP_BPS / 10000) : 0;
+  const pending = gross - upkeep;
   if (Number(ch.cash) + pending < next.cost) throw new GameError('cash', `${art(next.name, 'The')} runs ${usd(next.cost)} to build out.`);
   ch.cash = Number(ch.cash) + pending - next.cost;
   const prestige = Math.max(Number(row.prestige), next.prestige);
   await client.query('UPDATE speakeasies SET tier=$2, prestige=$3, income_at=now() WHERE district_id=$1',
     [row.district_id, next.tier, prestige]);
-  if (pending > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pending, reason: 'speakeasy:income' });
+  if (gross > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: gross, reason: 'speakeasy:income' });
+  if (upkeep > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -upkeep, reason: 'speakeasy:upkeep' });
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -next.cost, reason: 'speakeasy:decor' });
   await h.track(client, ch.account_id, 'speakeasy_upgrade', { district: row.district_id, tier: next.tier });
-  return { ok: true, district: row.district_id, tier: next.tier, name: next.name, collected: pending, spent: next.cost };
+  return { ok: true, district: row.district_id, tier: next.tier, name: next.name, collected: pending, gross, upkeep, spent: next.cost };
 }
 
 export async function nameSpeakeasy(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {

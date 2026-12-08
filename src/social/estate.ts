@@ -20,6 +20,7 @@ import { bodyguardAbsorbs } from './defense.ts';
 import { removeMember } from './gangs.ts';
 import { now, uid } from './shared.ts';
 import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from '../accountdaily.ts';
+import { transferItem } from '../items.ts';
 
 export async function bearGrudges(client: PoolClientLike, h: ActionContext, killerCh: DomainValue, victimNpc: DomainValue) {
   const grudges: DomainValue[] = [];
@@ -182,7 +183,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     const ef = feats.includes('vault') || feats.includes('trophy_room');
     if (hl && (hl.cash_vault_annex || ef)) {
       if (hl.heirloom_car_id) {
-        const matchCar = (h.victimOwned.cars || []).find((c: DomainValue) => String(c.id) === String(hl.heirloom_car_id) && !c.minted_onchain);
+        const matchCar = (h.victimOwned.cars || []).find((c: DomainValue) => String(c.id) === String(hl.heirloom_car_id) && !c.minted_onchain && !c.pledged && !c.listed);
         if (matchCar) heirloomCarId = matchCar.id;
       }
       if (hl.heirloom_gun && (h.victimOwned.guns || []).includes(hl.heirloom_gun)) {
@@ -549,12 +550,29 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     );
     report.kept.ancestorPeakStats = victimPeakStats;
   }
+  let actualPreservedHeirloomCars = 0;
   if (heirloomCarId) {
-    await client.query(
+    const moved = await client.query(
       'UPDATE cars SET character_id=$2, listed=false, pledged=false, race_limit=NULL, pink_slip=false WHERE id=$1 AND character_id=$3',
       [heirloomCarId, heirId, victim.id],
     );
-    report.kept.heirloomCar = true;
+    if (moved.rowCount) {
+      actualPreservedHeirloomCars = 1;
+      report.kept.heirloomCar = true;
+    }
+  }
+  report.lost.cars = Math.max(0, initialVictimCars - actualPreservedHeirloomCars - repossessedCars);
+  const charItems = (await client.query(
+    "SELECT id FROM item_instances WHERE owner_scope='character' AND owner_id=$1 AND state='active' ORDER BY id FOR UPDATE",
+    [String(victim.id)],
+  )).rows;
+  for (const itemRow of charItems) {
+    await transferItem(
+      client,
+      { scope: 'character', id: String(victim.id) },
+      { scope: 'account', id: String(victim.account_id) },
+      String(itemRow.id),
+    );
   }
   if (heirloomGun) {
     await client.query('INSERT INTO character_guns (character_id, gun_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [heirId, heirloomGun]);

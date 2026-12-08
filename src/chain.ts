@@ -458,6 +458,14 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
   finally { client.release(); }
 }
 
+// Atomically credit chain_reserve.funded_omr inside an active DB transaction.
+// Callers invoke drainQueue(pool) after COMMIT so queued withdrawals sign without risking split-brain underfunding.
+export async function fundReserveInTx(client: PoolClientLike, amount: DomainValue) {
+  const amt = Number(amount);
+  if (!Number.isFinite(amt) || !(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
+  await client.query('UPDATE chain_reserve SET funded_omr = funded_omr + $1, last_funded_at = now() WHERE id=1', [amt]);
+}
+
 // Mod/ops mirror an on-chain tranche funding into the reserve, then drain the queue.
 export async function fundReserve(pool: DbPool, amount: DomainValue) {
   const amt = Number(amount);
@@ -476,10 +484,13 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
   const key = String(ref ?? '').trim();
   if (!key) throw new GameError('bad_deposit_ref', 'Deposit reference required.');
   if (!sender || !isAddress(String(sender))) throw new GameError('bad_depositor', 'Malformed depositor address.');
-  let wei: DomainValue;
+  let wei: bigint;
   try { wei = BigInt(amountWei ?? '0'); }
   catch { throw new GameError('bad_deposit_amount', 'Malformed deposit amount.'); }
-  const omr = round6(Number(wei) / 1e18);
+  if (wei <= 0n) throw new GameError('bad_deposit_amount', 'Deposit amount must be positive.');
+  const micro = wei / 1_000_000_000_000n; // exact floor to 6-decimal game micro-OMR (never round dust UP)
+  if (micro <= 0n) throw new GameError('bad_deposit_amount', 'Deposit amount must be at least 0.000001 $OMR.');
+  const omr = Number(micro) / 1e6;
   if (!Number.isFinite(omr) || !(omr > 0)) throw new GameError('bad_deposit_amount', 'Deposit amount must be positive.');
   const real = !!txHash;
   const addr = getAddress(String(sender));
@@ -506,11 +517,12 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
     if (booked > 0) {
       await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, booked]);
       await ledger(client, { accountId, currency: 'omr', amount: booked, reason: 'omr:deposit', counterparty: key });
+      await fundReserveInTx(client, booked);
     }
     await client.query('COMMIT');
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
-  if (booked > 0) await fundReserve(pool, booked);
+  if (booked > 0) await drainQueue(pool);
   return { recorded: true, accountId, amount: booked, real };
 }
 

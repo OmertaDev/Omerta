@@ -462,6 +462,10 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
     if (!car) throw new GameError('no_car', 'That offer wants collateral — pledge a car from your garage.');
     if (car.listed) throw new GameError('listed', "That car's on the block — cancel the listing before pledging it.");
     if (car.pledged) throw new GameError('pledged', 'That car is already pledged against another debt.');
+    const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+    if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(car.id)) {
+      throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before pledging it.');
+    }
     const val = carCollateralValue(car.model_id, car.trim_id, car.dmg);
     if (val < Number(loan.collateral_min)) throw new GameError('collateral', `The pledge must be worth ${usd(Number(loan.collateral_min))} — that car books at ${usd(val)}.`);
     pledgedCar = car.id;
@@ -573,11 +577,18 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   }
   const shortfall = Math.max(0, owed - collected);
   if (shortfall > 0) {
-    borrower.welsher_debt = Number(borrower.welsher_debt || 0) + shortfall;
-    borrower.welsher_lender = ch.id;
     await client.query(
-      'UPDATE characters SET welsher_debt = COALESCE(welsher_debt, 0) + $2, welsher_lender = $3 WHERE id=$1',
-      [borrower.id, shortfall, ch.id],
+      `INSERT INTO welsher_debts (borrower_id, lender_id, amount) VALUES ($1, $2, $3)
+       ON CONFLICT (borrower_id, lender_id) DO UPDATE SET amount = welsher_debts.amount + EXCLUDED.amount`,
+      [borrower.id, ch.id, shortfall],
+    );
+    const prevDebt = Math.floor(Number(borrower.welsher_debt || 0));
+    const keepLender = prevDebt > 0 && borrower.welsher_lender ? borrower.welsher_lender : ch.id;
+    borrower.welsher_debt = prevDebt + shortfall;
+    borrower.welsher_lender = keepLender;
+    await client.query(
+      'UPDATE characters SET welsher_debt = COALESCE(welsher_debt, 0) + $2, welsher_lender = COALESCE(NULLIF(welsher_lender, \'\'), $3) WHERE id=$1',
+      [borrower.id, shortfall, keepLender],
     );
   }
   if (borrower.account_id) {
@@ -666,6 +677,75 @@ export async function squareWanted(ch: CharacterRecord, client: PoolClientLike, 
   return { ok: true, cost, cleared: true, welsherDebt: Math.max(0, Math.floor(Number(ch.welsher_debt || 0))) };
 }
 
+async function distributeWelsherPayment(
+  client: PoolClientLike,
+  ch: CharacterRecord,
+  payTotal: number,
+  ledgerFn: ActionContext['ledger'],
+  notifyFn: ActionContext['notify'] | null = null,
+) {
+  const rows = (await client.query(
+    'SELECT lender_id, amount FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 ORDER BY created_at ASC, lender_id ASC FOR UPDATE',
+    [ch.id],
+  )).rows;
+  let remToPay = payTotal;
+  let totalToLender = 0;
+  let totalVig = 0;
+  const paySingle = async (lenderId: string | null, amt: number, remainingAfter: number) => {
+    const lender = (lenderId && lenderId !== 'HOUSE')
+      ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [lenderId])).rows[0]
+      : null;
+    if (lender) {
+      const vig = Math.floor(amt * LOAN.VIG_BPS / 10000);
+      const toLender = amt - vig;
+      totalToLender += toLender;
+      totalVig += vig;
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
+      await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish', counterparty: lender.id });
+      await ledgerFn(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
+      await payVig(client, ledgerFn, vig);
+      if (notifyFn) await notifyFn(client, lender.id, 'loan_garnished', { from: ch.name, paid: toLender, remaining: remainingAfter });
+    } else {
+      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [amt]);
+      await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish' });
+    }
+  };
+  let runningRemaining = Math.max(0, Math.floor(Number(ch.welsher_debt || 0)));
+  if (rows.length) {
+    for (const r of rows) {
+      if (remToPay <= 0) break;
+      const owedHere = Math.floor(Number(r.amount || 0));
+      if (owedHere <= 0) continue;
+      const slice = Math.min(remToPay, owedHere);
+      const leftHere = owedHere - slice;
+      if (leftHere <= 0) {
+        await client.query('DELETE FROM welsher_debts WHERE borrower_id=$1 AND lender_id=$2', [ch.id, r.lender_id]);
+      } else {
+        await client.query('UPDATE welsher_debts SET amount=$3 WHERE borrower_id=$1 AND lender_id=$2', [ch.id, r.lender_id, leftHere]);
+      }
+      remToPay -= slice;
+      runningRemaining = Math.max(0, runningRemaining - slice);
+      await paySingle(String(r.lender_id), slice, runningRemaining);
+    }
+  }
+  if (remToPay > 0) {
+    runningRemaining = Math.max(0, runningRemaining - remToPay);
+    await paySingle(ch.welsher_lender || null, remToPay, runningRemaining);
+  }
+  const nextRow = (await client.query(
+    'SELECT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 ORDER BY created_at ASC, lender_id ASC LIMIT 1',
+    [ch.id],
+  )).rows[0];
+  const nextLender = runningRemaining <= 0 ? null : (nextRow?.lender_id || ch.welsher_lender || null);
+  ch.welsher_debt = runningRemaining;
+  ch.welsher_lender = nextLender;
+  await client.query(
+    'UPDATE characters SET welsher_debt=$2, welsher_lender=$3 WHERE id=$1',
+    [ch.id, runningRemaining, nextLender],
+  );
+  return { remaining: runningRemaining, toLender: totalToLender, vig: totalVig };
+}
+
 export async function garnishWelsherDebt(
   client: PoolClientLike,
   ch: CharacterRecord,
@@ -676,31 +756,7 @@ export async function garnishWelsherDebt(
   if (debt <= 0 || !(grossInflow > 0)) return 0;
   const g = Math.min(debt, Math.floor(grossInflow * 0.5));
   if (g <= 0) return 0;
-  const lenderId = ch.welsher_lender;
-  const remaining = Math.max(0, debt - g);
-  ch.welsher_debt = remaining;
-  if (remaining <= 0) ch.welsher_lender = null;
-  await client.query(
-    `UPDATE characters
-        SET welsher_debt = GREATEST(0, COALESCE(welsher_debt, 0) - $2),
-            welsher_lender = CASE WHEN COALESCE(welsher_debt, 0) - $2 <= 0 THEN NULL ELSE welsher_lender END
-      WHERE id=$1`,
-    [ch.id, g],
-  );
-  const lender = (lenderId && lenderId !== 'HOUSE')
-    ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [lenderId])).rows[0]
-    : null;
-  if (lender) {
-    const vig = Math.floor(g * LOAN.VIG_BPS / 10000);
-    const toLender = g - vig;
-    await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
-    await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -g, reason: 'loan:garnish', counterparty: lender.id });
-    await ledgerFn(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
-    await payVig(client, ledgerFn, vig);
-  } else {
-    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [g]);
-    await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -g, reason: 'loan:garnish' });
-  }
+  await distributeWelsherPayment(client, ch, g, ledgerFn, null);
   return g;
 }
 
@@ -718,32 +774,8 @@ export async function settleWelsherDebt(ch: CharacterRecord, rawAmount: DomainVa
     pay = Math.min(debt, reqAmt);
   }
   if (Number(ch.cash) < pay) throw new GameError('cash', `Settling that welsher shortfall takes ${usd(pay)} in pocket.`);
-  const lenderId = ch.welsher_lender;
-  const remaining = Math.max(0, debt - pay);
   ch.cash = Number(ch.cash) - pay;
-  ch.welsher_debt = remaining;
-  if (remaining <= 0) ch.welsher_lender = null;
-  await client.query(
-    'UPDATE characters SET welsher_debt=$2, welsher_lender=$3 WHERE id=$1',
-    [ch.id, remaining, remaining > 0 ? lenderId : null],
-  );
-  const lender = (lenderId && lenderId !== 'HOUSE')
-    ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [lenderId])).rows[0]
-    : null;
-  let toLender = 0;
-  let vig = 0;
-  if (lender) {
-    vig = Math.floor(pay * LOAN.VIG_BPS / 10000);
-    toLender = pay - vig;
-    await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pay, reason: 'loan:garnish', counterparty: lender.id });
-    await h.ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
-    await payVig(client, h.ledger, vig);
-    await h.notify(client, lender.id, 'loan_garnished', { from: ch.name, paid: toLender, remaining });
-  } else {
-    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [pay]);
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pay, reason: 'loan:garnish' });
-  }
+  const { remaining, toLender, vig } = await distributeWelsherPayment(client, ch, pay, h.ledger, h.notify);
   return {
     ok: true,
     op: 'loan_settle_debt',
@@ -756,6 +788,7 @@ export async function settleWelsherDebt(ch: CharacterRecord, rawAmount: DomainVa
 }
 
 export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainValue, h: ActionContext, killerCh: DomainValue = null, lootRate = 0, heirId: DomainValue = null) {
+  await client.query('DELETE FROM welsher_debts WHERE borrower_id=$1', [victimId]);
   const openRows = (await client.query(
     "SELECT principal FROM loans WHERE lender_character=$1 AND status='open' FOR UPDATE", [victimId])).rows;
   const openEscrow = openRows.reduce((a: DomainValue, r: DomainValue) => a + Number(r.principal), 0);
