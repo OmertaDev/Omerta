@@ -50,6 +50,7 @@ export const EXPLICIT_ENV = {
 // ── Everything else, classified so nothing can be added without a decision. `test/preflight.js`
 export const OPERATIONAL_ENV = [
   'LEGAL_PROFILE_DEFER',
+  'MOD_READ_KEY',
   'DATABASE_URL', 'NODE_ENV', 'PORT', 'PG_POOL_MAX', 'REDIS_URL', 'RENDER', 'TRUST_PROXY', 'PUBLIC_URL',
   'PG_STATEMENT_TIMEOUT_MS', 'PG_LOCK_TIMEOUT_MS', 'PG_IDLE_TX_TIMEOUT_MS',
   'PG_CONNECT_TIMEOUT_MS', 'PG_IDLE_TIMEOUT_MS',

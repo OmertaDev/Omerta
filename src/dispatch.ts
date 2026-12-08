@@ -9,8 +9,8 @@ const day = 24 * 3600 * 1000;
 
 export function digestConfigured() { return !!process.env.EMAIL_API_KEY && !!process.env.LEGAL_POSTAL_ADDRESS?.trim(); }
 const cfg = {
-  lapseDays: () => Number(process.env.DIGEST_LAPSE_DAYS ?? 3),
-  cooldownDays: () => Number(process.env.DIGEST_COOLDOWN_DAYS ?? 7),
+  lapseDays: () => Number(process.env.DIGEST_LAPSE_DAYS ?? 1.5),
+  cooldownDays: () => Number(process.env.DIGEST_COOLDOWN_DAYS ?? 5),
   maxLapseDays: () => Number(process.env.DIGEST_MAX_LAPSE_DAYS ?? 30),
   from: () => process.env.EMAIL_FROM || 'OMERTA <noreply@omerta.fun>',
   apiUrl: () => process.env.EMAIL_API_URL || 'https://api.resend.com/emails',

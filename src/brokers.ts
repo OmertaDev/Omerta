@@ -81,13 +81,17 @@ export async function allocateEpoch(pool: DbPool, { endDay = dayOf() - 1, days =
       'SELECT id FROM broker_epochs WHERE start_day=$1 AND end_day=$2', [startDay, endDay])).rows[0];
     if (existing) { await client.query('COMMIT'); return { epochId: existing.id, already: true }; }
 
-    const eligible = new Set((await client.query(
-      'SELECT account_id, agent_flag, npc_flag FROM account_persistent')).rows
-      .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag))
-      .map((r: DomainValue) => r.account_id));
+    const eligibleMeta = new Map<string, { agent: boolean }>((await client.query(
+      `SELECT ap.account_id, COALESCE(ap.agent_flag, false) AS agent_flag, COALESCE(ap.npc_flag, false) AS npc_flag,
+              COALESCE(a.auth_subject, '') AS auth_subject
+         FROM account_persistent ap
+         LEFT JOIN accounts a ON a.id = ap.account_id`)).rows
+      .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag)
+        && !String(r.auth_subject || '').startsWith('house_agent:'))
+      .map((r: DomainValue) => [String(r.account_id), { agent: !!r.agent_flag }]));
     const acts = (await client.query(
       'SELECT account_id, tier FROM broker_activations WHERE until > now()')).rows
-      .filter((a: DomainValue) => eligible.has(a.account_id));
+      .filter((a: DomainValue) => eligibleMeta.has(a.account_id));
     const rows = (await client.query(
       'SELECT account_id, tag, SUM(n) AS n FROM activity_log WHERE day >= $1 AND day <= $2 GROUP BY account_id, tag',
       [startDay, endDay])).rows;
@@ -101,17 +105,29 @@ export async function allocateEpoch(pool: DbPool, { endDay = dayOf() - 1, days =
     const bonuses = await upgradeWeights(client, startDay);
     const legacy = new Map(acts.map((a: DomainValue) => [a.account_id, a.tier]));
     const epochId = crypto.randomUUID();
-    let total = 0;
+    let humanWeight = 0, agentWeight = 0;
     const out: DomainValue[] = [];
-    for (const accountId of eligible) {
+    for (const [accountId, meta] of eligibleMeta) {
       const a = { account_id: accountId, tier: legacy.get(accountId) || 0 };
       const gains = byAccount.get(a.account_id) || {};
       if (!activityQualifies(gains)) continue;
       const score = activityScore(gains);
       const weight = score * Math.max(a.tier ? brokerTier(a.tier).mult : 1, 1 + (bonuses.get(a.account_id) || 0) / 10000);
       if (!(weight >= BROKERS.MIN_WEIGHT)) continue;
-      out.push({ accountId: a.account_id, tier: Number(a.tier), score, weight });
-      total += weight;
+      out.push({ accountId: a.account_id, tier: Number(a.tier), score, weight, agent: meta.agent });
+      if (meta.agent) agentWeight += weight;
+      else humanWeight += weight;
+    }
+    const AGENT_MAX_SHARE = 0.50;
+    let total = humanWeight + agentWeight;
+    if (humanWeight > 0 && agentWeight > 0 && agentWeight / total > AGENT_MAX_SHARE) {
+      const targetAgentWeight = (humanWeight * AGENT_MAX_SHARE) / (1 - AGENT_MAX_SHARE);
+      const scale = targetAgentWeight / agentWeight;
+      total = 0;
+      for (const w of out) {
+        if (w.agent) w.weight = w.weight * scale;
+        total += w.weight;
+      }
     }
 
     await client.query(

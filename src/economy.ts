@@ -438,7 +438,7 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   const block = priceBlock();
   const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block);
   if (Number(ch.cash) < cost + fee + tax) throw new GameError('cash', `That runs ${usd(cost + fee + tax)} with the 2% house take.`);
-  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'buy', n, block);
+  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'buy', n, block, { isAgent: !!h.acct?.agent_flag });
   ch.cash = Number(ch.cash) - cost - fee - tax;
   const have = (h.owned.cargo[goodId] || 0) + n;
   h.owned.cargo[goodId] = have;
@@ -462,7 +462,7 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   const doc: DomainValue = bloodlineDoctrineOf(h.acct?.bloodline_doctrine);
   const feeWaiver = doc?.id === 'shark' ? fee : 0;
   const effNet = net + feeWaiver;
-  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block);
+  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block, { isAgent: !!h.acct?.agent_flag });
   ch.cash = Number(ch.cash) + effNet;
   const left = have - n;
   h.owned.cargo[goodId] = left;

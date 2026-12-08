@@ -25,13 +25,27 @@ function takeMemory(key: DomainValue, ratePerSec: DomainValue, burst: DomainValu
 }
 
 let redis: DomainValue = null;
+const REDIS_TAKE_LUA = `
+local n = redis.call('INCR', KEYS[1])
+local ttl = redis.call('PTTL', KEYS[1])
+if n == 1 or ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return { n, ttl }
+`;
 async function takeRedis(key: DomainValue, ratePerSec: DomainValue, burst: DomainValue) {
-  const windowMs = Math.ceil((burst / ratePerSec) * 1000);
-  const n = await redis.incr(`rl:${key}`);
-  if (n === 1) await redis.pexpire(`rl:${key}`, windowMs);
-  if (n <= burst) return { ok: true };
-  const ttl = await redis.pttl(`rl:${key}`);
-  return { ok: false, retryAfter: Math.max(1, Math.ceil(ttl / 1000)) };
+  const windowMs = Math.max(1000, Math.ceil((burst / ratePerSec) * 1000));
+  try {
+    const res = await redis.eval(REDIS_TAKE_LUA, 1, `rl:${key}`, windowMs);
+    const n = Number(Array.isArray(res) ? res[0] : res);
+    const ttl = Math.max(1000, Number(Array.isArray(res) ? res[1] : windowMs));
+    if (n <= burst) return { ok: true };
+    return { ok: false, retryAfter: Math.max(1, Math.ceil(ttl / 1000)) };
+  } catch (err: DomainValue) {
+    console.warn('[ratelimit] redis fallback to local memory bucket:', err?.message || err);
+    return takeMemory(key, ratePerSec, burst);
+  }
 }
 
 export function rateLimitsEnabled() {
@@ -43,8 +57,16 @@ export async function initRateLimiter() {
   if (process.env.REDIS_URL) {
     const ioredisMod: DomainValue = await import('ioredis');
     const Redis = ioredisMod.default || ioredisMod;
-    redis = new Redis(process.env.REDIS_URL);
-    console.log('[ratelimit] redis-backed buckets');
+    redis = new Redis(process.env.REDIS_URL, {
+      connectTimeout: 2500,
+      commandTimeout: 1500,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+    });
+    redis.on('error', (err: DomainValue) => {
+      console.warn('[ratelimit] redis connection error (local fallback active):', err?.message || err);
+    });
+    console.log('[ratelimit] redis-backed atomic buckets');
   }
 }
 

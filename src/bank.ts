@@ -144,21 +144,38 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
       return { startDay, endDay, paid: 0, skipped: 'empty' };
     }
 
-    const eligibleAccounts = new Set((await client.query(
-      'SELECT account_id, agent_flag, npc_flag FROM account_persistent')).rows
-      .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag))
-      .map((r: DomainValue) => r.account_id));
+    const acctMeta = new Map<string, { agent: boolean }>((await client.query(
+      `SELECT ap.account_id, COALESCE(ap.agent_flag, false) AS agent_flag, COALESCE(ap.npc_flag, false) AS npc_flag,
+              COALESCE(a.auth_subject, '') AS auth_subject
+         FROM account_persistent ap
+         LEFT JOIN accounts a ON a.id = ap.account_id`)).rows
+      .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag)
+        && !String(r.auth_subject || '').startsWith('house_agent:'))
+      .map((r: DomainValue) => [String(r.account_id), { agent: !!r.agent_flag }]));
 
     const by = await gainsByAccount(client, startDay, endDay);
     const runners: DomainValue[] = [];
-    let totalScore = 0;
+    let humanScore = 0, agentScore = 0;
     for (const [accountId, gains] of by) {
-      if (!eligibleAccounts.has(accountId)) continue;
+      const meta = acctMeta.get(accountId);
+      if (!meta) continue;
       if (!activityQualifies(gains)) continue;
       const score = activityScore(gains);
       if (!(score > 0)) continue;
-      runners.push({ accountId, score });
-      totalScore += score;
+      runners.push({ accountId, score, effScore: score, agent: meta.agent });
+      if (meta.agent) agentScore += score;
+      else humanScore += score;
+    }
+    const AGENT_MAX_SHARE = 0.50;
+    let totalScore = humanScore + agentScore;
+    if (humanScore > 0 && agentScore > 0 && agentScore / totalScore > AGENT_MAX_SHARE) {
+      const targetAgentTotal = (humanScore * AGENT_MAX_SHARE) / (1 - AGENT_MAX_SHARE);
+      const agentScale = targetAgentTotal / agentScore;
+      totalScore = 0;
+      for (const r of runners) {
+        if (r.agent) r.effScore = r.score * agentScale;
+        totalScore += r.effScore;
+      }
     }
     runners.sort((x: DomainValue, y: DomainValue) => (x.accountId < y.accountId ? -1 : x.accountId > y.accountId ? 1 : 0));
 
@@ -169,7 +186,7 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
         const r = runners[i];
         const want = i === runners.length - 1
           ? round6(poolOmr - paid)
-          : round6(poolOmr * (r.score / totalScore));
+          : round6(poolOmr * (r.effScore / totalScore));
         const omr = Math.min(want, round6(poolOmr - paid));
         if (!(omr > 0)) continue;
         const acct = (await client.query(

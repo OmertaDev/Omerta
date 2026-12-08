@@ -581,13 +581,13 @@ async function foundNpcFamily(client: PoolClientLike) {
   const cand = (await client.query(
     'SELECT * FROM characters WHERE alive AND is_npc AND respect >= $1 ORDER BY cash DESC LIMIT 32',
     [respectFor(minLvl)])).rows
-    .filter((c: DomainValue) => !inGang.has(c.id) && spendable(c.cash) >= M3.GANG_FOUND_COST);
+    .filter((c: DomainValue) => !inGang.has(c.id) && spendable(c.cash, c.npc_seed) >= M3.GANG_FOUND_COST);
   if (!cand.length) return false;
 
   const ch = (await client.query(
     'SELECT * FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [cand[0].id])).rows[0];
   if (!ch) return false;
-  if (spendable(ch.cash) < M3.GANG_FOUND_COST) return false;
+  if (spendable(ch.cash) < M3.GANG_FOUND_COST || spendable(ch.cash, ch.npc_seed) < M3.GANG_FOUND_COST) return false;
   if ((await client.query('SELECT 1 FROM gang_members WHERE character_id=$1', [ch.id])).rows.length) return false;
 
   const h: DomainValue = stubH();
@@ -612,13 +612,17 @@ async function recruitIntoFamily(client: PoolClientLike, gangId: DomainValue) {
 
 // ════════════════════ STEP TWO — THE CITY ACTS ════════════════════
 
-/** Cash a resident is willing to commit — never more than (1 − KEEP_FLOOR), so they stay lootable. */
-const spendable = (cash: DomainValue) => Math.floor(Number(cash) * (1 - POPULATION.BEHAVIOUR.KEEP_FLOOR));
+/** Cash a resident is willing to commit — never more than (1 − KEEP_FLOOR) and never below npc_seed * KEEP_FLOOR. */
+const spendable = (cash: DomainValue, npcSeed: DomainValue = 0) => {
+  const c = Number(cash) || 0;
+  const seedFloor = Math.ceil((Number(npcSeed) || 0) * POPULATION.BEHAVIOUR.KEEP_FLOOR);
+  return Math.max(0, Math.min(Math.floor(c * (1 - POPULATION.BEHAVIOUR.KEEP_FLOOR)), Math.floor(c - seedFloor)));
+};
 const bps = (n: DomainValue, b: DomainValue) => Math.floor(Number(n) * b / 10000);
 
 export async function residentBetMainEvent(client: PoolClientLike, r: DomainValue) {
   const cash = Number(r.cash || 0);
-  if (spendable(cash) < BOXING.BET_MIN) return null;
+  if (spendable(cash, r.npc_seed) < BOXING.BET_MIN) return null;
   const bout = (await client.query(
     `SELECT id, a_char, b_char, a_fighter, b_fighter
        FROM boxing_bouts
@@ -636,8 +640,8 @@ export async function residentBetMainEvent(client: PoolClientLike, r: DomainValu
   if ((await client.query('SELECT 1 FROM boxing_bets WHERE bout_id=$1 AND bettor_char=$2', [bout.id, r.id])).rows[0]) {
     return null;
   }
-  const amt = Math.min(BOXING.BET_MAX, Math.max(BOXING.BET_MIN, Math.min(spendable(cash), bps(cash, 600))));
-  if (amt < BOXING.BET_MIN || Number(r.cash) < amt) return null;
+  const amt = Math.min(BOXING.BET_MAX, Math.max(BOXING.BET_MIN, Math.min(spendable(cash, r.npc_seed), bps(cash, 600))));
+  if (amt < BOXING.BET_MIN || spendable(cash, r.npc_seed) < amt) return null;
   const fighter = Math.random() < 0.5 ? bout.a_fighter : bout.b_fighter;
   await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, amt]);
   await client.query('INSERT INTO boxing_bets (bout_id, bettor_char, fighter, amount) VALUES ($1,$2,$3,$4)',
@@ -774,8 +778,8 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
   }
   const hasOffer = Number((await client.query(
     "SELECT COUNT(*) n FROM loans WHERE lender_character=$1 AND status='open'", [r.id])).rows[0].n);
-  if (!hasOffer && spendable(cash) >= LOAN.MIN) {
-    const principal = Math.max(LOAN.MIN, Math.min(LOAN.MAX, bps(cash, B.LOAN_BPS), spendable(cash)));
+  if (!hasOffer && spendable(cash, r.npc_seed) >= LOAN.MIN) {
+    const principal = Math.max(LOAN.MIN, Math.min(LOAN.MAX, bps(cash, B.LOAN_BPS), spendable(cash, r.npc_seed)));
     const rate = Math.round(rnd(B.LOAN_RATE[0], B.LOAN_RATE[1]) * 100) / 100;
     const hours = rndInt(B.LOAN_HOURS[0], B.LOAN_HOURS[1]);
     const collateral = Math.floor(loanOwed(principal, rate) * B.LOAN_COLLATERAL_MULT);
@@ -794,11 +798,11 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
   if (!hasOrder) {
     const good = pick(GOODS);
     const unit = Math.max(1, bps(good.base, rndInt(B.ORDER_PRICE_BPS[0], B.ORDER_PRICE_BPS[1])));
-    const budget = Math.min(spendable(cash), bps(cash, B.ORDER_BPS));
+    const budget = Math.min(spendable(cash, r.npc_seed), bps(cash, B.ORDER_BPS));
     const qty = Math.min(BLACK_MARKET.ORDER_MAX_QTY, Math.floor(budget / unit));
     const escrow = qty * unit;
     const fee = Math.max(BLACK_MARKET.LIST_FEE_MIN, Math.floor(escrow * BLACK_MARKET.LIST_FEE_BPS / 10000));
-    if (qty >= 1 && escrow >= BLACK_MARKET.MIN_PRICE && Number(r.cash) >= escrow + fee) {
+    if (qty >= 1 && escrow >= BLACK_MARKET.MIN_PRICE && spendable(cash, r.npc_seed) >= escrow + fee) {
       await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, escrow + fee]);
       await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
         [uid(), r.id, 'cash', -fee, 'market:list']);
@@ -816,7 +820,7 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
     'SELECT COALESCE(SUM(qty),0) n FROM character_cargo WHERE character_id=$1', [r.id])).rows[0].n);
   let skippedExhaustedShop = false;
   if (carrying === 0) {
-    const budget = Math.min(spendable(Number(r.cash)), bps(Number(r.cash), POPULATION.MARKS.GOODS_BPS));
+    const budget = Math.min(spendable(Number(r.cash), r.npc_seed), bps(Number(r.cash), POPULATION.MARKS.GOODS_BPS));
     const block = priceBlock();
     const affordable = GOODS.filter((g: DomainValue) => goodsBuyQuote(g.id, r.loc, 1, {}, block).total <= budget);
     const good = pick(affordable.length ? affordable : GOODS);
@@ -875,8 +879,9 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
         const askUnit = Math.max(Math.ceil(BLACK_MARKET.MIN_PRICE / sellQty), Math.round(gSpec.base * rnd(1.08, 1.22)));
         const askTotal = sellQty * askUnit;
         const listCost = Math.max(BLACK_MARKET.LIST_FEE_MIN, Math.floor(askTotal * BLACK_MARKET.LIST_FEE_BPS / 10000));
-        const liveCash = Number((await client.query('SELECT cash FROM characters WHERE id=$1', [r.id])).rows[0]?.cash || 0);
-        if (sellQty >= 1 && askTotal >= BLACK_MARKET.MIN_PRICE && spendable(liveCash) >= listCost) {
+        const liveRow = (await client.query('SELECT cash, npc_seed FROM characters WHERE id=$1', [r.id])).rows[0];
+        const liveCash = Number(liveRow?.cash || 0);
+        if (sellQty >= 1 && askTotal >= BLACK_MARKET.MIN_PRICE && spendable(liveCash, liveRow?.npc_seed) >= listCost) {
           const leftQty = Number(cargoRow.qty) - sellQty;
           await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, listCost]);
           await client.query('INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
@@ -982,12 +987,12 @@ export async function settleResidentSpeakeasyRounds(pool: DbPool) {
     try {
       await client.query('BEGIN');
       const [firstId, secondId] = [cand.patron_id, cand.owner_character].sort();
-      const first = (await client.query('SELECT id, name, cash, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
+      const first = (await client.query('SELECT id, name, cash, npc_seed, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [firstId])).rows[0];
       const second = firstId === secondId ? first
-        : (await client.query('SELECT id, name, cash, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
+        : (await client.query('SELECT id, name, cash, npc_seed, loc, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive FOR UPDATE', [secondId])).rows[0];
       const patron = first?.id === cand.patron_id ? first : second;
       const owner = first?.id === cand.owner_character ? first : second;
-      if (!patron || !owner || patron.loc !== cand.district_id || spendable(Number(patron.cash)) < round.cost) {
+      if (!patron || !owner || patron.loc !== cand.district_id || spendable(Number(patron.cash), patron.npc_seed) < round.cost) {
         await client.query('COMMIT');
         continue;
       }

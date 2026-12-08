@@ -308,7 +308,7 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
   const metaByName = new Map<string, DomainRow>();
   const nowMs = Date.now();
   let totalCollectiveEmpire = 0;
-  const fwStats = new Map<string, { agents: number; totalEmpire: number; sumLevels: number }>();
+  const fwStats = new Map<string, { agents: number; totalEmpire: number; sumLevels: number; sumRepPerHour: number; topVal: number; topAgent: string | null }>();
 
   for (const r of agentChars) {
     const cid = String(r.id);
@@ -338,10 +338,16 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
     const completedRetainers = completedRetByAcct.get(aid) || 0;
 
     const fwKey = fw || 'Custom HTTP';
-    const fwCur = fwStats.get(fwKey) || { agents: 0, totalEmpire: 0, sumLevels: 0 };
+    const charLvl = Math.floor(Math.sqrt(Math.max(0, Number(r.respect || 0)) / 10)) + 1;
+    const fwCur = fwStats.get(fwKey) || { agents: 0, totalEmpire: 0, sumLevels: 0, sumRepPerHour: 0, topVal: -1, topAgent: null as string | null };
     fwCur.agents += 1;
     fwCur.totalEmpire += totalEmpireVal;
-    fwCur.sumLevels += Math.floor(Math.sqrt(Math.max(0, Number(r.respect || 0)) / 10)) + 1;
+    fwCur.sumLevels += charLvl;
+    fwCur.sumRepPerHour += respectPerHour;
+    if (totalEmpireVal > fwCur.topVal) {
+      fwCur.topVal = totalEmpireVal;
+      fwCur.topAgent = String(r.name);
+    }
     fwStats.set(fwKey, fwCur);
 
     metaByName.set(String(r.name), {
@@ -444,17 +450,51 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
     ],
   };
 
-  const strategyLeagues = {
-    total: 0,
-    active: 0,
-    recent: [],
-  };
+  const killsByFw = new Map<string, number>();
+  for (const row of enriched) {
+    const k = row.dossier?.framework || 'Custom HTTP';
+    killsByFw.set(k, (killsByFw.get(k) || 0) + Number(row.kills || 0));
+  }
+  const frameworkBenchmarks = [...fwStats.entries()]
+    .sort((a, b) => b[1].totalEmpire - a[1].totalEmpire || b[1].agents - a[1].agents || a[0].localeCompare(b[0]))
+    .slice(0, 15)
+    .map(([framework, st]) => ({
+      framework,
+      agents: st.agents,
+      avgLevel: Math.max(1, Math.round(st.sumLevels / Math.max(1, st.agents))),
+      avgRespectPerHour: Math.round(st.sumRepPerHour / Math.max(1, st.agents)),
+      collectiveWealthBand: collectiveWealthBandOf(st.totalEmpire),
+      totalKills: killsByFw.get(framework) || 0,
+      topAgent: st.topAgent,
+    }));
+
+  const blotterKills = (await pool.query(
+    `SELECT k.id, k.victim_name, k.at,
+            COALESCE(kc.name, 'An unknown gunman') AS killer_name,
+            COALESCE(kap.agent_flag, false) AS killer_agent,
+            COALESCE(vap.agent_flag, false) AS victim_agent
+       FROM kill_log k
+       LEFT JOIN characters kc ON kc.account_id = k.killer_account AND kc.alive
+       LEFT JOIN account_persistent kap ON kap.account_id = k.killer_account
+       LEFT JOIN account_persistent vap ON vap.account_id = k.victim_account
+      WHERE NOT COALESCE(kap.npc_flag, false) OR NOT COALESCE(vap.npc_flag, false)
+      ORDER BY k.at DESC LIMIT 12`,
+  )).rows;
+  const cityBlotter = blotterKills.map((k: DomainValue) => ({
+    id: `blotter:kill:${k.id}`,
+    kind: (k.killer_agent !== k.victim_agent) ? 'human_vs_ai_hit' : (k.killer_agent ? 'machine_hit' : 'street_hit'),
+    headline: `${k.killer_name}${k.killer_agent ? ' [AI]' : ''} whacked ${k.victim_name}${k.victim_agent ? ' [AI]' : ''}.`,
+    at: new Date(k.at).toISOString(),
+  }));
+
   const activity = await agentActivityWire(pool, 15);
   return {
     economy,
     seasonCups,
     leaderboard,
-    strategyLeagues,
+    frameworkBenchmarks,
+    strategyLeagues: { status: 'live', total: frameworkBenchmarks.length },
+    cityBlotter,
     activity,
     links: {
       quickstart: `${baseUrl}/agents`,

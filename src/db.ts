@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ensureDeedBuildings } from './deedbuildings.ts';
 import { migrateDeedBenefitStorage } from './deedbenefits.ts';
-import { enforceDatabaseRls } from './db-rls.ts';
+import { enforceDatabaseRls, verifyDatabaseRls } from './db-rls.ts';
 import { takeAccountDailyClaim, takeAccountDailyClaims, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { normalizeLegacyPaidSocialPostProof } from './socialproof.ts';
@@ -487,6 +487,29 @@ export async function resetStartingLevels(q: Queryable) {
 }
 
 export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = SCHEMA, compatibility = 'postgres' }: DomainValue = {}) {
+  // Fast-path: when schema_meta already matches the exact app_version + schema_sha AND the legacy receipt
+  // trigger + database-wide RLS catalog checks pass via pure read-only SELECTs, skip re-running 2,246
+  // ALTER TABLEs and acquiring ACCESS EXCLUSIVE locks across all 347 tables on rolling restarts/deploys.
+  if (schemaText === SCHEMA && compatibility === 'postgres') {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
+      const expectedVer = pkg.version || '0.0.0';
+      const expectedSha = createHash('sha256').update(SCHEMA).digest('hex').slice(0, 16);
+      const existing = (await boot.query('SELECT app_version, schema_sha FROM schema_meta WHERE id=1')).rows[0];
+      if (existing && existing.app_version === expectedVer && existing.schema_sha === expectedSha) {
+        const guardOk = await verifyLegacySocialReceiptGuard(boot).then(() => true, () => false);
+        const rls = guardOk ? await verifyDatabaseRls(boot, { compatibility }).catch(() => null) : null;
+        if (guardOk && rls?.verified) {
+          return {
+            migration: { total: 0, failed: 0, skipped: true },
+            socialReceiptMigration: { applied: false, complete: true, batches: 0, scanned: 0, canonical: 0, inserted: 0 },
+            stamp: { appVer: expectedVer, sha: expectedSha, rolledBack: false },
+            rls,
+          };
+        }
+      }
+    } catch { /* schema_meta does not exist yet on a fresh database — run full setup below */ }
+  }
   await boot.query(schemaText);
   await installLegacySocialReceiptGuard(boot, { compatibility });
   const migration = await migrateColumns(boot, schemaText);

@@ -63,10 +63,12 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
   const bad = () => new GameError('bad_crime_minigame', 'Submit a complete, valid job minigame.');
   const stale = () => new GameError('stale_crime_minigame', 'This job minigame expired or belongs to another attempt. Start it again.');
   if (typeof submission !== 'object' || Array.isArray(submission)
-    || Object.keys(submission).some((key: DomainValue) => !['token', 'moves'].includes(key))
+    || Object.keys(submission).some((key: DomainValue) => !['token', 'moves', 'bypass'].includes(key))
     || typeof submission.token !== 'string' || submission.token.length > 2048
-    || !Array.isArray(submission.moves) || submission.moves.length > 64
-    || submission.moves.some((move: DomainValue) => !Number.isInteger(move) || move < 0 || move > 3)) throw bad();
+    || (submission.bypass !== undefined && typeof submission.bypass !== 'boolean')
+    || (!submission.bypass && (!Array.isArray(submission.moves) || submission.moves.length > 64
+      || submission.moves.some((move: DomainValue) => !Number.isInteger(move) || move < 0 || move > 3)))) throw bad();
+  if (submission.bypass && opts?.isAgent) throw bad();
   const parts = submission.token.split('.');
   if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]{43}$/.test(parts[1])) throw bad();
   const expected = Buffer.from(sign(parts[0]));
@@ -78,6 +80,9 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
     || payload.crimeId !== crimeId || payload.approach !== approachOf(approach)
     || payload.streetClock !== streetClock(ch) || !Number.isFinite(payload.expires)
     || payload.expires <= Date.now() || typeof payload.nonce !== 'string') throw stale();
+  if (submission.bypass === true) {
+    return { kind: KIND, completed: true, mistakes: 1, bypassed: true, multiplier: 0.85 };
+  }
   const rounds = roundsOf(payload.nonce);
   let round = 0, progress = 0, mistakes = 0;
   for (const move of submission.moves) {

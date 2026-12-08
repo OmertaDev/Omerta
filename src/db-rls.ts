@@ -15,10 +15,8 @@ BEGIN
 END
 $rls$;`;
 
-export async function enforceDatabaseRls(q: Queryable, { compatibility = 'postgres' }: DomainValue = {}) {
+export async function verifyDatabaseRls(q: Queryable, { compatibility = 'postgres' }: DomainValue = {}) {
   if (compatibility === 'pg-mem') return { verified: false, compatibility };
-  await q.query(INSTALL_DATABASE_RLS);
-  await q.query(`DO $rls$ BEGIN EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC',current_schema()); END $rls$`);
   const { rows } = await q.query(`SELECT c.relname,
     c.relrowsecurity AS enabled,
     EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid
@@ -40,4 +38,11 @@ export async function enforceDatabaseRls(q: Queryable, { compatibility = 'postgr
     throw error;
   }
   return { verified: true, compatibility, tables: rows.length };
+}
+
+export async function enforceDatabaseRls(q: Queryable, { compatibility = 'postgres' }: DomainValue = {}) {
+  if (compatibility === 'pg-mem') return { verified: false, compatibility };
+  await q.query(INSTALL_DATABASE_RLS);
+  await q.query(`DO $rls$ BEGIN EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC',current_schema()); END $rls$`);
+  return verifyDatabaseRls(q, { compatibility });
 }

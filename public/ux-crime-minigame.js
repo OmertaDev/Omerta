@@ -28,8 +28,13 @@
     status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); status.setAttribute('aria-atomic', 'true');
     const board = node('div', null, 'crime-lock-board'); board.setAttribute('aria-busy', 'true');
     const terms = node('p', 'A clean lock keeps your full crime odds. Nerve and the street cooldown apply when the minigame ends.', 'crime-lock-terms');
+    const actions = node('div', null, 'crime-lock-actions');
+    actions.style.cssText = 'display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:nowrap';
+    const quickBypass = node('button', 'Quick crack (85%)', 'act crime-lock-bypass');
+    quickBypass.type = 'button'; quickBypass.hidden = true; quickBypass.dataset.crimeBypass = '';
     const cancel = node('button', 'Back out', 'act crime-lock-cancel'); cancel.type = 'button';
-    frame.append(eyebrow, heading, job, rules, board, status, terms, cancel);
+    actions.append(cancel, quickBypass);
+    frame.append(eyebrow, heading, job, rules, board, status, terms, actions);
     dialog.append(frame); document.body.append(dialog);
     let finish;
     const result = new Promise(resolve => { finish = resolve; });
@@ -56,6 +61,15 @@
         return await result;
       }
       board.setAttribute('aria-busy', 'false');
+      quickBypass.hidden = false;
+      quickBypass.onclick = () => {
+        if (settled || !isCurrent()) return;
+        if (Date.now() >= new Date(game.expiresAt).getTime()) {
+          status.textContent = 'The lock changed. Back out and start a fresh attempt.';
+          cancel.focus(); return;
+        }
+        close({ token: game.token, bypass: true });
+      };
       const moves = [];
       let round = 0, progress = 0, mistakes = 0, entering = false;
       const stages = node('ol', null, 'crime-lock-stages');

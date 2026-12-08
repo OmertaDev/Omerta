@@ -19,6 +19,9 @@ import crypto from 'node:crypto';
 import { rescueQuote } from './rescue-quote.ts';
 import { clientIpContextForRequest } from './client-ip.ts';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+const gzipAsync = promisify(zlib.gzip);
 import { makeDb } from './db.ts';
 import { createClusterCoordinator } from './cluster.ts';
 import { isDbDown, pingDb } from './dbhealth.ts';
@@ -315,7 +318,7 @@ export async function buildServer() {
     const buf = typeof payload === 'string' ? Buffer.from(payload)
       : Buffer.isBuffer(payload) ? payload : null;
     if (!buf || buf.length < GZIP_MIN) { reply.header('Vary', vary); return payload; }
-    const gz = zlib.gzipSync(buf, { level: 6 });
+    const gz = await gzipAsync(buf, { level: 6 });
     reply.header('content-encoding', 'gzip').header('Vary', vary)
       .header('content-length', gz.length);
     return gz;
@@ -427,12 +430,26 @@ export async function buildServer() {
       return reply.code(page.ready ? 200 : 503).header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(html);
     });
   }
-  app.get('/vendor/walletconnect.js', async (req: DomainValue, reply: DomainValue) => reply.type('application/javascript; charset=utf-8')
-    .header('Cache-Control', 'public, max-age=3600').send(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public/vendor/walletconnect.js'))));
-  app.get('/vendor/walletconnect-manifest.json', async (req: DomainValue, reply: DomainValue) => reply.type('application/json; charset=utf-8')
-    .header('Cache-Control', 'public, max-age=3600').send(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public/vendor/walletconnect-manifest.json'))));
-  app.get('/vendor/walletconnect.js.LEGAL.txt', async (req: DomainValue, reply: DomainValue) => reply.type('text/plain; charset=utf-8')
-    .header('Cache-Control', 'public, max-age=3600').send(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public/vendor/walletconnect.js.LEGAL.txt'))));
+  const serveStaticAsset = (relPath: DomainValue, contentType: DomainValue, cacheControl = 'no-cache') => {
+    let raw: Buffer | null = null;
+    try { raw = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', relPath)); } catch { /* headless */ }
+    const etag = raw ? '"' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) + '"' : null;
+    let gzPromise: Promise<Buffer> | null = null;
+    return async (req: DomainValue, reply: DomainValue) => {
+      if (!raw || !etag) return reply.code(404).send({ error: 'asset_unavailable' });
+      reply.type(contentType).header('Cache-Control', cacheControl).header('etag', etag).header('Vary', 'Accept-Encoding');
+      if (req.headers['if-none-match'] === etag) return reply.code(304).send();
+      if (raw.length >= GZIP_MIN && COMPRESSIBLE.test(contentType) && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+        gzPromise ||= gzipAsync(raw, { level: 9 });
+        const gz = await gzPromise;
+        return reply.header('content-encoding', 'gzip').send(gz);
+      }
+      return reply.send(raw);
+    };
+  };
+  app.get('/vendor/walletconnect.js', serveStaticAsset('vendor/walletconnect.js', 'application/javascript; charset=utf-8', 'public, max-age=3600'));
+  app.get('/vendor/walletconnect-manifest.json', serveStaticAsset('vendor/walletconnect-manifest.json', 'application/json; charset=utf-8', 'public, max-age=3600'));
+  app.get('/vendor/walletconnect.js.LEGAL.txt', serveStaticAsset('vendor/walletconnect.js.LEGAL.txt', 'text/plain; charset=utf-8', 'public, max-age=3600'));
   app.get('/path', servePage(renderPathQuizPage({ baseUrl }), {}, '/path'));
   const pathPages = new Map(PATH_IDS.map((id: DomainValue) => [id, servePage(renderPathResultPage(id, { baseUrl }), {}, `/path/${id}`)]));
   app.get('/path/:id', async (req: DomainValue, reply: DomainValue) => {
@@ -440,10 +457,7 @@ export async function buildServer() {
     if (!page) return reply.callNotFound();
     return page(req, reply);
   });
-  let uiCss = '';
-  try { uiCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'omerta-ui.css'), 'utf8'); } catch { /* headless */ }
-  app.get('/omerta-ui.css', async (req: DomainValue, reply: DomainValue) => reply.type('text/css; charset=utf-8')
-    .header('cache-control', 'no-cache').send(uiCss));
+  app.get('/omerta-ui.css', serveStaticAsset('omerta-ui.css', 'text/css; charset=utf-8', 'no-cache'));
   for (const [file, type] of [
     ['retro-console.css', 'text/css'], ['retro-console.js', 'application/javascript'], ['noir-ui.css', 'text/css'], ['noir-landing.css', 'text/css'], ['noir-shell.js', 'application/javascript'],
     ['strategy-command.css', 'text/css'], ['strategy-command.js', 'application/javascript'],
@@ -458,15 +472,10 @@ export async function buildServer() {
     ['ux-navigation.js', 'application/javascript'], ['ux-navigation.css', 'text/css'],
     ...['feel', 'tools', 'identity', 'story', 'community', 'quests', 'clues', 'task-puzzles', 'crime-minigame'].flatMap((name: DomainValue) => [[`ux-${name}.js`, 'application/javascript'], [`ux-${name}.css`, 'text/css']]),
     ['ux-workspace.js', 'application/javascript'], ['ux-world.js', 'application/javascript'], ['ux-world.css', 'text/css'],
-    ['ux-tactics.js', 'application/javascript'], ['ux-tactics.css', 'text/css'],
     ['ux-investigation.js', 'application/javascript'], ['ux-investigation.css', 'text/css'],
     ['ux-coordination.js', 'application/javascript'], ['ux-coordination.css', 'text/css'],
   ].filter(([f]: DomainValue, idx: DomainValue, arr: DomainValue) => arr.findIndex(([x]: DomainValue) => x === f) === idx)) {
-    let asset: DomainValue = null;
-    try { asset = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', file)); } catch { /* headless */ }
-    app.get('/' + file, async (req: DomainValue, reply: DomainValue) => asset
-      ? reply.type(type + '; charset=utf-8').header('cache-control', 'no-cache').send(asset)
-      : reply.code(404).send({ error: 'asset_unavailable' }));
+    app.get('/' + file, serveStaticAsset(file, type + '; charset=utf-8', 'no-cache'));
   }
   let swJs = '';
   try { swJs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'sw.js'), 'utf8'); } catch { /* headless */ }
@@ -821,8 +830,17 @@ export async function buildServer() {
     req.log?.error?.(err); console.error(`[500] ${req.method} ${req.url}`, err);
     return reply.code(500).send({ error: 'internal' });
   });
+  const elLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+  elLoopDelay.enable();
   const reqRing = new Array(4096); let reqRingI = 0;
   const minuteBuckets = new Map<DomainValue, DomainValue>(); // minute-epoch → { n, e4, e5 }
+  const routeLatencies = new Map<string, number[]>();
+  app.addHook('onRequest', async (req: DomainValue, reply: DomainValue) => {
+    const incomingId = typeof req.headers['x-request-id'] === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(req.headers['x-request-id'])
+      ? req.headers['x-request-id'] : uid();
+    req.reqId = incomingId;
+    reply.header('x-request-id', incomingId);
+  });
   app.addHook('onResponse', async (req: DomainValue, reply: DomainValue) => {
     const ms = reply.elapsedTime || 0;
     reqRing[reqRingI] = ms; reqRingI = (reqRingI + 1) % reqRing.length;
@@ -830,16 +848,41 @@ export async function buildServer() {
     let b = minuteBuckets.get(min);
     if (!b) { minuteBuckets.set(min, b = { n: 0, e4: 0, e5: 0 }); for (const k of minuteBuckets.keys()) if (k < min - 6) minuteBuckets.delete(k); }
     b.n++; if (reply.statusCode >= 500) b.e5++; else if (reply.statusCode >= 400) b.e4++;
-    if (ms > 1000) console.warn(`[slow] ${req.method} ${req.url} ${reply.statusCode} ${Math.round(ms)}ms`);
+    const rKey = `${req.method} ${req.routeOptions?.url || req.url.split('?')[0]}`;
+    if (rKey.includes(' /v1/')) {
+      let arr = routeLatencies.get(rKey);
+      if (!arr) {
+        if (routeLatencies.size >= 128) routeLatencies.delete(routeLatencies.keys().next().value!);
+        routeLatencies.set(rKey, arr = []);
+      }
+      arr.push(ms);
+      if (arr.length > 128) arr.shift();
+    }
+    if (ms > 1000) console.warn(JSON.stringify({ level: 'warn', event: 'slow_request', reqId: req.reqId, method: req.method, url: req.routeOptions?.url || req.url.split('?')[0], statusCode: reply.statusCode, ms: Math.round(ms) }));
   });
   const loadStats = () => {
     const nowMin = Math.floor(Date.now() / 60_000);
     let n = 0, e4 = 0, e5 = 0;
     for (const [k, b] of minuteBuckets) if (k > nowMin - 5) { n += b.n; e4 += b.e4; e5 += b.e5; }
     const xs = reqRing.filter((v: DomainValue) => v !== undefined).sort((a: DomainValue, b: DomainValue) => a - b);
+    const slowestRoutes = [...routeLatencies.entries()]
+      .filter(([, samples]) => samples.length >= 3)
+      .map(([route, samples]) => {
+        const sorted = [...samples].sort((a, b) => a - b);
+        return { route, p95Ms: Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]) };
+      })
+      .sort((a, b) => b.p95Ms - a.p95Ms)
+      .slice(0, 5);
     return { req5m: n, err4xx5m: e4, err5xx5m: e5,
       p95Ms: xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor(xs.length * 0.95))]) : 0,
-      maxMs: xs.length ? Math.round(xs[xs.length - 1]) : 0 };
+      maxMs: xs.length ? Math.round(xs[xs.length - 1]) : 0,
+      eventLoopLagP95Ms: Math.round((elLoopDelay.percentile(95) || 0) / 1e6),
+      pgPool: {
+        total: Number((pool as DomainValue).totalCount || 0),
+        idle: Number((pool as DomainValue).idleCount || 0),
+        waiting: Number((pool as DomainValue).waitingCount || 0),
+      },
+      slowestRoutes };
   };
 
   const healthTtl = () => Number(process.env.HEALTH_TTL_MS ?? 2000);
@@ -878,11 +921,34 @@ export async function buildServer() {
     if (healthCode !== 200) reply.code(healthCode).header('retry-after', '15');
     return healthBody;
   });
-  const auth = async (req: DomainValue, reply: DomainValue) => {
-    await req.jwtVerify();
-    const a = (await pool.query(
+  const cachedJwtVerified = Symbol('cachedJwtVerified');
+  const cachedJwtError = Symbol('cachedJwtError');
+  const cachedAuthAccount = Symbol('cachedAuthAccount');
+  const verifyJwtOnce = async (req: DomainValue) => {
+    if (req[cachedJwtVerified] !== undefined) {
+      if (!req[cachedJwtVerified]) throw req[cachedJwtError] || new Error('jwt_invalid');
+      return;
+    }
+    try {
+      await req.jwtVerify();
+      req[cachedJwtVerified] = true;
+    } catch (err: DomainValue) {
+      req[cachedJwtVerified] = false;
+      req[cachedJwtError] = err;
+      throw err;
+    }
+  };
+  const loadAuthAccountOnce = async (req: DomainValue) => {
+    if (req[cachedAuthAccount] !== undefined) return req[cachedAuthAccount];
+    const row = (await pool.query(
       'SELECT a.status, a.token_version, ap.agent_flag, ap.capo_recruits, ap.capo_recruits_at FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id WHERE a.id=$1',
-      [req.user.sub])).rows[0];
+      [req.user.sub])).rows[0] || null;
+    req[cachedAuthAccount] = row;
+    return row;
+  };
+  const auth = async (req: DomainValue, reply: DomainValue) => {
+    await verifyJwtOnce(req);
+    const a = await loadAuthAccountOnce(req);
     if (!a || a.status === 'banned') return reply.code(403).send({ error: 'banned' });
     if (req.user.tv !== undefined && Number(req.user.tv) !== Number(a.token_version))
       return reply.code(401).send({ error: 'token_revoked' });
@@ -896,23 +962,29 @@ export async function buildServer() {
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
   };
-  const modKeyOk = (given: DomainValue) => {
-    const key = process.env.MOD_KEY;
-    if (!key || typeof given !== 'string') return false;
-    const a = Buffer.from(given), b = Buffer.from(key);
+  const timingMatch = (secret: DomainValue, given: DomainValue) => {
+    if (!secret || typeof secret !== 'string' || typeof given !== 'string') return false;
+    const a = Buffer.from(given), b = Buffer.from(secret);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+  const modKeyOk = (given: DomainValue, readOnly = false) => {
+    if (timingMatch(process.env.MOD_KEY, given)) return 'write';
+    if (readOnly && timingMatch(process.env.MOD_READ_KEY, given)) return 'read';
+    return false;
   };
   const moderatorAuthenticated = Symbol('moderatorAuthenticated');
   const modAuth = async (req: DomainValue, reply: DomainValue) => {
-    if (req[moderatorAuthenticated]) return;
+    const isRead = req.method === 'GET' || req.method === 'HEAD';
+    if (req[moderatorAuthenticated] === 'write' || (isRead && req[moderatorAuthenticated] === 'read')) return;
     if (rateLimitsEnabled()) {
       const limited = await checkAuthRateLimit({ ip: 'mod:' + req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
-    if (!modKeyOk(req.headers['x-mod-key'])) return reply.code(401).send({ error: 'mod_auth' });
-    req[moderatorAuthenticated] = true;
-    if (req.method !== 'GET' && req.method !== 'HEAD')
+    const role = modKeyOk(req.headers['x-mod-key'], isRead);
+    if (!role) return reply.code(401).send({ error: 'mod_auth' });
+    req[moderatorAuthenticated] = role;
+    if (!isRead)
       pool.query('INSERT INTO mod_actions (id, ip, method, path) VALUES ($1,$2,$3,$4)',
         [uid(), req.clientIp, req.method, req.routeOptions?.url || req.url])
         .catch((e: DomainValue) => console.error('mod_actions audit write failed (non-fatal)', e?.message));
@@ -945,10 +1017,11 @@ export async function buildServer() {
   });
   clusterRef = cluster;
   app.decorate('cluster', cluster);
-  app.addHook('onClose', async () => {
-    await cluster.close();
-    if (pool.isPglite) await pool.end();
-  });
+    app.addHook('onClose', async () => {
+      elLoopDelay.disable();
+      await cluster.close();
+      if (pool.isPglite) await pool.end();
+    });
   const closeAccountSockets = (accountId: DomainValue, code: DomainValue, reason: DomainValue) => cluster.closeAccountSockets(accountId, code, reason);
   const closeSocketsOnKill = async (result: DomainValue, victimCharId: DomainValue) => {
     try {
@@ -995,7 +1068,7 @@ export async function buildServer() {
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
       && req.url.startsWith('/v1') && !req.url.startsWith('/v1/mod')) {
       let authed = true;
-      try { await req.jwtVerify(); } catch { authed = false; }
+      try { await verifyJwtOnce(req); } catch { authed = false; }
       const limited = authed
         ? await checkReadLimit({ accountId: req.user.sub })
         : await checkPublicRateLimit({ ip: req.clientIp });
@@ -1004,10 +1077,8 @@ export async function buildServer() {
       if (!authed) return; // keyless GET: throttled, but no account context for anything below
     }
     if (!guarded(req)) return;
-    try { await req.jwtVerify(); } catch { return; } // unauthenticated → the route 401s
-    const acct = (await pool.query(
-      'SELECT a.status, a.token_version, ap.agent_flag, ap.capo_recruits, ap.capo_recruits_at FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id WHERE a.id=$1',
-      [req.user.sub])).rows[0];
+    try { await verifyJwtOnce(req); } catch { return; } // unauthenticated → the route 401s
+    const acct = await loadAuthAccountOnce(req);
     if (!acct || acct.status === 'banned') return reply.code(403).send({ error: 'banned' });
     if (req.user.tv !== undefined && Number(req.user.tv) !== Number(acct.token_version))
       return reply.code(401).send({ error: 'token_revoked' });
@@ -1329,7 +1400,7 @@ export async function buildServer() {
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id)
       .then((forgiveMistake: DomainValue) => G.doCrime(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
-        verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake })))));
+        verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake, isAgent: !!h.acct?.agent_flag })))));
   app.post('/v1/task-puzzles', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => jobTaskPuzzle(ch, req.body, client, true)));
   app.get('/v1/task-puzzles', { preHandler: auth }, async (req: DomainValue) => {

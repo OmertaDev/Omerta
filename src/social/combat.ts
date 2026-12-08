@@ -89,6 +89,9 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Not you.");
+  if (h.acct?.agent_flag && !victim.is_npc && !h.victimAcct?.npc_flag && levelOf(Number(victim.respect)) < 5 && !isWanted(victim) && !h.victimAcct?.rat) {
+    throw new GameError('rookie_shield', "Autonomous agents cannot target unflagged rookies under level 5.");
+  }
   ch.energy = Number(ch.energy) - energyCost;
   ch.ammo = Number(ch.ammo) - M3.JUMP_AMMO;
   if (jumpCd > 0) {
@@ -318,6 +321,9 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim))
     return callOff('crew', "They run with your crew now. The hit's off.");
   if (victim.loc !== ch.loc) throw new GameError('district', 'Your tail lost them — get a fresh fix before firing.');
+  if (h.acct?.agent_flag && !victim.is_npc && !h.victimAcct?.npc_flag && levelOf(Number(victim.respect)) < 5 && !isWanted(victim) && !h.victimAcct?.rat) {
+    throw new GameError('rookie_shield', "Autonomous agents cannot target unflagged rookies under level 5.");
+  }
 
   const concealHeatCut = (ch.gun && (gunConcealOf(ch.gun) ?? 0) >= 7) ? 2 : 0;
   const fireHeat = Math.max(0, M3.FIRE_HEAT - concealHeatCut);

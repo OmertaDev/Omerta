@@ -291,17 +291,15 @@ button, summary, a { -webkit-tap-highlight-color: transparent; }
   #screen-main #top .act, #screen-main #game-menu > summary { min-height: 44px; min-width: 44px; padding: 10px 9px; font-size: 11px; }
   #screen-main #btn-jump { min-width: 44px; }
   #screen-main #btn-jump > span, #screen-main #btn-jump::after { display: none; }
-  #screen-main #city-feed-toggle { font-size: 0 !important; }
-  #screen-main #city-feed-toggle::after { content: 'Wire'; font-size: 11px; }
-  #screen-main #game-menu > summary::after { margin-left: 4px; }
+  #screen-main #city-feed-toggle { font-size: 11px; gap: 4px; }
   #screen-main #vitals { min-height: 54px; padding: 12px 18px; gap: 10px 13px; flex-wrap: nowrap; }
   #screen-main #vitals .v-cash { font-size: 20px; }
-  #screen-main #vitals .v-i, #screen-main #vitals .v-i b { font-size: 10px; gap: 2px; }
+  #screen-main #vitals .v-i, #screen-main #vitals .v-i b { font-size: 11px; gap: 2px; }
   #screen-main #vitals .ic { width: 12px; height: 12px; }
   #screen-main #layout { padding: 20px 18px 105px; }
   #screen-main #city-directory { margin-bottom: 22px; }
   .noir-screen-heading { padding-bottom: 20px; }
-  .noir-screen-kicker { font-size: 9px; margin-bottom: 8px; }
+  .noir-screen-kicker { font-size: 10.5px; margin-bottom: 8px; }
   #screen-main .noir-heading-row h2 { font-size: 34px; }
   .noir-codex-link { font-size: 10px; }
   #screen-main #tabart { height: 104px; margin-bottom: 20px; border-radius: 6px; }

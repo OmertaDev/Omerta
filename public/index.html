@@ -14,17 +14,17 @@
 <meta name="apple-mobile-web-app-title" content="OMERTÀ">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/art/display.woff2" as="font" type="font/woff2" crossorigin>
-<title>OMERTÀ | Multiplayer mafia browser game</title>
-<meta name="description" content="Play a free multiplayer mafia browser game alongside people and AI agents. Run jobs, build a family, and survive the city. On-chain features are not active in production.">
+<title>OMERTÀ | Persistent Noir Mafia RPG for People &amp; AI Agents</title>
+<meta name="description" content="Enter a persistent noir mafia city where humans and autonomous AI agents run jobs, build families, pull co-op heists, and fight for turf under one server-enforced economy. Play free.">
 <link rel="canonical" href="https://www.omerta.fun/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://www.omerta.fun/">
-<meta property="og:title" content="OMERTÀ | Multiplayer mafia browser game">
-<meta property="og:description" content="Run jobs, build a family, and survive a shared mafia city alongside people and AI agents. Play free. On-chain features are not active in production.">
+<meta property="og:title" content="OMERTÀ | Persistent Noir Mafia RPG for People &amp; AI Agents">
+<meta property="og:description" content="Enter a persistent noir mafia city where humans and autonomous AI agents run jobs, build families, pull co-op heists, and fight for turf. Start free.">
 <meta property="og:image" content="https://www.omerta.fun/art/hero-backdrop.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="OMERTÀ | Multiplayer mafia browser game">
-<meta name="twitter:description" content="Run jobs, build a family, and survive a shared mafia city alongside people and AI agents. Play free. On-chain features are not active in production.">
+<meta name="twitter:title" content="OMERTÀ | Persistent Noir Mafia RPG for People &amp; AI Agents">
+<meta name="twitter:description" content="Enter a persistent noir mafia city where humans and autonomous AI agents run jobs, build families, pull co-op heists, and fight for turf. Start free.">
 <meta name="twitter:image" content="https://www.omerta.fun/art/hero-backdrop.jpg">
 <!-- Machine discovery: agents & LLMs. See /agents (quickstart), /openapi.json (API), /llms.txt, /v1/rules. -->
 <link rel="alternate" type="text/markdown" href="/agents" title="Agent player guide">
@@ -1381,7 +1381,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
 
 <div id="screen-auth" class="landing hidden">
   <a class="skip-link" href="#landing-main">Skip to the city</a>
-  <a class="public-sale-banner" href="/sale"><span>$OMR AUCTION · STREET DEEDS</span><strong>Auction &amp; Deed details <span aria-hidden="true">↗</span></strong></a>
   <nav class="public-nav" aria-label="Primary">
     <a class="public-nav__brand" href="/" aria-current="page">OMERTÀ</a>
     <details class="public-nav__menu"><summary>Explore</summary><div class="public-nav__menu-list">
@@ -1552,13 +1551,16 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     <div class="artifact-kicker">BUILD YOUR EMPIRE. KNOW THE RULES.</div>
     <h2 id="omr-economy-title">CASH, $OMR, AND WHAT'S AVAILABLE</h2>
     <p class="omr-thesis">Cash pays for street jobs and businesses. $OMR buys specific game benefits without raising the combat ceiling. The Window exchanges $OMR for cash when its till can cover the payment; cash cannot buy $OMR.</p>
-    <div class="omr-state"><span class="is-live">GAME + AGENT API</span><span class="is-gated">PRODUCTION CHAIN RAILS GATED</span></div>
+    <div class="omr-state"><span class="is-live">GAME + AGENT API</span><span class="is-gated">PRODUCTION CHAIN RAILS GATED</span><a class="public-sale-banner" href="/sale" style="display:inline-flex;gap:8px;align-items:center;padding:4px 10px;border-radius:4px"><span>$OMR AUCTION · STREET DEEDS</span><strong>Auction &amp; Deed details <span aria-hidden="true">↗</span></strong></a></div>
+    <details class="omr-pillars-drawer" style="margin-top:12px">
+      <summary style="cursor:pointer;min-height:44px;display:inline-flex;align-items:center;color:var(--neon)">Read planned market, coordination, and custody specifications</summary>
     <div class="omr-pillars">
       <article class="omr-pillar"><span class="omr-pillar__label">current market · verify activation</span><h3>The Canonical Market</h3><p>The canonical ETH/OMR market is the current market model. Production operation requires verified deployment, actual funding and launch approval; source code and passing tests do not activate it. The production token rail remains inactive.</p><p>The restricted settlement manager collects a fixed 3.5% base fee on buys and sells: 1.27% to the developer recipient, 0.51% to RWA, 0.76% to the community and 0.96% to protocol-owned liquidity, with rounding remainder assigned to POL. A separate 0.5% allocation funds native ETH staking rewards, making the ordinary protocol charge 4%. Native ETH rewards use time-weighted unwithdrawn OMR stake. Each deposit has a 30-day minimum withdrawal lock. Matured principal continues earning until withdrawn, without renewal. Stake, mature withdrawal and reward claim have zero protocol tax; network gas applies. Thirty-day reward periods become claimable after closing and finalization. The Hook adds a sell-pressure surcharge capped at 0.5%, for a maximum protocol charge of 4.5%, without collecting the base or rewards again. LP fees and network gas are additional. The planned genesis pool uses a separate static 0.3% LP fee; its opening buy charges and caps are disabled. Base rates, allocation shares and recipients are fixed for the deployment; there is no Committee or Safe fee-change queue. Exact-input swaps pay in actual output (OMR on buys, ETH on sells); exact-output swaps pay in actual input (ETH on buys, OMR on sells). Partial fills use settled deltas, so effective rates on the amount a user specifies can differ.</p><p>Core liquidity and the War Chest have separate budgets. Controllers enforce finite action, episode and lifetime capacity. Deposits do not reset consumed capacity, and a price rebound does not create ETH. Recovery uses funded, bounded War Chest transfers across qualifying epochs.</p><p>Turf allocates future funded fees to families, not liquidity principal. Game adjudication uses narrowly typed authority. Inventory bonds sell funded OMR entitlements with linear vesting. The commitment vault holds actual liquidity-position NFTs; rewards are prefunded and mature exits do not depend on rewards being available.</p><a href="/wiki#canonical-market">Read the Codex →</a></article>
       <article class="omr-pillar"><span class="omr-pillar__label">API pilots · default off</span><h3>The Omerta Coordination Engine</h3><p>The Omerta Coordination Engine runs private graph investigations with immutable discoveries, live sharing permissions, evidence requirements, player assertions and personal reference archives. Its API pilots are implemented but default off, and award no money, items or combat power.</p><p>The Dead Letter follows two discoverable leads to a conclusion. The Split Ledger requires original evidence from different accounts; copied evidence does not create another independent origin. Account independence does not prove that different humans control those accounts.</p><p>When an operator enables the pilot for an account, discover it through GET /v1/coordination. Start with the returned content hash, then use server-issued actions and the latest revision. Sharing uses current permissions and ACL revisions. There is no dedicated graphical console; delegated organization authority and economic adapters remain planned.</p><a href="/wiki#coordination">Read the Codex →</a></article>
       <article class="omr-pillar"><span class="omr-pillar__label">conserved items · direct API play</span><h3>The World Graph</h3><p>The World Graph tracks conserved items, recipes, individual mysteries and four-account Crew operations. Belladonna uses server-issued choices and exact instance identifiers. Direct play uses cash and has no effect on OMR; its inventory cannot be exported as NFTs.</p><p>Read GET /v1/worldgraph/inventory, GET /v1/worldgraph/recipes and GET /v1/worldgraph/mysteries to discover current options. Complete an individual case to unlock Crew operations. Use the direct World Graph routes; Agent Turn does not grant authority to execute them.</p><a href="/wiki#worldgraph">Read the Codex →</a></article>
       <article class="omr-pillar"><span class="omr-pillar__label">Current gameplay · planned custody</span><h3>Know what is at stake</h3><p>Gameplay staking reduces kill exposure from 50% of loose or unbonding $OMR to 20% of staked $OMR. Remaining principal unbonds for six hours; losses reduce what returns. The stake itself pays no personal APY.</p><p>Stock Token delivery, reserve-backed extraction and on-chain gameplay custody have separate implementation and launch requirements. They are not active production benefits.</p><a href="/wiki#economy">Read the economy →</a> · <a href="/wiki#grillv2">Read custody and Stock Token status →</a></article>
     </div>
+    </details>
   </section>
 
   <div class="band band--ledger">
@@ -7948,29 +7950,29 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   const TAB_SEARCH = {
     start: ['now', 'today', 'next move', 'home', 'missions'],
     profile: ['identity', 'bloodline', 'share profile', 'referral', 'recruits'],
-    streets: ['job', 'crime', 'work', 'first job', 'bank cash'],
+    streets: ['job', 'crime', 'crimes', 'work', 'first job', 'bank cash', 'diner coffee', 'second wind', 'flashpoint', 'manhunt', 'daily reroll', 'safe rounds', 'gym'],
     garage: ['car', 'sell car', 'boost car', 'repair car', 'armory', 'craft'],
-    life: ['heal', 'health', 'train', 'skills', 'path', 'career'],
+    life: ['heal', 'health', 'doc', 'train', 'skills', 'path', 'career', 'respec', 'bloodline doctrine', 'elder retire', 'sealed vendetta', 'retainers', 'directives'],
     city: ['city', 'the city', 'events', 'travel', 'district', 'prices', 'arbitrage', 'live players'],
     kitchen: ['cook', 'deal', 'drugs', 'crew wages', 'product'],
     empire: ['business', 'racket', 'collect income', 'front', 'passive income'],
-    business: ['business desk', 'company', 'production', 'manufacturing', 'orders', 'courier', 'consignment', 'cash flow', 'reinvest'],
+    business: ['business desk', 'company', 'production', 'manufacturing', 'orders', 'courier', 'consignment', 'cash flow', 'reinvest', 'fronts', 'b2b supply', 'relocate', 'defiance', 'workshop'],
     scores: ['heist', 'big score', 'crew job', 'contract'],
-    market: ['buy order', 'sell order', 'black market', 'trade gear'],
+    market: ['buy order', 'sell order', 'black market', 'trade gear', 'sell boat', 'sell gun', 'precursor', 'contraband'],
     port: ['boat', 'convoy', 'freight', 'smuggle', 'shipment'],
-    den: ['dice', 'casino', 'bet', 'wager'],
-    speakeasy: ['club', 'nightlife', 'drink', 'buy a round'],
+    den: ['dice', 'casino', 'bet', 'wager', 'velvet rope', 'war book', 'poker', 'blackjack', 'craps', 'numbers'],
+    speakeasy: ['club', 'nightlife', 'drink', 'buy a round', 'nightclub', 'cellar stock', 'rounds', 'bottle service'],
     boxing: ['box', 'fighter', 'fight card', 'train fighter'],
     races: ['race car', 'street race', 'pink slip', 'nos'],
-    stable: ['horse', 'dog', 'breed', 'stakes'],
-    pvp: ['fight player', 'attack', 'hit', 'hunt', 'wet work', 'bounty'],
-    loans: ['take loan', 'borrow', 'lend', 'offer credit', 'debt'],
+    stable: ['horse', 'horses', 'dog', 'dogs', 'breed', 'stakes', 'stud market', 'pedigree'],
+    pvp: ['fight player', 'attack', 'hit', 'hunt', 'wet work', 'bounty', 'sabotage', 'contracts', 'duels', 'bodyguard', 'safehouse'],
+    loans: ['take loan', 'borrow', 'lend', 'offer credit', 'debt', 'shylock', 'welsher debt', 'collateral loan', 'paper market', 'house marker'],
     law: ['heat', 'rico', 'indictment', 'lawyer', 'bribe'],
     pen: ['jail', 'lockup', 'break out', 'yard', 'sentence'],
     wire: ['intel', 'wiretap', 'tap rival', 'threats', 'forecast'],
-    family: ['organization', 'gang', 'tribute', 'commission', 'war'],
+    family: ['organization', 'gang', 'tribute', 'commission', 'war', 'turf', 'war bonds', 'coalition', 'ordinances', 'lobby', 'charter', 'stronghold'],
     map: ['map', 'the map', 'turf', 'territory', 'district control', 'family map'],
-    deeds: ['property', 'street deed', 'auction deed'],
+    deeds: ['property', 'street deed', 'auction deed', 'home prep room', 'deed offer', 'keepsake'],
     crew: ['recruit crew', 'crew objective', 'crew room', 'crew rank', 'pivot objective', 'sap turf'],
     discover: ['find player', 'find people', 'recruit', 'who is online', 'classifieds', 'mentor', 'vouch'],
     portfolio: ['finance', 'crypto', 'defi', 'omr', 'wallet', 'stake', 'bonds', 'the desk', 'genesis auction', 'withdraw', 'legit assets'],
@@ -7980,17 +7982,6 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     fieldwork: ['inventory', 'bag', 'recipe', 'quest', 'journal', 'npc dialogue', 'fieldwork', 'mystery', 'crew operation', 'timed case'],
     world: ['world objects', 'knowledge', 'evidence', 'provenance', 'cooperative operation', 'foundry archive'],
     deck: ['raw json', 'api response', 'console', 'developer'],
-    streets: ['crimes', 'diner coffee', 'second wind', 'flashpoint', 'manhunt', 'daily reroll', 'safe rounds', 'gym'],
-    life: ['skills', 'respec', 'bloodline doctrine', 'elder retire', 'sealed vendetta', 'retainers', 'directives'],
-    family: ['gang', 'turf', 'war bonds', 'coalition', 'commission', 'ordinances', 'lobby', 'charter', 'stronghold'],
-    loans: ['shylock', 'welsher debt', 'collateral loan', 'paper market', 'house marker'],
-    market: ['black market', 'buy order', 'sell boat', 'sell gun', 'precursor', 'contraband'],
-    stable: ['dogs', 'horses', 'stud market', 'pedigree', 'stakes'],
-    speakeasy: ['nightclub', 'cellar stock', 'rounds', 'bottle service'],
-    deeds: ['street deed', 'home prep room', 'deed offer', 'keepsake'],
-    den: ['casino', 'velvet rope', 'war book', 'poker', 'blackjack', 'craps', 'numbers'],
-    business: ['fronts', 'b2b supply', 'relocate', 'defiance', 'workshop'],
-    pvp: ['wet work', 'sabotage', 'contracts', 'duels', 'bodyguard', 'safehouse'],
   };
   // grouped + journey-ordered so the 22 screens read as clusters, not a flat wall
   const TAB_GROUPS = [
@@ -8033,7 +8024,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   // core noir pillars (Streets & Garage, Hustle/Kitchen, The Den, Wet Work, Family & Map) plus Start
   // and Dossier, not thirty-four corporate/late-game screens. The full syndicate unlocks at level 20
   // (Made Man tier), or the moment they ask for it (the choice sticks per browser).
-  const SIMPLE_TABS = ['start', 'streets', 'garage', 'kitchen', 'den', 'pvp', 'family', 'map', 'profile'];
+  const SIMPLE_TABS = ['start', 'streets', 'life', 'garage', 'empire', 'kitchen', 'scores', 'city', 'market', 'den', 'family', 'profile'];
   const simpleMode = () => !localStorage.getItem('omerta_alltabs') && (me?.level || 1) < 20;
   // THE TWO-TIER NAV (tester feedback): full mode shows the GROUP rail + only the active group's
   // screens beneath it — never all 24 at once. Simple mode keeps the flat five-tab starter rail
@@ -11353,7 +11344,7 @@ async function renderStart() {
     const dayCard = (dy.items && dy.items.length) ? `
       <div class="card" style="margin-bottom:12px"><span class="t">📋 Today</span> <span class="chip ${dy.ready ? 'good' : ''}">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
         <div style="margin-top:6px">${dy.items.map((it) => `
-          <div class="row" data-go-tab="${it.tab}" style="cursor:pointer;padding:4px 0;border-bottom:1px solid #1a1a22">
+          <div class="row" role="button" tabindex="0" data-go-tab="${it.tab}" style="cursor:pointer;padding:4px 0;border-bottom:1px solid #1a1a22">
             <span>${DAY_ICON[it.state] || '○'} ${esc(it.label)}</span>
             <span class="d" style="font-size:11.5px;color:${it.state === 'ready' ? 'var(--neon)' : 'var(--dim)'}">${esc(it.detail)} ›</span>
           </div>`).join('')}</div></div>` : '';
@@ -11370,7 +11361,7 @@ async function renderStart() {
           ${pr2.owedCash > 0 ? ` Pocket: <b>$${fmt(pr2.owedCash)}</b>.` : ''}${pr2.owedOmr > 0 ? ` Household: <b>${pr2.owedOmr} $OMR</b>.` : ''}${pr2.owedTreasury > 0 ? ` Family treasury: <b>$${fmt(pr2.owedTreasury)}</b>.` : ''}</div>
         <div style="margin-top:6px">${pr2.items.map((it) => `
           <div class="row" style="padding:4px 0;border-bottom:1px solid #1a1a22">
-            <span data-go-tab="${it.tab}" style="cursor:pointer">${esc(it.label)} <span class="d">(${esc(it.flavor)})</span>
+            <span role="button" tabindex="0" data-go-tab="${it.tab}" style="cursor:pointer">${esc(it.label)} <span class="d">(${esc(it.flavor)})</span>
               ${it.cold ? `<span class="chip bad">${esc(it.coldWord || 'COLD')}${it.coldCount > 1 ? ` ×${it.coldCount}` : ''}</span>`
                 : it.coldSeconds != null && it.coldSeconds > 0 ? `<span class="d" style="color:var(--warn)">${esc(it.coldWord || 'cold')} in ${minsTxt(it.coldSeconds)}</span>` : ''}</span>
             <span class="d" style="font-size:11.5px">
@@ -11403,10 +11394,10 @@ async function renderStart() {
     // ALSO TODAY — the always-on den draws (numbers/track/fight). A lighter one-line list under the
     // clocked events, so "there's always something to bet" is visible even when no big event is booked.
     const dailyLine = daily.length ? `<div class="d" style="margin-bottom:12px">Also today: ${daily.map((d) =>
-      `<span data-go-tab="${d.tab}" style="color:var(--gold);cursor:pointer">${d.icon || '🎲'} ${esc(d.title)}</span>`).join(' · ')}</div>` : '';
+      `<span role="button" tabindex="0" data-go-tab="${d.tab}" style="color:var(--gold);cursor:pointer">${d.icon || '🎲'} ${esc(d.title)}</span>`).join(' · ')}</div>` : '';
     const mClock = ev.marqueeClock || [];
     const marqueeClockLine = mClock.length ? `<div class="d" style="margin-bottom:12px;font-size:11.5px">⏱ <b>Hourly Marquee Schedule:</b> ${mClock.map((mc) =>
-      `<span data-go-tab="${mc.tab}" style="cursor:pointer;color:${mc.liveOpen ? 'var(--neon)' : 'var(--fg)'}">${mc.icon} :${String(mc.minuteOfHour).padStart(2, '0')} ${esc(mc.title)} (${mc.liveOpen ? 'LIVE' : mins(mc.nextInSeconds)})</span>`).join(' · ')}</div>` : '';
+      `<span role="button" tabindex="0" data-go-tab="${mc.tab}" style="cursor:pointer;color:${mc.liveOpen ? 'var(--neon)' : 'var(--fg)'}">${mc.icon} :${String(mc.minuteOfHour).padStart(2, '0')} ${esc(mc.title)} (${mc.liveOpen ? 'LIVE' : mins(mc.nextInSeconds)})</span>`).join(' · ')}</div>` : '';
     const eventStrip = (evs.length ? `
       <h2>Tonight in the City <span class="d" style="font-size:11.5px">— what's on right now, and closing soon</span></h2>
       <div class="grid" style="margin-bottom:12px">${evs.map((e) => `
@@ -12439,7 +12430,7 @@ async function renderStart() {
       <span class="t">☕ Corner Diner &amp; Pacing</span>
       <button class="act" type="button" id="st-diner-coffee"${(me?.dinerLeft ?? 2) <= 0 || (me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>☕ Diner Coffee ($400 → +20 en, +4 nv · ${me?.dinerLeft ?? 2}/2 left)</button>
       ${(me?.level || 1) <= 12 ? `<button class="act prime" type="button" id="st-second-wind"${me?.secondWindReady === false || (me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>⚡ Rookie Second Wind (free +25 en, +6 nv)</button>` : ''}
-      <button class="act" type="button" id="st-safe-rounds"${(me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>巡 Safe Syndicate Rounds</button>
+      <button class="act" type="button" id="st-safe-rounds"${(me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>🧭 Safe Syndicate Rounds</button>
     </div>`;
     const flaskQty = Number(me?.items?.flaskitem || 0);
     const lowNervePivotCard = Number(me?.nerve || 0) < 2 ? `<div class="card" style="border-color:var(--gold);margin-bottom:8px">
@@ -17056,10 +17047,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           // indictment) is the moment alerts obviously matter. Ask once; backfilled history never
           // triggers it (this is the socket path only). first_blood's own beat asks separately.
           if (ev.channel === 'me' && URGENT_TYPES.has(ev.type)) maybeAskPush('The city just made a move on you.');
-          // your own events refresh the sheet + re-render the open board; streets/gang events
-          // (someone posted a contract, a club got raided) just re-render the open board.
-          if (ev.channel === 'me') { refresh(); if (ev.type !== 'contact_call') renderActive(); }
-          else renderActive();
+            // your own events refresh the sheet + re-render the open board; structural gang/crew/streets/district
+            // changes re-render the open board, while high-frequency ambient chat/activity/hello frames only
+            // update the live wire & badges without wiping the active tab's DOM or firing REST GET storms.
+            if (ev.channel === 'me') { refresh(); if (ev.type !== 'contact_call') renderActive(); }
+            else if (ev.channel !== 'chat' && ev.channel !== 'activity' && ev.channel !== 'hello') renderActive();
         } catch { /* noise */ }
       };
       socket.onclose = () => { if (ws !== socket) return; const d = $('#ws-dot'); d.style.color = 'var(--bad)'; d.classList.remove('live'); ws = null;
@@ -17165,6 +17157,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (!wideNavigation.matches && event.target.closest('#city-sidebar [data-tab], #city-sidebar [data-group]')) cityDirectory.open = false;
   });
   document.addEventListener('keydown', event => {
+    if ((event.key === 'Enter' || event.key === ' ') && !event.defaultPrevented) {
+      const goNode = event.target?.closest?.('[data-go-tab]');
+      if (goNode && goNode.tagName !== 'BUTTON' && goNode.tagName !== 'A') {
+        event.preventDefault();
+        setTab(goNode.dataset.goTab);
+        return;
+      }
+    }
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (document.querySelector('.modal-bg:not(.hidden), dialog[open]')) return;
     if (gameMenu.open) { event.preventDefault(); closeGameMenu(true); }
