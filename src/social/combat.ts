@@ -858,6 +858,7 @@ export async function bust(ch: CharacterRecord, victim: CharacterRecord, client:
     gainRespect(h, ch, 3);
     ch.busts = (Number(ch.busts) || 0) + 1;
     victim.jail_until = null;
+    victim.hole_until = null;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'bust:reward' });
     await h.bumpDaily(client, ch.id, 'bust');
     await h.notify(client, victim.id, 'busted', { from: ch.name });

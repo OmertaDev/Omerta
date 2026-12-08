@@ -426,7 +426,10 @@ export async function claimTrack(ch: CharacterRecord, client: PoolClientLike, h:
     }
     const hit = Number(b.runner) === winner;
     if (hit) {
-      const odds = b.odds != null ? Number(b.odds) : field[Number(b.runner)].odds; // locked odds; fall back for pre-step-three tickets
+      const closingOdds = cur ? Number(cur.odds) : Number(b.odds);
+      const lockedOdds = b.odds != null ? Number(b.odds) : closingOdds;
+      // When player entries modified the field, cap at closing odds to block scrub-entry +EV manipulation.
+      const odds = entries.length > 0 ? Math.min(lockedOdds, closingOdds) : lockedOdds;
       const payout = Math.floor(Number(b.stake) * odds);
       won += payout;
       ch.cash = Number(ch.cash) + payout;

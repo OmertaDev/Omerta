@@ -175,7 +175,7 @@ import { runLedgerInvariants, alertDrift } from './invariants.ts';
 import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          levelOf, GOODS, DRUGS, DISTRICTS, CONSTANTS, sealOf, CRIMES, GUNS, VESTS, CARS, KITCHENS, CONSUMABLES, TRADE_RANKS, M3, M4, M8, PATHS,
          RANKS,
-         cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft,
+         cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_LEN, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDayOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft,
          foundationOf, foundationBustMult, foundationBleedMult, CHARTERS, familyCharterOf, FAMILY_CHARTER, FOUNDATION, LAW, WIRE, STORE, PASS, PATRON, BONDS, SPEAKEASY, BOXING, RARITY,
          RACKETS, ASSETS, MARKET, MISSIONS, GANG_SEALS, VANITY, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, territoryRankOf, syndicateOf, TERRITORY_TYPES, TERRITORY_RACKETS,
          worldNpcOf, liberationCost, RACES, PORT, CASINO, rollStats, feudTierOf, STABLE, NOTORIETY, MAP, DISTRICT_ADJ, districtNeighbours,
@@ -1040,13 +1040,22 @@ export async function buildServer() {
   const modAuth = async (req: DomainValue, reply: DomainValue) => {
     const isRead = req.method === 'GET' || req.method === 'HEAD';
     if (req[moderatorAuthenticated] === 'write' || (isRead && req[moderatorAuthenticated] === 'read')) return;
+    const role = modKeyOk(req.headers['x-mod-key'], isRead);
+    if (!role) {
+      if (rateLimitsEnabled()) {
+        const limited = await checkAuthRateLimit({ ip: 'mod:' + req.clientIp });
+        if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
+          .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
+      }
+      return reply.code(401).send({ error: 'mod_auth' });
+    }
     if (rateLimitsEnabled()) {
-      const limited = await checkAuthRateLimit({ ip: 'mod:' + req.clientIp });
+      const limited = isRead
+        ? await checkReadLimit({ ip: 'mod-read:' + req.clientIp })
+        : await checkAuthRateLimit({ ip: 'mod-write:' + req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
-    const role = modKeyOk(req.headers['x-mod-key'], isRead);
-    if (!role) return reply.code(401).send({ error: 'mod_auth' });
     req[moderatorAuthenticated] = role;
     if (!isRead) {
       const concretePath = String(req.url || req.routeOptions?.url || '').split('?')[0] || (req.routeOptions?.url || '/');
@@ -3730,7 +3739,7 @@ export async function buildServer() {
       forecast: cityForecast(day),
       weather: Object.fromEntries(DISTRICTS.map((d: DomainValue) => [d.id, Math.round(regionShockOf(d.id, Math.floor(block / 6)) * 1000) / 1000])),
       season: (() => { const m = seasonModOf(), p = seasonPhaseOf();
-        return { idx: seasonIdxOf(), daysLeft: seasonDaysLeft(),
+        return { idx: seasonIdxOf(), day: seasonDayOf() + 1, of: SEASON_LEN, daysLeft: seasonDaysLeft(),
           mod: { id: m.id, name: m.name, blurb: m.blurb },
           phase: { id: p.id, name: p.name, blurb: p.blurb, daysLeft: seasonPhaseLeft() },
           reckoning: p.id === 'reckoning' }; })(),

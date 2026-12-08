@@ -84,8 +84,42 @@ export const windowRateOf = (balance: DomainValue) => {
   const step = EXCHANGE.DYNAMIC_STEP ?? 2500;
   return EXCHANGE.RATE + Math.floor(Math.max(0, b - above) / Math.max(1, step));
 };
-export const headroomOf = (acct: AccountPersistentRecord, now: DomainValue) => round2(Math.max(0, EXCHANGE.DAILY_CAP_OMR - spentToday(acct, now)));
+export const headroomOf = (acct: AccountPersistentRecord, now: DomainValue) =>
+  Math.floor(Math.max(0, EXCHANGE.DAILY_CAP_OMR - spentToday(acct, now)) * 100) / 100;
 export const poolOmrOf = (balance: DomainValue) => Math.floor(num(balance) / windowRateOf(balance));
+
+// Integrate downward across DYNAMIC_STEP tiers above DYNAMIC_ABOVE so large single redemptions
+// cannot drain the entire till at the top-of-pool marginal rate.
+export function windowCashForUnits(balance: DomainValue, units: bigint): number {
+  let rem = units;
+  let bal = num(balance);
+  const above = EXCHANGE.DYNAMIC_ABOVE ?? 1000000;
+  const step = Math.max(1, EXCHANGE.DYNAMIC_STEP ?? 2500);
+  if (bal <= above) return Number(rem * BigInt(EXCHANGE.RATE) / 1000000n);
+  let totalCash = 0;
+  while (rem > 0n && bal > above) {
+    const rate = windowRateOf(bal);
+    const tierFloor = above + (rate - EXCHANGE.RATE) * step;
+    const tierCashAvail = bal > tierFloor ? (bal - tierFloor) : step;
+    const cashAtRate = Number(rem * BigInt(rate) / 1000000n);
+    if (cashAtRate <= tierCashAvail) {
+      totalCash += cashAtRate;
+      bal -= cashAtRate;
+      rem = 0n;
+      break;
+    }
+    const tierUnits = BigInt(Math.max(1, Math.ceil((tierCashAvail * 1e6) / rate)));
+    const useUnits = tierUnits < rem ? tierUnits : rem;
+    const paid = Number(useUnits * BigInt(rate) / 1000000n);
+    totalCash += paid;
+    bal -= paid;
+    rem -= useUnits;
+  }
+  if (rem > 0n) {
+    totalCash += Number(rem * BigInt(EXCHANGE.RATE) / 1000000n);
+  }
+  return Math.floor(totalCash);
+}
 
 // ── the pool ─────────────────────────────────────────────────────────────────────────────────────
 export async function exchangePool(db: Queryable) {
@@ -159,7 +193,7 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
   const units = windowUnits(amount);
   const p = (await client.query('SELECT balance FROM exchange_pool WHERE id=1 FOR UPDATE')).rows[0];
   const rate = windowRateOf(p?.balance);
-  const cash = Number(units * BigInt(rate) / 1000000n);
+  const cash = windowCashForUnits(p?.balance, units);
   if (num(p?.balance) < cash) {
     // NOTHING is burned on a dry pool. The window is a claim on what was funded, not a promise —
     // burning into an empty till would be taking the token and giving nothing back.
@@ -231,6 +265,20 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
   const member = (await client.query(
     'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, recipient.id])).rows[0];
   if (!member) throw new GameError('not_member', 'Recipient is not in your family.');
+  // Enforce the same rolling-24h window cap on the recipient's account (respecting canonical order: characters -> accounts -> gangs -> singletons).
+  const now = Date.now();
+  const recipientAcct = (await client.query(
+    'SELECT exchange_used, exchange_at FROM account_persistent WHERE account_id=$1 FOR UPDATE',
+    [recipient.account_id],
+  )).rows[0] || { exchange_used: 0, exchange_at: null };
+  const decayed = spentToday(recipientAcct, now);
+  if (decayed + omr > EXCHANGE.DAILY_CAP_OMR) {
+    const left = headroomOf(recipientAcct, now);
+    throw new GameError('cap', left > 0
+      ? `The window moves ${EXCHANGE.DAILY_CAP_OMR} $OMR a day per recipient and they have ${left} left today.`
+      : `The recipient has hit today's ${EXCHANGE.DAILY_CAP_OMR} $OMR window cap.`,
+    { headroomOmr: left, dailyCapOmr: EXCHANGE.DAILY_CAP_OMR });
+  }
   const gang = (await client.query('SELECT id, omr_reserve FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   const units = windowUnits(amount);
   const remainingReserve = windowBalanceAfter(gang?.omr_reserve || 0, units);
@@ -238,7 +286,7 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
     throw new GameError('reserve', `Your family reserve holds ${round6(num(gang?.omr_reserve))} $OMR.`);
   const p = (await client.query('SELECT balance FROM exchange_pool WHERE id=1 FOR UPDATE')).rows[0];
   const rate = windowRateOf(p?.balance);
-  const cash = Number(units * BigInt(rate) / 1000000n);
+  const cash = windowCashForUnits(p?.balance, units);
   if (num(p?.balance) < cash) {
     const canOmr = poolOmrOf(p?.balance);
     throw new GameError('dry', canOmr >= EXCHANGE.MIN_OMR
@@ -258,6 +306,14 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
     'UPDATE exchange_pool SET balance = balance - $1, lifetime_paid = lifetime_paid + $1 WHERE id=1', [cash]);
   recipient.cash = num(recipient.cash) + cash;
   await hActor.ledger(client, { characterId: recipient.id, currency: 'cash', amount: cash, reason: 'window:payout', counterparty: gangId });
+  await client.query(
+    'UPDATE account_persistent SET exchange_used=$2, exchange_at=now() WHERE account_id=$1',
+    [recipient.account_id, round2(decayed + omr)],
+  );
+  if (hActor?.accountId === recipient.account_id && hActor?.acct) {
+    hActor.acct.exchange_used = round2(decayed + omr);
+    hActor.acct.exchange_at = new Date(now);
+  }
   return { ok: true, gangId, recipientId: recipient.id, spentOmr: omr, burned: burn, familyCut: cut, cash, rate,
     reserveLeft: Number(remainingReserve), poolLeft: num(p.balance) - cash };
 }

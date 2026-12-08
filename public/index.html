@@ -9167,11 +9167,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         (sov.structures || []).some((s) => s.vulnerable))}
 
       ${sect('fam-commission', `The Commission ${mySeat ? '· seated #' + ((com.seats || []).indexOf(mySeat) + 1) : '· no seat'}`, 'the five biggest families set a weekly decree over the whole city', `
-      <div class="d" style="color:var(--dim);font-size:12.5px">decree in force: <b>${esc(com.decree?.name || com.decree?.id || 'none')}</b>${com.veto ? ` · <span style="color:var(--bad)">VETOED</span>: ${com.veto.decree} by ${com.veto.family}` : ''}</div>
+      <div class="d" style="color:var(--dim);font-size:12.5px">decree in force: <b>${esc(com.decree?.name || com.decree?.id || 'none')}</b>${com.veto ? ` · <span style="color:var(--bad)">VETOED</span>: ${esc(com.veto.decree)} by ${esc(com.veto.family)}` : ''}</div>
       ${com.override ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:2px">floor override: ${com.override.weight}/${com.override.need} weight ${com.override.restored ? '— <b style="color:var(--ok)">RESTORED</b> (the floor overruled the head)' : `— the head veto stands unless the floor musters ${com.override.need}`}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(com.seats || []).map((s, i) => `
         <div class="card"><span class="t">#${i + 1} [${esc(s.tag)}] ${esc(s.name)}</span><div class="d">standing ${fmt(s.standing)} · weight ${s.weight}</div></div>`).join('')}</div>
-      ${(com.proposals || []).length ? `<div class="d" style="margin-top:4px">motions on the table (ONLY these are votable this week): ${com.proposals.map((p) => `<span class="chip">${p.decree} — ${p.tag ? '[' + esc(p.tag) + '] ' : ''}${p.family}</span>`).join(' ')}</div>` : ''}
+      ${(com.proposals || []).length ? `<div class="d" style="margin-top:4px">motions on the table (ONLY these are votable this week): ${com.proposals.map((p) => `<span class="chip">${esc(p.decree)} — ${p.tag ? '[' + esc(p.tag) + '] ' : ''}${esc(p.family)}</span>`).join(' ')}</div>` : ''}
       ${boss && mySeat ? `<div style="margin-top:6px">
         <select id="com-decree">${(com.book || []).map((d) => `<option value="${d.id}">${d.id} — ${esc(d.name || d.desc || '')}</option>`).join('')}</select>
         <button class="act" id="com-vote">cast the family's vote</button>
@@ -11861,7 +11861,7 @@ async function renderStart() {
         if (!rc.length && !fam.length) { el.innerHTML = drive + '<div class="d" style="color:var(--dim);font-size:12.5px">Nobody\'s brought anyone in yet. Be the first — share your code (it\'s your name).</div>'; el.style.color = ''; el.style.fontSize = ''; return; }
         const top = rc.slice(0, 10).map((x, i) =>
           `<div class="card"><span class="t">${i + 1}. ${esc(x.name)}${x.rank ? ` <span class="chip">${x.rank}</span>` : ''}</span>
-            <div class="d">${x.recruits} made ${x.recruits === 1 ? 'man' : 'men'} brought in${x.gang ? ` · ${x.tag ? `[${esc(x.tag)}] ` : ''}${x.gang}` : ''}</div></div>`).join('');
+            <div class="d">${x.recruits} made ${x.recruits === 1 ? 'man' : 'men'} brought in${x.gang ? ` · ${x.tag ? `[${esc(x.tag)}] ` : ''}${esc(x.gang)}` : ''}</div></div>`).join('');
         const fams = fam.slice(0, 5).map((f, i) =>
           `<div class="card"><span class="t">${i + 1}. ${f.tag ? `[${esc(f.tag)}] ` : ''}${esc(f.name)}</span>
             <div class="d">${f.recruits} recruited by ${f.members} made ${f.members === 1 ? 'man' : 'men'}</div></div>`).join('');
@@ -12044,7 +12044,7 @@ async function renderStart() {
         <div class="msp-box">
           <div class="d" style="font-size:12px;margin-bottom:6px">Your name is your referral code — anyone who joins off your link pays you as they come up.</div>
           <button class="act" id="prof-copy">📋 copy your link</button>
-          <a class="act" href="${p.shareUrl}" target="_blank" rel="noopener noreferrer">📣 share on X</a>
+          <a class="act" href="${esc(/^https:\/\//.test(String(p.shareUrl || '')) ? p.shareUrl : 'https://x.com/')}" target="_blank" rel="noopener noreferrer">📣 share on X</a>
           <a class="act" href="${esc(p.profilePath)}" target="_blank" rel="noopener noreferrer">👁 view public page</a>
         </div>
       </div>
@@ -12696,7 +12696,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>` : ''}
       ${tkb ? `<div class="card"><span class="t" style="color:var(--neon)">📈 THE DAY'S BUY — the Commission's stock ballot</span>
         <div class="d">The seated families vote daily on which stock the city treasury buys with its tax slice.
-        ${tkb.leading ? `Today's ballot leads <b>${tkb.leading}</b>` : `No family has voted yet today — silence buys <b>${tkb.defaultTicker}</b>`}${(tkb.votes || []).length ? ` · votes: ${tkb.votes.map((v) => `${v.family} → ${v.ticker}`).join(' · ')}` : ''}.
+        ${tkb.leading ? `Today's ballot leads <b>${esc(tkb.leading)}</b>` : `No family has voted yet today — silence buys <b>${esc(tkb.defaultTicker)}</b>`}${(tkb.votes || []).length ? ` · votes: ${tkb.votes.map((v) => `${esc(v.family)} → ${esc(v.ticker)}`).join(' · ')}` : ''}.
         ${tkb.lastResult ? `Yesterday the chamber ${tkb.lastResult.decidedBy === 'chamber' ? 'set' : 'defaulted'} the buy: <b>${tkb.lastResult.ticker}</b>.` : ''}
         ${tkb.buying === false ? `<span style="color:var(--dim)">(the buy desk opens with the chain — the record accrues now)</span>` : ''}</div></div>` : ''}
       <div class="card coach-card"><span class="t" style="color:var(--neon)">THE CITY CHANGES EVERY DAY</span>
@@ -12710,7 +12710,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${c.season && c.season.phase ? `
         <div class="card" ${c.season.reckoning ? 'style="border-color:var(--bad)"' : ''}>
           <span class="t" ${c.season.reckoning ? 'style="color:var(--bad)"' : ''}>${esc((c.season.phase.name || '').toUpperCase())}
-            <span class="chip">day ${c.season.daysLeft ? 29 - c.season.daysLeft : '?'} of 28</span></span>
+            <span class="chip">day ${c.season.day ?? (c.season.daysLeft ? (c.season.of || 90) + 1 - c.season.daysLeft : '?')} of ${c.season.of || 90}</span></span>
           <div class="d">${esc(c.season.phase.blurb || '')}</div>
           <div class="d" style="font-size:12px;margin-top:4px">${c.season.phase.daysLeft}d until this phase ends · ${c.season.daysLeft}d until the books close${
             c.season.reckoning ? ' — <b style="color:var(--bad)">held turf is cheap to challenge right now, the watch windows are short and contests settle fast.</b>' : ''}</div>
@@ -12779,7 +12779,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         // it — joinRaid enforces it. The card stated "lvl 20+" beside a live [join the crew], so a
         // rookie who found a crew forming was refused on press.
         return `<div class="card"><span class="t">${esc(x.name)}</span> <span class="chip">crew ${x.crew}/${x.crewMax}</span>
-          <div class="d">led by ${x.leader} · lvl ${x.minLvl}+</div>
+          <div class="d">led by ${esc(x.leader)} · lvl ${x.minLvl}+</div>
           ${lvlOk ? `<button class="act" data-joinraid="${x.id}">join the crew</button>`
             : `<span class="chip">🔒 you need level ${x.minLvl}</span>`}</div>`; }).join('') || (w.myRaid ? '' : '<span class="d" style="color:var(--dim)">no crew raids forming — plan one on an apex outfit above</span>')}</div>
       <h2 style="margin-top:12px">The Blood War <span class="d" style="font-size:11px">(rival NPC families — raid them for a cut of their war chest; ROUT one to hold it as a vassal; they hit back)</span></h2>
@@ -13002,7 +13002,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(() => { const fu = den.futurity || {};
         if (fu.open === false) return `<div class="d" style="color:var(--dim);font-size:12.5px">No futurity taking nominations. Nominate one of your racers ($${fmt(fu.nominateFee)} fee) to open the card — the crowd bets parimutuel; the top runner's owner takes a promoter purse.</div>
           <select id="fut-nom">${racerOpts}</select><button class="act" id="fut-nom-go"${myRacers.length ? '' : ' disabled'}>nominate ($${fmt(fu.nominateFee)})</button>`;
-        const rows = (fu.field || []).map((r) => `<div class="d" style="font-size:12.5px">${r.racer} <span style="color:var(--dim)">(${r.kind}, form ${r.form})</span> · pool $${fmt(r.pool)}${fu.yourBet && fu.yourBet.racerId === r.racerId ? ' · <b style="color:var(--gold)">your bet</b>' : ''} ${!fu.mine && !fu.yourBet ? `<a href="#" class="fut-bet" data-id="${r.racerId}" style="color:var(--gold)">bet</a>` : ''}</div>`).join('');
+        const rows = (fu.field || []).map((r) => `<div class="d" style="font-size:12.5px">${esc(r.racer)} <span style="color:var(--dim)">(${esc(r.kind)}, form ${r.form})</span> · pool $${fmt(r.pool)}${fu.yourBet && fu.yourBet.racerId === r.racerId ? ' · <b style="color:var(--gold)">your bet</b>' : ''} ${!fu.mine && !fu.yourBet ? `<a href="#" class="fut-bet" data-id="${esc(r.racerId)}" style="color:var(--gold)">bet</a>` : ''}</div>`).join('');
         return `<div class="d" style="color:var(--dim);font-size:12.5px">pool <b>$${fmt(fu.pool)}</b> · ${(fu.field || []).length}/${fu.fieldMax} runners · closes in ${Math.ceil((fu.closesSeconds || 0) / 60)}m${fu.mine ? ' · <b style="color:var(--gold)">your runner\'s in</b>' : ''}</div>
           ${rows}
           ${fu.mine || fu.yourBet ? '' : `<input id="fut-bet-amt" placeholder="bet amount" size="10" value="${fu.minBet}">`}
@@ -13315,7 +13315,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card"><span class="t">${esc(c.target.name)}</span>
           <span class="chip ${c.kind === 'kill' ? 'bad' : ''}">${c.kind.toUpperCase()}</span>
           <div class="d">pot <b style="color:var(--neon)">$${fmt(c.pot)}</b> · by ${c.poster ? esc(c.family ? c.poster + ' (family)' : c.poster) : 'somebody'}${c.reason ? ` · “${esc(c.reason)}”` : ''}</div>
-          <div class="d">${c.directedTo ? `EXCLUSIVE: ${c.directedTo} for ${mins(c.opensInSeconds)} · ` : ''}${c.expiresInSeconds != null ? mins(c.expiresInSeconds) + ' left' : 'open-ended'}</div>
+          <div class="d">${c.directedTo ? `EXCLUSIVE: ${esc(c.directedTo)} for ${mins(c.opensInSeconds)} · ` : ''}${c.expiresInSeconds != null ? mins(c.expiresInSeconds) + ' left' : 'open-ended'}</div>
           <button class="act" data-pullstake="${c.target.id}:${c.kind}">pull my stake</button></div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no open contracts — the city is at peace. fix that.</span>'}
 
@@ -13725,7 +13725,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act" data-do="POST /v1/law/envelope">${L.envelope.active ? 'top up the envelope' : `pay ${L.envelope.cost} $OMR`}</button></div>
         <div class="card"><span class="t">Lay Low / Clean Papers</span>
           <div class="d">heat feeds the case — cool it in the Kitchen tab</div></div>
-        <div class="card"><span class="t">Federal RICO Taskforce</span> ${rico.sweepWindowActive ? '<span class="chip bad">SWEEP WINDOW LIVE</span>' : `<span class="chip">sweep in ${rico.daysUntilSweep ?? 0}d (day ${(rico.seasonDay ?? 0) + 1}/28)</span>`}
+        <div class="card"><span class="t">Federal RICO Taskforce</span> ${rico.sweepWindowActive ? '<span class="chip bad">SWEEP WINDOW LIVE</span>' : `<span class="chip">sweep in ${rico.daysUntilSweep ?? 0}d (day ${(rico.seasonDay ?? 0) + 1}/${rico.seasonLen ?? 90})</span>`}
           <div class="d">Taskforce exposure ${rico.exposure ?? 0}% (max front scrutiny ${rico.maxFrontScrutiny ?? 0}) · Clean Hands Seals: <b>${rico.ricoSeals ?? 0}</b></div>
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
             <button class="act" data-ricomode="counsel_retainer"${rico.canClear ? '' : ' disabled'}>defense retainer ($${fmt(rico.counselFee || 25000)})</button>
@@ -14528,7 +14528,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       : ''}
 
       ${here && !here.mine ? `
-      <h2 style="margin-top:12px">Tonight at ${esc(here.name || distName(here.district))} <span class="d" style="font-size:11px">(${here.owner}'s house${here.shut ? ' · DARK — raided' : ''})</span></h2>
+      <h2 style="margin-top:12px">Tonight at ${esc(here.name || distName(here.district))} <span class="d" style="font-size:11px">(${esc(here.owner)}'s house${here.shut ? ' · DARK — raided' : ''})</span></h2>
       ${here.shut ? '<div class="d" style="color:var(--bad)">The place is shuttered — the Prohibition boys shut it down. Come back later.</div>' : `
       <div class="card"><div class="d">Buy the house a round — the owner keeps 98%, and your name goes up on the guest list.</div>
         ${(sp.rounds || []).map((r) => `<button class="act" data-round="${r.id}">${esc(r.name)} ($${fmt(r.cost)})</button>`).join(' ')}
@@ -14542,7 +14542,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">The Nightlife <span class="d" style="font-size:11px">(ranked by prestige — where the city goes to be seen)</span></h2>
       <div class="grid">${(b.clubs || []).map((c) => `
         <div class="card">${aart('club', c.tier)}<span class="t">${esc(c.name || distName(c.district))}</span>${c.mine ? '<span class="chip good">yours</span>' : ''}${c.decorName ? `<span class="chip">${c.decorName}</span>` : ''}${c.salePrice && !c.mine ? `<span class="chip gold">for sale $${fmt(c.salePrice)}</span>` : ''}
-          <div class="d">${esc(distName(c.district))} · ${esc(c.tierName)} · ${c.owner} · prestige ${c.prestige} · ${c.regulars} regular${c.regulars === 1 ? '' : 's'}</div>
+          <div class="d">${esc(distName(c.district))} · ${esc(c.tierName)} · ${esc(c.owner)} · prestige ${c.prestige} · ${c.regulars} regular${c.regulars === 1 ? '' : 's'}</div>
           ${c.guestList?.length ? `<div class="d">seen here: ${c.guestList.map((g) => `${g.you ? '<b>' + esc(g.name) + '</b>' : esc(g.name)}${g.regular ? '★' : ''}`).join(', ')}</div>` : '<div class="d" style="color:var(--dim)">quiet tonight</div>'}
           ${!c.mine && c.district !== me.loc ? `<button class="act" data-travel="${c.district}">go there</button>` : ''}
           ${c.salePrice && !c.mine && !mine && c.district === me.loc ? `<button class="act" data-buy="${c.district}" style="border-color:var(--gold)">buy it out ($${fmt(c.salePrice)})</button>` : ''}
@@ -14585,7 +14585,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.innerHTML = `
       ${!stable.length ? coachCard('Sign a contender', 'Recruit a fighter for $' + fmt(b.recruitCost || 50000) + ' at level ' + (b.minLevel || 8) + '+. Train them and enter bouts against other managers or NPC cards. You can manage up to ' + max + ' fighters. They are lost when your street dies.') : ''}
       <h2>The Fight Circuit</h2>
-      ${b.champion ? `<div class="card" style="border-color:var(--neon)"><span class="t">🏆 World Champion: ${b.champion.fighter}${b.champion.onMe ? ' <span class="chip good">you</span>' : ''}</span>
+      ${b.champion ? `<div class="card" style="border-color:var(--neon)"><span class="t">🏆 World Champion: ${esc(b.champion.fighter)}${b.champion.onMe ? ' <span class="chip good">you</span>' : ''}</span>
         <div class="d">${b.champion.defenses} title defence${b.champion.defenses === 1 ? '' : 's'}${b.champion.defendSeconds > 0 ? ` · must defend within ${mins(b.champion.defendSeconds)} or forfeit` : ' · <span style="color:var(--bad)">defence overdue — forfeit imminent</span>'}${b.champion.contender ? ` · #1 contender: ${esc(b.champion.contender.name)} (${b.champion.contender.record})${b.champion.contender.mine ? ' — you' : ''}` : ''}</div>
         ${b.champion.callout ? `<div class="d" style="color:var(--neon)">🥊 CALLOUT: ${b.champion.callout.challenger} has called out the champ${b.champion.callout.deadlineSeconds > 0 ? ` — the champ must accept within ${mins(b.champion.callout.deadlineSeconds)} or forfeit the belt` : ' — <span style="color:var(--bad)">accept overdue — forfeit imminent</span>'}
           ${b.champion.onMe && b.champion.callout.deadlineSeconds > 0 ? '<button class="act" id="bx-accept" style="border-color:var(--neon)">accept the challenge (title main event)</button>' : ''}</div>`
@@ -14698,13 +14698,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         if (!sk.open) return `<div class="d" style="color:var(--dim);font-size:12.5px">No stakes running. Enter a racer ($${fmt(sk.buyin)} buy-in) to open one — the top ${(sk.payouts || []).length} split the purse (min ${sk.minEntrants} runners or it refunds).</div>
           ${ready.length ? `<div style="margin-top:4px"><select id="st-enter">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (form ${m.form})</option>`).join('')}</select> <button class="act" id="st-stake" style="border-color:var(--gold)">enter the stakes ($${fmt(sk.buyin)})</button></div>` : '<div class="d" style="color:var(--dim)">no fit racer to enter</div>'}`;
         return `<div class="card"><span class="t">purse $${fmt(sk.pool)}</span> <span class="chip">${sk.entrants} in</span> <span class="chip">closes ${mins(sk.closesSeconds)}</span>${sk.mine ? ' <span class="chip good">you\'re in</span>' : ''}
-          <div class="d">field: ${(sk.field || []).map((f) => `${f.kind === 'horse' ? '🐎' : '🐕'} ${f.racer} (${f.form})`).join(' · ') || '—'}</div>
+          <div class="d">field: ${(sk.field || []).map((f) => `${f.kind === 'horse' ? '🐎' : '🐕'} ${esc(f.racer)} (${f.form})`).join(' · ') || '—'}</div>
           ${!sk.mine && ready.length ? `<div style="margin-top:4px"><select id="st-enter">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (form ${m.form})</option>`).join('')}</select> <button class="act" id="st-stake" style="border-color:var(--gold)">enter ($${fmt(sk.buyin)})</button></div>` : ''}</div>`; })()}
 
       <h2 style="margin-top:12px">The Field <span class="d" style="font-size:11px">(other owners' racers — match your own kind for a cash wager)</span></h2>
       <div class="grid">${(b.field || []).filter((r) => !r.mine).map((r) => `
         <div class="card"><span class="t">${r.kind === 'horse' ? '🐎' : '🐕'} ${esc(r.name)}</span><span class="chip">${r.rank}</span>
-          <div class="d">${r.owner} · ${r.record} · form ${r.form}${r.injured ? ' · <span style="color:var(--bad)">laid up</span>' : ''}${r.raceLimit ? ' · takes $' + fmt(r.raceLimit) : ''}</div>
+          <div class="d">${esc(r.owner)} · ${esc(r.record)} · form ${r.form}${r.injured ? ' · <span style="color:var(--bad)">laid up</span>' : ''}${r.raceLimit ? ' · takes $' + fmt(r.raceLimit) : ''}</div>
           ${r.taking && ready.some((m) => m.kind === r.kind) ? `<div style="margin-top:4px" class="d">
             <select id="st-my-${r.racerId}">${ready.filter((m) => m.kind === r.kind).map((m) => `<option value="${m.id}">${esc(m.name)} (${m.form})</option>`).join('')}</select>
             <input id="st-wager-${r.racerId}" placeholder="wager $" size="7"> <button class="act" data-match="${r.ownerId}" data-oppr="${r.racerId}" style="border-color:var(--bad)">race them</button></div>` : ''}</div>`).join('')
@@ -15135,7 +15135,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(b.offers || []).length ? `<div class="grid">${b.offers.map((o) => `
         <div class="card"><span class="t">$${fmt(o.principal)} at ${Math.round(o.rate * 100)}%</span>
           ${o.mine ? '<span class="chip">your paper</span>' : ''}${o.forMe ? '<span class="chip good">FOR YOU</span>' : ''}${o.directed && !o.forMe && !o.mine ? '<span class="chip cold">spoken for</span>' : ''}
-          <div class="d">owe $${fmt(o.owed)} in ${o.hours}h · ${o.lender}${o.collateralMin > 0 ? ` · SECURED: pledge a car worth $${fmt(o.collateralMin)}+` : ''}${o.collateralOmr > 0 ? ` · pledge ${fmt(o.collateralOmr)} $OMR (escrowed till it's squared — seized if you default)` : ''}</div>
+          <div class="d">owe $${fmt(o.owed)} in ${o.hours}h · ${esc(o.lender)}${o.collateralMin > 0 ? ` · SECURED: pledge a car worth $${fmt(o.collateralMin)}+` : ''}${o.collateralOmr > 0 ? ` · pledge ${fmt(o.collateralOmr)} $OMR (escrowed till it's squared — seized if you default)` : ''}</div>
           ${o.mine ? `<button class="act" data-loando="cancel:${o.id}">pull it</button>`
             : `${o.secured ? (() => {
                  // this asked the player to TYPE A UUID to pledge collateral. me.cars is already on
@@ -15197,7 +15197,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(b.paper || []).length ? `<div class="grid">${b.paper.map((p) => `
         <div class="card"><span class="t">$${fmt(p.owed)} claim — ask $${fmt(p.price)}</span>
           ${p.borrowerWelsher ? '<span class="chip bad">WELSHER debtor</span>' : ''}${p.overdue ? '<span class="chip bad">overdue</span>' : ''}${p.collateral ? '<span class="chip">secured</span>' : ''}${p.pledgedOmr > 0 ? `<span class="chip">${fmt(p.pledgedOmr)} $OMR pledged</span>` : ''}${p.mine ? '<span class="chip">yours</span>' : ''}
-          <div class="d">${p.borrower} owes it · held by ${p.lender} · ${p.overdue ? 'collectable NOW' : 'due ' + mins(p.dueSeconds)}</div>
+          <div class="d">${esc(p.borrower)} owes it · held by ${esc(p.lender)} · ${p.overdue ? 'collectable NOW' : 'due ' + mins(p.dueSeconds)}</div>
           ${p.mine ? '' : `<button class="act" data-loando="buy:${p.id}">buy the claim</button>`}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">nobody’s selling their book</span>'}
 `;   // (the square-your-name control now leads the screen as a threat banner, above)
@@ -15971,7 +15971,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const el = $('#estate-lb-link'); if (el) el.onclick = async (ev) => { ev.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/estates')).body || {};
       $('#estate-lb').innerHTML = `<div class="grid" style="margin-top:4px">${(b.houses || []).map((hh) => `
-        <div class="card"><span class="t">#${hh.pos} ${hh.estate}</span><div class="d">${hh.steward} · ${esc(hh.tierName || '')} · ${fmt(hh.value)} $OMR sunk · staff ${hh.staff} · galas ${hh.galas}${hh.bestGala ? ` (best ${hh.bestGala})` : ''}</div></div>`).join('') || '<span class="d">no great houses yet</span>'}</div>`; }; }
+        <div class="card"><span class="t">#${hh.pos} ${esc(hh.estate)}</span><div class="d">${esc(hh.steward)} · ${esc(hh.tierName || '')} · ${fmt(hh.value)} $OMR sunk · staff ${hh.staff} · galas ${hh.galas}${hh.bestGala ? ` (best ${esc(hh.bestGala)})` : ''}</div></div>`).join('') || '<span class="d">no great houses yet</span>'}</div>`; }; }
     t.querySelectorAll('[data-aucbid]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/auction/${b.dataset.aucbid}/bid`, { amount: Number(t.querySelector(`[data-aucamt="${b.dataset.aucbid}"]`).value) }).then(() => renderEstate()));
     { const cg = $('#consign-go'); if (cg) cg.onclick = () =>
@@ -15983,11 +15983,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const el = $('#collectors-lb-link'); if (el) el.onclick = async (ev) => { ev.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/collectors')).body || {};
       $('#collectors-lb').innerHTML = `${b.patron ? `<div class="d" style="margin:4px 0"><span class="chip good">PATRON</span> ${esc(b.patron.name)} — ${fmt(b.patron.sunk)} $OMR this season</div>` : ''}<div class="grid">${(b.collectors || []).map((c) => `
-        <div class="card"><span class="t">#${c.pos} ${c.steward}</span><div class="d">${c.rank} · ${fmt(c.sunk)} $OMR sunk</div></div>`).join('') || '<span class="d">no collectors yet</span>'}</div>`; }; }
+        <div class="card"><span class="t">#${c.pos} ${esc(c.steward)}</span><div class="d">${esc(c.rank)} · ${fmt(c.sunk)} $OMR sunk</div></div>`).join('') || '<span class="d">no collectors yet</span>'}</div>`; }; }
     { const cl = $('#col-lb-link'); if (cl) cl.onclick = async (ev) => { ev.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/collection')).body || {};
       $('#col-lb').innerHTML = `<div class="grid" style="margin-top:4px">${(b.collectors || []).map((c, i) => `
-        <div class="card"><span class="t">#${i + 1} ${esc(c.name)}</span><div class="d">${c.have}/${c.total} · ${c.pct}%${c.steward && c.steward !== c.name ? ` · steward: ${c.steward}` : ''}</div></div>`).join('') || '<span class="d">nobody has collected a thing</span>'}</div>`; }; }
+        <div class="card"><span class="t">#${i + 1} ${esc(c.name)}</span><div class="d">${c.have}/${c.total} · ${c.pct}%${c.steward && c.steward !== c.name ? ` · steward: ${esc(c.steward)}` : ''}</div></div>`).join('') || '<span class="d">nobody has collected a thing</span>'}</div>`; }; }
   }
 
   // ── THE LIFE: the skill tree + the five fixtures who remember your name ──
@@ -16120,18 +16120,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
       <h2 style="margin-top:12px">The Alliance <span class="d" style="font-size:11px">(marriages tie two dynasties for good — the heirs stay in-laws; killing your in-law is a SCANDAL)</span></h2>
       <div class="card">
-        ${dyn.marriage ? `<div>💍 wed to <b>${dyn.marriage.dynasty || `the house of ${dyn.marriage.steward || '?'}`}</b>${dyn.marriage.steward ? ` <span class="d" style="color:var(--dim)">(steward: ${dyn.marriage.steward})</span>` : ''}
+        ${dyn.marriage ? `<div>💍 wed to <b>${esc(dyn.marriage.dynasty || `the house of ${dyn.marriage.steward || '?'}`)}</b>${dyn.marriage.steward ? ` <span class="d" style="color:var(--dim)">(steward: ${esc(dyn.marriage.steward)})</span>` : ''}
             <button class="act" data-do="POST /v1/dynasty/divorce" style="border-color:var(--blood);margin-left:6px">divorce (honor ${rules?.marriage?.divorce ?? -10})</button></div>`
           : `${(dyn.proposals || []).map((p) => p.mine
               ? `<div class="d">💍 your proposal sits with <b>${esc(p.steward || p.dynasty || '?')}</b> <button class="act" data-do="POST /v1/dynasty/divorce" style="font-size:11px;padding:2px 6px">withdraw</button></div>`
               : `<div class="d">💍 <b>${esc(p.steward || p.dynasty || '?')}</b> proposes an alliance <button class="act" data-dynaccept="${p.accountId}">accept ($${fmt(rules?.marriage?.acceptCost || 25000)})</button></div>`).join('')}
             <div style="margin-top:4px"><select id="dyn-target"></select> <button class="act" id="dyn-propose">propose marriage ($${fmt(rules?.marriage?.proposeCost || 25000)})</button></div>`}
         <div style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px">
-          ${dyn.consigliere ? `<div class="d">🎩 consigliere: <b>${dyn.consigliere.steward || '?'}</b>${dyn.consigliere.accepted ? '' : ' <span class="chip">awaiting answer</span>'}
+          ${dyn.consigliere ? `<div class="d">🎩 consigliere: <b>${esc(dyn.consigliere.steward || '?')}</b>${dyn.consigliere.accepted ? '' : ' <span class="chip">awaiting answer</span>'}
               <button class="act" data-do="DELETE /v1/dynasty/consigliere" style="font-size:11px;padding:2px 6px">dismiss</button></div>`
             : `<div class="d"><select id="cons-target"></select> <button class="act" id="cons-name">name a consigliere ($${fmt(rules?.marriage?.consigliereCost || 10000)})</button></div>`}
-          ${(dyn.consigliereOffers || []).map((o) => `<div class="d">🎩 <b>${o.steward || '?'}</b> asks for your counsel <button class="act" data-consaccept="${o.accountId}">take the chair</button></div>`).join('')}
-          ${(dyn.advising || []).length ? `<div class="d" style="color:var(--dim)">you counsel: ${dyn.advising.map((x) => x.dynasty || `the house of ${x.steward || '?'}`).join(' · ')}
+          ${(dyn.consigliereOffers || []).map((o) => `<div class="d">🎩 <b>${esc(o.steward || '?')}</b> asks for your counsel <button class="act" data-consaccept="${esc(o.accountId)}">take the chair</button></div>`).join('')}
+          ${(dyn.advising || []).length ? `<div class="d" style="color:var(--dim)">you counsel: ${dyn.advising.map((x) => esc(x.dynasty || `the house of ${x.steward || '?'}`)).join(' · ')}
             <button class="act" data-do="DELETE /v1/dynasty/consigliere?role=adviser" style="font-size:11px;padding:2px 6px">walk away</button></div>` : ''}
         </div>
       </div>
@@ -16321,14 +16321,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="card"><span class="t">${esc(f.name)}</span>
             <button class="act" data-facjoin="${f.id}">run with them</button></div>`).join('')}</div>`}
       <h2 style="margin-top:10px">Crew Break <span class="d">${bb.min || 2}–${bb.max || 4} inmates over the wall together — bigger crew, better odds</span></h2>
-      ${bb.mine ? `<div class="card" style="border-color:var(--blood)"><span class="t">Your break — crew ${bb.mine.crew.length}/${bb.max} (${bb.mine.crew.join(', ')})</span>
+      ${bb.mine ? `<div class="card" style="border-color:var(--blood)"><span class="t">Your break — crew ${bb.mine.crew.length}/${bb.max} (${bb.mine.crew.map((n) => esc(n)).join(', ')})</span>
           <div class="d">${bb.mine.leader ? 'you planned it. Go when the crew\'s set — a win frees EVERYONE (all WANTED); a bust puts the whole crew in the hole.' : 'wait for the leader to call the go.'}</div>
           ${bb.mine.leader ? `<button class="act" data-pengo="${bb.mine.id}" style="border-color:var(--blood)">CALL THE GO</button>` : ''}
           ${bb.mine.leader && bb.mine.crew.length < (bb.max || 4) ? `<button class="act" data-penrecruit="${bb.mine.id}">recruit yard inmate</button>` : ''}
           <button class="act" data-penleave="${bb.mine.id}">${bb.mine.leader ? 'disband (kit back)' : 'walk away'}</button>
           <button class="act" data-penrat="${bb.mine.id}" style="opacity:.55;border-color:var(--dim)" title="tip the guards — the break blows, you cut a deal for time off, the crew never learns your name">rat it out</button></div>`
         : `${(bb.open || []).length ? `<div class="grid">${(bb.open || []).map((b) => `
-          <div class="card"><span class="t">${b.leader}'s crew — ${b.crew}/${b.crewMax}</span>
+          <div class="card"><span class="t">${esc(b.leader)}'s crew — ${b.crew}/${b.crewMax}</span>
             <button class="act" data-penjoin="${b.id}">join the break</button></div>`).join('')}</div>` : '<span class="d" style="color:var(--dim)">no crew forming — plan one (needs a cutkit)</span>'}
           ${p.breakout?.ready ? '<div style="margin-top:6px"><button class="act" data-penplan="1" style="border-color:var(--blood)">plan a crew break (stake your cutkit)</button></div>' : '<div class="d" style="color:var(--dim);margin-top:4px">buy a cutkit to plan a crew break</div>'}`}
       <h2 style="margin-top:10px">The Roster (${(p.yard || []).length})</h2>

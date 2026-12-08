@@ -387,7 +387,8 @@ async function collectLedgerChecks(pool: DomainValue) {
   const b2bPaid = await sum(pool, "currency='cash' AND reason='b2b:pay'");
   const b2bTakes = -(await sum(pool, "currency='cash' AND reason='b2b:take'"));
   const b2bRefunded = await sum(pool, "currency='cash' AND reason='b2b:refund'");
-  push('b2b order escrow', b2bEscrow, b2bPosted - b2bPaid - b2bTakes - b2bRefunded);
+  const b2bDeath = -(await sum(pool, "currency='cash' AND reason='b2b:death'"));
+  push('b2b order escrow', b2bEscrow, b2bPosted - b2bPaid - b2bTakes - b2bRefunded - b2bDeath);
 
   const ceEscrow = await one(pool, 'SELECT COALESCE(SUM(escort_reward),0) s FROM convoy_contracts');
   const cePosted = -(await sum(pool, "currency='cash' AND reason='convoy:escort:post'"));

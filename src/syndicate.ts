@@ -1081,6 +1081,7 @@ export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
   return {
     season,
     seasonDay,
+    seasonLen: SEASON_LEN,
     daysUntilSweep: inWindow ? 0 : SEASON_RICO_WINDOW_START - seasonDay,
     sweepWindowActive: inWindow,
     exposure,

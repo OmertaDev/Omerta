@@ -3359,8 +3359,12 @@ CREATE TABLE IF NOT EXISTS season_records (
   family_gang TEXT,                   -- the family: most core districts held (tiebreak season standing)
   family_name TEXT, family_tag TEXT, family_districts INT,
   crowned BOOLEAN NOT NULL DEFAULT false,   -- the claim latch (see recordReckoning)
+  decompressed BOOLEAN NOT NULL DEFAULT false, -- per-season decompression latch (applySeasonDecompression)
+  duel_champion_awarded BOOLEAN NOT NULL DEFAULT false, -- per-season duel champion latch
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE season_records ADD COLUMN IF NOT EXISTS decompressed BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE season_records ADD COLUMN IF NOT EXISTS duel_champion_awarded BOOLEAN NOT NULL DEFAULT false;
 -- Standing, so counting it back into City Standing would be a self-reinforcing loop on the very
 -- metric that picked the winner.
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS season_crowns INT NOT NULL DEFAULT 0;
@@ -3494,6 +3498,15 @@ CREATE TABLE IF NOT EXISTS crew_objective_progress (
 );
 
 CREATE INDEX IF NOT EXISTS ix_crew_obj_prog ON crew_objective_progress (crew_id, week);
+
+-- Per-account weekly claim latch that survives crew dissolution and prevents crew-hopping double-claims.
+CREATE TABLE IF NOT EXISTS crew_objective_claims (
+  account_id TEXT NOT NULL,
+  week INT NOT NULL,
+  crew_id TEXT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, week)
+);
 
 -- a crew legend: how many weekly jobs the crew has cracked (bumped once per objective at completion).
 ALTER TABLE crews ADD COLUMN IF NOT EXISTS objectives_done INT NOT NULL DEFAULT 0;
@@ -4807,6 +4820,13 @@ CREATE TABLE IF NOT EXISTS city_home_activities (
 
 CREATE UNIQUE INDEX IF NOT EXISTS ix_city_home_activity_open ON city_home_activities(home_key,authority_token) WHERE status='open';
 
+CREATE TABLE IF NOT EXISTS city_home_activity_completions (
+  activity_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  completed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (activity_id, character_id)
+);
+
 CREATE TABLE IF NOT EXISTS item_durability_states (
  item_id TEXT PRIMARY KEY REFERENCES item_instances(id), creation_event TEXT NOT NULL REFERENCES item_events(id),
  remaining INT NOT NULL CHECK(remaining BETWEEN 0 AND 150), revision INT NOT NULL CHECK(revision>=1));
@@ -5059,6 +5079,7 @@ CREATE TABLE IF NOT EXISTS city_intel_claims (
 CREATE TABLE IF NOT EXISTS business_b2b_orders (
   id TEXT PRIMARY KEY,
   buyer_account TEXT NOT NULL,
+  buyer_character TEXT,
   buyer_name TEXT NOT NULL,
   district TEXT NOT NULL,
   item_kind TEXT NOT NULL,
@@ -5068,6 +5089,7 @@ CREATE TABLE IF NOT EXISTS business_b2b_orders (
   seller_account TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE business_b2b_orders ADD COLUMN IF NOT EXISTS buyer_character TEXT;
 
 CREATE TABLE IF NOT EXISTS cash_auction_bids (
   concession_id TEXT NOT NULL,

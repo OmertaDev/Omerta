@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, OwnedState, PoolClien
 // Compact data-driven World Graph: conserved crafting recipes + mystery journals (Belladonna & Property Inquiry).
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { levelOf, jailed, nerveCapOf, ladderFx } from './rules.ts';
+import { levelOf, jailed, hospitalized, nerveCapOf, ladderFx } from './rules.ts';
 import { inventoryBoard, grantMaterial, consumeMaterial, mintItem } from './items.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 
@@ -1023,12 +1023,18 @@ export async function hostHomeActivity(ch: CharacterRecord, body: DomainValue, c
 
 export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainValue, body: DomainValue, client: PoolClientLike, h?: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot visit a deed room from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Cannot solve a hosted room puzzle from a hospital bed.');
   const actId = String(activityId ?? body?.activityId ?? '').trim();
   if (!actId) throw new GameError('no_activity', 'Choose an open hosted room activity.');
+  const answer = String(body?.answer ?? '').trim();
+  if (!answer || answer.length > 160) {
+    throw new GameError('answer', 'Provide an answer to solve this hosted room puzzle.');
+  }
   const act = (await client.query(
     `SELECT a.*, sd.district
        FROM city_home_activities a
        JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.home_authority_token = a.authority_token AND sd.onchain_token_id IS NULL
+       JOIN characters hc ON hc.id = a.host_character_id AND hc.alive
       WHERE a.id=$1`,
     [actId],
   )).rows[0];
@@ -1037,8 +1043,18 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
   if (!isHost && ch.loc !== act.district) {
     throw new GameError('location', `Travel to ${act.district} to join this hosted room puzzle.`, { district: act.district });
   }
-  const expiresAt = new Date(Date.now() + 6 * 3600 * 1000);
-  const existingBuff = (await client.query('SELECT character_id FROM city_home_prep_buffs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
+  const claimed = await client.query(
+    `INSERT INTO city_home_activity_completions (activity_id, character_id)
+     VALUES ($1, $2) ON CONFLICT (activity_id, character_id) DO NOTHING RETURNING activity_id`,
+    [act.id, ch.id],
+  );
+  if (!claimed.rowCount) {
+    throw new GameError('already_solved', 'You already solved this hosted room puzzle.');
+  }
+  const nowMs = Date.now();
+  const expiresAt = new Date(nowMs + 6 * 3600 * 1000);
+  const existingBuff = (await client.query('SELECT character_id, expires_at FROM city_home_prep_buffs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
+  const buffAlreadyActive = !!existingBuff?.expires_at && new Date(existingBuff.expires_at).getTime() > nowMs;
   if (existingBuff) {
     await client.query(
       'UPDATE city_home_prep_buffs SET activity_id=$2, puzzle_id=$3, expires_at=$4, created_at=now() WHERE character_id=$1',
@@ -1055,10 +1071,12 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     ? nerveCapOf(lvl, h.owned.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned.curator100?.has?.('crimes') ? 2 : 0)
     : Math.max(Number(ch.nerve || 0), nerveCapOf(lvl));
   const nerveBefore = Number(ch.nerve || 0);
-  const nextNerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 4));
+  const nextNerve = buffAlreadyActive ? nerveBefore : Math.max(nerveBefore, Math.min(maxN, nerveBefore + 4));
   const nerveGained = Math.max(0, Math.round(nextNerve - nerveBefore));
-  ch.nerve = nextNerve;
-  await client.query('UPDATE characters SET nerve=$2 WHERE id=$1', [ch.id, nextNerve]);
+  if (nerveGained > 0) {
+    ch.nerve = nextNerve;
+    await client.query('UPDATE characters SET nerve=$2 WHERE id=$1', [ch.id, nextNerve]);
+  }
   return {
     ok: true,
     op: 'city_home_solve',

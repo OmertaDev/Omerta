@@ -272,7 +272,7 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
   const hours = Math.floor(Number(body?.hours) || 0);
   const collateralMin = Math.max(0, Math.floor(Number(body?.collateral) || 0));
   const collateralOmr = Math.max(0, Math.floor(Number(body?.collateralOmr) || 0));
-  const hasSecuredCar = collateralMin > 0 || Boolean(body?.collateralCarId || body?.carId);
+  const hasSecuredCar = collateralMin > 0;
   const isSecured = hasSecuredCar || collateralOmr > 0;
   const maxLoan = isSecured ? SECURED_LOAN_MAX : LOAN.MAX;
   const maxCollateral = Math.max(LOAN.COLLATERAL_MAX, isSecured && amount > LOAN.MAX ? SECURED_LOAN_MAX : LOAN.COLLATERAL_MAX);

@@ -521,7 +521,7 @@ function renderTotals(dt,grand){
   Object.keys(dt).sort((a,b)=>dt[b]-dt[a]).forEach(id=>{
     const share=Math.round(dt[id]/grand*100);
     const c=document.createElement("button"); c.type="button"; c.className="tot";c.setAttribute('aria-pressed',String(pinnedDestination===id));c.setAttribute('aria-label','Trace '+destLabel(id)+' flows, '+share+'% of the structure');
-    c.innerHTML=`<b style="color:${destColor(id)}">${id}</b><div class="n">${share}<small>%</small></div><div class="note" style="font-style:normal">${esc(destLabel(id))}</div>`;
+    c.innerHTML=`<b style="color:${destColor(id)}">${esc(id)}</b><div class="n">${share}<small>%</small></div><div class="note" style="font-style:normal">${esc(destLabel(id))}</div>`;
     c.onmouseenter=()=>isolate("dest",id); c.onmouseleave=clearIso;
     c.onclick=()=>{const on=c.getAttribute('aria-pressed')!=='true';pinnedDestination=on?id:null;box.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed','false'));c.setAttribute('aria-pressed',String(on));if(on)isolate('dest',id);else clearIso();};
     c.onfocus=()=>isolate('dest',id);c.onblur=clearIso;
@@ -564,7 +564,7 @@ document.getElementById("imp").onclick=()=>{
     if(!Array.isArray(arr)) throw new Error("no sources array");
     model=arr.map(s=>({id:String(s.id||("src"+Math.random().toString(36).slice(2,6))),name:String(s.name||"Untitled"),
       currency:["eth","omr","usd"].includes(s.currency)?s.currency:"eth",retired:!!s.retired,
-      splits:(s.splits||[]).map(x=>({dest:String(x.dest||"treasury"),bps:Math.max(0,Math.min(10000,Math.round(+x.bps||0))),lands:String(x.lands||""),implicit:!!x.implicit}))}));
+      splits:(s.splits||[]).map(x=>{const rawDest=String(x.dest||"treasury").trim().toLowerCase().replace(/[^a-z0-9-]/g,"");return {dest:rawDest||"treasury",bps:Math.max(0,Math.min(10000,Math.round(+x.bps||0))),lands:String(x.lands||""),implicit:!!x.implicit};})}));
     commit(); dlg.close();
   }catch(e){document.getElementById('io-error').textContent='The JSON could not be loaded. Use an exported fee structure or a sources array, then try again.';ioText.focus();} };
   dlg.showModal();
