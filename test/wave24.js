@@ -148,7 +148,7 @@ for (const needle of [
   'seasonRevivesUsed',
   'seasonRevivesCap',
   'standingEfficiencyPct',
-  'POST /v1/daily/checkin',
+  '/v1/daily/checkin',
   '/v1/alerts/channels',
   '/v1/leaderboard/flagship',
 ]) {

@@ -181,6 +181,9 @@
       } else if (!opts?.keepFocus) {
         if (typeof document.querySelector === 'function') {
           const focusScreen = () => {
+            if (lastFocus.id) return;
+            const active = document.activeElement;
+            if (active && active !== document.body && active.closest?.(`#tab-${id}`)) return;
             const target = id === 'bank'
               ? document.querySelector('#bank-amt')
               : (document.querySelector(`#tab-${id} h2, #noir-screen-heading h2`) || directory?.querySelector?.('summary'));
