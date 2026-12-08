@@ -84,6 +84,7 @@ const PUBLIC = {
   'POST /v1/auth/email/start': 'initiates passwordless 6-digit email magic-link login or guest upgrade before a bearer exists (rate-limited per IP and per email under /v1/auth)',
   'POST /v1/auth/email/verify': 'verifies a single-use 15-minute 6-digit email code (5-attempt lockout, timing-safe hash) to sign in across devices or upgrade an authenticated guest',
   'POST /v1/path-quiz': 'the anonymous Path acquisition funnel — an account does not exist yet; the route accepts only six allowlisted, rate-limited events with bounded dimensions and stores no IP or fingerprint',
+  'POST /v1/csp-report': 'browser CSP violation collector (application/csp-report or JSON, 8 KB cap, sanitized directive/URI ring only) — browsers submit reports automatically without bearer tokens',
 };
 for (const [route, why] of Object.entries(PUBLIC))
   assert(typeof why === 'string' && why.trim().length >= 20,
