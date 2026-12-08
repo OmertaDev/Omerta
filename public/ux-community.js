@@ -175,18 +175,33 @@
    for (const type of ['close', 'remove']) for (const b of root.querySelectorAll(`[data-community-${type}]`)) b.onclick = () => post({ type, entryId: b.dataset[type === 'close' ? 'communityClose' : 'communityRemove'] }, b);
    for (const b of root.querySelectorAll('[data-community-consent]')) b.onclick = () => post({ type: 'consent', portraitId: b.dataset.communityConsent, accept: b.dataset.accept === 'true' }, b);
    for (const b of root.querySelectorAll('[data-community-download]')) b.onclick = async () => {
-    const requested = context(), r = await read(`${route}/portraits/${encodeURIComponent(b.dataset.communityDownload)}`); if (!current(requested)) return; if (r?.code !== 200) return notify(r?.body?.message || 'The current consents could not be verified.', true);
-    const url = URL.createObjectURL(new Blob([r.body.svg], { type: 'image/svg+xml' })), a = document.createElement('a'); a.href = url; a.download = 'omerta-consenting-crew-portrait.svg'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const requested = context();
+    b.disabled = true;
+    try {
+     const r = await read(`${route}/portraits/${encodeURIComponent(b.dataset.communityDownload)}`);
+     if (!current(requested)) return;
+     if (r?.code !== 200 || !r?.body?.svg) return notify(r?.body?.message || 'The current consents could not be verified.', true);
+     const url = URL.createObjectURL(new Blob([r.body.svg], { type: 'image/svg+xml' })), a = document.createElement('a'); a.href = url; a.download = 'omerta-consenting-crew-portrait.svg'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+     if (current(requested)) notify('The portrait download could not be completed.', true);
+    } finally { if (b.isConnected) b.disabled = false; }
    };
    click(root, '[data-community-map]', () => navigate('map'));
    for (const b of root.querySelectorAll('[data-community-mentor-offer]')) b.onclick = () => action('POST', `/v1/mentor/offer/${encodeURIComponent(b.dataset.communityMentorOffer)}`, {}, { label: 'Offer mentorship for a published subject' });
    click(root, '[data-community-refresh]', () => { loaded = 0; render(); });
-   click(root, '[data-community-load-playback]', async () => {
-    const id = root.querySelector('[data-community-operation]').value, requested = context(); if (!id) return;
-    const r = await read(`${route}/operations/${encodeURIComponent(id)}/playback`); if (!current(requested)) return; if (r?.code === 200) { stop(); playback = r.body; playIndex = 0; paint(); } else notify('Those operation records could not be loaded.', true);
+   click(root, '[data-community-load-playback]', async (ev) => {
+    const btn = ev?.currentTarget;
+    const id = root.querySelector('[data-community-operation]')?.value, requested = context(); if (!id) return;
+    if (btn) btn.disabled = true;
+    try {
+     const r = await read(`${route}/operations/${encodeURIComponent(id)}/playback`); if (!current(requested)) return;
+     if (r?.code === 200) { stop(); playback = r.body; playIndex = 0; paint(); } else notify('Those operation records could not be loaded.', true);
+    } catch {
+     if (current(requested)) notify('Those operation records could not be loaded.', true);
+    } finally { if (btn?.isConnected) btn.disabled = false; }
    });
    click(root, '[data-community-back]', () => { stop(); playIndex = Math.max(0, playIndex - 1); paint(); });
-   click(root, '[data-community-next]', () => { stop(); playIndex = Math.min(playback.events.length - 1, playIndex + 1); paint(); });
+   click(root, '[data-community-next]', () => { stop(); const len = Array.isArray(playback?.events) ? playback.events.length : 0; playIndex = len > 0 ? Math.min(len - 1, playIndex + 1) : 0; paint(); });
    click(root, '[data-community-play]', () => { if (playTimer) stop(); else if (playback?.events.length) { if (playIndex === playback.events.length - 1) playIndex = 0; playTimer = setInterval(() => { if (playIndex >= playback.events.length - 1 || !['crew', 'fieldwork'].includes(getState().currentTab)) stop(); else playIndex++; paint(); }, 1200); } paint(); });
    for (const d of root.querySelectorAll('[data-community-spoiler]')) d.ontoggle = () => { const value = prefs(), ids = new Set(list(value.revealed)); d.open ? ids.add(d.dataset.communitySpoiler) : ids.delete(d.dataset.communitySpoiler); workspace?.set('community', { ...value, revealed: [...ids].slice(-100) }); };
   }

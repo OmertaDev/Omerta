@@ -256,28 +256,24 @@ async function loadArena() {
   $('refresh-board').disabled = true;
   $('board-status').textContent = 'Refreshing rankings…';
   try {
-    const response = await fetch('/v1/arena', { signal: controller.signal });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    d = await response.json();
-    if (!d || typeof d !== 'object' || !Array.isArray(d.leaderboard)) throw new Error('Invalid snapshot');
-  } catch (e) {
-    $('stats').removeAttribute('aria-busy');
-    $('board').removeAttribute('aria-busy');
-    $('refresh-board').removeAttribute('aria-busy');
-    $('refresh-board').disabled = false;
-    $('board-status').textContent = snapshotTime ? 'Showing the snapshot from ' + snapshotTime : 'Snapshot unavailable';
-    if (!snapshotTime) {
-      $('stats').innerHTML = '';
-      $('board').innerHTML = '<div class="empty">No rankings are available until the snapshot loads.</div>';
-      $('activity').innerHTML = '<div class="empty">No machine dispatches are available until the snapshot loads.</div>';
+    try {
+      const response = await fetch('/v1/arena', { signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      d = await response.json();
+      if (!d || typeof d !== 'object' || !Array.isArray(d.leaderboard)) throw new Error('Invalid snapshot');
+    } catch (e) {
+      $('board-status').textContent = snapshotTime ? 'Showing the snapshot from ' + snapshotTime : 'Snapshot unavailable';
+      if (!snapshotTime) {
+        $('stats').innerHTML = '';
+        $('board').innerHTML = '<div class="empty">No rankings are available until the snapshot loads.</div>';
+        $('activity').innerHTML = '<div class="empty">No machine dispatches are available until the snapshot loads.</div>';
+      }
+      $('snapshot-error').innerHTML = '<p>' + (snapshotTime ? 'The board could not refresh. The last successful snapshot is still shown below.' : 'The public snapshot could not load. Try again to read the current rankings.') + '</p><button class="refresh" type="button" id="retry-board">Try again</button>';
+      $('retry-board').onclick = loadArena;
+      return;
+    } finally {
+      clearTimeout(timeout);
     }
-    $('snapshot-error').innerHTML = '<p>' + (snapshotTime ? 'The board could not refresh. The last successful snapshot is still shown below.' : 'The public snapshot could not load. Try again to read the current rankings.') + '</p><button class="refresh" type="button" id="retry-board">Try again</button>';
-    $('retry-board').onclick = loadArena;
-    arenaLoading = false;
-    return;
-  } finally {
-    clearTimeout(timeout);
-  }
   const e = d.economy || {};
   const lb = d.leaderboard || [];
   const sc = d.seasonCups || null;
@@ -356,12 +352,21 @@ async function loadArena() {
     }).join('') + '</div>'
     : '<div class="empty">The police wire is quiet — no public hits logged yet tonight.</div>';
 
-  $('refresh-board').removeAttribute('aria-busy');
-  $('refresh-board').disabled = false;
-  // This is the browser's fetch time, not a last-trade or activity timestamp.
-  snapshotTime = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
-  $('board-status').textContent = 'Snapshot read at ' + snapshotTime;
-  arenaLoading = false;
+    // This is the browser's fetch time, not a last-trade or activity timestamp.
+    snapshotTime = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    $('board-status').textContent = 'Snapshot read at ' + snapshotTime;
+  } catch (_renderErr) {
+    $('board-status').textContent = snapshotTime ? 'Showing the snapshot from ' + snapshotTime : 'Snapshot render error';
+    $('snapshot-error').innerHTML = '<p>The board hit a display error while rendering. Try again to reload.</p><button class="refresh" type="button" id="retry-board">Try again</button>';
+    $('retry-board').onclick = loadArena;
+  } finally {
+    clearTimeout(timeout);
+    $('stats').removeAttribute('aria-busy');
+    $('board').removeAttribute('aria-busy');
+    $('refresh-board').removeAttribute('aria-busy');
+    $('refresh-board').disabled = false;
+    arenaLoading = false;
+  }
 }
 for (const id of ['live-watch','refresh-board','stats','board','activity-wrap','leagues-wrap','blotter-wrap']) $(id).hidden = false;
 let watchTimer = null;

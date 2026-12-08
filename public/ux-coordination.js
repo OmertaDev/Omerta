@@ -162,11 +162,12 @@
       const target = detail.root.querySelector(id ? '.fieldwork-case' : '[data-fieldwork-view="operations"]');
       if (target) { if (!target.matches('button')) target.tabIndex = -1; target.scrollIntoView({ block: 'start', behavior: 'instant' }); target.focus({ preventScroll: true }); }
     }
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
     document.addEventListener('omerta:fieldwork-rendered', (event) => {
       reset();
       if (!account || event.detail?.characterId !== character) return;
       fieldworkView = event.detail; followIssued(fieldworkView); schedule();
-    });
+    }, ac ? { signal: ac.signal } : undefined);
     function focusPlanning(root, selector) {
       const target = root.querySelector(selector); if (!target) return;
       const disclosure = target.closest('details'); if (disclosure) disclosure.open = true;
@@ -193,7 +194,16 @@
         if (['pledge', 'presence', 'poll'].includes(type)) { const k = type === 'pledge' ? 'quantity' : 'minutes'; body[k] = Number(body[k]); }
         if (type === 'presence') delete body.operationId;
         if (type === 'poll') body.options = values.options.split('\n').map((v) => v.trim()).filter(Boolean);
-        if (type === 'availability') { body = { type, title: values.title, slots: [values.slot0, values.slot1, values.slot2].filter(Boolean).map((v) => new Date(v).toISOString()), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...subjectBody() }; }
+        if (type === 'availability') {
+          const rawSlots = [values.slot0, values.slot1, values.slot2].filter(Boolean);
+          const isoSlots = [];
+          for (const rawSlot of rawSlots) {
+            const ms = Date.parse(rawSlot);
+            if (!Number.isFinite(ms)) { notify('Enter a valid date and time for each availability slot.', true); return; }
+            isoSlots.push(new Date(ms).toISOString());
+          }
+          body = { type, title: values.title, slots: isoSlots, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...subjectBody() };
+        }
         const submittedDrafts = [...f.querySelectorAll('input[name],select[name],textarea[name]')].map((field) => [draftKey(type, field.name), field.value]);
         submit(body, f.querySelector('button[type=submit]'), submittedDrafts);
       }; });
@@ -204,8 +214,14 @@
       for (const type of ['close', 'remove']) root.querySelectorAll(`[data-coord-${type}]`).forEach((b) => { b.onclick = () => submit({ type, noteId: b.dataset[type === 'close' ? 'coordClose' : 'coordRemove'] }, b); });
       root.querySelectorAll('[data-coord-share]').forEach((b) => { b.onclick = async () => {
         if (busy) return; busy = true; b.disabled = true;
-        try { const r = await action('POST', '/v1/crew/chat', { text: b.dataset.coordShare }, { label: 'Send crew planning message' }); if (r?.code >= 200 && r.code < 300) { b.textContent = 'Sent to the Crew Room'; notify('Your previewed message is in the Crew Room.'); } else b.disabled = false; }
-        finally { busy = false; }
+        try {
+          const r = await action('POST', '/v1/crew/chat', { text: b.dataset.coordShare }, { label: 'Send crew planning message' });
+          if (r?.code >= 200 && r.code < 300) { b.textContent = 'Sent to the Crew Room'; notify('Your previewed message is in the Crew Room.'); }
+          else if (b.isConnected) b.disabled = false;
+        } catch {
+          notify('Could not send the crew planning message.', true);
+          if (b.isConnected) b.disabled = false;
+        } finally { busy = false; }
       }; });
     }
     async function render() {
@@ -227,6 +243,6 @@
       if (url === '/v1/crew' && crewId !== (body?.crew?.id || null)) { epoch++; crewId = body?.crew?.id || null; observeAllowed = false; board = null; loading = busy = false; loadedAt = 0; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null; }
       if (url === path || url === '/v1/crew' || String(url).startsWith('/v1/worldgraph/')) schedule();
     }
-    return { render, observe, recordOperation(receipt, _before, _after, result) { if (result?.code >= 200 && result.code < 300 && String(receipt?.path).startsWith('/v1/worldgraph/')) { loadedAt = 0; render(); } } };
+    return { render, observe, recordOperation(receipt, _before, _after, result) { if (result?.code >= 200 && result.code < 300 && String(receipt?.path).startsWith('/v1/worldgraph/')) { loadedAt = 0; render(); } }, destroy() { ac?.abort(); } };
   };
 })();

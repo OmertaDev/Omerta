@@ -287,7 +287,7 @@
     $('#status').textContent = 'refreshing…';
     try {
       const [ov, inv, fn, res, vig, em, act, rev, eng, bnd, tre, coa, intg, rtr, cpar, bkv, com, thl,
-        rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics] = await Promise.all([
+        rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics, modActs] = await Promise.all([
         j('GET', '/v1/mod/overview'), j('GET', '/v1/mod/invariants'), j('GET', '/v1/mod/funnel'),
         j('GET', '/v1/mod/reserve'), j('GET', '/v1/mod/vig'), j('GET', '/v1/mod/emission'),
         j('GET', '/v1/mod/activity?limit=60'), j('GET', '/v1/mod/revenue'),
@@ -297,10 +297,11 @@
         j('GET', '/v1/mod/tokenhealth'), j('GET', '/v1/commission/ticker'),
         j('GET', '/v1/mod/brokers'), j('GET', '/v1/mod/treasury/budget'),
         j('GET', '/v1/mod/treasury/deliveries'), j('GET', '/v1/mod/site-analytics'),
+        j('GET', '/v1/mod/actions?limit=30'),
       ]);
       if (ov.code === 401) return $('#logout').onclick();
 
-      const allResp = [ov, inv, fn, res, vig, em, act, rev, eng, bnd, tre, coa, intg, rtr, cpar, bkv, com, thl, rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics];
+      const allResp = [ov, inv, fn, res, vig, em, act, rev, eng, bnd, tre, coa, intg, rtr, cpar, bkv, com, thl, rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics, modActs];
       const down = [ov, inv, fn, res, vig, em, act, rev, eng].filter((r) => r.code === 503
         || r.body?.error === 'db_down' || r.code === 0);
       const limited = allResp.filter((r) => r.code === 429);
@@ -331,7 +332,7 @@
       renderBackups(okBody(ov)); renderSocial(okBody(ov)); renderCoach(okBody(coa));
       renderIntegrations(okBody(intg)); window.__cpar = (okBody(cpar) && okBody(cpar).rows) || []; renderChainParams(okBody(cpar));
       renderRwa(rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, tre);
-      renderActivity(okBody(act)); renderMod();
+      renderActivity(okBody(act)); renderMod(okBody(modActs));
       $('#status').textContent = limited.length ? 'partial (429)' : 'live';
     } finally {
       $('#dash').removeAttribute('aria-busy');
@@ -362,6 +363,13 @@
     const el = $('#p-chainparams').querySelector('.body');
     const rows = (cp && cp.rows) || [];
     if (!rows.length) { el.innerHTML = '<div class="note">unavailable</div>'; return; }
+    const savedInputs = {};
+    const savedOutputs = {};
+    const activeId = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
+    const selStart = activeId && typeof document.activeElement.selectionStart === 'number' ? document.activeElement.selectionStart : null;
+    const selEnd = activeId && typeof document.activeElement.selectionEnd === 'number' ? document.activeElement.selectionEnd : null;
+    el.querySelectorAll('input[id^="cp-"]').forEach((inp) => { savedInputs[inp.id] = inp.value; });
+    el.querySelectorAll('[id^="cp-out-"]').forEach((box) => { if (box.innerHTML) savedOutputs[box.id] = box.innerHTML; });
     const alerts = rows.filter((r) => r.alert);
     el.innerHTML =
       (cp.configured
@@ -383,6 +391,23 @@
           + '<div id="cp-out-' + r.key + '" class="note" style="margin-top:5px"></div>'
           + '</div>';
       }).join('');
+    for (const [id, val] of Object.entries(savedInputs)) {
+      const inp = document.getElementById(id);
+      if (inp) inp.value = val;
+    }
+    for (const [id, html] of Object.entries(savedOutputs)) {
+      const box = document.getElementById(id);
+      if (box) box.innerHTML = html;
+    }
+    if (activeId) {
+      const focused = document.getElementById(activeId);
+      if (focused) {
+        focused.focus({ preventScroll: true });
+        if (selStart != null && typeof focused.setSelectionRange === 'function') {
+          try { focused.setSelectionRange(selStart, selEnd ?? selStart); } catch {}
+        }
+      }
+    }
   }
 
   window.buildTx = async function (key) {
@@ -417,7 +442,21 @@
           ${x.caveat ? `<div class="note" style="margin-top:3px;color:var(--bad)"><b>⚠</b> ${x.caveat}</div>` : ''}
         </div>`).join('')
       + '<div class="note" style="margin-top:6px">Set these switches in the shared environment group and redeploy both services. Web push and email digests run in the worker, so an API-only change can show LIVE here without enabling them. No code change is needed. This panel checks whether secrets are set and never displays their values.</div>'
-      + capacityLine(ig && ig.capacity);
+      + capacityLine(ig && ig.capacity)
+      + observabilityLine(ig && ig.observability, ig && ig.csp);
+  }
+
+  function observabilityLine(obs, csp) {
+    if (!obs && !csp) return '';
+    const dirs = csp && csp.byDirective ? Object.entries(csp.byDirective).map(([k, v]) => `${esc(k)}: ${fmt(v)}`).join(' · ') : '';
+    const recent = (csp && Array.isArray(csp.recent) ? csp.recent : []).slice(-4).reverse();
+    return `<div style="margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:5px">
+      <div class="row"><span class="k"><b>Observability &amp; CSP telemetry</b> <span style="opacity:.6;font-size:11px">Wave 17</span></span>
+        <span class="v" style="color:var(--${(csp?.total || 0) > 0 ? 'warn' : 'ok'})">CSP ${esc(csp?.mode || obs?.cspMode || 'report-only')} · ${fmt(csp?.total || 0)} violations</span></div>
+      <div class="note" style="margin-top:4px">Structured logs: <b>${obs?.structuredLogs ? 'on' : 'off'}</b> · Sentry: <b>${obs?.sentryConfigured ? 'LIVE' : 'off'}</b> · Error webhook: <b>${obs?.opsWebhookConfigured ? 'LIVE' : 'off'}</b></div>
+      ${dirs ? `<div class="note" style="margin-top:3px">By directive: ${dirs}</div>` : ''}
+      ${recent.length ? `<div class="note" style="margin-top:4px">${recent.map((r) => `<code>${esc(r.directive)}</code> blocked <code>${esc(r.blockedUri)}</code> on ${esc(r.documentUri)}`).join('<br>')}</div>` : ''}
+    </div>`;
   }
 
   // The pool is the one deploy setting whose failure looks like an OUTAGE rather than a slowdown:
@@ -1120,10 +1159,23 @@
     }).join('') || '<div class="note">quiet on the wire…</div>';
   }
 
-  function renderMod() {
-    if ($('#p-mod').querySelector('.body').dataset.wired) return; // forms are static — wire once
-    $('#p-mod').querySelector('.body').dataset.wired = '1';
-    $('#p-mod').querySelector('.body').innerHTML = `
+  function renderModAudit(modActs) {
+    const slot = $('#m-audit-log');
+    if (!slot || !modActs) return;
+    const actions = Array.isArray(modActs.actions) ? modActs.actions.slice(0, 12) : [];
+    const bans = Array.isArray(modActs.recentBans) ? modActs.recentBans.slice(0, 8) : [];
+    slot.innerHTML = `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+      <div class="note" style="margin-bottom:4px"><b>Moderation audit log</b> (${actions.length} recent actions · ${bans.length} recent bans)</div>
+      ${actions.length ? actions.map((a) => `<div class="e"><b>${esc(a.method)} ${esc(a.path)}</b> <span style="float:right">${a.at ? new Date(a.at).toLocaleTimeString() : ''}</span></div>`).join('') : '<div class="note">No moderator mutations recorded yet.</div>'}
+      ${bans.length ? `<div class="note" style="margin-top:6px"><b>Recent bans:</b> ${bans.map((b) => `<code>${esc(b.account_id)}</code> (${esc(b.kind || 'ban')})`).join(', ')}</div>` : ''}
+    </div>`;
+  }
+
+  function renderMod(modActs) {
+    const body = $('#p-mod').querySelector('.body');
+    if (body.dataset.wired) { renderModAudit(modActs); return; } // forms are static — wire once
+    body.dataset.wired = '1';
+    body.innerHTML = `
       <div class="mod-row"><div class="mod-field"><label for="m-invcount">Codes</label><input id="m-invcount" inputmode="numeric" size="4" value="5"></div><div class="mod-field"><label for="m-invuses">Uses each</label><input id="m-invuses" inputmode="numeric" size="4" value="1"></div>
         <button id="m-invite">mint invites</button></div>
       <div id="m-invout" class="note" role="status" aria-live="polite"></div>
@@ -1136,7 +1188,9 @@
       <div class="mod-row"><div class="mod-field"><label for="m-push-h">Hours</label><input id="m-push-h" inputmode="numeric" size="5" value="48"></div><div class="mod-field"><label for="m-push-m">Cash multiplier</label><input id="m-push-m" inputmode="decimal" size="5" value="2"></div><button id="m-push-go">start recruit drive</button></div>
       <div class="mod-row"><button id="m-alert-go">send test alert</button>
         <span class="note">Checks INVARIANT_WEBHOOK_URL on the API service, which sends alerts when the worker is unavailable.</span></div>
-      <div id="m-out" class="note" role="status" aria-live="polite"></div>`;
+      <div id="m-out" class="note" role="status" aria-live="polite"></div>
+      <div id="m-audit-log"></div>`;
+    renderModAudit(modActs);
     const out = (m, bad) => { const el = $('#m-out'); el.textContent = m; el.style.color = bad ? 'var(--bad)' : 'var(--dim)'; };
     $('#m-invite').onclick = async () => {
       const r = await j('POST', '/v1/mod/invites', { count: Number($('#m-invcount').value), uses: Number($('#m-invuses').value) });
