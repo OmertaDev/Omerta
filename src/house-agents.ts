@@ -17,6 +17,7 @@ import * as Loans from './loans.ts';
 import * as Market from './market.ts';
 import * as Port from './port.ts';
 import * as Races from './races.ts';
+import * as Ring from './ring.ts';
 import * as S from './social/defense.ts';
 import * as Skills from './skills.ts';
 import * as Speakeasy from './speakeasy.ts';
@@ -305,11 +306,36 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
   let filled = 0;
   for (const accountId of accountIds) {
     const chRow = (await pool.query(
-      'SELECT c.id, c.cash, c.respect, a.agent_policy FROM characters c JOIN account_persistent a ON a.account_id=c.account_id WHERE c.account_id=$1 AND c.alive',
+      'SELECT c.id, c.cash, c.respect, c.loc, a.agent_policy FROM characters c JOIN account_persistent a ON a.account_id=c.account_id WHERE c.account_id=$1 AND c.alive',
       [accountId],
     )).rows[0];
     if (!chRow) continue;
     const cash = Number(chRow.cash || 0);
+    // 0. Ring Poker action — if seated at a live hand and holding the action, check/call/fold promptly
+    const ringSeat = (await pool.query(
+      `SELECT s.table_id, s.seat, s.stack, s.in_hand, s.bet_street,
+              t.street, t.acting_seat, t.current_bet, t.bb
+         FROM poker_ring_seats s
+         JOIN poker_tables t ON t.id = s.table_id
+        WHERE s.character_id = $1
+        LIMIT 1`,
+      [chRow.id],
+    )).rows[0];
+    if (ringSeat) {
+      if (ringSeat.street && ringSeat.in_hand && Number(ringSeat.acting_seat) === Number(ringSeat.seat)) {
+        const toCall = Math.max(0, Number(ringSeat.current_bet) - Number(ringSeat.bet_street));
+        const bb = Math.max(1, Number(ringSeat.bb || 100));
+        const pokerAction = toCall === 0
+          ? 'check'
+          : (toCall <= bb * 4 && Number(ringSeat.stack) >= toCall ? 'call' : 'fold');
+        const acted = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Ring.actAt(ch, ringSeat.table_id, { action: pokerAction }, client, h)).catch(() => null);
+        if (acted?.ok) { filled++; continue; }
+      } else if (!ringSeat.street && Number(ringSeat.stack) < Number(ringSeat.bb || 100) * 5) {
+        await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Ring.leaveTable(ch, ringSeat.table_id, client, h)).catch(() => null);
+      }
+    }
     if (chRow.agent_policy === 'syndicate_banker' && cash >= 15000) {
       const paper = (await pool.query(
         `SELECT l.id, l.lender_character, l.principal, l.rate, l.for_sale
@@ -519,6 +545,30 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
           seededCount++;
           break;
         }
+      }
+    }
+  }
+
+  // 4. Cold-start Ring Poker low-stakes table — keep 1 warm table at Neon Mile so solo humans can sit & deal
+  const openRingTables = Number((await pool.query(
+    'SELECT COUNT(*) n FROM poker_tables',
+  )).rows[0]?.n || 0);
+  if (openRingTables === 0 && Array.isArray(CASINO.RING?.BLINDS) && CASINO.RING.BLINDS.length > 0) {
+    const bb = Number(CASINO.RING.BLINDS[0]);
+    const buyin = bb * Math.min(40, Math.max(CASINO.RING.BUYIN_MIN_BB, 20));
+    for (const accountId of accountIds) {
+      const openedRing = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (levelOf(Number(ch.respect)) < CASINO.RING.MIN_LVL || Number(ch.cash) < buyin + 15000) return false;
+        if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) return false;
+        if (ch.loc !== CASINO.DISTRICT) return false;
+        const stillZero = Number((await client.query('SELECT COUNT(*) n FROM poker_tables')).rows[0]?.n || 0) === 0;
+        if (!stillZero) return false;
+        await Ring.openTable(ch, { bb, buyin }, client, h);
+        return true;
+      }).catch(() => false);
+      if (openedRing) {
+        seededCount++;
+        break;
       }
     }
   }

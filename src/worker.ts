@@ -143,6 +143,38 @@ export async function sweepTelemetry(pool: DbPool) {
   return r.rowCount || 0;
 }
 
+export async function runTimedWorkerJob<T>(
+  label: DomainValue,
+  fn: () => Promise<T>,
+  {
+    timeoutMs = Number(process.env.WORKER_JOB_TIMEOUT_MS || 180_000),
+    slowWarnMs = Number(process.env.WORKER_JOB_SLOW_MS || 10_000),
+  }: { timeoutMs?: number; slowWarnMs?: number } = {},
+): Promise<T> {
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const out = timeoutMs > 0
+      ? await Promise.race([
+        fn(),
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`worker job '${String(label)}' timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+          timer.unref?.();
+        }),
+      ])
+      : await fn();
+    const elapsedMs = Date.now() - started;
+    if (slowWarnMs > 0 && elapsedMs >= slowWarnMs) {
+      console.warn(JSON.stringify({ level: 'warn', msg: 'slow_worker_job', job: String(label), elapsedMs }));
+    }
+    return out;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
   const current = opts.season ?? Math.floor(dayOf() / 28); // MUST match rules.js seasonIdxOf (the same 28-day clock)
   let converted = 0;
@@ -226,7 +258,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   let currentJob: DomainValue = null;
   const safe = async (label: DomainValue, fnRaw: DomainValue, opts?: DomainValue) => {
     currentJob = label;
-    const fn = () => withWorkerJobLease(pool, label, fnRaw, opts);
+    const fn = () => runTimedWorkerJob(label, () => withWorkerJobLease(pool, label, fnRaw, opts));
     try { return await fn(); } catch (e: DomainValue) { console.error(`worker: ${label} failed`, e); return null; }
     finally { currentJob = null; }
   };
