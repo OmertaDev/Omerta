@@ -12,7 +12,7 @@
     const STORAGE_SHADE = 'omerta_retro_shade_v1';
     const DEFAULT_PINS = ['streets', 'map', 'kitchen', 'market'];
     const STARTER_SCREENS = new Set(['start', 'streets', 'map', 'kitchen', 'family', 'crew', 'profile']);
-    const TIER_FILTERS = [['all', 'All'], ['street', 'Street'], ['rackets', 'Rackets'], ['syndicate', 'Syndicate'], ['city', 'City']];
+    const TIER_FILTERS = [['all', 'All'], ['starter', 'Starter'], ['street', 'Street'], ['rackets', 'Rackets'], ['syndicate', 'Syndicate'], ['city', 'City']];
     const SCREEN_TIER_BUCKET = {
       start: 'street', streets: 'street', garage: 'street', life: 'street', pen: 'street', law: 'street', profile: 'street',
       kitchen: 'rackets', empire: 'rackets', business: 'rackets', market: 'rackets', port: 'rackets', loans: 'rackets', portfolio: 'rackets', store: 'rackets',
@@ -129,7 +129,9 @@
     function applyDirectoryFilter() {
       for (const [id, button] of buttons) {
         const bucket = SCREEN_TIER_BUCKET[id] || 'city';
-        button.hidden = activeTierFilter !== 'all' && bucket !== activeTierFilter;
+        const matches = activeTierFilter === 'all'
+          || (activeTierFilter === 'starter' ? STARTER_SCREENS.has(id) : bucket === activeTierFilter);
+        button.hidden = !matches;
       }
       if (nav && Array.isArray(nav.children)) {
         for (const sec of nav.children) {

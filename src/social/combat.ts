@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS } from '../game.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { bumpHonor } from '../honor.ts';
 import { recordRival, revengeOwed } from '../rivals.ts';
@@ -445,9 +445,10 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   }
 
   if (effective >= btk) {
-    // ── PRE-PAID REVIVE INSURANCE (§11) ──
-    if (Number(h.victimAcct.respawn_tokens || 0) > 0) {
+    // ── PRE-PAID REVIVE INSURANCE (§11) — capped at MAX_REVIVES_PER_SEASON per 90-day season ──
+    if (Number(h.victimAcct.respawn_tokens || 0) > 0 && Number(h.victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) {
       h.victimAcct.respawn_tokens = Number(h.victimAcct.respawn_tokens) - 1;
+      h.victimAcct.season_revives_used = Number(h.victimAcct.season_revives_used || 0) + 1;
       victim.health = 100;
       await h.notify(client, victim.id, 'revived', { from: ch.name });
       await h.notify(client, ch.id, 'target_revived', { victim: victim.name });
@@ -727,8 +728,9 @@ export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, clien
   // ── the contractor lands the kill ──
   const guard = await bodyguardAbsorbs(client, h, ch, victim);
   if (guard) return { ok: true, ...terms, hit: true, absorbed: true, guard: guard.name };
-  if (Number(h.victimAcct.respawn_tokens || 0) > 0) { // pre-paid insurance absorbs it (like a player hit)
+  if (Number(h.victimAcct.respawn_tokens || 0) > 0 && Number(h.victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) { // pre-paid insurance absorbs it (capped per season)
     h.victimAcct.respawn_tokens = Number(h.victimAcct.respawn_tokens) - 1;
+    h.victimAcct.season_revives_used = Number(h.victimAcct.season_revives_used || 0) + 1;
     victim.health = 100;
     await h.notify(client, victim.id, 'revived', { from: 'a hired gun' });
     return { ok: true, ...terms, hit: true, revived: true };
@@ -802,8 +804,8 @@ export async function huntWanted(pool: DbPool) {
               );
               await notify(client, victim.id, 'attempt', { from: 'a bounty hunter', dmg: 0, soldier: sGuard.name, kia: false });
               outcome = { kind: 'absorbed' };
-            } else if (Number(victimAcct.respawn_tokens || 0) > 0) {
-              await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1 WHERE account_id=$1', [victim.account_id]);
+            } else if (Number(victimAcct.respawn_tokens || 0) > 0 && Number(victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) {
+              await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1, season_revives_used = season_revives_used + 1 WHERE account_id=$1', [victim.account_id]);
               await client.query('UPDATE characters SET health=100 WHERE id=$1', [victim.id]);
               await notify(client, victim.id, 'revived', { from: 'a bounty hunter' });
               outcome = { kind: 'revived' };

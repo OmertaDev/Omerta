@@ -2271,15 +2271,12 @@ html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-tier="mad
   opacity: 0.76;
 }
 html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-tier="made"]::after {
-  content: "LVL 20+";
+  content: attr(data-retro-unlock-lvl);
   margin-inline-start: 6px;
   font-size: 9px;
   letter-spacing: 0.06em;
   color: #b7a379;
   opacity: 0.85;
-}
-html[data-omerta-skin="retro"] #retro-city-directory button[data-retro-unlock-lvl]::after {
-  content: attr(data-retro-unlock-lvl);
 }
 html[data-omerta-skin="retro"] .retro-dir-tier-pills {
   display: flex;

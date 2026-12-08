@@ -154,6 +154,8 @@ envVarGroups:
         sync: false              # Required only before scaling omerta-api above 1 instance (shared atomic rate limits).
       - key: CSP_ENFORCE
         value: "off"             # Flip to "on" once /v1/csp-report shows zero unexpected browser violations.
+      - key: MEDIA_BASE_URL
+        sync: false              # Optional HTTPS CDN origin (e.g. Cloudflare R2 custom domain) to offload /art/* static images & videos from Node.js.
 
 services:
   # 1) the game server — serves the website (/), the admin dashboard (/admin), the wiki (/wiki), and the API

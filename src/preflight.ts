@@ -109,6 +109,7 @@ export const OPERATIONAL_ENV = [
   'SENTRY_DSN',
   'OPS_ERROR_WEBHOOK_URL',
   'CSP_ENFORCE',
+  'MEDIA_BASE_URL',
 ];
 
 /**

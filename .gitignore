@@ -45,3 +45,4 @@ output/
 /tmp/gateway-postgres/
 .agents/rules/
 knowledge/generated/
+public/dist/

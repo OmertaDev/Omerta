@@ -8,7 +8,7 @@ import { trainDiscipline, addXp } from './regimen.ts';
 import { runEstate, claimBounty, npcHit } from './social.ts';
 import { isWanted } from './social/shared.ts';
 import { bumpHonor } from './honor.ts';
-import { HONOR , jailed, hospitalized } from './rules.ts';
+import { HONOR , MAX_REVIVES_PER_SEASON, jailed, hospitalized } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 
 const uid = () => crypto.randomUUID();
@@ -511,9 +511,10 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
     return { ok: true, op: 'shank', kill: false, caught: true, dmg, holeSeconds: Math.round(PEN.HOLE_MS / 1000), sentenceSeconds: jailSecondsLeft(ch) };
   }
 
-  // ── the blade lands ── real-ETH revive insurance still pulls them from the brink (paid anywhere)
-  if (Number(h.victimAcct.respawn_tokens || 0) > 0) {
+  // ── the blade lands ── real-ETH revive insurance still pulls them from the brink (capped per season)
+  if (Number(h.victimAcct.respawn_tokens || 0) > 0 && Number(h.victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) {
     h.victimAcct.respawn_tokens = Number(h.victimAcct.respawn_tokens) - 1;
+    h.victimAcct.season_revives_used = Number(h.victimAcct.season_revives_used || 0) + 1;
     victim.health = 100;
     await h.notify(client, victim.id, 'revived', { from: ch.name });
     await h.notify(client, ch.id, 'target_revived', { victim: victim.name });
