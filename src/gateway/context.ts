@@ -723,8 +723,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             if (br.account_id !== accountId) continue;
             const cRow = concById.get(String(br.concession_id));
             const top = (bidsByConc.get(String(br.concession_id)) || [])[0];
-            const closed = Boolean(cRow?.settled_at) || Boolean(cRow?.closes_at && new Date(cRow.closes_at).getTime() <= nowMs);
-            if (closed || (top && top.account_id !== accountId)) {
+            if (Boolean(cRow?.settled_at) || (top && top.account_id !== accountId)) {
               refundableCash += Math.floor(Number(br.amount || 0));
             }
           }

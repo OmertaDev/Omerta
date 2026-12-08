@@ -30,6 +30,7 @@ import { taskPuzzleContext } from './task-puzzle-jobs.ts';
 import { consumeTaskPuzzle } from './task-puzzles.ts';
 import { resolvedBoundedClaimIds, takeAccountDailyClaim } from './accountdaily.ts';
 import { logCollect } from './collection.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { claimFirst, firstTaken, __setAnnouncer } from './firsts.ts';
 import { businessesOf } from './business.ts';
 import { speakeasyOwnedOf } from './speakeasy.ts';
@@ -822,6 +823,7 @@ async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: Ac
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: ch._bankInterest, reason: 'bank:interest' });
   if (ch._crewSale?.proceeds > 0) {
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: ch._crewSale.proceeds, reason: 'crew:sales' });
+    await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'product_moved');
     await client.query('UPDATE account_persistent SET product_moved = product_moved + $1 WHERE account_id=$2',
       [Math.floor(ch._crewSale.proceeds), ch.account_id]);
   }
@@ -2525,9 +2527,15 @@ export async function maybeSparkReferral(pool: DbPool, recruitAccountId: DomainV
     if (!recruit || !recruiter || !acct || !recruiterAcct) { await client.query('ROLLBACK'); return null; }
     if (acct.referred_by !== recruiterAccountId || acct.ref_spark || acct.ref_paid || acct.agent_flag || acct.npc_flag
       || recruiterAcct.agent_flag || recruiterAcct.npc_flag || acct.referral_same_ip_hold === true) { await client.query('ROLLBACK'); return null; }
-    if (!(acct.minted && levelOf(Number(recruit.respect)) >= M4.REF_SPARK.level
+    const sparkIps = (await client.query(
+      'SELECT id, auth_provider, created_ip, created_ip_authority FROM accounts WHERE id IN ($1,$2)',
+      [recruitAccountId, recruiterAccountId],
+    )).rows;
+    const sparkRecruitRow = sparkIps.find((r: DomainValue) => r.id === recruitAccountId);
+    const sparkIdentityAnchored = !!acct.minted
+      || (referralPrechainMode() && (!!acct.wallet_address || (!!sparkRecruitRow?.auth_provider && sparkRecruitRow.auth_provider !== 'guest')));
+    if (!(sparkIdentityAnchored && levelOf(Number(recruit.respect)) >= M4.REF_SPARK.level
       && Number(recruit.lc_crime) >= M4.REF_SPARK.jobs)) { await client.query('ROLLBACK'); return null; }
-    const sparkIps = (await client.query('SELECT id, created_ip, created_ip_authority FROM accounts WHERE id IN ($1,$2)', [recruitAccountId, recruiterAccountId])).rows;
     const origin = referralOriginState(sparkIps);
     if (!origin.trusted && acct.referral_same_ip_hold !== false) {
       await client.query('ROLLBACK');

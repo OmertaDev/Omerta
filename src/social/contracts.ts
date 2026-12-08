@@ -5,6 +5,7 @@ import { DISTRICTS, M3, M8, LOAN, hitmanRankOf, VENDETTA, LAW, jailed, safeHouse
 import { spendOmr } from '../vanity.ts';
 import { fire, jump } from './combat.ts';
 import { canCommand, isWanted, now, takeHouse, uid } from './shared.ts';
+import { ensureWeeklyBulletinSnapshot } from '../bulletin.ts';
 
 // ═══════════════════ BOUNTIES / THE CONTRACT BOARD (§5.2, M7 Phase 1) ═══════════════════
 const BKINDS = new Set(['hospitalize', 'kill']);
@@ -370,6 +371,7 @@ export async function awardHitmanRep(client: PoolClientLike, h: ActionContext, c
   const qualifies = vicLvl >= M3.HITMAN_MIN_TARGET_LVL; // a real target, not rookie/alt farming
   let repGain = 0;
   if (qualifies) {
+    await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'kills', Number(h.acct.kills || 0));
     h.acct.kills = Number(h.acct.kills || 0) + 1;
     ch.season_kills = Number(ch.season_kills || 0) + 1;
     if (!h.acct.agent_flag) {

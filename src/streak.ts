@@ -49,7 +49,7 @@ export async function streakBoard(ch: CharacterRecord, client: PoolClientLike) {
   return {
     streak: run,
     claimedToday,
-    atRisk: !claimedToday && lastDay > 0 && lastDay < today - 1,
+    atRisk: !claimedToday && run >= 1 && lastDay === today - 1,
     todayReward: claimedToday ? 0 : streakReward(nextRun),
     todayDay: nextRun,
     best, rank: streakRankOf(best).name,

@@ -9,6 +9,7 @@ import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_RAT_BPS, 
 import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
 import { wearItemDurability } from './items.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.ts';
 
 const uid = () => crypto.randomUUID();
@@ -672,6 +673,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
         }
         await h.ledger(client, { characterId: m.id, currency: 'cash', amount: shares[m.id], reason });
       }
+      await ensureWeeklyBulletinSnapshot(client, m.account_id, 'heists_pulled');
       await client.query('UPDATE account_persistent SET heists_pulled = heists_pulled + 1 WHERE account_id=$1', [m.account_id]);
       await bumpMastery(client, m.id === ch.id ? h : null, m, 'scores', 'heist');
     }

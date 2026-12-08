@@ -6,6 +6,7 @@ import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, in
 import { logCollect } from './collection.ts';
 import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 
 async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
   const smuggled = Number((await client.query('SELECT smuggled FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.smuggled || 0);
@@ -13,8 +14,10 @@ async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
 }
 const portLaneKey = (routeId: DomainValue) => 'port:' + routeId;
 
-const bumpSmuggled = (client: PoolClientLike, accountId: DomainValue, amt: DomainValue) =>
-  client.query('UPDATE account_persistent SET smuggled = smuggled + $2 WHERE account_id=$1', [accountId, Math.max(0, Math.floor(Number(amt) || 0))]);
+const bumpSmuggled = async (client: PoolClientLike, accountId: DomainValue, amt: DomainValue) => {
+  await ensureWeeklyBulletinSnapshot(client, accountId, 'smuggled');
+  return client.query('UPDATE account_persistent SET smuggled = smuggled + $2 WHERE account_id=$1', [accountId, Math.max(0, Math.floor(Number(amt) || 0))]);
+};
 const fleetCapOf = (ch: CharacterRecord) => PORT.FLEET_MAX + (Number(ch.berths) || 0);   // step four: rented berths raise the cap
 
 async function harborToll(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, sale: DomainValue, tollMult = 1) {

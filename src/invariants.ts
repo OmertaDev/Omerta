@@ -551,8 +551,9 @@ async function collectLedgerChecks(pool: DomainValue) {
   }
   for (const claim of acquisitionClaims) {
     const budgetExists = claim.budget_id == null || acquisitionBudgets.some((budget: DomainValue) => budget.id === claim.budget_id);
+    const recruitWasAgent = claim.recruit_agent_at_claim === undefined ? Boolean(claim.recruit_agent) : Boolean(claim.recruit_agent_at_claim);
     if (!['held', 'paid'].includes(claim.state)
-      || !claim.recruiter_agent || claim.recruit_agent
+      || !claim.recruiter_agent || recruitWasAgent
       || (claim.state === 'held' && Number(claim.amount) !== 0)
       || (claim.state === 'paid' && (Number(claim.amount) < 1 || !claim.budget_id))
       || !budgetExists) {

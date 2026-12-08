@@ -1180,9 +1180,11 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         'SELECT good_id, bought FROM goods_market_liquidity WHERE price_block=$1 AND district=$2',
         [blk, ch.loc],
       )).rows;
+      const isAgent = Boolean(acct?.agent_flag);
+      const shopCap = Math.max(0, Number(GOODS_MARKET.STOCK_PER_BLOCK || 250) - (isAgent ? Number(GOODS_MARKET.HUMAN_RESERVE_UNITS || 0) : 0));
       const localStockMap = new Map<string, number>();
       for (const lr of liqRows) {
-        localStockMap.set(String(lr.good_id), Math.max(0, 250 - Number(lr.bought || 0)));
+        localStockMap.set(String(lr.good_id), Math.max(0, shopCap - Number(lr.bought || 0)));
       }
       const usedCargo = Object.values(ownedCargo).reduce((s: number, q: DomainValue) => s + Number(q || 0), 0);
       const freeTrunk = Math.max(0, Number(roundsSummary.cargoCap ?? 20) - usedCargo);
@@ -1197,7 +1199,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         const candidateGoods = (ord.item_kind === 'stock_any' ? [...STOCKABLE_GOODS] : [String(ord.item_kind)])
           .filter((g: string) => STOCKABLE_GOODS.includes(g)
             && actorLvl >= goodMinLevelOf(g)
-            && (localStockMap.has(g) ? (localStockMap.get(g) || 0) : 250) >= qty)
+            && (localStockMap.has(g) ? (localStockMap.get(g) || 0) : shopCap) >= qty)
           .sort((a: string, b: string) =>
             goodsBuyQuote(a, ch.loc, qty, roundsSummary.owned || {}, blk).total
             - goodsBuyQuote(b, ch.loc, qty, roundsSummary.owned || {}, blk).total);
@@ -1256,10 +1258,10 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       [ch.account_id],
     )).rows;
     let refundable = 0;
-    const nowMs = Date.now();
     for (const mb of myConcBids) {
-      const settledOrClosed = Boolean(mb.settled_at) || Boolean(mb.closes_at && new Date(mb.closes_at).getTime() <= nowMs);
-      if (settledOrClosed) {
+      // Only already-settled rows (winner's bid is deleted on settlement) or outbid rows are refundable;
+      // the winning bidder of a closed-but-unsettled auction must not be offered a doomed 400 refund loop.
+      if (mb.settled_at) {
         refundable += Math.floor(Number(mb.amount || 0));
         continue;
       }
@@ -1601,7 +1603,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const blockedActions = [...kitchen.blockedActions, ...convoy.blockedActions, ...loans.blockedActions,
     ...organization.blockedActions, crime]
     .filter((action: DomainValue) => action && !action.executable);
-  const heistReadyAt = ch.heist_at ? new Date(ch.heist_at).getTime() + Number(M4.HEIST_CD_MS) : null;
+  const heistReadyAt = ch.heist_at ? new Date(ch.heist_at).getTime() : null;
   const futureClocks = [ch.jail_until, ch.hosp_until, ch.shoot_cd_until, ch.train_at, ch.mission_at, ch.street_action_at, heistReadyAt]
     .filter((v: DomainValue) => v && new Date(v).getTime() > Date.now())
     .map((v: DomainValue) => new Date(v).getTime());

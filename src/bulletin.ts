@@ -22,6 +22,56 @@ function challengeNoun(metric: DomainValue) {
     smuggled: 'in contraband landed', heists_pulled: 'crew scores', cartel_damage: 'in cartel damage' } as DomainValue)[metric] || metric;
 }
 
+const METRIC_COLUMN: Record<string, string> = Object.freeze({
+  kills: 'kills',
+  product_moved: 'product_moved',
+  race_wins: 'race_wins',
+  boxing_wins: 'boxing_wins',
+  smuggled: 'smuggled',
+  heists_pulled: 'heists_pulled',
+  cartel_damage: 'cartel_damage',
+});
+
+export async function ensureWeeklyBulletinSnapshot(
+  client: Queryable,
+  accountId: DomainValue,
+  metric?: string,
+  preValue?: number,
+) {
+  if (!accountId) return;
+  const wk = weekOf();
+  const t = bulletinOf(wk);
+  if (metric && t.metric !== metric) return;
+  const col = METRIC_COLUMN[t.metric];
+  if (!col) return;
+  let snap = preValue;
+  if (snap === undefined || !Number.isFinite(Number(snap))) {
+    const legend = await legendRow(client, accountId);
+    snap = Number(legend[t.metric] || 0);
+  }
+  await client.query(
+    `INSERT INTO weekly_bulletin (account_id, week, snapshot) VALUES ($1,$2,$3)
+       ON CONFLICT (account_id, week) DO NOTHING`,
+    [accountId, wk, Math.max(0, Number(snap) || 0)],
+  );
+}
+
+export async function snapshotWeeklyBulletin(pool: Queryable) {
+  const wk = weekOf();
+  const t = bulletinOf(wk);
+  const col = METRIC_COLUMN[t.metric];
+  if (!col) return { week: wk, snapshotted: 0 };
+  const res = await pool.query(
+    `INSERT INTO weekly_bulletin (account_id, week, snapshot)
+     SELECT ap.account_id, $1, COALESCE(ap.${col}, 0)
+       FROM account_persistent ap
+      WHERE NOT ap.npc_flag
+     ON CONFLICT (account_id, week) DO NOTHING`,
+    [wk],
+  );
+  return { week: wk, metric: t.metric, snapshotted: res.rowCount || 0 };
+}
+
 export async function bulletinBoard(client: Queryable, accountId: DomainValue) {
   const wk = weekOf();
   const t = bulletinOf(wk);

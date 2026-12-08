@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, masteryFx, npcMult, npcTier, gainRespect } from './game.ts';
 import { recordEventResult } from './events.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, usd, art , coolLeft, coolWait } from './rules.ts';
 
 const injured = (f: DomainValue) => f.injured_until && new Date(f.injured_until) > new Date();
@@ -33,8 +34,10 @@ async function requireNotCalloutReserved(client: PoolClientLike, ...fighters: Do
 const mainEventMs = () => Number(process.env.MAIN_EVENT_MS) || BOXING.MAIN_EVENT_MS;
 const calloutMs = () => Number(process.env.CALLOUT_MS) || BOXING.CALLOUT_MS; // the champ's accept window (TEST-ONLY env)
 
-const bumpLegend = (client: PoolClientLike, accountId: DomainValue) =>
-  client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [accountId]);
+const bumpLegend = async (client: PoolClientLike, accountId: DomainValue) => {
+  await ensureWeeklyBulletinSnapshot(client, accountId, 'boxing_wins');
+  return client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [accountId]);
+};
 
 async function applyBeltResult(client: PoolClientLike, winnerF: DomainValue, winnerChar: DomainValue, loserF: DomainValue) {
   const title = (await client.query('SELECT * FROM boxing_title WHERE id=1 FOR UPDATE')).rows[0];
@@ -454,7 +457,10 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   const winnerAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [winnerChar])).rows[0]?.account_id;
   const loserChar = aWon ? bout.b_char : bout.a_char;
   const loserResp = Number((await client.query('SELECT respect FROM characters WHERE id=$1', [loserChar])).rows[0]?.respect || 0);
-  if (winnerAcct && levelOf(loserResp) >= BOXING.LEGEND_MIN_LVL) await client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [winnerAcct]);
+  if (winnerAcct && levelOf(loserResp) >= BOXING.LEGEND_MIN_LVL) {
+    await ensureWeeklyBulletinSnapshot(client, winnerAcct, 'boxing_wins');
+    await client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [winnerAcct]);
+  }
   const { belt } = await applyBeltResult(client, winF, winnerChar, loseF);
   const champCharId = belt ? winnerChar : (preChampChar || null);
   const champAlive = champCharId

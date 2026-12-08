@@ -5,11 +5,14 @@ import { recordEventResult } from './events.ts';
 import { GameError, bus, ledger, notify, rngLog, bumpMastery, masteryFx, gainRespect } from './game.ts';
 import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
 import { logCarCollect } from './collection.ts';
+import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 const raceCdMs = () => (process.env.RACE_CD_MS != null ? Number(process.env.RACE_CD_MS) : RACES.CD_MS); // TEST-ONLY knob (SEARCH_MS precedent)
-const bumpWheel = (client: PoolClientLike, accountId: DomainValue) => // lifetime race wins (status, survives death — literal +1 is pg-mem-safe)
-  client.query('UPDATE account_persistent SET race_wins = race_wins + 1 WHERE account_id=$1', [accountId]);
+const bumpWheel = async (client: PoolClientLike, accountId: DomainValue) => {
+  await ensureWeeklyBulletinSnapshot(client, accountId, 'race_wins');
+  return client.query('UPDATE account_persistent SET race_wins = race_wins + 1 WHERE account_id=$1', [accountId]);
+};
 const raceable = (h: ActionContext, carId: DomainValue) => {
   const car = h.owned.cars.find((c: DomainValue) => c.id === carId);
   if (!car) throw new GameError('no_car', 'No such car in your garage.');

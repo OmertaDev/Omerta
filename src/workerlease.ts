@@ -20,7 +20,12 @@ function poolLeaseSet(pool: DbPool) {
   return set;
 }
 
-export async function withWorkerJobLease(pool: DbPool, jobName: DomainValue, fn: DomainValue, { onLocked = null, forceAdvisory = false }: DomainValue = {}) {
+export async function withWorkerJobLease(
+  pool: DbPool,
+  jobName: DomainValue,
+  fn: DomainValue,
+  { onLocked = null, forceAdvisory = false, timeoutMs = 0, onTimeout = null }: DomainValue = {},
+) {
   const name = String(jobName || '');
   const local = poolLeaseSet(pool);
   if (local) {
@@ -28,7 +33,25 @@ export async function withWorkerJobLease(pool: DbPool, jobName: DomainValue, fn:
     local.add(name);
   }
   let lockConn: DomainValue = null, acquisitionKnown = false, acquired = false;
+  let released = false;
   const key = workerJobLockKey(name);
+  const cleanup = async (forceDiscard = false) => {
+    if (released) return;
+    released = true;
+    const conn = lockConn;
+    lockConn = null;
+    if (conn) {
+      let discard = forceDiscard || !acquisitionKnown;
+      if (acquired && !forceDiscard) {
+        try { await conn.query('SELECT pg_advisory_unlock($1,$2)', [WORKER_JOB_LOCK_CLASS, key]); }
+        catch { discard = true; }
+      }
+      try { conn.release(discard || undefined); } catch { /* connection already discarded */ }
+    }
+    if (local) local.delete(name);
+  };
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
   try {
     if ((process.env.DATABASE_URL || forceAdvisory) && typeof pool?.connect === 'function') {
       lockConn = await pool.connect();
@@ -36,16 +59,28 @@ export async function withWorkerJobLease(pool: DbPool, jobName: DomainValue, fn:
       acquisitionKnown = true;
       if (!acquired) return onLocked;
     }
-    return await fn();
-  } finally {
-    if (lockConn) {
-      let discard = !acquisitionKnown;
-      if (acquired) {
-        try { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [WORKER_JOB_LOCK_CLASS, key]); }
-        catch { discard = true; }
-      }
-      lockConn.release(discard || undefined);
+    const work = Promise.resolve().then(() => fn({ signal: controller?.signal }));
+    if (Number(timeoutMs) > 0) {
+      // Suppress unhandled rejection if work settles after timeout already rejected.
+      work.catch(() => {});
+      return await Promise.race([
+        work,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller?.abort();
+            void cleanup(true);
+            if (typeof onTimeout === 'function') {
+              try { onTimeout(name, Number(timeoutMs)); } catch { /* ignore observer error */ }
+            }
+            reject(new Error(`worker job '${name}' timed out after ${Number(timeoutMs)}ms`));
+          }, Number(timeoutMs));
+          timer.unref?.();
+        }),
+      ]);
     }
-    if (local) local.delete(name);
+    return await work;
+  } finally {
+    if (timer) clearTimeout(timer);
+    await cleanup(false);
   }
 }

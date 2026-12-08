@@ -31,8 +31,8 @@ const ALLOWED_KINDS = new Set([
   'gym_train', 'hospital_heal', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo',
   'garage_getaway', 'flashpoint_claim', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
   'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'cellblock_work',
-  'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create',
-  'garage_manage', 'empire_growth',
+  'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create', 'crew_accept',
+  'loan_offer', 'garage_manage', 'empire_growth',
 ]);
 const ACTION_ROLES = {
   general: ALLOWED_KINDS,
