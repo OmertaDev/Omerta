@@ -2554,6 +2554,7 @@ export const clueStepOf = (salt: DomainValue, step: DomainValue) => {
 // ═══ SEASONAL LEAGUE MODIFIERS (slate #6 — the PoE league twist). THE ONE DROP THAT TOUCHES
 export const SEASON_LEN = 90;   // 3-month (90-day) seasonal arc — single source of truth across rules, worker, arena, syndicate
 export const SEASON_RICO_WINDOW_START = SEASON_LEN - 7;   // final 7 days of the 90-day season (days 84–90)
+export const MAX_REVIVES_PER_SEASON = 3;   // caps pre-paid revive consumption per 90-day season so permadeath stays credible
 export const SEASON_MODS = [
   { id: 'dead_quiet', name: 'Dead Quiet', blurb: 'The city holds its breath. No twist this season — play it straight.' },
   { id: 'the_crackdown', name: 'The Crackdown', blurb: 'The Bureau is everywhere. Cases build faster; the judges are cheap.',

@@ -244,6 +244,12 @@ export async function buildServer() {
 
   const trustRenderProxy = process.env.TRUST_PROXY === 'on';
   const isRender = process.env.RENDER === 'true';
+  const rawMediaBase = String(process.env.MEDIA_BASE_URL || '').trim().replace(/\/+$/, '');
+  const mediaBaseUrl = /^https:\/\/[^/\s]+(?:\/[^\s]*)?$/.test(rawMediaBase) ? rawMediaBase : null;
+  let mediaOrigin: string | null = null;
+  if (mediaBaseUrl) {
+    try { mediaOrigin = new URL(mediaBaseUrl).origin; } catch { mediaOrigin = null; }
+  }
   const app = Fastify({ logger: fastifyLoggerConfig(), trustProxy: false,
     forceCloseConnections: false });
   app.addContentTypeParser('application/csp-report', { parseAs: 'string', bodyLimit: 8192 }, (_req, body, done) => {
@@ -277,10 +283,12 @@ export async function buildServer() {
         const cspHeader = process.env.CSP_ENFORCE === 'on'
           ? 'Content-Security-Policy'
           : 'Content-Security-Policy-Report-Only';
+        const imgSrc = mediaOrigin ? `img-src 'self' ${mediaOrigin} data: blob:;` : "img-src 'self' data: blob:;";
+        const mediaSrc = mediaOrigin ? `media-src 'self' ${mediaOrigin};` : "media-src 'self';";
         reply.header(cspHeader,
           "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; "
           + "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-          + "img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; "
+          + `${imgSrc} ${mediaSrc} font-src 'self'; connect-src 'self' https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; `
           + "manifest-src 'self'; worker-src 'self' blob:; report-uri /v1/csp-report");
       }
     } else if (ct.startsWith('image/svg')) {
@@ -598,22 +606,46 @@ export async function buildServer() {
       else strategyFiles.set(name, { path, size: stat.size, type: name.endsWith('.webp') ? 'image/webp' : 'application/json; charset=utf-8' });
     } catch { /* The still view remains available while optional atmosphere exports are absent. */ }
   }
+  const safeMediaFile = (file: DomainValue) => /^[A-Za-z0-9._-]+$/.test(String(file || '')) && !String(file).includes('..');
+  const maybeRedirectMedia = (req: DomainValue, reply: DomainValue, file: DomainValue) => {
+    if (!mediaBaseUrl) return null;
+    if (!safeMediaFile(file)) return reply.code(404).send({ error: 'not_found' });
+    const pathname = String(req.url || '').split('?')[0];
+    return reply.code(302)
+      .header('cache-control', 'public, max-age=3600')
+      .header('location', `${mediaBaseUrl}${pathname}`)
+      .send();
+  };
   app.get('/art/grand-strategy/:file', async (req: DomainValue, reply: DomainValue) => {
+    const redirected = maybeRedirectMedia(req, reply, req.params.file);
+    if (redirected) return redirected;
     const key = 'grand-strategy/' + req.params.file;
     if (ART_VIDEOS.has(key)) return sendVideo(key, req, reply);
     const hit = strategyFiles.get(req.params.file);
     if (!hit) return reply.code(404).send({ error: 'not_found' });
     return reply.type(hit.type).header('cache-control', 'no-cache').header('content-length', String(hit.size)).send(createReadStream(hit.path));
   });
-  app.get('/art/grand-strategy/motion/:file', async (req: DomainValue, reply: DomainValue) => sendVideo('grand-strategy/motion/' + req.params.file, req, reply));
+  app.get('/art/grand-strategy/motion/:file', async (req: DomainValue, reply: DomainValue) => {
+    const redirected = maybeRedirectMedia(req, reply, req.params.file);
+    if (redirected) return redirected;
+    return sendVideo('grand-strategy/motion/' + req.params.file, req, reply);
+  });
   app.get('/art/:file', async (req: DomainValue, reply: DomainValue) => {
+    const redirected = maybeRedirectMedia(req, reply, req.params.file);
+    if (redirected) return redirected;
     const hit = ART_FILES.get(req.params.file);
     if (hit) return sendArtFile(hit, req, reply, 'public, max-age=604800, immutable');
     if (ART_VIDEOS.has(req.params.file)) return sendVideo(req.params.file, req, reply);
     return reply.code(404).send({ error: 'not_found' });
   });
-  app.get('/art/hype/:file', async (req: DomainValue, reply: DomainValue) => sendVideo('hype/' + req.params.file, req, reply));
+  app.get('/art/hype/:file', async (req: DomainValue, reply: DomainValue) => {
+    const redirected = maybeRedirectMedia(req, reply, req.params.file);
+    if (redirected) return redirected;
+    return sendVideo('hype/' + req.params.file, req, reply);
+  });
   app.get('/art/nft/:file', async (req: DomainValue, reply: DomainValue) => {
+    const redirected = maybeRedirectMedia(req, reply, req.params.file);
+    if (redirected) return redirected;
     const hit = ART_FILES.get('nft/' + req.params.file);
     if (!hit) return reply.code(404).send({ error: 'not_found' });
     return sendArtFile(hit, req, reply, 'public, max-age=604800');
@@ -657,7 +689,8 @@ export async function buildServer() {
   app.get('/v1/art/motion', async (req: DomainValue, reply: DomainValue) => reply
     .header('cache-control', 'public, max-age=3600')
     .send({ clips: MOTION_KEYS.filter((k: DomainValue) => k.endsWith('.mp4')).map((k: DomainValue) => k.slice(0, -4)),
-            beds: MOTION_KEYS.filter((k: DomainValue) => k.endsWith('.m4a')).map((k: DomainValue) => k.slice(0, -4)) }));
+            beds: MOTION_KEYS.filter((k: DomainValue) => k.endsWith('.m4a')).map((k: DomainValue) => k.slice(0, -4)),
+            ...(mediaBaseUrl ? { mediaBaseUrl } : {}) }));
   // ── ITEM ART: a generated photo per catalog entry when one shipped (public/art/<kind>-<id>.jpg —
   const ART_CATALOGS: DomainValue = { car: CARS, boat: PORT.BOATS, drug: DRUGS, gun: GUNS, vest: VESTS, good: GOODS };
   app.get('/v1/art/:kind/:id', async (req: DomainValue, reply: DomainValue) => {

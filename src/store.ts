@@ -4,7 +4,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import crypto from 'node:crypto';
 import { formatEther, getAddress, keccak256, toBytes } from 'viem';
 import { GameError, notify } from './game.ts';
-import { STORE, PASS, PATRON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf } from './rules.ts';
+import { STORE, PASS, PATRON, MAX_REVIVES_PER_SEASON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf } from './rules.ts';
 import { spendOmr } from './vanity.ts'; // the audited $OMR till — gates the balance, debits in-memory, ledgers the burn
 
 const uid = () => crypto.randomUUID();
@@ -319,7 +319,7 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
 // ── read model: the catalog + your live entitlements ──
 export async function storeBoard(pool: DbPool, accountId: DomainValue) {
   const a = (await pool.query(
-    'SELECT minted, mint_credits, respawn_tokens, patron, pass_until, patron_spent, pass_seasons FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
+    'SELECT minted, mint_credits, respawn_tokens, season_revives_used, patron, pass_until, patron_spent, pass_seasons FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
   const ch = (await pool.query('SELECT wire_until FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
   const now = Date.now();
   const wireMs = ch?.wire_until ? new Date(ch.wire_until).getTime() : 0;
@@ -352,6 +352,7 @@ export async function storeBoard(pool: DbPool, accountId: DomainValue) {
     split: STORE.SPLIT_BPS,
     owned: {
       minted: !!a.minted, mintCredits: Number(a.mint_credits || 0), respawnTokens: Number(a.respawn_tokens || 0),
+      seasonRevivesUsed: Number(a.season_revives_used || 0), seasonRevivesCap: MAX_REVIVES_PER_SEASON,
       patron: !!a.patron,
       patronStanding: { spentEth, tier: tierIdx, tierName: PATRON.TIERS[tierIdx].name, plexDiscountBps: discBps,
         nextTier: nextT ? { name: nextT.name, minEth: nextT.minEth, delta: round6(nextT.minEth - spentEth) } : null },

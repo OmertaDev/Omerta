@@ -793,6 +793,7 @@ const SIGNED = [
   // THE SEASON HAS AN ENDING (strategy package — updated to 90-day / 3-month seasons in Wave 15) —
   // the length + phase boundaries + the reckoning's escalation.
   ['SEASON_LEN', 90],
+  ['MAX_REVIVES_PER_SEASON', 3],
   ['SEASON_PHASES', [
     { id: 'opening', name: 'The Opening', from: 0,
       blurb: 'A fresh three-month season. Positions are cheap and nothing is settled — take ground while it is quiet.' },

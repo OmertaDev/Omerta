@@ -219,7 +219,7 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
           [crypto.randomUUID(), id, 'duel_champion', JSON.stringify({ season: current, elo: Number(ch.duel_elo) })]);
       }
       await client.query('UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, season=$2 WHERE id=$1', [id, current, DUELS.ELO_START]);
-      await client.query('UPDATE account_persistent SET season_sunk=0 WHERE account_id=$1', [ch.account_id]);
+      await client.query('UPDATE account_persistent SET season_sunk=0, season_revives_used=0 WHERE account_id=$1', [ch.account_id]);
       if (legacy > 0)
         await client.query('UPDATE account_persistent SET prestige = prestige + $2 WHERE account_id=$1', [ch.account_id, legacy]);
       await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
@@ -235,6 +235,14 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
     const gs = (await sg.query('SELECT id FROM gangs WHERE season < $1 ORDER BY id FOR UPDATE', [current])).rows;
     for (const { id } of gs)
       await sg.query('UPDATE gangs SET season_tribute=0, season_wars=0, season=$1 WHERE id=$2 AND season < $1', [current, id]);
+    // Reset seasonal revive usage for accounts whose characters all belong to prior seasons (including dead heirs).
+    await sg.query(
+      `UPDATE account_persistent ap
+          SET season_revives_used = 0
+        WHERE ap.season_revives_used > 0
+          AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.account_id = ap.account_id AND c.season >= $1)`,
+      [current],
+    );
     if (rows.length > 0 || gs.length > 0) {
       await applySeasonDecompression(sg, current);
     }

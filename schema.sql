@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS account_persistent (
   minted BOOLEAN NOT NULL DEFAULT false,
   mint_credits INT NOT NULL DEFAULT 0,
   respawn_tokens INT NOT NULL DEFAULT 0,
+  season_revives_used INT NOT NULL DEFAULT 0,
   -- unspent paid stat RE-ROLLS (0.01 ETH each on-chain → RerollFeePaid → the watcher credits one);
   -- spent via POST /v1/character/reroll to re-roll the living character's (total-conserved) build.
   reroll_credits INT NOT NULL DEFAULT 0,
@@ -5102,6 +5103,7 @@ CREATE TABLE IF NOT EXISTS character_tactical_state (
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_until TIMESTAMPTZ;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_crime TEXT;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_pot INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS season_revives_used INT NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS collateral_loan_requests (
   id TEXT PRIMARY KEY,

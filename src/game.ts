@@ -15,7 +15,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          gunsValue, fleetValue, racketsValue, hitmanRankOf, sealOf, SKILLS, skillOf, UNDERWORLD, leadTaskOf, ONBOARD_TASKS,
          crewWageOwed, crewRehireDebt, crewCold, LAW, rapStageOf, bribeCostOf, retainerActive, witproActive,
          cityHourOf, cityLawEventOf, estateTierOf, foundationOf, campaignOf, honorTierOf,
-         SOLDIERS, soldierFxOf, CLUES, clueStepOf, rollClueTier, kingpinRankOf, tycoonRankOf, racketIncomeLeveled, empireTitles, launderRankOf, frontTitles, statesmanRankOf, seasonModOf, PACING,
+         SOLDIERS, soldierFxOf, CLUES, clueStepOf, rollClueTier, kingpinRankOf, tycoonRankOf, racketIncomeLeveled, empireTitles, launderRankOf, frontTitles, statesmanRankOf, seasonModOf, MAX_REVIVES_PER_SEASON, PACING,
          ACTIVITY, carCollateralValue, carOf, MASTERY, masteryLvlOf, masteryRankOf, masteryXpFor, pathFx, pathXpMult,
          REGIMEN, disciplineLvlOf, energyCapOf, nerveCapOf, BUSINESSES, WIRE, RIVALS, CORNER, cornerTasksOf,
          KITCHENS, labModuleCost, recyclesToDesk, DESK_RECYCLE_REASON, isMade, madeSeconds,
@@ -1085,7 +1085,7 @@ export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: Do
 export const ACCOUNT_PERSIST_COLUMNS = [
   ['omr'], ['staked'], ['rewards'], ['prestige'], ['deaths'],
   ['recruits'], ['checkins_lifetime'], ['checkin_day', 0], ['checkin_streak', 0], ['ref_paid'], ['onboard'], ['wallet_address'],
-  ['minted', false], ['mint_credits', 0], ['respawn_tokens', 0], ['hitman_rep', 0], ['kills', 0],
+  ['minted', false], ['mint_credits', 0], ['respawn_tokens', 0], ['season_revives_used', 0], ['hitman_rep', 0], ['kills', 0],
   ['unbonding', 0], ['unbond_at', null], ['rat', false],
 ];
 export const CHARACTER_PERSIST_COLUMNS = [
@@ -1586,7 +1586,9 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     estate: owned.estate ? { name: owned.estate.name || null, tier: Number(owned.estate.tier || 0),
       tierName: estateTierOf(Number(owned.estate.tier || 0))?.name || null } : null,
     wallet: acct.wallet_address || null,
-    minted: !!acct.minted, respawnTokens: Number(acct.respawn_tokens || 0), mintCredits: Number(acct.mint_credits || 0),
+    minted: !!acct.minted, respawnTokens: Number(acct.respawn_tokens || 0),
+    seasonRevivesUsed: Number(acct.season_revives_used || 0), seasonRevivesCap: MAX_REVIVES_PER_SEASON,
+    mintCredits: Number(acct.mint_credits || 0),
     hitmanRep: Number(acct.hitman_rep || 0), kills: Number(acct.kills || 0), seasonKills: Number(ch.season_kills || 0),
     hitmanTitle: hitmanRankOf(Number(acct.hitman_rep || 0)).title,
     onboard: typeof acct.onboard === 'string' ? JSON.parse(acct.onboard || '{}') : (acct.onboard || {}),
