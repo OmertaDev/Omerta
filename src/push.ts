@@ -3,6 +3,7 @@ import type { DbPool, DomainRow, DomainValue } from './types.ts';
 import dns from 'node:dns/promises';
 import webpush from 'web-push';
 import { GameError } from './game.ts';
+import { businessOf, heistJobOf, primeTimeOf } from './rules.ts';
 import { uid } from './social/shared.ts';
 
 export function isPrivateAddr(ip: DomainValue) {
@@ -145,10 +146,14 @@ function digest(claimed: DomainValue) {
   return { title: `${claimed.length} things need you`, body: `${shown}${more}. Open OMERTÀ.` };
 }
 
-export async function enqueueMaturedPullNotifications(pool: DbPool) {
+export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowMs?: number } = {}) {
   const subs = (await pool.query('SELECT DISTINCT account_id FROM push_subscriptions')).rows;
   if (!subs.length) return 0;
   let inserted = 0;
+  const nowMs = Number(opts?.nowMs || Date.now());
+  const nowDate = new Date(nowMs);
+  const utcHour = nowDate.getUTCHours();
+  const today = Math.floor(nowMs / 86400000);
 
   const readyBatches = (await pool.query(
     `SELECT b.id AS item_id, b.drug_id, c.id AS character_id
@@ -214,6 +219,119 @@ export async function enqueueMaturedPullNotifications(pool: DbPool) {
       [uid(), r.character_id, 'boat_arrived', JSON.stringify({ boatId: r.item_id, boat: r.kind, route: r.run_route })],
     );
     inserted++;
+  }
+
+  // 4) 24-hour capped business registers (`till_capped`)
+  const cappedFronts = (await pool.query(
+    `SELECT b.id AS item_id, b.kind, floor(extract(epoch from b.last_collect_at))::bigint AS epoch_s, c.id AS character_id
+       FROM businesses b
+       JOIN characters c ON c.id = b.character_id AND c.alive
+       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+      WHERE b.last_collect_at <= $1::timestamptz - interval '24 hours'
+      LIMIT 100`,
+    [nowDate.toISOString()],
+  )).rows;
+  for (const r of cappedFronts) {
+    const dedupeKey = `${r.item_id}:${r.epoch_s}`;
+    const exists = (await pool.query(
+      "SELECT 1 FROM notifications WHERE character_id = $1 AND type = 'till_capped' AND payload LIKE $2 LIMIT 1",
+      [r.character_id, `%${dedupeKey}%`],
+    )).rows.length > 0;
+    if (exists) continue;
+    const bizName = businessOf(r.kind)?.name || r.kind;
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'till_capped', JSON.stringify({ key: dedupeKey, businessId: r.item_id, kind: bizName })],
+    );
+    inserted++;
+  }
+
+  // 5) Full crew heist rosters (`heist_ready`)
+  const planningHeists = (await pool.query(
+    `SELECT h.id AS heist_id, h.job, c.id AS character_id, COUNT(m.character_id)::int AS seat_count
+       FROM crew_heists h
+       JOIN characters c ON c.id = h.leader_character AND c.alive
+       JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = c.account_id
+       LEFT JOIN crew_heist_members m ON m.heist_id = h.id
+      WHERE h.status = 'planning'
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'heist_ready'
+             AND n.payload LIKE '%' || h.id || '%'
+        )
+      GROUP BY h.id, h.job, c.id
+      LIMIT 100`,
+  )).rows;
+  for (const r of planningHeists) {
+    const jobSpec = heistJobOf(r.job);
+    const needed = Array.isArray(jobSpec?.roles) && jobSpec.roles.length > 0 ? jobSpec.roles.length : 3;
+    if (Number(r.seat_count || 0) < needed) continue;
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'heist_ready', JSON.stringify({ heistId: r.heist_id, job: jobSpec?.name || r.job })],
+    );
+    inserted++;
+  }
+
+  // 6) Expiring multi-day login streaks in the final 4 hours of the UTC day (`streak_at_risk`)
+  if (utcHour >= 20) {
+    const streakKey = `streak:${today}`;
+    const atRisk = (await pool.query(
+      `SELECT c.id AS character_id, ap.login_streak
+         FROM account_persistent ap
+         JOIN characters c ON c.account_id = ap.account_id AND c.alive
+         JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = ap.account_id
+        WHERE NOT COALESCE(ap.agent_flag, false)
+          AND NOT COALESCE(ap.npc_flag, false)
+          AND ap.login_day = $1
+          AND ap.login_streak >= 2
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.character_id = c.id
+               AND n.type = 'streak_at_risk'
+               AND n.payload LIKE $2
+          )
+        LIMIT 100`,
+      [today - 1, `%${streakKey}%`],
+    )).rows;
+    for (const r of atRisk) {
+      await pool.query(
+        'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+        [uid(), r.character_id, 'streak_at_risk', JSON.stringify({ key: streakKey, streak: Number(r.login_streak) })],
+      );
+      inserted++;
+    }
+  }
+
+  // 7) Live Prime Time opening hour (`prime_time`)
+  const pt = primeTimeOf(today);
+  if (pt && utcHour === pt.hour) {
+    const ptKey = `pt:${today}`;
+    const ptLabel = `Prime Time (${String(pt.mechanic || 'the rally').replace(/_/g, ' ')})`;
+    const ptSubs = (await pool.query(
+      `SELECT c.id AS character_id
+         FROM account_persistent ap
+         JOIN characters c ON c.account_id = ap.account_id AND c.alive
+         JOIN (SELECT DISTINCT account_id FROM push_subscriptions) ps ON ps.account_id = ap.account_id
+        WHERE NOT COALESCE(ap.agent_flag, false)
+          AND NOT COALESCE(ap.npc_flag, false)
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.character_id = c.id
+               AND n.type = 'prime_time'
+               AND n.payload LIKE $1
+          )
+        LIMIT 100`,
+      [`%${ptKey}%`],
+    )).rows;
+    for (const r of ptSubs) {
+      await pool.query(
+        'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+        [uid(), r.character_id, 'prime_time', JSON.stringify({ key: ptKey, day: today, label: ptLabel })],
+      );
+      inserted++;
+    }
   }
 
   return inserted;

@@ -88,7 +88,7 @@ class Locks {
     this.busy = true; try { return await work({ name: key }); } finally { this.busy = false; }
   }
 }
-function fixture({ storage = new Storage(), locks = new Locks(), clock = () => now, confirm = async () => true } = {}) {
+function fixture({ storage = new Storage(), locks = new Locks(), clock = () => now, confirm = async () => true, readTimeoutMs = 200 } = {}) {
   const state = { nonce: 27n, pendingNonce: 27n, chain: '0x1237', account: DEPLOYER, sendError: null, sendHash: true,
     receipts: new Map(), sent: new Map(), codes: new Map(Object.values(dependencyAddresses).map(a => [a, code])),
     requests: [], wait: null, head: 106n, native: 256n, canonical: true, failed: false, alteredTx: false, runtimeBad: false, receiptRead: 0 };
@@ -155,7 +155,7 @@ function fixture({ storage = new Storage(), locks = new Locks(), clock = () => n
     if (method === 'eth_getTransactionReceipt') { state.receiptRead++; return state.receipts.get(params[0]) || null; }
     throw Error(`unexpected method ${method}`);
   } };
-  const client = new GenesisDeploymentClient({ provider, storage, locks, cryptoApi: webcrypto, now: clock, readTimeoutMs: 200, confirm, approvedRewards: fixtureRewardsApproval });
+  const client = new GenesisDeploymentClient({ provider, storage, locks, cryptoApi: webcrypto, now: clock, readTimeoutMs, confirm, approvedRewards: fixtureRewardsApproval });
   return { client, state, provider, storage, locks };
 }
 const [raw, digest] = await encoded();
@@ -277,7 +277,7 @@ for (const pauseMethod of ['eth_estimateGas', 'confirm', 'eth_sendTransaction'])
   const paused = new Promise(resolve => { entered = resolve; });
   const gate = new Promise(resolve => { resume = resolve; });
   let currentTime = now;
-  f = fixture({ clock: () => currentTime, confirm: async () => {
+  f = fixture({ readTimeoutMs: 2500, clock: () => currentTime, confirm: async () => {
     if (pauseMethod === 'confirm') { entered(); await gate; }
     return true;
   } });

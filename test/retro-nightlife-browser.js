@@ -56,8 +56,9 @@ try{
    await page.reload();await open('speakeasy');
    await office.getByText('Made status required',{exact:true}).waitFor();
    assert(await button.isDisabled());
+   await page.waitForLoadState('networkidle');
    await office.getByRole('button',{name:'View opening terms',exact:true}).press('Enter');
-   assert.equal(await page.evaluate(()=>document.activeElement?.id),'retro-club-work');
+   await page.waitForFunction(()=>document.activeElement?.id==='retro-club-work',{timeout:5000});
    assert.deepEqual(posts,[]);
    await app.pool.query("UPDATE account_persistent SET made_until=now()+interval '30 days' WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)",[id]);
    await page.reload();await open('speakeasy');

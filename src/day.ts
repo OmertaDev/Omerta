@@ -17,11 +17,74 @@ import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 
 export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
-  const streak = await streakBoard(ch, client);
-  const daily = await getDaily(client, ch.id);
-  const hustle = await hustleBoard(ch, client);
-  const corner = await cornerBoard(ch, client);
-  const regimen = await regimenBoard(ch, client, h);
+  let streak: DomainValue;
+  let daily: DomainValue;
+  let hustle: DomainValue;
+  let corner: DomainValue;
+  let regimen: DomainValue;
+  let activeHunts = 0;
+  let dueDebt: DomainValue = null;
+  let bizRows: DomainValue[] = [];
+  let readyBatches = 0;
+  let arrivedConvoy: DomainValue = null;
+  let unclaimedIntel = 0;
+
+  const qSearches = () => client.query('SELECT COUNT(*) n FROM searches WHERE target=$1', [ch.id]);
+  const qDebt = () => client.query(
+    "SELECT id, principal, rate, lender_character, due_at FROM loans WHERE borrower_character=$1 AND status='active' ORDER BY due_at ASC LIMIT 1",
+    [ch.id],
+  );
+  const qBiz = () => client.query(
+    'SELECT kind, tier, spec, scrutiny, scrutiny_at, last_collect_at, torched_until, launder_at, upkeep_at FROM businesses WHERE character_id=$1',
+    [ch.id],
+  );
+  const qBatches = () => client.query(
+    'SELECT COUNT(*) n FROM batches WHERE character_id=$1 AND done_at <= now()',
+    [ch.id],
+  );
+  const qConvoy = () => client.query(
+    "SELECT id, destination FROM convoys WHERE owner_character=$1 AND status='transit' AND arrives_at <= now() LIMIT 1",
+    [ch.id],
+  );
+
+  if (h?.readOnly) {
+    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes] = await Promise.all([
+      streakBoard(ch, client),
+      getDaily(client, ch.id),
+      hustleBoard(ch, client),
+      cornerBoard(ch, client),
+      regimenBoard(ch, client, h),
+      qSearches(),
+      qDebt(),
+      qBiz(),
+      qBatches(),
+      qConvoy(),
+      unclaimedCityIntelCountOf(client, ch.account_id, ch),
+    ]);
+    streak = sRes;
+    daily = dRes;
+    hustle = hRes;
+    corner = cRes;
+    regimen = rRes;
+    activeHunts = Number(srRes.rows[0]?.n || 0);
+    dueDebt = dbRes.rows[0];
+    bizRows = bzRes.rows;
+    readyBatches = Number(btRes.rows[0]?.n || 0);
+    arrivedConvoy = cvRes.rows[0];
+    unclaimedIntel = uiRes;
+  } else {
+    streak = await streakBoard(ch, client);
+    daily = await getDaily(client, ch.id);
+    hustle = await hustleBoard(ch, client);
+    corner = await cornerBoard(ch, client);
+    regimen = await regimenBoard(ch, client, h);
+    activeHunts = Number((await qSearches()).rows[0]?.n || 0);
+    dueDebt = (await qDebt()).rows[0];
+    bizRows = (await qBiz()).rows;
+    readyBatches = Number((await qBatches()).rows[0]?.n || 0);
+    arrivedConvoy = (await qConvoy()).rows[0];
+    unclaimedIntel = await unclaimedCityIntelCountOf(client, ch.account_id, ch);
+  }
   const items: DomainValue[] = [];
 
   items.push({ id: 'streak', label: 'Daily streak', tab: 'start',
@@ -63,9 +126,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   // Wave 7 — Unified 1-Click Operations & Alerts Triage strip on /v1/home & /v1/day.
   const alerts: DomainValue[] = [];
   const nowMs = Date.now();
-  const activeHunts = Number((await client.query(
-    'SELECT COUNT(*) n FROM searches WHERE target=$1', [ch.id],
-  )).rows[0]?.n || 0);
   if (activeHunts > 0) {
     alerts.push({
       id: 'manhunt', severity: 'critical', icon: '🎯',
@@ -86,10 +146,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       cta: 'Lay Low / Bribe', tab: 'law',
     });
   }
-  const dueDebt = (await client.query(
-    "SELECT id, principal, rate, lender_character, due_at FROM loans WHERE borrower_character=$1 AND status='active' ORDER BY due_at ASC LIMIT 1",
-    [ch.id],
-  )).rows[0];
   if (dueDebt && new Date(dueDebt.due_at).getTime() - nowMs < 12 * 3600 * 1000) {
     alerts.push({
       id: 'debt', severity: 'critical', icon: '💸',
@@ -100,10 +156,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         : { actionMethod: 'POST', actionPath: `/v1/loans/${dueDebt.id}/repay`, actionBody: {} }),
     });
   }
-  const bizRows = (await client.query(
-    'SELECT kind, tier, spec, scrutiny, scrutiny_at, last_collect_at, torched_until, launder_at, upkeep_at FROM businesses WHERE character_id=$1',
-    [ch.id],
-  )).rows;
   if (bizRows.length > 0) {
     const coldN = bizRows.filter((b: DomainValue) => isCold(b, nowMs)).length;
     const torchedN = bizRows.filter((b: DomainValue) => isTorched(b, nowMs)).length;
@@ -131,9 +183,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       }
     }
   }
-  const readyBatches = Number((await client.query(
-    'SELECT COUNT(*) n FROM batches WHERE character_id=$1 AND done_at <= now()', [ch.id],
-  )).rows[0]?.n || 0);
   if (readyBatches > 0) {
     alerts.push({
       id: 'kitchen_ready', severity: 'ready', icon: '🧪',
@@ -141,10 +190,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       cta: 'Collect Lab', tab: 'kitchen', actionMethod: 'POST', actionPath: '/v1/kitchen/collect', actionBody: {},
     });
   }
-  const arrivedConvoy = (await client.query(
-    "SELECT id, destination FROM convoys WHERE owner_character=$1 AND status='transit' AND arrives_at <= now() LIMIT 1",
-    [ch.id],
-  )).rows[0];
   if (arrivedConvoy) {
     alerts.push({
       id: 'convoy_arrived', severity: 'ready', icon: '🚚',
@@ -155,7 +200,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         : {}),
     });
   }
-  const unclaimedIntel = await unclaimedCityIntelCountOf(client, ch.account_id, ch);
   if (unclaimedIntel > 0) {
     alerts.push({
       id: 'city_intel', severity: 'ready', icon: '🕵️',
