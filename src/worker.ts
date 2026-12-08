@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
 import { testOnlyLeaks } from './preflight.ts';
+import { reportUnhandledError } from './observability.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
 import { levelOf, dayOf, seasonIdxOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.ts';
 import { ledger } from './game.ts';
@@ -259,7 +260,11 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const safe = async (label: DomainValue, fnRaw: DomainValue, opts?: DomainValue) => {
     currentJob = label;
     const fn = () => runTimedWorkerJob(label, () => withWorkerJobLease(pool, label, fnRaw, opts));
-    try { return await fn(); } catch (e: DomainValue) { console.error(`worker: ${label} failed`, e); return null; }
+    try { return await fn(); } catch (e: DomainValue) {
+      console.error(`worker: ${label} failed`, e);
+      void reportUnhandledError(e, { service: 'omerta-worker', surface: 'worker', job: String(label) });
+      return null;
+    }
     finally { currentJob = null; }
   };
   let dbDownTicks = 0;

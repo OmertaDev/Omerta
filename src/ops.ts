@@ -6,6 +6,7 @@ import { seededToday } from './population.ts';
 import { archiverHealth } from './dbhealth.ts';
 import { socialProviders } from './verify.ts';
 import { socialRewardsLive } from './growth.ts';
+import { cspViolationSummary, observabilityStatus } from './observability.ts';
 
 const num = (v: DomainValue) => Number(v || 0);
 const safeParse = (p: DomainValue) => { try { return typeof p === 'string' ? JSON.parse(p) : (p || {}); } catch { return {}; } };
@@ -174,7 +175,12 @@ export function integrationsStatus() {
       why: 'Mobile wallet linking for on-chain $OMR extraction (mainnet-gated — lower priority until the chain is live).',
       needs: ['WALLETCONNECT_PROJECT_ID'],
       steps: 'Grab a free public project id from dashboard.reown.com, set WALLETCONNECT_PROJECT_ID (public/client-embedded by design).' },
-  ], capacity: capacityPosture() };
+    { id: 'error_telemetry', name: 'Sentry / Ops 5xx error reporting', kind: 'ops',
+      live: has('SENTRY_DSN') || has('OPS_ERROR_WEBHOOK_URL'),
+      why: 'Captures unhandled API 5xx exceptions and worker job crashes with request IDs and redacted headers.',
+      needs: ['SENTRY_DSN (optional)', 'OPS_ERROR_WEBHOOK_URL (optional)'],
+      steps: 'Set SENTRY_DSN and/or OPS_ERROR_WEBHOOK_URL in the shared omerta-secrets group.' },
+  ], capacity: capacityPosture(), observability: observabilityStatus(), csp: cspViolationSummary() };
 }
 
 // ── CAPACITY POSTURE — the one deploy setting that fails as an OUTAGE rather than as a slowdown ──

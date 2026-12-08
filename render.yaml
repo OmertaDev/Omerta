@@ -145,6 +145,15 @@ envVarGroups:
                                  # opt-in lapsed-player city digests (src/dispatch.ts). Requires LEGAL_POSTAL_ADDRESS.
       - key: REFERRAL_PRECHAIN_MODE
         value: "on"              # Pre-chain referral mode: verified non-guest / wallet-linked recruits qualify at L8 + 40 jobs + 3 check-ins + $25k NW without waiting for dormant on-chain minting.
+      # ── OBSERVABILITY, CSP ENFORCEMENT & MULTI-REPLICA REDIS (optional; dormant until set) ──
+      - key: SENTRY_DSN
+        sync: false              # Optional Sentry DSN for unhandled API 5xx & worker crash envelopes.
+      - key: OPS_ERROR_WEBHOOK_URL
+        sync: false              # Optional Discord/Slack webhook for real-time rate-limited 5xx crash alerts.
+      - key: REDIS_URL
+        sync: false              # Required only before scaling omerta-api above 1 instance (shared atomic rate limits).
+      - key: CSP_ENFORCE
+        value: "off"             # Flip to "on" once /v1/csp-report shows zero unexpected browser violations.
 
 services:
   # 1) the game server — serves the website (/), the admin dashboard (/admin), the wiki (/wiki), and the API

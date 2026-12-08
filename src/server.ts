@@ -46,13 +46,7 @@ import { legalPage } from './legal.ts';
 import { enhancePage, canonicalOrigin, siteRobots, siteSitemap } from './site-seo.ts';
 import { registerSiteAnalytics } from './site-analytics.ts';
 import { prepareClientShell } from './client-shell.ts';
-import * as Discovery from './discovery.ts';
-import * as Mentor from './mentor.ts';
 import * as Streak from './streak.ts';
-import * as Circle from './circle.ts';
-import * as Collision from './collision.ts';
-import * as Explore from './explore.ts';
-import * as Prime from './primetime.ts';
 import * as CityMap from './citymap.ts';
 import * as Day from './day.ts';
 import * as Payroll from './payroll.ts';
@@ -61,11 +55,8 @@ import * as Home from './home.ts';
 import * as Block from './streets.ts';
 import * as Citywide from './citywide.ts';
 import * as Drop from './drop.ts';
-import * as Vouch from './vouch.ts';
 import * as Push from './push.ts';
 import * as Dispatch from './dispatch.ts';
-import { cityEventBoard, resultsBoard } from './events.ts';
-import { fairnessBoard } from './fairness.ts';
 import * as A from './auth.ts';
 import * as Chain from './chain.ts';
 import { characterCheckout, characterClaim, characterReadiness } from './identity-checkout.ts';
@@ -143,6 +134,12 @@ import { register as registerContent } from './routes/content.ts';
 import { register as registerCommands } from './routes/commands.ts';
 import { register as registerWorldGraph, WORLD_GRAPH_CAPABILITIES } from './routes/worldgraph.ts';
 import { register as registerGateway } from './routes/gateway.ts';
+import { register as registerWire } from './routes/wire.ts';
+import { register as registerMarket } from './routes/market.ts';
+import { register as registerAlerts } from './routes/alerts.ts';
+import { register as registerSocialHub } from './routes/social-hub.ts';
+import { fastifyLoggerConfig, reportUnhandledError, recordCspViolation } from './observability.ts';
+import { emailAuthStartBodySchema, emailAuthVerifyBodySchema, broadcastSharedBodySchema, screensBodySchema } from './schemas.ts';
 import * as Phone from './phone.ts';
 import * as Mega from './megaproject.ts';
 import { CRIME_MINIGAME_MIN_LEVEL, crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
@@ -152,7 +149,6 @@ import * as Clues from './clues.ts';
 import * as Estate from './estate.ts';
 import { nftBoard, upgradeRarity } from './nft.ts';
 import * as Auction from './auction.ts';
-import * as Wire from './wire.ts';
 import * as Store from './store.ts';
 import * as Pass from './pass.ts';
 import * as Landmarks from './landmarks.ts';
@@ -248,8 +244,11 @@ export async function buildServer() {
 
   const trustRenderProxy = process.env.TRUST_PROXY === 'on';
   const isRender = process.env.RENDER === 'true';
-  const app = Fastify({ logger: false, trustProxy: false,
+  const app = Fastify({ logger: fastifyLoggerConfig(), trustProxy: false,
     forceCloseConnections: false });
+  app.addContentTypeParser('application/csp-report', { parseAs: 'string', bodyLimit: 8192 }, (_req, body, done) => {
+    try { done(null, JSON.parse(String(body || '{}'))); } catch { done(null, {}); }
+  });
   app.decorateRequest('clientIp', null);
   app.decorateRequest('clientIpAuthority', null);
   app.addHook('onRequest', async (req: DomainValue) => {
@@ -274,13 +273,20 @@ export async function buildServer() {
     if (ct.startsWith('text/html')) {
       if (!reply.getHeader('x-frame-options')) reply.header('X-Frame-Options', 'DENY');
       if (!reply.getHeader('referrer-policy')) reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-      if (!reply.getHeader('content-security-policy')) reply.header('Content-Security-Policy-Report-Only',
-        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; "
-        + "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        + "img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; "
-        + "manifest-src 'self'; worker-src 'self' blob:");
+      if (!reply.getHeader('content-security-policy')) {
+        const cspHeader = process.env.CSP_ENFORCE === 'on'
+          ? 'Content-Security-Policy'
+          : 'Content-Security-Policy-Report-Only';
+        reply.header(cspHeader,
+          "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; "
+          + "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+          + "img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; "
+          + "manifest-src 'self'; worker-src 'self' blob:; report-uri /v1/csp-report");
+      }
     } else if (ct.startsWith('image/svg')) {
       reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    } else if (ct.startsWith('application/json') && !reply.getHeader('content-security-policy')) {
+      reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     }
   });
 
@@ -845,6 +851,14 @@ export async function buildServer() {
     if (retry !== err && retry instanceof G.GameError)
       return reply.code(400).send({ error: retry.code, message: retry.message });
     req.log?.error?.(err); console.error(`[500] ${req.method} ${req.url}`, err);
+    void reportUnhandledError(err, {
+      service: 'omerta-api',
+      surface: 'http',
+      method: req.method,
+      url: req.url,
+      reqId: req.reqId,
+      statusCode: 500,
+    });
     return reply.code(500).send({ error: 'internal' });
   });
   const elLoopDelay = monitorEventLoopDelay({ resolution: 20 });
@@ -1351,7 +1365,11 @@ export async function buildServer() {
     reply.header('Cache-Control', 'no-store').header('Set-Cookie', accessCookie(res.accountId, res.tokenVersion));
     return { ok: true, token, agent: res.agent, nextRecoveryCode: res.nextRecoveryCode };
   });
-  app.post('/v1/auth/email/start', async (req: DomainValue) => {
+  app.post('/v1/csp-report', { bodyLimit: 8192 }, async (req: DomainValue, reply: DomainValue) => {
+    recordCspViolation(req.body || {});
+    return reply.code(204).send();
+  });
+  app.post('/v1/auth/email/start', { schema: { body: emailAuthStartBodySchema } }, async (req: DomainValue) => {
     let accountId: DomainValue = null;
     try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = cross-device login */ }
     if (accountId) {
@@ -1365,7 +1383,7 @@ export async function buildServer() {
       inviteCode: req.body?.inviteCode,
     });
   });
-  app.post('/v1/auth/email/verify', async (req: DomainValue, reply: DomainValue) => {
+  app.post('/v1/auth/email/verify', { schema: { body: emailAuthVerifyBodySchema } }, async (req: DomainValue, reply: DomainValue) => {
     const res = await A.verifyEmailAuth(pool, {
       email: req.body?.email,
       code: req.body?.code,
@@ -1515,12 +1533,12 @@ export async function buildServer() {
   app.post('/v1/streets/second-wind', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.claimSecondWind(ch, client, h)));
   // Older clients can acknowledge shares without recording marketing analytics.
-  app.post('/v1/broadcast/shared', { preHandler: auth }, async (req: DomainValue) => {
+  app.post('/v1/broadcast/shared', { preHandler: auth, schema: { body: broadcastSharedBodySchema } }, async (req: DomainValue) => {
     if (req.body?.kind && !['dossier', 'win', 'wanted', 'whacked'].includes(req.body.kind))
       throw new G.GameError('bad_share', 'Unknown share kind.');
     return { ok: true };
   });
-  app.post('/v1/screens', { preHandler: auth }, async (req: DomainValue) => {
+  app.post('/v1/screens', { preHandler: auth, schema: { body: screensBodySchema } }, async (req: DomainValue) => {
     const raw = Array.isArray(req.body?.screens) ? req.body.screens : [];
     const seen = new Set<DomainValue>();
     for (const s of raw) {
@@ -2373,49 +2391,8 @@ export async function buildServer() {
       secret: req.body?.secret,
     }));
 
-  app.get('/v1/wire', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.wireBoard(ch, client, h)));
-  app.post('/v1/wire/tap/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.placeTap(ch, req.params.targetId, client, h, { currency: req.body?.currency })));
-  app.post('/v1/wire/sweep', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.sweepBugs(ch, client, h, { currency: req.body?.currency })));
-  app.post('/v1/wire/subscribe', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.subscribeWire(ch, req.body?.tier, client, h)));
-  app.post('/v1/wire/watch/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.enrollWatch(ch, req.params.targetId, client, h)));
-  app.delete('/v1/wire/watch/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.cancelWatch(ch, req.params.targetId, client, h)));
-  app.post('/v1/wire/trace', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.traceBugs(ch, client, h)));
-  app.post('/v1/wire/dossier/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.pullDossier(ch, req.params.targetId, client, h)));
-  app.post('/v1/wire/disinfo', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.plantDisinfo(ch, client, h)));
-  app.post('/v1/wire/informant/:targetId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Wire.recruitInformant(ch, req.params.targetId, client, h)));
-  app.post('/v1/wire/rig', { preHandler: auth }, async (req: DomainValue) =>
-    Wire.craftWireBypassRig(pool, req.user.sub, req.headers['idempotency-key']));
-
-  app.get('/v1/market', async () => Market.marketBoard(pool));
-  app.post('/v1/market', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.listItem(ch, {
-      kind: req.body?.kind, carId: req.body?.carId, boatId: req.body?.boatId, gunId: req.body?.gunId,
-      minBid: req.body?.minBid, reserve: req.body?.reserve,
-      goodId: req.body?.goodId, drugId: req.body?.drugId,
-      qty: req.body?.qty, price: req.body?.price, buyNow: req.body?.buyNow, hours: req.body?.hours,
-    }, client, h)));
-  app.post('/v1/market/:id/bid', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.bidListing(ch, req.params.id, req.body?.amount, client, h)));
-  app.post('/v1/market/:id/buy', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.buyListing(ch, req.params.id, req.body?.qty, client, h)));
-  app.post('/v1/market/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.cancelListing(ch, req.params.id, client, h)));
-  app.post('/v1/market/order', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.postOrder(ch, req.body || {}, client, h)));
-  app.post('/v1/market/:id/fill', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.fillOrder(ch, req.params.id, req.body?.qty, client, h)));
-  app.post('/v1/market/:id/claim', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.claimOrder(ch, req.params.id, client, h)));
+  registerWire(app, { pool, auth });
+  registerMarket(app, { pool, auth });
 
   app.get('/v1/convoys', { preHandler: auth }, async (req: DomainValue) => {
     const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
@@ -3461,92 +3438,8 @@ export async function buildServer() {
   app.post('/v1/crew/sap/:districtId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.sapHegemonTurf(ch, req.params.districtId, client, h)));
 
-  // ── THE ROLODEX (omerta-discovery-design.md) — player discovery: humans near your level + a
-  app.get('/v1/discovery', { preHandler: auth }, async (req: DomainValue) => {
-    const q = req.query || {};
-    const filters = { district: q.district || null, nofam: q.nofam === '1' || q.nofam === 'true', online: q.online === '1' || q.online === 'true' };
-    return G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Discovery.discoveryBoard(ch, client, cluster.onlineIds(), filters));
-  });
-  app.post('/v1/discovery/lfg', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Discovery.setLfg(ch, req.body?.on, client, h)));
-
-  app.get('/v1/events', async () => cityEventBoard(pool));
-  app.get('/v1/results', async () => ({ results: await resultsBoard(pool) }));
-  // ── THE FAIR DRAW (NetNet rec F) — commit/reveal over the daily Numbers draw. Keyless BY DESIGN:
-  app.get('/v1/fairness', async () => fairnessBoard(pool));
-  // ── THE MENTOR (MOVE 1) — the positive first interaction. ──
-  app.get('/v1/mentor', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Mentor.mentorBoard(ch, client)));
-  app.post('/v1/mentor/seeking', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.seekMentor(ch, req.body?.on, client, h)));
-  app.post('/v1/mentor/offer/:characterId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.offerMentor(ch, req.params.characterId, client, h)));
-  app.post('/v1/mentor/accept/:mentorCharId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.acceptMentor(ch, req.params.mentorCharId, client, h)));
-  app.post('/v1/mentor/claim', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.claimMentor(ch, client, h)));
-  app.post('/v1/mentor/gift/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withTwoCharacters(pool, req.user.sub, req.params.protegeCharId, (ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) => Mentor.mentorGift(ch, protege, client, h), { requireKnown: true }));
-  app.get('/v1/leaderboard/mentors', { preHandler: auth }, async () => Mentor.mentorLeaderboard(pool));
-
-  app.get('/v1/streak', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Streak.streakBoard(ch, client)));
-  app.post('/v1/streak/claim', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Streak.claimStreak(ch, client, h)));
-  app.get('/v1/leaderboard/streak', { preHandler: auth }, async () => Streak.streakLeaderboard(pool));
-  app.get('/v1/circle', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Circle.circleBoard(client, ch, cluster.onlineIds())));
-  app.get('/v1/live', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Collision.collisionBoard(client, ch, cluster.onlineIds())));
-  // ── DEEP CITY — one canonical, presently actionable unvisited system, or an honest null. Home
-  app.get('/v1/explore', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Explore.exploreBoard(client, ch, h.acct, h.owned, { onlineAccounts: cluster.onlineAccounts() })));
-  app.get('/v1/primetime', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.primeTimeBoard(client, ch, h)));
-  app.post('/v1/primetime/answer', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.answerCall(ch, client, h)));
-  app.post('/v1/primetime/round', { preHandler: auth }, async (req: DomainValue) =>   // HAPPY HOUR — buy a round (repeatable)
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.buyRound(ch, client, h)));
-  app.post('/v1/primetime/siege', { preHandler: auth }, async (req: DomainValue) =>   // THE SIEGE — land your strike on the shared target
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.joinSiege(ch, client, h)));
-  app.get('/v1/vouches', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Vouch.vouchBoard(client, ch)));
-  app.post('/v1/vouch/:characterId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Vouch.giveVouch(ch, req.params.characterId, client, h)));
-  app.delete('/v1/vouch/:characterId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Vouch.revokeVouch(ch, req.params.characterId, client)));
-  app.get('/v1/leaderboard/vouches', { preHandler: auth }, async () => Vouch.vouchLeaderboard(pool));
-  app.post('/v1/push/subscribe', { preHandler: auth }, async (req: DomainValue) =>
-    Push.saveSubscription(pool, req.user.sub, req.body?.subscription || req.body));
-  app.post('/v1/push/unsubscribe', { preHandler: auth }, async (req: DomainValue) =>
-    Push.removeSubscription(pool, req.user.sub, req.body?.endpoint));
-  app.get('/v1/alerts/channels', { preHandler: auth }, async (req: DomainValue) =>
-    Push.listAlertChannels(pool, req.user.sub));
-  app.post('/v1/alerts/channels', { preHandler: auth }, async (req: DomainValue) =>
-    Push.saveAlertChannel(pool, req.user.sub, req.body));
-  app.delete('/v1/alerts/channels/:kind', { preHandler: auth }, async (req: DomainValue) =>
-    Push.removeAlertChannel(pool, req.user.sub, req.params.kind));
-  app.get('/v1/digest', { preHandler: auth }, async (req: DomainValue) => Dispatch.getDigestPrefs(pool, req.user.sub));
-  app.post('/v1/digest', { preHandler: auth }, async (req: DomainValue) =>
-    Dispatch.setDigestPrefs(pool, req.user.sub, { email: req.body?.email, optin: req.body?.optin }));
-  app.get('/v1/digest/confirm', async (req: DomainValue, reply: DomainValue) => {
-    const ok = (await Dispatch.confirmEmail(pool, req.query?.a, req.query?.e, req.query?.t)).ok;
-    return reply.type('text/html').send(`<!doctype html><meta charset="utf-8"><title>OMERTÀ</title>
-      <body style="background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif;text-align:center;padding:64px 24px">
-      <h1 style="color:${ok ? '#c9a24a' : '#b02a30'}">${ok ? "You're on the list." : 'That link is no longer valid.'}</h1>
-      <p style="color:#a89e90">${ok ? "We'll write when the city moves without you. One click to stop, any time."
-        : 'The address may have changed since it was sent. Set it again in the game.'}</p>
-      <p><a href="/" style="color:#c9a24a">← back to OMERTÀ</a></p></body>`);
-  });
-  app.get('/v1/digest/unsubscribe', async (req: DomainValue, reply: DomainValue) => {
-    const ok = (await Dispatch.unsubscribe(pool, req.query?.a, req.query?.t)).ok;
-    return reply.type('text/html').send(`<!doctype html><meta charset="utf-8"><title>OMERTÀ</title>
-      <body style="background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif;text-align:center;padding:64px 24px">
-      <h1 style="color:${ok ? '#c9a24a' : '#b02a30'}">${ok ? "You're unsubscribed." : 'That link is no longer valid.'}</h1>
-      <p style="color:#a89e90">${ok ? "You won't get the digest again. The city will still be here." : 'You may already be unsubscribed.'}</p>
-      <p><a href="/" style="color:#c9a24a">← back to OMERTÀ</a></p></body>`);
-  });
+  registerSocialHub(app, { pool, auth, cluster });
+  registerAlerts(app, { pool, auth });
 
   registerKitchen(app, { pool, auth });
 

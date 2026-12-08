@@ -134,8 +134,21 @@ find "$DEST" -name 'omerta-*.dump' -mtime +14 -delete
 find "$DEST" -name 'omerta-*.dump.part' -mtime +1 -delete   # stale partials from killed runs
 
 echo "backup verified: $OUT ($BYTES bytes, $TABLES tables)"
+SHIP_FILE="$OUT"
+if [ -n "${BACKUP_PASSPHRASE:-}" ]; then
+  ENC_OUT="$OUT.enc"
+  openssl enc -aes-256-cbc -pbkdf2 -salt -in "$OUT" -out "$ENC_OUT" -pass env:BACKUP_PASSPHRASE
+  chmod 600 "$ENC_OUT"
+  SHIP_FILE="$ENC_OUT"
+  echo "backup client-encrypted: $ENC_OUT"
+fi
 if [ -n "${BACKUP_S3_URI:-}" ]; then
-  echo "shipping encrypted dump off-site to ${BACKUP_S3_URI%/}/$(basename "$OUT")…"
-  aws s3 cp "$OUT" "${BACKUP_S3_URI%/}/$(basename "$OUT")" --sse AES256
+  S3_DEST="${BACKUP_S3_URI%/}/$(basename "$SHIP_FILE")"
+  echo "shipping encrypted dump off-site to $S3_DEST…"
+  if [ -n "${BACKUP_S3_ENDPOINT:-}" ]; then
+    aws s3 cp "$SHIP_FILE" "$S3_DEST" --endpoint-url "$BACKUP_S3_ENDPOINT" --sse AES256
+  else
+    aws s3 cp "$SHIP_FILE" "$S3_DEST" --sse AES256
+  fi
 fi
 echo "restore with: pg_restore --no-owner --clean --if-exists -d <target> $OUT"

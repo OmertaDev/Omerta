@@ -1,0 +1,71 @@
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+import * as G from '../game.ts';
+import * as Discovery from '../discovery.ts';
+import * as Mentor from '../mentor.ts';
+import * as Streak from '../streak.ts';
+import * as Circle from '../circle.ts';
+import * as Collision from '../collision.ts';
+import * as Explore from '../explore.ts';
+import * as Prime from '../primetime.ts';
+import * as Vouch from '../vouch.ts';
+import { cityEventBoard, resultsBoard } from '../events.ts';
+import { fairnessBoard } from '../fairness.ts';
+
+export function register(app: DomainValue, { pool, auth, cluster }: DomainValue) {
+  app.get('/v1/discovery', { preHandler: auth }, async (req: DomainValue) => {
+    const q = req.query || {};
+    const filters = { district: q.district || null, nofam: q.nofam === '1' || q.nofam === 'true', online: q.online === '1' || q.online === 'true' };
+    return G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Discovery.discoveryBoard(ch, client, cluster.onlineIds(), filters));
+  });
+  app.post('/v1/discovery/lfg', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Discovery.setLfg(ch, req.body?.on, client, h)));
+
+  app.get('/v1/events', async () => cityEventBoard(pool));
+  app.get('/v1/results', async () => ({ results: await resultsBoard(pool) }));
+  app.get('/v1/fairness', async () => fairnessBoard(pool));
+
+  app.get('/v1/mentor', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Mentor.mentorBoard(ch, client)));
+  app.post('/v1/mentor/seeking', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.seekMentor(ch, req.body?.on, client, h)));
+  app.post('/v1/mentor/offer/:characterId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.offerMentor(ch, req.params.characterId, client, h)));
+  app.post('/v1/mentor/accept/:mentorCharId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.acceptMentor(ch, req.params.mentorCharId, client, h)));
+  app.post('/v1/mentor/claim', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.claimMentor(ch, client, h)));
+  app.post('/v1/mentor/gift/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withTwoCharacters(pool, req.user.sub, req.params.protegeCharId, (ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) => Mentor.mentorGift(ch, protege, client, h), { requireKnown: true }));
+  app.get('/v1/leaderboard/mentors', { preHandler: auth }, async () => Mentor.mentorLeaderboard(pool));
+
+  app.get('/v1/streak', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Streak.streakBoard(ch, client)));
+  app.post('/v1/streak/claim', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Streak.claimStreak(ch, client, h)));
+  app.get('/v1/leaderboard/streak', { preHandler: auth }, async () => Streak.streakLeaderboard(pool));
+
+  app.get('/v1/circle', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Circle.circleBoard(client, ch, cluster.onlineIds())));
+  app.get('/v1/live', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Collision.collisionBoard(client, ch, cluster.onlineIds())));
+  app.get('/v1/explore', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Explore.exploreBoard(client, ch, h.acct, h.owned, { onlineAccounts: cluster.onlineAccounts() })));
+
+  app.get('/v1/primetime', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.primeTimeBoard(client, ch, h)));
+  app.post('/v1/primetime/answer', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.answerCall(ch, client, h)));
+  app.post('/v1/primetime/round', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.buyRound(ch, client, h)));
+  app.post('/v1/primetime/siege', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.joinSiege(ch, client, h)));
+
+  app.get('/v1/vouches', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Vouch.vouchBoard(client, ch)));
+  app.post('/v1/vouch/:characterId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Vouch.giveVouch(ch, req.params.characterId, client, h)));
+  app.delete('/v1/vouch/:characterId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Vouch.revokeVouch(ch, req.params.characterId, client)));
+  app.get('/v1/leaderboard/vouches', { preHandler: auth }, async () => Vouch.vouchLeaderboard(pool));
+}
