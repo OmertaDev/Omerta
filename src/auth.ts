@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { inviteModeEnabled, normalizeInviteCode } from './invites.ts';
 import { GameError } from './game.ts';
 import { normalizeClientIpAuthority } from './client-ip.ts';
+import { sendTransactionalEmail } from './dispatch.ts';
 
 const AUTH_TIMEOUT_MS = 10000;
 async function xApiFetch(url: DomainValue, opts: DomainValue = {}) {
@@ -406,4 +407,152 @@ export async function redeemAccountRecoveryCode(pool: DbPool, body: DomainValue)
   } finally {
     client.release();
   }
+}
+
+const EMAIL_AUTH_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_CODE_TTL_MS = 15 * 60 * 1000;
+const EMAIL_CODE_COOLDOWN_MS = 30 * 1000;
+const EMAIL_CODE_MAX_ATTEMPTS = 5;
+
+export function emailAuthConfigured() {
+  return !!process.env.EMAIL_API_KEY;
+}
+
+function hashEmailCode(email: string, code: string) {
+  const secret = process.env.JWT_SECRET || 'dev-secret';
+  return crypto.createHmac('sha256', secret)
+    .update(`omerta-email-auth-v1:${email}:${code}`)
+    .digest('hex');
+}
+
+export async function startEmailAuth(
+  pool: DbPool,
+  { email, accountId = null, inviteCode = null }: DomainValue,
+) {
+  if (!emailAuthConfigured()) {
+    throw new GameError('provider_unavailable', 'Email sign-in is not configured on this server yet.');
+  }
+  const addr = String(email || '').trim().toLowerCase();
+  if (!addr || addr.length > 254 || !EMAIL_AUTH_RE.test(addr)) {
+    throw new GameError('bad_email', 'Enter a valid email address.');
+  }
+  const purpose = accountId ? 'upgrade' : 'login';
+  if (purpose === 'upgrade') {
+    const acct = (await pool.query('SELECT auth_provider, status FROM accounts WHERE id=$1', [accountId])).rows[0];
+    if (!acct) throw new GameError('no_account', 'No such account.');
+    if (acct.status === 'banned') throw new GameError('banned', 'This account is banned.');
+    if (acct.auth_provider !== 'guest') throw new GameError('not_guest', 'Only guest accounts can upgrade to email sign-in.');
+    const taken = (await pool.query("SELECT id FROM accounts WHERE auth_provider='email' AND auth_subject=$1", [addr])).rows[0];
+    if (taken) throw new GameError('linked_elsewhere', 'That email address is already linked to another account.');
+  }
+  const recent = (await pool.query(
+    'SELECT created_at FROM email_auth_codes WHERE email=$1 AND created_at > $2 ORDER BY created_at DESC LIMIT 1',
+    [addr, new Date(Date.now() - EMAIL_CODE_COOLDOWN_MS)],
+  )).rows[0];
+  if (recent) {
+    throw new GameError('cooldown', 'A sign-in code was just sent to that address — check your inbox or wait 30 seconds.', { cooldownSeconds: 30 });
+  }
+  const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = hashEmailCode(addr, code);
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + EMAIL_CODE_TTL_MS);
+  const normInvite = inviteCode ? normalizeInviteCode(inviteCode) : null;
+  await pool.query(
+    `INSERT INTO email_auth_codes (id, email, code_hash, purpose, account_id, invite_code, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [id, addr, codeHash, purpose, accountId || null, normInvite, expiresAt],
+  );
+  const base = (process.env.PUBLIC_URL || process.env.SOCIAL_GAME_URL || 'https://www.omerta.fun').replace(/\/$/, '');
+  const magicLink = `${base}/#emailVerify=${encodeURIComponent(addr)}:${encodeURIComponent(code)}`;
+  const subject = purpose === 'upgrade' ? `Your OMERTÀ account link code: ${code}` : `Your OMERTÀ sign-in code: ${code}`;
+  const html = `<!doctype html><html><body style="margin:0;background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif">
+    <div style="max-width:520px;margin:0 auto;padding:32px 24px">
+      <div style="font-family:monospace;font-size:11px;letter-spacing:.3em;text-transform:uppercase;color:#a89e90">OMERTÀ</div>
+      <h1 style="font-size:26px;margin:10px 0 8px">${purpose === 'upgrade' ? 'Save your street permanently' : 'Step back onto the street'}</h1>
+      <p style="color:#a89e90">Enter this 6-digit code in OMERTÀ (valid for 15 minutes):</p>
+      <div style="font-family:monospace;font-size:32px;letter-spacing:.22em;color:#e8b34b;margin:18px 0">${code}</div>
+      <div style="margin:22px 0">
+        <a href="${magicLink}" style="display:inline-block;background:#b02a30;color:#fff;text-decoration:none;padding:12px 22px;border-radius:3px;font-family:monospace;letter-spacing:.1em;text-transform:uppercase;font-size:13px">One-click sign in →</a>
+      </div>
+      <p style="font-family:monospace;font-size:11px;color:#6f675d">Single-use code. If you didn't request this, ignore this message.</p>
+    </div></body></html>`;
+  const text = `Your OMERTÀ ${purpose === 'upgrade' ? 'account upgrade' : 'sign-in'} code is: ${code}\n\nOr open: ${magicLink}\n\nExpires in 15 minutes.`;
+  const delivered = await sendTransactionalEmail({ to: addr, subject, html, text, idempotencyKey: `email-auth:${id}` });
+  if (!delivered) {
+    await pool.query('DELETE FROM email_auth_codes WHERE id=$1', [id]).catch(() => {});
+    throw new GameError('email_failed', 'Could not deliver the sign-in email right now — try again shortly.');
+  }
+  return { ok: true, purpose, expiresInSeconds: Math.round(EMAIL_CODE_TTL_MS / 1000) };
+}
+
+export async function verifyEmailAuth(
+  pool: DbPool,
+  { email, code, ip, createdIpAuthority = null }: DomainValue,
+) {
+  const addr = String(email || '').trim().toLowerCase();
+  const cleanCode = String(code || '').trim().replace(/\s+/g, '');
+  if (!addr || !EMAIL_AUTH_RE.test(addr) || !/^\d{6}$/.test(cleanCode)) {
+    throw new GameError('bad_code', 'Enter the email address and 6-digit code from your inbox.');
+  }
+  const wantHash = hashEmailCode(addr, cleanCode);
+  const client = await pool.connect();
+  let matched: DomainValue = null;
+  try {
+    await client.query('BEGIN');
+    const row = (await client.query(
+      `SELECT * FROM email_auth_codes
+        WHERE email=$1 AND consumed_at IS NULL AND expires_at > now()
+        ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+      [addr],
+    )).rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      throw new GameError('bad_code', 'That code is expired or invalid — request a fresh one.');
+    }
+    if (Number(row.attempts || 0) >= EMAIL_CODE_MAX_ATTEMPTS) {
+      await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
+      await client.query('COMMIT');
+      throw new GameError('bad_code', 'Too many failed attempts — request a new sign-in code.');
+    }
+    const equal = row.code_hash.length === wantHash.length
+      && crypto.timingSafeEqual(Buffer.from(row.code_hash), Buffer.from(wantHash));
+    if (!equal) {
+      const nextAttempts = Number(row.attempts || 0) + 1;
+      await client.query(
+        'UPDATE email_auth_codes SET attempts=$2, consumed_at=CASE WHEN $3 THEN now() ELSE NULL END WHERE id=$1',
+        [row.id, nextAttempts, nextAttempts >= EMAIL_CODE_MAX_ATTEMPTS],
+      );
+      await client.query('COMMIT');
+      throw new GameError('bad_code', 'That 6-digit code did not match.');
+    }
+    await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
+    await client.query('COMMIT');
+    matched = row;
+  } catch (e: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+
+  if (matched.purpose === 'upgrade' && matched.account_id) {
+    await upgradeAccount(pool, matched.account_id, { provider: 'email', subject: addr });
+    await pool.query(
+      'UPDATE account_persistent SET email=$2, email_verified=true WHERE account_id=$1',
+      [matched.account_id, addr],
+    ).catch(() => {});
+    return { ok: true, accountId: matched.account_id, created: false, upgraded: true, email: addr };
+  }
+  const { accountId, created } = await accountForIdentity(
+    pool,
+    { provider: 'email', subject: addr },
+    ip,
+    matched.invite_code,
+    createdIpAuthority,
+  );
+  await pool.query(
+    'UPDATE account_persistent SET email=COALESCE(email,$2), email_verified=true WHERE account_id=$1',
+    [accountId, addr],
+  ).catch(() => {});
+  return { ok: true, accountId, created, upgraded: false, email: addr };
 }
