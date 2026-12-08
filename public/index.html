@@ -16919,6 +16919,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (!r.body.messages.length) pane.innerHTML = '<p class="dim" data-chat-state>No messages yet. The line is open.</p>';
     pane.scrollTop = pane.scrollHeight;
   }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const goEl = e.target?.closest?.('[data-go-tab][role="button"]');
+    if (!goEl || goEl.tagName === 'BUTTON' || goEl.tagName === 'A') return;
+    e.preventDefault();
+    setTab(goEl.dataset.goTab);
+  });
   document.addEventListener('click', (e) => {
     const b = e.target?.closest?.('[data-wtab]'); if (!b) return;
     if (wtab !== 'feed') chatDrafts[wtab] = $('#chatinput').value;

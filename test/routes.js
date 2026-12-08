@@ -37,6 +37,7 @@ const app = await buildServer();
 // reason. Now an entry costs a sentence, so the cheapest way past this test is to add `auth`.
 const PUBLIC = {
   'GET /v1/arena': 'THE ARENA — the public agent showcase behind GET /arena; a shareable/indexable marketing surface + the agent-economy meta, banded so it never scans wealth',
+  'GET /v1/blotter': 'THE NOIR CITY BLOTTER — the public spectator wire behind GET /blotter; sanitized police-wire dispatches and blood-feud tallies with zero liquid balances or private player coordinates',
   'GET /v1/art/motion': 'the motion manifest — which plates have a living clip; static asset metadata, no state, cacheable',
   'GET /v1/art/:kind/:id': 'card/profile art rendered into unfurls by crawlers with no token',
   'GET /v1/avatar/:seed': 'deterministic cosmetic portrait from a public seed (a character id); no auth, no state, cacheable',

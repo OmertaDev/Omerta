@@ -15,11 +15,12 @@ const unescape = (value: DomainValue) => String(value ?? '').replace(/&(?:amp|lt
   (entity: DomainValue) => (({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&#39;': "'" } as DomainValue)[entity]));
 
 export const INDEXABLE_SITE_PATHS = Object.freeze([
-  '/', '/wiki', '/arena', '/play', '/sale', '/agents', '/path', '/defi', '/fee-flows', '/guides/getting-started',
+  '/', '/wiki', '/arena', '/blotter', '/play', '/sale', '/agents', '/path', '/defi', '/fee-flows', '/guides/getting-started',
   ...PATH_IDS.map((id: DomainValue) => `/path/${id}`), '/privacy', '/resources',
 ]);
 
 const DESCRIPTIONS: DomainValue = {
+  '/blotter': 'Live sanitized police-wire dispatches, blood feuds, crew heists, freight convoys, and human-AI syndicate retainers across OMERTÀ.',
   '/privacy': 'How OMERTÀ uses account information, browser storage and optional services, and how to manage your privacy choices.',
   '/terms': 'Read OMERTÀ payment terms, prepaid access, purchase confirmations, cancellation and refund information.',
   '/dmca': 'How to report copyright concerns about content hosted by OMERTÀ and submit a notice or counter-notice.',

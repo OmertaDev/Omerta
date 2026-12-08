@@ -170,7 +170,7 @@ import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.ts';
 import * as Syndicate from './syndicate.ts';
 import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from './agentreferrals.ts';
 import { opportunityBoard } from './opportunities.ts';
-import { arenaBoard } from './arena.ts';
+import { arenaBoard, cityBlotterBoard } from './arena.ts';
 import { agentTurn } from './agentturn.ts';
 import { postCityWire } from './citywire.ts';
 import { bulletinPublic, bulletinBoard, claimBulletin } from './bulletin.ts';
@@ -413,6 +413,10 @@ export async function buildServer() {
   try { arenaHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'arena.html'), 'utf8'); } catch { /* headless */ }
   app.get('/arena', servePage(arenaHtml, {}, '/arena'));
 
+  let blotterHtml = '<!doctype html><title>OMERTA blotter</title><p>Blotter file missing (public/blotter.html).</p>';
+  try { blotterHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'blotter.html'), 'utf8'); } catch { /* headless */ }
+  app.get('/blotter', servePage(blotterHtml, {}, '/blotter'));
+
   let playHtml = '<!doctype html><title>Play OMERTA with Claude</title><p>Walkthrough file missing (public/play.html).</p>';
   try { playHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'play.html'), 'utf8'); } catch { /* headless */ }
   app.get('/play', servePage(playHtml, {}, '/play'));
@@ -523,12 +527,20 @@ export async function buildServer() {
     reply.type('image/png').header('cache-control', 'public, max-age=604800').send(FAVICON));
   const artDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'art');
   const ART_FILES = new Map<DomainValue, DomainValue>();
+  const registerArtFile = (key: string, filePath: string, type: string) => {
+    try {
+      const st = statSync(filePath);
+      if (!st.isFile()) return;
+      const etag = `"art-${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
+      ART_FILES.set(key, { path: filePath, size: st.size, etag, type });
+    } catch { /* optional art file */ }
+  };
   try {
     for (const name of readdirSync(artDir)) {
       const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
       const type = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
         '.woff2': 'font/woff2' }[ext]; // the self-hosted display face rides the same allowlist as the art
-      if (type) ART_FILES.set(name, { body: readFileSync(join(artDir, name)), type });
+      if (type) registerArtFile(name, join(artDir, name), type);
     }
   } catch { /* no art shipped — the flat fills stand in */ }
   const ART_VIDEOS = new Map<DomainValue, DomainValue>();
@@ -543,8 +555,13 @@ export async function buildServer() {
   } catch { /* no motion shipped — the still plates stand in */ }
   for (const district of ['docks', 'neon', 'foundry', 'brick', 'canal', 'cathedral']) {
     const name = `nft/deed-${district}.jpg`;
-    try { ART_FILES.set(name, { body: readFileSync(join(artDir, name)), type: 'image/jpeg' }); } catch { /* optional preview */ }
+    registerArtFile(name, join(artDir, name), 'image/jpeg');
   }
+  const sendArtFile = (hit: DomainValue, req: DomainValue, reply: DomainValue, cacheControl: string) => {
+    reply.header('cache-control', cacheControl).header('etag', hit.etag);
+    if (req.headers['if-none-match'] === hit.etag) return reply.code(304).send();
+    return reply.type(hit.type).header('content-length', String(hit.size)).send(createReadStream(hit.path));
+  };
   const sendVideo = (key: DomainValue, req: DomainValue, reply: DomainValue, cacheControl = 'public, max-age=604800, immutable') => {
     const hit = ART_VIDEOS.get(key);
     if (!hit) return reply.code(404).send({ error: 'not_found' });
@@ -585,7 +602,7 @@ export async function buildServer() {
   app.get('/art/grand-strategy/motion/:file', async (req: DomainValue, reply: DomainValue) => sendVideo('grand-strategy/motion/' + req.params.file, req, reply));
   app.get('/art/:file', async (req: DomainValue, reply: DomainValue) => {
     const hit = ART_FILES.get(req.params.file);
-    if (hit) return reply.type(hit.type).header('cache-control', 'public, max-age=604800, immutable').send(hit.body);
+    if (hit) return sendArtFile(hit, req, reply, 'public, max-age=604800, immutable');
     if (ART_VIDEOS.has(req.params.file)) return sendVideo(req.params.file, req, reply);
     return reply.code(404).send({ error: 'not_found' });
   });
@@ -593,7 +610,7 @@ export async function buildServer() {
   app.get('/art/nft/:file', async (req: DomainValue, reply: DomainValue) => {
     const hit = ART_FILES.get('nft/' + req.params.file);
     if (!hit) return reply.code(404).send({ error: 'not_found' });
-    return reply.type(hit.type).header('cache-control', 'public, max-age=604800').send(hit.body);
+    return sendArtFile(hit, req, reply, 'public, max-age=604800');
   });
   const wikiEconomyDir = join(artDir, 'wiki-economy');
   const wikiEconomyFiles = new Map<DomainValue, DomainValue>();
@@ -640,7 +657,7 @@ export async function buildServer() {
   app.get('/v1/art/:kind/:id', async (req: DomainValue, reply: DomainValue) => {
     const photo = ART_FILES.get(`${req.params.kind}-${req.params.id}.jpg`);
     if (photo) {
-      return reply.type(photo.type).header('cache-control', 'public, max-age=604800, immutable').send(photo.body);
+      return sendArtFile(photo, req, reply, 'public, max-age=604800, immutable');
     }
     const list = Object.prototype.hasOwnProperty.call(ART_CATALOGS, req.params.kind) ? ART_CATALOGS[req.params.kind] : null;
     const item = list && list.find((x: DomainValue) => x.id === req.params.id);
@@ -1041,7 +1058,7 @@ export async function buildServer() {
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
     if (!Invites.inviteModeEnabled() || !['GET', 'HEAD'].includes(req.method)) return;
     const path = req.routeOptions?.url || req.url.split('?')[0];
-    const isView = ['/wiki', '/arena'].includes(path) || /^\/(?:u|beef|card|deed)\//.test(path);
+    const isView = ['/wiki', '/arena', '/blotter'].includes(path) || /^\/(?:u|beef|card|deed)\//.test(path);
     const route = routeRegistry.find((r: DomainValue) => r.method === 'GET' && r.url === path);
     const isBoard = path.startsWith('/v1/') && route && !route.hasAuth && !publicLaunchReads.has(path)
       && !/^\/v1\/(?:auth|access|art|avatar|identity|digest|rwa|deeds\/plate)\//.test(path);
@@ -2868,6 +2885,7 @@ export async function buildServer() {
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });
   app.get('/v1/arena', async () => arenaBoard(pool, { baseUrl }));
+  app.get('/v1/blotter', async (req: DomainValue) => cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit }));
   app.get('/v1/feud/:characterId', { preHandler: auth }, async (req: DomainValue) => {
     const myAcct = req.user.sub;
     const theirs = (await pool.query('SELECT account_id, name FROM characters WHERE id=$1', [req.params.characterId])).rows[0];
