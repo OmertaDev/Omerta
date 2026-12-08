@@ -71,6 +71,8 @@ contract VoucherClaim is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         Ownable(owner_)
     {
         require(signer_ != address(0), "VC: zero signer");
+        require(address(omr_) != address(0), "VC: zero omr");
+        require(address(gear_) != address(0), "VC: zero gear");
         signer = signer_;
         omr = omr_;
         gear = gear_;

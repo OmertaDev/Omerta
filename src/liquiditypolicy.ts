@@ -40,7 +40,14 @@ export async function buildLiquidityPlanningContext(pool: DomainValue, manifest:
     if (ready) {
       const band: DomainValue = await bandAnchor(pool, snapshot.readAt);
       if (!band.stale && band.anchor > 0 && band.ageMs >= 0) {
-        const anchorWei = parseUnits(String(band.anchor), 18);
+        // Format fixed-decimal (never scientific notation like "5e-7" for 10 ETH / 20M OMR)
+        // and fall back to exact BigInt reciprocal when anchor < 1e-18.
+        const fixedAnchor = Number(band.anchor).toFixed(18);
+        let anchorWei = parseUnits(fixedAnchor, 18);
+        if (anchorWei === 0n && Number(band.omrPerEth) > 0) {
+          const omrPerEthWei = parseUnits(Number(band.omrPerEth).toFixed(18), 18);
+          if (omrPerEthWei > 0n) anchorWei = 10n ** 36n / omrPerEthWei;
+        }
         const ceilingWei = anchorWei * BigInt(BAND.LOWER_BPS) / 10000n;
         const floorWei = anchorWei * BigInt(DESK_BUYBACK.PRICE_FLOOR_BPS) / 10000n;
         const oraclePrice = BigInt(snapshot.oracle.omrPerEth);

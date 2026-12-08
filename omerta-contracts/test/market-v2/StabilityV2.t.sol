@@ -540,4 +540,14 @@ contract StabilityV2Test is StabilityV2Fixture {
         controller.claimFees(CORE);
         _assertCustody();
     }
+
+    function testCurrentBlockUsesArbSysWhenPresent() public {
+        assertEq(controller.currentBlock(), uint64(block.number));
+        address arbSys = address(100);
+        vm.etch(arbSys, hex"6001");
+        vm.mockCall(arbSys, abi.encodeWithSignature("arbBlockNumber()"), abi.encode(uint256(888_888)));
+        assertEq(controller.currentBlock(), uint64(888_888));
+        vm.clearMockedCalls();
+        vm.etch(arbSys, bytes(""));
+    }
 }

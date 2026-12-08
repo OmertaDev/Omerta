@@ -452,4 +452,34 @@ contract CommitmentV2Test is Test, DeployPermit2 {
         vault.settleReward(nft);
         assertGt(vault.rewards(alice), 0);
     }
+
+    function test_withdrawn_settled_nft_can_recommit_and_recover_settlement_dust() public {
+        OmertaCommitmentVaultV2.CampaignTerms memory t = _terms();
+        t.maxRewardPerEpoch = 7;
+        uint64 capped = vault.createCampaign{value: 1 ether}(t);
+        uint256 first = _mint(key, -1200, 1200, 100 ether);
+        vm.prank(alice); IERC721(address(pm)).approve(address(vault), first);
+        vm.prank(alice); vault.commit(first, capped, 2 days);
+        uint256 second = _mint(key, -1200, 1200, 100 ether);
+        vm.prank(alice); IERC721(address(pm)).approve(address(vault), second);
+        vm.prank(alice); vault.commit(second, capped, 2 days);
+        _next(first, 2, 1 hours); vault.checkpoint(second);
+        _settle(first); vault.settleReward(second);
+        // Dust = 7 - 6 = 1 wei; recoverable explicitly once all commitments settle.
+        uint256 bobBefore = bob.balance;
+        vault.recoverSettlementDust(capped, payable(bob));
+        assertEq(bob.balance, bobBefore + 1);
+        assertEq(vault.rewardLiability(), 6);
+        // Withdraw first NFT and re-commit it into a new campaign.
+        vm.prank(alice); vault.withdraw(first, alice);
+        OmertaCommitmentVaultV2.CampaignTerms memory t2 = _terms();
+        t2.startsAt = uint64(block.timestamp);
+        t2.endsAt = uint64(block.timestamp + 10 days);
+        uint64 nextCampaign = vault.createCampaign{value: 1 ether}(t2);
+        vm.prank(alice); IERC721(address(pm)).approve(address(vault), first);
+        vm.prank(alice); vault.commit(first, nextCampaign, 2 days);
+        assertEq(vault.commitment(first).campaignId, nextCampaign);
+        assertFalse(vault.commitment(first).withdrawn);
+        assertFalse(vault.commitment(first).rewardSettled);
+    }
 }

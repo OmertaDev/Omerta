@@ -25,7 +25,7 @@ if (JSON.stringify(schema) !== JSON.stringify(['address', 'address', 'address', 
   throw Error('Trusted hook constructor is not the pinned 10-argument, 16-word static schema.');
 const primarySourceHash = (a, source) => compilerSourceSha256(fs.readFileSync(path.join(root, 'omerta-contracts', source)), a.evidence.sources[source].compilerInputKeccak256);
 const hookSource = primarySourceHash(artifact, 'src/market-v2/OmertaHookV2.sol');
-if (hookSource !== 'e63aec4054854d1928a04eb5779c291a4e2bcaa0b548b800b33b94c33425b28a')
+if (hookSource !== 'e7426ac54d638d9f1054d19c11bb33743d49d39c824daa39c0b526f9e3813df8')
   throw Error('Hook source differs from the pinned fixed-policy release candidate; review before updating this builder pin.');
 const packageRoot = path.dirname(require.resolve('@noble/hashes/sha3'));
 const metadata = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json')));
@@ -58,7 +58,7 @@ const trusted = { schemaVersion: 1, contract: 'OmertaHookV2', constructorSchema:
 const creationDefinitions = {}, reviewed = {
   OmertaReserveFundingV2: { source: 'src/market-v2/OmertaReserveFundingV2.sol', sha256: '38970157400b3537c529a70a5e9450d57ed02e9e13ef630037437c7cb713ed11',
     schema: ['address', 'address', 'uint8'] },
-  OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: 'df0f46a144b885217248dcfb37a26d0fe7116ec05e5bc4ca14dc5454926f69eb',
+  OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: 'd16e9bdc803983c8bb067bc9922eb99d0e13a895f05cb9997c46f21c7d0b1108',
     schema: ['address', 'address', 'address', 'address', 'address', 'uint24', 'int24', 'uint128', 'address', 'address'] },
   OmertaCharacterGuardedAuction: { source: 'src/genesis-auction/OmertaCharacterGuardedAuction.sol', sha256: '419d9102c1c518a89a204be30a7b59fefc4b6217dcdb85a4d3480d875a60b4c1',
     schema: ['address', 'uint128', 'tuple', 'address', 'address'] },

@@ -19,6 +19,10 @@ import {LiquidityAmounts} from "../../lib/v4-periphery/src/libraries/LiquidityAm
 import {Actions} from "../../lib/v4-periphery/src/libraries/Actions.sol";
 
 
+interface ISingleGenesisAuctionOutcome {
+    function isGraduated() external view returns (bool);
+}
+
 interface ISingleGenesisAuction {
     function characterNft() external view returns (IERC721);
     function validationHook() external view returns (address);
@@ -243,7 +247,21 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
     }
 
     function recoverTokenDust() external nonReentrant {
-        if (!migrationSucceeded) revert WrongPhase();
+        if (!migrationSucceeded) {
+            if (
+                msg.sender != safe || block.chainid != chainId || address(auction) == address(0)
+                    || address(auction).codehash != auctionCodeHash
+                    || auction.blockNumberish() < auction.endBlock()
+            ) revert WrongPhase();
+            // Finalize the auction checkpoint before reading graduation. Only an unactivated
+            // auction (reverting with TokensNotReceived) may skip checkpointing.
+            try auction.checkpoint() {} catch (bytes memory reason) {
+                if (reason.length < 4 || bytes4(reason) != bytes4(keccak256("TokensNotReceived()"))) {
+                    revert WrongPhase();
+                }
+            }
+            if (ISingleGenesisAuctionOutcome(address(auction)).isGraduated()) revert WrongPhase();
+        }
         omr.safeTransfer(safe, omr.balanceOf(address(this)));
     }
 

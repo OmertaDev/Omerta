@@ -164,7 +164,9 @@ async function pendingFees(client: DomainValue, block: DomainValue, controller: 
   const slots = [base, slotAdd(base, 1), slotAdd(base, 2), owned, slotAdd(owned, 1), slotAdd(owned, 2),
     slotAdd(lower, 1), slotAdd(lower, 2), slotAdd(upper, 1), slotAdd(upper, 2)];
   const words = await client.readContract({ address: manager, abi: storageAbi, functionName: 'extsload', args: [slots], blockNumber: block.number });
-  return marketV2PendingFees(words, position.liquidity, position.lower, position.upper);
+  const fees = marketV2PendingFees(words, position.liquidity, position.lower, position.upper);
+  const sqrtPriceX96 = BigInt(words[0]) & ((1n << 160n) - 1n);
+  return { ...fees, sqrtPriceX96 };
 }
 
 async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, client: DomainValue, abi: DomainValue, manifest: DomainValue) {
@@ -260,9 +262,28 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
       const a = await read('account', [j.tranche]); return a.nativeFees >= min || a.omrFees >= min ? [j.tranche] : null;
     }
     case 'lp_finalize': {
-      const p = await read('position', [j.tranche]); if (p.liquidity === 0n || block.number <= p.deployedBlock) return null;
-      const { tick } = await pendingFees(client, block, target.address, j.tranche, p);
-      return j.tranche <= 2 ? tick >= p.upper ? [j.tranche] : null : tick <= p.lower ? [j.tranche] : null;
+      const p = await read('position', [j.tranche]);
+      let nowBlock = block.number;
+      try {
+        const onchainBlock = await read('currentBlock', [], target.address, [
+          { type: 'function', name: 'currentBlock', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+        ]);
+        if (onchainBlock != null) nowBlock = BigInt(onchainBlock);
+      } catch {
+        if (block.l1BlockNumber != null) nowBlock = BigInt(block.l1BlockNumber);
+      }
+      if (p.liquidity === 0n || nowBlock <= BigInt(p.deployedBlock)) return null;
+      const { tick, sqrtPriceX96 } = await pendingFees(client, block, target.address, j.tranche, p);
+      if (j.tranche <= 2) return tick >= p.upper ? [j.tranche] : null;
+      // For upside tranches, Solidity checks `spot <= getSqrtPriceAtTick(p.lower)`.
+      // Whenever `tick < p.lower`, `spot < getSqrtPriceAtTick(p.lower)` always holds;
+      // when `tick === p.lower`, `spot` may be strictly above `getSqrtPriceAtTick(p.lower)`.
+      if (tick < p.lower) return [j.tranche];
+      if (tick === p.lower && sqrtPriceX96 > 0n) {
+        const approxLower = BigInt(Math.floor(Math.pow(1.0001, Number(p.lower) / 2) * 2 ** 96));
+        if (sqrtPriceX96 <= approxLower) return [j.tranche];
+      }
+      return null;
     }
     case 'turf_expire': return block.timestamp >= await read('turfSeasonEnd') && (await read('position', [6])).liquidity > 0n ? [] : null;
     case 'lp_deploy': case 'lp_recover': case 'lp_regenerate': {
@@ -271,7 +292,12 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
       if (!s.valid || s.epoch === 0n || s.observedAt === 0n || s.observedAt > block.timestamp) return null;
       const a = await read('account', [j.tranche]);
       if (j.kind === 'lp_deploy' && ((await read('position', [j.tranche])).liquidity !== 0n || s.epoch <= a.lastDeploymentEpoch)) return null;
-      if (j.kind === 'lp_recover' && (s.epoch <= a.lastRecoveryEpoch || s.observedAt <= a.lastRecoveryAt)) return null;
+      if (j.kind === 'lp_recover') {
+        let recoveryInterval = 0n;
+        try { recoveryInterval = BigInt(await read('recoveryInterval')); } catch { recoveryInterval = 0n; }
+        if (s.epoch <= a.lastRecoveryEpoch || s.observedAt <= a.lastRecoveryAt
+            || BigInt(s.observedAt) < BigInt(a.lastRecoveryAt) + recoveryInterval) return null;
+      }
       if (j.kind === 'lp_regenerate' && (s.epoch !== a.lastRecoveryEpoch || a.recoverySamples < Number(await read('recoveryY'))
           || (await read('position', [j.tranche])).liquidity !== 0n)) return null;
       return [j.tranche, s.epoch];

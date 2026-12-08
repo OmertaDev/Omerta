@@ -317,4 +317,23 @@ contract AuctionCoordinatorV2Test is Test, DeployPermit2 {
         assertTrue(coordinator.playerClaimsOpen()); assertFalse(coordinator.migrationSucceeded());
         scheduled.exitBid(id); scheduled.claimTokens(id); assertGt(token.balanceOf(alice),0);
     }
+    function testSafeRecoversTokenReserveAfterNonGraduatedAuctionEnds() public {
+        coordinator.bind(ISingleGenesisAuction(address(auction)));
+        token.transfer(address(coordinator),LP_RESERVE);
+        vm.roll(110);
+        // Bid below the 10 ether graduation floor so the auction ends ungraduated.
+        vm.prank(alice);
+        auction.submitBid{value:1 ether}(Q96,uint128(1 ether),alice,bytes(""));
+        vm.roll(120);
+        assertFalse(auction.isGraduated());
+        assertFalse(coordinator.migrationSucceeded());
+        vm.prank(alice);
+        vm.expectRevert(OmertaAuctionCoordinatorV2.WrongPhase.selector);
+        coordinator.recoverTokenDust();
+        uint256 beforeOwner = token.balanceOf(owner);
+        vm.prank(owner);
+        coordinator.recoverTokenDust();
+        assertEq(token.balanceOf(address(coordinator)),0);
+        assertEq(token.balanceOf(owner),beforeOwner+LP_RESERVE);
+    }
 }

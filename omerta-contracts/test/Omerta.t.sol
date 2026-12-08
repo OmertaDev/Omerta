@@ -770,6 +770,36 @@ contract OmertaTest is Test {
         assertEq(staking.owner(), safe);
         assertEq(gear.minter(), address(vc));
     }
+
+    function test_claimAvailableRewards_pays_partial_pool_without_reverting() public {
+        address alice = makeAddr("alice");
+        OMRStaking fresh = new OMRStaking(safe, omr, 1000); // 10% APY
+        vm.startPrank(safe);
+        omr.transfer(alice, 1000 ether);
+        omr.approve(address(fresh), 1 ether);
+        fresh.fundRewards(1 ether); // underfunded reward pool (1 OMR vs ~100 OMR earned)
+        vm.stopPrank();
+        vm.startPrank(alice);
+        omr.approve(address(fresh), 1000 ether);
+        fresh.stake(1000 ether);
+        vm.stopPrank();
+        vm.warp(block.timestamp + 365 days);
+        uint256 pendingBefore = fresh.pendingRewards(alice);
+        assertGt(pendingBefore, 1 ether);
+        uint256 balBefore = omr.balanceOf(alice);
+        vm.prank(alice);
+        uint256 paid = fresh.claimAvailableRewards();
+        assertEq(paid, 1 ether, "paid exact available pool balance");
+        assertEq(omr.balanceOf(alice) - balBefore, 1 ether);
+        assertEq(fresh.pendingRewards(alice), pendingBefore - 1 ether, "unpaid remainder preserved");
+    }
+
+    function test_voucher_claim_rejects_zero_omr_or_gear() public {
+        vm.expectRevert("VC: zero omr");
+        new VoucherClaim(safe, signer, IERC20(address(0)), IGearVault(address(gear)), 10_000 ether);
+        vm.expectRevert("VC: zero gear");
+        new VoucherClaim(safe, signer, omr, IGearVault(address(0)), 10_000 ether);
+    }
 }
 
 /// Recipient that rejects all ETH — exercises the ForwardFailed / DoS path.

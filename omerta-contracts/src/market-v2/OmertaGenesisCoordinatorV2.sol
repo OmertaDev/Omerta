@@ -92,6 +92,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
     bool public inventoryFunded;
     bool private _migrating;
     mapping(address => uint256) public residualCredit;
+    uint256 public totalOutstandingCredit;
     event Bound(address auction, address playerSale);
     event AuctionFinalized(uint256 priceX96);
     event Migrated(uint256 positionId, uint128 liquidity, uint256 publicProceeds, uint256 playerProceeds);
@@ -389,6 +390,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         residualCredit[treasury] += Math.mulDiv(residual, 4000, 10_000);
         residualCredit[vig] += Math.mulDiv(residual, 3600, 10_000);
         residualCredit[founder] += residual - Math.mulDiv(residual, 4000, 10_000) - Math.mulDiv(residual, 3600, 10_000);
+        totalOutstandingCredit += residual;
         playerMigrationSucceeded = true;
         liquidityPositionId = positionId;
         migrationTimestamp = block.timestamp;
@@ -444,7 +446,17 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
     function withdrawResidual() external nonReentrant {
         uint256 amount = residualCredit[msg.sender];
         residualCredit[msg.sender] = 0;
+        totalOutstandingCredit -= amount;
         (bool ok,) = msg.sender.call{value: amount}("");
+        if (!ok) revert SettlementMismatch();
+    }
+
+    /// @notice Recover accidental ETH donations or PositionManager dust without touching any residual credit.
+    function recoverEthSurplus() external nonReentrant {
+        if (msg.sender != treasury) revert WrongPhase();
+        uint256 balance = address(this).balance;
+        if (balance <= totalOutstandingCredit) revert WrongPhase();
+        (bool ok,) = treasury.call{value: balance - totalOutstandingCredit}("");
         if (!ok) revert SettlementMismatch();
     }
 

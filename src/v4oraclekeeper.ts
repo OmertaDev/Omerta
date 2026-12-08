@@ -315,7 +315,10 @@ async function claimBaseline(pool: DbPool, snapshot: DomainValue, leaseMs: Domai
   if (existing) {
     const claimedAt = new Date(existing.claimed_at).getTime();
     const cooled = Number.isFinite(claimedAt) && claimedAt < cutoff.getTime();
-    if (!cooled || ['prepared', 'submitted', 'confirmed'].includes(existing.status)) return null;
+    // Allow reclaiming stale 'prepared' rows whose broadcast never reached the chain (sent_at IS NULL)
+    // after lease expiry so fee/RPC errors cannot permanently wedge oracle updates.
+    const reclaimablePrepared = existing.status === 'prepared' && !existing.sent_at && cooled;
+    if (!cooled || ['submitted', 'confirmed'].includes(existing.status) || (existing.status === 'prepared' && !reclaimablePrepared)) return null;
   }
   return (await pool.query(
     `INSERT INTO v4_oracle_keeper_attempts
@@ -327,6 +330,7 @@ async function claimBaseline(pool: DbPool, snapshot: DomainValue, leaseMs: Domai
        WHERE (v4_oracle_keeper_attempts.status IN ('failed','reverted','superseded','replaced')
               AND v4_oracle_keeper_attempts.claimed_at < $3)
           OR (v4_oracle_keeper_attempts.status='claimed' AND v4_oracle_keeper_attempts.claimed_at < $3)
+          OR (v4_oracle_keeper_attempts.status='prepared' AND v4_oracle_keeper_attempts.sent_at IS NULL AND v4_oracle_keeper_attempts.claimed_at < $3)
      RETURNING *`, [lower(snapshot.oracleAddress), journalBaseline(snapshot), cutoff])).rows[0] || null;
 }
 
@@ -386,6 +390,35 @@ async function submitPrepared(pool: DbPool, row: DomainValue, config: DomainValu
       await markJournal(pool, row, { status: 'submitted', tx_hash: row.tx_hash, sent_at: new Date(), last_error: null });
     } catch (error: DomainValue) {
       const message = errorMessage(error);
+      if (/nonce too low/i.test(message)) {
+        // Distinguish a genuinely mined tx from a superseded/replaced nonce so the journal
+        // never wedges forever in 'submitted' when another tx consumed row.nonce.
+        let receipt: DomainValue = null;
+        try {
+          if (typeof clients.publicClient?.getTransactionReceipt === 'function') {
+            receipt = await clients.publicClient.getTransactionReceipt({ hash: row.tx_hash });
+          }
+        } catch { receipt = null; }
+        if (!receipt) {
+          let chainNonce: number | null = null;
+          try {
+            const addr = clients.account?.address || clients.walletClient?.account?.address;
+            if (addr && typeof clients.publicClient?.getTransactionCount === 'function') {
+              chainNonce = Number(await clients.publicClient.getTransactionCount({ address: addr, blockTag: 'latest' }));
+            }
+          } catch { chainNonce = null; }
+          if (chainNonce != null && row.nonce != null && chainNonce > Number(row.nonce)) {
+            row.status = 'replaced';
+            await markJournal(pool, row, { status: 'replaced', last_error: message });
+            return { state: 'replaced', txHash: row.tx_hash, error: message };
+          }
+        }
+      }
+      if (/max fee per gas less than block base fee|fee cap less than block base fee|insufficient funds|intrinsic gas too low|execution reverted|oversized data|invalid sender/i.test(message)) {
+        row.status = 'failed';
+        await markJournal(pool, row, { status: 'failed', last_error: message });
+        return { state: 'failed', txHash: row.tx_hash, error: message };
+      }
       if (!/already known|nonce too low|known transaction/i.test(message)) {
         await markJournal(pool, row, { last_error: message });
         return { state: 'prepared', txHash: row.tx_hash, error: message };
@@ -458,18 +491,25 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
         if (open.status === 'prepared' && !currentHealth.updateEligible) {
           return { action: 'prepared', txHash: open.tx_hash, health: currentHealth };
         }
-        const receipt = await submitPrepared(pool, open, config, clients);
-        if (receipt.state !== 'confirmed') {
-          const journal = await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot));
-          return { action: receipt.state, txHash: receipt.txHash, health: classifyV4OracleHealth({
-            ...snapshot, keeperConfigured: true, journal,
+        const openAgeMs = (opts.nowMs ?? Date.now()) - new Date(open.claimed_at).getTime();
+        if (open.status === 'prepared' && !open.sent_at && open.last_error && Number.isFinite(openAgeMs) && openAgeMs >= config.leaseMs) {
+          // A prepared transaction that was never accepted by the RPC and outlived its lease
+          // cannot wedge the baseline forever; release it to 'failed' so a fresh attempt can re-sign.
+          await markJournal(pool, open, { status: 'failed', last_error: open.last_error });
+        } else {
+          const receipt = await submitPrepared(pool, open, config, clients);
+          if (receipt.state !== 'confirmed') {
+            const journal = await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot));
+            return { action: receipt.state, txHash: receipt.txHash, health: classifyV4OracleHealth({
+              ...snapshot, keeperConfigured: true, journal,
+            }) };
+          }
+          snapshot = await readV4OracleSnapshot(config, clients.publicClient);
+          return { action: 'confirmed', txHash: receipt.txHash, health: classifyV4OracleHealth({
+            ...snapshot, keeperConfigured: true,
+            journal: await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot)),
           }) };
         }
-        snapshot = await readV4OracleSnapshot(config, clients.publicClient);
-        return { action: 'confirmed', txHash: receipt.txHash, health: classifyV4OracleHealth({
-          ...snapshot, keeperConfigured: true,
-          journal: await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot)),
-        }) };
       }
     }
 
@@ -515,8 +555,9 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
       claimed.status = 'prepared';
       claimed.raw_tx = rawTx;
       claimed.tx_hash = txHash;
+      claimed.nonce = request.nonce == null ? null : request.nonce.toString();
       await markJournal(pool, claimed, { status: 'prepared', raw_tx: rawTx, tx_hash: txHash,
-        nonce: request.nonce == null ? null : request.nonce.toString(), last_error: null });
+        nonce: claimed.nonce, last_error: null });
 
       const receipt = await submitPrepared(pool, claimed, config, clients);
       const next = receipt.state === 'confirmed'

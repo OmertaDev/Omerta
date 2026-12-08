@@ -185,16 +185,21 @@ export async function stageStockDelivery(pool: DbPool, { epochId, accountId, tic
   try {
     await client.query('BEGIN');
     const existing = (await client.query(
-      'SELECT status, tba, deed_token_id FROM stock_deliveries WHERE delivery_id=$1 FOR UPDATE', [deliveryId])).rows[0];
+      'SELECT status, tba, deed_token_id, sent_at FROM stock_deliveries WHERE delivery_id=$1 FOR UPDATE', [deliveryId])).rows[0];
     if (existing) {
-      if (existing.status === 'pending'
+      // Never rewrite tba/deed_token_id once a pending delivery has already been claimed/sent on-chain.
+      if (existing.status === 'pending' && !existing.sent_at
         && (String(existing.tba || '') !== String(tgt.tba) || String(existing.deed_token_id || '') !== String(tgt.deedTokenId))) {
         await client.query(
-          "UPDATE stock_deliveries SET tba=$2, deed_token_id=$3 WHERE delivery_id=$1 AND status='pending'",
+          "UPDATE stock_deliveries SET tba=$2, deed_token_id=$3 WHERE delivery_id=$1 AND status='pending' AND sent_at IS NULL",
           [deliveryId, tgt.tba, tgt.deedTokenId]);
       }
       await client.query('COMMIT');
-      return { staged: false, duplicate: true, deliveryId, status: existing.status, tba: tgt.tba, deedTokenId: tgt.deedTokenId };
+      return {
+        staged: false, duplicate: true, deliveryId, status: existing.status,
+        tba: existing.sent_at ? existing.tba : tgt.tba,
+        deedTokenId: existing.sent_at ? existing.deed_token_id : tgt.deedTokenId,
+      };
     }
     await client.query(
       `INSERT INTO stock_deliveries (delivery_id, epoch_id, account_id, ticker, units, deed_token_id, tba, tx_hash, status)
@@ -328,56 +333,67 @@ export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {
   return out;
 }
 
+let _deliverQueue: Promise<unknown> = Promise.resolve();
+function serializeDelivery<T>(fn: () => Promise<T>): Promise<T> {
+  const run = _deliverQueue.then(fn, fn);
+  _deliverQueue = run.then(() => {}, () => {});
+  return run;
+}
+
 async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accountId }: DomainValue) {
-  const rpc = process.env.CHAIN_RPC_URL;
-  const vault = process.env.STOCK_VAULT_ADDRESS;
-  const pk: DomainValue = process.env.STOCK_KEEPER_PK;
-  if (!rpc || !vault || !pk) throw new Error('delivery keeper unconfigured');
-  const { createWalletClient, createPublicClient, http, parseUnits } = await import('viem');
-  const { privateKeyToAccount } = await import('viem/accounts');
-  const pub = createPublicClient({ transport: http(rpc) });
-  const chainId = Number(process.env.CHAIN_ID || 0);
-  if (chainId && chainId !== Number(await pub.getChainId()))
-    throw new Error('delivery keeper: RPC chain does not match CHAIN_ID — refusing to send');
-  const decimals = await tokenDecimals(pub, getAddress(token));
-  const chain = { id: chainId || Number(await pub.getChainId()), name: 'omerta-chain',
-    nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
-    rpcUrls: { default: { http: [rpc] } } };
-  const wallet = createWalletClient({ account: privateKeyToAccount(pk), chain, transport: http(rpc) });
-  const rawUnits = parseUnits(String(units), decimals);
-  const allocationPk = process.env.STOCK_ALLOCATION_SIGNER_PK;
-  if (allocationPk) {
-    const ttl = Math.max(60, Number(process.env.STOCK_AUTH_TTL_SEC || 900));
-    const message = deliveryAuthorizationMessage({
-      deliveryId, epochId, accountId, token, to, units: rawUnits,
-      deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
-    });
-    const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
-      .signTypedData({
-        domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
-          verifyingContract: getAddress(vault) },
-        types: DELIVERY_AUTHORIZATION_TYPES,
-        primaryType: 'DeliveryAuthorization',
-        message,
+  return serializeDelivery(async () => {
+    const rpc = process.env.CHAIN_RPC_URL;
+    const vault = process.env.STOCK_VAULT_ADDRESS;
+    const pk: DomainValue = process.env.STOCK_KEEPER_PK;
+    if (!rpc || !vault || !pk) throw new Error('delivery keeper unconfigured');
+    const { createWalletClient, createPublicClient, http, parseUnits } = await import('viem');
+    const { privateKeyToAccount } = await import('viem/accounts');
+    const pub = createPublicClient({ transport: http(rpc) });
+    const chainId = Number(process.env.CHAIN_ID || 0);
+    if (chainId && chainId !== Number(await pub.getChainId()))
+      throw new Error('delivery keeper: RPC chain does not match CHAIN_ID — refusing to send');
+    const decimals = await tokenDecimals(pub, getAddress(token));
+    const chain = { id: chainId || Number(await pub.getChainId()), name: 'omerta-chain',
+      nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+      rpcUrls: { default: { http: [rpc] } } };
+    const account = privateKeyToAccount(pk);
+    const wallet = createWalletClient({ account, chain, transport: http(rpc) });
+    const nonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }));
+    const rawUnits = parseUnits(String(units), decimals);
+    const allocationPk = process.env.STOCK_ALLOCATION_SIGNER_PK;
+    if (allocationPk) {
+      const ttl = Math.min(3600, Math.max(60, Number(process.env.STOCK_AUTH_TTL_SEC || 900)));
+      const message = deliveryAuthorizationMessage({
+        deliveryId, epochId, accountId, token, to, units: rawUnits,
+        deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
       });
-    const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
-      inputs: [
-        { name: 'auth', type: 'tuple', components: [
-          { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
-          { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
-          { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
-          { name: 'deadline', type: 'uint256' },
-        ] },
-        { name: 'signature', type: 'bytes' },
-      ], outputs: [] }];
-    return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
-      args: [message, signature] });
-  }
-  const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
-    inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
-      { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
-  return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
-    args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits] });
+      const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
+        .signTypedData({
+          domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
+            verifyingContract: getAddress(vault) },
+          types: DELIVERY_AUTHORIZATION_TYPES,
+          primaryType: 'DeliveryAuthorization',
+          message,
+        });
+      const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
+        inputs: [
+          { name: 'auth', type: 'tuple', components: [
+            { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
+            { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
+            { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
+            { name: 'deadline', type: 'uint256' },
+          ] },
+          { name: 'signature', type: 'bytes' },
+        ], outputs: [] }];
+      return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
+        args: [message, signature], nonce });
+    }
+    const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
+      inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
+        { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
+    return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
+      args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits], nonce });
+  });
 }
 
 export async function stockDeliveryBoard(pool: DbPool) {

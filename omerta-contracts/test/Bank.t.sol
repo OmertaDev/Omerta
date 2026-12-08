@@ -1028,4 +1028,31 @@ contract BankTest is Test {
         alchemist.sweepFees();
         assertEq(usdc.balanceOf(address(0xFEE)), owed, "and it reaches the recipient on the sweep");
     }
+
+    function test_withdraw_consumes_yield_before_principal() public {
+        vm.prank(alice);
+        alchemist.deposit(1000 * M, 1);
+        vm.roll(block.number + 1);
+        vault.earn(200 * M); // totalAssets = 1200 M, principal = 1000 M, yield = 200 M
+        vm.prank(alice);
+        alchemist.withdraw(150 * M);
+        // Withdrawing 150 M should consume accrued yield first, leaving principal at 1000 M (not 850 M)
+        // so the remaining 50 M of yield is NOT overstated as 200 M harvestable yield.
+        assertEq(alchemist.principalOf(alice), 1000 * M, "yield consumed before principal");
+        assertApproxEqAbs(alchemist.collateralOf(alice) - alchemist.principalOf(alice), 50 * M, 1, "remaining yield is exact");
+    }
+
+    function test_redeem_does_not_burn_dust_remainder() public {
+        _depositAndBorrow(alice, 1000 * M, 400 ether);
+        vm.prank(alice);
+        alchemist.repay(400 * M);
+        vm.prank(alice);
+        dnr.approve(address(transmuter), type(uint256).max);
+        uint256 dnrBefore = dnr.balanceOf(alice);
+        uint256 dust = 12345; // strictly below scale (1e12 for 6dp USDC)
+        vm.prank(alice);
+        transmuter.redeem(10 ether + dust);
+        // Only the exact 10 ether corresponding to 10 USDC is pulled & burned; dust stays with alice.
+        assertEq(dnrBefore - dnr.balanceOf(alice), 10 ether, "dust remainder was not burned");
+    }
 }

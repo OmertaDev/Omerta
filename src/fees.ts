@@ -40,7 +40,7 @@ async function creditEntitlement(client: PoolClientLike, accountId: DomainValue,
 // Record one on-chain payment. Idempotent on the contract nonce: a re-delivered event (reorg,
 // watcher restart) is a no-op. If the payer's wallet is already linked, the entitlement is
 // credited now; otherwise the row waits (account_id NULL) until `reconcileFees` runs at link.
-export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amountWei, txHash }: DomainValue) {
+export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amountWei, txHash, routing = null }: DomainValue) {
   if (kind !== 'mint' && kind !== 'respawn' && kind !== 'reroll') throw new GameError('bad_fee_kind', `Unknown fee kind: ${kind}`);
   const addr = norm(payer);
   if (!addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
@@ -72,23 +72,39 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     // txHash grants the entitlement but injects ZERO Vig revenue — else it would fabricate real-ETH
     // "revenue" that runVigBuyback (which sums vig_revenue with no source filter) would spend,
     // unbacking the withdrawal reserve, invisible to runVigInvariants.
-    if (txHash && kind !== 'mint') await recordVigRevenue(client, { source: 'fee', ref: n, kind, amountWei });
+    const weiToEth6 = (v: DomainValue) => {
+      try { return Math.round(Number(BigInt(v ?? '0')) / 1e18 * 1e6) / 1e6; } catch { return 0; }
+    };
+    const routed = routing && routing.route && routing.route !== 'direct';
+    if (txHash && kind !== 'mint') {
+      if (routed && routing.toVig != null) {
+        const vigEth = weiToEth6(routing.toVig);
+        if (vigEth > 0 && !(await client.query("SELECT 1 FROM vig_revenue WHERE source='fee' AND ref=$1", [String(n)])).rows[0]) {
+          await client.query(
+            "INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('fee',$1,$2,$3,$4)",
+            [String(n), kind, weiToEth6(amountWei), vigEth],
+          );
+        }
+      } else {
+        await recordVigRevenue(client, { source: 'fee', ref: n, kind, amountWei });
+      }
+    }
     // THE FLOAT (omerta-rwa-float-design.md): a FEE_RWA_BPS slice of the same real payment funds the
-    // treasury slice is earmarked from the non-mint developer remainder. Same txHash gate, same
-    // SELECT-then-INSERT idempotency on (source, ref) as the Store's earmark. (This funded the stock
-    // float until 2026-07-31; the slice and its bps are unchanged, only the destination.)
+    // treasury slice is earmarked from the non-mint developer remainder. When OmertaFees routes via
+    // nonMintRouter (RevenueRouted), book the exact on-chain router allocations so community_revenue
+    // and rwa_revenue never drift from actual ETH routed.
     if (txHash && kind !== 'mint') {
       let grossEth = 0;
       try { grossEth = Number(BigInt(amountWei ?? '0')) / 1e18; } catch { grossEth = 0; }
-      const rwaEth = Math.round(grossEth * TREASURY.FEE_TREASURY_BPS() / 10000 * 1e6) / 1e6;
+      const rwaEth = routed && routing.toTreasury != null
+        ? weiToEth6(routing.toTreasury)
+        : Math.round(grossEth * TREASURY.FEE_TREASURY_BPS() / 10000 * 1e6) / 1e6;
       if (rwaEth > 0 && !(await client.query(
         "SELECT 1 FROM rwa_revenue WHERE source='fee' AND ref=$1", [String(n)])).rows[0])
         await client.query("INSERT INTO rwa_revenue (source, ref, rwa_eth) VALUES ('fee',$1,$2)", [String(n), rwaEth]);
-      // THE COMMUNITY SLICE (the family buyback, omerta-treasury-to-family-design.md §4) — carved
-      // from the implicit founder/operations remainder exactly like the treasury slice above. The
-      // lever ships at 0 (Phase 1), so this books nothing until the Phase-2 flip; same txHash gate,
-      // same idempotency, recorded inside the same txn.
-      const commEth = Math.round(grossEth * COMMUNITY.FEE_BPS() / 10000 * 1e6) / 1e6;
+      const commEth = routed && routing.toCommunity != null
+        ? weiToEth6(routing.toCommunity)
+        : Math.round(grossEth * COMMUNITY.FEE_BPS() / 10000 * 1e6) / 1e6;
       if (commEth > 0)
         await recordCommunityRevenue(client, { source: 'fee', ref: String(n), currency: 'eth', gross: grossEth, amount: commEth });
     }

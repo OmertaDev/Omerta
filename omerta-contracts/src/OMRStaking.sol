@@ -112,6 +112,21 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
         emit RewardsClaimed(msg.sender, amount);
     }
 
+    /// @notice Claim up to whatever remains in `rewardPool`, leaving any unfunded remainder accrued
+    ///         so large stakers are never blocked from partial reward distributions.
+    function claimAvailableRewards() external nonReentrant returns (uint256 paid) {
+        _accrue(msg.sender);
+        Position storage p = positions[msg.sender];
+        uint256 amount = p.accrued;
+        require(amount > 0, "Staking: nothing accrued");
+        require(rewardPool > 0, "Staking: pool dry");
+        paid = amount <= rewardPool ? amount : rewardPool;
+        p.accrued = amount - paid;
+        rewardPool -= paid;
+        omr.safeTransfer(msg.sender, paid);
+        emit RewardsClaimed(msg.sender, paid);
+    }
+
     function pendingRewards(address user) external view returns (uint256) {
         Position memory p = positions[user];
         uint256 liveIndex = rewardIndex;

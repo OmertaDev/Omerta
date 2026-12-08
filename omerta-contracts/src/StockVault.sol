@@ -54,6 +54,8 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
         uint256 deadline;
     }
 
+    uint256 public constant MAX_AUTH_TTL = 1 hours;
+
     bytes32 public constant DELIVERY_AUTHORIZATION_TYPEHASH = keccak256(
         "DeliveryAuthorization(uint256 deliveryId,bytes32 epochHash,bytes32 accountHash,address token,address to,uint256 units,uint256 deadline)"
     );
@@ -186,6 +188,7 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
     {
         require(allocationSigner != address(0), "SV: authorization disabled");
         require(auth.deadline >= block.timestamp, "SV: authorization expired");
+        require(auth.deadline <= block.timestamp + MAX_AUTH_TTL, "SV: authorization ttl too long");
         require(auth.epochHash != bytes32(0) && auth.accountHash != bytes32(0), "SV: empty allocation identity");
         require(ECDSA.recover(hashAuthorization(auth), signature) == allocationSigner, "SV: bad authorization");
         emit AllocationAuthorized(auth.deliveryId, auth.epochHash, auth.accountHash);

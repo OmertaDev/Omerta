@@ -197,4 +197,26 @@ contract FamilyDistributorV2Test is FamilyDistributorV2Fixture {
         vm.expectRevert(OmertaFamilyDistributorV2.Unauthorized.selector);
         distributor.payBatchMember(payable(address(badMember)));
     }
+
+    function testMemberClaimsBothStreamsToDistinctRecipients() public {
+        (address[] memory members, uint16[] memory weights) = arrays(5000);
+        members[0] = address(badMember);
+        uint64 deadline = uint64(block.timestamp + 1 hours);
+        bytes memory sig = consent(members, weights, 0, deadline);
+        vm.prank(operator);
+        distributor.setShares(members, weights, 0, deadline, sig);
+        registry.bind(2, address(distributor));
+        registry.fund{value: 100}(address(distributor), 200);
+        distributor.collect();
+        address payable nativeDest = payable(makeAddr("nativeDest"));
+        uint256 aliceOmrBefore = token.balanceOf(alice);
+        // badMember rejects direct ETH payout(), but can claim both streams to distinct destinations.
+        vm.prank(address(badMember));
+        distributor.claim(nativeDest, alice);
+        assertEq(nativeDest.balance, 50);
+        assertEq(token.balanceOf(alice) - aliceOmrBefore, 100);
+        (uint256 remN, uint256 remO) = distributor.credits(address(badMember));
+        assertEq(remN, 0);
+        assertEq(remO, 0);
+    }
 }

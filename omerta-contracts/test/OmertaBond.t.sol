@@ -784,4 +784,15 @@ contract OmertaBondTest is Test {
         assertEq(pol.balance + dev.balance + rwa.balance + vig.balance, amt, "every wei is accounted to a wallet");
         assertEq(address(bond).balance, 0, "and none is stranded in the contract");
     }
+
+    function test_zero_payout_bond_reverts() public {
+        // 1 wei principal at 1000e18 OMR/ETH rounds marketOmr & payout down to 0 — must revert.
+        vm.deal(bonder, 1);
+        OmertaBond.BondQuote memory q = _quote(bonder, 1, 0, 5 days, 999);
+        q.priceOmrPerEth = 1e17; // 0.1 OMR/ETH -> (1 * 1e17) / 1e18 == 0
+        bytes memory sig = _sign(q, signerPk);
+        vm.prank(bonder);
+        vm.expectRevert(OmertaBond.ZeroAmount.selector);
+        bond.bond{value: 1}(q, sig);
+    }
 }
