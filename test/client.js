@@ -8615,7 +8615,7 @@ await app.close();
   // id and `route` a catalog key, and the client has neither a character catalog nor a route one, so
   // both display names must ship from the server (the raw-key rule).
   const mate = await mkF('Partner ', 'docks');
-  const mateBoat = (await driveF('/v1/port/boat/dinghy', mate.t, {}, "the partner's hull")).r.body.boat.id;
+  const mateBoat = (await driveF('/v1/port/boat/skiff', mate.t, {}, "the partner's hull")).r.body.boat.id;
   await driveF(`/v1/port/boat/${mateBoat}/rendezvous`, mate.t, { open: true }, 'the consent flag');
   await driveF(`/v1/port/run/${hull.id}`, capt.t, { route: 'coastal' }, 'the run');
   const rdv = await driveF(`/v1/port/rendezvous/${hull.id}`, capt.t, { to: mateBoat }, 'the handoff');
