@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, cleanText, ledger, bus as gameBus, withCharacter } from './game.ts';
 import {
   CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
+  SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
   effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
   CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait, loanOwed,
@@ -1057,9 +1058,9 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
 
 export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
   const day = dayOf();
-  const season = Math.floor(day / 28);
-  const seasonDay = day % 28;
-  const inWindow = seasonDay >= 25;
+  const season = seasonIdxOf(day);
+  const seasonDay = seasonDayOf(day);
+  const inWindow = seasonDay >= SEASON_RICO_WINDOW_START;
   const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
   const ap = (await pool.query(
     'SELECT rico_seals, rico_cleared_season FROM account_persistent WHERE account_id=$1',
@@ -1080,7 +1081,7 @@ export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
   return {
     season,
     seasonDay,
-    daysUntilSweep: inWindow ? 0 : 25 - seasonDay,
+    daysUntilSweep: inWindow ? 0 : SEASON_RICO_WINDOW_START - seasonDay,
     sweepWindowActive: inWindow,
     exposure,
     heat,
@@ -1101,9 +1102,9 @@ export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, 
   const COUNSEL_FEE = 25000;
   if (jailed(ch)) throw new GameError('jailed', "You're already in lockup — call your lawyer after release.");
   const day = dayOf();
-  const season = Math.floor(day / 28);
-  const seasonDay = day % 28;
-  const inWindow = seasonDay >= 25;
+  const season = seasonIdxOf(day);
+  const seasonDay = seasonDayOf(day);
+  const inWindow = seasonDay >= SEASON_RICO_WINDOW_START;
   const ap = (await client.query(
     'SELECT rico_seals, rico_cleared_season FROM account_persistent WHERE account_id=$1 FOR UPDATE',
     [h.accountId],
@@ -1116,7 +1117,7 @@ export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, 
   const exposure = Math.min(100, Math.max(fedPct, Math.round(heat * 0.6 + maxScrutiny * 0.6 + fedPct * 0.35)));
   const alreadyCleared = Number(ap.rico_cleared_season ?? -1) >= season;
   if (!inWindow && exposure < 40) {
-    throw new GameError('low_exposure', 'Federal RICO taskforce is only actionable during days 26–28 of the season or above 40% exposure.');
+    throw new GameError('low_exposure', `Federal RICO taskforce is only actionable during days ${SEASON_RICO_WINDOW_START + 1}–${SEASON_LEN} of the season or above 40% exposure.`);
   }
   if (alreadyCleared && exposure < 50) {
     throw new GameError('already_cleared', 'Your syndicate docket is already clean for this season.');

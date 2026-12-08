@@ -12,7 +12,7 @@ import { goodsBuyQuote } from './goodsquote.ts';
 import { checkpointCasinoRakeback, checkpointCasinoOwnerRemoval } from './casinorakeback.ts';
 import { createGang, joinGang, removeMember } from './social/gangs.ts';
 import { clearInboundPointers } from './social/estate.ts';
-import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf,
+import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf, seasonIdxOf,
          LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, RACES, SPEAKEASY, priceBlock,
          BOXING, STABLE, stableKindOf, FIGHTER_MONIKERS, RACER_NAMES, rollRarity, FAMILY_WAR } from './rules.ts';
 
@@ -71,7 +71,7 @@ export async function spawnResident(client: PoolClientLike, opts: DomainValue = 
   await client.query(
     `INSERT INTO characters (id, account_id, name, is_npc, season, respect, cash, muscle, cunning, speed, gun, loc, health, energy, nerve)
      VALUES ($1,$2,$3,true,$4,$5,$6,$7,$8,$9,$10,$11,100,50,10)`,
-    [charId, accountId, name, Math.floor(dayOf() / 28), respectFor(lvl), cash,
+    [charId, accountId, name, seasonIdxOf(), respectFor(lvl), cash,
      rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]), rndInt(band.stat[0], band.stat[1]),
      gun, loc]);
 

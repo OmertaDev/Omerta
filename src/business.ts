@@ -36,12 +36,22 @@ export const isStocked = (row: DomainValue, now = Date.now()) =>
 export const stockedSeconds = (row: DomainValue, now = Date.now()) =>
   isStocked(row, now) ? Math.max(0, Math.ceil((new Date(row.launder_at).getTime() - now) / 1000)) : 0;
 
-export function accrued(row: DomainValue) {
+export function seasonalStandingEfficiency(kind: DomainValue, ownerLevel?: number | null): number {
+  if (ownerLevel == null) return 1;
+  const reqLvl = Number(businessOf(kind)?.lvl || 1);
+  if (reqLvl <= 1 || ownerLevel >= reqLvl) return 1;
+  const progress = Math.max(0, Number(ownerLevel) - 1) / Math.max(1, reqLvl - 1);
+  return Math.max(0.25, Math.min(1, 0.25 + 0.75 * progress));
+}
+
+export function accrued(row: DomainValue, ownerLevel?: number | null) {
   const tier = businessTierOf(row.kind, row.tier);
   if (!tier) return 0;
   const now = Date.now();
   const elapsed = Math.min(now - new Date(row.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
-  const mult = (isTorched(row, now) ? 0.5 : 1) * (isStocked(row, now) ? STOCK_INCOME_MULT : 1);
+  const mult = (isTorched(row, now) ? 0.5 : 1)
+    * (isStocked(row, now) ? STOCK_INCOME_MULT : 1)
+    * seasonalStandingEfficiency(row.kind, ownerLevel);
   return Math.floor(tier.incomePerHr * mult * Math.max(0, elapsed) / 3600000);
 }
 
@@ -104,7 +114,7 @@ async function resolveScrutiny(ch: CharacterRecord, row: DomainValue, client: Po
     const pWindow = 1 - Math.pow(1 - p, minAbove);
     const roll = Math.random();
     if (roll < pWindow) {
-      const seized = accrued(row);
+      const seized = accrued(row, levelOf(Number(ch.respect)));
       const tier: DomainValue = businessTierOf(row.kind, row.tier);
       const fineMult = (row.spec && BUSINESS_EMPIRE.SPECS[row.spec]?.fineMult) || 1;
       const fine = Math.min(Math.floor(tier.cost * CONSTANTS.BUSINESS_RAID_FINE_RATE * fineMult),
@@ -292,11 +302,12 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
   let total = 0, rakeback = 0; const raids: DomainValue[] = [];
   const collectedRows: Array<{ row: DomainValue; rawInc: number }> = [];
   let cold = 0;
+  const ownerLvl = levelOf(Number(ch.respect));
   for (const r of rows) {
     const res = await resolveScrutiny(ch, r, client, h);
     if (res.raided) { raids.push(res); continue; }
     if (isCold(r)) { cold++; continue; }
-    const inc = accrued(r);
+    const inc = accrued(r, ownerLvl);
     if (inc > 0) {
       total += inc;
       collectedRows.push({ row: r, rawInc: inc });
@@ -343,6 +354,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
   if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
   let total = 0, skippedHot = 0, cold = 0; const raids: DomainValue[] = [];
   const collectedRows: Array<{ row: DomainValue; rawInc: number }> = [];
+  const ownerLvl = levelOf(Number(ch.respect));
   for (const r of rows) {
     if (safeOnly && (Number(r.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD || decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD)) {
       skippedHot++;
@@ -351,7 +363,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
     const res = await resolveScrutiny(ch, r, client, h);
     if (res.raided) { raids.push(res); continue; }
     if (isCold(r)) { cold++; continue; }
-    const inc = accrued(r);
+    const inc = accrued(r, ownerLvl);
     if (inc > 0) {
       total += inc;
       collectedRows.push({ row: r, rawInc: inc });
@@ -501,7 +513,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   if (!next) throw new GameError('maxed', `Your ${cat.name} already runs at full strength.`);
   if (isCold(r)) throw new GameError('cold', `${art(cat.name, 'The')} is dark — pay the pad before you pour money into it.`);
   const raid = await resolveScrutiny(ch, r, client, h); // a raid seizes the pending before it banks
-  const rawPending = raid.raided ? 0 : accrued(r);
+  const rawPending = raid.raided ? 0 : accrued(r, levelOf(Number(ch.respect)));
   const pending = Math.floor(rawPending * pathFx(ch, 'frontIncome'));
   if (Number(ch.cash) + pending < next.cost) throw new GameError('cash', `Upgrading ${art(cat.name)} costs ${usd(next.cost)}.`);
   await creditFrontIncome(ch, rawPending, client, h);
@@ -737,7 +749,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     throw new GameError('no_stock', `Stocking a venue requires ${STOCK_LOT_UNITS} units of gin, shine, cigars, bearer, silk, coffee, cooked stash, or ${usd(CONTRABAND_STOCK_BOOK)} warehoused contraband.`);
   }
   const raid = await resolveScrutiny(ch, r, client, h);
-  const rawPending = raid.raided ? 0 : accrued(r);
+  const rawPending = raid.raided ? 0 : accrued(r, levelOf(Number(ch.respect)));
   const banked = rawPending > 0 ? await creditFrontIncome(ch, rawPending, client, h) : 0;
   if (rawPending > 0) await addIncomeScrutiny(r, rawPending, client, ch);
   if (goodUsed) {
@@ -997,8 +1009,9 @@ export async function laundererLeaderboard(pool: DbPool, limit = 20) {
 
 export async function businessesOf(pool: DomainValue, characterId: DomainValue) {
   const rows = (await pool.query(
-    `SELECT b.*, d.protection_bps
+    `SELECT b.*, d.protection_bps, c.respect AS owner_respect
        FROM businesses b
+       JOIN characters c ON c.id = b.character_id
        LEFT JOIN districts d ON d.id = COALESCE(b.district, 'docks')
       WHERE b.character_id=$1
       ORDER BY b.acquired_at`,
@@ -1006,6 +1019,9 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
   )).rows;
   return rows.map((r: DomainValue) => {
     const cat = businessOf(r.kind), tier = businessTierOf(r.kind, r.tier);
+    const ownerLvl = levelOf(Number(r.owner_respect || 0));
+    const standingEff = seasonalStandingEfficiency(r.kind, ownerLvl);
+    const pending = accrued(r, ownerLvl);
     const refill = (Date.now() - new Date(r.launder_at).getTime()) / (24 * 3600 * 1000) * (tier?.launderCapDay || 0);
     const usedToday = Math.max(0, Number(r.launder_used) - Math.max(0, refill));
     return {
@@ -1013,10 +1029,12 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
       district: r.district || 'docks',
       refuseProtection: !!r.refuse_protection,
       protectionBps: Number(r.protection_bps || 0),
-      incomePerHr: tier?.incomePerHr || 0, pending: accrued(r),
+      incomePerHr: tier?.incomePerHr || 0, pending,
+      requiredLevel: Number(cat?.lvl || 1),
+      standingEfficiencyPct: Math.round(standingEff * 100),
       upkeepOwed: upkeepOwed(r, rowPadCount(r, rows)), upkeepPerHr: upkeepPerHr(tier, rowPadCount(r, rows)),
       cold: isCold(r), coldSeconds: coldSeconds(r),
-      padOutran: upkeepOwed(r, rowPadCount(r, rows)) > accrued(r),
+      padOutran: upkeepOwed(r, rowPadCount(r, rows)) > pending,
       shutterValue: Math.floor(businessAssessedValue(r.kind, r.tier) * (CONSTANTS.BUSINESS_SHUTTER_BPS / 10000)),
       launderCapDay: tier?.launderCapDay || 0, launderHeadroom: Math.max(0, (tier?.launderCapDay || 0) - usedToday),
       scrutiny: Math.round(decayedScrutiny(r)), raidRisk: decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD,

@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // M4 — growth systems: paths, the Daily Score, missions, daily contracts, and
-import { GameError, cleanText, assignedSoldier, soldierResult, bumpMastery, masteryFx, gainRespect, activeBoostOf, activateCharacterBoost } from './game.ts';
+import { GameError, cleanText, assignedSoldier, soldierResult, bumpMastery, masteryFx, gainRespect, activeBoostOf, activateCharacterBoost, referralPrechainMode } from './game.ts';
 import { soldierFxOf, SOLDIERS, PATH_SWITCH_CD_MS, referralXpBonus, CAPO, capoPerksOf, effectiveCapoRecruits, usd , coolLeft, coolWait } from './rules.ts';
 import {
   PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, SOCIAL_BOOSTS, PATH_STARTER_KIT,
@@ -1133,6 +1133,10 @@ async function sweepCapoPage(client: PoolClientLike, pageSize: DomainValue) {
         AND EXISTS (SELECT 1 FROM telemetry recent
           WHERE recent.account_id=a.account_id
             AND recent.at > now() - interval '${Number(CAPO.RETAIN_DAYS)} days')`;
+  const prechain = referralPrechainMode();
+  const identityClause = prechain
+    ? "AND (a.minted OR a.wallet_address IS NOT NULL OR recruit_origin.auth_provider <> 'guest')"
+    : 'AND a.minted';
   const qualified = (await client.query(
     `SELECT a.referred_by, COUNT(DISTINCT a.account_id) AS n FROM account_persistent a
        JOIN accounts recruit_origin ON recruit_origin.id=a.account_id
@@ -1140,7 +1144,7 @@ async function sweepCapoPage(client: PoolClientLike, pageSize: DomainValue) {
        LEFT JOIN agent_referral_claims held
          ON held.recruit_account=a.account_id AND held.milestone='qualified_activation'
         AND held.state='held' AND held.hold_reason='review_same_ip'
-      WHERE a.referred_by IN (${inA}) AND NOT a.agent_flag AND NOT a.npc_flag AND a.minted
+      WHERE a.referred_by IN (${inA}) AND NOT a.agent_flag AND NOT a.npc_flag ${identityClause}
         AND a.referral_same_ip_hold IS NOT TRUE AND held.recruit_account IS NULL
         AND (
           a.ref_paid
@@ -1224,8 +1228,10 @@ export async function capoBoard(pool: DbPool, accountId: DomainValue) {
     tier: perks.tier, actionsPerSec: perks.rate, tapBonus: perks.tapBonus, regenBonusBps: perks.regenBonusBps,
     next: next ? { at: next.n, name: next.name } : null,
     tiers: CAPO.TIERS.map((t: DomainValue, i: DomainValue) => ({ n: t.n, name: t.name, actionsPerSec: t.rate, tapBonus: t.tapBonus, regenBonusBps: CAPO.REGEN_BONUS_BPS[i] || 0 })),
-    counts: { minted: true, retainDays: CAPO.RETAIN_DAYS, minLevel: CAPO.MIN_LVL,
-      how: 'a recruit counts while they are minted, have played inside the window, and hold a living street at the level floor' },
+    counts: { minted: !referralPrechainMode(), prechainMode: referralPrechainMode(), retainDays: CAPO.RETAIN_DAYS, minLevel: CAPO.MIN_LVL,
+      how: referralPrechainMode()
+        ? 'a recruit counts while they hold a verified identity (X, Privy, Email, wallet, or minted), have played inside the window, and hold a living street at the level floor'
+        : 'a recruit counts while they are minted, have played inside the window, and hold a living street at the level floor' },
     cash: {
       eligible: !!ap.agent_flag,
       profile: 'agent_human_v1',
@@ -1247,7 +1253,8 @@ export async function capoBoard(pool: DbPool, accountId: DomainValue) {
       },
       qualifies: {
         recruitKind: 'human_eligible_non_agent',
-        minted: true,
+        minted: !referralPrechainMode(),
+        prechainMode: referralPrechainMode(),
         level: M4.REF_GATES.level,
         jobs: M4.REF_GATES.jobs,
         checkins: M4.REF_GATES.checkins,

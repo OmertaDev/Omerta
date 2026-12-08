@@ -38,6 +38,7 @@ const app = await buildServer();
 const PUBLIC = {
   'GET /v1/arena': 'THE ARENA — the public agent showcase behind GET /arena; a shareable/indexable marketing surface + the agent-economy meta, banded so it never scans wealth',
   'GET /v1/blotter': 'THE NOIR CITY BLOTTER — the public spectator wire behind GET /blotter; sanitized police-wire dispatches and blood-feud tallies with zero liquid balances or private player coordinates',
+  'GET /v1/blotter/stream': 'THE NOIR CITY BLOTTER LIVE SSE — public server-sent events stream behind GET /blotter; emits the sanitized cityBlotterBoard snapshot and cityWireLine-filtered public street highlights with connection cap and zero private state',
   'GET /v1/art/motion': 'the motion manifest — which plates have a living clip; static asset metadata, no state, cacheable',
   'GET /v1/art/:kind/:id': 'card/profile art rendered into unfurls by crawlers with no token',
   'GET /v1/avatar/:seed': 'deterministic cosmetic portrait from a public seed (a character id); no auth, no state, cacheable',

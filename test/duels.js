@@ -167,9 +167,9 @@ assert('champions' in r.body, 'the death-proof champions board exists');
 // ── the SEASONAL reset: rollover crowns the champion into lifetime titles, then resets the elo ──
 await pool.query('UPDATE characters SET season = season - 1');
 const titlesBefore = Number((await pool.query(`SELECT duel_titles FROM account_persistent WHERE account_id='${bruiser.aid}'`)).rows[0].duel_titles);
-await runSeasonRollover(pool, { season: Math.floor(Date.now() / 86400000 / 28) + 1 });
+await runSeasonRollover(pool, { season: Math.floor(Date.now() / 86400000 / 90) + 1 });
 const eloAfter = Number((await pool.query(`SELECT duel_elo FROM characters WHERE id='${bruiser.id}'`)).rows[0].duel_elo);
-assert.equal(eloAfter, DUELS.ELO_START, 'the season reset the ladder — a fresh 28-day race');
+assert.equal(eloAfter, DUELS.ELO_START, 'the season reset the ladder — a fresh 90-day race');
 const titlesAfter = Number((await pool.query(`SELECT duel_titles FROM account_persistent WHERE account_id='${bruiser.aid}'`)).rows[0].duel_titles);
 assert.equal(titlesAfter, titlesBefore + 1, 'the season champion is crowned into a lifetime title (survives death)');
 r = await call('GET', '/v1/duels', { token: bruiser.token });

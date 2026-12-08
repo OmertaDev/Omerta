@@ -11,6 +11,7 @@ import {
   businessOf,
   carVal,
   racketUpgradeCost,
+  SEASON_LEN,
   seasonDayOf,
   seasonDaysLeft,
   seasonIdxOf,
@@ -419,7 +420,7 @@ export async function arenaBoard(pool: DbPool, opts: DomainValue) {
   const seasonCups = {
     season: seasonIdxOf(),
     day: seasonDayOf() + 1,
-    of: 28,
+    of: SEASON_LEN,
     daysLeft: seasonDaysLeft(),
     cups: [
       {
@@ -714,7 +715,7 @@ export async function cityBlotterBoard(pool: DbPool, opts: DomainValue = {}) {
       heldTurf: Number(pRow.held_turf || 0),
       season: seasonIdxOf(),
       day: seasonDayOf() + 1,
-      of: 28,
+      of: SEASON_LEN,
       daysLeft: seasonDaysLeft(),
     },
     feuds,

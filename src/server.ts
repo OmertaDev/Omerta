@@ -172,7 +172,7 @@ import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from './agen
 import { opportunityBoard } from './opportunities.ts';
 import { arenaBoard, cityBlotterBoard } from './arena.ts';
 import { agentTurn } from './agentturn.ts';
-import { postCityWire } from './citywire.ts';
+import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic, bulletinBoard, claimBulletin } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
@@ -1357,7 +1357,7 @@ export async function buildServer() {
     const name = G.cleanText(req.body?.name).trim().slice(0, 24); // strip HTML-injection chars (stored-XSS fix)
     if (name.length < 2) throw new G.GameError('name', 'Pick a name (2–24 chars).');
     if (!/^[\w .,'&-]+$/.test(name)) throw new G.GameError('name', "Letters, numbers and simple punctuation only (no look-alike unicode).");
-    const season = Math.floor(dayOf() / 28);
+    const season = seasonIdxOf();
     const id = uid();
     const st = rollStats();
     let referral: DomainValue; // 'credited' | 'unknown' | undefined — did a supplied referral code land?
@@ -1847,7 +1847,7 @@ export async function buildServer() {
       cleanPapersOmr: M4.CLEANPAPERS_OMR },
     portfolio: null,
     estate: { nameOmr: ESTATE.NAME_OMR, tiers: ESTATE.TIERS, features: ESTATE.FEATURES, staff: ESTATE.STAFF },
-    seasonMods: { pool: SEASON_MODS, note: 'one seed-drawn twist per 28-day season — the touchpoints compose on existing modifier sites' },
+    seasonMods: { pool: SEASON_MODS, note: 'one seed-drawn twist per 90-day (3-month) season — the touchpoints compose on existing modifier sites' },
     map: { adjacency: DISTRICT_ADJ, neighbourPremiumMult: MAP.NEIGHBOUR_PREMIUM_MULT, adjacentMult: MAP.ADJACENT_MULT,
       note: "contiguous turf defends itself (the holder's bordering districts raise the price once each); "
         + 'a district next to ground you already hold is cheaper to come for' },
@@ -1855,7 +1855,7 @@ export async function buildServer() {
       reckoning: { contestMsMult: SEASON_PHASES.find((p: DomainValue) => p.id === 'reckoning')?.contestMsMult,
         floorMult: SEASON_PHASES.find((p: DomainValue) => p.id === 'reckoning')?.floorMult,
         watchWindowMult: SEASON_PHASES.find((p: DomainValue) => p.id === 'reckoning')?.watchWindowMult },
-      note: 'the final week makes turf cheap to challenge and fast to settle — it never pays more' },
+      note: 'the final two weeks make turf cheap to challenge and fast to settle — it never pays more' },
     clues: { dropP: CLUES.DROP_P, digEnergy: CLUES.DIG_ENERGY, casket: [CLUES.CASKET_MIN, CLUES.CASKET_MAX],
       cooldownHours: Math.round(CLUES.CLUE_CD_MS / 3600000), ranks: CLUES.RANKS,
       note: 'a rare drop on any successful job — a riddle trail ending in a casket' },
@@ -2886,6 +2886,72 @@ export async function buildServer() {
   });
   app.get('/v1/arena', async () => arenaBoard(pool, { baseUrl }));
   app.get('/v1/blotter', async (req: DomainValue) => cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit }));
+  let activeBlotterSse = 0;
+  const BLOTTER_SSE_MAX = 150;
+  const blotterCategoryFor = (type: string) => (
+    type === 'kill' || type === 'sacked' || type === 'scandal' || type === 'vendetta_settled' || type === 'breakout' ? 'hits'
+      : type === 'family_war_declared' || type === 'family_war_won' || type === 'frontier_seized' || type === 'sov_built' || type === 'megaproject_complete' ? 'turf'
+        : type === 'shipment_gone' ? 'heists'
+          : 'contracts'
+  );
+  app.get('/v1/blotter/stream', async (req: DomainValue, reply: DomainValue) => {
+    const snapshot = await cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit || 30 });
+    const wantSse = String(req.headers?.accept || '').includes('text/event-stream')
+      || String(req.query?.stream || '') === '1'
+      || String(req.query?.once || '') === '1';
+    if (!wantSse) {
+      return { ...snapshot, streamAvailable: true, sseHeader: 'Accept: text/event-stream' };
+    }
+    if (activeBlotterSse >= BLOTTER_SSE_MAX) {
+      return reply.code(503).send({ error: 'busy', message: 'Public blotter stream is at capacity — poll /v1/blotter instead.' });
+    }
+    activeBlotterSse++;
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write(': ready\n\n');
+    res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+    if (String(req.query?.once || '') === '1') {
+      activeBlotterSse = Math.max(0, activeBlotterSse - 1);
+      res.write(': done\n\n');
+      res.end();
+      return;
+    }
+    let closed = false;
+    const onStreet = (ev: DomainValue) => {
+      if (closed || res.writableEnded) return;
+      const rawLine = cityWireLine(ev);
+      if (!rawLine) return;
+      const headline = rawLine.replace(/\*\*/g, '').replace(/\*/g, '');
+      const item = {
+        id: `live:${Date.now()}:${crypto.randomBytes(3).toString('hex')}`,
+        kind: String(ev.type || 'wire'),
+        category: blotterCategoryFor(String(ev.type || '')),
+        headline,
+        at: new Date().toISOString(),
+      };
+      res.write(`id: ${item.id}\nevent: dispatch\ndata: ${JSON.stringify(item)}\n\n`);
+    };
+    G.bus.on('streets', onStreet);
+    const hb = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(`: heartbeat ${Date.now()}\n\n`);
+    }, 25_000);
+    hb.unref?.();
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      activeBlotterSse = Math.max(0, activeBlotterSse - 1);
+      clearInterval(hb);
+      G.bus.off('streets', onStreet);
+    };
+    req.raw.on('close', cleanup);
+    res.on('close', cleanup);
+  });
   app.get('/v1/feud/:characterId', { preHandler: auth }, async (req: DomainValue) => {
     const myAcct = req.user.sub;
     const theirs = (await pool.query('SELECT account_id, name FROM characters WHERE id=$1', [req.params.characterId])).rows[0];
@@ -3402,6 +3468,12 @@ export async function buildServer() {
     Push.saveSubscription(pool, req.user.sub, req.body?.subscription || req.body));
   app.post('/v1/push/unsubscribe', { preHandler: auth }, async (req: DomainValue) =>
     Push.removeSubscription(pool, req.user.sub, req.body?.endpoint));
+  app.get('/v1/alerts/channels', { preHandler: auth }, async (req: DomainValue) =>
+    Push.listAlertChannels(pool, req.user.sub));
+  app.post('/v1/alerts/channels', { preHandler: auth }, async (req: DomainValue) =>
+    Push.saveAlertChannel(pool, req.user.sub, req.body));
+  app.delete('/v1/alerts/channels/:kind', { preHandler: auth }, async (req: DomainValue) =>
+    Push.removeAlertChannel(pool, req.user.sub, req.params.kind));
   app.get('/v1/digest', { preHandler: auth }, async (req: DomainValue) => Dispatch.getDigestPrefs(pool, req.user.sub));
   app.post('/v1/digest', { preHandler: auth }, async (req: DomainValue) =>
     Dispatch.setDigestPrefs(pool, req.user.sub, { email: req.body?.email, optin: req.body?.optin }));

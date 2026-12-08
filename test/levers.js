@@ -790,16 +790,16 @@ const SIGNED = [
     neon: ['canal', 'foundry', 'cathedral'],
     cathedral: ['brick', 'neon'],
   }],
-  // THE SEASON HAS AN ENDING (strategy package) — the phase boundaries + the reckoning's escalation.
-  // A whole-object pin: the three multipliers are leaves on an array entry, invisible to the reader
-  // check on their own, so the PARENT is what is pinned (the recorded map-lever discipline).
+  // THE SEASON HAS AN ENDING (strategy package — updated to 90-day / 3-month seasons in Wave 15) —
+  // the length + phase boundaries + the reckoning's escalation.
+  ['SEASON_LEN', 90],
   ['SEASON_PHASES', [
     { id: 'opening', name: 'The Opening', from: 0,
-      blurb: 'A fresh season. Positions are cheap and nothing is settled — take ground while it is quiet.' },
-    { id: 'long_game', name: 'The Long Game', from: 7,
+      blurb: 'A fresh three-month season. Positions are cheap and nothing is settled — take ground while it is quiet.' },
+    { id: 'long_game', name: 'The Long Game', from: 14,
       blurb: 'The city has found its shape. Build, hold, and watch who is climbing.' },
-    { id: 'reckoning', name: 'The Reckoning', from: 21,
-      blurb: 'The last week. Turf is cheap to challenge, the windows are short and contests settle fast — whatever you are holding when the books close is what the city remembers.',
+    { id: 'reckoning', name: 'The Reckoning', from: 76,
+      blurb: 'The final two weeks. Turf is cheap to challenge, the windows are short and contests settle fast — whatever you are holding when the books close is what the city remembers.',
       contestMsMult: 0.5, floorMult: 0.75, watchWindowMult: 0.5 },
   ]],
   // THE TRANCHE SCHEDULE (dynasty §10 Shape D, ADOPTED 2026-08-10 — linear). A whole-array pin:

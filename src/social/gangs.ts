@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Families — founding, membership, tribute, wars and turf.
 import { GameError, bumpFamilyTask, bus, ledger, cleanText, notify } from '../game.ts';
-import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, usd , coolLeft, coolWait } from '../rules.ts';
+import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, usd , coolLeft, coolWait } from '../rules.ts';
 import { seizeTerritoryRackets, releaseTerritoryRackets } from '../territory.ts';
 import { releaseFrontierHolds, outfitStrengthFrac } from '../world.ts';
 import { releaseFamilyHolds } from '../npcwar.ts';
@@ -26,7 +26,7 @@ export async function createGang(ch: DomainValue, name: DomainValue, tag: Domain
   if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
   ch.cash = Number(ch.cash) - M3.GANG_FOUND_COST;
   const id = uid();
-  await client.query('INSERT INTO gangs (id, name, tag, season) VALUES ($1,$2,$3,$4)', [id, name, tag, Math.floor(dayOf() / 28)]);
+  await client.query('INSERT INTO gangs (id, name, tag, season) VALUES ($1,$2,$3,$4)', [id, name, tag, seasonIdxOf()]);
   await client.query('INSERT INTO gang_members (gang_id, character_id, role) VALUES ($1,$2,$3)', [id, ch.id, 'boss']);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -M3.GANG_FOUND_COST, reason: 'gang:found' });
   h.owned.gangId = id; h.owned.gangRole = 'boss';

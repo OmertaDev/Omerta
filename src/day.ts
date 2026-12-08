@@ -172,7 +172,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         && Number(b.scrutiny || 0) < CONSTANTS.BUSINESS_RAID_THRESHOLD
         && decayedScrutiny(b, nowMs) < CONSTANTS.BUSINESS_RAID_THRESHOLD);
       const safePending = Math.floor(
-        safeRows.reduce((sum: number, b: DomainValue) => sum + accrued(b), 0) * pathFx(ch, 'frontIncome'),
+        safeRows.reduce((sum: number, b: DomainValue) => sum + accrued(b, levelOf(Number(ch.respect))), 0) * pathFx(ch, 'frontIncome'),
       );
       if (safePending >= 100) {
         alerts.push({

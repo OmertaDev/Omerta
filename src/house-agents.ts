@@ -27,7 +27,7 @@ import * as Territory from './territory.ts';
 import { agentTurn } from './agentturn.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
 import { residentBetMainEvent, spawnResident } from './population.ts';
-import { BOXING, CASINO, DISTRICTS, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carVal, dayOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
+import { BOXING, CASINO, DISTRICTS, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carVal, dayOf, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -289,7 +289,7 @@ async function ensureOneHouseAgent(pool: DbPool, spec: DomainValue) {
         `INSERT INTO characters
            (id, account_id, name, is_npc, season, cash, bank, cb, ammo, muscle, cunning, speed, loc, health, energy, nerve)
          VALUES ($1,$2,$3,false,$4,500,0,0,25,5,5,5,$5,100,50,10)`,
-        [crypto.randomUUID(), acctRow.id, chosenName, Math.floor(dayOf() / 28), loc],
+        [crypto.randomUUID(), acctRow.id, chosenName, seasonIdxOf(), loc],
       );
     }
     await client.query('COMMIT');

@@ -17,7 +17,7 @@ import { goodPriceOf, energyCapOf, nerveCapOf, levelOf, businessTierOf, PACING }
 import { buildServer } from './server-fixture.js';
 import { agentActionLockHooks, CREW_FIRST_CHARACTER_LOCKS } from '../src/crew.ts';
 import { withCharacter } from '../src/game.ts';
-import { payBusinessUpkeep } from '../src/business.ts';
+import { payBusinessUpkeep, seasonalStandingEfficiency } from '../src/business.ts';
 
 const app = await buildServer();
 const call = async (method, url, { token, body, idempotencyKey } = {}) => {
@@ -272,7 +272,7 @@ try {
   assert.deepEqual({ method: collectFronts?.method, path: collectFronts?.path, body: collectFronts?.body }, {
     method: 'POST', path: '/v1/business/collect', body: {},
   }, 'banked front income becomes a directly executable passive-collection action');
-  assert(collectFronts.ev.cash >= Math.floor(businessTierOf('laundromat', 1).incomePerHr * 0.99),
+  assert(collectFronts.ev.cash >= Math.floor(businessTierOf('laundromat', 1).incomePerHr * seasonalStandingEfficiency('laundromat', 1) * 0.99),
     `the front collection score uses the live server-computed pending take (${collectFronts?.ev?.cash})`);
   assert.equal(frontTurn.recommendedActionId, collectFronts.id,
     'a large deterministic passive take outranks the starter crime');

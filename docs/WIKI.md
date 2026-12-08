@@ -113,7 +113,7 @@ disciplines alongside muscle, cunning, and speed: **Roadwork** (+max energy), **
 defense). Each discipline caps at level 25; a session costs 10 energy, awards 8–12 XP, and shares the 3-minute gym
 cooldown. Daily trainer drills award 25 XP for completing the displayed task.
 
-**Prestige and seasons.** A season is 28 days. At the end of a season, your level converts to **prestige**
+**Prestige and seasons.** A season is 90 days (3 months). At the end of a season, your level converts to **prestige**
 (`floor(level/2)`). Your respect returns to 0.
 You can **respec** your stats for 90 $OMR (`POST /v1/respec`). This has a 24-hour cooldown that it shares with
 skills.
@@ -655,7 +655,7 @@ benefits and its territory racket.
 
 **The charter.** The boss can choose a charter with a bonus and a penalty. **The Syndicate** cuts operating costs by 15% but pays 15% more for turf. **The Outfit** pays 15% less for turf and 15% more for operations. **The Fixers** slow Bureau evidence growth by 25% but forfeit 25% more of a losing contest stake. **No charter** keeps the standard rates. The first choice is free; changing it costs family reserve and locks the choice for a week. Syndicate and Outfit families have complementary cost advantages when allied.
 
-**The season.** Each 28-day season has three phases, shown on `/seasons`: **The Opening** (days 1-7, cheaper turf), **The Long Game** (8-21, building and holding), and **The Reckoning** (22-28). In the final week, held turf is 25% cheaper to challenge, contests settle in half the time, and watch windows are halved. Closing the season does not reset or seize turf. The top City Standing wins the season, the family with the most core turf enters the permanent roll, and the champion's bloodline keeps its crown.
+**The season.** Each 90-day (3-month) season has three phases, shown on `/seasons`: **The Opening** (days 1-14, cheaper turf), **The Long Game** (15-76, building and holding), and **The Reckoning** (77-90). In the final two weeks, held turf is 25% cheaper to challenge, contests settle in half the time, and watch windows are halved. Closing the season does not reset or seize turf. The top City Standing wins the season, the family with the most core turf enters the permanent roll, and the champion's bloodline keeps its crown.
 
 **The posts.** A boss or underboss assigns the Enforcer, Caporegime, Streetboss, Quartermaster, and Bagman through `/roster`. **One post per made man, one man per post.** Each bonus scales with one stat of its holder and stops while they are dead, jailed, or hospitalized. Hospitalizing an Enforcer, for example, makes that family's turf cheaper to challenge. A vacant post can be filled immediately by an eligible member on the street. Moving between posts, including resignation followed by reassignment, requires six hours. Posts add bonuses; an empty chair leaves the standard rates in place.
 
@@ -2701,7 +2701,7 @@ Grand Casino → the Founder's Bridge → the Colossus of the Docks).
 
 **The Dueling Circuit** (Wet Work tab; `GET /v1/duels`): the game's ranked ladder. List yourself
 with a stake cap and challenge anyone listed. Stats and gear determine the contest, the stake changes
-hands minus the 5% rake, and your **ELO** moves. The rating is seasonal (resets every 28 days),
+hands minus the 5% rake, and your **ELO** moves. The rating is seasonal (resets every 90 days),
 dies with your street, and feeds `GET /v1/leaderboard/duels`. Lifetime wins are a dynasty legend.
 Rematch-farming the same opponent pays less and less each day. Pick a public **stance**: Brawler
 beats Gunslinger, Gunslinger beats Fencer, and Fencer beats Brawler; a favorable matchup multiplies
@@ -2713,7 +2713,7 @@ Travel there and dig (5 energy). The last dig opens a **casket** ($3k up to $120
 with a chance of a relic for the Collection) and counts on your lifetime diggers' legend. You can have
 one hunt at a time, with an 8-hour cooldown after opening a casket.
 
-**The Season** (the City tab): each 28-day season may carry one rule change from a public pool:
+**The Season** (the City tab): each 90-day (3-month) season may carry one rule change from a public pool:
 The Crackdown, Blood in the Streets, The Gold Rush, or Dead Quiet with standard rules. The
 City banner shows the season's rule; it ends at rollover.
 
@@ -2849,7 +2849,7 @@ These risks affect trades, withdrawals, and in-game holdings. The figures below 
 | Trade-goods shop liquidity | 250 stock / 250 buying demand per good per 4-hour block · level-gated L1–L30 |
 | Street jump cadence | 25 energy, 5 ammo, min 20 HP · 2-minute cooldown · respect cap `level × 5 + 15` |
 | Bank clearing & unstaking | 2-hour in-transit bank window · 6-hour $OMR unbonding window |
-| Seasons | 28 days (Opening 1–7, Long Game 8–21, Reckoning 22–28) |
+| Seasons | 90 days / 3 months (Opening 1–14, Long Game 15–76, Reckoning 77–90) |
 
 ### What survives death
 
