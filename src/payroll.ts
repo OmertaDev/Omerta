@@ -28,7 +28,29 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
     });
   }
 
-  const fronts = await businessesOf(client, ch.id);
+  let fronts: DomainValue[];
+  let hh: DomainValue;
+  let ops: DomainValue[] = [];
+  let sov: DomainValue = { structures: [] };
+  if (h?.readOnly) {
+    const [fRes, hhRes, opsRes, sovRes] = await Promise.all([
+      businessesOf(client, ch.id),
+      staffWagesOf(client, ch.account_id),
+      h.owned.gangId ? territoryOf(client, h.owned.gangId) : Promise.resolve([]),
+      h.owned.gangId ? sovBoard(client, h) : Promise.resolve({ structures: [] }),
+    ]);
+    fronts = fRes;
+    hh = hhRes;
+    ops = opsRes;
+    sov = sovRes;
+  } else {
+    fronts = await businessesOf(client, ch.id);
+    hh = await staffWagesOf(client, ch.account_id);
+    if (h.owned.gangId) {
+      ops = await territoryOf(client, h.owned.gangId);
+      sov = await sovBoard(client, h);
+    }
+  }
   if (fronts.length) {
     const owed = fronts.reduce((a: DomainValue, b: DomainValue) => a + num(b.upkeepOwed), 0);
     const coldN = fronts.filter((b: DomainValue) => b.cold).length;
@@ -42,7 +64,6 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
     });
   }
 
-  const hh = await staffWagesOf(client, ch.account_id);
   if (hh.staffCount > 0) {
     items.push({
       id: 'household', label: `The household (${hh.staffCount})`, flavor: 'staff wages', tab: 'estate', currency: 'omr',
@@ -54,7 +75,6 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
 
   if (h.owned.gangId) {
     const canPay = ['boss', 'underboss'].includes(h.owned.gangRole);
-    const ops = await territoryOf(client, h.owned.gangId);
     if (ops.length) {
       const owed = ops.reduce((a: DomainValue, o: DomainValue) => a + num(o.upkeepOwed), 0);
       const coldN = ops.filter((o: DomainValue) => o.cold).length;
@@ -66,7 +86,6 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
         pay: 'POST /v1/territory/upkeep', how: 'from the family treasury (boss/underboss)', canPay,
       });
     }
-    const sov = await sovBoard(client, h);
     const mine = (sov.structures || []).filter((s: DomainValue) => s.mine && num(s.upkeepOwed) > 0);
     if (mine.length) items.push({
       id: 'sov', label: `The strongholds (${mine.length})`, flavor: 'upkeep', tab: 'family', currency: 'treasury',

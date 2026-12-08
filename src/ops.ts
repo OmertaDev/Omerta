@@ -205,23 +205,38 @@ export async function opsCoach(pool: DbPool) {
         `SELECT * FROM account_persistent WHERE account_id IN (${acctIds.map((_, i) => `$${i + 1}`).join(',')})`,
         acctIds)).rows.map((row: DomainValue) => [String(row.account_id), row])
     : []);
+  const COACH_CONCURRENCY = 4;
+  const coachSlots = new Array<DomainValue>(chars.length);
+  let nextCoachIdx = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(COACH_CONCURRENCY, chars.length) }, async () => {
+      while (nextCoachIdx < chars.length) {
+        const idx = nextCoachIdx++;
+        const ch = chars[idx];
+        try {
+          const acct = acctMap.get(String(ch.account_id)) || {};
+          const owned = await loadOwned(pool, ch);
+          coachSlots[idx] = { ok: true, name: ch.name, coach: view(ch, acct, owned).coach };
+        } catch {
+          coachSlots[idx] = { ok: false };
+        }
+      }
+    }),
+  );
   const rungs = new Map<DomainValue, DomainValue>();
   let surveyed = 0, silent = 0;
-  for (const ch of chars) {
-    try {
-      const acct = acctMap.get(String(ch.account_id)) || {};
-      const owned = await loadOwned(pool, ch);
-      const coach = view(ch, acct, owned).coach;
-      surveyed++;
-      if (!coach) { silent++; continue; }
-      let r = rungs.get(coach.label);
-      if (!r) { r = { label: coach.label, tab: coach.tab, count: 0, players: [] }; rungs.set(coach.label, r); }
-      r.count++;
-      if (r.players.length < 5) r.players.push(ch.name);
-    } catch { /* one broken row must not blind the census — the worker safe() posture */ }
+  for (const slot of coachSlots) {
+    if (!slot || !slot.ok) continue;
+    surveyed++;
+    const coach = slot.coach;
+    if (!coach) { silent++; continue; }
+    let r = rungs.get(coach.label);
+    if (!r) { r = { label: coach.label, tab: coach.tab, count: 0, players: [] }; rungs.set(coach.label, r); }
+    r.count++;
+    if (r.players.length < 5) r.players.push(slot.name);
   }
   return {
     surveyed, silent, activeWindowDays: 7,
-    rungs: [...rungs.values()].sort((a: DomainValue, b: DomainValue) => b.count - a.count),
+    rungs: [...rungs.values()].sort((a: DomainValue, b: DomainValue) => b.count - a.count || String(a.label).localeCompare(String(b.label))),
   };
 }

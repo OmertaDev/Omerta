@@ -18,10 +18,43 @@ const assertMap = (boards: DomainValue) => {
   validated.add(boards);
 };
 
+const READ_BOARD_CONCURRENCY = 4;
+
 export async function runBoards(boards: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, ctx: DomainValue = {}) {
   assertMap(boards);
   const out: DomainValue = { boards: boards.length, failed: [] };
   const txn = !h.readOnly;
+  if (!txn) {
+    const list = boards as Array<[string, string, (...args: DomainValue[]) => Promise<DomainValue>]>;
+    const slots = new Array<{ ok: boolean; value: DomainValue }>(list.length);
+    let nextIdx = 0;
+    const workerCount = Math.min(READ_BOARD_CONCURRENCY, list.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (nextIdx < list.length) {
+          const i = nextIdx++;
+          const [key, route, call] = list[i];
+          try {
+            const value = await call(ch, client, h, ctx);
+            slots[i] = { ok: true, value };
+          } catch (e: DomainValue) {
+            slots[i] = { ok: false, value: null };
+            console.error(`board ${key} (${route}) failed (non-fatal)`, e?.code || e);
+          }
+        }
+      }),
+    );
+    for (let i = 0; i < list.length; i++) {
+      const [key] = list[i];
+      const slot = slots[i];
+      if (slot && slot.ok) out[key] = slot.value;
+      else {
+        out[key] = null;
+        out.failed.push(key);
+      }
+    }
+    return out;
+  }
   for (const [key, route, call] of boards) {
     let sp = false;
     if (txn) { try { await client.query('SAVEPOINT board_agg'); sp = true; } catch { /* pg-mem: no savepoints */ } }
