@@ -229,11 +229,15 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   const untracked = Object.keys(SYSTEMS).filter((s: DomainValue) => SYSTEMS[s].length === 0);
 
   // ── retention ─────────────────────────────────────────────────────────────────────────────────
+  // Only evaluate cohorts born within the fetched telemetry window (`born >= sinceMs`) so older
+  // historical accounts whose post-signup return occurred before `since` are never miscounted as 0% retained.
   const now = Date.now();
+  const sinceMs = since.getTime();
   const cohort = (offset: DomainValue) => {
     let eligible = 0, returned = 0, pending = 0;
     for (const [, h] of human) {
       const born = new Date(h.created).getTime();
+      if (born < sinceMs) continue;
       const ageDays = (now - born) / 864e5;
       if (ageDays < offset) { pending++; continue; }
       eligible++;
@@ -244,6 +248,13 @@ export async function opsEngagement(pool: DbPool, days = 14) {
     }
     return { eligible, returned, pending, rate: eligible ? Math.round((returned / eligible) * 1000) / 10 : null };
   };
+  let wau = 0;
+  const wauCutoff = now - 7 * 864e5;
+  for (const [, h] of human) {
+    for (const d of h.days) {
+      if (new Date(d).getTime() >= wauCutoff) { wau++; break; }
+    }
+  }
 
   const daily: DomainValue[] = [];
   for (let i = win - 1; i >= 0; i--) {
@@ -267,9 +278,10 @@ export async function opsEngagement(pool: DbPool, days = 14) {
       humans: human.size,
       agents,
       activeInWindow: activeDayCounts.length,
+      wau,
       neverActive: human.size - activeDayCounts.length,
     },
-    retention: { d1: cohort(1), d7: cohort(7), medianActiveDays: median, daily },
+    retention: { d1: cohort(1), d7: cohort(7), d14: cohort(14), d30: cohort(30), medianActiveDays: median, daily },
     funnels: {
       pathQuiz: {
         starts: pathQuiz.startSessions.size,

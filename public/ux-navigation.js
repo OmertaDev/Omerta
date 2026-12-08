@@ -40,7 +40,7 @@
     && !/token|secret|password|provider|credential/i.test(`${el.id} ${el.name}`);
   const TOOL_TIPS = [
     { id: 'opening', tabs: ['start'], selector: '[data-ux-progression="opening"]', title: 'Turn a job into your first upgrade', text: 'Follow a confirmed job, a useful purchase, and the capability it actually improves.', action: 'See the upgrade journey' },
-    { id: 'compare', tabs: ['streets'], selector: '[data-ux-tactics]', title: 'Compare before you spend nerve', text: 'See the current approaches, costs, chance and blockers beside the original job controls.', action: 'Open job comparison' },
+    { id: 'compare', tabs: ['streets'], selector: '.noir-job-card', title: 'Compare before you spend nerve', text: 'See the current approaches, costs, chance and blockers beside the original job controls.', action: 'Open job comparison' },
     { id: 'skills', tabs: ['life'], selector: '.ux-skill-branches', title: 'Find the next branch of your build', text: 'Inspect prerequisites and your available points before choosing a skill.', action: 'Inspect skill branches' },
     { id: 'crew-flow', tabs: ['crew'], selector: '[data-crew-playbook]', title: 'Give the operation a clear next step', text: 'Follow the actual brief, roles, readiness, issued actions and recorded debrief.', action: 'Open the operation playbook' },
   ];

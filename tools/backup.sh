@@ -31,11 +31,10 @@ PART="$OUT.part"
 cleanup() { [ -f "$PART" ] && rm -f "$PART"; }
 trap cleanup EXIT
 
-# NOTE: passing the DSN on argv leaks the DB password via `ps`/`/proc/<pid>/cmdline` to any local user
-# for the dump's duration. On a shared host, prefer a ~/.pgpass (chmod 600) + a password-less DSN, or a
-# libpq connection-service file (PGSERVICEFILE), so the secret never reaches the process table.
+# Pass the DSN via PGDATABASE in the child environment rather than argv so DB credentials
+# never appear in `ps` / `/proc/<pid>/cmdline` on multi-user or containerized hosts.
 echo "dumping…"
-pg_dump --no-owner --format=custom --file="$PART" "$DATABASE_URL"
+PGDATABASE="$DATABASE_URL" pg_dump --no-owner --format=custom --file="$PART"
 
 # ── VERIFY ─────────────────────────────────────────────────────────────────────────────────────
 # `pg_restore --list` reads the custom-format archive's table of contents end to end. A truncated or
@@ -137,4 +136,8 @@ find "$DEST" -name 'omerta-*.dump' -mtime +14 -delete
 find "$DEST" -name 'omerta-*.dump.part' -mtime +1 -delete   # stale partials from killed runs
 
 echo "backup verified: $OUT ($BYTES bytes, $TABLES tables)"
+if [ -n "${BACKUP_S3_URI:-}" ]; then
+  echo "shipping encrypted dump off-site to ${BACKUP_S3_URI%/}/$(basename "$OUT")…"
+  aws s3 cp "$OUT" "${BACKUP_S3_URI%/}/$(basename "$OUT")" --sse AES256
+fi
 echo "restore with: pg_restore --no-owner --clean --if-exists -d <target> $OUT"

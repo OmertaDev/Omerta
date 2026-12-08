@@ -779,7 +779,10 @@ export async function feudLeaderboard(pool: DbPool) {
        FROM vendettas v
        JOIN characters av ON av.account_id = v.avenger_account AND av.alive AND NOT av.is_npc
        JOIN characters tg ON tg.account_id = v.target_account AND tg.alive AND NOT tg.is_npc
+       LEFT JOIN account_persistent ava ON ava.account_id = v.avenger_account
+       LEFT JOIN account_persistent tga ON tga.account_id = v.target_account
       WHERE v.expires_at > now() AND NOT COALESCE(v.concealed, false)
+        AND NOT COALESCE(ava.agent_flag, false) AND NOT COALESCE(tga.agent_flag, false)
       ORDER BY v.kills DESC, v.expires_at DESC LIMIT 15`)).rows;
   return { feuds: rows.map((r: DomainValue) => ({ avenger: r.avenger, target: r.target, kills: Number(r.kills),
     tier: feudTierOf(r.kills).name, expiresSeconds: Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 1000)) })) };

@@ -21,7 +21,10 @@ for (const [file, path] of [['index', '/'], ['wiki', '/wiki'], ['arena', '/arena
   assert.equal((head.match(/name="description"/g) || []).length, 1, `${path} has one description`);
   assert.ok(head.includes(`<link rel="canonical" href="${origin}${path}">`));
   assert.ok(head.includes(`<meta property="og:url" content="${origin}${path}">`));
-  assert.ok(head.includes(`<meta property="og:image" content="${origin}/site-share.png">`));
+  assert.ok(
+    head.includes(`<meta property="og:image" content="${origin}/site-share.png">`)
+    || (['/arena', '/play'].includes(path) && head.includes(`<meta property="og:image" content="${origin}/card/arena/The%20Arena.png">`))
+  );
   assert.ok(head.includes('<meta name="twitter:card" content="summary_large_image">'));
   assert.ok(head.includes('href="/icon-192.png"') && head.includes('href="/apple-touch-icon.png"'));
   const identity = JSON.parse(head.match(/id="omerta-page-identity">([\s\S]*?)<\/script>/)[1]);

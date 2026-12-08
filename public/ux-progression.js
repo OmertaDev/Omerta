@@ -557,7 +557,7 @@
         else if (!plan.purchase) root.append(button('Review this purchase', () => go('empire', `#tab-empire [data-asbuy="${plan.asset.id}"]`)));
         else if (!plan.gain) root.append(el('p', 'ux-progress-note', 'Purchase confirmed; no effective-stat increase was confirmed. This journey is not marked complete.'));
         else root.append(el('p', 'ux-opening-complete', 'Journey complete: earned, invested, and improved. Your next result still depends on its current chance and requirements.'),
-          button('Compare your next job', () => go('streets', '[data-ux-tactics]')));
+          button('Compare your next job', () => go('streets', '.noir-job-card, #tab-streets')));
         root.append(button('Reset private journey', () => { if (owner !== activeScope() || actor !== actorKey(getState().me)) return; data.opening = null; save(); render(); }));
       }
       if (getState().currentTab !== 'life') root.append(button('Hide this journey', () => { if (owner !== activeScope() || actor !== actorKey(getState().me)) return; data.openingHidden = actor; save(); render(); }));

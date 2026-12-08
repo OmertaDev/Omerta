@@ -167,7 +167,7 @@ export async function frontierLeaderboard(pool: DbPool) {
 export async function worldLeaderboard(pool: DbPool) {
   const rows = (await pool.query(
     `SELECT a.cartel_damage, c.name FROM account_persistent a JOIN characters c ON c.account_id=a.account_id AND c.alive
-      WHERE a.cartel_damage > 0 AND NOT c.is_npc ORDER BY a.cartel_damage DESC LIMIT 15`)).rows;
+      WHERE a.cartel_damage > 0 AND NOT c.is_npc AND NOT COALESCE(a.agent_flag,false) AND NOT COALESCE(a.npc_flag,false) ORDER BY a.cartel_damage DESC LIMIT 15`)).rows;
   return { hunters: rows.map((r: DomainValue) => ({ name: r.name, damage: Number(r.cartel_damage), rank: worldRankOf(r.cartel_damage).name })) };
 }
 

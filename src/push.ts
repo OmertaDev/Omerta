@@ -44,6 +44,13 @@ export const PUSH_TITLES: DomainValue = {
   loan_defaulted: 'A debt has come due',
   robbed: 'Your business was hit',
   car_stolen: 'Your car was stolen',
+  convoy_arrived: 'Your convoy made port',
+  kitchen_ready: 'Kitchen batch ready to collect',
+  boat_arrived: 'Your boat returned to port',
+  heist_ready: 'Crew heist is ready to roll',
+  till_capped: 'Business register is full',
+  streak_at_risk: 'Keep your street streak alive',
+  prime_time: 'Prime Time just opened in the city',
 };
 
 function bodyFor(type: DomainValue, p: DomainValue) {
@@ -60,6 +67,13 @@ function bodyFor(type: DomainValue, p: DomainValue) {
     case 'loan_defaulted': return 'You defaulted — the shark is collecting.';
     case 'robbed': return `${p.from || 'Someone'} hit the register at your ${p.kind || 'business'}.`;
     case 'car_stolen': return `${p.from || 'Someone'} stole your ${p.model || 'ride'}.`;
+    case 'convoy_arrived': return `Your freight convoy arrived${p.to ? ` at ${p.to}` : ''} — collect the payout before rivals notice.`;
+    case 'kitchen_ready': return `Your ${p.drug || 'product'} cook finished — bag it and put the crew back to work.`;
+    case 'boat_arrived': return `Your ${p.boat || 'vessel'} docked — unload the cargo at the Port.`;
+    case 'heist_ready': return `Every seat on ${p.job || 'the score'} is filled — pull the trigger.`;
+    case 'till_capped': return `Your ${p.kind || 'front'} hit its 24h cash cap — empty the register so income keeps flowing.`;
+    case 'streak_at_risk': return 'Check in before the day turns over to protect your streak multiplier.';
+    case 'prime_time': return `${p.label || 'Prime Time'} is live for the next hour — bonus payouts on the street.`;
     default: return 'Something happened in the city.';
   }
 }

@@ -137,11 +137,17 @@ export async function opsCoach(pool: DbPool) {
     `SELECT * FROM characters
       WHERE alive AND NOT is_npc AND last_accrued_at > now() - interval '7 days'
       ORDER BY last_accrued_at DESC LIMIT 200`)).rows;
+  const acctIds = [...new Set(chars.map((c: DomainValue) => c.account_id).filter(Boolean))];
+  const acctMap = new Map<string, DomainValue>(acctIds.length
+    ? (await pool.query(
+        `SELECT * FROM account_persistent WHERE account_id IN (${acctIds.map((_, i) => `$${i + 1}`).join(',')})`,
+        acctIds)).rows.map((row: DomainValue) => [String(row.account_id), row])
+    : []);
   const rungs = new Map<DomainValue, DomainValue>();
   let surveyed = 0, silent = 0;
   for (const ch of chars) {
     try {
-      const acct = (await pool.query('SELECT * FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0] || {};
+      const acct = acctMap.get(String(ch.account_id)) || {};
       const owned = await loadOwned(pool, ch);
       const coach = view(ch, acct, owned).coach;
       surveyed++;

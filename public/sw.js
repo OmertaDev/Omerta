@@ -37,7 +37,7 @@ self.addEventListener('fetch', (event) => {
     || /^\/noir-(?:ui|landing|shell)\.(?:js|css)$/.test(url.pathname)
     || /^\/strategy-(?:command|atmosphere)\.(?:js|css)$/.test(url.pathname) || url.pathname === '/vendor/strategy-city-renderer.js'
     || url.pathname === '/art/grand-strategy/scene-library.json'
-    || /^\/ux-(?:feedback|progression|social|navigation|workspace|world|tactics|investigation|coordination|feel|tools|identity|story|community)\.(?:js|css)$/.test(url.pathname)
+    || /^\/ux-(?:feedback|progression|social|navigation|workspace|world|investigation|coordination|feel|tools|identity|story|community)\.(?:js|css)$/.test(url.pathname)
     || ['/player-experience.js', '/world-fieldwork.js', '/world-fieldwork.css'].includes(url.pathname)) {
     // NETWORK-FIRST: a Codex visit belongs to its own URL, never the root game's offline slot.
     // Only a root navigation (including a referral query) may fall back to the canonical root shell.

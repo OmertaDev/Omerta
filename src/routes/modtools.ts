@@ -214,7 +214,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       DexBot.runDexBuyback(pool, { maxEth: req.body?.maxEth }));
     app.post('/v1/mod/dexbot/pol', { preHandler: modAuth }, async (req: DomainValue) =>
       DexBot.runPolPairing(pool, { maxEth: req.body?.maxEth }));
-    app.post('/v1/mod/drop/load', { preHandler: modAuth, bodyLimit: 48 * 1024 * 1024 }, async (req: DomainValue) =>
+    app.post('/v1/mod/drop/load', { preHandler: modAuth, bodyLimit: 8 * 1024 * 1024 }, async (req: DomainValue) =>
       Drop.loadAllocations(pool, req.body?.rows));
     app.post('/v1/mod/drop/window', { preHandler: modAuth }, async (req: DomainValue) =>
       Drop.setDropWindow(pool, req.body?.opensAt, req.body?.closesAt));

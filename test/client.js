@@ -494,7 +494,7 @@ const admin = decomment(readFileSync(new URL('../public/admin.html', import.meta
       catch (e) { assert.fail(`${path}: the <script> has a SYNTAX ERROR — the whole page is DEAD in a browser: ${e.message}`); }
     }
   }
-  for (const name of ['feedback','progression','social','navigation','workspace','world','tactics','investigation','coordination','feel','tools','identity','story','community','task-puzzles']) {
+  for (const name of ['feedback','progression','social','navigation','workspace','world','investigation','coordination','feel','tools','identity','story','community','quests','clues','task-puzzles','crime-minigame']) {
     const path = 'public/ux-' + name + '.js';
     new vm.Script(readFileSync(new URL('../' + path, import.meta.url), 'utf8'), { filename: path });
   }

@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue } from './types.ts';
 // §7.1 of the spec — lazy accrual. Runs inside the caller's transaction,
 import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, cityLawEventOf, dayOf,
          assetIncome, assetEnergyCap, drugOf, crewCold, envelopeActive, foundationBleedMult , seasonModOf, KITCHEN, M4, PACING, pathFx, racketIncomeLeveled,
-         energyCapOf, nerveCapOf, ladderFx, capoPerksOf, effectiveCapoRecruits } from './rules.ts';
+         energyCapOf, nerveCapOf, ladderFx } from './rules.ts';
 
 function bankAfterInterest(principal: DomainValue, eligibleMs: DomainValue) {
   const elapsedPeriods = eligibleMs / CONSTANTS.BANK_PERIOD_MS;
@@ -52,9 +52,8 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
     : (ctx.deedHeld || []).includes('cathedral') ? deedActiveMs : 0;
   const maxEnergy = energyCapOf(lvl, assetEnergyCap(assets), ctx.disciplines, ladderFx(acct, 'energy'));
   const maxNerve = nerveCapOf(lvl, ctx.disciplines, ladderFx(acct, 'nerve'));
-  const capoRegenMult = acct?.agent_flag
-    ? 1 + capoPerksOf(effectiveCapoRecruits(acct.capo_recruits, acct.capo_recruits_at, now.getTime())).regenBonusBps / 10000
-    : 1;
+  // Autonomous 24/7 agents keep their Capo cadence perk without regenerating more energy/nerve per minute than human players.
+  const capoRegenMult = 1;
   ch.energy = Math.min(maxEnergy, Number(ch.energy) + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * capoRegenMult * dtMin); // Runner+ regen bump
   const boostNerveMult = Number.isFinite(Number(ctx.nerveRegenMult)) && Number(ctx.nerveRegenMult) > 0 ? Number(ctx.nerveRegenMult) : 1;
   const nerveRate = (PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0)) * capoRegenMult * boostNerveMult; // Capo (L80) + Crew Momentum regen bump

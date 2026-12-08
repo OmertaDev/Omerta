@@ -5,6 +5,7 @@ import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS,
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
+import { GOODS_MARKET } from './goodsmarket.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { chainConfig } from './chain.ts';
 import { STOCKABLE_GOODS, businessesOf, upkeepPerHr } from './business.ts';
@@ -156,17 +157,20 @@ function marketActions(ch: CharacterRecord, owned: OwnedState, opportunities: Do
     });
 }
 
-function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState, niches: DomainValue, policy: DomainValue = POLICY) {
+function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState, niches: DomainValue, policy: DomainValue = POLICY, isAgent = false) {
   if (jailed(ch)) return { plans: [], actions: [] };
   const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
   const minProfit = Number(policy?.minArbitrageProfit ?? POLICY.minArbitrageProfit);
+  const humanReserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
   const usedCargo = Object.values(owned.cargo || {}).reduce((sum: DomainValue, qty: DomainValue) => sum + Number(qty || 0), 0);
   const capacity = Math.max(0, Number(sheet.cargoCap) - usedCargo);
   const plans: DomainValue[] = [];
   const actions: DomainValue[] = [];
   for (const edge of niches || []) {
     const block = Number.isSafeInteger(Number(edge.priceBlock)) ? Number(edge.priceBlock) : priceBlock();
-    const held = Math.min(Number(owned.cargo?.[edge.good] || 0), edge.buying);
+    const availBuying = Math.max(0, Number(edge.buying || 0) - humanReserve);
+    const availStock = Math.max(0, Number(edge.stock || 0) - humanReserve);
+    const held = Math.min(Number(owned.cargo?.[edge.good] || 0), availBuying);
     const id = `arbitrage:${edge.good}:${edge.buyIn}:${edge.sellIn}`;
     if (held > 0) {
       const atSeller = ch.loc === edge.sellIn;
@@ -204,7 +208,7 @@ function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedSta
     const sellTravel = edge.buyIn === edge.sellIn ? 0 : CONSTANTS.TRAVEL_COST;
     const spendable = Number(ch.cash) - reserve - preBuyTravel - sellTravel;
     const buyUnit = goodsBuyQuote(edge.good, edge.buyIn, 1, owned, block).unit;
-    let quantity = Math.min(capacity, edge.stock, edge.buying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
+    let quantity = Math.min(capacity, availStock, availBuying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
     while (quantity > 0 && goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block).total > spendable) quantity--;
     if (quantity <= 0) continue;
     const buy = goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block);
@@ -1574,7 +1578,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const businessState = await businessActions(db, ch, activePolicy);
   const territoryState = await territoryActions(db, ch, owned);
   const passive = [...businessState.actions, ...territoryState.actions];
-  const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage, activePolicy);
+  const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage, activePolicy, !!acct?.agent_flag);
   const kitchen = kitchenPlans(ch, sheet, owned, activePolicy);
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState);
   const loans = loanPlans(ch, loanBoardState);

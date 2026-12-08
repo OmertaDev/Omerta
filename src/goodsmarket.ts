@@ -5,6 +5,7 @@ import { DISTRICTS, GOODS, priceBlock } from './rules.ts';
 export const GOODS_MARKET = {
   STOCK_PER_BLOCK: 250,
   DEMAND_PER_BLOCK: 250,
+  HUMAN_RESERVE_UNITS: 40,
   BLOCK_MS: 4 * 3600 * 1000,
   DAILY_LOT_UNITS: 10,
   REGEN_PER_HOUR: 60,
@@ -44,7 +45,7 @@ export async function goodsLiquidityBoard(client: Queryable, block = priceBlock(
   };
 }
 
-export async function consumeGoodsLiquidity(client: PoolClientLike, good: DomainValue, district: DomainValue, side: DomainValue, qty: DomainValue, block = priceBlock()) {
+export async function consumeGoodsLiquidity(client: PoolClientLike, good: DomainValue, district: DomainValue, side: DomainValue, qty: DomainValue, block = priceBlock(), opts: DomainValue = {}) {
   const column = side === 'buy' ? 'bought' : side === 'sell' ? 'sold' : null;
   if (!column) throw new GameError('bad_side', 'Choose buy or sell for goods trading.');
   if (!Number.isSafeInteger(qty) || qty <= 0) throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
@@ -55,7 +56,8 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
     }
   };
   assertCurrentBlock();
-  const limit = side === 'buy' ? GOODS_MARKET.STOCK_PER_BLOCK : GOODS_MARKET.DEMAND_PER_BLOCK;
+  const baseLimit = side === 'buy' ? GOODS_MARKET.STOCK_PER_BLOCK : GOODS_MARKET.DEMAND_PER_BLOCK;
+  const limit = opts?.isAgent ? Math.max(0, baseLimit - GOODS_MARKET.HUMAN_RESERVE_UNITS) : baseLimit;
   const key = [good, district, block];
   const nowMs = Date.now();
   const nowDate = new Date(nowMs);

@@ -140,6 +140,9 @@ envVarGroups:
                                  # the event, never a dollar figure), throttled. Keep it DISTINCT from the
                                  # private ops alarm above. Dormant if blank. Lives on the API (the streets
                                  # bus is there), so set it on the web service, not just the shared group.
+      - key: EMAIL_API_KEY
+        sync: false              # OPTIONAL, retention: transactional email provider key (Resend/Postmark) for
+                                 # opt-in lapsed-player city digests (src/dispatch.ts). Requires LEGAL_POSTAL_ADDRESS.
 
 services:
   # 1) the game server — serves the website (/), the admin dashboard (/admin), the wiki (/wiki), and the API
@@ -157,8 +160,6 @@ services:
     #     under `pg_advisory_xact_lock` + 2s indexed recency checks on PostgreSQL
     #   · the in-memory rate-limit buckets (unless REDIS_URL is set) — N instances = N× every limit
     #   · the /health request-metrics ring — per-instance numbers, alongside `cluster` peer counts
-    #   · world-telemetry.js `writers` — bounded observation queues and drop/failure counters
-    #     are per process; the release funnel reports this limit and never grants permission
     # Scaling OUT still requires setting REDIS_URL so the rate-limit buckets stay shared across boxes;
     # upgrading the database plan remains the primary throughput dial (+50% per doubling — see below).
     buildCommand: npm ci --omit=dev   # honour the audited lockfile exactly (npm install may re-resolve),

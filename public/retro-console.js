@@ -63,8 +63,17 @@
     if (THEMES.some(([id]) => id === savedTheme)) root.dataset.retroTheme = savedTheme;
 
     let audioCtx = null, audioGestured = false;
+    function retroVolumeScale() {
+      try {
+        const feel = JSON.parse(safeGet('omerta_feel_v1') || 'null');
+        if (feel && Number.isFinite(Number(feel.volume))) return Math.max(0, Math.min(2, Number(feel.volume) / 100));
+      } catch { /* default scale */ }
+      return 1;
+    }
     function retroSfx(kind) {
-      if (!audioGestured || safeGet('omerta_sfx') === 'off') return;
+      if (!audioGestured || safeGet('omerta_sfx') === 'off' || root.dataset.omertaSkin !== 'retro') return;
+      const vol = retroVolumeScale();
+      if (vol <= 0) return;
       const Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
       if (typeof Ctx !== 'function') return;
       try {
@@ -78,27 +87,27 @@
           osc.type = 'square';
           osc.frequency.setValueAtTime(520, now);
           osc.frequency.exponentialRampToValueAtTime(240, now + 0.032);
-          gain.gain.setValueAtTime(0.045, now);
+          gain.gain.setValueAtTime(Math.max(0.002, 0.045 * vol), now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
           osc.start(now); osc.stop(now + 0.038);
         } else if (kind === 'chime') {
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(660, now);
           osc.frequency.setValueAtTime(990, now + 0.045);
-          gain.gain.setValueAtTime(0.04, now);
+          gain.gain.setValueAtTime(Math.max(0.002, 0.04 * vol), now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
           osc.start(now); osc.stop(now + 0.14);
         } else if (kind === 'buzz') {
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(165, now);
-          gain.gain.setValueAtTime(0.035, now);
+          gain.gain.setValueAtTime(Math.max(0.002, 0.035 * vol), now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
           osc.start(now); osc.stop(now + 0.085);
         } else {
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(1350, now);
           osc.frequency.exponentialRampToValueAtTime(580, now + 0.022);
-          gain.gain.setValueAtTime(0.032, now);
+          gain.gain.setValueAtTime(Math.max(0.002, 0.032 * vol), now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.026);
           osc.start(now); osc.stop(now + 0.028);
         }
@@ -1680,12 +1689,7 @@
       window.addEventListener('click', event => {
         if (event.target?.closest?.('.crime-lock-pad')) retroSfx('pad');
       }, { capture: true });
-      const toastEl = document.getElementById('toast');
-      if (toastEl && typeof MutationObserver === 'function') {
-        new MutationObserver(() => {
-          if (toastEl.classList?.contains('show') && toastEl.classList?.contains('bad')) retroSfx('buzz');
-        }).observe(toastEl, { attributes: true, attributeFilter: ['class'] });
-      }
+      // Error toasts already play SFX.play('bad') in the main runtime; avoid double-buzzing on top of it.
       window.addEventListener('keydown', event => {
         if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
         const target = event.target;

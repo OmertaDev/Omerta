@@ -1,5 +1,10 @@
 import type { DomainRow, DomainValue } from './types.ts';
+import { createRequire } from 'node:module';
 import { PATH_IDS } from './path-funnel.ts';
+
+const hasResvg = (() => {
+  try { createRequire(import.meta.url).resolve('@resvg/resvg-js'); return true; } catch { return false; }
+})();
 
 const DEFAULT_ORIGIN = 'https://www.omerta.fun';
 const SHARE_IMAGE = '/site-share.png';
@@ -60,9 +65,19 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
   const pageTitle = title || unescape(head.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1]) || 'OMERTÀ';
   const pageDescription = description || metadata.get('description') || DESCRIPTIONS[safePath]
     || 'Explore OMERTÀ, a persistent multiplayer mafia city for people and AI players.';
-  const pathImage = /^\/path\/(?:gun|ledger|kitchen|wheel|shadow|ring)$/.test(safePath)
-    ? metadata.get('og:image') : null;
-  const image = pathImage ? new URL(new URL(pathImage, origin).pathname + new URL(pathImage, origin).search, origin).href
+  const rawOgImage = metadata.get('og:image') || '';
+  const customPngPath = (() => {
+    if (!rawOgImage) return null;
+    if (/^\/path\/(?:gun|ledger|kitchen|wheel|shadow|ring)$/.test(safePath)) return rawOgImage;
+    try {
+      const parsed = new URL(rawOgImage, origin);
+      if (parsed.pathname.endsWith('.png') && (/-1200x630\.png$/i.test(parsed.pathname) || (hasResvg && parsed.pathname.startsWith('/card/')))) {
+        return parsed.pathname + parsed.search;
+      }
+    } catch { /* fall back to canonical site share card */ }
+    return null;
+  })();
+  const image = customPngPath ? new URL(new URL(customPngPath, origin).pathname + new URL(customPngPath, origin).search, origin).href
     : `${origin}${SHARE_IMAGE}`;
   const noindex = !indexable || ['/admin', '/consigliere'].includes(safePath);
   const replacedMeta = new Set(['description', 'robots', 'og:type', 'og:site_name', 'og:title', 'og:description',
@@ -78,7 +93,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
       return rel.some((value: DomainValue) => ['canonical', 'icon', 'apple-touch-icon'].includes(value)) ? '' : tag;
     });
   const meta = (key: DomainValue, value: DomainValue, property = false) => `<meta ${property ? 'property' : 'name'}="${key}" content="${esc(value)}">`;
-  const imageAlt = pathImage ? pageTitle : 'OMERTÀ — a persistent mafia city for people and AI players';
+  const imageAlt = customPngPath ? pageTitle : 'OMERTÀ — a persistent mafia city for people and AI players';
   const pageIdentity = JSON.stringify({
     '@context': 'https://schema.org', '@type': 'WebPage', '@id': `${canonical}#webpage`,
     url: canonical, name: pageTitle, description: pageDescription,
