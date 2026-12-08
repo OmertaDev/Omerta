@@ -32,7 +32,7 @@ try {
     await page.waitForURL(origin+path+'#first-job');
     const job=page.getByRole('list',{name:'The first manual Streets job'});
     assert.equal(await job.getByRole('listitem').count(),3);
-    await job.getByText('The lock is required.',{exact:false}).waitFor();
+    await job.getByText('Level 35+ scores open a required lock challenge.',{exact:false}).waitFor();
     await job.getByText('The job can still fail.',{exact:false}).waitFor();
     const core=page.locator('#first-job').getByRole('link',{name:'Read the core loop',exact:false});
     await core.click();
