@@ -690,15 +690,20 @@ export async function cityBlotterBoard(pool: DbPool, opts: DomainValue = {}) {
   ]);
 
   const pRow = pulseRes.rows[0] || {};
-  const feuds = feudRes.rows.map((f: DomainValue) => ({
-    sideA: String(f.name_a),
-    sideAIsAgent: Boolean(f.agent_a),
-    sideB: String(f.name_b),
-    sideBIsAgent: Boolean(f.agent_b),
-    totalBodies: Number(f.bodies || 0),
-    lastHitAt: new Date(f.last_at).toISOString(),
-    rivalryPath: `/rivalry/${encodeURIComponent(String(f.name_a))}/${encodeURIComponent(String(f.name_b))}`,
-  }));
+  const feuds = feudRes.rows.map((f: DomainValue) => {
+    const rawA = { name: String(f.name_a), isAgent: Boolean(f.agent_a) };
+    const rawB = { name: String(f.name_b), isAgent: Boolean(f.agent_b) };
+    const [first, second] = rawA.name.localeCompare(rawB.name) <= 0 ? [rawA, rawB] : [rawB, rawA];
+    return {
+      sideA: first.name,
+      sideAIsAgent: first.isAgent,
+      sideB: second.name,
+      sideBIsAgent: second.isAgent,
+      totalBodies: Number(f.bodies || 0),
+      lastHitAt: new Date(f.last_at).toISOString(),
+      rivalryPath: `/rivalry/${encodeURIComponent(first.name)}/${encodeURIComponent(second.name)}`,
+    };
+  });
 
   return {
     generatedAt: new Date().toISOString(),
