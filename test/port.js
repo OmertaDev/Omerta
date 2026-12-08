@@ -200,8 +200,8 @@ await pool.query(`UPDATE characters SET hosp_until=NULL, energy=200, ammo=50 WHE
 assert.equal((await call('POST', `/v1/port/intercept/${cutter}`, { token: bb.token })).body.error, 'once', 'one run at a given cargo per pirate');
 
 // ── RENDEZVOUS: hand the at-sea run to a partner's flagged boat (§10.4-neutral) ──
-const mate = await mk('First Mate'); await pool.query(`UPDATE characters SET respect=1000, loc='docks' WHERE id='${mate.id}'`); await seedCash(mate.id, 2000000);
-const mateBoat = (await call('POST', '/v1/port/boat/cutter', { token: mate.token })).body.boat.id;
+const mate = await mk('First Mate'); await pool.query(`UPDATE characters SET respect=1000, loc='docks' WHERE id='${mate.id}'`); await seedCash(mate.id, 6000000);
+const mateBoat = (await call('POST', '/v1/port/boat/freighter', { token: mate.token })).body.boat.id;
 assert.equal((await call('POST', `/v1/port/rendezvous/${cutter}`, { token: cap.token, body: { to: mateBoat } })).body.error, 'closed', "can't hand off to a boat that isn't waiting");
 await call('POST', `/v1/port/boat/${mateBoat}/rendezvous`, { token: mate.token, body: { open: true } });
 r = await call('POST', `/v1/port/rendezvous/${cutter}`, { token: cap.token, body: { to: mateBoat } });

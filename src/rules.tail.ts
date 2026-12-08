@@ -330,14 +330,17 @@ export const M4: DomainValue = {
 };
 export const crewWageOwed = (ch: CharacterRecord, now = Date.now()) => {
   const crew = Number(ch.crew || 0);
-  if (crew <= 0 || !ch.crew_paid_at) return 0; // no crew, or the clock was never started (hire stamps it)
+  if (crew <= 0 || !ch.crew_paid_at) return 0; // active nut only while crew > 0 (deferred tab lives in crewRehireDebt)
+  const banked = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
   const elapsed = Math.min(now - new Date(ch.crew_paid_at).getTime(), M4.CREW_WAGE_CAP_MS);
-  return Math.floor(crew * M4.CREW_WAGE_PER_HR * Math.max(0, elapsed) / 3600000);
+  return banked + Math.floor(crew * M4.CREW_WAGE_PER_HR * Math.max(0, elapsed) / 3600000);
 };
 export const crewRehireDebt = (ch: CharacterRecord, now = Date.now()) => {
-  if (Number(ch.crew || 0) !== 0 || !ch.crew_paid_at) return 0;
+  const banked = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
+  if (Number(ch.crew || 0) !== 0) return 0;
+  if (!ch.crew_paid_at) return banked;
   const elapsed = Math.min(now - new Date(ch.crew_paid_at).getTime(), M4.CREW_WAGE_CAP_MS);
-  return Math.floor(M4.CREW_WAGE_PER_HR * Math.max(0, elapsed) / 3600000);
+  return Math.max(banked, Math.floor(M4.CREW_WAGE_PER_HR * Math.max(0, elapsed) / 3600000));
 };
 export const crewCold = (ch: CharacterRecord, now = Date.now()) => {
   if (Number(ch.crew || 0) <= 0) return false;
@@ -2307,9 +2310,9 @@ export const collectionCatalog: DomainValue = () => ({
   cars:      { name: 'The Garage',         items: CARS.map((c: DomainValue) => ({ id: c.id, name: c.name })) },
   guns:      { name: 'The Armory',         items: GUNS.map((g: DomainValue) => ({ id: g.id, name: g.name })) },
   drugs:     { name: 'The Kitchen',        items: DRUGS.map((d: DomainValue) => ({ id: d.id, name: d.name })) },
-  boats:     { name: 'The Marina',         items: Object.entries(PORT.BOATS).map(([id, b]: DomainValue) => ({ id, name: b.name })) },
+  boats:     { name: 'The Marina',         items: PORT.BOATS.map((b: DomainValue) => ({ id: b.id, name: b.name })) },
   goods:     { name: 'The Trade',          items: GOODS.map((g: DomainValue) => ({ id: g.id, name: g.name })) },
-  fixtures:  { name: 'The Underworld',     items: Object.entries(UNDERWORLD.NPCS).map(([id, n]: DomainValue) => ({ id, name: n.name })) },
+  fixtures:  { name: 'The Underworld',     items: UNDERWORLD.NPCS.map((n: DomainValue) => ({ id: n.id, name: n.name })) },
   relics:    { name: 'The Relics',         items: CLUES.RELICS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // Tier-4 §C — casket trophies
   runs:      { name: 'The Limited Runs',   items: LIMITED_RUNS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // scarcity §2 — N of each, ever
   bespoke:   { name: 'The Bespoke',        items: SHIPMENT.COMMISSIONS.map((c: DomainValue) => ({ id: c.id, name: c.name })) }, // scarcity §3 — commissioned from the shipment

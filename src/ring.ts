@@ -116,15 +116,17 @@ function advance(t: DomainValue, seats: DomainValue, fromSeat: DomainValue) {
 
 function enforceDeadline(t: DomainValue, seats: DomainValue) {
   let guard = 0;
+  let mutated = false;
   while (t.street && guard++ < 20) {
     const acting = seats.find((s: DomainValue) => s.seat === t.acting_seat && !s._gone && s.in_hand);
-    if (!acting) { advance(t, seats, t.acting_seat ?? -1); continue; } // the acting seat died/left — reroute
+    if (!acting) { advance(t, seats, t.acting_seat ?? -1); mutated = true; continue; } // the acting seat died/left — reroute
     if (t.act_deadline && new Date(t.act_deadline) <= new Date()) {
       acting.in_hand = false; acting.acted = true;                     // the clock folds them
-      advance(t, seats, acting.seat); continue;
+      advance(t, seats, acting.seat); mutated = true; continue;
     }
     break;
   }
+  return mutated;
 }
 
 async function settleFinish(client: PoolClientLike, t: DomainValue) {
@@ -164,6 +166,7 @@ export async function sitAt(ch: CharacterRecord, tableId: DomainValue, buyin: Do
   await client.query(
     'INSERT INTO poker_ring_seats (table_id, seat, character_id, name, stack) VALUES ($1,$2,$3,$4,$5)',
     [tableId, seat, ch.id, ch.name, amt]);
+  await client.query('UPDATE poker_tables SET last_action_at=now() WHERE id=$1', [tableId]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'casino:ring:sit', counterparty: tableId });
   await h.track(client, ch.account_id, 'ring_sit', { table: tableId, buyin: amt });
   return { ok: true, tableId, seat, stack: amt, bb: Number(t.bb) };
@@ -197,9 +200,16 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
   const t = await lockTable(client, tableId);
   const seats = await seatsOf(client, tableId);
   if (!seats.some((s: DomainValue) => s.character_id === ch.id)) throw new GameError('not_seated', "You're not at that table.");
-  enforceDeadline(t, seats);
+  const deadlineApplied = enforceDeadline(t, seats);
   await settleFinish(client, t);
-  if (t.street) { await persist(client, t, seats); await settleFinish(client, t); throw new GameError('hand', 'A hand is live — play it out.'); }
+  if (t.street) {
+    await persist(client, t, seats);
+    await settleFinish(client, t);
+    if (deadlineApplied) {
+      return { ok: true, handInProgress: true, timeoutApplied: true, ...(await viewOf(client, t.id, ch.id)) };
+    }
+    throw new GameError('hand', 'A hand is live — play it out.');
+  }
   const players = seats.filter((s: DomainValue) => Number(s.stack) >= Number(t.bb));
   if (players.length < 2) throw new GameError('short', 'It takes two with the ante to deal.');
   const deck = shuffle52();
@@ -228,8 +238,16 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
   const seats = await seatsOf(client, tableId);
   const mine = seats.find((s: DomainValue) => s.character_id === ch.id);
   if (!mine) throw new GameError('not_seated', "You're not at that table.");
-  enforceDeadline(t, seats);
-  if (!t.street) { await persist(client, t, seats); await settleFinish(client, t); throw new GameError('no_hand', 'No hand live — deal one.'); }
+  const wasLive = Boolean(t.street);
+  const deadlineApplied = enforceDeadline(t, seats);
+  if (!t.street) {
+    await persist(client, t, seats);
+    await settleFinish(client, t);
+    if (wasLive && deadlineApplied) {
+      return { ok: true, handClosed: true, ...(await viewOf(client, t.id, ch.id)) };
+    }
+    throw new GameError('no_hand', 'No hand live — deal one.');
+  }
   if (!mine.in_hand) throw new GameError('folded', "You're out of this one.");
   if (t.acting_seat !== mine.seat) throw new GameError('not_you', 'Not your action.');
   const cur = Number(t.current_bet), myBet = Number(mine.bet_street);
@@ -245,7 +263,10 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
       mine.bet_street = cur; mine.acted = true;
     }
   } else if (action === 'raise' || action === 'bet') {
-    const cap = Math.min(...inHand(seats).map((s: DomainValue) => Number(s.bet_street) + Number(s.stack)));
+    const liveSeats = inHand(seats);
+    const activeBettingSeats = liveSeats.filter((s: DomainValue) => Number(s.stack) > 0 || Number(s.bet_street) > 0);
+    const capPool = activeBettingSeats.length >= 2 ? activeBettingSeats : liveSeats;
+    const cap = Math.min(...capPool.map((s: DomainValue) => Number(s.bet_street) + Number(s.stack)));
     let target = Math.floor(Number(body?.amount) || 0);
     target = Math.min(target, cap);
     const minTo = cur > 0 ? cur + Number(t.bb) : Number(t.bb);
@@ -346,8 +367,11 @@ export async function sweepRingTables(pool: DbPool) {
       for (const cid of pre.map((r: DomainValue) => r.character_id).sort())
         await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
       const t = (await client.query("SELECT * FROM poker_tables WHERE id=$1 AND street IS NULL FOR UPDATE", [id])).rows[0];
-      if (!t) { await client.query('ROLLBACK'); continue; }
+      if (!t || new Date(t.last_action_at).getTime() > Date.now() - CASINO.RING.IDLE_MS) { await client.query('ROLLBACK'); continue; }
       const seats = await seatsOf(client, id);
+      const preIds = pre.map((r: DomainValue) => r.character_id).sort().join(',');
+      const curIds = seats.map((s: DomainValue) => s.character_id).sort().join(',');
+      if (preIds !== curIds) { await client.query('ROLLBACK'); continue; }
       for (const s of seats) {
         const out = Math.floor(Number(s.stack));
         if (out > 0) {

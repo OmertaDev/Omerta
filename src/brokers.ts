@@ -120,7 +120,10 @@ export async function allocateEpoch(pool: DbPool, { endDay = dayOf() - 1, days =
     }
     const AGENT_MAX_SHARE = 0.50;
     let total = humanWeight + agentWeight;
-    if (humanWeight > 0 && agentWeight > 0 && agentWeight / total > AGENT_MAX_SHARE) {
+    if (humanWeight === 0 && agentWeight > 0) {
+      // Zero-human epoch: keep total_weight at 2× agentWeight so agents stay capped at 50% of any distributed buy.
+      total = agentWeight / AGENT_MAX_SHARE;
+    } else if (humanWeight > 0 && agentWeight > 0 && agentWeight / total > AGENT_MAX_SHARE) {
       const targetAgentWeight = (humanWeight * AGENT_MAX_SHARE) / (1 - AGENT_MAX_SHARE);
       const scale = targetAgentWeight / agentWeight;
       total = 0;

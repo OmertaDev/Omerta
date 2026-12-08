@@ -384,6 +384,18 @@ export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: P
     `UPDATE street_deeds SET account_id=$2, sale_price=NULL, controller_account=NULL, control_until=NULL, corner_at=now(), ownership_since_day=$3,
        home_authority_token=$4 WHERE account_id=$1`, [seller.account_id, buyer.account_id, dayOf() + 1, crypto.randomUUID()]);
   await client.query('UPDATE street_deed_history SET account_id=$2 WHERE account_id=$1', [seller.account_id, buyer.account_id]);
+  const openBuyerOffers = (await client.query(
+    "SELECT id, amount FROM street_deed_offers WHERE buyer_character=$1 AND status='open' FOR UPDATE",
+    [buyer.id],
+  )).rows;
+  for (const o of openBuyerOffers) {
+    const refundAmt = Number(o.amount || 0);
+    await client.query("UPDATE street_deed_offers SET status='cancelled' WHERE id=$1", [o.id]);
+    if (refundAmt > 0) {
+      buyer.cash = Number(buyer.cash) + refundAmt;
+      await h.ledger(client, { characterId: buyer.id, currency: 'cash', amount: refundAmt, reason: 'deed:offer:refund' });
+    }
+  }
   await recordDeedEvent(client, buyer.account_id, 'sold', `${seller.name} sold the street to ${buyer.name} for $${price.toLocaleString()}`);
   await h.notify(client, seller.id, 'deed_sold', { street: deed.name, to: buyer.name, price });
   await h.track(client, buyer.account_id, 'deed_buy', { street: deed.name, price });
@@ -470,10 +482,39 @@ export async function cancelDeedOffer(ch: CharacterRecord, offerId: DomainValue,
   return { ok: true, op: 'deed_offer_cancel', id: offer.id, refunded: amt };
 }
 
-export async function acceptDeedOffer(ch: CharacterRecord, offerId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function acceptDeedOffer(
+  ch: CharacterRecord,
+  offerId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  lockedBuyer: CharacterRecord | null = null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to close a deed sale.');
   if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars deed sales.');
+  const preOffer = (await client.query(
+    "SELECT id, buyer_character, buyer_account, street_name_lc FROM street_deed_offers WHERE id=$1 AND status='open'",
+    [String(offerId || '')],
+  )).rows[0];
+  if (!preOffer) throw new GameError('gone', 'That offer is no longer open.');
+  if (preOffer.buyer_account === ch.account_id || preOffer.buyer_character === ch.id)
+    throw new GameError('own', "That's your own offer.");
+
+  // Canonical lock order: characters -> street_deeds -> street_deed_offers
+  const buyer = (lockedBuyer && lockedBuyer.id === preOffer.buyer_character)
+    ? lockedBuyer
+    : (await client.query(
+        'SELECT id, account_id, name, alive FROM characters WHERE id=$1 FOR UPDATE',
+        [preOffer.buyer_character],
+      )).rows[0];
+  if (!buyer || !buyer.alive) throw new GameError('gone', 'The bidder is no longer among the living.');
+
+  const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
+  if (!deed || deed.name_lc !== preOffer.street_name_lc)
+    throw new GameError('not_yours', "You don't hold the deed to that street.");
+  if (deed.onchain_token_id)
+    throw new GameError('onchain', "That street is going on-chain — it can't change hands in the city until it comes back.");
+
   const offer = (await client.query(
     "SELECT * FROM street_deed_offers WHERE id=$1 AND status='open' FOR UPDATE",
     [String(offerId || '')],
@@ -481,20 +522,8 @@ export async function acceptDeedOffer(ch: CharacterRecord, offerId: DomainValue,
   if (!offer) throw new GameError('gone', 'That offer is no longer open.');
   if (new Date(offer.expires_at).getTime() <= Date.now())
     throw new GameError('expired', 'That offer has expired.');
-  if (offer.buyer_account === ch.account_id || offer.buyer_character === ch.id)
-    throw new GameError('own', "That's your own offer.");
-
-  const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
-  if (!deed || deed.name_lc !== offer.street_name_lc)
-    throw new GameError('not_yours', "You don't hold the deed to that street.");
-  if (deed.onchain_token_id)
-    throw new GameError('onchain', "That street is going on-chain — it can't change hands in the city until it comes back.");
-
-  const buyer = (await client.query(
-    'SELECT id, account_id, name, alive FROM characters WHERE id=$1 FOR UPDATE',
-    [offer.buyer_character],
-  )).rows[0];
-  if (!buyer || !buyer.alive) throw new GameError('gone', 'The bidder is no longer among the living.');
+  if (offer.buyer_character !== buyer.id || deed.name_lc !== offer.street_name_lc)
+    throw new GameError('gone', 'That offer is no longer valid.');
   if (await loadDeed(client, buyer.account_id))
     throw new GameError('have_deed', 'That bidder already holds a street.');
 
@@ -536,7 +565,11 @@ export async function acceptDeedOffer(ch: CharacterRecord, offerId: DomainValue,
     const refundAmt = Number(o.amount);
     await client.query("UPDATE street_deed_offers SET status='cancelled' WHERE id=$1", [o.id]);
     if (refundAmt > 0) {
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [buyer.id, refundAmt]);
+      if (lockedBuyer && lockedBuyer.id === buyer.id) {
+        lockedBuyer.cash = Number(lockedBuyer.cash) + refundAmt;
+      } else {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [buyer.id, refundAmt]);
+      }
       await h.ledger(client, { characterId: buyer.id, currency: 'cash', amount: refundAmt, reason: 'deed:offer:refund' });
     }
   }
@@ -548,23 +581,24 @@ export async function acceptDeedOffer(ch: CharacterRecord, offerId: DomainValue,
 
 export async function sweepExpiredDeedOffers(pool: DbPool) {
   const due = (await pool.query(
-    "SELECT id FROM street_deed_offers WHERE status='open' AND expires_at <= now() ORDER BY created_at ASC LIMIT 50",
+    "SELECT id, buyer_character FROM street_deed_offers WHERE status='open' AND expires_at <= now() ORDER BY created_at ASC LIMIT 50",
   )).rows;
   let swept = 0, refunded = 0;
   for (const row of due) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      // Canonical lock order: characters -> street_deed_offers
+      const buyer = (await client.query(
+        'SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE',
+        [row.buyer_character],
+      )).rows[0];
       const offer = (await client.query(
         "SELECT * FROM street_deed_offers WHERE id=$1 AND status='open' AND expires_at <= now() FOR UPDATE",
         [row.id],
       )).rows[0];
       if (!offer) { await client.query('COMMIT'); continue; }
       const amt = Number(offer.amount);
-      const buyer = (await client.query(
-        'SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE',
-        [offer.buyer_character],
-      )).rows[0];
       await client.query("UPDATE street_deed_offers SET status='expired' WHERE id=$1", [offer.id]);
       if (amt > 0) {
         if (buyer && buyer.alive) {

@@ -152,9 +152,9 @@ export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike,
   const champF = (await client.query('SELECT * FROM fighters WHERE id=$1', [title.holder_fighter])).rows[0];
   const chalF = (await client.query('SELECT * FROM fighters WHERE id=$1', [title.callout_fighter])).rows[0];
   if (!champF || champF.character_id !== ch.id) throw new GameError('no_fighter', 'You no longer hold the belt.');
-  if (!chalF) { // the challenger's fighter is gone — void the callout
+  if (!chalF) { // the challenger's fighter is gone — commit the void instead of rolling back on throw
     await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
-    throw new GameError('gone', 'The challenger is no longer in the game.');
+    return { ok: true, voided: true, reason: 'gone', message: 'The challenger is no longer in the game; callout cleared.' };
   }
   if (injured(champF)) throw new GameError('injured', 'Your fighter is laid up — heal before defending.');
   if (injured(chalF)) throw new GameError('challenger_unavailable', 'The challenger is laid up; their callout cannot cost you the belt.');
@@ -456,7 +456,7 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   const loserResp = Number((await client.query('SELECT respect FROM characters WHERE id=$1', [loserChar])).rows[0]?.respect || 0);
   if (winnerAcct && levelOf(loserResp) >= BOXING.LEGEND_MIN_LVL) await client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [winnerAcct]);
   const { belt } = await applyBeltResult(client, winF, winnerChar, loseF);
-  const champCharId = preChampChar || null;
+  const champCharId = belt ? winnerChar : (preChampChar || null);
   const champAlive = champCharId
     ? Boolean((await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [champCharId])).rows[0])
     : false;

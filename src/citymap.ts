@@ -52,7 +52,7 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
   }
   const recentActivity = new Map<string, number>();
   for (const ra of (await client.query(
-    'SELECT loc, COUNT(*)::int AS n FROM characters WHERE alive AND NOT is_npc AND active_at > $1 GROUP BY loc',
+    'SELECT loc, COUNT(*)::int AS n FROM characters WHERE alive AND NOT is_npc AND (last_accrued_at > $1 OR street_action_at > $1 OR train_at > $1) GROUP BY loc',
     [new Date(now - 15 * 60 * 1000)],
   )).rows) {
     if (ra.loc) recentActivity.set(String(ra.loc), Number(ra.n || 0));

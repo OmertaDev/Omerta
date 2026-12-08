@@ -148,6 +148,12 @@ export async function unlistRace(ch: CharacterRecord, carId: DomainValue, client
 export async function pinkSlipList(ch: CharacterRecord, carId: DomainValue, on: DomainValue, client: PoolClientLike, h: ActionContext) {
   const car = raceable(h, carId);
   const flag = on !== false; // default on; explicit false pulls it
+  if (flag) {
+    const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+    if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(car.id)) {
+      throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before putting it up for pinks.');
+    }
+  }
   await client.query('UPDATE cars SET pink_slip=$2 WHERE id=$1', [car.id, flag]);
   car.pink_slip = flag;
   return { ok: true, carId: car.id, car: car.model_id, name: carOf(car.model_id)?.name || car.model_id, pinkSlip: flag };
@@ -245,6 +251,14 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (their.listed || their.pledged) throw new GameError('their_unavailable', 'Their car is on the block or pledged.');
   if (their.minted_onchain) throw new GameError('their_extracted', "Their car is on-chain — the title isn't on the table.");
   if (!their.pink_slip) throw new GameError('not_offered', "That car isn't up for pinks.");
+  const myHl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+  if (myHl?.heirloom_car_id && String(myHl.heirloom_car_id) === String(my.id)) {
+    throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before racing for pinks.');
+  }
+  const theirHl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [opponent.account_id])).rows[0];
+  if (theirHl?.heirloom_car_id && String(theirHl.heirloom_car_id) === String(their.id)) {
+    throw new GameError('heirloom', 'Their car is locked as a Dynasty Heirloom and cannot be raced for pinks.');
+  }
   let mine: DomainValue, theirs: DomainValue;
   const nos = await spendNos(client, my, body?.nos); // the challenger may burn one nitrous charge on their own car
   const myExtra = await driverAndPatinaBonus(client, ch.account_id, ch.id, my.id);

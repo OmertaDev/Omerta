@@ -85,6 +85,7 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if ((Number(ch.ammo) || 0) < M3.JUMP_AMMO) throw new GameError('ammo', `A jump takes ${M3.JUMP_AMMO} rounds.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (jailed(victim)) throw new GameError('jailed', "They're in lockup — out of your reach.");
+  if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't find them.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà.");
@@ -102,7 +103,7 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (it.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + it.heat);
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -M3.JUMP_AMMO, reason: 'jump' });
 
-  if (h.owned.gangId) await resolveWarIfDue(client, h.owned.gangId);
+  if (h.owned.gangId) await resolveWarIfDue(client, h.owned.gangId, [ch, victim]);
   const ev = cityEventOf(dayOf());
   const myGang: DomainValue = h.owned.gangId ? (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0] : null;
   const war = warActive(myGang) && myGang.war_with === h.victimOwned.gangId;
@@ -507,7 +508,12 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     const gearRoll = Math.random();
     if (lootable && gearRoll < Number(process.env.GEAR_LOOT_CHANCE ?? M3.GEAR_LOOT_CHANCE)) {
       const vg = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [victim.account_id])).rows.map((x: DomainValue) => x.gear_id);
-      const killerHas = new Set([...(h.owned.gear || []), ...(h.owned.gearOnchain || [])]);
+      const killerGearRows = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1', [h.accountId])).rows;
+      const killerHas = new Set([
+        ...(h.owned.gear || []),
+        ...(h.owned.gearOnchain || []),
+        ...killerGearRows.map((x: DomainValue) => x.gear_id),
+      ]);
       const takeable = vg.filter((g: DomainValue) => !killerHas.has(g));
       if (takeable.length) {
         gearLoot = takeable[Math.floor(Math.random() * takeable.length)];
@@ -883,6 +889,7 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
   if (h.owned.cars.length >= CONSTANTS.GARAGE_CAP)
     throw new GameError('full', `The garage holds ${CONSTANTS.GARAGE_CAP} — theft is opportunism, not a purchase. Make room first.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — their garage is locked down.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection — the marshals took the cars too.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
@@ -928,6 +935,7 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
 function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, energy: DomainValue) {
   assertStreetActor(ch, { energy });
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — nothing of theirs is out in the open.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)

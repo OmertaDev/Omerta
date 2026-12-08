@@ -52,21 +52,21 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
   if (jailed(ch)) throw new GameError('jailed', "You can't pull that off from a cell.");
   const lvl = levelOf(Number(ch.respect));
   const energyMax = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
-  const nerveMax = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve'));
+  const nerveMax = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
   const result: DomainRow = {};
   if (t2) {
     const t2Cool = ch.tier2_active_at ? coolLeft(new Date(ch.tier2_active_at).getTime() + TIER2_ACTIVE_CD_MS) : 0;
     if (t2Cool)
       throw new GameError('cooldown', `You need ${coolWait(t2Cool)} to catch your breath before the next tactical move.`, { cooldownSeconds: t2Cool });
     if (abilityId === 'field_stitch') {
-      ch.energy = Math.min(energyMax, Math.floor(Number(ch.energy)) + Math.ceil(energyMax * 0.5));
+      ch.energy = Math.max(Number(ch.energy || 0), Math.min(energyMax, Math.floor(Number(ch.energy)) + Math.ceil(energyMax * 0.5)));
       if (!hospitalized(ch)) ch.health = Math.min(100, Number(ch.health) + 25);
-      result.energy = ch.energy;
+      result.energy = Math.floor(Number(ch.energy));
       result.health = Math.floor(Number(ch.health));
     } else if (abilityId === 'calm_nerves') {
-      ch.nerve = Math.min(nerveMax, Math.floor(Number(ch.nerve)) + Math.ceil(nerveMax * 0.5));
+      ch.nerve = Math.max(Number(ch.nerve || 0), Math.min(nerveMax, Math.floor(Number(ch.nerve)) + Math.ceil(nerveMax * 0.5)));
       ch.heat = Math.max(0, Number(ch.heat || 0) - 8);
-      result.nerve = ch.nerve;
+      result.nerve = Math.floor(Number(ch.nerve));
       result.heat = Math.round(Number(ch.heat));
     } else if (abilityId === 'slip_clutch') {
       const nowMs = Date.now();
@@ -95,8 +95,8 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
   const givesEnergy = ['adrenaline', 'kingpins_rush', 'full_throttle'].includes(abilityId);
   const givesNerve  = ['moxie', 'kingpins_rush', 'ghost_protocol'].includes(abilityId);
   const clearsOps   = ['hot_wire', 'full_throttle', 'ghost_protocol'].includes(abilityId);
-  if (givesEnergy) { ch.energy = energyMax; result.energy = energyMax; }
-  if (givesNerve)  { ch.nerve = nerveMax;   result.nerve = nerveMax; }
+  if (givesEnergy) { ch.energy = Math.max(Number(ch.energy || 0), energyMax); result.energy = Math.floor(Number(ch.energy)); }
+  if (givesNerve)  { ch.nerve = Math.max(Number(ch.nerve || 0), nerveMax);   result.nerve = Math.floor(Number(ch.nerve)); }
   if (clearsOps) {
     ch.heist_at = null;
     ch.solo_heist_at = null;

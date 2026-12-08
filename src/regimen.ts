@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // THE REGIMEN — the expanded training system (omerta-training-expansion-design.md,
 import { REGIMEN, UNDERWORLD, PACING, FIRST_SESSION_GRACE, levelOf, disciplineLvlOf, drillOf, dayOf, jailed, npcOf , coolLeft, coolWait } from './rules.ts';
 import { GameError } from './game.ts';
+import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 
 const DISC_IDS = REGIMEN.DISCIPLINES.map((d: DomainValue) => d.id);
 
@@ -51,6 +52,8 @@ export async function trainDiscipline(ch: CharacterRecord, id: DomainValue, clie
   if (ancestorCatchup) gain *= 2;
   const before = disciplineLvlOf(cur);
   const total = await addXp(client, ch.id, id, gain);
+  if (!h.owned.disciplines) h.owned.disciplines = {};
+  h.owned.disciplines[id] = total;
   const after = disciplineLvlOf(total);
   await h.rngLog(client, ch.id, `regimen:${id}`, roll, `+${gain} xp (${total})`);
   await h.bumpDaily(client, ch.id, 'train', setReps);
@@ -80,12 +83,16 @@ export async function claimDrill(ch: CharacterRecord, npc: DomainValue, client: 
   const d = drillOf(npc, day);
   const counters = await drillProgress(client, ch.id, day);
   if (Number(counters[d.kind] || 0) < d.n) throw new GameError('not_done', `Not yet — ${d.how} (${counters[d.kind] || 0}/${d.n}).`);
+  if (!await takeAccountDailyClaim(client, ch.account_id, day, 'drill', npc))
+    throw new GameError('claimed', 'You already ran that drill today.');
   const taken = await client.query(
     'INSERT INTO npc_drills (character_id, day, npc) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [ch.id, day, npc]);
   if (!taken.rowCount) throw new GameError('claimed', 'You already ran that drill today.');
   const disc = h.owned.disciplines || {};
   const target = trainerDiscipline(npc, disc);
   const total = await addXp(client, ch.id, target, REGIMEN.DRILL_XP);
+  if (!h.owned.disciplines) h.owned.disciplines = {};
+  h.owned.disciplines[target] = total;
   const sharpUntil = new Date(Date.now() + 6 * 3600_000);
   await client.query('UPDATE characters SET drill_sharp_until = $2 WHERE id = $1', [ch.id, sharpUntil]);
   ch.drill_sharp_until = sharpUntil;
@@ -101,6 +108,7 @@ export async function regimenBoard(ch: CharacterRecord, client: PoolClientLike, 
   const counters = await drillProgress(client, ch.id, day);
   const claimed = new Set((await client.query(
     'SELECT npc FROM npc_drills WHERE character_id=$1 AND day=$2', [ch.id, day])).rows.map((r: DomainValue) => r.npc));
+  for (const id of await accountDailyClaims(client, ch.account_id, day, 'drill')) claimed.add(id);
   const npcName = (id: DomainValue) => (UNDERWORLD.NPCS.find((n: DomainValue) => n.id === id) || {}).name || id;
   return {
     disciplines: REGIMEN.DISCIPLINES.map((d: DomainValue) => {

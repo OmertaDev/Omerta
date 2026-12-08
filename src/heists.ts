@@ -134,6 +134,9 @@ export async function planHeist(
   if (Number(ch.cash) < job.stake) throw new GameError('cash', `${job.name} takes ${usd(job.stake)} up front — tools and bribes.`);
   let target: DomainValue = null;
   if (job.rateBps) { // the inside job wants a mark — a PLAYER's front (light checks now, the real gates at execute)
+    if (h.acct?.agent_flag) {
+      throw new GameError('inside_human_only', 'Inside jobs target a player front and stay restricted to human crews.');
+    }
     if (!businessId) throw new GameError('no_mark', 'An inside job needs a mark — name the front.');
     const biz = (await client.query('SELECT character_id FROM businesses WHERE id=$1', [businessId])).rows[0];
     if (!biz) throw new GameError('no_mark', 'No such front in town.');
@@ -169,6 +172,14 @@ export async function joinHeist(ch: CharacterRecord, heistId: DomainValue, wantR
   if (!row) throw new GameError('no_heist', 'That job is gone.');
   if (stale(row)) throw new GameError('stale', 'That plan went cold.');
   const job = heistJobOf(row.job);
+  if (h.acct?.agent_flag) {
+    if (row.target_business || job?.rateBps) {
+      throw new GameError('inside_human_only', 'Inside jobs target a player front and stay restricted to human crews.');
+    }
+    if (!row.open_to_agents) {
+      throw new GameError('closed_to_agents', 'That heist crew is closed to autonomous agents.');
+    }
+  }
   gateJoiner(ch, job, await pulledOf(client, ch.account_id));
   if (await activeMembership(client, ch.id)) throw new GameError('busy', "You're already on a job.");
   const taken = (await client.query('SELECT role FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows.map((r: DomainValue) => r.role);
@@ -391,8 +402,12 @@ export async function ratHeist(ch: CharacterRecord, heistId: DomainValue, client
 }
 
 export async function caseJob(ch: CharacterRecord, heistId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const row = (await client.query("SELECT id FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
+  if (jailed(ch)) throw new GameError('jailed', 'Nobody cases a mark from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition. See the Doc first.");
+  if (safeHoused(ch)) throw new GameError('safe', "No casing from a safehouse — a shield, not a bunker.");
+  const row = (await client.query("SELECT id, created_at FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
   if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
   const mine = (await client.query('SELECT cased FROM crew_heist_members WHERE heist_id=$1 AND character_id=$2', [heistId, ch.id])).rows[0];
   if (!mine) throw new GameError('not_crew', "You're not on that job.");
   if (mine.cased) throw new GameError('cased', "You've already cased this one — you can't case it twice.");
@@ -404,6 +419,8 @@ export async function caseJob(ch: CharacterRecord, heistId: DomainValue, client:
 }
 
 export async function fenceLoot(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No fencing hot loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition — see the Doc first.");
   if (safeHoused(ch)) throw new GameError('safe', "No fence takes a meeting with a ghost — the loot waits until you surface.");
   const loot = Math.floor(Number(ch.heist_loot || 0));
   if (loot <= 0) throw new GameError('nothing', "You've got no hot loot to move.");

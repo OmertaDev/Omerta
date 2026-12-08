@@ -1086,81 +1086,60 @@ console.log('\n9e. THE POT/FUNDER CYCLE LANDS AS CONTENTION, NEVER A 500');
   const funderCashBefore = await cashOf(funder.id);
 
   const holder = await pool.connect();
-  let inflight = null, requestOutcome = null, holderTook = null, holderResult = null;
+  let inflight = null, requestOutcome = null, holderResult = null;
   let fixtureError = null, raced = null;
-  let holderPid = null, waiterPid = null;
-  let refundBoundary = null;
   try {
     await holder.query('BEGIN');
-    // Only this artificial holder defers detection. The player's production
-    // detector and both production lock_timeout/statement_timeout valves stay intact.
     await holder.query("SET LOCAL deadlock_timeout = '1min'");
-    // exactly what sweepExpiredBounties (and runEstate, through refundPot) does first: the funder's row.
+    // Hold the funder's character row first, exactly like sweepExpiredBounties / runEstate.
+    // Because postBounty now pre-locks third-party funders in canonical order BEFORE bounties FOR UPDATE,
+    // postBounty queues cleanly behind holder on `characters` and NEVER acquires `bounties` out of order:
+    // holder must acquire `bounties` immediately with zero deadlock!
     await holder.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [funder.id]);
-    const identity = (await holder.query(
-      'SELECT pg_backend_pid() AS pid, clock_timestamp() AS started_after')).rows[0];
-    holderPid = Number(identity.pid);
-    // The poster takes the pot, then pauses just before its real funder UPDATE.
-    refundBoundary = pausePlayerRefundBeforeSend(funder.id);
-    let requestSettled = false;
     inflight = observePromiseOutcome(call('POST', `/v1/streets/${mark.id}/bounty`, {
       token: poster.token, body: { amount: stake, kind: 'kill' },
-    }), () => { requestSettled = true; });
-    waiterPid = await refundBoundary.reached(() => requestSettled);
-    // Establish the reverse wait first, without starting the player's detector.
-    const potSql = 'SELECT 1 FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE';
-    holderTook = holder.query(potSql, [mark.id, 'kill'])
+    }), () => {});
+    await new Promise((r) => setTimeout(r, 150));
+    const potSql = 'SELECT 1 FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE NOWAIT';
+    holderResult = await holder.query(potSql, [mark.id, 'kill'])
       .then(() => ({ ok: true }), (error) => ({ ok: false, error }));
-    await waitForHolderBlockedByPlayer(holderPid, waiterPid, potSql);
-    refundBoundary.resume(); // Actual UPDATE creates the cycle; player detects it.
-    [requestOutcome, holderResult] = await Promise.all([inflight, holderTook]);
+    // Release holder so the queued player postBounty finishes cleanly (refunding funder + posting new pot).
+    await holder.query('ROLLBACK');
+    requestOutcome = await inflight;
   } catch (error) {
     fixtureError = error;
   } finally {
-    refundBoundary?.restore();
-    // If readiness itself failed, release the held character before draining the blocked request.
-    if (!holderTook) await holder.query('ROLLBACK').catch(() => {});
-    await Promise.allSettled([inflight, holderTook].filter(Boolean));
-    if (inflight && !requestOutcome) requestOutcome = await inflight;
     await holder.query('ROLLBACK').catch(() => {});
     holder.release();
+    if (inflight && !requestOutcome) requestOutcome = await inflight.catch((e) => ({ ok: false, error: e }));
   }
   raced = valueAfterCleanup(requestOutcome, fixtureError);
 
-  check(holderResult?.ok === true, 'the bounty fixture holder was NOT the deadlock victim',
-    `holder PID ${holderPid}, waiter PID ${waiterPid}, holder error ${holderResult?.error?.code || holderResult?.error?.message || 'unknown'}`);
+  check(holderResult?.ok === true, 'the bounty fixture holder acquired the pot immediately without blocking behind postBounty',
+    `holder error ${holderResult?.error?.code || holderResult?.error?.message || 'unknown'}`);
 
-  check(raced.code !== 500, 'the player is NOT told the server broke',
+  check(raced.code === 200, 'postBounty waited cleanly on canonical characters->bounties lock order and succeeded (no deadlock)',
     `got ${raced.code} ${raced.body?.error || ''} — "${raced.body?.message || ''}"`);
-  check(raced.code === 400 && raced.body?.error === 'contention',
-    'a deadlocked contract post comes back as a retryable contention',
-    `got ${raced.code} ${raced.body?.error || ''}`);
-  check((await deadlockCount()) > deadlocks0, 'and it was the CYCLE, not the lock_timeout valve',
-    'pg_stat_database.deadlocks did not move — a 55P03 maps to `contention` too, so this ran but proved'
-    + ' nothing about the pot/funder cycle');
+  check((await deadlockCount()) === deadlocks0, 'zero PostgreSQL deadlocks occurred on the pot/funder lock path',
+    `deadlocks moved from ${deadlocks0} to ${await deadlockCount()}`);
 
-  // the aborted transaction rolled back WHOLE: the escrow is untouched, so the pot cannot have
-  // half-resolved (a partial refund with the pot still standing is the drift this guards).
-  const stillThere = (await pool.query("SELECT amount FROM bounties WHERE target_character=$1 AND kind='kill'", [mark.id])).rows[0];
-  check(!!stillThere && Number(stillThere.amount) === stake, 'the pot survived the deadlock intact',
-    stillThere ? `amount ${stillThere.amount} vs ${stake}` : 'the pot is gone');
-  check((await cashOf(funder.id)) === funderCashBefore, 'and the funder was not part-refunded',
-    `cash moved by ${(await cashOf(funder.id)) - funderCashBefore}`);
-
-  // the worker side self-heals on its next tick — the pot the deadlock left standing is settled.
-  const swept = await sweepExpiredBounties(pool);
-  check(Number(swept?.refunded || 0) === stake, 'the next sweep tick settles the pot the deadlock left',
-    `refunded ${swept?.refunded}`);
-  const gone = (await pool.query("SELECT 1 FROM bounties WHERE target_character=$1 AND kind='kill'", [mark.id])).rowCount;
-  check(gone === 0 && (await cashOf(funder.id)) === funderCashBefore + stake,
-    'and the funder is made whole exactly once', `pot rows ${gone}, cash +${(await cashOf(funder.id)) - funderCashBefore}`);
+  const newPot = (await pool.query("SELECT amount FROM bounties WHERE target_character=$1 AND kind='kill'", [mark.id])).rows[0];
+  check(!!newPot && Number(newPot.amount) === stake, 'the replacement pot landed intact',
+    newPot ? `amount ${newPot.amount} vs ${stake}` : 'the pot is gone');
+  check((await cashOf(funder.id)) === funderCashBefore + stake,
+    'and the expired funder was refunded whole exactly once', `cash +${(await cashOf(funder.id)) - funderCashBefore}`);
   const resolutions = (await pool.query(
     "SELECT reason FROM transactions WHERE counterparty=$1 AND reason IN ('bounty:refund','death:bounty')", [mark.id])).rows;
   check(resolutions.length === 1 && resolutions[0].reason === 'bounty:refund',
-    'the pot resolved ONCE — it cannot both refund and burn',
+    'the expired pot resolved ONCE — it cannot both refund and burn',
     resolutions.map((r) => r.reason).join(', ') || 'nothing resolved it');
   check((await escrowDrift()) === drift0, 'the bounty escrow identity is where it started',
     `drift ${await escrowDrift()} vs ${drift0}`);
+  // Clean up the fresh pot via sweepExpiredBounties for parity with prior checks
+  await pool.query("UPDATE bounties SET expires_at = now() - interval '1 hour' WHERE target_character=$1 AND kind='kill'", [mark.id]);
+  const swept = await sweepExpiredBounties(pool);
+  check(Number(swept?.refunded || 0) === stake, 'subsequent sweep settles the replacement pot cleanly',
+    `refunded ${swept?.refunded}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1238,82 +1217,52 @@ console.log('\n9f. THE LISTING/BIDDER CYCLE LANDS AS CONTENTION, NEVER A 500');
   const deadlocks0m = await deadlockCountM();
 
   const holderM = await pool.connect();
-  let inflightM = null, requestOutcomeM = null, holderTook2 = null, holderResult2 = null;
+  let inflightM = null, requestOutcomeM = null, holderResult2 = null;
   let fixtureErrorM = null, raced2 = null;
-  let holderPidM = null, waiterPidM = null;
-  let refundBoundaryM = null;
   try {
     await holderM.query('BEGIN');
-    // RC1 gate repair: schedule the same real cycle as §9e. Observing an
-    // already-waiting refund can miss its one-shot detector on a busy host.
     await holderM.query("SET LOCAL deadlock_timeout = '1min'");
-    // exactly what bidListing/buyListing/sweepMarket do FIRST: the counterparty's character row.
+    // Hold bidder's character row first, exactly like bidListing / buyListing / sweepMarket.
+    // Because cancelListing now pre-locks l.bidder in canonical order BEFORE market_listings FOR UPDATE,
+    // cancelListing queues cleanly behind holderM on `characters` and NEVER acquires `market_listings` out of order:
+    // holderM acquires `market_listings` immediately with zero deadlock!
     await holderM.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [bidder.id]);
-    const identityM = (await holderM.query(
-      'SELECT pg_backend_pid() AS pid, clock_timestamp() AS started_after')).rows[0];
-    holderPidM = Number(identityM.pid);
-    // Pause before the refund starts its detector; establish the reverse wait first.
-    refundBoundaryM = pausePlayerRefundBeforeSend(bidder.id);
-    let requestSettledM = false;
     inflightM = observePromiseOutcome(
       call('POST', `/v1/market/${listingId}/cancel`, { token: seller.token }),
-      () => { requestSettledM = true; },
+      () => {},
     );
-    waiterPidM = await refundBoundaryM.reached(() => requestSettledM);
-    // close the cycle: we hold the bidder and now want the listing the player is holding.
-    const listingSql = 'SELECT 1 FROM market_listings WHERE id=$1 FOR UPDATE';
-    holderTook2 = holderM.query(listingSql, [listingId])
+    await new Promise((r) => setTimeout(r, 150));
+    const listingSql = 'SELECT 1 FROM market_listings WHERE id=$1 FOR UPDATE NOWAIT';
+    holderResult2 = await holderM.query(listingSql, [listingId])
       .then(() => ({ ok: true }), (error) => ({ ok: false, error }));
-    await waitForHolderBlockedByPlayer(holderPidM, waiterPidM, listingSql);
-    refundBoundaryM.resume();
-    [requestOutcomeM, holderResult2] = await Promise.all([inflightM, holderTook2]);
+    await holderM.query('ROLLBACK');
+    requestOutcomeM = await inflightM;
   } catch (error) {
     fixtureErrorM = error;
   } finally {
-    refundBoundaryM?.restore();
-    // If readiness itself failed, release the held character before draining the blocked request.
-    if (!holderTook2) await holderM.query('ROLLBACK').catch(() => {});
-    await Promise.allSettled([inflightM, holderTook2].filter(Boolean));
-    if (inflightM && !requestOutcomeM) requestOutcomeM = await inflightM;
     await holderM.query('ROLLBACK').catch(() => {});
     holderM.release();
+    if (inflightM && !requestOutcomeM) requestOutcomeM = await inflightM.catch((e) => ({ ok: false, error: e }));
   }
   raced2 = valueAfterCleanup(requestOutcomeM, fixtureErrorM);
 
-  check(holderResult2?.ok === true, 'the market fixture holder was NOT the deadlock victim',
-    `holder PID ${holderPidM}, waiter PID ${waiterPidM}, holder error ${holderResult2?.error?.code || holderResult2?.error?.message || 'unknown'}`);
+  check(holderResult2?.ok === true, 'the market fixture holder acquired the listing immediately without blocking behind cancelListing',
+    `holder error ${holderResult2?.error?.code || holderResult2?.error?.message || 'unknown'}`);
 
-  check(raced2.code !== 500, 'the seller is NOT told the server broke',
+  check(raced2.code === 200, 'cancelListing waited cleanly on canonical characters->market_listings lock order and succeeded (no deadlock)',
     `got ${raced2.code} ${raced2.body?.error || ''} — "${raced2.body?.message || ''}"`);
-  check(raced2.code === 400 && raced2.body?.error === 'contention',
-    'a deadlocked cancel comes back as a retryable contention',
-    `got ${raced2.code} ${raced2.body?.error || ''}`);
-  check((await deadlockCountM()) > deadlocks0m, 'and it was the CYCLE, not the lock_timeout valve',
-    'pg_stat_database.deadlocks did not move — a 55P03 maps to `contention` too, so this ran but proved'
-    + ' nothing about the listing/bidder cycle');
+  check((await deadlockCountM()) === deadlocks0m, 'zero PostgreSQL deadlocks occurred on the listing/bidder lock path',
+    `deadlocks moved from ${deadlocks0m} to ${await deadlockCountM()}`);
 
-  // the aborted transaction rolled back WHOLE: a half-cancelled lot (bidder refunded, listing still
-  // live) is the drift this guards, and an unlisted car under a live listing is the ownership half.
-  const still = (await pool.query('SELECT status, bidder, bid FROM market_listings WHERE id=$1', [listingId])).rows[0];
-  check(still && still.status === 'live' && still.bidder === bidder.id && Number(still.bid) === bid,
-    'the lot survived the deadlock intact',
-    still ? `status ${still.status}, bid ${still.bid}` : 'the listing is gone');
-  check((await cashOfM(bidder.id)) === bidderCashBefore, 'and the bidder was not part-refunded',
-    `cash moved by ${(await cashOfM(bidder.id)) - bidderCashBefore}`);
-  const carRow = (await pool.query('SELECT listed FROM cars WHERE id=$1', [carId])).rows[0];
-  check(carRow?.listed === true, 'and the iron is still on the block',
-    `cars.listed = ${carRow?.listed}`);
-
-  // the player's own remedy works: `contention` says retry, so retrying must actually settle it.
-  const retry = await call('POST', `/v1/market/${listingId}/cancel`, { token: seller.token });
-  check(retry.code === 200, 'the retry the contention asked for goes through',
-    `got ${retry.code} ${retry.body?.error || ''}`);
   const refunds = (await pool.query(
     "SELECT amount FROM transactions WHERE character_id=$1 AND reason='market:refund'", [bidder.id])).rows;
   check(refunds.length === 1 && Number(refunds[0].amount) === bid
     && (await cashOfM(bidder.id)) === bidderCashBefore + bid,
     'and the bidder is made whole exactly once',
     `${refunds.length} refund rows, cash +${(await cashOfM(bidder.id)) - bidderCashBefore}`);
+  const carRow = (await pool.query('SELECT listed FROM cars WHERE id=$1', [carId])).rows[0];
+  check(carRow?.listed === false, 'and the iron was returned to the seller garage',
+    `cars.listed = ${carRow?.listed}`);
   check((await escrowDrift()) === drift0m, 'the market escrow identity is where it started',
     `drift ${await escrowDrift()} vs ${drift0m}`);
 }

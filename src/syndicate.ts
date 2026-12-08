@@ -388,8 +388,10 @@ export async function hasActivePrecisionLockTool(db: Queryable, accountId: Domai
       WHERE i.template_id = 'item:precision_lock_tool'
         AND i.state = 'active'
         AND i.definition_hash IS NULL
+        AND COALESCE(s.remaining, 100) >= 10
         AND ((i.owner_scope = 'account' AND i.owner_id = $1)
           OR (i.owner_scope = 'character' AND i.owner_id = $2))
+      ORDER BY COALESCE(s.remaining, 100) DESC, i.created_at ASC
       LIMIT 5`,
     [accountId, characterId || ''],
   )).rows;

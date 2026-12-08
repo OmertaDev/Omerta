@@ -37,9 +37,23 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/deeds/offers/:offerId/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Deeds.cancelDeedOffer(ch, req.params.offerId, client, h)));
-  app.post('/v1/deeds/offers/:offerId/accept', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Deeds.acceptDeedOffer(ch, req.params.offerId, client, h)));
+  app.post('/v1/deeds/offers/:offerId/accept', { preHandler: auth }, async (req: DomainValue) => {
+    const pre = (await pool.query(
+      "SELECT buyer_character FROM street_deed_offers WHERE id=$1 AND status='open'",
+      [String(req.params.offerId || '')],
+    )).rows[0];
+    if (!pre?.buyer_character) {
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Deeds.acceptDeedOffer(ch, req.params.offerId, client, h));
+    }
+    const buyerAlive = (await pool.query('SELECT id FROM characters WHERE id=$1 AND alive', [pre.buyer_character])).rows[0];
+    if (!buyerAlive) {
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Deeds.acceptDeedOffer(ch, req.params.offerId, client, h));
+    }
+    return G.withTwoCharacters(pool, req.user.sub, pre.buyer_character, (ch: CharacterRecord, buyer: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Deeds.acceptDeedOffer(ch, req.params.offerId, client, h, buyer), { meet: false });
+  });
   app.get('/v1/deeds/vault/:sellerCharacterId', { preHandler: auth }, async (req: DomainValue) => {
     const rec = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       Deeds.deedVaultRecord(client, ch, req.params.sellerCharacterId));

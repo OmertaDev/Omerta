@@ -5469,3 +5469,28 @@ CREATE TABLE IF NOT EXISTS city_home_prep_buffs (
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Wave 21: Gameplay, Combat, Social & Economy Integrity additive columns (direct-SQL, outside CC/AC)
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS smuggled BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS smuggled_precursors INT NOT NULL DEFAULT 0;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS crew_wage_debt NUMERIC NOT NULL DEFAULT 0;
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS sap_at TIMESTAMPTZ;
+
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS stocked_from_at TIMESTAMPTZ;
+
+ALTER TABLE port_rendezvous_offers ADD COLUMN IF NOT EXISTS min_hold INT NOT NULL DEFAULT 0;
+
+ALTER TABLE port_rendezvous_offers ADD COLUMN IF NOT EXISTS route TEXT;
+
+ALTER TABLE port_rendezvous_offers ADD COLUMN IF NOT EXISTS target_character TEXT;
+
+CREATE TABLE IF NOT EXISTS welsher_debts (
+  borrower_id TEXT NOT NULL,
+  lender_id TEXT NOT NULL,
+  amount NUMERIC NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (borrower_id, lender_id)
+);

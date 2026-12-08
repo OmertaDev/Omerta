@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE FAVOR (STREET LIFE step two, task #320) — the PLAYER-posted call.
 import crypto from 'node:crypto';
 import { GameError, bus, notify, trunkCap } from './game.ts';
-import { FAVOR, GOODS, DISTRICTS, M3 , jailed, safeHoused, usd, districtName } from './rules.ts';
+import { FAVOR, GOODS, DISTRICTS, M3 , jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -12,17 +12,21 @@ const sqlBatches = (values: DomainValue) => Array.from({ length: Math.ceil(value
   return [...batch, ...Array(SQL_BATCH - batch.length).fill(null)];
 });
 
-async function posterTrunkCap(client: PoolClientLike, charId: DomainValue) {
+async function posterTrunkCap(client: PoolClientLike, charId: DomainValue, accountId: DomainValue = null) {
   const assets = (await client.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [charId])).rows.map((r: DomainValue) => r.asset_id);
   const skills = new Set((await client.query('SELECT skill_id FROM character_skills WHERE character_id=$1', [charId])).rows.map((r: DomainValue) => r.skill_id));
-  return trunkCap({ owned: { assets, skills } });
+  const acctId = accountId || (await client.query('SELECT account_id FROM characters WHERE id=$1', [charId])).rows[0]?.account_id;
+  const acct = acctId
+    ? (await client.query('SELECT staked, stake_lock_mult, stake_lock_until, made_until FROM account_persistent WHERE account_id=$1', [acctId])).rows[0] || null
+    : null;
+  return trunkCap({ acct, owned: { assets, skills } });
 }
 
 async function runnableFavorRows(ch: CharacterRecord, client: Queryable, h: ActionContext, rows: DomainValue) {
   const runnable = new Set<DomainValue>();
-  if (!h || !rows.length || jailed(ch)) return runnable;
+  if (!h || !rows.length || jailed(ch) || safeHoused(ch) || witproActive(ch)) return runnable;
   const posterIds = [...new Set(rows.map((row: DomainValue) => row.poster_character))];
-  const loads: DomainRow = { rows: [] }, assets: DomainValue = { rows: [] }, skills: DomainValue = { rows: [] };
+  const loads: DomainRow = { rows: [] }, assets: DomainValue = { rows: [] }, skills: DomainValue = { rows: [] }, accts: DomainValue = { rows: [] };
   for (const batch of sqlBatches(posterIds)) {
     loads.rows.push(...(await client.query(
       `SELECT character_id, COALESCE(SUM(qty),0) n FROM character_cargo
@@ -34,17 +38,25 @@ async function runnableFavorRows(ch: CharacterRecord, client: Queryable, h: Acti
     skills.rows.push(...(await client.query(
       `SELECT character_id, skill_id FROM character_skills
         WHERE character_id IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)`, batch)).rows);
+    accts.rows.push(...(await client.query(
+      `SELECT c.id AS character_id, a.staked, a.stake_lock_mult, a.stake_lock_until, a.made_until
+         FROM characters c LEFT JOIN account_persistent a ON a.account_id = c.account_id
+        WHERE c.id IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)`, batch)).rows);
   }
   const loadByPoster = new Map(loads.rows.map((row: DomainValue) => [row.character_id, Number(row.n)]));
   const assetsByPoster = new Map<DomainValue, DomainValue[]>(posterIds.map((id: DomainValue) => [id, []]));
   for (const row of assets.rows) assetsByPoster.get(row.character_id)?.push(row.asset_id);
   const skillsByPoster = new Map(posterIds.map((id: DomainValue) => [id, new Set()]));
   for (const row of skills.rows) skillsByPoster.get(row.character_id)?.add(row.skill_id);
+  const acctByPoster = new Map(accts.rows.map((row: DomainValue) => [row.character_id, row]));
   for (const row of rows) {
-    const cap = trunkCap({ owned: {
-      assets: assetsByPoster.get(row.poster_character) || [],
-      skills: skillsByPoster.get(row.poster_character) || new Set(),
-    } });
+    const cap = trunkCap({
+      acct: acctByPoster.get(row.poster_character) || null,
+      owned: {
+        assets: assetsByPoster.get(row.poster_character) || [],
+        skills: skillsByPoster.get(row.poster_character) || new Set(),
+      },
+    });
     if (row.district === ch.loc && row.poster_loc === row.district
         && Number(h.owned?.cargo?.[row.good_id] || 0) >= Number(row.qty)
         && Number(loadByPoster.get(row.poster_character) || 0) + Number(row.qty) <= cap)
@@ -162,6 +174,15 @@ export async function favorExactAvailability(ch: CharacterRecord, client: Querya
 // ── RUN IT — deliver the goods where they're wanted, take the money ──
 export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No running errands from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "Can't run handoffs from a safehouse — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No street handoffs under witness protection.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition — see the Doc first.");
+  const pre = (await client.query('SELECT poster_character FROM favors WHERE id=$1', [favorId])).rows[0];
+  if (!pre) throw new GameError('no_favor', 'No such favor.');
+  if (pre.poster_character === ch.id) throw new GameError('own', "It's your own favor.");
+  const poster = (await client.query(
+    'SELECT id, account_id, name, loc, alive FROM characters WHERE id=$1 FOR UPDATE', [pre.poster_character])).rows[0];
+  if (!poster || !poster.alive) throw new GameError('gone', 'Whoever put that word out is no longer on the street.');
   const f = (await client.query('SELECT * FROM favors WHERE id=$1 FOR UPDATE', [favorId])).rows[0];
   if (!f) throw new GameError('no_favor', 'No such favor.');
   if (f.status !== 'open' || new Date(f.expires_at) <= new Date())
@@ -173,12 +194,9 @@ export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client
   const have = Number(h.owned.cargo[f.good_id] || 0);
   if (have < qty) throw new GameError('short', `They want ${qty} ${f.good_id} — you're carrying ${have}.`);
 
-  const poster = (await client.query(
-    'SELECT id, name, loc FROM characters WHERE id=$1 AND alive', [f.poster_character])).rows[0];
-  if (!poster) throw new GameError('gone', 'Whoever put that word out is no longer on the street.');
   if (poster.loc !== f.district)
     throw new GameError('poster_away', `${poster.name} isn't at ${districtName(f.district)} to take it — the handoff is face to face.`);
-  const theirCap = await posterTrunkCap(client, poster.id);
+  const theirCap = await posterTrunkCap(client, poster.id, poster.account_id);
   const theirLoad = Number((await client.query(
     'SELECT COALESCE(SUM(qty),0) n FROM character_cargo WHERE character_id=$1', [poster.id])).rows[0].n);
   if (theirLoad + qty > theirCap)

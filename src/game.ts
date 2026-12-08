@@ -934,8 +934,10 @@ async function settleIfDue(pool: DbPool, accountId: DomainValue) {
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id = $1 FOR UPDATE', [accountId])).rows[0];
     const owned = await loadOwned(client, ch);
     await accrueAndLedger(client, ch, acct, owned); // the real roll — this is the one place a read never reaches
-    if (ch.alive !== false) await persistCharacter(client, ch);
-    await persistKitchen(client, ch, owned);
+    if (ch.alive !== false) {
+      await persistCharacter(client, ch);
+      await persistKitchen(client, ch, owned);
+    }
     await persistAccount(client, accountId, acct);
     await client.query('COMMIT');
     return true;
@@ -967,8 +969,10 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
 
       const h = { ledger, rngLog, notify, track, bumpDaily, acct, owned, accountId, pool };
       result = await fn(ch, client, h);
-      if (ch.alive !== false) await persistCharacter(client, ch);
-      await persistKitchen(client, ch, owned);
+      if (ch.alive !== false) {
+        await persistCharacter(client, ch);
+        await persistKitchen(client, ch, owned);
+      }
       await persistAccount(client, accountId, acct);
       await client.query('COMMIT');
     } catch (error: DomainValue) {
@@ -1637,8 +1641,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         WHERE i.template_id = 'item:precision_lock_tool'
           AND i.state = 'active'
           AND i.definition_hash IS NULL
+          AND COALESCE(s.remaining, 100) >= 10
           AND ((i.owner_scope = 'account' AND i.owner_id = $1)
             OR (i.owner_scope = 'character' AND i.owner_id = $2))
+        ORDER BY COALESCE(s.remaining, 100) DESC, i.created_at ASC
         LIMIT 5`,
       [ch.account_id, ch.id],
     )).rows;

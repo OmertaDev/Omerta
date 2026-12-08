@@ -10,9 +10,13 @@ const bumpStatecraft = (client: PoolClientLike, accountId: DomainValue, n: Domai
 
 async function overrideWeightOf(db: Queryable, week: DomainValue) {
   const seats = await seatedGangs(db);
+  const vetoGangId = (await db.query('SELECT gang_id FROM commission_vetoes WHERE week=$1', [week])).rows[0]?.gang_id || null;
   const ov = new Set((await db.query('SELECT gang_id FROM commission_overrides WHERE week=$1', [week])).rows.map((r: DomainValue) => String(r.gang_id)));
   let w = 0;
-  for (let i = 1; i < seats.length; i++) if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i); // exclude the head seat (i=0)
+  for (let i = 0; i < seats.length; i++) {
+    if (vetoGangId && String(seats[i].id) === String(vetoGangId)) continue; // exclude the family that cast the veto
+    if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i);
+  }
   return w;
 }
 
@@ -296,17 +300,19 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const pots = (await client.query(
-        "SELECT * FROM commission_lobby_pots WHERE status='open' AND week=$1 ORDER BY id FOR UPDATE",
+      // Read unlocked first to discover character/gang IDs, then lock in canonical order:
+      // characters -> gangs -> commission_lobby_pots -> street_tax.
+      const prePots = (await client.query(
+        "SELECT id, funder_character, funder_gang FROM commission_lobby_pots WHERE status='open' AND week=$1 ORDER BY id",
         [week],
       )).rows;
-      if (!pots.length) { await client.query('COMMIT'); continue; }
+      if (!prePots.length) { await client.query('COMMIT'); continue; }
       const decreeWinner = await activeDecree(client, week + 1);
       const decreeBallots = await rankedBallots(client, week);
       const ordWinner = await tallyOrdinance(client, week);
       const ordBallots = await rankedOrdinanceBallots(client, week);
 
-      const charIds = [...new Set(pots.map((p: DomainValue) => p.funder_character).filter(Boolean).map(String))].sort();
+      const charIds = [...new Set(prePots.map((p: DomainValue) => p.funder_character).filter(Boolean).map(String))].sort();
       const liveChars = new Set<string>();
       for (const cid of charIds) {
         const cRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
@@ -314,7 +320,7 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
       }
 
       const gangIds = [...new Set([
-        ...pots.map((p: DomainValue) => p.funder_gang).filter(Boolean).map(String),
+        ...prePots.map((p: DomainValue) => p.funder_gang).filter(Boolean).map(String),
         ...decreeBallots.map((b: DomainValue) => String(b.gang_id)),
         ...ordBallots.map((b: DomainValue) => String(b.gang_id)),
       ])].sort();
@@ -322,6 +328,11 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
       for (const gid of gangIds) {
         if ((await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid])).rows[0]) liveGangs.add(gid);
       }
+      const pots = (await client.query(
+        "SELECT * FROM commission_lobby_pots WHERE status='open' AND week=$1 ORDER BY id FOR UPDATE",
+        [week],
+      )).rows;
+      if (!pots.length) { await client.query('COMMIT'); continue; }
       await client.query('SELECT 1 FROM street_tax WHERE id=1 FOR UPDATE');
 
       for (const pot of pots) {
@@ -532,9 +543,11 @@ export async function overrideVeto(ch: CharacterRecord, client: PoolClientLike, 
   const seatIdx = seats.findIndex((s: DomainValue) => s.id === h.owned.gangId);
   if (seatIdx < 0)
     throw new GameError('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
-  if (seatIdx === 0) throw new GameError('head', 'The head chair cast the veto — it cannot vote to override itself.');
-  if (!(await client.query('SELECT 1 FROM commission_vetoes WHERE week=$1', [week])).rows[0])
+  const veto = (await client.query('SELECT gang_id FROM commission_vetoes WHERE week=$1', [week])).rows[0];
+  if (!veto)
     throw new GameError('no_veto', 'There is no veto on the record to override.');
+  if (veto.gang_id === h.owned.gangId)
+    throw new GameError('head', 'The family that cast the veto cannot vote to override itself.');
   try {
     await client.query('INSERT INTO commission_overrides (week, gang_id) VALUES ($1,$2)', [week, h.owned.gangId]);
   } catch { throw new GameError('again', 'The family has already moved to override this week.'); } // race loses cleanly on the PK

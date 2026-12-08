@@ -5,7 +5,7 @@ import type { DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts'
 // ── §10.4 ──────────────────────────────────────────────────────────────────────────────────────
 import crypto from 'node:crypto';
 import { ledger, GameError } from './game.ts';
-import { fundReserve } from './chain.ts';
+import { drainQueue, fundReserveInTx } from './chain.ts';
 import { ACTIVITY, activityScore, activityQualifies, dayOf } from './rules.ts';
 
 const num = (x: DomainValue) => Number(x || 0);
@@ -168,7 +168,11 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
     }
     const AGENT_MAX_SHARE = 0.50;
     let totalScore = humanScore + agentScore;
-    if (humanScore > 0 && agentScore > 0 && agentScore / totalScore > AGENT_MAX_SHARE) {
+    let distributablePool = poolOmr;
+    if (humanScore === 0 && agentScore > 0) {
+      // Zero-human epoch: agents remain capped at 50% of the pool; the unspent 50% rolls forward.
+      distributablePool = round6(poolOmr * AGENT_MAX_SHARE);
+    } else if (humanScore > 0 && agentScore > 0 && agentScore / totalScore > AGENT_MAX_SHARE) {
       const targetAgentTotal = (humanScore * AGENT_MAX_SHARE) / (1 - AGENT_MAX_SHARE);
       const agentScale = targetAgentTotal / agentScore;
       totalScore = 0;
@@ -181,13 +185,16 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
 
     const epochId = crypto.randomUUID();
     let paid = 0;
-    if (totalScore > 0) {
+    const dustAllowance = round6(runners.length * 1e-6);
+    if (totalScore > 0 && distributablePool > 0) {
       for (let i = 0; i < runners.length; i++) {
         const r = runners[i];
+        const exactShare = round6(distributablePool * (r.effScore / totalScore));
+        const remaining = round6(distributablePool - paid);
         const want = i === runners.length - 1
-          ? round6(poolOmr - paid)
-          : round6(poolOmr * (r.effScore / totalScore));
-        const omr = Math.min(want, round6(poolOmr - paid));
+          ? Math.min(remaining, round6(exactShare + dustAllowance))
+          : exactShare;
+        const omr = Math.min(want, remaining);
         if (!(omr > 0)) continue;
         const acct = (await client.query(
           'SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [r.accountId])).rows[0];
@@ -209,12 +216,13 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
     await client.query(
       'UPDATE bank_city_pool SET balance = $1, paid_total = paid_total + $2 WHERE id=1',
       [round6(num(p.balance) - paid), paid]);
+    if (paid > 0) await fundReserveInTx(client, paid);
     await client.query('COMMIT');
     funded = paid;
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 
-  if (funded > 0) await fundReserve(pool, funded);
+  if (funded > 0) await drainQueue(pool);
   return { startDay, endDay, paid: funded };
 }
 

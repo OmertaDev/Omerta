@@ -56,6 +56,16 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   }
   ch.cash = Number(ch.cash) - amt - fee - tax;
 
+  const prePot = (await client.query('SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind])).rows[0];
+  if (prePot && prePot.expires_at && new Date(prePot.expires_at) <= new Date()) {
+    const preFunders = (await client.query(
+      "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+      [targetCharacterId, kind],
+    )).rows.map((r: DomainValue) => r.contributor).filter((id: DomainValue) => id !== ch.id).sort();
+    for (const id of preFunders) {
+      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
+    }
+  }
   const existing = (await client.query('SELECT amount, expires_at FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE', [targetCharacterId, kind])).rows[0];
   const live = existing && !(existing.expires_at && new Date(existing.expires_at) <= new Date());
   if (hitmanId && live) throw new GameError('directed_exists', 'That mark already has a standing contract — only the first poster names the hitman.');
@@ -152,6 +162,16 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   if (amt < M3.BOUNTY_MIN) throw new GameError('min', `Minimum contract is ${usd(M3.BOUNTY_MIN)}.`);
   const fee = Math.ceil(amt * 0.01), tax = Math.ceil(amt * 0.01);
   const ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, Math.max(1, Math.floor(Number(opts.hours) || M3.BOUNTY_DEFAULT_TTL_H)));
+  const prePot = (await client.query('SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind])).rows[0];
+  if (prePot && prePot.expires_at && new Date(prePot.expires_at) <= new Date()) {
+    const preFunders = (await client.query(
+      "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+      [targetCharacterId, kind],
+    )).rows.map((r: DomainValue) => r.contributor).filter((id: DomainValue) => id !== ch.id).sort();
+    for (const id of preFunders) {
+      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
+    }
+  }
   const existing = (await client.query('SELECT amount, expires_at, anon FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE', [targetCharacterId, kind])).rows[0];
   const live = existing && !(existing.expires_at && new Date(existing.expires_at) <= new Date());
   if (existing && !live) {
@@ -287,7 +307,7 @@ export async function refundPot(client: PoolClientLike, target: DomainValue, kin
   for (const f of gangFunders) {
     const amt = Math.floor(Number(f.amount));
     if (amt <= 0) continue;
-    const g = (await client.query('SELECT id FROM gangs WHERE id=$1', [f.contributor])).rows[0];
+    const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [f.contributor])).rows[0];
     if (g) {
       await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [f.contributor, amt]);
       await ledger(client, { currency: 'cash', amount: amt, reason: 'bounty:refund', counterparty: target });
@@ -304,6 +324,7 @@ export async function refundPot(client: PoolClientLike, target: DomainValue, kin
     await ledger(client, { currency: 'cash', amount: amt, reason: 'bounty:wanted:refund', counterparty: target });
   }
   if (houseAmt > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [houseAmt]);
+  await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2', [target, kind]);
   await client.query('DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2', [target, kind]);
   await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [target, kind]);
   return { refunded, selfRefund };
@@ -401,6 +422,13 @@ export async function buyoutContract(ch: CharacterRecord, kind: DomainValue, cli
   )).rows[0];
   if (vend) {
     throw new GameError('vendetta', 'Blood feuds cannot be bought off through the Fixer — settle the vendetta directly.');
+  }
+  const preFunders = (await client.query(
+    "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+    [ch.id, k],
+  )).rows.map((r: DomainValue) => r.contributor).filter((id: DomainValue) => id !== ch.id).sort();
+  for (const id of preFunders) {
+    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
   }
   const pot = (await client.query(
     'SELECT * FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE',

@@ -604,6 +604,7 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
 }
 
 export async function startMysteryInstance(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot investigate mysteries from lockup.');
   const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const existing = (await client.query(
@@ -645,6 +646,7 @@ export async function startMysteryInstance(client: PoolClientLike, accountId: Do
 }
 
 export async function completeMysteryNode(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue, nodeId: DomainValue, interactionId: DomainValue) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot work a mystery lead from lockup.');
   const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const node = graph.nodes.find((n: DomainValue) => n.id === nodeId);
@@ -728,9 +730,17 @@ export async function cancelMysteryInstance(client: PoolClientLike, accountId: D
 }
 
 export async function salvageGarageCar(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, h: ActionContext, recipeId: DomainValue, carId: DomainValue) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot salvage garage cars from lockup.');
   const recipe = RECIPES.find((r: DomainValue) => r.id === recipeId && r.kind === 'salvage');
   if (!recipe) throw new GameError('bad_recipe', 'No such salvage recipe.');
   if (recipe.district && ch.loc !== recipe.district) throw new GameError('location', `Visit ${recipe.district} first.`);
+  const hl = (await client.query(
+    'SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1',
+    [accountId],
+  )).rows[0];
+  if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(carId)) {
+    throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before salvaging.');
+  }
   const removed = await client.query(
     `DELETE FROM cars
       WHERE id=$1 AND character_id=$2 AND NOT listed AND NOT pledged AND NOT minted_onchain
@@ -739,6 +749,10 @@ export async function salvageGarageCar(client: PoolClientLike, accountId: Domain
     [carId, ch.id],
   );
   if (!removed.rowCount) throw new GameError('no_car', 'No eligible car in your garage.');
+  if (ch.getaway_car_id && String(ch.getaway_car_id) === String(carId)) {
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [ch.id, carId]);
+    ch.getaway_car_id = null;
+  }
   if (h?.owned?.cars) h.owned.cars = h.owned.cars.filter((c: DomainValue) => c.id !== carId);
   await client.query(
     `INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1, $2, 'worldgraph:salvage', 0, 'salvage')`,
@@ -751,6 +765,7 @@ export async function salvageGarageCar(client: PoolClientLike, accountId: Domain
 }
 
 export async function executeCraftRecipe(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, h: ActionContext, recipeId: DomainValue) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot craft items from lockup.');
   const recipe = RECIPES.find((r: DomainValue) => r.id === recipeId && r.kind === 'craft');
   if (!recipe) throw new GameError('bad_recipe', 'No such crafting recipe.');
   if (recipe.district && ch.loc !== recipe.district) throw new GameError('location', `Visit ${recipe.district} first.`);
