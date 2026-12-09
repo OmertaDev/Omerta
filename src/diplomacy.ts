@@ -86,6 +86,22 @@ export async function dominanceOf(client: Queryable, gangId: DomainValue) {
 }
 
 const oathbroken = (g: DomainValue) => g.oathbreaker_until && new Date(g.oathbreaker_until) > new Date();
+const gangsAtWar = (a: DomainValue, b: DomainValue) => {
+  const now = Date.now();
+  const aWar = a?.war_with === b?.id && a?.war_until && new Date(a.war_until).getTime() > now;
+  const bWar = b?.war_with === a?.id && b?.war_until && new Date(b.war_until).getTime() > now;
+  return Boolean(aWar || bWar);
+};
+async function opposingCoalition(client: PoolClientLike, gangA: DomainValue, gangB: DomainValue) {
+  const hit = (await client.query(
+    `SELECT 1 FROM coalitions c JOIN coalition_members m ON m.coalition_id = c.id
+      WHERE c.expires_at > now()
+        AND ((c.target_gang=$1 AND m.gang_id=$2) OR (c.target_gang=$2 AND m.gang_id=$1))
+      LIMIT 1`,
+    [gangA, gangB],
+  )).rows[0];
+  return Boolean(hit);
+}
 
 // ── PACTS ──
 export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -116,15 +132,22 @@ export async function acceptPact(ch: CharacterRecord, targetGangId: DomainValue,
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
   if (isMadDog(ch)) throw new GameError('mad_dog', "No family shakes a mad dog's hand — accepting the pact doesn't dodge that.");
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
-  await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [id1]);
-  await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [id2]);
+  const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+  const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+  const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
+  if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (oathbroken(us)) throw new GameError('oathbreaker', "Your family's word is mud right now — the mark has to fade first.");
+  if (oathbroken(them)) throw new GameError('oathbreaker', "Their word is mud right now — wait until their mark fades.");
+  if (gangsAtWar(us, them)) throw new GameError('at_war', "You can't sign a peace treaty while actively at war.");
+  if (await opposingCoalition(client, us.id, them.id)) {
+    throw new GameError('coalition', "You can't sign a pact while standing in an opposing coalition.");
+  }
   const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
   if (!r || r.proposed_by === h.owned.gangId) throw new GameError('no_offer', 'There\'s no offer on your table from them.');
   if (active(r)) throw new GameError('already', 'The treaty already stands.');
   const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
   await client.query('UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2', [id1, id2, until]);
   bus.emit('streets', { type: 'pact_signed', a: h.owned.gangName, b: targetGangId });
-  const them = (await client.query('SELECT name FROM gangs WHERE id=$1', [targetGangId])).rows[0];
   return { ok: true, until, with: them?.name || null };
 }
 
@@ -155,10 +178,13 @@ export async function formCoalition(ch: CharacterRecord, targetGangId: DomainVal
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss commits the family.');
   if (targetGangId === h.owned.gangId) throw new GameError('self', 'You can\'t coalition against yourself.');
   if (isMadDog(ch)) throw new GameError('mad_dog', 'Nobody follows a mad dog into a coalition.');
-  const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const [id1, id2] = pair(h.owned.gangId, targetGangId);
+  const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+  const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+  const us = g1?.id === h.owned.gangId ? g1 : g2;
+  const them = g1?.id === h.owned.gangId ? g2 : g1;
+  if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
   if (oathbroken(us)) throw new GameError('oathbreaker', 'An oathbreaker family can\'t rally the city.');
-  const them = (await client.query('SELECT id, name FROM gangs WHERE id=$1', [targetGangId])).rows[0];
-  if (!them) throw new GameError('no_gang', 'That family no longer exists.');
   if (await pactActive(client, h.owned.gangId, targetGangId))
     throw new GameError('pact', 'You have a sworn treaty with them — break it first (and wear the mark).');
   const dom = await dominanceOf(client, targetGangId);
@@ -177,7 +203,8 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
   if (!h.owned.gangId) throw new GameError('no_gang', 'Coalitions are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss commits the family.');
   if (isMadDog(ch)) throw new GameError('mad_dog', "Nobody stands beside a mad dog — joining doesn't dodge that.");
-  await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!us) throw new GameError('no_gang', 'Coalitions are family business.');
   const c = (await client.query('SELECT * FROM coalitions WHERE id=$1 AND expires_at > now() FOR UPDATE', [coalitionId])).rows[0];
   if (!c) throw new GameError('no_coalition', 'That coalition has dissolved.');
   if (c.target_gang === h.owned.gangId) throw new GameError('self', 'It\'s aimed at YOU.');

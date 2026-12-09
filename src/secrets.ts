@@ -32,6 +32,7 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
   await requireKnownPlayer(client, ch, targetId);
   const target = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!target) throw new GameError('gone', 'No such mark on the street.');
+  if (target.is_npc) throw new GameError('npc', 'Street secrets only come from real players.');
   if (target.account_id === ch.account_id) throw new GameError('self', 'Same house, same secrets.');
   if (useCash) {
     if (jailed(ch)) throw new GameError('jailed', 'No working a gumshoe trash-run from lockup.');
@@ -50,8 +51,10 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
   if (held.some((s: DomainValue) => s.target_account === target.account_id))
     throw new GameError('already', 'You already hold something on that house.');
   const dug = (await client.query(
-    'SELECT at FROM digs WHERE character_id=$1 AND target_account=$2', [ch.id, target.account_id])).rows[0];
-  const digCool = dug ? coolLeft(new Date(dug.at).getTime() + SECRETS.DIG_CD_MS) : 0;
+    'SELECT MAX(at) AS at FROM digs WHERE (character_id=$1 OR digger_account=$3) AND target_account=$2',
+    [ch.id, target.account_id, ch.account_id],
+  )).rows[0];
+  const digCool = dug?.at ? coolLeft(new Date(dug.at).getTime() + SECRETS.DIG_CD_MS) : 0;
   if (digCool)
     throw new GameError('cooldown', `You just went through their trash — ${coolWait(digCool)} before the next dig.`, { cooldownSeconds: digCool });
   let cost = 0;
@@ -67,16 +70,20 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
     await spendOmr(client, h, cost, 'intel:dig');
   }
   await client.query(
-    `INSERT INTO digs (character_id, target_account, at) VALUES ($1,$2,now())
-       ON CONFLICT (character_id, target_account) DO UPDATE SET at=now()`, [ch.id, target.account_id]);
+    `INSERT INTO digs (character_id, target_account, digger_account, at) VALUES ($1,$2,$3,now())
+       ON CONFLICT (character_id, target_account) DO UPDATE SET digger_account=$3, at=now()`,
+    [ch.id, target.account_id, ch.account_id],
+  );
   await bumpIntelOps(client, ch.account_id);
   const kind = disinfoActive(target) ? null : await juiciestSecret(client, target);
   await h.rngLog(client, ch.id, 'secret:dig', 0, kind ? `dug ${kind} on ${target.name} (deterministic)` : `nothing on ${target.name} (deterministic)`);
   if (!kind) return { ok: true, found: false, spent: cost, ...(useCash ? { cashSpent: DIG_CASH_COST } : {}) };
   const id = uid();
   await client.query(
-    `INSERT INTO secrets (id, holder_character, target_account, target_name, kind, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6)`, [id, ch.id, target.account_id, target.name, kind, new Date(Date.now() + SECRETS.TTL_MS)]);
+    `INSERT INTO secrets (id, holder_character, target_account, target_name, kind, dig_currency, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [id, ch.id, target.account_id, target.name, kind, useCash ? 'cash' : 'omr', new Date(Date.now() + SECRETS.TTL_MS)],
+  );
   return { ok: true, found: true, id, kind, kindName: secretKindOf(kind).name,
     hushCap: secretKindOf(kind).hushCap, on: target.name, spent: cost,
     ...(useCash ? { cashSpent: DIG_CASH_COST } : {}),
@@ -160,7 +167,10 @@ export async function sellSecretToBroker(ch: CharacterRecord, secretId: DomainVa
   const k = secretKindOf(s.kind);
   if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
   const fixerTier = npcTier(h, 'fixer');
-  const pay = Math.floor(Number(k.hushCap || 0) * (0.25 + 0.05 * fixerTier));
+  const rawPay = Math.floor(Number(k.hushCap || 0) * (0.25 + 0.05 * fixerTier));
+  const pay = s.dig_currency === 'cash'
+    ? Math.min(Math.floor(DIG_CASH_COST * 0.60), rawPay)
+    : rawPay;
   await client.query('DELETE FROM secrets WHERE id=$1', [s.id]);
   ch.cash = Number(ch.cash) + pay;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'secret:broker' });

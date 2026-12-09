@@ -731,16 +731,28 @@ export async function evadeManhunt(ch: CharacterRecord, client: PoolClientLike, 
   if (!sources.length) throw new GameError('blind', 'You have no eyes on a tail — raise cunning to 25, tap The Wire, or build Favor 3 locally.');
   if (Number(ch.energy) < EVADE_ENERGY) throw new GameError('energy', `Burning a tail takes ${EVADE_ENERGY} energy.`);
   if (Number(ch.cash) < EVADE_CASH) throw new GameError('cash', `Bribes and a switch-car cost ${usd(EVADE_CASH)}.`);
-  const row = (await client.query(
-    'SELECT hunter, started_at FROM searches WHERE target=$1 AND NOT evaded ORDER BY started_at ASC LIMIT 1 FOR UPDATE',
-    [ch.id],
-  )).rows[0];
-  if (!row) throw new GameError('no_tail', 'No un-evaded tail is currently locked onto your trail.');
   const baseSearchMs = Number.isFinite(Number(process.env.SEARCH_MS)) && Number(process.env.SEARCH_MS) > 0
     ? Number(process.env.SEARCH_MS)
     : CONSTANTS.SEARCH_MS;
+  const candidates = (await client.query(
+    `SELECT s.hunter, s.started_at, c.path AS hunter_path, c.respect AS hunter_respect
+       FROM searches s
+       JOIN characters c ON c.id = s.hunter AND c.alive
+      WHERE s.target=$1 AND NOT s.evaded
+      ORDER BY s.started_at ASC
+      FOR UPDATE OF s`,
+    [ch.id],
+  )).rows.filter((r: DomainValue) => {
+    if (r.hunter_path === 'shadow' && levelOf(Number(r.hunter_respect || 0)) >= 25) {
+      const elapsedMs = Date.now() - new Date(r.started_at).getTime();
+      if (elapsedMs < baseSearchMs * 0.65) return false;
+    }
+    return true;
+  });
+  const row = candidates[0];
+  if (!row) throw new GameError('no_tail', 'No un-evaded tail is currently locked onto your trail.');
   const shiftMs = Math.floor(baseSearchMs * 0.45);
-  const nextStart = new Date(Math.min(Date.now(), new Date(row.started_at).getTime() + shiftMs));
+  const nextStart = new Date(new Date(row.started_at).getTime() + shiftMs);
   await client.query('UPDATE searches SET started_at=$2, evaded=true WHERE hunter=$1', [row.hunter, nextStart]);
   ch.energy = Number(ch.energy) - EVADE_ENERGY;
   ch.cash = Number(ch.cash) - EVADE_CASH;
@@ -758,10 +770,25 @@ export async function armManhuntDecoy(ch: CharacterRecord, client: PoolClientLik
   if (!sources.length) throw new GameError('blind', 'You have no eyes on a tail — raise cunning to 25, tap The Wire, or build Favor 3 locally.');
   if (Number(ch.energy) < DECOY_ENERGY) throw new GameError('energy', `Staging a decoy takes ${DECOY_ENERGY} energy.`);
   if (Number(ch.cash) < DECOY_CASH) throw new GameError('cash', `A stand-in car and dummy drop cost ${usd(DECOY_CASH)}.`);
-  const row = (await client.query(
-    'SELECT hunter FROM searches WHERE target=$1 AND NOT decoy_armed ORDER BY started_at ASC LIMIT 1 FOR UPDATE',
+  const baseSearchMs = Number.isFinite(Number(process.env.SEARCH_MS)) && Number(process.env.SEARCH_MS) > 0
+    ? Number(process.env.SEARCH_MS)
+    : CONSTANTS.SEARCH_MS;
+  const candidates = (await client.query(
+    `SELECT s.hunter, s.started_at, c.path AS hunter_path, c.respect AS hunter_respect
+       FROM searches s
+       JOIN characters c ON c.id = s.hunter AND c.alive
+      WHERE s.target=$1 AND NOT s.decoy_armed
+      ORDER BY s.started_at ASC
+      FOR UPDATE OF s`,
     [ch.id],
-  )).rows[0];
+  )).rows.filter((r: DomainValue) => {
+    if (r.hunter_path === 'shadow' && levelOf(Number(r.hunter_respect || 0)) >= 25) {
+      const elapsedMs = Date.now() - new Date(r.started_at).getTime();
+      if (elapsedMs < baseSearchMs * 0.65) return false;
+    }
+    return true;
+  });
+  const row = candidates[0];
   if (!row) throw new GameError('no_tail', 'No un-decoyed tail is currently tracking you.');
   await client.query('UPDATE searches SET decoy_armed=true WHERE hunter=$1', [row.hunter]);
   ch.energy = Number(ch.energy) - DECOY_ENERGY;

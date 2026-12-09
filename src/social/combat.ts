@@ -79,7 +79,9 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   const jumpCool = jumpCd > 0 ? coolLeft(ch.jump_at) : 0;
   if (jumpCool)
     throw new GameError('cooldown', `Lay low a minute before another jump — ready in ${coolWait(jumpCool)}.`, { cooldownSeconds: jumpCool });
-  const it = M3.JUMP_INTENTS[intent] || M3.JUMP_INTENTS.standard;
+  const it = (typeof intent === 'string' && Object.hasOwn(M3.JUMP_INTENTS, intent))
+    ? M3.JUMP_INTENTS[intent]
+    : M3.JUMP_INTENTS.standard;
   const energyCost = Math.max(1, Math.round(M3.JUMP_ENERGY * (it.energyMult ?? 1)));
   if (Number(ch.energy) < energyCost) throw new GameError('energy', `Need ${energyCost} energy for that.`);
   if ((Number(ch.ammo) || 0) < M3.JUMP_AMMO) throw new GameError('ammo', `A jump takes ${M3.JUMP_AMMO} rounds.`);
@@ -198,14 +200,24 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
 
 // ═══════════════════ HIT CONTRACTS (§7.7) ═══════════════════
 export async function startSearch(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No running searches from lockup.',
+    safe: "Can't run a search from a safehouse — a shield, not a bunker.",
+    witpro: "You're in protective custody — no running searches under marshal cover.",
+    hosp: "You're laid up under the Doc's care — no hunting from a hospital bed.",
+  } });
   if (targetCharacterId === ch.id) throw new GameError('self', 'You know where you are.');
   await requireKnownPlayer(client, ch, targetCharacterId);
   const t = (await client.query(
-    `SELECT c.id, c.name, c.wanted_until, a.rat FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
+    `SELECT c.id, c.account_id, c.name, c.wanted_until, a.rat FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
       WHERE c.id=$1 AND c.alive`, [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === h.owned.gangId && !t.rat && !isWanted(t)) throw new GameError('family', "They're family. Omertà.");
+  if (h.owned.crewId && !t.rat && !isWanted(t)) {
+    const tc = (await client.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [t.account_id])).rows[0];
+    if (tc?.crew_id && tc.crew_id === h.owned.crewId) throw new GameError('crew', "They run with your crew. Omertà.");
+  }
   const cur = (await client.query('SELECT * FROM searches WHERE hunter=$1', [ch.id])).rows[0];
   if (cur) throw new GameError('searching', 'Your people are already out looking. Call them off first.');
   const ord = await activeOrdinance(client);
@@ -293,15 +305,15 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
 }
 
 export async function fire(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, rounds: DomainValue) {
-  const s = (await client.query('SELECT * FROM searches WHERE hunter=$1', [ch.id])).rows[0];
-  if (!s || s.target !== victim.id) throw new GameError('no_search', 'Your people have no fix on them. Start a search.');
-  if (new Date(s.started_at).getTime() + hunterSearchMs(h, ch) > Date.now())
-    throw new GameError('searching', "They haven't been placed yet. Patience is a caliber.");
   assertStreetActor(ch, { msgs: {
     jailed: 'No wet work from lockup.',
     safe: "No wet work while you're to ground — hiding, not hunting.",
     witpro: "No wet work from witness protection — untargetable is a shield, not a licence to kill.",
     hosp: "You're laid up under the Doc's care — no wet work from a hospital bed. (R40: the offense action-lock every sibling enforces.)" } });
+  const s = (await client.query('SELECT * FROM searches WHERE hunter=$1', [ch.id])).rows[0];
+  if (!s || s.target !== victim.id) throw new GameError('no_search', 'Your people have no fix on them. Start a search.');
+  if (new Date(s.started_at).getTime() + hunterSearchMs(h, ch) > Date.now())
+    throw new GameError('searching', "They haven't been placed yet. Patience is a caliber.");
   const triggerCool = coolLeft(ch.shoot_cd_until);
   if (triggerCool)
     throw new GameError('cooldown', `Your trigger's still hot — ${coolWait(triggerCool)} before the next shot.`, { cooldownSeconds: triggerCool });

@@ -31,6 +31,7 @@ function resolveGatewayTarget(name: DomainValue, args: DomainValue): { url: stri
 
 export function createAgentGateway({ pool, security, context, capabilities, dispatch, resolveReceipt, onPreparation, now = Date.now }: DomainValue) {
   const registry = new Map(capabilities.map((capability: DomainValue) => [capability.name, capability]));
+  const inFlightConfirms = new Map<string, Promise<DomainValue>>();
   function allowed(principal: DomainValue, capability: DomainValue) {
     if (!capability) fail('unknown_capability', 404);
     if (!capability.scopes.every((scope: DomainValue) => principal.scopes.includes(scope))) fail('insufficient_scope', 403);
@@ -114,47 +115,71 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
   async function confirm(accountId: DomainValue, preparationId: DomainValue, input: DomainValue, playerAuthorization: DomainValue) {
     validate(input, object({ nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
       digest: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['nonce', 'digest']));
-    const row = await loadPreparation(accountId, preparationId);
-    if (row.nonce !== input.nonce || row.digest !== input.digest) fail('confirmation_mismatch', 409);
-    const principal = await security.revalidate({ accountId, connectionId: row.connection_id });
-    allowed(principal, registry.get(row.capability));
-    if (row.state === 'completed') return previewView(row, true);
-    const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
-    if (resolveReceipt) {
-      const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: 'gateway-' + row.id });
-      if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {
-        await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1
-          WHERE id=$2 AND state<>'completed'`, [canonical({ status: receipt.statusCode, ok: true, deepLink: '/' }), row.id]);
-        const updatedRow = await loadPreparation(accountId, row.id);
-        if (typeof onPreparation === 'function') {
-          Promise.resolve(onPreparation({ accountId, event: 'confirmed', state: updatedRow.state, preparation: previewView(updatedRow, false) })).catch(() => {});
+    const initialRow = await loadPreparation(accountId, preparationId);
+    if (initialRow.nonce !== input.nonce || initialRow.digest !== input.digest) fail('confirmation_mismatch', 409);
+    const principal = await security.revalidate({ accountId, connectionId: initialRow.connection_id });
+    allowed(principal, registry.get(initialRow.capability));
+    if (initialRow.state === 'completed') return previewView(initialRow, true);
+    const inflightKey = `${accountId}:${preparationId}`;
+    const existing = inFlightConfirms.get(inflightKey);
+    if (existing) return existing;
+    const run = (async () => {
+      const row = await loadPreparation(accountId, preparationId);
+      if (row.state === 'completed') return previewView(row, true);
+      const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
+      const expectedBodyHash = hash('POST\n' + target.url + '\n' + JSON.stringify(target.body ?? null));
+      if (resolveReceipt) {
+        const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: 'gateway-' + row.id, bodyHash: expectedBodyHash });
+        if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {
+          await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1
+            WHERE id=$2 AND state<>'completed'`, [canonical({ status: receipt.statusCode, ok: true, deepLink: '/' }), row.id]);
+          const updatedRow = await loadPreparation(accountId, row.id);
+          if (typeof onPreparation === 'function') {
+            Promise.resolve(onPreparation({ accountId, event: 'confirmed', state: updatedRow.state, preparation: previewView(updatedRow, false) })).catch(() => {});
+          }
+          return previewView(updatedRow, true);
         }
-        return previewView(updatedRow, true);
       }
+      if (!['pending', 'executing'].includes(row.state)) fail('preparation_unavailable', 409);
+      if (new Date(row.expires_at).getTime() <= now()) fail('preparation_expired', 409);
+      const preview = await context.prepare(row.capability, accountId, args, { scopes: principal.scopes });
+      if (preview.available === false || hash(canonical({ name: row.capability, args, preview, target })) !== row.digest) fail('stale_preparation', 409);
+      if (row.state === 'pending') {
+        const claimed = await pool.query(
+          `UPDATE agent_gateway_preparations SET state='executing',confirmed_at=COALESCE(confirmed_at,$1)
+            WHERE id=$2 AND state='pending' RETURNING id`,
+          [new Date(now()).toISOString(), row.id],
+        );
+        if (!claimed.rowCount) {
+          const fresh = await loadPreparation(accountId, row.id);
+          if (fresh.state === 'completed') return previewView(fresh, true);
+          fail('in_progress', 409);
+        }
+      }
+      const response = await dispatch({ ...target, accountId, authorization: playerAuthorization,
+        idempotencyKey: 'gateway-' + row.id });
+      const result = { status: response.statusCode,
+        ok: response.statusCode >= 200 && response.statusCode < 300,
+        ...(response.error ? { error: response.error } : {}), deepLink: '/' };
+      const state = result.ok ? 'completed' : response.statusCode === 429 || response.error === 'contention' ? 'pending'
+        : response.statusCode >= 500 || response.error === 'in_progress' ? 'executing' : 'refused';
+      if (result.ok) {
+        await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1 WHERE id=$2 AND state<>'completed'`,
+          [canonical(result), row.id]);
+      } else await pool.query(`UPDATE agent_gateway_preparations SET state=$1,result_json=$2 WHERE id=$3 AND state='executing'`,
+        [state, canonical(result), row.id]);
+      const finalRow = await loadPreparation(accountId, row.id);
+      if (typeof onPreparation === 'function') {
+        Promise.resolve(onPreparation({ accountId, event: 'confirmed', state: finalRow.state, preparation: previewView(finalRow, false) })).catch(() => {});
+      }
+      return previewView(finalRow, true);
+    })();
+    inFlightConfirms.set(inflightKey, run);
+    try {
+      return await run;
+    } finally {
+      inFlightConfirms.delete(inflightKey);
     }
-    if (!['pending', 'executing'].includes(row.state)) fail('preparation_unavailable', 409);
-    if (new Date(row.expires_at).getTime() <= now()) fail('preparation_expired', 409);
-    const preview = await context.prepare(row.capability, accountId, args, { scopes: principal.scopes });
-    if (preview.available === false || hash(canonical({ name: row.capability, args, preview, target })) !== row.digest) fail('stale_preparation', 409);
-    await pool.query(`UPDATE agent_gateway_preparations SET state='executing',confirmed_at=COALESCE(confirmed_at,$1)
-      WHERE id=$2 AND state IN ('pending','executing')`, [new Date(now()).toISOString(), row.id]);
-    const response = await dispatch({ ...target, accountId, authorization: playerAuthorization,
-      idempotencyKey: 'gateway-' + row.id });
-    const result = { status: response.statusCode,
-      ok: response.statusCode >= 200 && response.statusCode < 300,
-      ...(response.error ? { error: response.error } : {}), deepLink: '/' };
-    const state = result.ok ? 'completed' : response.statusCode === 429 || response.error === 'contention' ? 'pending'
-      : response.statusCode >= 500 || response.error === 'in_progress' ? 'executing' : 'refused';
-    if (result.ok) {
-      await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1 WHERE id=$2 AND state<>'completed'`,
-        [canonical(result), row.id]);
-    } else await pool.query(`UPDATE agent_gateway_preparations SET state=$1,result_json=$2 WHERE id=$3 AND state='executing'`,
-      [state, canonical(result), row.id]);
-    const finalRow = await loadPreparation(accountId, row.id);
-    if (typeof onPreparation === 'function') {
-      Promise.resolve(onPreparation({ accountId, event: 'confirmed', state: finalRow.state, preparation: previewView(finalRow, false) })).catch(() => {});
-    }
-    return previewView(finalRow, true);
   }
   async function activity(accountId: DomainValue) {
     const rows = (await pool.query(`SELECT r.*,c.provider,c.scopes_json,p.state AS confirmation_state

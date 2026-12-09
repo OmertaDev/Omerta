@@ -16,7 +16,7 @@ const CHECKS: DomainValue = {
   so_earner:  (ch: CharacterRecord, h: ActionContext) => (h.owned.rackets || []).length >= 1 || (h.owned.assets || []).length >= 1,
   so_crew:    (ch: CharacterRecord, h: ActionContext) => n(h.acct?.heists_pulled) >= 1,
   so_product: (ch: CharacterRecord, h: ActionContext) => n(h.owned.mastery?.chemistry) > 0,       // cook/deal both school chemistry
-  so_fight:   (ch: CharacterRecord, h: ActionContext) => n(h.owned.mastery?.fists) > 0,           // duel/bout wins school fists
+  so_fight:   (ch: CharacterRecord, h: ActionContext) => n(h.owned.mastery?.fists) > 0 || n(h.acct?.duel_wins) >= 1, // duel/bout wins school fists or wetwork
   so_trade:   (ch: CharacterRecord, h: ActionContext) => n(h.owned.mastery?.commerce) > 0,        // a goods sale at a margin is commerce
   md_front:   (ch: CharacterRecord, h: ActionContext) => (h.owned.businesses || []).length >= 1,
   md_family:  (ch: CharacterRecord, h: ActionContext) => !!h.owned.gang,

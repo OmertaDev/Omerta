@@ -746,6 +746,15 @@ export async function claimReferral(ch: CharacterRecord, code: DomainValue, clie
     throw new GameError('self', "You can't have sent yourself.");
   const rec = await resolveReferralCode(client, name, h.accountId);
   if (!rec) throw new GameError('unknown_code', `Nobody on the streets goes by "${name}". Check the spelling with them.`);
+  // Lock both accounts in sorted order before walking ancestor links to prevent concurrent 2-cycle races (A->B + B->A).
+  const pairIds = [String(h.accountId), String(rec.accountId)].sort();
+  for (const acctId of pairIds) {
+    if (acctId !== String(h.accountId)) {
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
+    }
+  }
+  const freshMe = (await client.query('SELECT referred_by FROM account_persistent WHERE account_id=$1', [h.accountId])).rows[0];
+  if (freshMe?.referred_by) throw new GameError('already_referred', 'Your referrer is already on record.');
   // Prevent referral cycles (A->B->A, A->B->C->A, etc.) by walking ancestor links from the proposed recruiter.
   let cursor: string | null = String(rec.accountId);
   const seen = new Set<string>([String(h.accountId)]);
@@ -806,10 +815,9 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
 // ── DAILY SOCIAL TASKS ("Spread the Word") — the organic-growth petty-cash faucet ──────────────
 export function socialRewardsLive() {
   const mode = process.env.SOCIAL_VERIFY_MODE || 'off';
-  if (mode === 'off') return false;
-  if (mode === 'trust' && process.env.NODE_ENV === 'production') return false;
-  if (mode === 'live' && !socialProviders().posts) return false;
-  return true;
+  if (mode === 'live') return !!socialProviders().posts;
+  if (mode === 'trust') return process.env.NODE_ENV !== 'production';
+  return false;
 }
 
 const socialMatureMs = () => Number(process.env.SOCIAL_MATURE_MS ?? 4 * 3600000);

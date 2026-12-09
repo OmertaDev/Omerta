@@ -47,7 +47,7 @@ export function registerSiteAnalytics(app: DomainValue, { pool, modAuth, baseUrl
     if (!origins.has(req.headers.origin) || req.headers['sec-fetch-site'] === 'cross-site')
       return reply.code(403).send({ error: 'analytics_origin' });
     if (rateLimitsEnabled()) {
-      const limited = await checkPublicRateLimit({ ip: req.ip });
+      const limited = await checkPublicRateLimit({ ip: req.clientIp || req.ip });
       if (limited) return reply.code(429).header('Retry-After', limited.retryAfter).send({ error: 'rate_limited' });
     }
     const body = req.body;

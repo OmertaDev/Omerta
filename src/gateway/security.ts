@@ -67,10 +67,15 @@ const connectionView = (row: DomainValue) => ({ id: row.id, provider: row.provid
 export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
   async function revalidate(principal: DomainValue) {
     if (!principal?.connectionId || !principal?.accountId) fail('invalid_token', 401);
-    const row = (await pool.query(`SELECT c.*,a.status AS account_status,a.token_version AS current_version
-      FROM agent_gateway_connections c JOIN accounts a ON a.id=c.account_id WHERE c.id=$1`,
+    const row = (await pool.query(`SELECT c.*,a.status AS account_status,a.token_version AS current_version,
+        COALESCE(ap.agent_flag,false) AS agent_flag
+      FROM agent_gateway_connections c
+      JOIN accounts a ON a.id=c.account_id
+      LEFT JOIN account_persistent ap ON ap.account_id=a.id
+      WHERE c.id=$1`,
     [principal.connectionId])).rows[0];
     if (!row || row.account_id !== principal.accountId || row.revoked_at || row.account_status !== 'active'
+        || row.agent_flag === true
         || new Date(row.expires_at).getTime() <= now()
         || Number(row.token_version) !== Number(row.current_version)) fail('invalid_token', 401);
     return { accountId: row.account_id, connectionId: row.id, provider: row.provider,
@@ -84,13 +89,25 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
     if (provider && principal.provider !== provider) fail('provider_mismatch', 403);
     return principal;
   }
+  const MAX_ACTIVE_CONNECTIONS = 20;
   async function create(accountId: DomainValue, input: DomainValue) {
     validate(input, connectionInput);
-    const account = (await pool.query('SELECT status,token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
+    const account = (await pool.query(
+      `SELECT a.status, a.token_version, COALESCE(ap.agent_flag,false) AS agent_flag
+         FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id
+        WHERE a.id=$1`, [accountId])).rows[0];
     if (!account || account.status !== 'active') fail('account_unavailable', 403);
+    if (account.agent_flag === true) fail('player_confirmation_required', 403);
+    const nowIso = new Date(now()).toISOString();
+    const activeCount = Number((await pool.query(
+      `SELECT COUNT(*)::int AS n FROM agent_gateway_connections
+        WHERE account_id=$1 AND revoked_at IS NULL AND expires_at > $2`,
+      [accountId, nowIso],
+    )).rows[0]?.n || 0);
+    if (activeCount >= MAX_ACTIVE_CONNECTIONS) fail('too_many_connections', 409);
     const id = crypto.randomUUID(), token = 'ogw_' + crypto.randomBytes(32).toString('base64url');
     const expiresAt = new Date(now() + (input.expiresInSeconds || 86400) * 1000).toISOString();
-    const createdAt = new Date(now()).toISOString();
+    const createdAt = nowIso;
     await pool.query(`INSERT INTO agent_gateway_connections
       (id,account_id,provider,label,scopes_json,token_hash,token_version,created_at,expires_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -98,8 +115,16 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
     return { connection: { id, provider: input.provider, label: input.label, scopes: input.scopes, createdAt, expiresAt, revokedAt: null }, token };
   }
   async function list(accountId: DomainValue) {
+    const nowIso = new Date(now()).toISOString();
     return { connections: (await pool.query(`SELECT * FROM agent_gateway_connections
-      WHERE account_id=$1 ORDER BY created_at DESC,id LIMIT 100`, [accountId])).rows.map(connectionView) };
+      WHERE account_id=$1
+      ORDER BY (CASE WHEN revoked_at IS NULL AND expires_at > $2 THEN 0 ELSE 1 END) ASC, created_at DESC, id
+      LIMIT 100`, [accountId, nowIso])).rows.map(connectionView) };
+  }
+  async function revokeAll(accountId: DomainValue) {
+    const result = await pool.query(`UPDATE agent_gateway_connections SET revoked_at=$1
+      WHERE account_id=$2 AND revoked_at IS NULL`, [new Date(now()).toISOString(), accountId]);
+    return { revokedCount: result.rowCount || 0 };
   }
   async function revoke(accountId: DomainValue, id: DomainValue) {
     validate(id, identifier);
@@ -117,5 +142,5 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
       WHERE account_id=$1 AND window_id=$2 AND used<60 RETURNING used`, [principal.accountId, window]);
     if (!taken.rows.length) fail('rate_limited', 429);
   }
-  return { authenticate, revalidate, create, list, revoke, rateLimit };
+  return { authenticate, revalidate, create, list, revoke, revokeAll, rateLimit };
 }

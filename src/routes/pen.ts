@@ -28,7 +28,17 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
     app.post('/v1/pen/break/:id/leave', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.leaveBreak(ch, req.params.id, client, h)));
     app.post('/v1/pen/break/:id/go', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.executeBreak(ch, req.params.id, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.executeBreak(ch, req.params.id, client, h), {
+        beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+          const me = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+          const mems = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [req.params.id])).rows.map((r: DomainValue) => String(r.character_id));
+          const ids = [...new Set([...(me ? [String(me.id)] : []), ...mems])].sort();
+          for (const cid of ids) {
+            await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+          }
+          return null;
+        },
+      }));
     app.post('/v1/pen/shank/:targetId', { preHandler: auth }, async (req: DomainValue) => {
       const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.shank(ch, victim, client, h), { requireKnown: false });
       await closeSocketsOnKill(r, req.params.targetId);

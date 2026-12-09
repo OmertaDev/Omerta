@@ -244,8 +244,11 @@ assert.equal(Number((await pool.query("SELECT COUNT(*) n FROM accounts WHERE aut
 const up = await mk('Guest Gus');
 const gusId = up.id;
 assert.equal((await call('POST', '/v1/auth/upgrade', { token: up.token, body: { provider: 'x', token: 'good-x-token' } })).code, 400, 'identity already linked elsewhere');
-assert.equal((await call('POST', '/v1/auth/upgrade', { token: up.token, body: { provider: 'x', token: 'other-x-token' } })).code, 200, 'guest upgraded');
-assert.equal((await meOf(up.token)).id, gusId, 'possessions survive the upgrade');
+const upRes = await call('POST', '/v1/auth/upgrade', { token: up.token, body: { provider: 'x', token: 'other-x-token' } });
+assert.equal(upRes.code, 200, 'guest upgraded');
+assert.equal(typeof upRes.body.token, 'string', 'upgrade rotates and returns a fresh session token');
+assert.equal((await call('GET', '/v1/me', { token: up.token })).code, 401, 'old guest JWT is revoked on upgrade');
+assert.equal((await meOf(upRes.body.token)).id, gusId, 'possessions survive the upgrade');
 assert.equal((await call('POST', '/v1/auth/privy', { body: { token: 'whatever' } })).code, 400, 'privy unconfigured → clean error');
 globalThis.fetch = realFetch;
 delete process.env.X_TRUST_USER_TOKEN;
@@ -1008,7 +1011,11 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
     cb = await app.inject({ method: 'GET', url: `/v1/auth/x/callback?code=ok&state=${state}`,
       headers: { cookie: `omerta_oauth=${state}` } });
     assert(cb.headers.location.includes('#claimed=x'), 'the guest is upgraded in place');
-    assert.equal((await call('GET', '/v1/session', { token: claimer.token })).body.provider, 'x',
+    const claimParams = new URLSearchParams(cb.headers.location.split('#')[1] || '');
+    const claimedToken = claimParams.get('token');
+    assert(claimedToken, 'X OAuth upgrade lands a rotated session token');
+    assert.equal((await call('GET', '/v1/session', { token: claimer.token })).code, 401, 'old guest token revoked after X OAuth upgrade');
+    assert.equal((await call('GET', '/v1/session', { token: claimedToken })).body.provider, 'x',
       'same account row, now an X identity');
     const rival = await mk('Second Claimer');
     r = await call('POST', '/v1/auth/x/start', { token: rival.token, body: {} });

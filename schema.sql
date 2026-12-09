@@ -5603,3 +5603,9 @@ CREATE TABLE IF NOT EXISTS ux_questing_practice (
 ALTER TABLE agent_retainers ADD COLUMN IF NOT EXISTS employer_character TEXT;
 ALTER TABLE cash_auction_bids ADD COLUMN IF NOT EXISTS bidder_character TEXT;
 ALTER TABLE poker_ring_seats ADD COLUMN IF NOT EXISTS contributed NUMERIC NOT NULL DEFAULT 0;
+
+-- Wave 27: OAuth token_version binding, bodyguard hit-counter persistence, secret dig currency & account dig cooldown.
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS token_version INT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS guard_hits_left INT;
+ALTER TABLE secrets ADD COLUMN IF NOT EXISTS dig_currency TEXT NOT NULL DEFAULT 'omr';
+ALTER TABLE digs ADD COLUMN IF NOT EXISTS digger_account TEXT;

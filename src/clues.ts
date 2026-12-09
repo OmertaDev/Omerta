@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // CLUE SCROLLS (slate #4 — the RuneScape treasure trail; design
 import { GameError, notify, bumpMastery } from './game.ts';
-import { CLUES, clueRankOf, clueTierOf, cityHourOf , jailed, safeHoused } from './rules.ts';
+import { CLUES, clueRankOf, clueTierOf, cityHourOf , jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { logCollect } from './collection.ts';
 import { claimFirst } from './firsts.ts';
 import { cluePuzzleOf, publicCluePuzzle } from './clue-puzzles.ts';
@@ -44,7 +44,9 @@ export async function answer(ch: CharacterRecord, input: DomainValue, client: Po
 
 async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, input: DomainValue) {
   if (jailed(ch)) throw new GameError('jailed', 'No digging from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', 'No digging while you are off the grid — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const s = (await client.query('SELECT * FROM clue_scrolls WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!s) throw new GameError('no_scroll', 'No scroll in hand — clues turn up on jobs.');
   const step: DomainValue = cluePuzzleOf(s.salt, Number(s.step));
@@ -75,12 +77,15 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
   }
   const tier = clueTierOf(s.tier);
   const roll = Math.random();
-  const take = Math.floor(tier.casketMin + roll * (tier.casketMax - tier.casketMin));
+  const hasRelicCurator = Boolean(h.owned?.curator100?.has?.('relics'));
+  const hasGearCurator = Boolean(h.owned?.curator100?.has?.('gear'));
+  const baseTake = Math.floor(tier.casketMin + roll * (tier.casketMax - tier.casketMin));
+  const take = hasRelicCurator ? Math.floor(baseTake * 1.05) : baseTake;
   ch.cash = Number(ch.cash) + take;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take, reason: 'clue:casket' });
   await h.rngLog(client, ch.id, 'clue:casket', roll, `${tier.id} casket $${take}`);
   let relic: DomainValue = null;
-  const relicP = process.env.CLUE_RELIC_P != null ? Number(process.env.CLUE_RELIC_P) : tier.relicP;
+  const relicP = process.env.CLUE_RELIC_P != null ? Number(process.env.CLUE_RELIC_P) : Math.min(1, tier.relicP + (hasGearCurator ? 0.03 : 0));
   const relicRoll = Math.random();
   if (relicRoll < relicP) {
     relic = CLUES.RELICS[Math.floor(Math.random() * CLUES.RELICS.length)];

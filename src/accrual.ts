@@ -51,13 +51,15 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
   const cathedralBonusMs = held.includes('cathedral') ? dtMs
     : (ctx.deedHeld || []).includes('cathedral') ? deedActiveMs : 0;
   const maxEnergy = energyCapOf(lvl, assetEnergyCap(assets), ctx.disciplines, ladderFx(acct, 'energy'));
-  const maxNerve = nerveCapOf(lvl, ctx.disciplines, ladderFx(acct, 'nerve'));
+  const maxNerve = nerveCapOf(lvl, ctx.disciplines, ladderFx(acct, 'nerve')) + (Number(ctx.curatorNerveBonus) || 0);
   // Autonomous 24/7 agents keep their Capo cadence perk without regenerating more energy/nerve per minute than human players.
   const capoRegenMult = 1;
-  ch.energy = Math.min(maxEnergy, Number(ch.energy) + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * capoRegenMult * dtMin); // Runner+ regen bump
+  const curE = Number(ch.energy);
+  const curN = Number(ch.nerve);
+  ch.energy = Math.max(curE, Math.min(maxEnergy, curE + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * capoRegenMult * dtMin)); // Runner+ regen bump
   const boostNerveMult = Number.isFinite(Number(ctx.nerveRegenMult)) && Number(ctx.nerveRegenMult) > 0 ? Number(ctx.nerveRegenMult) : 1;
   const nerveRate = (PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0)) * capoRegenMult * boostNerveMult; // Capo (L80) + Crew Momentum regen bump
-  ch.nerve = Math.min(maxNerve, Number(ch.nerve) + nerveRate * ((dtMs + cathedralBonusMs * PACING.CATHEDRAL_NERVE_BONUS) / 60000));
+  ch.nerve = Math.max(curN, Math.min(maxNerve, curN + nerveRate * ((dtMs + cathedralBonusMs * PACING.CATHEDRAL_NERVE_BONUS) / 60000)));
   ch.health = Math.min(100, Number(ch.health) + 20 * dtMin);
 
   const capped = Math.min(dtMs, CONSTANTS.OFFLINE_CAP_MS);

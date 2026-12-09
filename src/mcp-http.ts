@@ -121,7 +121,7 @@ const AGENT_TOOLS = Object.freeze([
         dailySpendCap: { type: 'integer', description: 'For set_directives: daily automated spend cap ($10,000–$5,000,000).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
-        role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
+        role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'], description: 'For standin_heist: specialist role.' },
         openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
         sourceId: { type: 'string', description: 'For city_intel: optional completed City case or encounter id.' },
         orderId: { type: 'string', description: 'For b2b_fill: open B2B supply order id.' },
@@ -181,6 +181,8 @@ const STREAM_PATHS = new Set([
   '/v1/ws',
 ]);
 
+const ALLOWED_INJECT_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE']);
+
 function safeInternalPath(rawPath: DomainValue) {
   if (typeof rawPath !== 'string' || !rawPath.startsWith('/') || rawPath.startsWith('//')) return null;
   let parsed: DomainValue;
@@ -190,13 +192,27 @@ function safeInternalPath(rawPath: DomainValue) {
     return null;
   }
   if (parsed.origin !== 'https://omerta.internal') return null;
-  const p = parsed.pathname;
-  if (p.startsWith('/v1/mod') || p === '/mcp' || STREAM_PATHS.has(p)) return null;
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  if (decodedPath.includes('%') || decodedPath.includes('\\') || decodedPath.includes('\0')) return null;
+  let canonical: URL;
+  try {
+    canonical = new URL(decodedPath + parsed.search, 'https://omerta.internal');
+  } catch {
+    return null;
+  }
+  if (canonical.origin !== 'https://omerta.internal') return null;
+  const p = canonical.pathname;
+  if (p.startsWith('/v1/mod') || p === '/mcp' || STREAM_PATHS.has(p) || p.endsWith('/stream')) return null;
   if (p.startsWith('/v1/') || p === '/openapi.json' || p === '/openapi/core.json'
       || p === '/openapi/syndicate.json' || p === '/openapi/markets.json'
       || p === '/agents' || p === '/AGENTS.md' || p === '/llms.txt') {
-    parsed.searchParams.delete('stream');
-    return parsed.pathname + parsed.search;
+    canonical.searchParams.delete('stream');
+    return canonical.pathname + canonical.search;
   }
   return null;
 }
@@ -205,7 +221,10 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
   async function injectApi(method: DomainValue, rawPath: DomainValue, body: DomainValue, { bearer, operationId, clientIp, cfConnectingIp, remoteAddress }: DomainValue = {}) {
     const url = safeInternalPath(rawPath);
     if (!url) return { status: 0, body: { error: 'bad_path', message: 'Path must target a public or player non-streaming /v1 route on this origin.' } };
-    const upper = String(method || 'GET').toUpperCase();
+    const upper = String(method || 'GET').trim().toUpperCase();
+    if (!ALLOWED_INJECT_METHODS.has(upper)) {
+      return { status: 400, body: { error: 'bad_method', message: 'Method must be one of GET, POST, PUT, DELETE.' } };
+    }
     const headers: DomainRow = { accept: 'application/json' };
     if (bearer) headers.authorization = `Bearer ${bearer}`;
     if (cfConnectingIp) headers['cf-connecting-ip'] = cfConnectingIp;
@@ -215,13 +234,18 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       opId = String(operationId || randomUUID());
       headers['idempotency-key'] = createHash('sha256').update(opId).digest('hex').slice(0, 32);
     }
-    const res = await app.inject({
-      method: upper,
-      url,
-      headers,
-      remoteAddress: remoteAddress || clientIp || '127.0.0.1',
-      ...(body !== undefined && upper !== 'GET' && upper !== 'HEAD' ? { payload: body } : {}),
-    });
+    let res: DomainValue;
+    try {
+      res = await app.inject({
+        method: upper,
+        url,
+        headers,
+        remoteAddress: remoteAddress || clientIp || '127.0.0.1',
+        ...(body !== undefined && upper !== 'GET' && upper !== 'HEAD' ? { payload: body } : {}),
+      });
+    } catch {
+      return { status: 400, body: { error: 'bad_request', message: 'Malformed internal API request.' }, ...(opId ? { operationId: opId } : {}) };
+    }
     let json: DomainValue;
     try { json = res.json(); } catch { json = res.body; }
     return { status: res.statusCode, body: json, ...(opId ? { operationId: opId } : {}) };
@@ -290,8 +314,11 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         if (admission.status !== 200 || !admission.body?.token) {
           return textResult({ authed: false, step: 'agent_signup', bootstrapSecret: secret, ...admission }, true);
         }
+        const callerSuppliedSecret = typeof args.bootstrapSecret === 'string';
         const mintedToken = admission.body.token;
-        await injectApi('POST', '/v1/auth/guest/bootstrap/ack', {}, { bearer: mintedToken, ...ipCtx });
+        if (!callerSuppliedSecret) {
+          await injectApi('POST', '/v1/auth/guest/bootstrap/ack', {}, { bearer: mintedToken, ...ipCtx });
+        }
         let character: DomainValue = null;
         if (args.name) {
           const c = await injectApi('POST', '/v1/character', { name: args.name, referralCode: args.referralCode }, { bearer: mintedToken, ...ipCtx });
@@ -306,7 +333,10 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           resumed: false,
           token: mintedToken,
           character,
-          next: 'Save `token` and pass `Authorization: Bearer <token>` on subsequent /mcp requests, then call omerta_turn.',
+          ...(callerSuppliedSecret && !character ? { bootstrapAckRequired: true } : {}),
+          next: callerSuppliedSecret && !character
+            ? 'Save `token` first, then call POST /v1/auth/guest/bootstrap/ack (or create your character) to retire your bootstrap secret.'
+            : 'Save `token` and pass `Authorization: Bearer <token>` on subsequent /mcp requests, then call omerta_turn.',
         });
       }
       case 'omerta_me':
@@ -661,11 +691,17 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
 
   app.post('/mcp', { bodyLimit: 32768 }, async (req: DomainValue, reply: DomainValue) => {
     commonHeaders(reply);
+    const batchSize = Array.isArray(req.body) ? req.body.length : 1;
+    if (Array.isArray(req.body) && (batchSize === 0 || batchSize > 16)) {
+      return reply.code(400).send(rpcErr(null, -32600, 'JSON-RPC batch must contain 1–16 messages.'));
+    }
     if (rateLimitsEnabled()) {
-      const limited = await checkAuthRateLimit({ ip: 'mcp:' + req.clientIp });
-      if (limited) {
-        return reply.code(429).header('retry-after', String(limited.retryAfter))
-          .send(rpcErr(null, -32002, 'Rate limited.', { error: 'rate_limited', retryAfter: limited.retryAfter }));
+      for (let i = 0; i < batchSize; i++) {
+        const limited = await checkAuthRateLimit({ ip: 'mcp:' + req.clientIp });
+        if (limited) {
+          return reply.code(429).header('retry-after', String(limited.retryAfter))
+            .send(rpcErr(null, -32002, 'Rate limited.', { error: 'rate_limited', retryAfter: limited.retryAfter }));
+        }
       }
     }
     const ctx = {
@@ -675,9 +711,6 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       remoteAddress: req.ip,
     };
     if (Array.isArray(req.body)) {
-      if (req.body.length === 0 || req.body.length > 16) {
-        return reply.code(400).send(rpcErr(null, -32600, 'JSON-RPC batch must contain 1–16 messages.'));
-      }
       const responses: DomainValue[] = [];
       for (const item of req.body) {
         const out = await handleOneRpc(item, ctx);

@@ -228,8 +228,9 @@ export async function repairCar(ch: CharacterRecord, carId: DomainValue, client:
 export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
+  const hasCarCurator = Boolean(h.owned?.curator100?.has?.('cars'));
   const { gross, tax, net } = carChoiceQuote(car, {
-    yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)],
+    yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct), hasCarCurator ? 1.04 : 1],
     fenceMult: cityEventOf(dayOf()).fenceMult || 1,
   }).fence;
   ch.cash = Number(ch.cash) + net;
@@ -685,13 +686,15 @@ export async function buyVest(ch: CharacterRecord, vestId: DomainValue, client: 
 }
 
 export async function buyAmmo(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (Number(ch.cash) < 2000) throw new GameError('cash', 'A box of 50 rounds runs $2,000.');
-  ch.cash = Number(ch.cash) - 2000;
+  const hasGunCurator = Boolean(h.owned?.curator100?.has?.('guns'));
+  const cost = hasGunCurator ? Math.floor(2000 * 0.95) : 2000;
+  if (Number(ch.cash) < cost) throw new GameError('cash', `A box of 50 rounds runs ${usd(cost)}.`);
+  ch.cash = Number(ch.cash) - cost;
   ch.ammo = Number(ch.ammo) + 50;
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -2000, reason: 'ammo:buy' });
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'ammo:buy' });
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: 50, reason: 'ammo:buy' });
   await bumpStanding(client, h, ch, 'armorer', 1, { action: 'ammo' });
-  return { ok: true, op: 'ammo', rolled: 50, ammo: Number(ch.ammo), cost: 2000 };
+  return { ok: true, op: 'ammo', rolled: 50, ammo: Number(ch.ammo), cost };
 }
 
 // ═══════════════════ NFT GEAR MINT (§5.4) ═══════════════════
@@ -708,6 +711,7 @@ export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client:
   h.owned.gear.push(gearId);
   h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
   await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -g.price, reason: `gear:mint:${gearId}` });
+  await logCollect(client, h.accountId, 'gear', gearId);
   return { ok: true, gear: gearId, stat: g.stat, boost: g.boost };
 }
 

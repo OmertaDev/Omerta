@@ -135,24 +135,33 @@ async function api(method, path, body, { operationId } = {}) {
   // we attach the PERMANENT agent bearer to every call, that exfiltrates the account key (→ takeover +
   // on-chain extraction). Resolve against BASE and HARD-ASSERT same origin: never fetch, and never attach
   // the token to, any host but ours.
+  const upper = String(method || 'GET').trim().toUpperCase();
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(upper)) {
+    return { status: 400, body: { error: 'bad_method', message: 'method must be GET, POST, PUT, or DELETE' } };
+  }
   let url;
   try { url = new URL(path, BASE + '/'); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
   if (url.origin !== new URL(BASE).origin) return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin' } };
+  let decodedPath;
+  try { decodedPath = decodeURIComponent(url.pathname); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
+  if (decodedPath.startsWith('/v1/mod') || decodedPath === '/v1/ws' || decodedPath.endsWith('/stream')) {
+    return { status: 0, body: { error: 'bad_path', message: 'path must target a non-streaming player route' } };
+  }
   const headers = {};
   if (token) headers.authorization = `Bearer ${token}`;
   // (red-team R20) redirect:'manual' — the origin hard-assert above validates only the initial URL; an
   // on-origin open redirect would otherwise be FOLLOWED off-origin (undici strips Authorization cross-origin,
   // so no token leak, but keep it defense-in-depth). A real route never 3xx-redirects.
-  const opts = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) };
+  const opts = { method: upper, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) };
   let opId;
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (upper !== 'GET' && upper !== 'HEAD') {
     // An operation id names one LOGICAL action. Reusing it retries safely with the same server key;
     // omitting it starts a fresh action even when method/path/body are intentionally identical (crime,
     // training and collection loops repeat by design). Hash caller input before putting it in a header.
     opId = String(operationId || randomUUID());
     headers['idempotency-key'] = createHash('sha256').update(opId).digest('hex').slice(0, 32);
   }
-  if (body !== undefined && method !== 'GET' && method !== 'HEAD') {
+  if (body !== undefined && upper !== 'GET' && upper !== 'HEAD') {
     headers['content-type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
@@ -230,7 +239,7 @@ const TOOLS = [
         dailySpendCap: { type: 'integer', description: 'For set_directives: daily automated spend cap ($10,000–$5,000,000).' },
         mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
         heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
-        role: { type: 'string', enum: ['driver', 'muscle', 'hacker', 'lookout'], description: 'For standin_heist: specialist role.' },
+        role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'], description: 'For standin_heist: specialist role.' },
         openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
         sourceId: { type: 'string', description: 'For city_intel: optional completed City case or encounter id.' },
         orderId: { type: 'string', description: 'For b2b_fill: open B2B supply order id.' },

@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // What a marked man can buy — the safehouse and the bodyguard market.
 import { GameError, bus, ledger } from '../game.ts';
-import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.ts';
+import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, witproActive } from '../rules.ts';
 import { activeDecree } from '../commission.ts';
 import { isMadDog } from '../honor.ts';
 import { fire, npcHit } from './combat.ts';
@@ -58,7 +58,8 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No guard alive steps in front of a mad dog. Earn some honor first.');
   if (ch.guarded_by && ch.guarded_until && new Date(ch.guarded_until) > new Date())
     throw new GameError('guarded', 'You already have a shadow. One bullet-catcher at a time.');
-  if (jailed(guard) || hospitalized(guard)) throw new GameError('unavailable', "They can't watch your back from where they are.");
+  if (jailed(guard) || hospitalized(guard) || safeHoused(guard) || witproActive(guard))
+    throw new GameError('unavailable', "They can't watch your back from where they are.");
   const rawBonus = opts?.hazardBonus != null ? Number(opts.hazardBonus) : 0;
   if (!Number.isFinite(rawBonus) || rawBonus < 0 || rawBonus > 5_000_000) {
     throw new GameError('amount', `Hazard escrow bonus must run ${usd(0)} to ${usd(5_000_000)}.`);
@@ -85,6 +86,10 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
   ch.guarded_by = guard.id;
   ch.guarded_until = new Date(Date.now() + M3.BODYGUARD_MS);
+  const guardEnforcer = !guard.is_npc && levelOf(Number(guard.respect || 0)) >= 25 && guard.path === 'gun';
+  const guardHitsLeft = guardEnforcer ? 2 : 1;
+  ch.guard_hits_left = guardHitsLeft;
+  await client.query('UPDATE characters SET guard_hits_left=$2 WHERE id=$1', [ch.id, guardHitsLeft]);
   if (hazardBonus > 0) {
     ch.cash = Number(ch.cash) - hazardBonus;
     await client.query(
@@ -112,6 +117,8 @@ export async function bodyguardBoard(pool: Queryable, viewerId: DomainValue = nu
       WHERE alive AND guard_price IS NOT NULL AND guard_price > 0
         AND (hosp_until IS NULL OR hosp_until <= now())
         AND (jail_until IS NULL OR jail_until <= now())
+        AND (safe_until IS NULL OR safe_until <= now())
+        AND (witpro_until IS NULL OR witpro_until <= now())
       ORDER BY guard_price ASC, respect DESC, id ASC
       LIMIT 40`,
   )).rows;
@@ -140,19 +147,43 @@ export async function bodyguardBoard(pool: Queryable, viewerId: DomainValue = nu
 export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, attacker: CharacterRecord, victim: CharacterRecord) {
   if (!victim.guarded_by || !victim.guarded_until || new Date(victim.guarded_until) <= new Date()) return null;
   if (victim.guarded_by === attacker.id) return null; // the betrayal
-  const enforcerRespectFloor = (25 - 1) ** 2 * PACING.LEVEL_DIVISOR;
+  const gRow = (await client.query(
+    `SELECT id, name, is_npc, respect, path, health
+       FROM characters
+      WHERE id=$1 AND alive
+        AND (hosp_until IS NULL OR hosp_until <= now())
+        AND (jail_until IS NULL OR jail_until <= now())
+        AND (safe_until IS NULL OR safe_until <= now())
+        AND (witpro_until IS NULL OR witpro_until <= now())
+      FOR UPDATE`,
+    [victim.guarded_by],
+  )).rows[0];
+  if (!gRow) return null; // guard gone/jailed/safehoused/witpro/or already took a bullet this instant
+  const enforcer = !gRow.is_npc && gRow.path === 'gun' && levelOf(Number(gRow.respect || 0)) >= 25;
+  const curHitsLeft = victim.guard_hits_left != null
+    ? Math.max(0, Math.floor(Number(victim.guard_hits_left)))
+    : (enforcer ? 2 : 1);
+  if (curHitsLeft <= 0) {
+    victim.guarded_by = null;
+    victim.guarded_until = null;
+    return null;
+  }
+  const nextHitsLeft = curHitsLeft - 1;
+  const stillStanding = enforcer && nextHitsLeft > 0 && Number(gRow.health || 0) > 55;
+  const nextHealth = stillStanding ? 45 : 10;
+  const nextHosp = stillStanding ? null : new Date(Date.now() + M3.BODYGUARD_HOSP_MS);
   const g = (await client.query(
     `UPDATE characters
-        SET health = CASE WHEN NOT is_npc AND path = 'gun' AND respect >= $5 AND health > 55 THEN 45 ELSE 10 END,
-            hosp_until = CASE WHEN NOT is_npc AND path = 'gun' AND respect >= $5 AND health > 55 THEN hosp_until ELSE $2 END,
-            honor = LEAST($3, honor + $4)
+        SET health = $2,
+            hosp_until = COALESCE($3, hosp_until),
+            honor = LEAST($4, honor + $5)
       WHERE id=$1 AND alive
-        AND (hosp_until IS NULL OR hosp_until <= now()) AND (jail_until IS NULL OR jail_until <= now())
      RETURNING id, name, is_npc, respect, path, hosp_until`,
-    [victim.guarded_by, new Date(Date.now() + M3.BODYGUARD_HOSP_MS), HONOR.MAX, HONOR.BODYGUARD_SAVE, enforcerRespectFloor])).rows[0];
-  if (!g) return null; // guard gone/jailed/or already took a bullet this instant — nobody between you and it
-  const enforcer = !g.is_npc && g.path === 'gun' && levelOf(Number(g.respect || 0)) >= 25;
-  const stillStanding = !g.hosp_until || new Date(g.hosp_until) <= new Date();
+    [gRow.id, nextHealth, nextHosp, HONOR.MAX, HONOR.BODYGUARD_SAVE],
+  )).rows[0];
+  if (!g) return null;
+  victim.guard_hits_left = stillStanding ? nextHitsLeft : 0;
+  await client.query('UPDATE characters SET guard_hits_left=$2 WHERE id=$1', [victim.id, victim.guard_hits_left]);
   if (!stillStanding) {
     victim.guarded_by = null;
     victim.guarded_until = null;

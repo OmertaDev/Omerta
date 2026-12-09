@@ -226,9 +226,22 @@ export async function pullDossier(ch: CharacterRecord, targetId: DomainValue, cl
 
 export async function subscribeWire(ch: CharacterRecord, tier: DomainValue, client: PoolClientLike, h: ActionContext) {
   const t = wireSubTier(tier == null ? 1 : tier);
+  const nowMs = Date.now();
+  const active = wireActive(ch);
+  const curTier = active ? wireTierOf(ch) : 0;
+  if (active && curTier > t.tier) {
+    throw new GameError('downgrade', 'You already hold a higher-tier Street Wire subscription — let it expire before stepping down.');
+  }
   await spendOmr(client, h, t.omr, 'intel:wire');
-  const base = wireActive(ch) ? new Date(ch.wire_until).getTime() : Date.now();
-  ch.wire_until = new Date(base + t.ms);
+  if (active && curTier > 0 && curTier < t.tier) {
+    const curSpec = wireSubTier(curTier);
+    const remMs = Math.max(0, new Date(ch.wire_until).getTime() - nowMs);
+    const convertedMs = Math.floor(remMs * (Number(curSpec.omr || 0) / Math.max(1, Number(t.omr || 1))));
+    ch.wire_until = new Date(nowMs + convertedMs + t.ms);
+  } else {
+    const base = active ? new Date(ch.wire_until).getTime() : nowMs;
+    ch.wire_until = new Date(base + t.ms);
+  }
   await client.query('UPDATE characters SET wire_tier=$2 WHERE id=$1', [ch.id, t.tier]);
   ch.wire_tier = t.tier;
   await bumpIntelOps(client, ch.account_id);

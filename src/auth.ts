@@ -53,7 +53,15 @@ export async function verifyPrivy(token: DomainValue) {
   if (!token) throw new GameError('token', 'Missing Privy token.');
   const [h, p, sig] = String(token).split('.');
   if (!h || !p || !sig) throw new GameError('auth_failed', 'Malformed Privy token.');
-  const dec = (seg: DomainValue) => { try { return JSON.parse(Buffer.from(seg, 'base64url').toString()); } catch { throw new GameError('auth_failed', 'Malformed Privy token.'); } };
+  const dec = (seg: DomainValue) => {
+    try {
+      const parsed = JSON.parse(Buffer.from(seg, 'base64url').toString());
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad_obj');
+      return parsed;
+    } catch {
+      throw new GameError('auth_failed', 'Malformed Privy token.');
+    }
+  };
   const header = dec(h);
   if (header.alg !== 'ES256') throw new GameError('auth_failed', 'Unexpected Privy token algorithm.');
   const findKey = async () => {
@@ -257,11 +265,20 @@ export async function acknowledgeGuestBootstrap(pool: DbPool, accountId: DomainV
   return { ok: true };
 }
 
+export async function invalidatePendingAuthFlows(db: DomainValue, accountId: DomainValue) {
+  if (!accountId) return;
+  await db.query(
+    'UPDATE email_auth_codes SET consumed_at=now() WHERE account_id=$1 AND consumed_at IS NULL',
+    [accountId],
+  ).catch(() => {});
+  await db.query('DELETE FROM oauth_states WHERE account_id=$1', [accountId]).catch(() => {});
+}
+
 export async function upgradeAccount(
   pool: DomainValue,
   accountId: DomainValue,
   { provider, subject }: DomainValue,
-  { rotateToken = false }: { rotateToken?: boolean } = {},
+  { rotateToken = true }: { rotateToken?: boolean } = {},
 ) {
   const acct = (await pool.query('SELECT auth_provider, status FROM accounts WHERE id=$1', [accountId])).rows[0];
   if (!acct) throw new GameError('no_account', 'No such account.');
@@ -269,17 +286,33 @@ export async function upgradeAccount(
   if (acct.auth_provider !== 'guest') throw new GameError('not_guest', 'Only guest accounts upgrade.');
   const taken = (await pool.query('SELECT id FROM accounts WHERE auth_provider=$1 AND auth_subject=$2', [provider, subject])).rows[0];
   if (taken) throw new GameError('linked_elsewhere', 'That identity already has an account.');
+  let upd: DomainValue;
   try {
-    await pool.query(
+    upd = await pool.query(
       `UPDATE accounts SET auth_provider=$2, auth_subject=$3,
          ${rotateToken ? 'token_version = token_version + 1,' : ''}
-         guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
+         guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now())
+       WHERE id=$1 AND auth_provider='guest' AND status<>'banned'
+       RETURNING token_version`,
       [accountId, provider, subject],
     );
   } catch { // lost the race to another upgrade/sign-in for the same identity
     throw new GameError('linked_elsewhere', 'That identity already has an account.');
   }
-  return { ok: true, provider };
+  if (upd.rowCount !== 1) {
+    const cur = (await pool.query('SELECT auth_provider, status FROM accounts WHERE id=$1', [accountId])).rows[0];
+    if (!cur) throw new GameError('no_account', 'No such account.');
+    if (cur.status === 'banned') throw new GameError('banned', 'This account is banned.');
+    throw new GameError('not_guest', 'Only guest accounts upgrade.');
+  }
+  if (rotateToken) {
+    await invalidatePendingAuthFlows(pool, accountId);
+  }
+  return {
+    ok: true,
+    provider,
+    ...(rotateToken && upd.rows[0]?.token_version !== undefined ? { tokenVersion: Number(upd.rows[0].token_version) } : {}),
+  };
 }
 
 export async function consumeInvite(pool: DomainValue, code: DomainValue) {
@@ -295,14 +328,14 @@ const b64url = (buf: DomainValue) => buf.toString('base64').replace(/\+/g, '-').
 export const xOAuthConfigured = () => !!(process.env.X_CLIENT_ID && (process.env.PUBLIC_URL || process.env.SOCIAL_GAME_URL));
 const xRedirectUri = () => `${(process.env.PUBLIC_URL || process.env.SOCIAL_GAME_URL || '').replace(/\/$/, '')}/v1/auth/x/callback`;
 
-export async function xOAuthStart(pool: DbPool, { accountId = null, invite = null }: DomainValue = {}) {
+export async function xOAuthStart(pool: DbPool, { accountId = null, invite = null, tokenVersion = null }: DomainValue = {}) {
   if (!xOAuthConfigured()) throw new GameError('oauth_unconfigured', 'One-click X sign-in is not configured on this server.');
   const state = b64url(crypto.randomBytes(24));
   const verifier = b64url(crypto.randomBytes(48));
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   await pool.query(
-    'INSERT INTO oauth_states (state, verifier, purpose, account_id, invite) VALUES ($1,$2,$3,$4,$5)',
-    [state, verifier, accountId ? 'upgrade' : 'login', accountId, invite ? String(invite).slice(0, 64) : null]);
+    'INSERT INTO oauth_states (state, verifier, purpose, account_id, invite, token_version) VALUES ($1,$2,$3,$4,$5,$6)',
+    [state, verifier, accountId ? 'upgrade' : 'login', accountId, invite ? String(invite).slice(0, 64) : null, tokenVersion == null ? null : Number(tokenVersion)]);
   const u = new URL('https://x.com/i/oauth2/authorize');
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', String(process.env.X_CLIENT_ID || ''));
@@ -317,9 +350,16 @@ export async function xOAuthStart(pool: DbPool, { accountId = null, invite = nul
 export async function xOAuthCallback(pool: DbPool, { code, state }: DomainValue) {
   if (!xOAuthConfigured()) throw new GameError('oauth_unconfigured', 'Not configured.');
   const st = (await pool.query(
-    'DELETE FROM oauth_states WHERE state=$1 AND created_at > $2 RETURNING verifier, purpose, account_id, invite',
+    'DELETE FROM oauth_states WHERE state=$1 AND created_at > $2 RETURNING verifier, purpose, account_id, invite, token_version',
     [String(code ? state : ''), new Date(Date.now() - 15 * 60000)])).rows[0];
   if (!st) throw new GameError('oauth_state', 'Sign-in expired or already used — try again.');
+  if (st.purpose === 'upgrade' && st.account_id) {
+    const cur = (await pool.query('SELECT auth_provider, status, token_version FROM accounts WHERE id=$1', [st.account_id])).rows[0];
+    if (!cur || cur.status === 'banned' || cur.auth_provider !== 'guest'
+        || (st.token_version !== null && st.token_version !== undefined && Number(cur.token_version) !== Number(st.token_version))) {
+      throw new GameError('oauth_state', 'Sign-in expired or session was revoked — try again.');
+    }
+  }
   const form = new URLSearchParams({
     grant_type: 'authorization_code', code: String(code),
     client_id: String(process.env.X_CLIENT_ID || ''), redirect_uri: xRedirectUri(), code_verifier: st.verifier,
@@ -416,6 +456,7 @@ export async function redeemAccountRecoveryCode(pool: DbPool, body: DomainValue)
         RETURNING token_version`,
       [row.id, nextHash, body?.ip || null],
     )).rows[0];
+    await invalidatePendingAuthFlows(client, row.id);
     await client.query('COMMIT');
     return {
       accountId: row.id,
@@ -447,25 +488,45 @@ function hashEmailCode(email: string, code: string) {
     .digest('hex');
 }
 
-export function signEmailUpgradeBinding(accountId: string) {
+export function signEmailUpgradeBinding(accountId: string, tokenVersion = 0, email = '', ttlMs = EMAIL_CODE_TTL_MS) {
   const secret = process.env.JWT_SECRET || 'dev-secret';
+  const payload = Buffer.from(JSON.stringify({
+    accountId: String(accountId),
+    tv: Number(tokenVersion || 0),
+    email: String(email || '').trim().toLowerCase(),
+    exp: Date.now() + ttlMs,
+  })).toString('base64url');
   const sig = crypto.createHmac('sha256', secret)
-    .update(`omerta-email-upgrade-v1:${accountId}`)
+    .update(`omerta-email-upgrade-v2:${payload}`)
     .digest('base64url');
-  return `${accountId}.${sig}`;
+  return `${payload}.${sig}`;
 }
 
-export function verifyEmailUpgradeBinding(raw: DomainValue): string | null {
+export function verifyEmailUpgradeBinding(raw: DomainValue, expectedEmail: DomainValue = null): { accountId: string; tv: number; email: string } | null {
   if (typeof raw !== 'string') return null;
   const dot = raw.lastIndexOf('.');
   if (dot <= 0) return null;
-  const accountId = raw.slice(0, dot);
+  const payload = raw.slice(0, dot);
   const sig = raw.slice(dot + 1);
-  if (!accountId || !sig) return null;
-  const expected = signEmailUpgradeBinding(accountId).slice(accountId.length + 1);
+  if (!payload || !sig) return null;
+  const secret = process.env.JWT_SECRET || 'dev-secret';
+  const expected = crypto.createHmac('sha256', secret)
+    .update(`omerta-email-upgrade-v2:${payload}`)
+    .digest('base64url');
   const a = Buffer.from(sig), b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  return accountId;
+  let parsed: DomainValue;
+  try { parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); }
+  catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.accountId !== 'string' || !parsed.accountId
+      || typeof parsed.tv !== 'number' || !Number.isInteger(parsed.tv)
+      || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null;
+  const boundEmail = typeof parsed.email === 'string' ? parsed.email.trim().toLowerCase() : '';
+  if (expectedEmail != null) {
+    const want = String(expectedEmail || '').trim().toLowerCase();
+    if (!boundEmail || boundEmail !== want) return null;
+  }
+  return { accountId: parsed.accountId, tv: parsed.tv, email: boundEmail };
 }
 
 const emailAuthLocks = new Map<string, Promise<unknown>>();
@@ -586,10 +647,6 @@ export async function verifyEmailAuth(
       await client.query('ROLLBACK');
       throw new GameError('bad_code', 'That code is expired or invalid — request a fresh one.');
     }
-    if (row.purpose === 'upgrade' && row.account_id && callerAccountId !== row.account_id) {
-      await client.query('ROLLBACK');
-      throw new GameError('upgrade_auth_required', 'Open this upgrade code in the same signed-in guest session that requested it.');
-    }
     if (Number(row.attempts || 0) >= EMAIL_CODE_MAX_ATTEMPTS) {
       await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
       await client.query('COMMIT');
@@ -605,6 +662,10 @@ export async function verifyEmailAuth(
       );
       await client.query('COMMIT');
       throw new GameError('bad_code', 'That 6-digit code did not match.');
+    }
+    if (row.purpose === 'upgrade' && row.account_id && callerAccountId !== row.account_id) {
+      await client.query('ROLLBACK');
+      throw new GameError('upgrade_auth_required', 'Open this upgrade code in the same signed-in guest session that requested it.');
     }
     if (row.purpose === 'upgrade' && row.account_id) {
       // Perform code consumption + account upgrade + token_version rotation atomically in one transaction.

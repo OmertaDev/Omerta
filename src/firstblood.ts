@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE AHA MOMENT — "First Blood". A deep multiplayer mob game's hook is DANGER: the first time the
 import crypto from 'node:crypto';
 import { AHA, levelOf } from './rules.ts';
+import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 
 const uid = () => crypto.randomUUID();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,6 +12,7 @@ export async function startFirstBlood(pool: DbPool, accountId: DomainValue) {
     'SELECT id, respect, aha_stage, is_npc FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
   if (!pre || pre.is_npc || Number(pre.aha_stage) !== 0) return null;
   if (levelOf(Number(pre.respect)) < AHA.MIN_LVL) return null;
+  if ((await accountDailyClaims(pool, accountId, 0, 'firstblood')).has('settled')) return null;
 
   const client = await pool.connect();
   try {
@@ -41,6 +43,10 @@ export async function startFirstBlood(pool: DbPool, accountId: DomainValue) {
 
 export async function settleFirstBlood(client: PoolClientLike, ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, deps: DomainValue) {
   if (Number(ch.aha_stage) !== 1 || ch.aha_rival !== victim.id) return null;
+  const claimed = await takeAccountDailyClaim(client, ch.account_id, 0, 'firstblood', 'settled');
+  await client.query('UPDATE characters SET aha_stage=2 WHERE id=$1', [ch.id]);
+  ch.aha_stage = 2;
+  if (!claimed) return null;
   const cash = AHA.REWARD_CASH, rep = AHA.REWARD_RESPECT;
   ch.cash = Number(ch.cash) + cash;
   deps.gainRespect(h, ch, rep);
@@ -50,8 +56,6 @@ export async function settleFirstBlood(client: PoolClientLike, ch: CharacterReco
      ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
     [ch.id],
   );
-  await client.query('UPDATE characters SET aha_stage=2 WHERE id=$1', [ch.id]);
-  ch.aha_stage = 2;
   await deps.notify(client, ch.id, 'first_blood_settled', { rival: ch.aha_rival_name || victim.name, cash, rep, bonusItem: 'flaskitem' });
   return { cash, rep, rival: ch.aha_rival_name || victim.name, bonusItem: { id: 'flaskitem', name: 'Hip Flask' } };
 }

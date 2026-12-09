@@ -88,6 +88,7 @@ export async function raidFamily(ch: CharacterRecord, gangId: DomainValue, clien
   if (jailed(ch)) throw new GameError('jailed', 'No moves from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running ops under marshal cover.");
   if (levelOf(Number(ch.respect)) < FAMILY_WAR.RAID_MIN_LVL) throw new GameError('level', `A blood-war raid takes level ${FAMILY_WAR.RAID_MIN_LVL}.`);
   const raidCool = cooling(ch);
   if (raidCool) throw new GameError('cooldown', `Your crew needs ${coolWait(raidCool)} to regroup before the next hit.`, { cooldownSeconds: raidCool });
@@ -182,12 +183,19 @@ export async function raidFamily(ch: CharacterRecord, gangId: DomainValue, clien
 
 // ══════════════════ THE FAMILY WAR (formal declaration) ══════════════════
 export async function declareNpcWar(ch: CharacterRecord, gangId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No declaring wars from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to open a campaign — see the Doc first.');
+  if (safeHoused(ch)) throw new GameError('safe', "You can't declare war from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no declaring family wars.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss declares a family war.');
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   const W = FAMILY_WAR.WAR;
   const g = (await client.query('SELECT id, name, npc_flag, held_by_gang FROM gangs WHERE id=$1', [gangId])).rows[0];
   if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to war on.');
   if (g.held_by_gang === h.owned.gangId) throw new GameError('own_vassal', 'You already hold that outfit — no war to declare.');
+  if (await pactBetween(client, h.owned.gangId, gangId)) {
+    throw new GameError('pact', "You've a sworn peace with them — break the pact first (and wear the mark).");
+  }
   const us = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', "You're not in a family.");
   const active = (await client.query(
@@ -243,7 +251,10 @@ function familyTribute(tributeAt: DomainValue, now = Date.now()) {
 
 export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (jailed(ch)) throw new GameError('jailed', 'No collecting vassal tribute from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — collection waits until you leave marshal cover.");
   const now = new Date();
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const held = (await client.query('SELECT id, name, tribute_at FROM gangs WHERE held_by_gang=$1 AND npc_flag FOR UPDATE', [h.owned.gangId])).rows;
