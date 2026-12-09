@@ -291,7 +291,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   const sold = await sum(pool, "currency='omr' AND reason='desk:sale'");
   push('desk sales ledgered', Number(desk.lifetime_sold), sold, 0.001, { sold });
 
-  const depositedBooked = await one(pool, 'SELECT COALESCE(SUM(amount),0) s FROM omr_deposits WHERE real');
+  const depositedBooked = await one(pool, 'SELECT COALESCE(SUM(amount),0) s FROM omr_deposits WHERE real AND account_id IS NOT NULL');
   const depositedLedger = await sum(pool, "currency='omr' AND reason='omr:deposit'");
   push('omr deposits backed', depositedBooked, depositedLedger, 0.001, { depositedBooked, depositedLedger });
 

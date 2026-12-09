@@ -86,6 +86,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
     bool public publicOnly;
     uint256 public override playerPriceX96;
     uint256 public liquidityPriceX96;
+    uint256 private _auctionClearingPriceX96;
     uint256 public liquidityPositionId;
     uint256 public migrationTimestamp;
     bool public override playerMigrationSucceeded;
@@ -198,7 +199,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
             marketHook.authorized() != address(this)
                 || PoolId.unwrap(marketHook.poolKey().toId()) != PoolId.unwrap(_key.toId())
         ) revert BadConfiguration();
-        if (tokenReserve < _minimumTokenReserve(auction_)) revert BadConfiguration();
+        if (tokenReserve < _minimumTokenReserve(auction_, sale_, publicOnly_)) revert BadConfiguration();
         auctionCodeHash = address(auction_).codehash;
         if (!publicOnly_) saleCodeHash = address(sale_).codehash;
         hookCodeHash = address(_key.hooks).codehash;
@@ -208,18 +209,20 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         emit Bound(address(auction_), address(sale_));
     }
 
-    /// @notice Public proceeds cannot exceed supply times price. Include the finite upper tick
-    /// denominator and atomic rounding instead of assuming an infinite full-range position.
-    /// The paired sale retains its exact migration check and timeout-to-public recovery path.
+    /// @notice Public proceeds (plus paired player-sale inventory when enabled) cannot exceed supply times price.
     function minimumTokenReserve() public view returns (uint256) {
         if (address(auction) == address(0)) revert WrongPhase();
-        return _minimumTokenReserve(auction);
+        return _minimumTokenReserve(auction, playerSale, publicOnly);
     }
 
-    function _minimumTokenReserve(IGenesisGatedAuction source) private view returns (uint256) {
+    function _minimumTokenReserve(IGenesisGatedAuction source, GenesisPlayerSale sale_, bool publicOnly_)
+        private
+        view
+        returns (uint256)
+    {
         uint256 floor = source.floorPrice();
         uint256 maximum = source.MAX_BID_PRICE();
-        uint256 supply = source.totalSupply();
+        uint256 supply = uint256(source.totalSupply()) + (publicOnly_ ? 0 : sale_.inventory());
         if (
             floor < (uint256(1) << 32) + 1 || maximum < floor || maximum > type(uint160).max || supply == 0
                 || supply > uint256(1) << 100
@@ -264,19 +267,16 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         if (address(auction) == address(0) || playerPriceX96 != 0) revert WrongPhase();
         auction.checkpoint();
         (uint256 price, uint256 sold, uint256 proceeds) = auction.lbpInitializationParams();
-        if (price == 0) revert SettlementMismatch();
-        if (publicOnly) {
-            if (sold == 0 || proceeds == 0) revert SettlementMismatch();
-            // A tiny terminal bid must not reprice the entire LP. Keep the final
-            // clearing price separately for the existing paired-sale ABI.
-            liquidityPriceX96 = Math.min(
-                price, Math.max(auction.floorPrice(), Math.mulDiv(proceeds, uint256(1) << 96, sold, Math.Rounding.Ceil))
-            );
-        } else {
-            liquidityPriceX96 = price;
-        }
-        playerPriceX96 = price;
-        emit AuctionFinalized(price);
+        if (price == 0 || sold == 0 || proceeds == 0) revert SettlementMismatch();
+        // Clamp LP and paired-sale pricing to the realized sale average unconditionally so a tiny
+        // terminal bid can never inflate initial LP price in either public-only or paired-sale mode.
+        uint256 clampedPrice = Math.min(
+            price, Math.max(auction.floorPrice(), Math.mulDiv(proceeds, uint256(1) << 96, sold, Math.Rounding.Ceil))
+        );
+        _auctionClearingPriceX96 = price;
+        liquidityPriceX96 = clampedPrice;
+        playerPriceX96 = clampedPrice;
+        emit AuctionFinalized(clampedPrice);
     }
 
     function playerClaimsOpen() external view override returns (bool) {
@@ -312,17 +312,24 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         migrate();
     }
 
-    function _initializeLiquidity(uint256 playerProceeds) private {
+    function _checkCoreHashes() private view {
         if (
-            block.chainid != chainId || address(auction).codehash != auctionCodeHash
+            block.chainid != chainId || address(_key.hooks).codehash != hookCodeHash
+                || address(poolManager).codehash != _managerHash
+                || address(positionManager).codehash != _positionsHash || address(omr).codehash != _tokenHash
+        ) revert WrongPhase();
+    }
+
+    function _initializeLiquidity(uint256 playerProceeds) private {
+        _checkCoreHashes();
+        if (
+            address(auction).codehash != auctionCodeHash
                 || (!publicOnly && address(playerSale).codehash != saleCodeHash)
-                || address(_key.hooks).codehash != hookCodeHash || address(poolManager).codehash != _managerHash
-                || address(positionManager).codehash != _positionsHash || address(permit2).codehash != _permitHash
-                || address(omr).codehash != _tokenHash
+                || address(permit2).codehash != _permitHash
         ) revert WrongPhase();
         uint256 beforeSweep = address(this).balance;
         (uint256 price,, uint256 publicProceeds) = auction.lbpInitializationParams();
-        if (price != playerPriceX96) revert SettlementMismatch();
+        if (price != _auctionClearingPriceX96) revert SettlementMismatch();
         auction.sweepCurrency();
         if (address(this).balance - beforeSweep != publicProceeds) revert SettlementMismatch();
         uint256 total = publicProceeds + playerProceeds;
@@ -338,20 +345,18 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         poolManager.initialize(key, sqrtPrice);
         int24 lower = TickMath.minUsableTick(key.tickSpacing);
         int24 upper = TickMath.maxUsableTick(key.tickSpacing);
+        uint160 upperSqrt = TickMath.getSqrtPriceAtTick(upper);
         uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(
             sqrtPrice,
             TickMath.getSqrtPriceAtTick(lower),
-            TickMath.getSqrtPriceAtTick(upper),
+            upperSqrt,
             nativeBudget,
             tokenReserve
         );
         // OMR must fund the ETH budget; insufficient matching tokens cannot silently reduce LP.
         if (
             liquidity == 0
-                || liquidity
-                    != LiquidityAmounts.getLiquidityForAmount0(
-                        sqrtPrice, TickMath.getSqrtPriceAtTick(upper), nativeBudget
-                    )
+                || liquidity != LiquidityAmounts.getLiquidityForAmount0(sqrtPrice, upperSqrt, nativeBudget)
         ) revert SettlementMismatch();
         uint256 positionId = positionManager.nextTokenId();
         bytes[] memory params = new bytes[](3);
@@ -387,9 +392,11 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         // Full-range liquidity arithmetic leaves rounding dust; bound it to 1% of the LP budget.
         if (spent > nativeBudget || spent < Math.mulDiv(nativeBudget, 9900, 10_000)) revert SettlementMismatch();
         uint256 residual = total - spent;
-        residualCredit[treasury] += Math.mulDiv(residual, 4000, 10_000);
-        residualCredit[vig] += Math.mulDiv(residual, 3600, 10_000);
-        residualCredit[founder] += residual - Math.mulDiv(residual, 4000, 10_000) - Math.mulDiv(residual, 3600, 10_000);
+        uint256 tShare = Math.mulDiv(residual, 4000, 10_000);
+        uint256 vShare = Math.mulDiv(residual, 3600, 10_000);
+        residualCredit[treasury] += tShare;
+        residualCredit[vig] += vShare;
+        residualCredit[founder] += residual - tShare - vShare;
         totalOutstandingCredit += residual;
         playerMigrationSucceeded = true;
         liquidityPositionId = positionId;
@@ -406,10 +413,9 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
     /// @notice Collect earned LP fees to the fixed owner without removing principal or releasing the NFT.
     function collectLiquidityFees() external nonReentrant {
         uint256 id = liquidityPositionId;
+        _checkCoreHashes();
         if (
-            !playerMigrationSucceeded || id == 0 || block.chainid != chainId
-                || address(poolManager).codehash != _managerHash || address(positionManager).codehash != _positionsHash
-                || address(_key.hooks).codehash != hookCodeHash || address(omr).codehash != _tokenHash
+            !playerMigrationSucceeded || id == 0
                 || IERC721(address(positionManager)).ownerOf(id) != address(this)
         ) revert WrongPhase();
         uint128 principal = positionManager.getPositionLiquidity(id);
@@ -444,10 +450,23 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
     }
 
     function withdrawResidual() external nonReentrant {
-        uint256 amount = residualCredit[msg.sender];
-        residualCredit[msg.sender] = 0;
+        _withdrawResidual(msg.sender, payable(msg.sender));
+    }
+
+    /// @notice Permissionless push to a contract beneficiary, or beneficiary-authorized redirect.
+    function withdrawResidualTo(address beneficiary, address payable recipient) external nonReentrant {
+        if (
+            beneficiary == address(0) || recipient == address(0) || recipient == address(this)
+                || (beneficiary != msg.sender && recipient != beneficiary)
+        ) revert SettlementMismatch();
+        _withdrawResidual(beneficiary, recipient);
+    }
+
+    function _withdrawResidual(address beneficiary, address payable recipient) private {
+        uint256 amount = residualCredit[beneficiary];
+        residualCredit[beneficiary] = 0;
         totalOutstandingCredit -= amount;
-        (bool ok,) = msg.sender.call{value: amount}("");
+        (bool ok,) = recipient.call{value: amount}("");
         if (!ok) revert SettlementMismatch();
     }
 

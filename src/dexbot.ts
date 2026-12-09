@@ -73,12 +73,14 @@ const maxPairEth = () => Number(process.env.POL_PAIR_MAX_ETH || 5);        // pe
 const maxSlippageBps = () => Number(process.env.DEX_MAX_SLIPPAGE_BPS || 300); // 3% floor under the TWAP on the swap's minOut
 const maxTwapAgeS = () => Number(process.env.DEX_TWAP_MAX_AGE_S || 7200);  // a reading older than this is a dead feed, not a price
 const MIN_ETH = 0.001;                                                     // dust floor — gas would eat a smaller run
+const DEX_RPC_TIMEOUT_MS = Number(process.env.DEX_RPC_TIMEOUT_MS || 15_000);
+const DEX_RECEIPT_TIMEOUT_MS = Number(process.env.DEX_RECEIPT_TIMEOUT_MS || 60_000);
 
 export const dexBuybackReady = () =>
   process.env.LIQUIDITY_AUTOMATION_ENABLED !== 'on' && !!(process.env.CHAIN_RPC_URL && process.env.OMERTA_BOND_ADDRESS && process.env.DEX_BOT_PK
      && process.env.UNIVERSAL_ROUTER_ADDRESS && process.env.OMR_ADDRESS && process.env.OMERTA_HOOK_ADDRESS);
 export const polPairingReady = () =>
-  process.env.LIQUIDITY_AUTOMATION_ENABLED !== 'on' && !!(process.env.CHAIN_RPC_URL && process.env.OMERTA_BOND_ADDRESS && process.env.DEX_BOT_PK
+  process.env.LIQUIDITY_AUTOMATION_ENABLED !== 'on' && !!(process.env.CHAIN_RPC_URL && process.env.OMERTA_BOND_ADDRESS && (process.env.POL_BOT_PK || process.env.DEX_BOT_PK)
      && process.env.POSITION_MANAGER_ADDRESS && process.env.OMR_ADDRESS && process.env.OMERTA_HOOK_ADDRESS);
 
 // ── the seams (the __setTbaResolver discipline: the real RPC legs are swappable so the
@@ -100,7 +102,7 @@ async function readOraclePrice() {
   const rpc = process.env.CHAIN_RPC_URL, bond = process.env.OMERTA_BOND_ADDRESS;
   if (!rpc || !bond) throw new GameError('no_price', 'The oracle is unconfigured.');
   const { createPublicClient, http, getAddress, formatUnits } = await import('viem');
-  const client = createPublicClient({ transport: http(rpc) });
+  const client = createPublicClient({ transport: http(rpc, { timeout: DEX_RPC_TIMEOUT_MS }) });
   if (process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== Number(await client.getChainId()))
     throw new GameError('wrong_chain', 'RPC chain does not match CHAIN_ID — refusing to price.');
   const oracleAddr = await client.readContract({
@@ -233,12 +235,14 @@ async function bookUnbookedSwaps(pool: DbPool, out: DomainValue) {
     // fetches a human. What changes is that the bot keeps working while they come.
     let booked: DomainValue = null, failed: DomainValue = null;
     try {
-      // `r.ref` IS the swap's tx hash — the real bot's claim that hard $OMR was actually bought. It was
-      // available here and dropped; passing it is what makes the real rail book real while a comp books zero.
-      booked = await runVigBuyback(pool, { priceOmrPerEth: num(r.price_omr_per_eth), maxEth: eth, txHash: r.ref });
+      // `r.ref` IS the swap's tx hash — pass markSwapRef so vig_buyback insert + dex_swaps.booked=true
+      // commit in one atomic DB transaction, preventing crash-retry double-booking.
+      booked = await runVigBuyback(pool, { priceOmrPerEth: num(r.price_omr_per_eth), maxEth: eth, txHash: r.ref, markSwapRef: r.ref });
     } catch (e: DomainValue) { failed = e.code || e.message; }
     if (failed) { out.bookFailed = (out.bookFailed || []).concat({ ref: r.ref, ethSpent: eth, why: failed }); continue; }
-    await pool.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [r.ref]);
+    if (booked?.duplicate) {
+      await pool.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [r.ref]);
+    }
     const entry: DomainValue = { ref: r.ref, ethSpent: eth, omrBought: booked?.omrBought || 0 };
     if (!booked || round6(booked.ethSpent) < eth) entry.bookedShort = true; // the revenue moved under us — flagged, not hidden
     out.booked.push(entry);
@@ -249,7 +253,11 @@ async function bookUnbookedSwaps(pool: DbPool, out: DomainValue) {
 export async function runPolPairing(pool: DbPool, opts: DomainValue = {}) {
   const seamed = _pair !== addLiquidityOnchain || _readPrice !== readOraclePrice;
   if (!seamed && !polPairingReady()) return { dormant: true };
-  return singleWriter(pool, POL_LOCK_CLASS, () => runPolPairingInner(pool, opts),
+  // Serialize on DEXBOT_LOCK_CLASS whenever both bots share the same signer key (preventing
+  // concurrent nonce collisions and corrupted balance deltas on the shared EOA).
+  const dedicatedPolKey = Boolean(process.env.POL_BOT_PK && process.env.POL_BOT_PK !== process.env.DEX_BOT_PK);
+  const lockClass = dedicatedPolKey ? POL_LOCK_CLASS : DEXBOT_LOCK_CLASS;
+  return singleWriter(pool, lockClass, () => runPolPairingInner(pool, opts),
     { dormant: false, skipped: [{ why: 'locked' }] });
 }
 async function runPolPairingInner(pool: DbPool, opts: DomainValue = {}) {
@@ -336,19 +344,19 @@ export async function runDexBotInvariants(pool: DbPool) {
 
 // ── the real RPC legs (⚠ VERIFY AT LAUNCH — see the header) ──
 
-async function botWallet() {
-  const rpc = process.env.CHAIN_RPC_URL, pk: DomainValue = process.env.DEX_BOT_PK;
+async function botWallet(pkOverride?: DomainValue) {
+  const rpc = process.env.CHAIN_RPC_URL, pk: DomainValue = pkOverride || process.env.DEX_BOT_PK;
   if (!rpc || !pk) throw new Error('dex bot unconfigured');
   const { createWalletClient, createPublicClient, http } = await import('viem');
   const { privateKeyToAccount } = await import('viem/accounts');
-  const pub = createPublicClient({ transport: http(rpc) });
+  const pub = createPublicClient({ transport: http(rpc, { timeout: DEX_RPC_TIMEOUT_MS }) });
   const liveId = Number(await pub.getChainId());
   const chainId = Number(process.env.CHAIN_ID || 0);
   if (chainId && chainId !== liveId) throw new Error('dex bot: RPC chain does not match CHAIN_ID — refusing to send');
   const chain = { id: chainId || liveId, name: 'omerta-chain',
     nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
     rpcUrls: { default: { http: [rpc] } } };
-  return { pub, wallet: createWalletClient({ account: privateKeyToAccount(pk), chain, transport: http(rpc) }) };
+  return { pub, wallet: createWalletClient({ account: privateKeyToAccount(pk), chain, transport: http(rpc, { timeout: DEX_RPC_TIMEOUT_MS }) }) };
 }
 
 // The canonical pool key: native ETH (currency0 = address(0) in v4) against OMR, hooked by
@@ -417,7 +425,7 @@ function ethSideOf(liquidity: DomainValue, tickLower: DomainValue, tickUpper: Do
 
 export async function readLpPositions() {
   const { createPublicClient, http, getAddress, keccak256, encodeAbiParameters, parseAbiItem } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: DEX_RPC_TIMEOUT_MS }) });
   if (process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== Number(await client.getChainId()))
     throw new Error('lp reader: RPC chain does not match CHAIN_ID — refusing to read');
 
@@ -501,12 +509,31 @@ export async function readLpPositions() {
   return [...byWallet].map(([wallet, liquidityEth]: DomainValue) => ({ wallet, liquidityEth }));
 }
 
+// Parse exact ERC-20 Transfer amount into or out of `account` directly from confirmed receipt logs
+// so external dusting or concurrent activity cannot distort swap/pairing accounting.
+export function receiptErc20TransferTotal(receipt: DomainValue, tokenAddress: string, direction: 'in' | 'out', accountAddress: string): bigint {
+  const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const wantToken = tokenAddress.toLowerCase();
+  const wantAcct = accountAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  let total = 0n;
+  for (const log of receipt?.logs || []) {
+    if (log?.removed) continue;
+    if (String(log?.address || '').toLowerCase() !== wantToken) continue;
+    const topics = log?.topics || [];
+    if (topics.length < 3 || String(topics[0]).toLowerCase() !== TRANSFER_TOPIC) continue;
+    const topicAddr = String(direction === 'in' ? topics[2] : topics[1]).toLowerCase().replace(/^0x/, '').padStart(64, '0');
+    if (topicAddr !== wantAcct) continue;
+    try { total += BigInt(log.data || '0x0'); } catch { /* ignore malformed non-uint log */ }
+  }
+  return total;
+}
+
 // ETH → OMR through the Universal Router's V4_SWAP command (0x10): actions SWAP_EXACT_IN_SINGLE
-// (0x06) → SETTLE_ALL (0x0c) → TAKE_ALL (0x0f), ETH riding as msg.value. Returns the achieved fill
-// by reading the bot wallet's OMR balance delta (the router does not return amounts).
+// (0x06) → SETTLE_ALL (0x0c) → TAKE_ALL (0x0f), ETH riding as msg.value. Measures achieved fill
+// from confirmed receipt ERC-20 Transfer(..., to=me) logs (immune to external dusting).
 async function swapEthForOmrOnchain({ ethIn, minOmrOut }: DomainValue) {
   const { pub, wallet } = await botWallet();
-  const { getAddress, parseEther, parseUnits, formatUnits, encodeAbiParameters, encodePacked, concatHex } = await import('viem');
+  const { getAddress, parseEther, parseUnits, formatUnits, encodeAbiParameters, encodePacked } = await import('viem');
   const router = getAddress(String(process.env.UNIVERSAL_ROUTER_ADDRESS));
   const omr = getAddress(String(process.env.OMR_ADDRESS));
   const key: DomainValue = poolKey(getAddress);
@@ -533,17 +560,15 @@ async function swapEthForOmrOnchain({ ethIn, minOmrOut }: DomainValue) {
   const abi = [{ type: 'function', name: 'execute', stateMutability: 'payable',
     inputs: [{ name: 'commands', type: 'bytes' }, { name: 'inputs', type: 'bytes[]' }, { name: 'deadline', type: 'uint256' }],
     outputs: [] }];
-  const erc20 = [{ type: 'function', name: 'balanceOf', stateMutability: 'view',
-    inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] }];
   const me = wallet.account.address;
-  const before: DomainValue = await pub.readContract({ address: omr, abi: erc20, functionName: 'balanceOf', args: [me] });
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const txHash = await wallet.writeContract({ address: router, abi, functionName: 'execute',
     args: [commands, [v4Input], deadline], value: amountIn });
-  const rcpt = await pub.waitForTransactionReceipt({ hash: txHash });
+  const rcpt = await pub.waitForTransactionReceipt({ hash: txHash, timeout: DEX_RECEIPT_TIMEOUT_MS });
   if (rcpt?.status !== 'success') throw new Error(`swapEthForOmrOnchain reverted (tx ${txHash})`);
-  const after: DomainValue = await pub.readContract({ address: omr, abi: erc20, functionName: 'balanceOf', args: [me] });
-  return { txHash, ethSpent: ethIn, omrReceived: Number(formatUnits(BigInt(after) - BigInt(before), 18)) };
+  const receivedWei = receiptErc20TransferTotal(rcpt, omr, 'in', me);
+  if (receivedWei <= 0n) throw new Error(`swapEthForOmrOnchain: no OMR Transfer log to ${me} in tx ${txHash}`);
+  return { txHash, ethSpent: ethIn, omrReceived: Number(formatUnits(receivedWei, 18)) };
 }
 
 // Full-range OMR-ETH liquidity through PositionManager.modifyLiquidities: MINT_POSITION (0x02) →
@@ -551,8 +576,8 @@ async function swapEthForOmrOnchain({ ethIn, minOmrOut }: DomainValue) {
 // bot key). Liquidity is derived from the ETH side at the oracle price; both max amounts carry the
 // slippage headroom so a moved pool reverts rather than over-consuming.
 async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
-  const { pub, wallet } = await botWallet();
-  const { getAddress, parseEther, parseUnits, formatEther, encodeAbiParameters, encodePacked } = await import('viem');
+  const { pub, wallet } = await botWallet(process.env.POL_BOT_PK || process.env.DEX_BOT_PK);
+  const { getAddress, parseEther, parseUnits, formatEther, formatUnits, encodeAbiParameters, encodePacked } = await import('viem');
   const pm = getAddress(String(process.env.POSITION_MANAGER_ADDRESS));
   const safe = getAddress(process.env.POL_POSITION_OWNER || wallet.account.address);
   const key: DomainValue = poolKey(getAddress);
@@ -609,28 +634,23 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
   const unlockData = encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes[]' }], [actions, [mintParams, settleParams, sweepParams]]);
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const me = wallet.account.address;
-  const erc20Bal = [{ type: 'function', name: 'balanceOf', stateMutability: 'view',
-    inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] }];
-  const ethBefore = await pub.getBalance({ address: me });
-  const omrBefore = BigInt(String(await pub.readContract({ address: key.currency1, abi: erc20Bal, functionName: 'balanceOf', args: [me] })));
   const txHash = await wallet.writeContract({ address: pm,
     abi: [{ type: 'function', name: 'modifyLiquidities', stateMutability: 'payable',
       inputs: [{ name: 'unlockData', type: 'bytes' }, { name: 'deadline', type: 'uint256' }], outputs: [] }],
     functionName: 'modifyLiquidities', args: [unlockData, deadline], value: amountEth });
-  const rcpt = await pub.waitForTransactionReceipt({ hash: txHash });
+  const rcpt = await pub.waitForTransactionReceipt({ hash: txHash, timeout: DEX_RECEIPT_TIMEOUT_MS });
   if (rcpt?.status !== 'success') throw new Error(`addLiquidityOnchain reverted (tx ${txHash})`);
-  // Report what the position actually CONSUMED, not what was sent — the swept remainder is still
-  // the bond programme's to pair, so booking it as paired would retire budget that never became
-  // liquidity (and `pol_pairings` is the root cap's only book).
-  const ethAfter = await pub.getBalance({ address: me });
-  const omrAfter = BigInt(String(await pub.readContract({ address: key.currency1, abi: erc20Bal, functionName: 'balanceOf', args: [me] })));
+  // Measure ETH consumption pinned to [rcpt.blockNumber - 1, rcpt.blockNumber] and OMR consumption
+  // directly from the confirmed receipt's ERC-20 Transfer(from=me) logs (immune to external dusting).
+  const preBlock = rcpt.blockNumber > 0n ? rcpt.blockNumber - 1n : 0n;
+  const ethBefore = await pub.getBalance({ address: me, blockNumber: preBlock });
+  const ethAfter = await pub.getBalance({ address: me, blockNumber: rcpt.blockNumber });
   const gas = BigInt(rcpt.gasUsed) * BigInt(rcpt.effectiveGasPrice ?? 0n);
   const consumed = ethBefore - ethAfter - gas;
-  const omrConsumed = omrBefore - omrAfter;
+  const omrConsumed = receiptErc20TransferTotal(rcpt, key.currency1, 'out', me);
   if (consumed <= 0n || consumed > amountEth) {
     throw new Error(`addLiquidityOnchain: invalid ETH consumption (${consumed.toString()}) for tx ${txHash}`);
   }
-  const { formatUnits } = await import('viem');
   const ethPaired = Number(formatEther(consumed));
   const omrPaired = omrConsumed > 0n && omrConsumed <= amountOmr ? Number(formatUnits(omrConsumed, 18)) : omrIn;
   return { txHash, ethPaired, omrPaired };

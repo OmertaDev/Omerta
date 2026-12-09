@@ -353,16 +353,29 @@ async function markJournal(pool: DbPool, row: DomainValue, fields: DomainValue) 
 
 async function waitForReceipt(pool: DbPool, row: DomainValue, config: DomainValue, publicClient: DomainValue) {
   let replacementHash: DomainValue = null;
+  let replacementReason: DomainValue = null;
   try {
     const receipt = await publicClient.waitForTransactionReceipt({
       hash: row.tx_hash,
       confirmations: config.confirmations,
       timeout: config.timeoutMs,
-      onReplaced: (replacement: DomainValue) => { replacementHash = replacement?.transaction?.hash || replacement?.transactionReceipt?.transactionHash || null; },
+      onReplaced: (replacement: DomainValue) => {
+        replacementHash = replacement?.transaction?.hash || replacement?.transactionReceipt?.transactionHash || null;
+        replacementReason = replacement?.reason || null;
+      },
     });
     if (replacementHash && lower(replacementHash) !== lower(row.tx_hash)) {
       await markJournal(pool, row, { tx_hash: replacementHash });
       row.tx_hash = replacementHash;
+    }
+    // Never mark a cancelled or unrelated (wrong `to`) replacement transaction as a confirmed oracle update.
+    const wrongTarget = receipt?.to && row.oracle_address && lower(receipt.to) !== lower(row.oracle_address);
+    if (replacementReason === 'cancelled' || wrongTarget) {
+      const why = replacementReason === 'cancelled'
+        ? 'update transaction was cancelled by a replacement transaction'
+        : `replacement transaction targeted ${receipt.to} instead of oracle ${row.oracle_address}`;
+      await markJournal(pool, row, { status: 'replaced', last_error: why });
+      return { state: 'replaced', txHash: row.tx_hash, error: why };
     }
     if (receipt.status !== 'success') {
       await markJournal(pool, row, { status: 'reverted', confirmed_at: new Date(), last_error: 'update transaction reverted' });
@@ -498,6 +511,46 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
           await markJournal(pool, open, { status: 'failed', last_error: open.last_error });
         } else {
           const receipt = await submitPrepared(pool, open, config, clients);
+          if (receipt.state === 'pending' && open.status === 'submitted') {
+            // Reconcile dropped or externally replaced 'submitted' transactions so they cannot
+            // permanently wedge the baseline after nonce advancement or mempool eviction.
+            let unblockedState: string | null = null;
+            let unblockedReason: string | null = null;
+            const addr = clients.account?.address || clients.walletClient?.account?.address;
+            if (addr && open.nonce != null && typeof clients.publicClient?.getTransactionCount === 'function') {
+              try {
+                const minedNonce = Number(await clients.publicClient.getTransactionCount({ address: addr, blockTag: 'latest' }));
+                if (minedNonce > Number(open.nonce)) {
+                  let existingRcpt: DomainValue = null;
+                  if (typeof clients.publicClient?.getTransactionReceipt === 'function') {
+                    try { existingRcpt = await clients.publicClient.getTransactionReceipt({ hash: open.tx_hash }); } catch { existingRcpt = null; }
+                  }
+                  if (!existingRcpt) {
+                    unblockedState = 'replaced';
+                    unblockedReason = `nonce ${open.nonce} was consumed by another transaction (latest nonce ${minedNonce})`;
+                  }
+                }
+              } catch { /* RPC lookup optional */ }
+            }
+            const sentAgeMs = open.sent_at ? (opts.nowMs ?? Date.now()) - new Date(open.sent_at).getTime() : openAgeMs;
+            if (!unblockedState && Number.isFinite(sentAgeMs) && sentAgeMs >= config.leaseMs
+              && typeof clients.publicClient?.getTransaction === 'function') {
+              try {
+                const mempoolTx = await clients.publicClient.getTransaction({ hash: open.tx_hash }).catch(() => null);
+                if (!mempoolTx) {
+                  unblockedState = 'failed';
+                  unblockedReason = 'submitted update transaction was evicted from the mempool before confirmation';
+                }
+              } catch { /* keep pending if RPC failed */ }
+            }
+            if (unblockedState) {
+              await markJournal(pool, open, { status: unblockedState, last_error: unblockedReason });
+              const journal = await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot));
+              return { action: unblockedState, txHash: open.tx_hash, health: classifyV4OracleHealth({
+                ...snapshot, keeperConfigured: true, journal,
+              }) };
+            }
+          }
           if (receipt.state !== 'confirmed') {
             const journal = await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot));
             return { action: receipt.state, txHash: receipt.txHash, health: classifyV4OracleHealth({

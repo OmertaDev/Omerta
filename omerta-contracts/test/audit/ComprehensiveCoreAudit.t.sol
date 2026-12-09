@@ -248,7 +248,7 @@ contract ComprehensiveCoreAuditTest is Test {
         (v, sig) = _gearVoucher(second, bob, 1, 22);
         second.claim(v, sig);
         (v, sig) = _gearVoucher(second, bob, 1, 23);
-        vm.expectRevert("GearVault: cap");
+        vm.expectRevert("VC: gear cap");
         second.claim(v, sig);
         assertEq(gear.minted(100032) - gear.redeemed(100032), 2);
         assertEq(gear.balanceOf(alice, 100032) + gear.balanceOf(bob, 100032), 2);
@@ -327,14 +327,17 @@ contract ComprehensiveCoreAuditTest is Test {
     function test_genesisFinalRecipientRejectionRevertsEarlierShares() public {
         PoolManager manager = new PoolManager(safe);
         PoolKey memory key = PoolKey(Currency.wrap(address(0)), Currency.wrap(address(omr)), 3000, 60, IHooks(address(0)));
+        CoreAuditRejectEth rejector = new CoreAuditRejectEth();
         GenesisProceedsSplitter splitter = new GenesisProceedsSplitter(manager, key.toId(), payable(safe), vig,
-            payable(address(new CoreAuditRejectEth())));
+            payable(address(rejector)));
         manager.initialize(key, 79228162514264337593543950336);
         vm.deal(address(splitter), 10 ether);
-        vm.expectRevert();
+        // Pull-credit fallback isolates a rejecting recipient without stranding healthy recipients.
         splitter.distributeResidual();
-        assertEq(address(splitter).balance, 10 ether);
-        assertEq(safe.balance + vig.balance, 0);
+        assertEq(safe.balance, 4 ether);
+        assertEq(vig.balance, 3.6 ether);
+        assertEq(splitter.residualCredit(address(rejector)), 2.4 ether);
+        assertEq(address(splitter).balance, 2.4 ether);
         // Recovery cannot override the successful-pool branch or redirect the immutable recipients.
         vm.expectRevert(GenesisProceedsSplitter.PoolAlreadyInitialized.selector);
         splitter.recoverFailedLaunch();

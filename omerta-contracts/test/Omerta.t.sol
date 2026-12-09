@@ -378,12 +378,18 @@ contract OmertaTest is Test {
         vm.startPrank(player);
         omr.approve(address(staking), type(uint256).max);
         staking.stake(10_000e18);
-        vm.warp(block.timestamp + 100 * 365 days); // accrue far beyond the pool
-        vm.expectRevert("Staking: pool dry");
+        vm.warp(block.timestamp + 100 * 365 days); // accrual caps at funded rewardPool
+        uint256 poolBefore = staking.rewardPool();
+        staking.claimRewards();
+        assertEq(staking.rewardPool(), 0);
+        // Once the pool is dry, no unfunded phantom debt accrues, and principal remains withdrawable.
+        vm.warp(block.timestamp + 365 days);
+        assertEq(staking.pendingRewards(player), 0);
+        vm.expectRevert("Staking: nothing accrued");
         staking.claimRewards();
         staking.unstake(10_000e18); // principal ALWAYS comes back
         vm.stopPrank();
-        assertEq(omr.balanceOf(player), 10_000e18);
+        assertEq(omr.balanceOf(player), 10_000e18 + poolBefore);
     }
 
     function test_apy_ceiling() public {
@@ -785,13 +791,13 @@ contract OmertaTest is Test {
         vm.stopPrank();
         vm.warp(block.timestamp + 365 days);
         uint256 pendingBefore = fresh.pendingRewards(alice);
-        assertGt(pendingBefore, 1 ether);
+        assertEq(pendingBefore, 1 ether, "accrual caps at funded reward pool with zero unfunded backlog");
         uint256 balBefore = omr.balanceOf(alice);
         vm.prank(alice);
         uint256 paid = fresh.claimAvailableRewards();
         assertEq(paid, 1 ether, "paid exact available pool balance");
         assertEq(omr.balanceOf(alice) - balBefore, 1 ether);
-        assertEq(fresh.pendingRewards(alice), pendingBefore - 1 ether, "unpaid remainder preserved");
+        assertEq(fresh.pendingRewards(alice), 0, "no phantom unfunded backlog remains");
     }
 
     function test_voucher_claim_rejects_zero_omr_or_gear() public {

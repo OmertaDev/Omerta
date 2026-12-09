@@ -231,9 +231,24 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
     }
 
     function withdrawResidual() external nonReentrant {
-        uint256 amount = residualCredit[msg.sender]; residualCredit[msg.sender] = 0;
+        _withdrawResidual(msg.sender, payable(msg.sender));
+    }
+
+    function withdrawResidualFor(address payable beneficiary) external nonReentrant {
+        if (beneficiary == address(0) || beneficiary == address(this)) revert SettlementMismatch();
+        _withdrawResidual(beneficiary, beneficiary);
+    }
+
+    function withdrawResidualTo(address payable recipient) external nonReentrant {
+        if (recipient == address(0) || recipient == address(this)) revert SettlementMismatch();
+        _withdrawResidual(msg.sender, recipient);
+    }
+
+    function _withdrawResidual(address beneficiary, address payable recipient) private {
+        uint256 amount = residualCredit[beneficiary];
+        residualCredit[beneficiary] = 0;
         totalOutstandingCredit -= amount;
-        (bool ok,) = msg.sender.call{value: amount}("");
+        (bool ok,) = recipient.call{value: amount}("");
         if (!ok) revert SettlementMismatch();
     }
 

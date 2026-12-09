@@ -181,7 +181,7 @@ export async function prepareMarketV2SolverAction(input: DomainValue, saved: Dom
     });
     if (onchainBlock != null) nowBlock = BigInt(onchainBlock);
   } catch {
-    if (c.block.l1BlockNumber != null) nowBlock = BigInt(c.block.l1BlockNumber);
+    // Keep L2 block.number — ArbSys.arbBlockNumber() tracks L2 blocks, never L1 block numbers.
   }
   if (phase === 'execute' && (committedHash !== record.planHash || nowBlock <= BigInt(committedBlock)
       || nowBlock > BigInt(committedBlock) + 64n)) throw fail('commitment_not_executable');

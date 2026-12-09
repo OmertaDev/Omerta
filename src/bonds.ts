@@ -20,10 +20,21 @@ const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
 const num = (x: DomainValue) => (Number.isFinite(Number(x)) ? Number(x) : NaN);
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
 
+function fixedDecimal(value: DomainValue, maxDecimals = 18): string {
+  if (typeof value === 'string') {
+    const t = value.trim();
+    if (/^\d+(?:\.\d+)?$/.test(t)) return t;
+  }
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n) || n < 0) return '0';
+  const s = n.toFixed(maxDecimals);
+  return s.includes('.') ? s.replace(/\.?0+$/, '') || '0' : s;
+}
+
 // Mirror Solidity's two integer divisions, then reserve upward to the ledger's six decimals.
 // Display rounding must never issue even a fraction of a micro-OMR beyond the signing budget.
 export function bondQuoteBudgetAmount(principal: DomainValue, price: DomainValue, discountBps: DomainValue) {
-  const market = parseUnits(String(principal), 18) * parseUnits(String(price), 18) / 10n ** 18n;
+  const market = parseUnits(fixedDecimal(principal, 18), 18) * parseUnits(fixedDecimal(price, 18), 18) / 10n ** 18n;
   const payoutWei = market * 10000n / (10000n - BigInt(discountBps));
   return (payoutWei + 10n ** 12n - 1n) / 10n ** 12n;
 }
@@ -254,32 +265,45 @@ const DAY_MS = 24 * 3600 * 1000;
 export async function syncLpDepth(pool: DbPool, now = Date.now()) {
   if (!lpReader) return { dormant: true };
   const positions = await lpReader();
-  const byWallet = new Map<DomainValue, DomainValue>();
+  const byWallet = new Map<string, number>();
   for (const p of positions || []) {
     const w = String(p.wallet || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) continue;
     byWallet.set(w, (byWallet.get(w) || 0) + Math.max(0, Number(p.liquidityEth) || 0));
   }
-  const stored = (await pool.query('SELECT wallet_address, liquidity_eth, eth_days, updated_at FROM lp_depth')).rows;
-  const seen = new Set<DomainValue>();
-  let touched = 0;
-  for (const row of stored) {
-    const w = String(row.wallet_address).toLowerCase();
-    seen.add(w);
-    const elapsedDays = Math.max(0, (now - new Date(row.updated_at).getTime()) / DAY_MS);
-    const accrued = round6(Number(row.eth_days || 0) + Number(row.liquidity_eth || 0) * elapsedDays);
-    const liq = round6(byWallet.get(w) || 0); // absent from the read = pulled their liquidity
-    await pool.query('UPDATE lp_depth SET liquidity_eth=$2, eth_days=$3, updated_at=$4 WHERE wallet_address=$1',
-      [row.wallet_address, liq, accrued, new Date(now)]);
-    touched++;
-  }
-  for (const [w, liq] of byWallet) {
-    if (seen.has(w)) continue;
-    await pool.query('INSERT INTO lp_depth (wallet_address, liquidity_eth, eth_days, updated_at) VALUES ($1,$2,0,$3)',
-      [w, round6(liq), new Date(now)]);
-    touched++;
-  }
-  return { touched };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (process.env.DATABASE_URL) {
+      const got = (await client.query('SELECT pg_try_advisory_xact_lock($1, $2) AS ok', [0x4c504450, 0])).rows[0]?.ok;
+      if (!got) { await client.query('ROLLBACK'); return { skipped: 'locked', touched: 0 }; }
+    }
+    const stored = (await client.query('SELECT wallet_address, liquidity_eth, eth_days, updated_at FROM lp_depth ORDER BY wallet_address FOR UPDATE')).rows;
+    const seen = new Set<string>();
+    let touched = 0;
+    const ts = new Date(now);
+    for (const row of stored) {
+      const w = String(row.wallet_address).toLowerCase();
+      seen.add(w);
+      const elapsedDays = Math.max(0, (now - new Date(row.updated_at).getTime()) / DAY_MS);
+      const accrued = round6(Number(row.eth_days || 0) + Number(row.liquidity_eth || 0) * elapsedDays);
+      const liq = round6(byWallet.get(w) || 0); // absent from the read = pulled their liquidity
+      await client.query('UPDATE lp_depth SET liquidity_eth=$2, eth_days=$3, updated_at=$4 WHERE wallet_address=$1',
+        [row.wallet_address, liq, accrued, ts]);
+      touched++;
+    }
+    for (const [w, liq] of byWallet) {
+      if (seen.has(w)) continue;
+      await client.query(
+        `INSERT INTO lp_depth (wallet_address, liquidity_eth, eth_days, updated_at) VALUES ($1,$2,0,$3)
+         ON CONFLICT (wallet_address) DO UPDATE SET liquidity_eth=EXCLUDED.liquidity_eth, updated_at=EXCLUDED.updated_at`,
+        [w, round6(liq), ts]);
+      touched++;
+    }
+    await client.query('COMMIT');
+    return { touched };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
 }
 
 // The account's accrued ETH-days — the STORED figure plus the live tail since the last sync (the
@@ -287,7 +311,7 @@ export async function syncLpDepth(pool: DbPool, now = Date.now()) {
 // SIWE stores lowercase — the deed lesson).
 async function lpEthDaysFor(pool: DomainValue, wallet: DomainValue, now = Date.now()) {
   if (!wallet) return 0;
-  const row = (await pool.query('SELECT liquidity_eth, eth_days, updated_at FROM lp_depth WHERE wallet_address = lower($1)',
+  const row = (await pool.query('SELECT liquidity_eth, eth_days, updated_at FROM lp_depth WHERE lower(wallet_address) = lower($1)',
     [String(wallet)])).rows[0];
   if (!row) return 0;
   const elapsedDays = Math.max(0, (now - new Date(row.updated_at).getTime()) / DAY_MS);

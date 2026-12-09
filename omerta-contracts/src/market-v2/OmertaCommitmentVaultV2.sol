@@ -21,6 +21,10 @@ interface ICommitmentPositionManagerV2 is IPositionManager {
     function safeTransferFrom(address from, address to, uint256 tokenId) external;
 }
 
+interface IOmertaMarketStateRefreshV2 {
+    function refresh() external returns (IOmertaMarketStateV2.Snapshot memory);
+}
+
 /// @notice Custodies canonical v4 NFTs for a finite term and pays only prefunded depth-time bounties.
 /// @dev Scoring is a conservative sampled-depth incentive, NOT proof of continuous tick occupancy.
 /// Two distinct fresh observation epochs are required. Gaps, pause transitions, and invalid samples
@@ -79,7 +83,8 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
     mapping(uint64 => uint256) private _campaignCommitments;
     mapping(uint64 => uint256) private _campaignSettledCount;
     mapping(uint64 => uint256) private _campaignSettledRewards;
-    mapping(uint256 => Commitment) public commitments;
+    mapping(uint64 => mapping(uint256 => Commitment)) private _commitmentsByCampaign;
+    mapping(uint256 => uint64) public activeCampaign;
     mapping(address => uint256) public rewards;
     uint256 private _acceptingTokenId;
     address private _acceptingFrom;
@@ -120,7 +125,12 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
     }
 
     function campaign(uint64 id) external view returns (Campaign memory) { return _campaigns[id]; }
-    function commitment(uint256 id) external view returns (Commitment memory) { return commitments[id]; }
+    function commitment(uint256 id) external view returns (Commitment memory) {
+        return _commitmentsByCampaign[activeCampaign[id]][id];
+    }
+    function commitmentFor(uint64 campaignId, uint256 id) external view returns (Commitment memory) {
+        return _commitmentsByCampaign[campaignId][id];
+    }
 
     function createCampaign(CampaignTerms calldata terms) external payable onlyOwner returns (uint64 id) {
         if (terms.startsAt < block.timestamp || terms.endsAt <= terms.startsAt || terms.endsAt - terms.startsAt > 365 days
@@ -153,16 +163,19 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         CampaignTerms memory t = _campaigns[campaignId].terms;
         if (block.timestamp < t.startsAt || block.timestamp >= t.endsAt || duration < t.minLock || duration > t.maxLock
             || block.timestamp + duration > t.endsAt) revert InvalidCampaign();
-        Commitment storage p = commitments[tokenId];
-        if (p.depositor != address(0)) {
-            // Allow re-committing a previously withdrawn & settled LP NFT into a future campaign.
-            if (!p.withdrawn || !p.rewardSettled || p.campaignId == campaignId) revert InvalidPosition();
-            delete commitments[tokenId];
+        uint64 prevCampaign = activeCampaign[tokenId];
+        if (prevCampaign != 0) {
+            // Allow immediate re-commit into a new campaign as soon as the NFT is withdrawn;
+            // prior campaign rewards remain independently claimable via settleCampaignReward().
+            if (!_commitmentsByCampaign[prevCampaign][tokenId].withdrawn) revert InvalidPosition();
         }
+        Commitment storage p = _commitmentsByCampaign[campaignId][tokenId];
+        if (p.depositor != address(0)) revert InvalidPosition();
         if (positionManager.ownerOf(tokenId) != msg.sender) revert InvalidPosition();
         (PoolKey memory key, PositionInfo info) = positionManager.getPoolAndPositionInfo(tokenId);
         if (PoolId.unwrap(key.toId()) != poolId || info.hasSubscriber() || positionManager.getPositionLiquidity(tokenId) == 0)
             revert InvalidPosition();
+        activeCampaign[tokenId] = campaignId;
         p.depositor = msg.sender;
         p.campaignId = campaignId;
         p.depositedAt = uint64(block.timestamp);
@@ -175,7 +188,7 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         _acceptingFrom = address(0);
         if (positionManager.ownerOf(tokenId) != address(this)) revert InvalidPosition();
         // The first sample initializes an anchor only. It creates no entitlement.
-        _checkpoint(tokenId, p);
+        _checkpoint(tokenId, p, true);
         emit Committed(tokenId, msg.sender, campaignId, p.maturesAt);
     }
 
@@ -188,15 +201,16 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
     /// @notice Permissionless; credits only the immutable original depositor.
     function checkpoint(uint256 tokenId) external nonReentrant {
         if (paused) revert Paused();
-        Commitment storage p = commitments[tokenId];
+        Commitment storage p = _commitmentsByCampaign[activeCampaign[tokenId]][tokenId];
         if (p.depositor == address(0) || p.withdrawn) revert InvalidPosition();
-        _checkpoint(tokenId, p);
+        bool allowBreak = msg.sender == p.depositor || msg.sender == owner();
+        _checkpoint(tokenId, p, allowBreak);
     }
 
     /// @notice No pause, oracle, campaign budget, owner approval, or fee payment can block maturity exit.
     /// Fees accumulated inside the position remain attached to its original NFT.
     function withdraw(uint256 tokenId, address recipient) external nonReentrant {
-        Commitment storage p = commitments[tokenId];
+        Commitment storage p = _commitmentsByCampaign[activeCampaign[tokenId]][tokenId];
         if (msg.sender != p.depositor || p.withdrawn) revert Unauthorized();
         if (block.timestamp < p.maturesAt) revert NotMature();
         if (recipient == address(0) || recipient == address(this)) revert InvalidTransfer();
@@ -228,7 +242,16 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
 
     /// @notice Anyone can settle, including after NFT exit; only the original depositor is credited.
     function settleReward(uint256 tokenId) external nonReentrant {
-        Commitment storage p = commitments[tokenId];
+        _settleReward(activeCampaign[tokenId], tokenId);
+    }
+
+    /// @notice Settles a specific historical campaign commitment even after the NFT joined a later campaign.
+    function settleCampaignReward(uint64 campaignId, uint256 tokenId) external nonReentrant {
+        _settleReward(campaignId, tokenId);
+    }
+
+    function _settleReward(uint64 campaignId, uint256 tokenId) private {
+        Commitment storage p = _commitmentsByCampaign[campaignId][tokenId];
         if (p.depositor == address(0) || p.rewardSettled) revert InvalidPosition();
         _finalizeCampaign(p.campaignId);
         Campaign storage c = _campaigns[p.campaignId];
@@ -286,6 +309,7 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         if (c.settlementBudget <= settled) revert InvalidTransfer();
         uint256 dust = c.settlementBudget - settled;
         _campaignSettledRewards[id] = c.settlementBudget;
+        c.paidOrOwed -= dust;
         rewardLiability -= dust;
         (bool ok,) = recipient.call{value: dust}("");
         if (!ok) revert InvalidTransfer();
@@ -310,15 +334,25 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         return depth > type(uint128).max ? type(uint128).max : uint128(depth);
     }
 
-    function _checkpoint(uint256 tokenId, Commitment storage p) internal {
+    function _checkpoint(uint256 tokenId, Commitment storage p, bool allowBreakOnInvalid) internal {
         Campaign storage c = _campaigns[p.campaignId];
         if (c.finalized || block.timestamp > settlementClosesAt(p.campaignId)) revert InvalidCampaign();
+        // Best-effort refresh prevents third parties from exploiting stale unrefreshed epochs to wipe anchors.
+        try IOmertaMarketStateRefreshV2(address(marketState)).refresh() {} catch {}
         IOmertaMarketStateV2.Snapshot memory s;
         try marketState.snapshot() returns (IOmertaMarketStateV2.Snapshot memory result) { s = result; }
-        catch { _breakAnchor(tokenId, p); return; }
+        catch {
+            if (!allowBreakOnInvalid) revert InvalidObservation();
+            _breakAnchor(tokenId, p);
+            return;
+        }
         if (!s.valid || s.epoch == 0 || s.minLiquidity < minimumMarketLiquidity || s.omrPerEth == 0
             || s.observedAt > block.timestamp || block.timestamp - s.observedAt > maxObservationAge
-            || s.observedAt < p.depositedAt) { _breakAnchor(tokenId, p); return; }
+            || s.observedAt < p.depositedAt) {
+            if (!allowBreakOnInvalid) revert InvalidObservation();
+            _breakAnchor(tokenId, p);
+            return;
+        }
         if (s.epoch <= p.lastEpoch || s.observedAt <= p.lastObservedAt) revert InvalidObservation();
         uint128 depth = usefulDepth(tokenId, s, c.terms.referenceHalfWidth);
         uint256 depthSeconds;

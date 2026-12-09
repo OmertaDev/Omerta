@@ -98,12 +98,16 @@ contract ReserveFundingV2Test is StabilityV2Fixture {
         Controller.Account memory oldBefore = controller.account(RESERVE);
         vm.prank(safe);
         funding.proposeController(candidate, address(candidate).codehash);
+        vm.prank(safe);
         vm.expectRevert(Funding.ControllerUpdateNotReady.selector);
         funding.executeControllerProposal();
         vm.deal(address(funding), 2 ether);
         token.transfer(address(funding), 3 ether);
         vm.warp(funding.controllerExecutableAt());
         vm.prank(address(0xBAD));
+        vm.expectRevert(Funding.Unauthorized.selector);
+        funding.executeControllerProposal();
+        vm.prank(safe);
         funding.executeControllerProposal();
         Controller.Account memory oldAfter = controller.account(RESERVE);
         assertEq(address(funding.controller()), address(candidate));
@@ -133,15 +137,18 @@ contract ReserveFundingV2Test is StabilityV2Fixture {
         funding.proposeController(candidate, address(candidate).codehash);
         _admit(candidate, false);
         vm.warp(funding.controllerExecutableAt());
+        vm.prank(safe);
         vm.expectRevert(Funding.InvalidConfiguration.selector);
         funding.executeControllerProposal();
         assertEq(address(funding.controller()), address(controller));
         _admit(candidate, true);
         bytes memory runtime = address(candidate).code;
         vm.etch(address(candidate), hex"00");
+        vm.prank(safe);
         vm.expectRevert(Funding.InvalidConfiguration.selector);
         funding.executeControllerProposal();
         vm.etch(address(candidate), runtime);
+        vm.prank(safe);
         funding.executeControllerProposal();
         assertEq(address(funding.controller()), address(candidate));
     }
@@ -172,6 +179,7 @@ contract ReserveFundingV2Test is StabilityV2Fixture {
         funding.proposeController(candidate, address(candidate).codehash);
         assertEq(funding.controllerExecutableAt(), originalReadyAt + 1 days);
         vm.warp(originalReadyAt);
+        vm.prank(safe);
         vm.expectRevert(Funding.ControllerUpdateNotReady.selector);
         funding.executeControllerProposal();
         vm.expectRevert(Funding.Unauthorized.selector);
@@ -179,6 +187,7 @@ contract ReserveFundingV2Test is StabilityV2Fixture {
         vm.prank(safe);
         funding.cancelControllerProposal();
         vm.warp(originalReadyAt + 10 days);
+        vm.prank(safe);
         vm.expectRevert(Funding.ControllerUpdateNotReady.selector);
         funding.executeControllerProposal();
         assertEq(address(funding.controller()), address(controller));
@@ -192,6 +201,7 @@ contract ReserveFundingV2Test is StabilityV2Fixture {
         vm.deal(address(funding), 1 ether);
         vm.mockCallRevert(address(controller), abi.encodeCall(Controller.fund, (RESERVE, 0)), bytes("old fund failed"));
         vm.warp(funding.controllerExecutableAt());
+        vm.prank(safe);
         vm.expectRevert(bytes("old fund failed"));
         funding.executeControllerProposal();
         assertEq(address(funding.controller()), address(controller));
@@ -212,6 +222,7 @@ contract ReserveFundingV2Test is StabilityV2Fixture {
         vm.prank(safe);
         funding.proposeController(candidate, address(candidate).codehash);
         vm.warp(funding.controllerExecutableAt());
+        vm.prank(safe);
         vm.expectRevert(Funding.InvalidConfiguration.selector);
         funding.executeControllerProposal();
         assertEq(address(funding.controller()), address(controller));

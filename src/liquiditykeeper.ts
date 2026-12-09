@@ -430,7 +430,7 @@ export function planLiquidityActions(manifest: DomainValue, snapshot: DomainValu
       if (!snapshot.health || !native || !omr || !floor || native>nat(j.maxNative) || omr>nat(j.maxOmr)) {skip('pol_inventory_or_quote_unavailable');continue;}
       economic=native+valueOfOmr(omr);args=[native,omr,floor,deadline];
       budgets=[budget('native',native,j.dailyNativeBudget),budget('omr',omr,j.dailyOmrBudget)];
-      metadata={...metadata,omr:m.contracts.omr.address,deskRecipient:s.deskRecipient,vigRecipient:s.vigRecipient,positionId:s.positionId,nativeMax:String(native),omrMax:String(omr),minLiquidity:String(floor)};
+      metadata={...metadata,omr:m.contracts.omr.address,poolManager:m.contracts.poolManager.address,deskRecipient:s.deskRecipient,vigRecipient:s.vigRecipient,positionId:s.positionId,nativeMax:String(native),omrMax:String(omr),minLiquidity:String(floor)};
     } else if (j.kind === 'pol_fund_inventory') {
       const amount=nat(s.nativeMax,true);
       if (!snapshot.health || amount>nat(j.maxNative)) {skip('pol_unhealthy');continue;}

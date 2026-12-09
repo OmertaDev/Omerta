@@ -76,28 +76,45 @@ contract OmertaWorkEscrowV2 is ReentrancyGuard {
     function allocate(bytes32 id, bytes32 outcomeHash) external nonReentrant {
         Work storage w = _works[id];
         if (msg.sender != w.funder) revert Unauthorized();
-        if (w.state != State.Accepted || outcomeHash == bytes32(0) || block.timestamp >= w.deadline) revert InvalidState();
+        // Once accepted, the original funder may still allocate even after deadline (until recovered).
+        if (w.state != State.Accepted || outcomeHash == bytes32(0)) revert InvalidState();
         w.outcomeHash = outcomeHash;
         w.state = State.Allocated;
         emit Allocated(id, msg.sender, w.payee, outcomeHash, w.amount);
     }
     function settle(bytes32 id) external nonReentrant {
         Work storage w = _works[id];
-        if (msg.sender != w.payee) revert Unauthorized();
-        if (w.state != State.Allocated) revert InvalidState();
-        w.state = State.Settled;
-        liability[w.asset] -= w.amount;
-        _pay(w.asset, w.payee, w.amount);
-        emit Settled(id, w.payee, w.asset, w.amount);
+        _settle(id, w, w.payee);
+    }
+    function settleTo(bytes32 id, address recipient) external nonReentrant {
+        Work storage w = _works[id];
+        _settle(id, w, recipient);
     }
     function recover(bytes32 id) external nonReentrant {
         Work storage w = _works[id];
+        _recover(id, w, w.funder);
+    }
+    function recoverTo(bytes32 id, address recipient) external nonReentrant {
+        Work storage w = _works[id];
+        _recover(id, w, recipient);
+    }
+    function _settle(bytes32 id, Work storage w, address recipient) private {
+        if (msg.sender != w.payee) revert Unauthorized();
+        if (w.state != State.Allocated) revert InvalidState();
+        if (recipient == address(0) || recipient == address(this)) revert InvalidTerms();
+        w.state = State.Settled;
+        liability[w.asset] -= w.amount;
+        _pay(w.asset, recipient, w.amount);
+        emit Settled(id, recipient, w.asset, w.amount);
+    }
+    function _recover(bytes32 id, Work storage w, address recipient) private {
         if (msg.sender != w.funder) revert Unauthorized();
         if ((w.state != State.Funded && w.state != State.Accepted) || block.timestamp < w.deadline) revert InvalidState();
+        if (recipient == address(0) || recipient == address(this)) revert InvalidTerms();
         w.state = State.Refunded;
         liability[w.asset] -= w.amount;
-        _pay(w.asset, w.funder, w.amount);
-        emit Refunded(id, w.funder, w.asset, w.amount);
+        _pay(w.asset, recipient, w.amount);
+        emit Refunded(id, recipient, w.asset, w.amount);
     }
     function _pay(address asset, address recipient, uint256 amount) private {
         if (asset == address(0)) {

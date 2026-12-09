@@ -41,7 +41,7 @@ const POISON = new Set([
   'min', 'discount', 'payout',                // recordBond
   'ref', 'asset', 'amount',                   // recordHarvestFee
   'delivery_id', 'tx',                        // confirmStockDelivered
-  'bad_deposit_ref', 'bad_depositor', 'bad_deposit_amount', 'unlinked_wallet', // recordOmrDeposit
+  'bad_deposit_ref', 'bad_depositor', 'bad_deposit_amount', // recordOmrDeposit (unlinked deposits park for reconcile)
 ]);
 async function isolate(label: DomainValue, apply: DomainValue) {
   try { await apply(); return true; }
@@ -156,12 +156,19 @@ export async function syncOmrDepositEvents(pool: DbPool, source: DomainValue, op
   const w = await windowFor(pool, source, 'omr_deposits', confirmations, opts.startBlock);
   if (!w) return { processed: 0 };
   const logs = await source.omrDepositLogs(w.from, w.to);
-  let processed = 0;
+  let processed = 0, parked = 0;
   for (const l of logs) {
-    if (await isolate('omr_deposit', () => recordOmrDeposit(pool, { ref: l.ref, sender: l.sender, amountWei: l.amount, txHash: l.txHash }))) processed++;
+    let res: DomainValue = null;
+    const ok = await isolate('omr_deposit', async () => {
+      res = await recordOmrDeposit(pool, { ref: l.ref, sender: l.sender, amountWei: l.amount, txHash: l.txHash });
+    });
+    if (ok) {
+      if (res?.parked) parked++;
+      else processed++;
+    }
   }
   await setCursor(pool, 'omr_deposits', w.to);
-  return { processed, from: w.from, to: w.to };
+  return { processed, parked, from: w.from, to: w.to };
 }
 
 // Sync GearVault Redeemed(from, tokenId, amount) → reimportItem (Option A, NFT re-import). Stays
@@ -470,10 +477,7 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
       }));
       for (const [kind, rows] of [['respawn', respawns], ['reroll', rerolls]] as const) {
         for (const l of rows) {
-          let routing: DomainValue = null;
-          if (typeof client.getTransactionReceipt === 'function') {
-            try { routing = await packageRouting(l); } catch { routing = null; }
-          }
+          const routing = typeof client.getTransactionReceipt === 'function' ? await packageRouting(l) : null;
           out.push({
             kind, nonce: Number(l.args.nonce), payer: l.args.payer,
             amount: l.args.amount?.toString(), txHash: l.transactionHash, routing,

@@ -39,8 +39,12 @@ contract GenesisProceedsSplitter is ReentrancyGuard {
     address payable public immutable treasuryRecipient;
     address payable public immutable vigRecipient;
     address payable public immutable founderRecipient;
+    mapping(address => uint256) public residualCredit;
+    uint256 public totalPendingCredit;
 
     event ResidualDistributed(uint256 total, uint256 treasury, uint256 vig, uint256 founder);
+    event ResidualCredited(address indexed recipient, uint256 amount);
+    event ResidualWithdrawn(address indexed beneficiary, address indexed to, uint256 amount);
     event FailedLaunchRecovered(uint256 amount, address indexed treasury);
     event TokenRecovered(address indexed token, uint256 amount, address indexed treasury);
 
@@ -77,19 +81,32 @@ contract GenesisProceedsSplitter is ReentrancyGuard {
     }
 
     /// @notice Permissionlessly split all residual native currency after successful migration.
+    ///         If any single recipient reverts bare ETH delivery, its share is booked to pull-payment
+    ///         `residualCredit[recipient]` so the other two recipients are never blocked or locked.
     function distributeResidual() external nonReentrant {
         if (!canonicalPoolInitialized()) revert PoolNotInitialized();
-        uint256 total = address(this).balance;
+        uint256 total = address(this).balance - totalPendingCredit;
         if (total == 0) revert NothingToDistribute();
 
         uint256 treasury = (total * TREASURY_BPS) / BPS;
         uint256 vig = (total * VIG_BPS) / BPS;
         uint256 founder = total - treasury - vig;
 
-        _send(treasuryRecipient, treasury);
-        _send(vigRecipient, vig);
-        _send(founderRecipient, founder);
+        _sendOrCredit(treasuryRecipient, treasury);
+        _sendOrCredit(vigRecipient, vig);
+        _sendOrCredit(founderRecipient, founder);
         emit ResidualDistributed(total, treasury, vig, founder);
+    }
+
+    /// @notice Pull fallback for any recipient whose direct ETH transfer reverted during distribution.
+    function withdrawResidual(address payable to) external nonReentrant {
+        if (to == address(0) || to == address(this)) revert ZeroAddress();
+        uint256 amount = residualCredit[msg.sender];
+        if (amount == 0) revert NothingToDistribute();
+        residualCredit[msg.sender] = 0;
+        totalPendingCredit -= amount;
+        _send(to, amount);
+        emit ResidualWithdrawn(msg.sender, to, amount);
     }
 
     /// @notice Return all native currency to treasury while migration has not succeeded.
@@ -97,7 +114,7 @@ contract GenesisProceedsSplitter is ReentrancyGuard {
     ///      accidentally. Once the canonical pool exists, the residual split is the only path.
     function recoverFailedLaunch() external nonReentrant {
         if (canonicalPoolInitialized()) revert PoolAlreadyInitialized();
-        uint256 amount = address(this).balance;
+        uint256 amount = address(this).balance - totalPendingCredit;
         if (amount == 0) revert NothingToDistribute();
         _send(treasuryRecipient, amount);
         emit FailedLaunchRecovered(amount, treasuryRecipient);
@@ -111,6 +128,16 @@ contract GenesisProceedsSplitter is ReentrancyGuard {
         if (amount == 0) revert NothingToDistribute();
         token.safeTransfer(treasuryRecipient, amount);
         emit TokenRecovered(address(token), amount, treasuryRecipient);
+    }
+
+    function _sendOrCredit(address payable recipient, uint256 amount) private {
+        if (amount == 0) return;
+        (bool ok,) = recipient.call{value: amount}("");
+        if (!ok) {
+            residualCredit[recipient] += amount;
+            totalPendingCredit += amount;
+            emit ResidualCredited(recipient, amount);
+        }
     }
 
     function _send(address payable recipient, uint256 amount) private {

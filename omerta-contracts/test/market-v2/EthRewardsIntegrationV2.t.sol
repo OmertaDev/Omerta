@@ -154,33 +154,35 @@ contract EthRewardsIntegrationV2Test is Test {
         assertEq(address(rewards).balance, 0);
         assertEq(revenue.owed(eth, 4), 0);
         assertEq(revenue.owed(token, 4), 0);
-        assertEq(vault.epoch(0).budget, budget);
+        assertEq(vault.epoch(1).budget, budget);
         assertEq(vault.totalEthFunded(), budget);
         assertEq(rewards.totalEthFunded(), budget);
 
-        vm.warp(origin + 15 days);
+        // Epoch 1 receives the prospectively funded rewards; Alice already holds 100 OMR from epoch 0,
+        // and Alice + Bob add stake halfway through epoch 1.
+        vm.warp(origin + DURATION + 15 days);
         _stake(ALICE, 20 ether);
         _stake(BOB, 100 ether);
         assertEq(vault.lockPosition(ALICE, 0).unlocksAt, origin + DURATION);
-        assertEq(vault.lockPosition(ALICE, 1).unlocksAt, origin + 45 days);
-        vm.warp(origin + DURATION - 1);
+        assertEq(vault.lockPosition(ALICE, 1).unlocksAt, origin + DURATION + 45 days);
+        vm.warp(origin + DURATION * 2 - 1);
         vm.prank(ALICE);
         vm.expectRevert(OmertaEthStakingV2.LockNotMature.selector);
-        vault.withdraw(0, 100 ether, ALICE);
-        vm.warp(origin + DURATION);
-        vault.finalizeEpoch(0);
+        vault.withdraw(1, 20 ether, ALICE);
+        vm.warp(origin + DURATION * 2);
+        vault.finalizeEpoch(1);
         uint256 aliceWeight = 100 ether * DURATION + 20 ether * 15 days;
         uint256 bobWeight = 100 ether * 15 days;
-        assertEq(vault.stakeSeconds(ALICE, 0), aliceWeight);
-        assertEq(vault.stakeSeconds(BOB, 0), bobWeight);
-        assertEq(vault.totalStakeSeconds(0), aliceWeight + bobWeight);
+        assertEq(vault.stakeSeconds(ALICE, 1), aliceWeight);
+        assertEq(vault.stakeSeconds(BOB, 1), bobWeight);
+        assertEq(vault.totalStakeSeconds(1), aliceWeight + bobWeight);
         uint256 aliceReward = Math.mulDiv(budget, aliceWeight, aliceWeight + bobWeight);
         uint256 bobReward = Math.mulDiv(budget, bobWeight, aliceWeight + bobWeight);
-        assertEq(vault.claimable(ALICE, 0), aliceReward);
-        assertEq(vault.claimable(BOB, 0), bobReward);
+        assertEq(vault.claimable(ALICE, 1), aliceReward);
+        assertEq(vault.claimable(BOB, 1), bobReward);
         vault.setPaused(true);
-        _claim(ALICE);
-        _claim(BOB);
+        _claim(ALICE, 1);
+        _claim(BOB, 1);
         assertEq(ALICE.balance, aliceReward);
         assertEq(BOB.balance, bobReward);
         assertLe(budget - aliceReward - bobReward, 1);
@@ -192,7 +194,7 @@ contract EthRewardsIntegrationV2Test is Test {
         vm.prank(BOB);
         vm.expectRevert(OmertaEthStakingV2.LockNotMature.selector);
         vault.withdraw(0, 100 ether, BOB);
-        vm.warp(origin + 45 days);
+        vm.warp(origin + DURATION + 45 days);
         vm.prank(ALICE);
         vault.withdraw(1, 20 ether, ALICE);
         vm.prank(BOB);
@@ -275,8 +277,9 @@ contract EthRewardsIntegrationV2Test is Test {
         vault.stake(amount);
     }
 
-    function _claim(address account) private {
+    function _claim(address account, uint64 epochId) private {
         uint64[] memory ids = new uint64[](1);
+        ids[0] = epochId;
         vm.prank(account);
         vault.claim(ids, account);
     }

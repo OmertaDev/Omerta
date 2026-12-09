@@ -505,7 +505,7 @@ contract StockTokenRegistryV2Test is Test {
     function test_ballotSnapshotsExactVersionAndNeverRedirects() public {
         bytes32 key = _activateEligibleForYesterday(address(apple), AAPL_PROVIDER, "AAPL", "Apple");
         uint256 day = block.timestamp / 1 days - 1;
-        uint256 snapshotCatalog = 777;
+        uint256 snapshotCatalog = registry.catalogVersion();
         uint64 purchaseUntil = uint64(block.timestamp + 2 days);
         vm.expectEmit(true, true, true, true, address(registry));
         emit BallotPublished(

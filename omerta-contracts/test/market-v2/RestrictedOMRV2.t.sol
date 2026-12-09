@@ -574,7 +574,7 @@ contract RestrictedSwapRouterV2Test is Test {
         custody.transfer(token, address(manager), 1_000 ether);
         vm.deal(alice, 10 ether);
         vm.deal(address(manager), 10 ether);
-        key = PoolKey(Currency.wrap(address(0)), Currency.wrap(address(token)), 0, 60, IHooks(address(0)));
+        key = PoolKey(Currency.wrap(address(0)), Currency.wrap(address(token)), 0, 60, IHooks(address(0x1111)));
         vm.prank(alice, alice);
         token.approve(address(router), type(uint256).max);
     }

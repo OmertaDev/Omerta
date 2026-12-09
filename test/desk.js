@@ -504,21 +504,21 @@ console.log('✓ the root cap holds and the ingest is idempotent');
 // so a comp here is exactly what a mod call produces).
 {
   await Desk.recordPolFees(pool, { ref: 'fees-2', eth: 1, txHash: '0xfee2' });
-  const shelfB = await shelf(), resB = await reserve();
+  const shelfB = await shelf(), resB = await reserve(), budgetB = (await Desk.polBudget(pool)).left;
   const comp = await Desk.runDeskBuyback(pool, { ref: 'buy-comp', ethToSpend: 1, priceEthPerOmr: 0.0005 });
-  assert(comp.bought && comp.real === false, `a comp buy still lands for QA: ${JSON.stringify(comp)}`);
-  assert.equal(await shelf(), shelfB + 2000, 'and it restocks the shelf — QA needs inventory to test the sell side');
-  assert.equal(await reserve(), resB,
-    'but it funds NO reserve: a comp cannot assert that hard OMR arrived, because that is what a real voucher signs against');
-  // and the checks can now SEE the difference, which is the half that makes the gate a guard
-  // rather than a convention: both sides count real buys only, so a comp-funded reserve trips them.
+  assert(comp.bought && comp.real === false, `a comp buy records cleanly without real value: ${JSON.stringify(comp)}`);
+  assert.equal(comp.omr, 0, 'a comp buyback mints ZERO unbacked $OMR onto the desk shelf');
+  assert.equal(comp.eth, 0, 'a comp buyback spends ZERO real POL ETH');
+  assert.equal(await shelf(), shelfB, 'shelf is untouched by a comp buyback — no unbacked mint');
+  assert.equal(await reserve(), resB, 'reserve is untouched by a comp buyback');
+  assert.equal((await Desk.polBudget(pool)).left, budgetB, 'real POL fee budget is untouched by a comp buyback');
   const v2 = await runVigInvariants(pool);
   assert.equal(v2.checks.find((c) => c.name === 'reserve fully backed').deskToReserve, 2000,
     'the reserve sandwich counts only the REAL buy, so the comp is invisible to it on both sides');
   assert(v2.checks.find((c) => c.name === 'reserve fully backed').ok
     && v2.checks.find((c) => c.name === 'reserve not under-funded').ok,
     'and both halves still hold, which is what proves the two gates agree');
-  console.log('✓ a comp restocks the shelf and funds no reserve — the anti-fabrication gate, checked from both sides');
+  console.log('✓ a comp buyback books zero ETH, zero shelf mint, and zero reserve — anti-fabrication gate holds');
 }
 
 // ── (24) THE RESTOCK IS SELLABLE — the loop closes ─────────────────────────────────────────────

@@ -59,10 +59,18 @@ abstract contract FlashGuard {
     error DailyCapExceeded();
     error CallerNotAllowed();
 
+    function _blockNumber() internal view returns (uint256) {
+        if (address(100).code.length != 0) {
+            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return abi.decode(data, (uint256));
+        }
+        return block.number;
+    }
+
     /// @notice Record an entry. Call this on EVERY action that increases a position (deposit, mint
     ///         collateral, add to escrow). Cheap: one SSTORE to a warm-ish slot.
     function _recordEntry(address account) internal {
-        _lastEntry[account] = block.number;
+        _lastEntry[account] = _blockNumber();
     }
 
     /// @notice Guard an EXIT. Apply to every action that extracts value against a position
@@ -73,7 +81,7 @@ abstract contract FlashGuard {
     ///         round trip land in a later block, by which time the loan cannot exist.
     ///         Cost to an honest user on an Orbit L2: one block (~250ms). Not a real cost.
     modifier notSameBlockAsEntry(address account) {
-        if (_lastEntry[account] == block.number) revert SameBlockAsEntry();
+        if (_lastEntry[account] == _blockNumber()) revert SameBlockAsEntry();
         _;
     }
 
@@ -99,8 +107,9 @@ abstract contract FlashGuard {
     ///      cap — deliberately, so a market can be deployed with metering off and tightened later
     ///      by the Safe without a redeploy. Both caps ON is the intended production posture.
     function _meter(Flow storage f, uint256 amount, uint256 perBlockCap, uint256 perDayCap) internal {
-        if (f.blockNumber != block.number) {
-            f.blockNumber = block.number;
+        uint256 nowBlock = _blockNumber();
+        if (f.blockNumber != nowBlock) {
+            f.blockNumber = nowBlock;
             f.inBlock = 0;
         }
         // Rolling 24h window, restarted rather than smoothed: the cheap version is the right one

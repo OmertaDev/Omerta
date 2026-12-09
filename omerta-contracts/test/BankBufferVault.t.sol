@@ -119,7 +119,9 @@ contract BankBufferVaultTest is BufferFixture {
 
     function test_dailyBudgetIsSharedAcrossCallersAndResetsOnlyAtUtcDayBoundary() public {
         vault.fundDeficit();
+        vm.roll(block.number + 1);
         vm.prank(ALICE); vault.fundDeficit();
+        vm.roll(block.number + 1);
         vm.prank(OUTSIDER); assertEq(vault.fundDeficit(), 20e6);
         assertEq(vault.spentInPeriod(10), 120e6);
         assertEq(vault.fundingAmount(), 0);
@@ -127,7 +129,9 @@ contract BankBufferVaultTest is BufferFixture {
         vm.warp(11 days - 1);
         assertEq(vault.fundingAmount(), 0);
         vm.warp(11 days);
+        vm.roll(block.number + 1);
         assertEq(vault.fundDeficit(), 50e6);
+        vm.roll(block.number + 1);
         assertEq(vault.fundDeficit(), 30e6);
         assertEq(transmuter.reserves(), 200e6);
         assertEq(vault.fundingAmount(), 0);
@@ -179,6 +183,7 @@ contract BankBufferVaultTest is BufferFixture {
         assertEq(transmuter.requiredBuffer(), 180e6);
         assertEq(transmuter.reserves(), 100e6);
         assertEq(vault.fundDeficit(), 50e6);
+        vm.roll(block.number + 1);
         assertEq(vault.fundDeficit(), 30e6);
         assertEq(vault.fundingAmount(), 0);
         assertEq(backing.balanceOf(ALICE), 100e6);
@@ -257,7 +262,9 @@ contract BankBufferVaultTest is BufferFixture {
         vault.fundDeficit();
         vault.pause(); vault.unpause();
         assertEq(vault.spentInPeriod(block.timestamp / 1 days), 50e6);
+        vm.roll(block.number + 1);
         vault.fundDeficit();
+        vm.roll(block.number + 1);
         assertEq(vault.fundDeficit(), 20e6);
     }
 

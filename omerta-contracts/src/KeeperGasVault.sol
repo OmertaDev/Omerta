@@ -73,6 +73,11 @@ contract KeeperGasVault is Ownable2Step, Pausable, ReentrancyGuard {
         if (block.timestamp < nextRefillAt[keeper]) revert RefillTooSoon(nextRefillAt[keeper]);
         amount = refillAmount(keeper);
         if (amount == 0) revert NothingToRefill();
+        // Prevent permissionless 1-wei dust griefing from locking an approved keeper out for minInterval.
+        if (msg.sender != keeper && msg.sender != owner()) {
+            uint256 minPermissionless = perRefillCap >= 10 ? perRefillCap / 10 : perRefillCap;
+            if (amount < minPermissionless) revert NothingToRefill();
+        }
         uint256 period = block.timestamp / PERIOD;
         spentInPeriod[period] += amount;
         totalRefilled += amount;

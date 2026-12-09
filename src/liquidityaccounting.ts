@@ -278,7 +278,8 @@ export async function bookConfirmedLiquidityAction(q: Queryable, row: DomainValu
     } else if (meta.kind === 'pol_increase' && parsed.eventName === 'LiquidityAdded') {
       kind = 'pol_add'; gross = e.nativeUsed;
       if (String(e.tokenId) !== String(meta.positionId) || e.liquidityAdded <= 0n) fail('Liquidity receipt differs from fixed position');
-      if (meta.poolManager) exactDeliveries(segment, meta.omr, row.target, [[meta.poolManager, e.omrUsed]]);
+      if (!meta.poolManager) fail('Liquidity receipt missing approved poolManager metadata');
+      exactDeliveries(segment, meta.omr, row.target, [[meta.poolManager, e.omrUsed]]);
       // ProtocolLiquidityVault's actual principal journal is separate from the old bond-only
       // EOA pairing journal, because this vault also receives Hook/Desk/genesis POL revenue.
     } else if (meta.kind === 'pol_fund_inventory' && parsed.eventName === 'InventoryFunded') {

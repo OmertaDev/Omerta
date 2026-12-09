@@ -274,6 +274,8 @@ contract ComprehensiveRwaGenerationAuditTest is RwaHealthOverlayTestBase {
     function test_pendingClearanceCannotCrossSameKeyRegistryReactivation() public {
         IRwaHealthOverlay.Clearance memory stale = _validClearance();
         bytes32 staleId = overlay.clearanceId(stale);
+        vm.prank(address(safe));
+        registry.deactivateVersion(assetVersionKey, keccak256("audit-cycle-1"));
         _activate(registry, safe, token);
         _expectSafeReject(stale);
         assertFalse(overlay.usedClearanceId(staleId));
@@ -287,6 +289,8 @@ contract ComprehensiveRwaGenerationAuditTest is RwaHealthOverlayTestBase {
     function test_clearedHistoryStaysImmutableButCannotAuthorizeReactivatedGeneration() public {
         IRwaHealthOverlay.Clearance memory original = _validClearance();
         bytes32 firstId = _record(original);
+        vm.prank(address(safe));
+        registry.deactivateVersion(assetVersionKey, keccak256("audit-cycle-2"));
         _activate(registry, safe, token);
         original.expectedOverlayGeneration = 2;
         _expectSafeReject(original);

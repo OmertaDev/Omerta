@@ -60,7 +60,7 @@ import { stampFairness } from './fairness.ts';
 import { sweepRingTables } from './ring.ts';
 import { sweepGrandPrix } from './races.ts';
 import { sweepStakes } from './stable.ts';
-import { syncFeeEvents, syncClaimedEvents, syncBondEvents, syncHarvestFees, syncRedeemedEvents, syncDeedExtractedEvents, syncDeedRedeemedEvents, syncDeedTransferEvents, syncStockDeliveredEvents, syncStorePaidEvents, syncDynastyMintEvents, syncDynastyTransferEvents, makeViemSource, DEFAULT_CONFIRMATIONS } from './watcher.ts';
+import { syncFeeEvents, syncClaimedEvents, syncOmrDepositEvents, syncBondEvents, syncHarvestFees, syncRedeemedEvents, syncDeedExtractedEvents, syncDeedRedeemedEvents, syncDeedTransferEvents, syncStockDeliveredEvents, syncStorePaidEvents, syncDynastyMintEvents, syncDynastyTransferEvents, makeViemSource, DEFAULT_CONFIRMATIONS } from './watcher.ts';
 import { runStockDeliveryKeeper, deliveryKeeperReady } from './stockdeliver.ts';
 import { allocateEpoch } from './brokers.ts';
 import { syncApprovedStockTokenCatalog, stockTokenCatalogReady } from './stockcatalog.ts';
@@ -737,6 +737,10 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
           if (process.env.VOUCHER_CLAIM_ADDRESS) {
             const c = await safe('claimed sync', () => syncClaimedEvents(pool, source, { startBlock }));
             if (c?.processed) console.log(`👁  claimed sync: freed ${c.processed} voucher(s) (blocks ${c.from}–${c.to})`);
+          }
+          if (process.env.OMR_CUSTODY_ADDRESS) {
+            const od = await safe('omr deposit sync', () => syncOmrDepositEvents(pool, source, { startBlock }));
+            if (od?.processed || od?.parked) console.log(`💎 omr deposit sync: credited ${od.processed || 0}, parked ${od.parked || 0} (blocks ${od.from}–${od.to})`);
           }
           if (process.env.ALCHEMIST_ADDRESS) {
             const hv = await safe('bank harvest sync', () => syncHarvestFees(pool, source, { startBlock }));

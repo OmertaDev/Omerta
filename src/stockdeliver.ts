@@ -9,6 +9,19 @@ const CANONICAL_6551_REGISTRY = '0x000000006551c19487814612e58FE06813775758';
 const ZERO_SALT = '0x0000000000000000000000000000000000000000000000000000000000000000';
 const num = (n: DomainValue) => Number(n || 0);
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
+const STOCK_RPC_TIMEOUT_MS = Number(process.env.STOCK_RPC_TIMEOUT_MS || 15_000);
+const STOCK_KEEPER_LOCK_CLASS = 0x53544b01; // 'STK'+1 — cross-replica serialization
+
+// Floor decimal string strictly DOWN to at most `decimals` fractional digits so viem's parseUnits
+// never rounds half-up and over-delivers tokens with < 6 decimals.
+export function floorDecimalForToken(units: DomainValue, decimals: number): string {
+  const dec = Math.max(0, Math.min(6, Math.floor(Number(decimals) || 0)));
+  const fixed = Number(units).toFixed(6);
+  const [whole, frac = ''] = fixed.split('.');
+  if (dec === 0) return whole;
+  const sliced = frac.slice(0, dec).replace(/0+$/, '');
+  return sliced ? `${whole}.${sliced}` : whole;
+}
 
 export async function deliveryIdFor(epochId: DomainValue, accountId: DomainValue, ticker: DomainValue, offset = 0) {
   const { keccak256, toBytes } = await import('viem');
@@ -30,11 +43,16 @@ export async function deedTargetRows(pool: DomainValue) {
     `SELECT onchain_token_id, name, extracted_by_account, extracted_at, onchain_owner
        FROM street_deeds WHERE extracted_by_account IS NOT NULL`)).rows
     .filter((d: DomainValue) => d.onchain_token_id != null);
+  // Exclude burned / stranded deeds (whose ERC-6551 TBA is frozen until re-imported or recovered).
+  const frozenRows = (await pool.query(
+    "SELECT token_id FROM deed_reimports WHERE status IN ('pending','superseded')")).rows;
+  const frozenIds = new Set(frozenRows.map((r: DomainValue) => String(r.token_id)));
   const wallets = (await pool.query(
     'SELECT account_id, wallet_address FROM account_persistent WHERE wallet_address IS NOT NULL')).rows;
   const byWallet = new Map(wallets.map((w: DomainValue) => [String(w.wallet_address).toLowerCase(), w.account_id]));
   const out: DomainValue[] = [];
   for (const d of deeds) {
+    if (frozenIds.has(String(d.onchain_token_id))) continue;
     const accountId = d.onchain_owner
       ? (byWallet.get(String(d.onchain_owner).toLowerCase()) || null)  // sold → the buyer (if linked), never the extractor
       : d.extracted_by_account;                                        // no transfer observed → the extractor
@@ -61,7 +79,7 @@ async function resolveTbaOnchain(tokenId: DomainValue) {
   if (!isAddress(deedAddr) || !isAddress(impl)) return null;
   const registry = process.env.ERC6551_REGISTRY || CANONICAL_6551_REGISTRY;
   if (!isAddress(registry)) return null;
-  const client = createPublicClient({ transport: http(rpc) });
+  const client = createPublicClient({ transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
   try {
     if (Number(chainId) !== Number(await client.getChainId())) return null;   // wrong-chain guard
     const abi = [{ type: 'function', name: 'account', stateMutability: 'view',
@@ -126,7 +144,7 @@ export async function vaultLiveBalances(name: DomainValue) {
   const tokens = stockTokenAddresses();
   if (!tba || !Object.keys(tokens).length) return { live: false, tokenId, tba: tba || null, holds: [] };
   const { createPublicClient, http, isAddress, getAddress, formatUnits } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: STOCK_RPC_TIMEOUT_MS }) });
   const abi = [{ type: 'function', name: 'balanceOf', stateMutability: 'view',
     inputs: [{ name: 'a', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] }];
   const holds: DomainValue[] = [];
@@ -296,44 +314,58 @@ export const deliveryKeeperReady = () =>
 export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {}) {
   const seamed = _sendDeliver !== sendDeliverOnchain;
   if (!seamed && !deliveryKeeperReady()) return { dormant: true };
-  const tokens = opts.tokens || await approvedStockTokenAddressMap(pool);
-  const plan = await planStockDeliveries(pool);
-  const out: DomainRow = { dormant: false, sent: [], skipped: [] };
-  for (const p of plan) {
-    const token = tokens[p.ticker];
-    if (!token) { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_token_address' }); continue; }
-    let staged: DomainValue;
-    try { staged = await stageStockDelivery(pool, p); }
-    catch (e: DomainValue) {
-      if (e?.code === 'no_target') { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_target' }); continue; }
-      throw e;
+  let lockConn: DomainValue = null;
+  if (process.env.DATABASE_URL) {
+    lockConn = await pool.connect();
+    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [STOCK_KEEPER_LOCK_CLASS, 0])).rows[0].ok;
+    if (!got) { lockConn.release(); return { dormant: false, sent: [], skipped: [{ why: 'locked' }] }; }
+  }
+  try {
+    const tokens = opts.tokens || await approvedStockTokenAddressMap(pool);
+    const plan = await planStockDeliveries(pool);
+    const out: DomainRow = { dormant: false, sent: [], skipped: [] };
+    for (const p of plan) {
+      const token = tokens[p.ticker];
+      if (!token) { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_token_address' }); continue; }
+      let staged: DomainValue;
+      try { staged = await stageStockDelivery(pool, p); }
+      catch (e: DomainValue) {
+        if (e?.code === 'no_target') { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_target' }); continue; }
+        throw e;
+      }
+      const deliveryId = staged.deliveryId;
+      const cutoff = new Date(Date.now() - (opts.resendMs ?? RESEND_MS));
+      const claimed = await pool.query(
+        `UPDATE stock_deliveries SET sent_at=now()
+          WHERE delivery_id=$1 AND status='pending' AND (sent_at IS NULL OR sent_at < $2)
+          RETURNING tba, units, ticker`, [deliveryId, cutoff]);
+      if (!claimed.rowCount) {
+        out.skipped.push({ deliveryId, ticker: p.ticker, why: staged.status === 'simulated' ? 'simulated' : 'in_flight_or_done' });
+        continue;
+      }
+      try {
+        const txHash = await _sendDeliver({
+          deliveryId, token, to: claimed.rows[0].tba,
+          units: round6(num(claimed.rows[0].units)), ticker: p.ticker,
+          epochId: p.epochId, accountId: p.accountId,
+        });
+        out.sent.push({ deliveryId, ticker: p.ticker, accountId: p.accountId, units: p.units, txHash: txHash || null });
+      } catch (e: DomainValue) {
+        await pool.query("UPDATE stock_deliveries SET sent_at=NULL WHERE delivery_id=$1 AND status='pending'", [deliveryId]);
+        out.skipped.push({ deliveryId, ticker: p.ticker, why: 'send_failed', error: e?.message });
+      }
     }
-    const deliveryId = staged.deliveryId;
-    const cutoff = new Date(Date.now() - (opts.resendMs ?? RESEND_MS));
-    const claimed = await pool.query(
-      `UPDATE stock_deliveries SET sent_at=now()
-        WHERE delivery_id=$1 AND status='pending' AND (sent_at IS NULL OR sent_at < $2)
-        RETURNING tba, units, ticker`, [deliveryId, cutoff]);
-    if (!claimed.rowCount) {
-      out.skipped.push({ deliveryId, ticker: p.ticker, why: staged.status === 'simulated' ? 'simulated' : 'in_flight_or_done' });
-      continue;
-    }
-    try {
-      const txHash = await _sendDeliver({
-        deliveryId, token, to: claimed.rows[0].tba,
-        units: round6(num(claimed.rows[0].units)), ticker: p.ticker,
-        epochId: p.epochId, accountId: p.accountId,
-      });
-      out.sent.push({ deliveryId, ticker: p.ticker, accountId: p.accountId, units: p.units, txHash: txHash || null });
-    } catch (e: DomainValue) {
-      await pool.query("UPDATE stock_deliveries SET sent_at=NULL WHERE delivery_id=$1 AND status='pending'", [deliveryId]);
-      out.skipped.push({ deliveryId, ticker: p.ticker, why: 'send_failed', error: e?.message });
+    return out;
+  } finally {
+    if (lockConn) {
+      await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [STOCK_KEEPER_LOCK_CLASS, 0]).catch(() => {});
+      lockConn.release();
     }
   }
-  return out;
 }
 
 let _deliverQueue: Promise<unknown> = Promise.resolve();
+const _nextNonceBySigner = new Map<string, number>();
 function serializeDelivery<T>(fn: () => Promise<T>): Promise<T> {
   const run = _deliverQueue.then(fn, fn);
   _deliverQueue = run.then(() => {}, () => {});
@@ -348,21 +380,30 @@ async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accou
     if (!rpc || !vault || !pk) throw new Error('delivery keeper unconfigured');
     const { createWalletClient, createPublicClient, http, parseUnits } = await import('viem');
     const { privateKeyToAccount } = await import('viem/accounts');
-    const pub = createPublicClient({ transport: http(rpc) });
+    const pub = createPublicClient({ transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
     const chainId = Number(process.env.CHAIN_ID || 0);
-    if (chainId && chainId !== Number(await pub.getChainId()))
+    const liveChainId = Number(await pub.getChainId());
+    if (chainId && chainId !== liveChainId)
       throw new Error('delivery keeper: RPC chain does not match CHAIN_ID — refusing to send');
     const decimals = await tokenDecimals(pub, getAddress(token));
-    const chain = { id: chainId || Number(await pub.getChainId()), name: 'omerta-chain',
+    const chain = { id: chainId || liveChainId, name: 'omerta-chain',
       nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
       rpcUrls: { default: { http: [rpc] } } };
     const account = privateKeyToAccount(pk);
-    const wallet = createWalletClient({ account, chain, transport: http(rpc) });
-    const nonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }));
-    const rawUnits = parseUnits(String(units), decimals);
+    const wallet = createWalletClient({ account, chain, transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
+    const signerKey = account.address.toLowerCase();
+    const pendingNonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }));
+    const cachedNonce = _nextNonceBySigner.get(signerKey);
+    const nonce = cachedNonce != null && cachedNonce > pendingNonce ? cachedNonce : pendingNonce;
+    const flooredStr = floorDecimalForToken(units, decimals);
+    const rawUnits = parseUnits(flooredStr, decimals);
+    if (rawUnits <= 0n) throw new Error(`delivery keeper: floored units ${flooredStr} rounds to zero for ${decimals}-decimal token`);
     const allocationPk = process.env.STOCK_ALLOCATION_SIGNER_PK;
+    let txHash: DomainValue;
     if (allocationPk) {
-      const ttl = Math.min(3600, Math.max(60, Number(process.env.STOCK_AUTH_TTL_SEC || 900)));
+      const rawTtl = Number(process.env.STOCK_AUTH_TTL_SEC ?? 900);
+      // Cap at 3540s (60s skew headroom below StockVault.MAX_AUTH_TTL = 3600s) and reject NaN.
+      const ttl = Math.min(3540, Math.max(60, Number.isFinite(rawTtl) ? Math.floor(rawTtl) : 900));
       const message = deliveryAuthorizationMessage({
         deliveryId, epochId, accountId, token, to, units: rawUnits,
         deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
@@ -385,14 +426,17 @@ async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accou
           ] },
           { name: 'signature', type: 'bytes' },
         ], outputs: [] }];
-      return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
+      txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
         args: [message, signature], nonce });
+    } else {
+      const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
+        inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
+          { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
+      txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
+        args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits], nonce });
     }
-    const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
-      inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
-        { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
-    return wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
-      args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits], nonce });
+    _nextNonceBySigner.set(signerKey, nonce + 1);
+    return txHash;
   });
 }
 

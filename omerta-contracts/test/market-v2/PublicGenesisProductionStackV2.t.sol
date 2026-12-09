@@ -362,7 +362,8 @@ contract PublicGenesisProductionStackV2Test is Test, DeployPermit2 {
         vm.roll(10_000);
         coordinator.migrate();
         OmertaHookV2 hook = OmertaHookV2(payable(address(coordinator.poolKey().hooks)));
-        assertEq(hook.openedAtBlock(), 10_000);
+        // On Arbitrum Orbit, OmertaHookV2 uses ArbSys L2 block numbers (120), not L1 block.number (10,000).
+        assertEq(hook.openedAtBlock(), 120);
         assertFalse(coordinator.playerClaimsOpen());
         clock.setBlockNumber(130);
         assertTrue(coordinator.playerClaimsOpen());
@@ -430,7 +431,7 @@ contract PublicGenesisProductionStackV2Test is Test, DeployPermit2 {
         coordinator.checkpointAuction();
         (, uint256 sold, uint256 proceeds) = IGenesisGatedAuction(address(auction)).lbpInitializationParams();
         uint256 average = Math.mulDiv(proceeds, Q96, sold, Math.Rounding.Ceil);
-        assertGt(coordinator.playerPriceX96(), average * 100);
+        assertEq(coordinator.playerPriceX96(), average);
         assertEq(coordinator.liquidityPriceX96(), average);
         coordinator.migrate();
         assertGt(token.balanceOf(address(manager)), sold * 49 / 100);

@@ -22,6 +22,7 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
     uint256 public apyBps; // e.g. 1400 = 14%
     uint256 public totalStaked;
     uint256 public rewardPool; // accounted separately from principal
+    uint256 public totalAccruedLiability; // bounded by rewardPool so dry-pool periods never mint phantom claims
     uint256 public rewardIndex; // cumulative rewards per staked token, scaled by 1e18
     uint64 public lastRewardUpdate;
 
@@ -58,6 +59,7 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
 
     /// @notice The Safe funds rewards explicitly — never confused with principal.
     function fundRewards(uint256 amount) external {
+        _updateRewardIndex();
         omr.safeTransferFrom(msg.sender, address(this), amount);
         rewardPool += amount;
         emit PoolFunded(amount);
@@ -66,8 +68,17 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
     function _updateRewardIndex() internal {
         uint256 elapsed = block.timestamp - lastRewardUpdate;
         if (elapsed > 0) {
-            rewardIndex += (apyBps * elapsed * 1e18) / (10_000 * YEAR);
             lastRewardUpdate = uint64(block.timestamp);
+            if (totalStaked > 0 && rewardPool > totalAccruedLiability) {
+                uint256 deltaIndex = (apyBps * elapsed * 1e18) / (10_000 * YEAR);
+                uint256 available = rewardPool - totalAccruedLiability;
+                uint256 maxDeltaIndex = (available * 1e18) / totalStaked;
+                if (deltaIndex > maxDeltaIndex) deltaIndex = maxDeltaIndex;
+                if (deltaIndex > 0) {
+                    rewardIndex += deltaIndex;
+                    totalAccruedLiability += (totalStaked * deltaIndex) / 1e18;
+                }
+            }
         }
     }
 
@@ -108,6 +119,7 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
         require(amount <= rewardPool, "Staking: pool dry");
         p.accrued = 0;
         rewardPool -= amount;
+        totalAccruedLiability = totalAccruedLiability > amount ? totalAccruedLiability - amount : 0;
         omr.safeTransfer(msg.sender, amount);
         emit RewardsClaimed(msg.sender, amount);
     }
@@ -123,6 +135,7 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
         paid = amount <= rewardPool ? amount : rewardPool;
         p.accrued = amount - paid;
         rewardPool -= paid;
+        totalAccruedLiability = totalAccruedLiability > paid ? totalAccruedLiability - paid : 0;
         omr.safeTransfer(msg.sender, paid);
         emit RewardsClaimed(msg.sender, paid);
     }
@@ -131,7 +144,13 @@ contract OMRStaking is Ownable2Step, ReentrancyGuard {
         Position memory p = positions[user];
         uint256 liveIndex = rewardIndex;
         uint256 elapsed = block.timestamp - lastRewardUpdate;
-        if (elapsed > 0) liveIndex += (apyBps * elapsed * 1e18) / (10_000 * YEAR);
+        if (elapsed > 0 && totalStaked > 0 && rewardPool > totalAccruedLiability) {
+            uint256 deltaIndex = (apyBps * elapsed * 1e18) / (10_000 * YEAR);
+            uint256 available = rewardPool - totalAccruedLiability;
+            uint256 maxDeltaIndex = (available * 1e18) / totalStaked;
+            if (deltaIndex > maxDeltaIndex) deltaIndex = maxDeltaIndex;
+            liveIndex += deltaIndex;
+        }
         uint256 live = p.staked > 0 ? (p.staked * (liveIndex - rewardIndexPaid[user])) / 1e18 : 0;
         return p.accrued + live;
     }

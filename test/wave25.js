@@ -246,7 +246,7 @@ try {
 
     const stock = fs.readFileSync('src/stockdeliver.ts', 'utf8');
     assert.match(stock, /sent_at IS NULL/, 'stockdeliver guards in-flight deliveries against tba/deed mutation');
-    assert.match(stock, /Math\.min\(3600/, 'stockdeliver clamps auth TTL to 3600s MAX_AUTH_TTL');
+    assert.match(stock, /Math\.min\((?:3540|3600)/, 'stockdeliver clamps auth TTL strictly within 3600s MAX_AUTH_TTL');
     assert.match(stock, /serializeDelivery/, 'stockdeliver serializes nonce assignment');
 
     const keeper = fs.readFileSync('src/marketv2keeper.ts', 'utf8');

@@ -155,6 +155,7 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
         t.corridors = 0;
         t.loyaltyBps = 0;
         t.fortification = 0;
+        _clearNeighborCorridors(seasonId, turfId);
         emit OwnershipSettled(seasonId, turfId, t.revision, settlementId);
     }
 
@@ -244,18 +245,32 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
     }
 
     function claim(address payable recipient) external nonReentrant {
-        if (recipient == address(0) || recipient == address(this)) revert InvalidTransfer();
+        _claim(recipient, recipient);
+    }
+
+    /// @notice Split-custody claim routing native ETH and restricted OMR to separate addresses.
+    function claimTo(address payable nativeRecipient, address omrRecipient) external nonReentrant {
+        _claim(nativeRecipient, omrRecipient);
+    }
+
+    function _claim(address payable nativeRecipient, address omrRecipient) private {
         Credit memory c = credits[msg.sender];
         if (c.nativeAmount == 0 && c.omrAmount == 0) revert NothingToClaim();
+        if (c.nativeAmount != 0 && (nativeRecipient == address(0) || nativeRecipient == address(this))) {
+            revert InvalidTransfer();
+        }
+        if (c.omrAmount != 0 && (omrRecipient == address(0) || omrRecipient == address(this))) {
+            revert InvalidTransfer();
+        }
         delete credits[msg.sender];
         nativeLiability -= c.nativeAmount;
         omrLiability -= c.omrAmount;
-        if (c.omrAmount != 0) omr.safeTransfer(recipient, c.omrAmount);
+        if (c.omrAmount != 0) omr.safeTransfer(omrRecipient, c.omrAmount);
         if (c.nativeAmount != 0) {
-            (bool ok,) = recipient.call{value: c.nativeAmount}("");
+            (bool ok,) = nativeRecipient.call{value: c.nativeAmount}("");
             if (!ok) revert InvalidTransfer();
         }
-        emit Claimed(msg.sender, recipient, c.nativeAmount, c.omrAmount);
+        emit Claimed(msg.sender, c.nativeAmount != 0 ? address(nativeRecipient) : omrRecipient, c.nativeAmount, c.omrAmount);
     }
 
     function _settlement(uint64 seasonId, uint32 turfId, uint64 revision, uint64 epoch, bytes32 id)
@@ -287,7 +302,8 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
                 continue;
             }
             if (split.shares[i] == 0 || familyTreasury[split.families[i]] == address(0)) revert InvalidConfiguration();
-            for (uint256 j; j < i; ++j) if (split.families[j] == split.families[i]) revert InvalidConfiguration();
+            // Require strictly ascending canonical family IDs so equivalent coalitions always hash identically.
+            if (i > 0 && split.families[i] <= split.families[i - 1]) revert InvalidConfiguration();
             r.wallets[i] = familyTreasury[split.families[i]];
             r.shares[i] = split.shares[i];
             total += split.shares[i];
@@ -321,8 +337,15 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
             t.corridors = 0;
             t.loyaltyBps = 0;
             t.fortification = 0;
+            _clearNeighborCorridors(seasonId, turfId);
         }
         emit SiegeEnded(seasonId, turfId, attackerWon, expired);
+    }
+
+    function _clearNeighborCorridors(uint64 seasonId, uint32 turfId) private {
+        uint64 clearBit = ~(uint64(1) << turfId);
+        if (turfId > 0) _turfs[seasonId][turfId - 1].corridors &= clearBit;
+        if (turfId + 1 < seasons[seasonId].turfCount) _turfs[seasonId][turfId + 1].corridors &= clearBit;
     }
 
     function _connected(Turf storage a, Turf storage b, bool right) internal view returns (bool) {

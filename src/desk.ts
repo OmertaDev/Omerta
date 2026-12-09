@@ -169,27 +169,38 @@ export async function recordPolFees(pool: DbPool, { ref, eth, txHash = null }: D
   const amt = Number(eth);
   if (!(Number.isFinite(amt) && amt > 0)) throw new GameError('amount', 'eth must be > 0');
   const real = !!txHash;
-  if ((await pool.query('SELECT 1 FROM pol_fees WHERE ref=$1', [key])).rows[0]) return { recorded: false, duplicate: true };
   const vigShare = real ? round6(amt * COMMUNITY.POLFEES_VIG_BPS() / 10000) : 0;
   const netEth = real ? round6(amt - vigShare) : 0;
-  if (vigShare > 0 && !(await pool.query(
-    "SELECT 1 FROM vig_revenue WHERE source='polfees' AND ref=$1", [key])).rows[0])
-    await pool.query(
-      "INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('polfees',$1,'polfees',$2,$3)",
-      [key, round6(amt), vigShare]);
+  const client = await pool.connect();
   try {
-    await pool.query('INSERT INTO pol_fees (ref, eth, tx_hash, real) VALUES ($1,$2,$3,$4)',
-      [key, netEth, txHash, real]);   // a comp books ZERO — the anti-fabrication gate
+    await client.query('BEGIN');
+    const ins = await client.query(
+      'INSERT INTO pol_fees (ref, eth, tx_hash, real) VALUES ($1,$2,$3,$4) ON CONFLICT (ref) DO NOTHING RETURNING ref',
+      [key, netEth, txHash, real],
+    );
+    if (!ins.rowCount) {
+      await client.query('COMMIT');
+      return { recorded: false, duplicate: true };
+    }
+    if (vigShare > 0 && !(await client.query(
+      "SELECT 1 FROM vig_revenue WHERE source='polfees' AND ref=$1", [key])).rows[0]) {
+      await client.query(
+        "INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('polfees',$1,'polfees',$2,$3)",
+        [key, round6(amt), vigShare],
+      );
+    }
+    await client.query('COMMIT');
+    return { recorded: true, eth: netEth, vigEth: vigShare, real };
   } catch (e: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') return { recorded: false, duplicate: true };
     throw e;
-  }
-  return { recorded: true, eth: netEth, vigEth: vigShare, real };
+  } finally { client.release(); }
 }
 
 export async function polBudget(db: Queryable) {
-  const earned = Number((await db.query('SELECT COALESCE(SUM(eth),0) s FROM pol_fees')).rows[0].s);
-  const spent = Number((await db.query('SELECT COALESCE(SUM(eth_spent),0) s FROM desk_buys')).rows[0].s);
+  const earned = Number((await db.query('SELECT COALESCE(SUM(eth),0) s FROM pol_fees WHERE real')).rows[0].s);
+  const spent = Number((await db.query('SELECT COALESCE(SUM(eth_spent),0) s FROM desk_buys WHERE real')).rows[0].s);
   return { earned: round6(earned), spent: round6(spent), left: round6(Math.max(0, earned - spent)) };
 }
 
@@ -220,20 +231,24 @@ export async function runDeskBuyback(pool: DbPool, { ref, ethToSpend, priceEthPe
     const omr = round6(eth / price);
     if (!(omr > 0)) throw new GameError('amount', 'That buys nothing at this price.');
 
+    const spentBooked = real ? round6(eth) : 0;
+    const omrBooked = real ? omr : 0;
     await client.query(
       `INSERT INTO desk_buys (ref, eth_spent, omr_bought, price_eth_per_omr, anchor_eth_per_omr, tx_hash, real)
        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [key, round6(eth), omr, price, band.anchor, txHash, real]);
-    await client.query('UPDATE desk_inventory SET balance = balance + $1, lifetime_bought = lifetime_bought + $1 WHERE id=1', [omr]);
-    if (real) {
-      await client.query('UPDATE chain_reserve SET funded_omr = funded_omr + $1, last_funded_at = now() WHERE id=1', [omr]);
+      [key, spentBooked, omrBooked, price, band.anchor, txHash, real]);
+    if (omrBooked > 0) {
+      await client.query('UPDATE desk_inventory SET balance = balance + $1, lifetime_bought = lifetime_bought + $1 WHERE id=1', [omrBooked]);
+      await client.query('UPDATE chain_reserve SET funded_omr = funded_omr + $1, last_funded_at = now() WHERE id=1', [omrBooked]);
+      await client.query(
+        'INSERT INTO transactions (id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5)',
+        [crypto.randomUUID(), 'omr', omrBooked, DESK_BUYBACK_REASON, 'pol_fees']);
     }
-    await client.query(
-      'INSERT INTO transactions (id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5)',
-      [crypto.randomUUID(), 'omr', omr, DESK_BUYBACK_REASON, 'pol_fees']);
     await client.query('COMMIT');
-    try { await drainQueue(pool); } catch { /* the next fund or withdrawal drains it */ }
-    return { bought: true, omr, eth: round6(eth), price, anchor: band.anchor, buyBelow, real };
+    if (omrBooked > 0) {
+      try { await drainQueue(pool); } catch { /* the next fund or withdrawal drains it */ }
+    }
+    return { bought: true, omr: omrBooked, eth: spentBooked, price, anchor: band.anchor, buyBelow, real };
   } catch (e: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') return { bought: false, duplicate: true };

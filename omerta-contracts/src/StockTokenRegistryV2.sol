@@ -75,14 +75,17 @@ contract StockTokenRegistryV2 is IStockTokenRegistryV2, Ownable2Step {
                 activation.tokenDecimals,
                 registeredAt
             );
-        } else if (
-            target.chainId != supportedChainId || target.tickerHash != tickerHash || target.token != activation.token
-                || target.robinhoodAssetIdHash != activation.robinhoodAssetIdHash
-                || keccak256(bytes(target.ticker)) != keccak256(bytes(activation.ticker))
-                || keccak256(bytes(target.name)) != keccak256(bytes(activation.name))
-                || target.tokenDecimals != activation.tokenDecimals
-        ) {
-            revert ImmutableVersionMismatch();
+        } else {
+            if (
+                target.chainId != supportedChainId || target.tickerHash != tickerHash || target.token != activation.token
+                    || target.robinhoodAssetIdHash != activation.robinhoodAssetIdHash
+                    || keccak256(bytes(target.ticker)) != keccak256(bytes(activation.ticker))
+                    || keccak256(bytes(target.name)) != keccak256(bytes(activation.name))
+                    || target.tokenDecimals != activation.tokenDecimals
+            ) {
+                revert ImmutableVersionMismatch();
+            }
+            if (target.active) revert VersionAlreadyActive();
         }
 
         uint256 nextCatalogVersion = catalogVersion + 1;
@@ -142,8 +145,12 @@ contract StockTokenRegistryV2 is IStockTokenRegistryV2, Ownable2Step {
         if (!_isExactlyActive(versionKey, version)) revert VersionNotActive();
         uint256 closeBoundary = (day + 1) * 1 days;
         if (uint256(version.activatedAt) >= closeBoundary) revert VersionActivatedAfterDayClose();
+        if (tallyHash == bytes32(0)) revert EmptyTallyHash();
+        if (catalogVersion_ == 0 || catalogVersion_ > catalogVersion) revert InvalidCatalogVersion();
         if (maxEthWei == 0) revert EmptyMaxEthWei();
-        if (purchaseUntil <= block.timestamp) revert InvalidPurchaseUntil();
+        if (purchaseUntil <= block.timestamp || purchaseUntil > block.timestamp + ACTIVATION_TTL) {
+            revert InvalidPurchaseUntil();
+        }
 
         uint64 publishedAt = uint64(block.timestamp);
         _ballots[day] = Ballot({

@@ -21,8 +21,8 @@ contract InventoryBondPolicyFixtureV2 {
     }
 
     function extsload(bytes32) external pure returns (bytes32) {
-        // Sufficient pool liquidity, a nonzero sqrt price, and tick zero.
-        return bytes32(uint256(1 ether));
+        // Sufficient pool liquidity, a 1:1 Q96 sqrt price (2^96), and tick zero.
+        return bytes32(uint256(1) << 96);
     }
 }
 

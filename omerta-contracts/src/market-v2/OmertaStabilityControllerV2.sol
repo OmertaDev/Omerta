@@ -295,12 +295,22 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
                 || (_upside(t) && sqrtPrice < TickMath.getSqrtPriceAtTick(p.upper))
         ) revert SpotDeviation();
         Limits storage l = _limits[uint256(t)];
-        uint256 budget0 =
-            _min(_min(a.idleNative, l.nativePerAction), _min(a.nativeCapacity, l.nativeLifetime - a.nativeDeployed));
-        uint256 budget1 = _min(_min(a.idleOmr, l.omrPerAction), _min(a.omrCapacity, l.omrLifetime - a.omrDeployed));
-        uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(
-            sqrtPrice, TickMath.getSqrtPriceAtTick(p.lower), TickMath.getSqrtPriceAtTick(p.upper), budget0, budget1
-        );
+        uint256 cap0 = _min(a.nativeCapacity, l.nativeLifetime - a.nativeDeployed);
+        uint256 cap1 = _min(a.omrCapacity, l.omrLifetime - a.omrDeployed);
+        uint256 budget0 = _min(_min(a.idleNative, l.nativePerAction), cap0);
+        uint256 budget1 = _min(_min(a.idleOmr, l.omrPerAction), cap1);
+        uint160 lowerSqrt = TickMath.getSqrtPriceAtTick(p.lower);
+        uint160 upperSqrt = TickMath.getSqrtPriceAtTick(p.upper);
+        // Prevent 1,000-wei dust fund()+deploy() griefing from locking active position slots.
+        if (sqrtPrice < upperSqrt && l.nativePerAction >= 100) {
+            uint256 min0 = _min(l.nativePerAction / 100, cap0);
+            if (budget0 < min0) revert BudgetExhausted();
+        }
+        if (sqrtPrice > lowerSqrt && l.omrPerAction >= 100) {
+            uint256 min1 = _min(l.omrPerAction / 100, cap1);
+            if (budget1 < min1) revert BudgetExhausted();
+        }
+        uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(sqrtPrice, lowerSqrt, upperSqrt, budget0, budget1);
         if (liquidity == 0 || liquidity > uint128(type(int128).max)) revert BudgetExhausted();
         ++p.nonce;
         p.deployedBlock = _blockNumber();
@@ -345,6 +355,7 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
     }
 
     function finalize(Tranche t) external nonReentrant {
+        if (paused) revert Paused();
         Position storage p = _positions[uint256(t)];
         (uint160 spot,,,) = manager.getSlot0(poolId);
         if (p.liquidity == 0 || _blockNumber() <= p.deployedBlock) revert NoPosition();
@@ -377,9 +388,33 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         emit FeesClaimed(t, feeRecipients[uint256(t)], amount0, amount1);
     }
 
+    /// @notice Beneficiary may redirect its own accrued native and OMR fees to separate recipients.
+    function claimFeesTo(Tranche t, address payable nativeRecipient, address omrRecipient) external nonReentrant {
+        if (msg.sender != feeRecipients[uint256(t)]) revert Unauthorized();
+        Account storage a = _accounts[uint256(t)];
+        uint256 amount0 = a.nativeFees;
+        uint256 amount1 = a.omrFees;
+        if (amount0 != 0 && (nativeRecipient == address(0) || nativeRecipient == address(this))) {
+            revert BadConfiguration();
+        }
+        if (amount1 != 0 && (omrRecipient == address(0) || omrRecipient == address(this))) {
+            revert BadConfiguration();
+        }
+        a.nativeFees = 0;
+        a.omrFees = 0;
+        totalNativeFees -= amount0;
+        totalOmrFees -= amount1;
+        claimedNativeFees[uint256(t)] += amount0;
+        claimedOmrFees[uint256(t)] += amount1;
+        if (amount0 != 0) _send(nativeRecipient, amount0, 0);
+        if (amount1 != 0) _send(omrRecipient, 0, amount1);
+        emit FeesClaimed(t, msg.sender, amount0, amount1);
+    }
+
     /// @notice Records at most one fresh observation per spaced interval, never repeated epochs.
     /// Recovery requires the entire Y-sample window to have been observed, and X healthy samples.
     function observeRecovery(Tranche t, uint64 expectedEpoch) external nonReentrant {
+        if (paused) revert Paused();
         if (!_downside(t) && !_upside(t)) revert InvalidTranche();
         IOmertaMarketStateV2.Snapshot memory s = _observation(expectedEpoch);
         Account storage a = _accounts[uint256(t)];
@@ -416,14 +451,13 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         ) revert RecoveryNotReady();
         Limits storage l = _limits[uint256(t)];
         Account storage reserve = _accounts[uint256(Tranche.WarChest)];
-        uint256 amount0 = _min(
-            _min(reserve.idleNative, l.nativeRegeneration),
-            _min(l.nativePerEpisode - a.nativeCapacity, l.nativeLifetime - a.nativeDeployed)
-        );
-        uint256 amount1 = _min(
-            _min(reserve.idleOmr, l.omrRegeneration),
-            _min(l.omrPerEpisode - a.omrCapacity, l.omrLifetime - a.omrDeployed)
-        );
+        // Never drain WarChest beyond remaining unbacked lifetime deployment authority.
+        uint256 remLife0 = l.nativeLifetime - a.nativeDeployed;
+        uint256 capNeed0 = remLife0 > a.nativeCapacity ? _min(l.nativePerEpisode, remLife0) - a.nativeCapacity : 0;
+        uint256 amount0 = _min(_min(reserve.idleNative, l.nativeRegeneration), capNeed0);
+        uint256 remLife1 = l.omrLifetime - a.omrDeployed;
+        uint256 capNeed1 = remLife1 > a.omrCapacity ? _min(l.omrPerEpisode, remLife1) - a.omrCapacity : 0;
+        uint256 amount1 = _min(_min(reserve.idleOmr, l.omrRegeneration), capNeed1);
         if (amount0 == 0 && amount1 == 0) revert BudgetExhausted();
         reserve.idleNative -= amount0;
         reserve.idleOmr -= amount1;

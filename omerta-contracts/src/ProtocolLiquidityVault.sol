@@ -27,6 +27,7 @@ interface IProtocolPositionManager is IPositionManager {
     function permit2() external view returns (IAllowanceTransfer);
     function ownerOf(uint256 tokenId) external view returns (address);
     function safeTransferFrom(address from, address to, uint256 tokenId) external;
+    function transferFrom(address from, address to, uint256 tokenId) external;
 }
 
 interface IProtocolInventoryExecutor {
@@ -597,12 +598,25 @@ contract ProtocolLiquidityVault is Ownable2Step, ReentrancyGuard, IERC721Receive
         if (!emergencyLatched) revert EmergencyNotLatched();
         uint256 id = positionId;
         positionId = 0;
-        if (id != 0) positionManager.safeTransferFrom(address(this), emergencyRecipient, id);
+        if (id != 0) {
+            // Try safeTransferFrom first so IERC721Receiver recipients get notified; fall back to
+            // transferFrom so a non-IERC721Receiver Safe can never permanently lock LP custody.
+            try positionManager.safeTransferFrom(address(this), emergencyRecipient, id) {}
+            catch { positionManager.transferFrom(address(this), emergencyRecipient, id); }
+        }
         uint256 nativeAmount = address(this).balance;
         uint256 omrAmount = omr.balanceOf(address(this));
         if (omrAmount != 0) omr.safeTransfer(emergencyRecipient, omrAmount);
         _sendNative(emergencyRecipient, nativeAmount);
         emit EmergencyRecovered(emergencyRecipient, id, nativeAmount, omrAmount);
+    }
+
+    /// @notice Recover any non-foundation ERC-721 position NFT stranded in this vault during emergency.
+    function recoverStrandedPosition(uint256 tokenId) external onlyOwner nonReentrant {
+        if (!emergencyLatched) revert EmergencyNotLatched();
+        if (tokenId == 0 || tokenId == positionId) revert InvalidFoundation();
+        positionManager.transferFrom(address(this), emergencyRecipient, tokenId);
+        emit EmergencyRecovered(emergencyRecipient, tokenId, 0, 0);
     }
 
     function renounceOwnership() public override onlyOwner { revert InvalidConfiguration(); }

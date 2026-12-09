@@ -79,6 +79,7 @@ contract GenesisLifecycleController is Ownable2Step, ReentrancyGuard {
     IGenesisAuction public auction;
     bytes32 public auctionCodeHash;
     uint256 public migrationBlock;
+    uint256 public migratedPositionId;
     bool public failed;
     bool public stopped;
     event AuctionBound(address indexed auction, uint256 migrationBlock, bytes32 runtimeHash);
@@ -182,21 +183,41 @@ contract GenesisLifecycleController is Ownable2Step, ReentrancyGuard {
     function migrate() external nonReentrant {
         _requireRunning();
         if (phase() != Phase.Migration) revert WrongPhase();
+        (bool hasExpectedId, uint256 expectedId) = _nextFoundationPositionId();
         strategy.migrate(address(auction));
         // The pinned strategy can return a SUCCESS receipt after its inner migration failed.
         // Pool initialization rolls back in that branch. Never equate tx.status with migration.
         bool success = splitter.canonicalPoolInitialized();
         if (strategy.registeredPoolIds(poolId) != address(0)) revert WrongPhase();
         failed = !success;
+        if (success && hasExpectedId && expectedId != 0) {
+            migratedPositionId = expectedId;
+            // Atomically adopt the exact minted Genesis LP NFT when custody is already present
+            // so no third party can race acceptFoundation() with a fake dust NFT.
+            if (foundation.positionId() == 0) {
+                try foundation.adoptGenesisFoundation(expectedId) {} catch {}
+            }
+        }
         emit MigrationObserved(success);
     }
     function acceptFoundation(uint256 positionId_) external nonReentrant {
         _requireRunning();
         if (address(auction) == address(0) || _clock() < migrationBlock || failed
             || !splitter.canonicalPoolInitialized() || strategy.registeredPoolIds(poolId) != address(0)) revert WrongPhase();
+        if (migratedPositionId != 0 && positionId_ != migratedPositionId) revert WrongPhase();
         // The vault validates actual PM custody, full-range pool identity, no subscription,
         // and the immutable floor. Supplying an ID grants no withdrawal or recipient authority.
         foundation.adoptGenesisFoundation(positionId_);
+    }
+
+    function _nextFoundationPositionId() private view returns (bool ok, uint256 nextId) {
+        (bool pmOk, bytes memory pmData) = address(foundation).staticcall(abi.encodeWithSignature("positionManager()"));
+        if (!pmOk || pmData.length != 32) return (false, 0);
+        address pm = abi.decode(pmData, (address));
+        if (pm == address(0) || pm.code.length == 0) return (false, 0);
+        (bool idOk, bytes memory idData) = pm.staticcall(abi.encodeWithSignature("nextTokenId()"));
+        if (!idOk || idData.length != 32) return (false, 0);
+        return (true, abi.decode(idData, (uint256)));
     }
     function sweepUnsoldTokens() external nonReentrant {
         _requireRunning();

@@ -87,9 +87,16 @@ export async function buildDefiSnapshot(pool: DbPool) {
     }
   }
 
-  const oracleHealthy = typeof oracle?.healthy === 'boolean' ? oracle.healthy : null;
-  const oracleRateWei = oracle?.omrPerEthWei != null && /^\d+$/.test(String(oracle.omrPerEthWei))
-    ? String(oracle.omrPerEthWei)
+  const oracleState = typeof oracle?.state === 'string' ? oracle.state : null;
+  const oracleAlert = typeof oracle?.alert === 'boolean' ? oracle.alert : null;
+  const oracleHealthy = typeof oracle?.healthy === 'boolean'
+    ? oracle.healthy
+    : oracleState === 'healthy'
+      ? true
+      : (oracleState && !['dormant', 'awaiting_pool', 'warming', 'seeding'].includes(oracleState) ? false : null);
+  const rawOraclePrice = oracle?.omrPerEthWei ?? oracle?.priceAverage;
+  const oracleRateWei = rawOraclePrice != null && /^\d+$/.test(String(rawOraclePrice)) && BigInt(String(rawOraclePrice)) > 0n
+    ? String(rawOraclePrice)
     : null;
 
   const warnings: string[] = [];
@@ -123,6 +130,8 @@ export async function buildDefiSnapshot(pool: DbPool) {
       oracle: {
         omrPerEthWei: oracleRateWei,
         healthy: oracleHealthy,
+        state: oracleState,
+        alert: oracleAlert,
       },
     },
     contracts,

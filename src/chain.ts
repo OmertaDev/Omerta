@@ -25,6 +25,29 @@ import {
 
 const uid = () => crypto.randomUUID();
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
+const CHAIN_HTTP_TIMEOUT_MS = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
+
+function fixedDecimalString(value: DomainValue, maxDecimals = 18): string {
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return trimmed;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw new GameError('amount', 'Amount must be finite.');
+  const s = n.toFixed(maxDecimals);
+  return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
+}
+
+function micros(value: DomainValue): bigint {
+  const raw = (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e9 && Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6)
+    ? value.toFixed(6)
+    : String(value ?? 0);
+  const parts = /^(\d+)(?:\.(\d*))?$/.exec(raw);
+  const fraction = (parts?.[2] || '').replace(/0+$/, '');
+  if (!parts || fraction.length > 6) throw new GameError('reserve_precision', 'Reserve queue amounts must use exact six-decimal units.');
+  return BigInt(parts[1]) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
+}
 
 // EIP-712 shape — MUST stay in exact parity with VoucherClaim.VOUCHER_TYPEHASH and its
 // domain ("OmertaVoucherClaim","1"). Field order matches the Solidity struct.
@@ -84,7 +107,7 @@ export function chainConfig() {
 export async function makeChainReader() {
   if (!process.env.CHAIN_RPC_URL || !process.env.VOUCHER_CLAIM_ADDRESS || !isAddress(process.env.VOUCHER_CLAIM_ADDRESS)) return null;
   const { createPublicClient, http } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   // WRONG-CHAIN GUARD (red-team R1): reclaim runs OUTSIDE the worker's assertChainId gate, and a voucher
   // genuinely claimed on chain X (whose Claimed event the sync couldn't record) must NEVER be refunded by
   // trusting a usedNonce()=false answer from a SAME-ADDRESS contract on a DIFFERENT chain Y (a colliding
@@ -97,10 +120,22 @@ export async function makeChainReader() {
       if (Number(process.env.CHAIN_ID) !== rpcChainId) return null;
     } catch { return null; } // can't confirm the chain → don't trust any usedNonce answer from it
   }
+  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
+  if (!Number.isSafeInteger(depth) || depth < 0) return null;
   const address = getAddress(process.env.VOUCHER_CLAIM_ADDRESS);
   const abi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view',
     inputs: [{ name: '', type: 'uint256' }], outputs: [{ name: '', type: 'bool' }] }];
-  return { usedNonce: (nonce: DomainValue) => client.readContract({ address, abi, functionName: 'usedNonce', args: [BigInt(nonce)] }) };
+  return {
+    usedNonce: (nonce: DomainValue) => client.readContract({ address, abi, functionName: 'usedNonce', args: [BigInt(nonce)] }),
+    nonceState: async (nonce: DomainValue, deadline: DomainValue) => {
+      const head = await client.getBlockNumber();
+      if (head < BigInt(depth)) return { used: false, expired: false };
+      const blockNumber = head - BigInt(depth);
+      const block = await client.getBlock({ blockNumber });
+      const used = await client.readContract({ address, abi, functionName: 'usedNonce', args: [BigInt(nonce)], blockNumber });
+      return { used, expired: block.timestamp > BigInt(deadline) };
+    },
+  };
 }
 // THE PRICE THE CHAIN WILL JUDGE THE QUOTE BY (tokenomics v2 step 4, WALL 4). `OmertaBond.bond()`
 // now refuses any quote whose claimed market price sits above its own TWAP oracle plus tolerance —
@@ -112,7 +147,7 @@ export async function makeChainReader() {
 export async function makeBondPriceReader() {
   if (!process.env.CHAIN_RPC_URL || !process.env.OMERTA_BOND_ADDRESS || !isAddress(process.env.OMERTA_BOND_ADDRESS)) return null;
   const { createPublicClient, http } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   // the wrong-chain guard, same reasoning as makeChainReader: a ceiling read off a colliding deploy
   // on another chain is worse than no ceiling, because it looks authoritative.
   if (process.env.CHAIN_ID) {
@@ -145,7 +180,7 @@ function signerAccount() {
 export async function assertChainId({ publicClient }: DomainValue = {}) {
   if ((!publicClient && !process.env.CHAIN_RPC_URL) || !process.env.CHAIN_ID) return;
   const { createPublicClient, http } = await import('viem');
-  const client = publicClient || createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = publicClient || createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   const rpcChainId = Number(await client.getChainId());
   if (Number(process.env.CHAIN_ID) !== rpcChainId)
     throw new Error(`CHAIN_ID mismatch: env CHAIN_ID=${process.env.CHAIN_ID} but the RPC reports ${rpcChainId} — refusing to sign vouchers under the wrong EIP-712 domain (they would all revert on-chain while $OMR is burned).`);
@@ -256,10 +291,14 @@ export async function requestWithdraw(pool: DbPool, accountId: DomainValue, amou
     // AUDIT (OMR lens F-1): reject any single withdrawal whose NET exceeds the on-chain per-UTC-day
     // cap — otherwise the backend burns the $OMR and signs a voucher whose `claim()` reverts "VC:
     // daily cap" on EVERY day forever, stranding the player until reclaim. DAILY_CAP_OMR is the
-    // wei-denominated env the deploy uses; unset = unlimited (contract cap 0).
+    // wei-denominated env the deploy uses; unset = unlimited (contract cap 0). Compare in exact
+    // BigInt wei so precision loss above Number.MAX_SAFE_INTEGER never passes an over-cap voucher.
     const capWei = process.env.DAILY_CAP_OMR;
-    if (capWei && Number(capWei) > 0 && net > Number(capWei) / 1e18)
-      throw new GameError('daily_cap', `A single withdrawal can't exceed the daily cap of ${Math.floor(Number(capWei) / 1e18)} $OMR — split it across days.`);
+    if (capWei && /^\d+$/.test(String(capWei).trim())) {
+      const capBig = BigInt(String(capWei).trim());
+      if (capBig > 0n && parseUnits(net.toFixed(6), 18) > capBig)
+        throw new GameError('daily_cap', `A single withdrawal can't exceed the daily cap of ${(capBig / 10n ** 18n).toString()} $OMR — split it across days.`);
+    }
 
     // debit the in-game ledger NOW so the balance can't be double-spent while queued.
     // §10.4 shape: the NET is the burn (it leaves the game on-chain); the toll is two TRANSFERS —
@@ -276,8 +315,10 @@ export async function requestWithdraw(pool: DbPool, accountId: DomainValue, amou
     await client.query('UPDATE chain_reserve SET next_nonce = next_nonce + 1 WHERE id=1');
     const deadline = Math.floor(Date.now() / 1000) + WITHDRAW_TTL_SEC;
 
-    const outstanding = await committedOutstanding(client); // committed-ever, not just unclaimed
-    const fits = outstanding + net <= Number(res.funded_omr);
+    // Exact 6-decimal BigInt solvency check (parity with drainQueue — never round float sums).
+    const committedRaw = (await client.query(
+      "SELECT COALESCE(SUM(amount),0) s FROM vouchers WHERE kind='omr' AND (status='signed' OR claimed_onchain)")).rows[0].s;
+    const fits = micros(committedRaw) + micros(net) <= micros(res.funded_omr);
     const id = uid();
     const row = { id, account_id: accountId, kind: 'omr', amount: net, gear_id: null, nonce, to_address: getAddress(to), deadline };
     let payload: DomainValue = null, status = 'queued';
@@ -419,18 +460,7 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
   try {
     await client.query('BEGIN');
     const res = (await client.query('SELECT * FROM chain_reserve WHERE id=1 FOR UPDATE')).rows[0];
-    // The queue and reserve use exact six-decimal game units. Converting two
-    // adjacent valid micro amounts through Number can make an underfunded claim
-    // look equal to its backing and sign a larger exact EIP-712 amount.
-    const micros = (value: DomainValue) => {
-      const raw = (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e9 && Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6)
-        ? value.toFixed(6)
-        : String(value ?? 0);
-      const parts = /^(\d+)(?:\.(\d*))?$/.exec(raw);
-      const fraction = (parts?.[2] || '').replace(/0+$/, '');
-      if (!parts || fraction.length > 6) throw new GameError('reserve_precision', 'Reserve queue amounts must use exact six-decimal units.');
-      return BigInt(parts[1]) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
-    };
+    // Exact 6-decimal BigInt reserve math (hoisted micros helper shared with requestWithdraw).
     const funded = micros(res.funded_omr);
     let outstanding = micros((await client.query("SELECT COALESCE(SUM(amount),0) s FROM vouchers WHERE kind='omr' AND (status='signed' OR claimed_onchain)")).rows[0].s);
     const physicalCap = maxLiveClaimWei == null ? null : BigInt(maxLiveClaimWei);
@@ -495,21 +525,38 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
   const real = !!txHash;
   const addr = getAddress(String(sender));
   const client = await pool.connect();
-  let booked = 0, accountId: DomainValue = null;
+  let booked = 0, accountId: DomainValue = null, parked = false;
   try {
     await client.query('BEGIN');
     const seen = (await client.query('SELECT id, account_id, amount, real FROM omr_deposits WHERE ref=$1', [key])).rows[0];
     if (seen) {
       await client.query('COMMIT');
-      return { recorded: false, duplicate: true, accountId: seen.account_id, amount: Number(seen.amount), real: !!seen.real };
+      return {
+        recorded: false,
+        duplicate: true,
+        parked: seen.account_id == null,
+        accountId: seen.account_id,
+        amount: Number(seen.amount),
+        real: !!seen.real,
+      };
     }
     const acct = (await client.query(
       'SELECT account_id FROM account_persistent WHERE LOWER(wallet_address)=LOWER($1) FOR UPDATE',
       [addr],
     )).rows[0];
-    if (!acct) throw new GameError('unlinked_wallet', 'Depositor wallet is not linked to an account.');
-    accountId = acct.account_id;
     booked = real ? omr : 0;
+    if (!acct) {
+      // Park deposits from unlinked wallets so SIWE walletVerify can reconcile them later
+      // without dropping real on-chain custody transfers past the watcher cursor.
+      await client.query(
+        'INSERT INTO omr_deposits (id, ref, account_id, sender_address, amount, tx_hash, real) VALUES ($1,$2,NULL,$3,$4,$5,$6)',
+        [uid(), key, addr, booked, txHash || null, real],
+      );
+      parked = true;
+      await client.query('COMMIT');
+      return { recorded: true, parked: true, accountId: null, amount: booked, real };
+    }
+    accountId = acct.account_id;
     await client.query(
       'INSERT INTO omr_deposits (id, ref, account_id, sender_address, amount, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [uid(), key, accountId, addr, booked, txHash || null, real],
@@ -522,8 +569,39 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
     await client.query('COMMIT');
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
-  if (booked > 0) await drainQueue(pool);
-  return { recorded: true, accountId, amount: booked, real };
+  if (booked > 0 && !parked) await drainQueue(pool);
+  return { recorded: true, parked: false, accountId, amount: booked, real };
+}
+
+// Reconcile any real on-chain $OMR custody deposits parked while this wallet was unlinked.
+export async function reconcileOmrDeposits(pool: DbPool, accountId: DomainValue, address: DomainValue) {
+  if (!address || !isAddress(String(address))) return { credited: 0, omr: 0 };
+  const addr = getAddress(String(address));
+  const client = await pool.connect();
+  let credited = 0, totalOmr = 0;
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId]);
+    const parkedRows = (await client.query(
+      'SELECT id, ref, amount, real FROM omr_deposits WHERE account_id IS NULL AND LOWER(sender_address)=LOWER($1) FOR UPDATE',
+      [addr],
+    )).rows;
+    for (const row of parkedRows) {
+      const amt = row.real ? Number(row.amount) : 0;
+      await client.query('UPDATE omr_deposits SET account_id=$2 WHERE id=$1', [row.id, accountId]);
+      if (amt > 0) {
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, amt]);
+        await ledger(client, { accountId, currency: 'omr', amount: amt, reason: 'omr:deposit', counterparty: row.ref });
+        await fundReserveInTx(client, amt);
+        credited++;
+        totalOmr = round6(totalOmr + amt);
+      }
+    }
+    await client.query('COMMIT');
+  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  finally { client.release(); }
+  if (totalOmr > 0) await drainQueue(pool);
+  return { credited, omr: totalOmr };
 }
 
 export async function reserveStatus(pool: DbPool) {
@@ -604,7 +682,7 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
     // contract's space reads `false` there whatever really happened on-chain (see VOUCHER_CLAIM_KINDS).
     const kindPh = VOUCHER_CLAIM_KINDS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');   // IN, never ANY — see above
     const expired = (await client.query(
-      `SELECT id, account_id, kind, amount, gear_id, nonce FROM vouchers
+      `SELECT id, account_id, kind, amount, gear_id, nonce, deadline FROM vouchers
         WHERE status='signed' AND NOT claimed_onchain AND deadline < $1 AND kind IN (${kindPh})`, [cutoff, ...VOUCHER_CLAIM_KINDS])).rows;
     // AUDIT (full-system v3, chain lens F1): a `signed` voucher exists ONLY because the chain was
     // configured enough to sign it (chainConfig + signer) — signing does NOT require CHAIN_RPC_URL,
@@ -620,10 +698,19 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
       // ask the chain first — a used nonce means this voucher WAS claimed (tokens left the tranche);
       // record the claim the watcher missed and NEVER refund it. NO reader → skip (never refund blind).
       if (!chain) { skipped++; continue; }
-      let used: DomainValue;
-      try { used = await chain.usedNonce(v.nonce); }
-      catch { continue; } // RPC hiccup — retry next tick, never refund blind
+      let used: DomainValue = false;
+      let chainExpired = true;
+      try {
+        if (typeof chain.nonceState === 'function') {
+          const st = await chain.nonceState(v.nonce, v.deadline);
+          used = !!st?.used;
+          chainExpired = !!st?.expired;
+        } else {
+          used = await chain.usedNonce(v.nonce);
+        }
+      } catch { continue; } // RPC hiccup — retry next tick, never refund blind
       if (used) { await markClaimed(pool, Number(v.nonce)); reconciled++; continue; }
+      if (!chainExpired) { skipped++; continue; } // confirmed chain block timestamp has not passed deadline yet
       await client.query('BEGIN');
       try {
         const cur = (await client.query("SELECT status, claimed_onchain FROM vouchers WHERE id=$1 FOR UPDATE", [v.id])).rows[0];
@@ -873,14 +960,26 @@ export function deedTokenId(name: DomainValue) {
 export async function makeDeedReader() {
   if (!process.env.CHAIN_RPC_URL || !process.env.STREET_DEED_ADDRESS || !isAddress(process.env.STREET_DEED_ADDRESS)) return null;
   const { createPublicClient, http } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   if (process.env.CHAIN_ID) {  // the wrong-chain guard (makeChainReader posture)
     try { if (Number(process.env.CHAIN_ID) !== Number(await client.getChainId())) return null; } catch { return null; }
   }
+  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
+  if (!Number.isSafeInteger(depth) || depth < 0) return null;
   const address = getAddress(process.env.STREET_DEED_ADDRESS);
   const abi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view',
     inputs: [{ name: '', type: 'uint256' }], outputs: [{ name: '', type: 'bool' }] }];
-  return { usedNonce: (nonce: DomainValue) => client.readContract({ address, abi, functionName: 'usedNonce', args: [BigInt(nonce)] }) };
+  return {
+    usedNonce: (nonce: DomainValue) => client.readContract({ address, abi, functionName: 'usedNonce', args: [BigInt(nonce)] }),
+    nonceState: async (nonce: DomainValue, deadline: DomainValue) => {
+      const head = await client.getBlockNumber();
+      if (head < BigInt(depth)) return { used: false, expired: false };
+      const blockNumber = head - BigInt(depth);
+      const block = await client.getBlock({ blockNumber });
+      const used = await client.readContract({ address, abi, functionName: 'usedNonce', args: [BigInt(nonce)], blockNumber });
+      return { used, expired: block.timestamp > BigInt(deadline) };
+    },
+  };
 }
 
 // EXTRACT a named street on-chain: sign a DeedVoucher, and flag the deed EXTRACTION-PENDING (state 1→2).
@@ -921,7 +1020,7 @@ export async function makeDynastyReader() {
   if (!process.env.CHAIN_RPC_URL) return null;
   const domain = dynastyChainConfig();
   const { createPublicClient, http } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   try { if (Number(await client.getChainId()) !== domain.chainId) return null; } catch { return null; }
   const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
   if (!Number.isSafeInteger(depth) || depth < 0) return null;
@@ -1098,6 +1197,7 @@ export async function markDeedExtracted(pool: DbPool, { nonce, tokenId }: Domain
     }
     if (nonce != null)
       await client.query("UPDATE vouchers SET status='claimed', claimed_onchain=true WHERE nonce=$1 AND kind='deed' AND status='signed'", [Number(nonce)]);
+    await client.query("UPDATE deed_reimports SET status='recovered' WHERE token_id=$1 AND status='superseded'", [String(tokenId)]);
     await client.query('COMMIT');
     return { extracted: !!deed };
   } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
@@ -1407,9 +1507,17 @@ export async function recoverStrandedDeed(pool: DbPool, { street, tokenId }: Dom
       'SELECT * FROM street_deeds WHERE onchain_token_id=$1 AND account_id=$2 FOR UPDATE', [token, onchainOwner])).rows[0];
     // WALL 2 — still in the on-chain state. A deed that came home (or never left) is not stranded.
     if (!deed) throw new GameError('not_stranded', 'That street is not sitting in the on-chain state — nothing to recover.');
-    // WALL 2 + 3 — a pending re-import old enough to be genuinely stuck rather than in flight
+    // WALL 2 + 3 — a pending burn old enough to be genuinely stuck (or a previously superseded burn
+    // whose earlier recovery voucher expired unused without minting on-chain).
+    const activeRec = (await client.query(
+      "SELECT id, status, claimed_onchain FROM vouchers WHERE account_id=$1 AND kind='deed' AND gear_id=$2 AND (status='signed' OR status='claimed' OR claimed_onchain) LIMIT 1",
+      [onchainOwner, token])).rows[0];
+    if (activeRec?.claimed_onchain || activeRec?.status === 'claimed')
+      throw new GameError('already_recovered', 'That street was already recovered on-chain.');
+    if (activeRec?.status === 'signed')
+      throw new GameError('pending', 'A recovery voucher is already active for that street — claim it or wait for confirmed expiry.');
     const pend = (await client.query(
-      "SELECT ref, created_at FROM deed_reimports WHERE token_id=$1 AND status='pending' ORDER BY created_at LIMIT 1", [token])).rows[0];
+      "SELECT ref, status, created_at FROM deed_reimports WHERE token_id=$1 AND status IN ('pending','superseded') ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, created_at LIMIT 1", [token])).rows[0];
     if (!pend) throw new GameError('not_burned',
       'No burn was ever recorded for that street — it may still be owned on-chain, and a voucher for a live deed cannot be claimed.');
     const waited = Date.now() - new Date(pend.created_at).getTime();
@@ -1427,7 +1535,9 @@ export async function recoverStrandedDeed(pool: DbPool, { street, tokenId }: Dom
     const id = uid();
     await client.query(`UPDATE city_home_activities SET status='closed',close_reason='ownership_changed',closed_at=now()
       WHERE home_key=$1 AND authority_token=$2 AND status='open'`, [deed.name_lc,deed.home_authority_token]);
-    await client.query('UPDATE street_deeds SET home_authority_token=$3 WHERE account_id=$1 AND onchain_token_id=$2', [onchainOwner,token,uid()]);
+    await client.query(
+      'UPDATE street_deeds SET onchain_owner=$4, home_authority_token=$3 WHERE account_id=$1 AND onchain_token_id=$2',
+      [onchainOwner, token, uid(), getAddress(to).toLowerCase()]);
     await client.query(
       'INSERT INTO vouchers (id, account_id, kind, amount, gear_id, nonce, to_address, deadline, status, signed_payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
       [id, onchainOwner, 'deed', 1, token, nonce, getAddress(to), deadline, 'signed', JSON.stringify({ voucher, signature })]);
@@ -1478,16 +1588,25 @@ export async function sweepDeedVouchers(pool: DbPool, reader = undefined) {
   const chain = reader !== undefined ? reader : await makeDeedReader();
   const cutoff = Math.floor(Date.now() / 1000) - RECLAIM_GRACE_SEC;
   const stale = (await pool.query(
-    "SELECT id, nonce, gear_id FROM vouchers WHERE kind='deed' AND status='signed' AND NOT claimed_onchain AND deadline < $1", [cutoff])).rows;
+    "SELECT id, nonce, gear_id, deadline FROM vouchers WHERE kind='deed' AND status='signed' AND NOT claimed_onchain AND deadline < $1", [cutoff])).rows;
   if (!chain && stale.length)
     console.error(`deed voucher sweep: ${stale.length} stale deed voucher(s) but no on-chain reader — skipping (never clear an inert deed blind)`);
   let cleared = 0, extracted = 0, skipped = 0;
   for (const v of stale) {
     if (!chain) { skipped++; continue; }
-    let used: DomainValue;
-    try { used = await chain.usedNonce(v.nonce); }
-    catch { continue; } // RPC hiccup — retry next tick
+    let used: DomainValue = false;
+    let chainExpired = true;
+    try {
+      if (typeof chain.nonceState === 'function') {
+        const st = await chain.nonceState(v.nonce, v.deadline);
+        used = !!st?.used;
+        chainExpired = !!st?.expired;
+      } else {
+        used = await chain.usedNonce(v.nonce);
+      }
+    } catch { continue; } // RPC hiccup — retry next tick
     if (used) { await markDeedExtracted(pool, { nonce: Number(v.nonce), tokenId: v.gear_id }); extracted++; continue; }
+    if (!chainExpired) { skipped++; continue; }
     // never claimed on-chain → the deed never left the game. Clear the inert flag (state 2→1) and expire
     // the voucher. Guard the deed is still pending under the extractor (account_id NOT onchain).
     const client = await pool.connect();
@@ -1550,11 +1669,12 @@ export async function walletVerify(pool: DbPool, accountId: DomainValue, address
     throw e;
   }
   await pool.query('DELETE FROM wallet_challenges WHERE account_id=$1', [accountId]);
-  // pay-before-link ordering: grant any fees + Store purchases this wallet made before it was attributable
+  // pay-before-link ordering: grant any fees + Store purchases + parked $OMR deposits this wallet made before it was attributable
   const { credited } = await reconcileFees(pool, accountId, addr);
   const { granted } = await reconcileStore(pool, accountId, addr);
   const { attributed } = await reconcileBonds(pool, accountId, addr); // attribute pre-link bonds (LOW-1)
-  return { ok: true, wallet: addr, verified: true, feesCredited: credited, storeGranted: granted, bondsAttributed: attributed };
+  const { credited: depositsCredited } = await reconcileOmrDeposits(pool, accountId, addr);
+  return { ok: true, wallet: addr, verified: true, feesCredited: credited, storeGranted: granted, bondsAttributed: attributed, depositsCredited };
 }
 
 // ── THE RESERVE BOND — the EIP-712 quote signer (the piece OmertaBond.bond() needs). ──
@@ -1703,8 +1823,8 @@ export async function quoteBond(pool: DbPool, accountId: DomainValue, principalE
     // the contract's `principal * priceOmrPerEth / 1e18` yields plain OMR wei (parity with bondPayout here).
     const message = {
       payer: getAddress(payer),
-      principal: parseUnits(String(eth), 18),
-      priceOmrPerEth: parseUnits(String(price), 18),
+      principal: parseUnits(fixedDecimalString(eth, 18), 18),
+      priceOmrPerEth: parseUnits(fixedDecimalString(price, 18), 18),
       discountBps: BigInt(disc),
       vestSeconds: BigInt(vestSeconds),
       nonce: BigInt(nonce),
@@ -1757,8 +1877,8 @@ export async function bondCalldata(pool: DbPool, accountId: DomainValue, nonce: 
   // rebuild the EXACT tuple the quote was signed over (deterministic re-derivation of the wei values).
   const tuple = {
     payer: getAddress(q.payer_address),
-    principal: parseUnits(String(Number(q.principal_eth)), 18),
-    priceOmrPerEth: parseUnits(String(Number(q.price)), 18),
+    principal: parseUnits(fixedDecimalString(q.principal_eth, 18), 18),
+    priceOmrPerEth: parseUnits(fixedDecimalString(q.price, 18), 18),
     discountBps: BigInt(q.discount_bps),
     vestSeconds: BigInt(q.vest_seconds),
     nonce: BigInt(q.nonce),
@@ -1816,7 +1936,7 @@ export async function onchainParams() {
   if (!any.some((a: DomainValue) => a && isAddress(a))) return { state: 'dormant' };
   try {
     const { createPublicClient, http } = await import('viem');
-    const client = createPublicClient({ transport: http(rpc) });
+    const client = createPublicClient({ transport: http(rpc, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
     // the wrong-chain guard (the bondOracleHealth posture): a reading off a colliding deploy on
     // another chain is worse than none, because it looks authoritative
     if (process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== Number(await client.getChainId())) return { state: 'dormant' };

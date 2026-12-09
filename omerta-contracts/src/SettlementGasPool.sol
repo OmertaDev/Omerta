@@ -14,6 +14,7 @@ interface ISettlementGasPoolMigrationCandidate {
     function predecessor() external view returns (address);
     function owner() external view returns (address);
     function paused() external view returns (bool);
+    function retired() external view returns (bool);
     function acceptMigration(bytes32 migrationProposalId) external payable;
 }
 
@@ -273,6 +274,7 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     function acceptMigration(bytes32 migrationProposalId) external payable {
+        if (retired) revert PoolRetired();
         if (predecessor == address(0)) revert InvalidPredecessor();
         if (msg.sender != predecessor) revert NotPredecessor();
         if (msg.value == 0) revert ZeroValue();
@@ -316,6 +318,16 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     function withdrawCredit() external nonReentrant returns (uint256 amount) {
+        return _withdrawCredit(payable(msg.sender));
+    }
+
+    /// @notice Allows smart-contract executors without receive() to withdraw their own credit safely.
+    function withdrawCreditTo(address payable recipient) external nonReentrant returns (uint256 amount) {
+        if (recipient == address(0)) revert ZeroAddress();
+        return _withdrawCredit(recipient);
+    }
+
+    function _withdrawCredit(address payable recipient) private returns (uint256 amount) {
         amount = credits[msg.sender];
         if (amount == 0) revert NoCredit();
 
@@ -323,7 +335,7 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
         totalOutstandingCredits -= amount;
         totalCreditsWithdrawn += amount;
 
-        (bool sent,) = payable(msg.sender).call{value: amount}("");
+        (bool sent,) = recipient.call{value: amount}("");
         if (!sent) revert WithdrawalFailed();
 
         emit CreditWithdrawn(msg.sender, amount, totalCreditsWithdrawn, totalOutstandingCredits, address(this).balance);
@@ -403,6 +415,11 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
         config.priorityFeeCapWei = priorityFeeCapWei;
         config.perSettlementWeiCap = perSettlementWeiCap;
         config.dataFeeWeiCap = dataFeeWeiCap;
+        // Preserve _validateDataFeeSourceConfig invariant: a zero data-fee cap clears the data-fee source.
+        if (dataFeeWeiCap == 0) {
+            config.dataFeeSource = address(0);
+            config.dataFeeSourceRuntimeCodeHash = bytes32(0);
+        }
         emit CapsReduced(
             oldConfig.priorityFeeCapWei,
             priorityFeeCapWei,
@@ -643,6 +660,7 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
 
     function _approvedDataFee() private view returns (uint256) {
         Config memory currentConfig_ = config;
+        if (currentConfig_.dataFeeWeiCap == 0) return 0;
         address source = currentConfig_.dataFeeSource;
         if (source == address(0) || source.codehash != currentConfig_.dataFeeSourceRuntimeCodeHash) return 0;
 
@@ -753,7 +771,7 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
         if (
             candidate.version() != version() || candidate.supportedChainId() != supportedChainId
                 || candidate.gameplayVault() != gameplayVault || candidate.predecessor() != address(this)
-                || candidate.owner() != owner() || !candidate.paused()
+                || candidate.owner() != owner() || !candidate.paused() || candidate.retired()
         ) revert InvalidMigrationSuccessor();
     }
 

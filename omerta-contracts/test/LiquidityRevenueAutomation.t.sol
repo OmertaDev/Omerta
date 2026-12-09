@@ -553,6 +553,14 @@ contract KeeperGasVaultTest is Test {
         if (expected == 0) {
             vm.expectRevert(KeeperGasVault.NothingToRefill.selector);
             vault.topUp(payable(address(keeper)));
+        } else if (expected < 0.04 ether) {
+            vm.prank(stranger);
+            vm.expectRevert(KeeperGasVault.NothingToRefill.selector);
+            vault.topUp(payable(address(keeper)));
+            vm.prank(address(keeper));
+            assertEq(vault.topUp(payable(address(keeper))), expected);
+            assertEq(address(keeper).balance, keeperBalance + expected);
+            assertEq(address(vault).balance, vaultBalance - expected);
         } else {
             vm.prank(stranger);
             assertEq(vault.topUp(payable(address(keeper))), expected);
@@ -710,7 +718,12 @@ contract KeeperGasHandler is Test {
         bool due = !isPaused && allowed[i] && block.timestamp >= expectedNextRefill[i];
         bool expected = due && amount > 0 && !keepers[i].rejects();
         assertEq(vault.refillAmount(address(keepers[i])), due ? amount : 0);
-        vm.prank(TRIGGER);
+        if (due && amount > 0 && amount < 0.01 ether) {
+            vm.prank(TRIGGER);
+            (bool dustOk,) = address(vault).call(abi.encodeCall(vault.topUp, (payable(address(keepers[i])))));
+            assertFalse(dustOk);
+        }
+        vm.prank(amount < 0.01 ether ? address(keepers[i]) : TRIGGER);
         (bool ok,) = address(vault).call(abi.encodeCall(vault.topUp, (payable(address(keepers[i])))));
         assertEq(ok, expected);
         if (ok) {
