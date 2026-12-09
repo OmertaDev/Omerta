@@ -167,8 +167,11 @@
     $('approval-heading').textContent = result.state === 'completed' ? 'Your action is complete' : 'Review the action result';
     $('approval-payload-label').textContent = 'Action receipt';
     $('approval-payload').open = true;
-    $('approve').hidden = result.state === 'completed';
-    if (result.state !== 'completed' && result.result) {
+    const terminal = ['completed', 'refused', 'expired', 'canceled'].includes(result.state);
+    $('approve').hidden = terminal;
+    if (terminal) {
+      $('approve').disabled = true;
+    } else if (result.result || result.state === 'executing' || retryPending) {
       preparation = result;
       $('approve').textContent = retryPending ? 'Retry approved action' : 'Check action result';
       $('approve').disabled = false;

@@ -166,7 +166,10 @@
       for (const [id, trade] of tradesOf(after)) if (number(trade.lvl) > number(oldTrades.get(id)?.lvl)) queueMilestone(`${trade.name || id} reached ${trade.rank || `level ${fmt(trade.lvl)}`}`);
       const body = result.body || {};
       if (body.graduated === true) queueMilestone('Graduated from my mentorship');
-      if (body.status === 'completed' && body.node?.status === 'completed') queueMilestone(`Closed a case: ${String(body.node.id || 'case').replace(/[_:-]+/g, ' ')}`);
+      if (body.status === 'completed' && (body.node?.status === 'completed' || body.graph?.title || Array.isArray(body.nodes))) {
+        const caseLabel = body.graph?.title || String(body.node?.id || body.graph?.id || 'case').replace(/[_:-]+/g, ' ');
+        queueMilestone(`Closed a case: ${caseLabel}`);
+      }
       if (body.crew === 'objective_claimed') queueMilestone('Collected my cut from our completed crew objective');
       render();
     }

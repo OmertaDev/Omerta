@@ -145,7 +145,7 @@
       save(v); v.pending = true; v.retry = false; inflight.add(p.id); v.message = 'Submitting the answer and executing the job…'; paint(v);
       try {
         const result = await action('POST', v.path, v.attempt.body, { idempotencyKey: v.attempt.key, isCurrent: () => getActor() === v.actor });
-        if (result.code >= 500 || result.code === 499 || result.body?.error === 'idempotency_in_progress') {
+        if (result.code >= 500 || result.code === 499 || (result.code === 409 && result.body?.error === 'in_progress') || result.body?.error === 'idempotency_in_progress') {
           v.uncertain = true; v.message = 'The response was interrupted. The job may have completed. Check task status; do not submit another job.';
         } else if (result.code < 400) {
           v.done = true; v.uncertain = false; v.attempt = null; v.message = 'Task completion recorded. Review the result and your updated board.'; save(v);

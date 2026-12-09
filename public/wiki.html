@@ -367,9 +367,9 @@
 <figure class="codex-plate" aria-label="Choose a Path illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 05</span><span>The Basics</span></figcaption></figure>
 <span class="num">Chapter 05 / The Basics</span><a class="section-link" href="#paths" aria-label="Link to Choose a Path">#</a><h2 id="paths-title">Choose a Path</h2>
 <div class="tag">paths, skills, mastery, career</div>
-<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Compare Paths</span></li><li><span class="guide-number">02</span><span>Read the tradeoffs</span></li><li><span class="guide-number">03</span><span>Choose your doctrine</span></li><li><span class="guide-number">04</span><span>Build your skills</span></li></ol></figure><p class="lead">At level 5, pay $2,500 to declare one of six Paths. Your Path changes action timers, payouts, risks, and mastery XP rates for specific trades. You can still use the rest of the city's systems.</p>
+<figure class="codex-guide"><figcaption>AT A GLANCE</figcaption><ol><li><span class="guide-number">01</span><span>Compare Paths</span></li><li><span class="guide-number">02</span><span>Read the tradeoffs</span></li><li><span class="guide-number">03</span><span>Choose your doctrine</span></li><li><span class="guide-number">04</span><span>Build your skills</span></li></ol></figure><p class="lead">At level 5, declare one of six Paths for free ($0). Your Path changes action timers, payouts, risks, and mastery XP rates for specific trades. You can still use the rest of the city's systems.</p>
       <div class="loop"><b>Five systems shape the character:</b> the three core attributes, one declared Path, a three-branch skill build, ten learn-by-doing mastery tracks, and a five-book account-level Career.</div>
-      <p>The first Path pick costs cash and starts the switch clock. A later change burns <b>150 $OMR</b> and requires <b>7 days</b> since the previous choice. Home trades learn at <b>×1.5 mastery XP</b>, rival trades at <b>×0.6</b>, and every other trade remains at ×1.0. Skills award one point per four levels; mastery is earned only by doing the relevant work; Career claims are cash-only and survive the character.</p>
+      <p>The first Path pick is free ($0) and starts the switch clock. A later change burns <b>150 $OMR</b> and requires <b>7 days</b> since the previous choice. Home trades learn at <b>×1.5 mastery XP</b>, rival trades at <b>×0.6</b>, and every other trade remains at ×1.0. Skills award one point per four levels; mastery is earned only by doing the relevant work; Career claims are cash-only and survive the character.</p>
       <p class="loop"><a href="/path?source=wiki">Compare Paths in the seven-question quiz</a>. Your result lists the Path's bonuses, penalties, home trades, and rival trades. You can then start a guest character.</p>
       <div class="diagram-series diagram-series--gameplay" aria-label="Nine-sheet code-anchored gameplay route explainer">
         <figure class="diagram-sheet diagram-sheet--wide">
@@ -2512,14 +2512,20 @@ document.getElementById('q').addEventListener('input', (e) => {
   nav.classList.toggle('searching', !!q);
   document.getElementById('clear-search').hidden = !q;
   results.innerHTML = q ? matches.map((hit) => `<a href="#${escText(hit.id)}" data-search-hit="${escText(hit.id)}"><strong>${escText(hit.title)}</strong><span class="search-hit__snippet">${searchExcerpt(hit.text, q, terms)}</span></a>`).join('') : '';
-  results.querySelectorAll('[data-search-hit]').forEach((link) => link.addEventListener('click', () => {
-    const target = document.getElementById(link.dataset.searchHit);
+  results.querySelectorAll('[data-search-hit]').forEach((link) => link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const hitId = link.dataset.searchHit;
+    const target = hitId ? document.getElementById(hitId) : null;
     e.target.value = '';
     e.target.dispatchEvent(new Event('input', { bubbles: true }));
     nav.classList.add('collapsed');
     document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
     document.getElementById('nav-toggle').textContent = 'Browse sections';
-    target?.focus({ preventScroll: true });
+    if (target) {
+      try { history.replaceState(null, '', '#' + encodeURIComponent(target.id)); } catch {}
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.focus({ preventScroll: true });
+    }
   }));
   // A search that hides everything and says nothing reads like a broken page.
   let none = document.getElementById('nohit');

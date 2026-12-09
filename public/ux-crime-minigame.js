@@ -61,6 +61,11 @@
         return await result;
       }
       board.setAttribute('aria-busy', 'false');
+      const forgiveMistakes = Math.max(0, Math.floor(Number(game.forgiveMistakes || 0)));
+      const maxMistakes = Math.max(1, Math.floor(Number(game.maxMistakes || 3)));
+      rules.textContent = forgiveMistakes > 0
+        ? `Memorize each signal, then repeat it on the pins. Your lock buffer forgives the first ${forgiveMistakes === 1 ? 'mistake' : `${forgiveMistakes} mistakes`}; each alarm beyond that cuts crime odds by 15%. ${maxMistakes} alarms fail the job.`
+        : `Memorize each signal, then repeat it on the pins. Each mistake cuts your crime odds by 15%. ${maxMistakes} alarms fail the job.`;
       quickBypass.hidden = false;
       quickBypass.onclick = () => {
         if (settled || !isCurrent()) return;
@@ -96,9 +101,11 @@
           return stage;
         }));
         alarm.replaceChildren(node('span', 'ALARM'));
-        for (let index = 0; index < game.maxMistakes; index++) alarm.append(node('i', null, index < mistakes ? 'tripped' : ''));
-        alarm.append(node('span', `${mistakes}/${game.maxMistakes} · ${100 - mistakes * 15}% of crime odds`));
-        alarm.setAttribute('aria-label', `${mistakes} of ${game.maxMistakes} alarms`);
+        for (let index = 0; index < maxMistakes; index++) alarm.append(node('i', null, index < mistakes ? 'tripped' : ''));
+        const effMistakes = Math.max(0, mistakes - forgiveMistakes);
+        const oddsPct = Math.max(0, 100 - effMistakes * 15);
+        alarm.append(node('span', `${mistakes}/${maxMistakes} · ${oddsPct}% of crime odds`));
+        alarm.setAttribute('aria-label', `${mistakes} of ${maxMistakes} alarms`);
         sequence.replaceChildren(...game.rounds[round].map((value, index) => {
           const chip = node('span', entering ? index < progress ? '✓' : '·' : symbols[value], entering && index < progress ? 'matched' : '');
           if (!entering) chip.dataset.crimeValue = String(value);
@@ -127,8 +134,8 @@
           }
         } else {
           mistakes++; progress = 0;
-          if (mistakes >= game.maxMistakes) { close({ token: game.token, moves }); return; }
-          status.textContent = `Wrong pin. Alarm ${mistakes} of ${game.maxMistakes}. Repeat this signal from the start.`;
+          if (mistakes >= maxMistakes) { close({ token: game.token, moves }); return; }
+          status.textContent = `Wrong pin. Alarm ${mistakes} of ${maxMistakes}. Repeat this signal from the start.`;
         }
         render();
         if (!entering) begin.focus();

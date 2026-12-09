@@ -111,12 +111,13 @@
         const tx=prepared.body,expected=intent.action==='approve'||intent.action==='register'?board.token:board.vault;
         if(tx.action!==intent.action||tx.chainId!==4663||lower(tx.from)!==lower(from)||lower(tx.to)!==lower(expected)
           ||tx.value!=='0x0'||!/^0x[0-9a-f]+$/i.test(tx.data||'')||!/^[0-9]+$/.test(tx.expiresAt||'')
+          ||!/^(0|[1-9]\d*)$/.test(String(tx.blockNumber??''))||!/^0x[0-9a-f]{64}$/i.test(tx.blockHash||'')
           ||BigInt(tx.expiresAt)<BigInt(Math.floor(Date.now()/1000)))fail('The staking call changed or expired. Refresh and try again.');
         if(lower(tx.data)!==intentCalldata(intent,from,board.vault))fail('The prepared transaction does not match your staking request. Refresh and try again.');
         const selected=await provider.request({method:'eth_accounts'});
         if(lower(selected?.[0])!==lower(from)||BigInt(await provider.request({method:'eth_chainId'}))!==4663n)fail('The selected wallet or chain changed. Refresh and try again.');
         const pinned=await provider.request({method:'eth_getBlockByNumber',params:['0x'+BigInt(tx.blockNumber).toString(16),false]});
-        if(lower(pinned?.hash)!==lower(tx.blockHash))fail('The chain changed. Refresh the staking call.');
+        if(!/^0x[0-9a-f]{64}$/i.test(pinned?.hash||'')||lower(pinned.hash)!==lower(tx.blockHash))fail('The chain changed. Refresh the staking call.');
         await provider.request({method:'eth_call',params:[{from,to:tx.to,data:tx.data,value:'0x0'},'latest']});
         const finalAccounts=await provider.request({method:'eth_accounts'});
         if(lower(finalAccounts?.[0])!==lower(from)||BigInt(await provider.request({method:'eth_chainId'}))!==4663n

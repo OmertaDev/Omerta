@@ -38,14 +38,18 @@ function roundsOf(nonce: DomainValue) {
   return [3, 4, 5].map((length: DomainValue) => Array.from({ length }, () => bytes[index++] % 4));
 }
 
-export function crimeChallenge(ch: CharacterRecord, crimeId: DomainValue, approach: DomainValue) {
+export function crimeChallenge(ch: CharacterRecord, crimeId: DomainValue, approach: DomainValue, opts?: DomainValue) {
   eligible(ch, crimeId);
+  const forgiveCount = typeof opts?.forgiveMistake === 'number'
+    ? Math.max(0, Math.floor(opts.forgiveMistake))
+    : (opts?.forgiveMistake ? 1 : 0);
   const payload = { version: 1, characterId: ch.id, accountId: ch.account_id, crimeId,
     approach: approachOf(approach), streetClock: streetClock(ch),
     nonce: crypto.randomBytes(16).toString('hex'), expires: Date.now() + TTL_MS };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return { minigame: { token: `${encoded}.${sign(encoded)}`, kind: KIND,
-    rounds: roundsOf(payload.nonce), pads: ['I', 'II', 'III', 'IV'], maxMistakes: MAX_MISTAKES,
+    rounds: roundsOf(payload.nonce), pads: ['I', 'II', 'III', 'IV'],
+    maxMistakes: MAX_MISTAKES + forgiveCount, forgiveMistakes: forgiveCount,
     expiresAt: new Date(payload.expires).toISOString() } };
 }
 

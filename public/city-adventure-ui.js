@@ -80,6 +80,16 @@
     if (enc.active) {
       drillBox.append(renderActiveDrill(enc.active, opts));
     } else {
+      if (opts.lastEncounter && opts.lastEncounter.status && opts.lastEncounter.status !== 'active') {
+        const doneCard = renderActiveDrill(opts.lastEncounter, opts);
+        if (typeof opts.onDismissEncounter === 'function') {
+          const foot = el('div', 'row');
+          foot.style.marginTop = '8px';
+          foot.append(btn('Dismiss outcome', opts.onBind, () => opts.onDismissEncounter()));
+          doneCard.append(foot);
+        }
+        drillBox.append(doneCard);
+      }
       const drills = list(enc.drills);
       if (!drills.length) {
         drillBox.append(el('p', 'd', 'No district tactical drills loaded yet.'));
@@ -143,13 +153,26 @@
       if (detail.projection?.nodes?.length) {
         const ul = el('ul', 'd');
         for (const n of detail.projection.nodes) {
-          ul.append(el('li', '', `${n.title} — ${n.status}`));
-          for (const act of list(n.uiActions || n.actions)) {
-            detCard.append(btn(act.label, opts.onBind, () => opts.onAction?.(act), {
-              cls: act.available ? 'prime' : '',
-              disabled: opts.pending || !act.available,
-            }));
+          const li = el('li', '');
+          li.append(el('span', '', `${n.title} — ${n.status}`));
+          const blocked = list(n.blockedBy).map((b) => (typeof b === 'string' ? b : b?.message || b?.reason || b?.code || '')).filter(Boolean);
+          if (blocked.length) {
+            const note = el('div', 'd', `Blocked: ${blocked.join(' · ')}`);
+            li.append(note);
           }
+          const nodeActions = list(n.uiActions || n.actions);
+          if (nodeActions.length) {
+            const bar = el('div', 'row');
+            bar.style.marginTop = '4px';
+            for (const act of nodeActions) {
+              bar.append(btn(act.label, opts.onBind, () => opts.onAction?.(act), {
+                cls: act.available ? 'prime' : '',
+                disabled: opts.pending || !act.available,
+              }));
+            }
+            li.append(bar);
+          }
+          ul.append(li);
         }
         detCard.append(ul);
       }

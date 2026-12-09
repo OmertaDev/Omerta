@@ -31,8 +31,10 @@
       if (!form || !field.name || !field.matches('input,select,textarea')) return;
       drafts.set(draftKey(form.dataset.coordForm, field.name), field.value);
     };
-    document.addEventListener('input', rememberDraft);
-    document.addEventListener('change', rememberDraft);
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const listenerOpts = ac ? { signal: ac.signal } : undefined;
+    document.addEventListener('input', rememberDraft, listenerOpts);
+    document.addEventListener('change', rememberDraft, listenerOpts);
     const operation = () => board?.operations?.find((o) => o.id === scope);
     const subjectBody = () => scope === 'crew' ? {} : { operationId: scope };
     const row = (title, content) => `<div class="ux-coord-block"><h4>${esc(title)}</h4>${content}</div>`;
@@ -162,12 +164,11 @@
       const target = detail.root.querySelector(id ? '.fieldwork-case' : '[data-fieldwork-view="operations"]');
       if (target) { if (!target.matches('button')) target.tabIndex = -1; target.scrollIntoView({ block: 'start', behavior: 'instant' }); target.focus({ preventScroll: true }); }
     }
-    const ac = typeof AbortController === 'function' ? new AbortController() : null;
     document.addEventListener('omerta:fieldwork-rendered', (event) => {
       reset();
       if (!account || event.detail?.characterId !== character) return;
       fieldworkView = event.detail; followIssued(fieldworkView); schedule();
-    }, ac ? { signal: ac.signal } : undefined);
+    }, listenerOpts);
     function focusPlanning(root, selector) {
       const target = root.querySelector(selector); if (!target) return;
       const disclosure = target.closest('details'); if (disclosure) disclosure.open = true;

@@ -49,7 +49,7 @@
           dialog.querySelector('[data-strategy-art-status]').textContent = '';
           paintAtmospheres();
         }
-      }).catch(() => { /* The original ambient clip remains available when the optional library cannot load. */ });
+      }).catch(() => { libraryRequest = null; /* The original ambient clip remains available when the optional library cannot load. */ });
       return libraryRequest;
     }
 

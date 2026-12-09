@@ -892,13 +892,14 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
     : null;
   const activities = (await pool.query(
     `SELECT a.id, a.home_key, a.host_account_id, a.host_character_id, a.puzzle_id, a.layout_revision, a.layout_json, a.created_at,
-            sd.name AS street_name, sd.district, hc.name AS host_name
+            sd.name AS street_name, sd.district, hc.name AS host_name,
+            EXISTS (SELECT 1 FROM city_home_activity_completions ac WHERE ac.activity_id = a.id AND ac.character_id = $3) AS solved_by_me
        FROM city_home_activities a
        JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.home_authority_token = a.authority_token AND sd.onchain_token_id IS NULL
        JOIN characters hc ON hc.id = a.host_character_id AND hc.alive
       WHERE a.status = 'open' AND (sd.district = $1 OR a.host_account_id = $2)
       ORDER BY a.created_at DESC`,
-    [ch.loc, ch.account_id],
+    [ch.loc, ch.account_id, ch.id],
   )).rows;
   const buff = (await pool.query(
     'SELECT activity_id, puzzle_id, expires_at FROM city_home_prep_buffs WHERE character_id=$1 AND expires_at > now()',
@@ -934,6 +935,7 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
       hostName: a.host_name,
       hostCharacterId: a.host_character_id,
       mine: a.host_account_id === ch.account_id,
+      solvedByMe: Boolean(a.solved_by_me),
       puzzleId: a.puzzle_id,
       clue: HOME_PUZZLE_SPECS[String(a.puzzle_id)]?.clue || 'Inspect the hosted room furnishings to answer.',
       layoutRevision: Number(a.layout_revision || 1),

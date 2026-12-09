@@ -342,6 +342,8 @@
         } else {
           const block = Number(me.jailSeconds || 0) > 0 ? 'In lockup'
             : Number(me.hospSeconds || 0) > 0 ? 'In hospital'
+            : Number(me.safeSeconds || 0) > 0 ? 'In safehouse'
+            : Number(me.witproSeconds || 0) > 0 ? 'In witness protection'
             : Number(me.cash || 0) < fee ? `Need $${count(fee)} cash`
             : Number(me.energy || 0) < energy ? `Need ${energy} energy` : '';
           primary.disabled = !!block;

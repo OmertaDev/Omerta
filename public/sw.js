@@ -5,7 +5,7 @@
    (you always get the latest client online; cached pages are only offline fallbacks). The shared stylesheet
    also follows the network so installed players receive visual fixes. Icons and art are cache-first.
    The API (/v1/*, the websocket) is NEVER cached. */
-const CACHE = 'omerta-shell-v13';
+const CACHE = 'omerta-shell-v14';
 // Never precache the private console: cache.addAll ignores its no-store response header.
 const SHELL = ['/omerta-ui.css', '/noir-ui.css', '/noir-landing.css', '/noir-shell.js', '/strategy-command.css', '/strategy-command.js', '/strategy-atmosphere.css', '/strategy-atmosphere.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 const OFFLINE_ROOT_HTML = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · OMERTÀ</title><body style="margin:0;background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center"><main style="max-width:440px"><h1 style="color:#c9a24a;margin:0 0 12px">OMERTÀ is offline</h1><p style="color:#a89e90;line-height:1.5">Your connection dropped before the live city could load. Reconnect and reload to re-enter the streets.</p><button type="button" onclick="location.reload()" style="margin-top:12px;padding:10px 18px;border:1px solid #c9a24a;background:#1a1714;color:#e9e3d6;cursor:pointer">Retry</button></main></body></html>';
@@ -36,13 +36,7 @@ self.addEventListener('fetch', (event) => {
     || url.pathname === '/genesis-snapshot-rpc.js') return;
 
   const isNav = req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html');
-  if (isNav || url.pathname === '/omerta-ui.css'
-    || /^\/retro-console\.(?:js|css)$/.test(url.pathname)
-    || /^\/noir-(?:ui|landing|shell)\.(?:js|css)$/.test(url.pathname)
-    || /^\/strategy-(?:command|atmosphere)\.(?:js|css)$/.test(url.pathname) || url.pathname === '/vendor/strategy-city-renderer.js'
-    || url.pathname === '/art/grand-strategy/scene-library.json'
-    || /^\/ux-(?:feedback|progression|social|navigation|workspace|world|investigation|coordination|feel|tools|identity|story|community|quests|clues|task-puzzles|crime-minigame)\.(?:js|css)$/.test(url.pathname)
-    || ['/player-experience.js', '/world-fieldwork.js', '/world-fieldwork.css', '/eth-staking.js', '/city-adventure-ui.js', '/city-home-ui.js'].includes(url.pathname)) {
+  if (isNav || /\.(?:js|css)$/i.test(url.pathname) || url.pathname === '/art/grand-strategy/scene-library.json') {
     // NETWORK-FIRST: a Codex visit belongs to its own URL, never the root game's offline slot.
     // Only a root navigation (including a referral query) may fall back to the canonical root shell.
     event.respondWith(

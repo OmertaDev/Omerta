@@ -402,17 +402,31 @@
       render(); explainBlockers(panel); reachAction(panel);
     }
     function render() { ensureAccount(); landing(); if (!state().me) return; syncClocks(); renderStrip(); renderDiscovery(); tickClocks(); resourceIcons(); }
-    document.addEventListener('input', (event) => { if (event.target.closest?.('#tabbodies') && safeField(event.target)) dirty.add(event.target); });
-    document.addEventListener('change', (event) => { if (event.target.closest?.('#tabbodies') && safeField(event.target)) dirty.add(event.target); });
-    document.addEventListener('keydown', (event) => {
-      if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k' || !state().me || document.querySelector('.modal-bg:not(.hidden),dialog[open]')) return;
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const sig = ac ? { signal: ac.signal } : undefined;
+    const onFieldDirty = (event) => { if (event.target.closest?.('#tabbodies') && safeField(event.target)) dirty.add(event.target); };
+    const onShortcut = (event) => {
+      if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k' || !state().me || document.querySelector('.modal-bg:not(.hidden),dialog[open],.fieldwork-confirm,[role="alertdialog"]')) return;
       event.preventDefault(); $('#btn-jump')?.click();
-    });
+    };
+    const onMediaChange = () => reachAction(activePanel());
+    document.addEventListener('input', onFieldDirty, sig);
+    document.addEventListener('change', onFieldDirty, sig);
+    document.addEventListener('keydown', onShortcut, sig);
     const media = window.matchMedia('(max-width: 760px)');
-    media.addEventListener?.('change', () => reachAction(activePanel()));
+    media.addEventListener?.('change', onMediaChange, sig);
     const clock = window.setInterval(() => { if (!document.hidden) tickClocks(); }, 1000);
     return { render, beforeRender, afterRender, observe(path) { if (path === '/v1/me') lastMe = null; }, icon,
       reloadWorkspace() { account = ''; render(); afterRender(); },
-      destroy() { window.clearInterval(clock); tipObserver?.disconnect(); if (tipFrame != null) cancelAnimationFrame(tipFrame); $('#ux-tool-discovery')?.remove(); restorePocket(); } };
+      destroy() {
+        ac?.abort();
+        if (!ac) {
+          document.removeEventListener('input', onFieldDirty);
+          document.removeEventListener('change', onFieldDirty);
+          document.removeEventListener('keydown', onShortcut);
+          media.removeEventListener?.('change', onMediaChange);
+        }
+        window.clearInterval(clock); tipObserver?.disconnect(); if (tipFrame != null) cancelAnimationFrame(tipFrame); $('#ux-tool-discovery')?.remove(); restorePocket();
+      } };
   };
 })();
