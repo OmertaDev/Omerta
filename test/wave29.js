@@ -162,7 +162,7 @@ const signup = async (name) => {
   assert.ok(defiHtml.includes('expectedCalldata(spec, submittedValue)'), '#99 defi.html validates full ABI calldata');
 
   const consSrc = fs.readFileSync('public/consigliere.js', 'utf8');
-  assert.ok(consSrc.includes("['completed', 'refused', 'expired', 'canceled'].includes(result.state)"), '#99 consigliere hides/disables approve on terminal states');
+  assert.ok(consSrc.includes("const ambiguousRefusal = result.state === 'refused'") && consSrc.includes("result.state === 'refused' && !ambiguousRefusal"), '#99 consigliere hides/disables approve on definitive refused & terminal states');
 
   const feeHtml = fs.readFileSync('public/fee-flows.html', 'utf8');
   assert.ok(feeHtml.includes('const destTotals = Object.create(null);'), '#99 fee-flows uses null-prototype destTotals');
