@@ -181,6 +181,8 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
       await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
     }
   }
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
   const existing = (await client.query('SELECT amount, expires_at, anon FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE', [targetCharacterId, kind])).rows[0];
   const live = existing && !(existing.expires_at && new Date(existing.expires_at) <= new Date());
   if (existing && !live) {
@@ -188,7 +190,6 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
     ch.cash = Number(ch.cash) + selfRefund;
   }
   const potAnon = live ? !!existing.anon : !!opts.anon;
-  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (Number(g.treasury) < amt + fee + tax) throw new GameError('treasury', `That contract takes ${usd(amt + fee + tax)} from the treasury (2% take included).`);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, amt + fee + tax]);
   if (live) {
@@ -224,6 +225,7 @@ export async function cancelFamilyContract(ch: CharacterRecord, targetCharacterI
   const gangId = h.owned.gangId;
   const k = kind || 'kill';
   if (!BKINDS.has(k)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
+  await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const pot = (await client.query('SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
   if (!pot) throw new GameError('no_contract', 'No open family contract there (a lapsed one refunds itself).');
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 FOR UPDATE', [targetCharacterId, k, gangId])).rows[0];
@@ -306,8 +308,12 @@ export async function refundPot(client: PoolClientLike, target: DomainValue, kin
       selfRefund += amt; // caller applies to the poster's in-memory cash
       await ledger(client, { characterId: f.contributor, currency: 'cash', amount: amt, reason: 'bounty:refund', counterparty: target });
     } else if (f.alive) {
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [f.contributor, amt]);
-      await ledger(client, { characterId: f.contributor, currency: 'cash', amount: amt, reason: 'bounty:refund', counterparty: target });
+      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [f.contributor, amt]);
+      if (paid.rowCount) {
+        await ledger(client, { characterId: f.contributor, currency: 'cash', amount: amt, reason: 'bounty:refund', counterparty: target });
+      } else {
+        await ledger(client, { currency: 'cash', amount: -amt, reason: 'death:bounty', counterparty: target });
+      }
     } else {
       await ledger(client, { currency: 'cash', amount: -amt, reason: 'death:bounty', counterparty: target }); // burn the dead man's stake
     }
@@ -475,9 +481,11 @@ export async function buyoutContract(ch: CharacterRecord, kind: DomainValue, cli
     if (!f.funder_gang && f.contributor !== 'HOUSE' && f.alive && f.contributor !== ch.id) {
       const share = Math.floor(profitPool * Number(f.amount) / denom);
       if (share > 0) {
-        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [f.contributor, share]);
-        await h.ledger(client, { characterId: f.contributor, currency: 'cash', amount: share, reason: 'bounty:buyout:pay', counterparty: ch.id });
-        paidProfit += share;
+        const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [f.contributor, share]);
+        if (paid.rowCount) {
+          await h.ledger(client, { characterId: f.contributor, currency: 'cash', amount: share, reason: 'bounty:buyout:pay', counterparty: ch.id });
+          paidProfit += share;
+        }
       }
     }
   }

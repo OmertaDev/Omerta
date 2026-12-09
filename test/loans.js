@@ -407,10 +407,16 @@ assert((await check('bounty escrow')).ok, 'bounty escrow reconciles after squari
 // DISTINCT reason (bounty:wanted:refund), not the plain bounty:refund that check (b) sums as treasury.
 assert((await check('gang treasuries')).ok, 'the wanted-bounty refund goes to the POOL, not a phantom treasury (§10.4 check b clean)');
 assert.equal((await meOf(welch.token)).wanted, false, 'the view shows a clean name');
-// a squared name can borrow again
+// a squared name with remaining welsher_debt must settle their shortfall before borrowing again (#51)
 const reShark = await mk('Re Shark'); await seedCh(reShark.id, 'cash=200000');
 const reOffer = (await call('POST', '/v1/loans', { token: reShark.token, body: { amount: 20000, rate: 0.1, hours: 24 } })).body.id;
-assert.equal((await call('POST', `/v1/loans/${reOffer}/take`, { token: welch.token })).code, 200, 'a squared name can take a loan again');
+assert.equal((await call('POST', `/v1/loans/${reOffer}/take`, { token: welch.token })).body.error, 'welsher', 'unpaid welsher_debt still bars borrowing after squareWanted');
+const debtRem = Number((await rawCh(welch.id)).welsher_debt || 0);
+if (debtRem > 0) {
+  await seedCh(welch.id, `cash=${debtRem}`);
+  assert.equal((await call('POST', '/v1/loans/settle-debt', { token: welch.token, body: {} })).code, 200, 'settling welsher_debt clears the shortfall');
+}
+assert.equal((await call('POST', `/v1/loans/${reOffer}/take`, { token: welch.token })).code, 200, 'a squared and settled name can take a loan again');
 
 // AUDIT: an NPC bounty hunter killing a wanted mark BURNS the HOUSE bounty (death:bounty) — §10.4 clean
 const hShark = await mk('Hunt Shark');

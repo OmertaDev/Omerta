@@ -473,17 +473,25 @@ export const postRendezvous = setRendezvous;
 // rendezvous-open boat (consent-by-listing). §10.4-neutral — the run just changes vessels; port:sale fires
 // for whoever finally collects. If the partner escrowed a handoff buyout fee, it settles immediately (3% take).
 export async function rendezvous(ch: CharacterRecord, myBoatId: DomainValue, partnerBoatId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No radio from lockup.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No radio from lockup.',
+    hosp: "You're laid up under the Doc's care — no running handoffs.",
+    safe: 'No radio handoffs from a safehouse — surface first.',
+    witpro: 'No harbor handoffs under witness protection.',
+  } });
+  if (ch.loc !== PORT.DISTRICT) {
+    throw new GameError('district', `The harbor radio works from ${districtName(PORT.DISTRICT)} — be there.`, { district: PORT.DISTRICT });
+  }
   if (String(myBoatId) === String(partnerBoatId)) throw new GameError('same', 'Pick another boat to take the load.');
   const [a, b] = [String(myBoatId), String(partnerBoatId)].sort();
-  const rows = (await client.query('SELECT * FROM boats WHERE id IN ($1,$2) FOR UPDATE', [a, b])).rows;
+  const rows = (await client.query('SELECT * FROM boats WHERE id IN ($1,$2) ORDER BY id FOR UPDATE', [a, b])).rows;
   const mine = rows.find((r: DomainValue) => r.id === String(myBoatId));
   const partner = rows.find((r: DomainValue) => r.id === String(partnerBoatId));
   if (!mine || mine.character_id !== ch.id) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(mine);
   if (mine.listed || partner?.listed) throw new GameError('listed', 'A listed boat cannot run or receive a rendezvous.');
   if (partner?.minted_onchain) throw new GameError('their_extracted', "Their boat is on-chain — she takes no cargo.");
-  if (!atSea(mine)) throw new GameError('not_out', "That boat isn't carrying a run.");
+  if (!outAtSea(mine)) throw new GameError('not_out', "That boat isn't actively out at sea — arrived cargo must be unloaded directly.");
   if (!partner) throw new GameError('no_partner', 'No such boat to hand off to.');
   if (partner.character_id === ch.id) throw new GameError('own', 'Hand off to a partner, not yourself.');
   if (!partner.rendezvous) throw new GameError('closed', "That captain isn't waiting for a handoff.");

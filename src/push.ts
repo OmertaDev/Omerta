@@ -9,11 +9,12 @@ import { uid } from './social/shared.ts';
 export function isPrivateAddr(ip: DomainValue) {
   const s = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
   if (s.includes(':')) {
-    if (s === '::1' || s === '::' || s.startsWith('fe80') || s.startsWith('fc') || s.startsWith('fd')) return true;
+    if (s === '::1' || s === '::' || /^fe[89ab][0-9a-f]:/.test(s) || /^f[cd][0-9a-f]{2}:/.test(s) || /^64:ff9b(?::[0-9a-f]{0,4})?:/.test(s) || s.startsWith('fc') || s.startsWith('fd')) return true;
     let m = s.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);   // IPv4-mapped (dotted)
     if (m) return isPrivateAddr(m[1]);
     m = s.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);   // …and hex-compressed (Node normalizes ::ffff:169.254.169.254 → ::ffff:a9fe:a9fe)
     if (m) { const hi = parseInt(m[1], 16), lo = parseInt(m[2], 16); return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
+    if (s.startsWith('::ffff:')) return true; // any unparsed IPv4-mapped prefix fails closed
     return false;
   }
   const o = s.split('.').map(Number);
@@ -97,11 +98,19 @@ export async function endpointAllowed(endpoint: DomainValue) {
   return true;
 }
 
+const MAX_PUSH_SUBS_PER_ACCOUNT = 5;
 export async function saveSubscription(pool: DbPool, accountId: DomainValue, sub: DomainValue) {
   if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
     throw new GameError('bad_sub', 'Invalid push subscription.');
   }
   if (!(await endpointAllowed(sub.endpoint))) throw new GameError('bad_sub', 'Invalid push subscription.');
+  const existing = (await pool.query(
+    'SELECT endpoint FROM push_subscriptions WHERE account_id=$1',
+    [accountId],
+  )).rows;
+  if (existing.length >= MAX_PUSH_SUBS_PER_ACCOUNT && !existing.some((r: DomainValue) => r.endpoint === sub.endpoint)) {
+    throw new GameError('max_subs', `You can keep at most ${MAX_PUSH_SUBS_PER_ACCOUNT} push devices per account.`);
+  }
   await pool.query(
     `INSERT INTO push_subscriptions (id, account_id, endpoint, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (endpoint) DO UPDATE SET account_id=$2, p256dh=$4, auth=$5`,
@@ -219,26 +228,31 @@ export function __setChannelDeliver(fn: DomainValue) { deliverChannel = fn; }   
 async function pushToAccount(pool: DbPool, accountId: DomainValue, title: DomainValue, body: DomainValue, url: DomainValue) {
   let sent = 0;
   if (configured) {
-    const subs = (await pool.query('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE account_id=$1', [accountId])).rows;
+    const subs = (await pool.query(
+      'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE account_id=$1 LIMIT $2',
+      [accountId, MAX_PUSH_SUBS_PER_ACCOUNT],
+    )).rows;
     if (subs.length) {
       const payload = JSON.stringify({ title, body, url: url || '/' });
-      for (const s of subs) {
-        if (!(await endpointAllowed(s.endpoint))) continue;
+      const results = await Promise.allSettled(subs.map(async (s: DomainValue) => {
+        if (!(await endpointAllowed(s.endpoint))) return 0;
         await deliver(pool, s, payload);
-        sent++;
-      }
+        return 1;
+      }));
+      for (const r of results) if (r.status === 'fulfilled') sent += r.value;
     }
   }
   const channels = (await pool.query(
-    'SELECT id, kind, endpoint, target FROM alert_channels WHERE account_id=$1 AND enabled',
+    'SELECT id, kind, endpoint, target FROM alert_channels WHERE account_id=$1 AND enabled LIMIT 5',
     [accountId],
   )).rows;
-  for (const ch of channels) {
-    if (ch.kind === 'discord' && (!DISCORD_WEBHOOK_RE.test(String(ch.endpoint)) || !(await endpointAllowed(ch.endpoint)))) continue;
-    if (ch.kind === 'telegram' && !String(ch.endpoint || '').startsWith('https://api.telegram.org/bot')) continue;
+  const chResults = await Promise.allSettled(channels.map(async (ch: DomainValue) => {
+    if (ch.kind === 'discord' && (!DISCORD_WEBHOOK_RE.test(String(ch.endpoint)) || !(await endpointAllowed(ch.endpoint)))) return 0;
+    if (ch.kind === 'telegram' && !String(ch.endpoint || '').startsWith('https://api.telegram.org/bot')) return 0;
     await deliverChannel(pool, ch, String(title || 'OMERTÀ'), String(body || ''));
-    sent++;
-  }
+    return 1;
+  }));
+  for (const r of chResults) if (r.status === 'fulfilled') sent += r.value;
   return sent;
 }
 

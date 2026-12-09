@@ -362,6 +362,14 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
   if (injured(of)) throw new GameError('injured_them', 'Their fighter is laid up right now.');
   if (booked(f)) throw new GameError('booked_self', 'Your fighter is already on a card.');
   if (booked(of)) throw new GameError('booked_them', 'Their fighter is already on a card.');
+  const openBout = (await client.query(
+    "SELECT a_fighter, b_fighter FROM boxing_bouts WHERE status='booked' AND (a_fighter IN ($1,$2) OR b_fighter IN ($1,$2)) LIMIT 1",
+    [f.id, of.id],
+  )).rows[0];
+  if (openBout) {
+    const mineOpen = openBout.a_fighter === f.id || openBout.b_fighter === f.id;
+    throw new GameError(mineOpen ? 'booked_self' : 'booked_them', mineOpen ? 'Your fighter is already on an unsettled card.' : 'Their fighter is already on an unsettled card.');
+  }
   requireRested(f);
   requireRested(of);
   const id = crypto.randomUUID();
@@ -410,9 +418,17 @@ async function cancelBout(client: PoolClientLike, bout: DomainValue, killerCh?: 
   for (const b of bets) {
     const amt = Number(b.amount);
     if (b.alive) {
-      if (killerCh && killerCh.id === b.bettor_char) killerCh.cash = Number(killerCh.cash) + amt; // no persistCharacter clobber
-      else await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [b.bettor_char, amt]);
-      await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: amt, reason: 'boxing:bet:refund', counterparty: bout.id });
+      if (killerCh && killerCh.id === b.bettor_char) {
+        killerCh.cash = Number(killerCh.cash) + amt; // no persistCharacter clobber
+        await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: amt, reason: 'boxing:bet:refund', counterparty: bout.id });
+      } else {
+        const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [b.bettor_char, amt]);
+        if (paid.rowCount) {
+          await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: amt, reason: 'boxing:bet:refund', counterparty: bout.id });
+        } else {
+          await ledger(client, { currency: 'cash', amount: -amt, reason: 'boxing:bet:death', counterparty: bout.id });
+        }
+      }
     } else {
       await ledger(client, { currency: 'cash', amount: -amt, reason: 'boxing:bet:death', counterparty: bout.id });
     }

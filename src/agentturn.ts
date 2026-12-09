@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PORT, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, retainerActive, skillOf, tradeRankIdx, jailed, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_PLAN_TTL_MS, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PORT, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
@@ -347,7 +347,7 @@ function kitchenPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState
       }
     }
   }
-  if (!jailed(ch) && !safeHoused(ch) && Number(ch.nerve) >= 1 && coolLeft(ch.street_action_at) <= 0) {
+  if (!jailed(ch) && !safeHoused(ch) && Number(ch.nerve) >= 1 && Number(ch.energy) >= (M4.DEAL_ENERGY || 4) && coolLeft(ch.street_action_at) <= 0) {
     const stashItem = (owned?.stash || []).find((s: DomainValue) => Number(s.qty) > 0);
     if (stashItem) {
       const drug = drugOf(stashItem.drug_id);
@@ -721,7 +721,7 @@ async function progressionActions(
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cash = Number(ch.cash || 0);
   if (jailed(ch)) {
-    if (coolLeft(ch.jail_until) >= 6 && coolLeft(ch.cellblock_until) <= 0) {
+    if (!inHole(ch) && coolLeft(ch.jail_until) >= 6 && coolLeft(ch.cellblock_until) <= 0) {
       out.push(valued({
         id: 'cellblock:work', kind: 'cellblock_work', label: 'Work a cellblock rumor & lock drill',
         method: 'POST', path: '/v1/syndicate/cellblock', body: {}, executable: true,
@@ -1140,7 +1140,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       cost: {}, reward: { cash: { gross: pending, net: pending } }, risk: { level: 'none' },
     }, { cash: pending, confidence: 1, basis: 'Exact accrued street-tax rebate from qualified recruits.' }));
   }
-  if (Number(roundsSummary.unclaimedCityIntelCount || 0) > 0 && !jailed(ch)) {
+  if (Number(roundsSummary.unclaimedCityIntelCount || 0) > 0 && !jailed(ch) && !hospitalized(ch)) {
     out.push(valued({
       id: 'syndicate:city-intel', kind: 'empire_growth', label: 'Extract City 1.5 Intel (−8 Heat + Inside Tip)',
       method: 'POST', path: '/v1/syndicate/city-intel', body: {}, executable: true,
@@ -1232,11 +1232,11 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         break;
       }
     }
-    if (Number(ch.energy) >= 8) {
+    if (Number(ch.energy) >= 10) {
       const esc = (await db.query(
         `SELECT cc.convoy_id, cc.escort_reward, cv.destination
            FROM convoy_contracts cc
-           JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit'
+           JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit' AND cv.arrives_at > now()
           WHERE cv.origin = $1 AND cc.escort_reward > 0 AND cc.escort_id IS NULL AND cc.shipper_id <> $2
           ORDER BY cc.escort_reward DESC LIMIT 1`,
         [ch.loc, ch.id],
@@ -1246,7 +1246,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         out.push(valued({
           id: `convoy:escort:${esc.convoy_id}`, kind: 'empire_growth', label: `Ride escort on convoy to ${esc.destination} (+$${net})`,
           method: 'POST', path: `/v1/convoy/${esc.convoy_id}/escort`, body: {}, executable: true,
-          cost: { energy: 8 }, reward: { cash: { gross: Number(esc.escort_reward), net } }, risk: { level: 'low' },
+          cost: { energy: 10 }, reward: { cash: { gross: Number(esc.escort_reward), net } }, risk: { level: 'low' },
         }, { cash: net, respect: 1.5, confidence: 0.95, basis: 'Claims an escrowed outrider escort bounty on a departing convoy in your district.' }));
       }
     }

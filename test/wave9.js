@@ -483,7 +483,11 @@ try {
     const actId = hostHome.json.activityId || hostHome.json.activity?.id || hostHome.json.id;
     assert.ok(actId, 'Hosted room puzzle returned activity id');
 
-    const solveHome = await req('POST', `/v1/city/home/activities/${actId}/solve`, ally.token, { answer: 'confirmed' });
+    const invHome = await req('POST', '/v1/city/home/invitations', don.token, { guestCharacterId: ally.character.id });
+    assert.equal(invHome.status, 200, JSON.stringify(invHome.json));
+    const accHome = await req('POST', `/v1/city/home/invitations/${invHome.json.id}/respond`, ally.token, { accept: true });
+    assert.equal(accHome.status, 200, JSON.stringify(accHome.json));
+    const solveHome = await req('POST', `/v1/city/home/activities/${actId}/solve`, ally.token, { answer: 'cipher_desk' });
     assert.equal(solveHome.status, 200, JSON.stringify(solveHome.json));
     const allyHome = await req('GET', '/v1/city/home/interior', ally.token);
     assert.equal(allyHome.status, 200);

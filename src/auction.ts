@@ -57,6 +57,11 @@ export async function bidAuction(ch: CharacterRecord, lotId: DomainValue, amount
   if (!lot) throw new GameError('lot', "That lot isn't on this week's block.");
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Name a real number.');
+  await client.query(
+    `INSERT INTO auctions (lot_id, week, archetype, current_bid, bidder)
+     VALUES ($1,$2,$3,0,NULL) ON CONFLICT (lot_id) DO NOTHING`,
+    [lotId, week, lot.archetype],
+  );
   const row = (await client.query('SELECT * FROM auctions WHERE lot_id=$1 FOR UPDATE', [lotId])).rows[0];
   if (row && row.status !== 'live') throw new GameError('closed', 'That lot already went under the hammer.');
   const curBid = row ? Number(row.current_bid) : 0;
@@ -75,12 +80,41 @@ export async function bidAuction(ch: CharacterRecord, lotId: DomainValue, amount
     }
     await ledger(client, { accountId: curBidder, currency: 'omr', amount: curBid, reason: 'auction:refund' });
   }
-  if (row) await client.query('UPDATE auctions SET current_bid=$2, bidder=$3 WHERE lot_id=$1', [lotId, amt, ch.account_id]);
-  else await client.query('INSERT INTO auctions (lot_id, week, archetype, current_bid, bidder) VALUES ($1,$2,$3,$4,$5)',
-    [lotId, week, lot.archetype, amt, ch.account_id]);
+  await client.query('UPDATE auctions SET current_bid=$2, bidder=$3 WHERE lot_id=$1', [lotId, amt, ch.account_id]);
   await h.track(client, ch.account_id, 'auction_bid', { lot: lotId, amt });
   return { ok: true, lot: lotId, name: lot.name, bid: amt,
     minNext: Math.ceil(amt * (1 + AUCTION.MIN_RAISE_BPS / 10000)), youLead: true };
+}
+
+export async function refundOpenAuctionBidsAtDeath(client: PoolClientLike, accountId: DomainValue, acct: DomainValue) {
+  const liveAucs = (await client.query(
+    "SELECT lot_id, current_bid FROM auctions WHERE status='live' AND bidder=$1 AND current_bid > 0 ORDER BY lot_id FOR UPDATE",
+    [accountId],
+  )).rows;
+  let refunded = 0;
+  for (const a of liveAucs) {
+    const bid = Number(a.current_bid || 0);
+    await client.query('UPDATE auctions SET current_bid=0, bidder=NULL WHERE lot_id=$1', [a.lot_id]);
+    if (bid > 0) {
+      acct.omr = Number(acct.omr) + bid;
+      refunded += bid;
+      await ledger(client, { accountId, currency: 'omr', amount: bid, reason: 'auction:refund' });
+    }
+  }
+  const liveCons = (await client.query(
+    "SELECT id, current_bid FROM auction_consignments WHERE status='live' AND bidder=$1 AND current_bid > 0 ORDER BY id FOR UPDATE",
+    [accountId],
+  )).rows;
+  for (const c of liveCons) {
+    const bid = Number(c.current_bid || 0);
+    await client.query('UPDATE auction_consignments SET current_bid=0, bidder=NULL WHERE id=$1', [c.id]);
+    if (bid > 0) {
+      acct.omr = Number(acct.omr) + bid;
+      refunded += bid;
+      await ledger(client, { accountId, currency: 'omr', amount: bid, reason: 'auction:refund' });
+    }
+  }
+  return refunded;
 }
 
 export async function sweepAuctions(pool: DbPool) {
@@ -282,7 +316,7 @@ export async function sweepConsignments(pool: DbPool) {
             if (take > 0) await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -take, reason: 'auction:take' });
             await client.query('DELETE FROM account_gear WHERE account_id=$1 AND gear_id=$2', [row.seller_account, row.gear_id]);
             await client.query('INSERT INTO account_gear (account_id, gear_id, listed) VALUES ($1, $2, false)', [row.bidder, row.gear_id]);
-            await bumpPrestige(client, row.bidder, bid);
+            if (take > 0) await bumpPrestige(client, row.bidder, take);
             const bc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
             if (bc) await notify(client, bc.id, 'consign_won', { name: row.name, gearId: row.gear_id, serial: row.serial, price: bid });
             const sc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.seller_account])).rows[0];
@@ -298,7 +332,7 @@ export async function sweepConsignments(pool: DbPool) {
           if (take > 0) await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -take, reason: 'auction:take' });
           await client.query('UPDATE auction_wins SET account_id=$1, listed=false WHERE lot_id=$2 AND account_id=$3',
             [row.bidder, row.trophy_lot_id, row.seller_account]);
-          await bumpPrestige(client, row.bidder, bid); // the buyer sank the winning bid (Collector legend)
+          if (take > 0) await bumpPrestige(client, row.bidder, take); // credit only the actually burned house take (blocks 20x wash-trading)
           const bc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
           if (bc) await notify(client, bc.id, 'consign_won', { name: row.name, serial: row.serial, price: bid });
           const sc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.seller_account])).rows[0];

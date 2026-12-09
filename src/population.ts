@@ -182,10 +182,22 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
   const myFrontIds = (await client.query('SELECT id FROM businesses WHERE character_id=$1', [charId])).rows.map((b: DomainValue) => String(b.id));
   for (const fid of myFrontIds) {
     const targetedSabs = (await client.query(
-      "SELECT id, reward, poster_character FROM sabotage_contracts WHERE target_kind='front' AND target_id=$1 AND status='open' FOR UPDATE",
+      "SELECT id, reward, poster_character, poster_gang FROM sabotage_contracts WHERE target_kind='front' AND target_id=$1 AND status='open' FOR UPDATE",
       [fid],
     )).rows;
     for (const ts of targetedSabs) {
+      if (ts.poster_gang) {
+        const gRow = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [ts.poster_gang])).rows[0];
+        if (gRow) {
+          const rew = Math.max(0, Math.floor(Number(ts.reward || 0)));
+          await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [ts.id]);
+          if (rew > 0) {
+            await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [gRow.id, rew]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: rew, reason: 'sabotage:gang:refund', counterparty: ts.id });
+          }
+          continue;
+        }
+      }
       const posterRow = ts.poster_character
         ? (await client.query('SELECT alive, is_npc FROM characters WHERE id=$1', [ts.poster_character])).rows[0]
         : null;
@@ -770,10 +782,13 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
           AND COALESCE(l.collateral_omr, 0) = 0
           AND l.offered_to IS NULL
           AND l.principal <= 25000
+          AND l.rate <= 0.15
+          AND l.hours >= 12
           AND l.lender_character <> $1
+          AND (SELECT COUNT(*) FROM loans l2 WHERE l2.lender_character = l.lender_character AND l2.status IN ('active','repaid') AND l2.offered_at > now() - interval '24 hours') < 2
         ORDER BY l.rate ASC, l.id ASC
         LIMIT 1
-        FOR UPDATE`,
+        FOR UPDATE OF l SKIP LOCKED`,
       [r.id],
     )).rows[0];
     if (openPlayerLoan) {
@@ -793,7 +808,7 @@ export async function residentAct(client: PoolClientLike, r: DomainValue) {
         );
         await notify(client, openPlayerLoan.lender_character, 'loan_taken', {
           by: 'a local operator', principal, collateral: false, pledgedOmr: 0,
-        }).catch(() => {});
+        });
         return 'borrowed';
       }
     }

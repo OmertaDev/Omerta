@@ -311,7 +311,8 @@ async function collectLedgerChecks(pool: DomainValue) {
   const npcCarGrants = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='grant'");
   const npcCarRetires = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='retire'");
   const salvageCarSinks = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='worldgraph:salvage' AND outcome='salvage'");
-  push('car conservation', carsHeld, boosts + npcCarGrants - melts - fences - deathCars - npcCarRetires - salvageCarSinks, 0, { salvageCarSinks });
+  const reimportedCars = await one(pool, "SELECT COUNT(*) s FROM nft_reimports WHERE kind='car' AND status='applied'");
+  push('car conservation', carsHeld, boosts + npcCarGrants + reimportedCars - melts - fences - deathCars - npcCarRetires - salvageCarSinks, 0, { salvageCarSinks, reimportedCars });
 
   for (const cur of ['cb', 'ammo']) {
     const held = await one(pool, `SELECT COALESCE(SUM(${cur}),0) s FROM characters`);
@@ -574,7 +575,33 @@ async function collectLedgerChecks(pool: DomainValue) {
   push('agent retainer escrow', openRetainerEscrow, retainerPosted - retainerPaid - retainerCancelled - retainerDeath, 0);
 
   const negativeStacks = await one(pool, 'SELECT COUNT(*) s FROM item_stacks WHERE quantity < 0');
-  push('world graph stack conservation', negativeStacks, 0, 0);
+  const stackRows = (await pool.query('SELECT owner_scope, owner_id, template_id, quality, quantity FROM item_stacks')).rows;
+  const stackEventRows = (await pool.query(
+    `SELECT COALESCE(to_owner_scope, from_owner_scope) AS owner_scope,
+            COALESCE(to_owner_id, from_owner_id) AS owner_id,
+            template_id, quality, quantity_delta, quantity_before, quantity_after, sequence
+       FROM item_events
+      WHERE event_kind IN ('stack_granted', 'stack_consumed')
+      ORDER BY sequence ASC`,
+  )).rows;
+  const stackKey = (r: DomainValue) => `${r.owner_scope}|${r.owner_id}|${r.template_id}|${r.quality || 'standard'}`;
+  const eventSummary = new Map<string, { firstBefore: number; netDelta: number; lastAfter: number }>();
+  for (const ev of stackEventRows) {
+    const k = stackKey(ev);
+    const cur = eventSummary.get(k);
+    const delta = Number(ev.quantity_delta || 0);
+    const after = Number(ev.quantity_after || 0);
+    if (!cur) eventSummary.set(k, { firstBefore: Number(ev.quantity_before || 0), netDelta: delta, lastAfter: after });
+    else { cur.netDelta += delta; cur.lastAfter = after; }
+  }
+  const stackMap = new Map<string, number>();
+  for (const s of stackRows) stackMap.set(stackKey(s), Number(s.quantity || 0));
+  let stackEventMismatches = 0;
+  for (const [k, ev] of eventSummary.entries()) {
+    const held = stackMap.get(k) ?? 0;
+    if (held !== ev.lastAfter || (ev.firstBefore === 0 && held !== ev.netDelta)) stackEventMismatches++;
+  }
+  push('world graph stack conservation', negativeStacks + stackEventMismatches, 0, 0, { negativeStacks, stackEventMismatches });
 
   const unknownSet = new Set<string>();
   for (const [cur, prefixes] of Object.entries(KNOWN_REASONS)) {

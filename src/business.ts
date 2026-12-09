@@ -591,6 +591,10 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     throw new GameError('rookie', 'Nothing worth taking off a corner kid — pick a made mark.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
+  if (isCold(r)) throw new GameError('cold', 'That front is cold — unpaid upkeep shut the register down.');
+  if (decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD) {
+    throw new GameError('feds_watching', 'The Bureau is parked outside that front — too hot to shake down.');
+  }
   const frontDist = r.district || victim.loc || ch.loc;
   const visitCool = coolLeft(new Date(r.shakedown_at).getTime() + CONSTANTS.SHAKEDOWN_CD_MS);
   if (visitCool)
@@ -626,7 +630,11 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
 
   if (atk > def) {
     const effRate = rob && revenge ? rate * RIVALS.REVENGE_CUT_MULT : rate;
-    const pending = npcPendingScale(victim.is_npc, accrued(r, levelOf(Number(victim.respect || 0))));
+    const ownerLvl = levelOf(Number(victim.respect || 0));
+    const grossPending = npcPendingScale(victim.is_npc, accrued(r, ownerLvl));
+    const vFronts = h.victimOwned?.businesses?.length ? h.victimOwned.businesses : [r];
+    const unpaidUpkeep = npcPendingScale(victim.is_npc, upkeepOwed(r, rowPadCount(r, vFronts), Date.now(), ownerLvl));
+    const pending = Math.max(0, grossPending - unpaidUpkeep);
     const cut = Math.floor(pending * effRate);
     const elapsed = Math.min(Date.now() - new Date(r.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
     await client.query('UPDATE businesses SET last_collect_at=$2 WHERE id=$1',

@@ -82,19 +82,28 @@ try {
         };
       },
     };
+    let releaseHung = null;
     await assert.rejects(
-      withWorkerJobLease(mockPool, 'hung-job', ({ signal }) => new Promise((_resolve) => {
+      withWorkerJobLease(mockPool, 'hung-job', ({ signal }) => new Promise((resolve) => {
+        releaseHung = resolve;
         signal?.addEventListener('abort', () => { aborted = true; });
       }), { forceAdvisory: true, timeoutMs: 40 }),
       /timed out after 40ms/,
     );
     assert.equal(aborted, true, 'timeout fires AbortSignal for cooperative job cancellation');
-    assert.equal(discarded, true, 'timeout discards lockConn so Postgres drops advisory lock');
+    const overlapBlocked = await withWorkerJobLease(mockPool, 'hung-job', async () => 'overlapped', {
+      forceAdvisory: true,
+      onLocked: 'still-locked',
+    });
+    assert.equal(overlapBlocked, 'still-locked', 'lease stays held while timed-out work is still in flight (#93)');
+    releaseHung();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(discarded, true, 'once timed-out work settles, lockConn is discarded so Postgres drops advisory lock');
     const nextRun = await withWorkerJobLease(mockPool, 'hung-job', async () => 'recovered', {
       forceAdvisory: true,
       onLocked: 'still-locked',
     });
-    assert.equal(nextRun, 'recovered', 'timed-out job clears in-memory lease so subsequent ticks recover');
+    assert.equal(nextRun, 'recovered', 'after timed-out work settles, lease clears cleanly for subsequent ticks');
   }
 
   // ── 2. #73 concession:refund excludes winning bidder of closed unsettled auction ────────

@@ -76,12 +76,21 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
   const tier = Number(s.tier);
   if (tier >= SOV.TIERS.length) throw new GameError('maxed', 'The citadel is as tall as walls go.');
   const cost = SOV.TIERS[tier].cost;
-  if (Number(g.treasury) < cost) throw new GameError('treasury', `${art(SOV.TIERS[tier].name, 'A')} takes ${usd(cost)} from the treasury.`);
-  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, cost]);
-  await client.query('UPDATE sov_structures SET tier=$2 WHERE district_id=$1', [districtId, tier + 1]);
+  const mult = await overextMult(client, g.id);
+  const oldUpkeep = upkeepOwed(s, mult);
+  const oldIncome = incomeOwed(s);
+  const treasuryAfterSettle = Number(g.treasury) + oldIncome - oldUpkeep;
+  if (treasuryAfterSettle < cost) {
+    throw new GameError('treasury', `${art(SOV.TIERS[tier].name, 'A')} takes ${usd(cost)} from the treasury (after settling ${usd(oldUpkeep)} upkeep).`);
+  }
+  const nextTreasury = treasuryAfterSettle - cost;
+  await client.query('UPDATE gangs SET treasury=$2 WHERE id=$1', [g.id, nextTreasury]);
+  await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), upkeep_at=now() WHERE district_id=$1', [districtId, tier + 1]);
+  if (oldIncome > 0) await h.ledger(client, { currency: 'cash', amount: oldIncome, reason: 'sov:income', counterparty: g.id });
+  if (oldUpkeep > 0) await h.ledger(client, { currency: 'cash', amount: -oldUpkeep, reason: 'sov:upkeep', counterparty: g.id });
   await h.ledger(client, { currency: 'cash', amount: -cost, reason: 'sov:upgrade', counterparty: g.id });
-  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - cost;
-  return { ok: true, district: districtId, tier: tier + 1, name: SOV.TIERS[tier].name, cost };
+  if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
+  return { ok: true, district: districtId, tier: tier + 1, name: SOV.TIERS[tier].name, cost, settledIncome: oldIncome, settledUpkeep: oldUpkeep };
 }
 
 export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -170,7 +179,9 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     if (tier <= 1) {
       await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);
       await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
-    } else await client.query('UPDATE sov_structures SET tier=$2 WHERE district_id=$1', [districtId, tier - 1]);
+    } else {
+      await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), upkeep_at=now() WHERE district_id=$1', [districtId, tier - 1]);
+    }
     if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5);
     bus.emit('streets', { type: 'sov_breached', gang: g.name, district: districtId, razed: tier <= 1 });
     return { ok: true, win: true, district: districtId, razed: tier <= 1, newTier: tier - 1,

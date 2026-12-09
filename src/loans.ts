@@ -191,7 +191,7 @@ export function loanAvailability(ch: CharacterRecord, acct: DomainValue = {}, ow
 
 export async function takeHouseLoan(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No taking a loan from lockup.');
-  if (ch.welsher) throw new GameError('welsher', 'The house knows your name. Nobody lends to a welsher — square up first.');
+  if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'The house knows your name. Nobody lends to a welsher — square up first.');
   const lvl = levelOf(Number(ch.respect));
   if (lvl < LOAN.HOUSE_MIN_LVL) throw new GameError('level', `The window opens at level ${LOAN.HOUSE_MIN_LVL}.`);
   const amt = Math.floor(Number(amount) || 0);
@@ -306,7 +306,7 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
 export async function requestCollateralLoan(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No posting loan requests from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'No pledging collateral from a safehouse — come out first.');
-  if (ch.welsher) throw new GameError('welsher', 'Nobody funds a welsher — square your name first.');
+  if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody funds a welsher — square your name first.');
   const principal = Math.floor(Number(body?.principal ?? body?.amount) || 0);
   const rawRate = body?.rate != null ? Number(body.rate) : (Number(body?.maxVigBps) || 0) / 10000;
   const maxVigBps = Math.round(rawRate * 10000);
@@ -453,7 +453,7 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
   if (!loan || loan.status !== 'open') throw new GameError('gone', 'That offer is off the table.');
   if (loan.lender_character === ch.id) throw new GameError('own', "You can't take your own money.");
   if (loan.offered_to && loan.offered_to !== ch.id) throw new GameError('directed', 'That offer is spoken for — it names another borrower.');
-  if (ch.welsher) throw new GameError('welsher', 'Nobody lends to a welsher. Square your name first.');
+  if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody lends to a welsher. Square your name first.');
   const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0].n);
   if (active >= LOAN.MAX_ACTIVE) throw new GameError('maxed', 'Clear the debt you have before taking another.');
   let pledgedCar: DomainValue = null;
@@ -507,7 +507,9 @@ export async function repayLoan(ch: CharacterRecord, lender: DomainValue, loanId
   if (loan.lender_character !== lender.id) throw new GameError('mismatch', 'The book doesn’t match.');
   const owed = loanOwed(loan.principal, loan.rate);
   if (Number(ch.cash) < owed) throw new GameError('cash', `Squaring it takes ${usd(owed)} in pocket.`);
-  const vig = loanVig(owed), toLender = owed - vig;
+  const baseVig = loanVig(owed);
+  const vig = loan.inherited ? baseVig + Math.floor((owed - baseVig) * 0.75) : baseVig;
+  const toLender = owed - vig;
   ch.cash = Number(ch.cash) - owed;
   await bumpHonor(client, ch, HONOR.REPAY); // #1: a squared debt is the everyday honorable deed
   lender.cash = Number(lender.cash) + toLender;
@@ -544,7 +546,9 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   const collected = Math.min(owed, pocket + inTransit);
   const fromPocket = Math.min(collected, pocket);
   const fromTransit = collected - fromPocket;
-  const vig = loanVig(collected), toLender = collected - vig;
+  const baseVig = loanVig(collected);
+  const vig = loan.inherited ? baseVig + Math.floor((collected - baseVig) * 0.75) : baseVig;
+  const toLender = collected - vig;
   borrower.hosp_until = new Date(Date.now() + LOAN.COLLECT_HOSP_MS); // the leg-breaking
   borrower.welsher = true;                                          // marked — can't borrow again
   await bumpHonor(client, borrower, HONOR.WELSH); // #1: a broken word stains the name (direct SQL — honor isn't positional)
@@ -633,12 +637,17 @@ export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId:
   if (loan.lender_character !== seller.id) throw new GameError('mismatch', 'The book doesn’t match.');
   if (loan.lender_character === ch.id) throw new GameError('own', 'You already hold that paper.');
   if (loan.borrower_character === ch.id) throw new GameError('own_debt', 'You can’t buy the paper on your own debt.');
+  if (loan.due_at && new Date(loan.due_at).getTime() <= Date.now()) {
+    throw new GameError('overdue', 'Overdue paper cannot be sold on the secondary book.');
+  }
   const price = Math.floor(Number(loan.for_sale));
   if (Number(ch.cash) < price) throw new GameError('cash', `That paper costs ${usd(price)}.`);
-  const take = paperTake(price), toSeller = price - take;
+  const baseTake = paperTake(price);
+  const take = loan.inherited ? baseTake + Math.floor((price - baseTake) * 0.75) : baseTake;
+  const toSeller = price - take;
   ch.cash = Number(ch.cash) - price;
   seller.cash = Number(seller.cash) + toSeller;
-  await client.query('UPDATE loans SET lender_character=$2, for_sale=NULL WHERE id=$1', [loanId, ch.id]);
+  await client.query('UPDATE loans SET lender_character=$2, for_sale=NULL, inherited=false WHERE id=$1', [loanId, ch.id]);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]); // the house take → the buyback pool
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'loan:paper', counterparty: seller.id });
   await h.ledger(client, { characterId: seller.id, currency: 'cash', amount: toSeller, reason: 'loan:paper', counterparty: ch.id });
@@ -698,17 +707,22 @@ async function distributeWelsherPayment(
     if (lender) {
       const vig = Math.floor(amt * LOAN.VIG_BPS / 10000);
       const toLender = amt - vig;
-      totalToLender += toLender;
-      totalVig += vig;
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [lender.id, toLender]);
-      await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish', counterparty: lender.id });
-      await ledgerFn(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
-      await payVig(client, ledgerFn, vig);
-      if (notifyFn) await notifyFn(client, lender.id, 'loan_garnished', { from: ch.name, paid: toLender, remaining: remainingAfter });
-    } else {
-      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [amt]);
-      await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish' });
+      const paidLender = await client.query(
+        'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
+        [lender.id, toLender],
+      );
+      if (paidLender.rowCount) {
+        totalToLender += toLender;
+        totalVig += vig;
+        await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish', counterparty: lender.id });
+        await ledgerFn(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
+        await payVig(client, ledgerFn, vig);
+        if (notifyFn) await notifyFn(client, lender.id, 'loan_garnished', { from: ch.name, paid: toLender, remaining: remainingAfter });
+        return;
+      }
     }
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [amt]);
+    await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish' });
   };
   let runningRemaining = Math.max(0, Math.floor(Number(ch.welsher_debt || 0)));
   if (rows.length) {
@@ -810,23 +824,23 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
   let inherited = 0;
   let repossessedCars = 0;
   for (const l of active) {
-    if (l.lender_character === victimId && l.borrower_character) {
-      if (heirId) {
-        await client.query('UPDATE loans SET lender_character=$2 WHERE id=$1', [l.id, heirId]);
-        await h.notify(client, l.borrower_character, 'loan_inherited', { reason: 'lender_dead' });
-        inherited++;
-      } else {
-        if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
-        const pomr = Math.floor(Number(l.collateral_omr) || 0);
-        if (pomr > 0) {
-          const bAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.borrower_character])).rows[0];
-          if (bAcct) {
-            await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
-            await h.ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: victimId });
-          }
+    if (l.lender_character === victimId && l.borrower_character && heirId) {
+      // Wave 28 #47: Debt survives lender death (preventing borrower assassination wipes),
+      // but is tagged inherited=true so 75% of realized cash proceeds are taxed on settlement/sale.
+      await client.query('UPDATE loans SET lender_character=$2, for_sale=NULL, inherited=true WHERE id=$1', [l.id, heirId]);
+      inherited++;
+      await h.notify(client, l.borrower_character, 'loan_inherited', { loanId: l.id });
+    } else if (l.lender_character === victimId && l.borrower_character) {
+      if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
+      const pomr = Math.floor(Number(l.collateral_omr) || 0);
+      if (pomr > 0) {
+        const bAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.borrower_character])).rows[0];
+        if (bAcct) {
+          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
+          await h.ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: victimId });
         }
-        await h.notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_dead' });
       }
+      await h.notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_dead' });
     } else if (l.borrower_character === victimId) {
       let carRepossessed = false;
       if (l.collateral_car && l.lender_character && l.lender_character !== 'HOUSE') {

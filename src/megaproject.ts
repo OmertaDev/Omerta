@@ -18,7 +18,8 @@ async function lockProject(client: PoolClientLike) {
   const mon = megaMonumentAt(seq);
   if (!mon) throw new GameError('skyline_complete', 'The skyline is finished — the city rests. For now.');
   const id = `${mon.id}:${seq}`;
-  await client.query('INSERT INTO megaprojects (id, monument, seq, target) VALUES ($1,$2,$3,$4)',
+  await client.query(
+    'INSERT INTO megaprojects (id, monument, seq, target) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING',
     [id, mon.id, seq, mon.target]);
   return (await client.query('SELECT * FROM megaprojects WHERE id=$1 FOR UPDATE', [id])).rows[0];
 }
@@ -49,7 +50,18 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
   if (after >= Number(p.target)) {
     completed = true;
     eraUntil = new Date(Date.now() + 14 * 86400 * 1000);
-    leadGang = gangId || null;
+    const topGangRow = (await client.query(
+      `SELECT gm.gang_id
+         FROM megaproject_contributions mc
+         JOIN characters c ON c.account_id = mc.account_id AND c.alive
+         JOIN gang_members gm ON gm.character_id = c.id
+        WHERE mc.project_id = $1
+        GROUP BY gm.gang_id
+        ORDER BY SUM(mc.contributed) DESC, gm.gang_id ASC
+        LIMIT 1`,
+      [p.id],
+    )).rows[0];
+    leadGang = topGangRow?.gang_id || gangId || null;
     await client.query(
       `UPDATE megaprojects SET status='complete', completed_at=now(), era_until=$2, lead_gang=$3 WHERE id=$1`,
       [p.id, eraUntil, leadGang],
@@ -76,6 +88,8 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
     throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+  const gangId = h.owned.gangId || h.owned.gang?.id || null;
+  if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
   const give = Math.min(amt, Math.ceil(need));
@@ -83,7 +97,7 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   ch.cash = Number(ch.cash) - give;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'cash', value: give });
-  return credit(client, ch, p, give, h.owned.gangId || h.owned.gang?.id || null);
+  return credit(client, ch, p, give, gangId);
 }
 
 export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -119,6 +133,8 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
   const have = h.owned.cargo[goodId] || 0;
   let n = Math.min(n0, have);
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
+  const gangId = h.owned.gangId || h.owned.gang?.id || null;
+  if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
   n = Math.min(n, Math.max(1, Math.ceil(need / g.base))); // the fewest units that cover the wall
@@ -130,7 +146,7 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
   await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, goodId]);
   if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, goodId, left]);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'goods', good: goodId, qty: n, value });
-  return { ...(await credit(client, ch, p, value, h.owned.gangId || h.owned.gang?.id || null)), qty: n, unit: g.base, good: goodId };
+  return { ...(await credit(client, ch, p, value, gangId)), qty: n, unit: g.base, good: goodId };
 }
 
 export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -138,13 +154,15 @@ export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: 
   const amt = round6(Number(amount));
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_OMR)
     throw new GameError('amount', `The smallest $OMR brick is ${MEGAPROJECT.MIN_OMR}.`);
+  const gangId = h.owned.gangId || h.owned.gang?.id || null;
+  if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
   const give = Math.min(amt, round6(Math.ceil(need) / MEGAPROJECT.OMR_RATE)); // clamp at the rate
   await spendOmr(client, h, give, 'megaproject:omr'); // the audited burn primitive (balance-gated)
   const value = Math.min(round6(give * MEGAPROJECT.OMR_RATE), Math.ceil(need));
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'omr', omr: give, value });
-  return { ...(await credit(client, ch, p, value, h.owned.gangId || h.owned.gang?.id || null)), omr: give };
+  return { ...(await credit(client, ch, p, value, gangId)), omr: give };
 }
 
 export async function activeMonumentEras(db: Queryable) {

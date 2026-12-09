@@ -34,6 +34,15 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         route: req.body?.route,
         targetCharacter: req.body?.targetCharacter,
       })));
-    app.post('/v1/port/rendezvous/:boatId', { preHandler: auth }, async (req: DomainValue) =>       // step two: hand your run to a partner's boat
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.rendezvous(ch, req.params.boatId, req.body?.to, client, h)));
+    app.post('/v1/port/rendezvous/:boatId', { preHandler: auth }, async (req: DomainValue) => { // step two: hand your run to a partner's boat
+      const partnerBoatId = req.body?.to ? String(req.body.to) : null;
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.rendezvous(ch, req.params.boatId, partnerBoatId, client, h), {
+        beforeCharacterLock: partnerBoatId ? async (client: PoolClientLike) => {
+          const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+          const pRow = (await client.query('SELECT character_id FROM boats WHERE id=$1', [partnerBoatId])).rows[0];
+          const ids = [...new Set([meRow?.id, pRow?.character_id].filter(Boolean))].sort();
+          for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        } : undefined,
+      });
+    });
 }

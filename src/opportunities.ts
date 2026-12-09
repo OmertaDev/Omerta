@@ -204,7 +204,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   const escortRows = (await pool.query(
     `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cv.origin, cv.destination, cv.arrives_at
        FROM convoy_contracts cc
-       JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit'
+       JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit' AND cv.arrives_at > now()
       WHERE cc.escort_reward > 0 AND cc.escort_id IS NULL
       ORDER BY cc.escort_reward DESC
       LIMIT 15`,

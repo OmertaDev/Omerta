@@ -34,9 +34,17 @@ export const maxListings = (h: ActionContext) => MARKET.MAX_LISTINGS + (npcTier(
 async function paySeller(client: PoolClientLike, h: DomainValue, sellerId: DomainValue, hammer: DomainValue, { reason = 'market:sale', inMemoryCh = null, takeOverride = null, taxOverride = null }: DomainValue = {}) {
   const take = takeOverride ?? Math.ceil(hammer * MARKET.TAKE_BPS / 10000);
   const net = hammer - take;
-  if (inMemoryCh && inMemoryCh.id === sellerId) inMemoryCh.cash = Number(inMemoryCh.cash) + net;
-  else await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [sellerId, net]);
-  await h.ledger(client, { characterId: sellerId, currency: 'cash', amount: net, reason });
+  if (inMemoryCh && inMemoryCh.id === sellerId) {
+    inMemoryCh.cash = Number(inMemoryCh.cash) + net;
+    await h.ledger(client, { characterId: sellerId, currency: 'cash', amount: net, reason });
+  } else {
+    const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [sellerId, net]);
+    if (paid.rowCount) {
+      await h.ledger(client, { characterId: sellerId, currency: 'cash', amount: net, reason });
+    } else {
+      await h.ledger(client, { currency: 'cash', amount: -net, reason: 'market:death' });
+    }
+  }
   await h.ledger(client, { currency: 'cash', amount: -take, reason: 'market:take' });
   await takeHouse(client, taxOverride ?? Math.floor(take / 2));
   return { net, take };
@@ -255,10 +263,18 @@ export async function bidListing(ch: CharacterRecord, listingId: DomainValue, am
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Your pocket is lighter than your mouth.');
 
   if (l.bidder && Number(l.bid) > 0) {
-    if (l.bidder === ch.id) ch.cash = Number(ch.cash) + Number(l.bid);
-    else await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [l.bidder, Number(l.bid)]);
-    await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
-    if (l.bidder !== ch.id) await h.notify(client, l.bidder, 'market_outbid', { listing: l.id, bid: amt });
+    if (l.bidder === ch.id) {
+      ch.cash = Number(ch.cash) + Number(l.bid);
+      await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+    } else {
+      const refunded = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [l.bidder, Number(l.bid)]);
+      if (refunded.rowCount) {
+        await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+        await h.notify(client, l.bidder, 'market_outbid', { listing: l.id, bid: amt });
+      } else {
+        await h.ledger(client, { currency: 'cash', amount: -Number(l.bid), reason: 'market:death' });
+      }
+    }
   }
   ch.cash = Number(ch.cash) - amt;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'market:bid' });
@@ -371,10 +387,18 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
     const car = (await client.query('SELECT id FROM cars WHERE id=$1', [l.car_id])).rows[0];
     if (!car) throw new GameError('again', 'The board moved — try again.');
     if (l.bidder && Number(l.bid) > 0) {
-      if (l.bidder === ch.id) ch.cash = Number(ch.cash) + Number(l.bid);
-      else await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [l.bidder, Number(l.bid)]);
-      await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
-      if (l.bidder !== ch.id) await h.notify(client, l.bidder, 'market_outbid', { listing: l.id, buyNow: true });
+      if (l.bidder === ch.id) {
+        ch.cash = Number(ch.cash) + Number(l.bid);
+        await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+      } else {
+        const refunded = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [l.bidder, Number(l.bid)]);
+        if (refunded.rowCount) {
+          await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+          await h.notify(client, l.bidder, 'market_outbid', { listing: l.id, buyNow: true });
+        } else {
+          await h.ledger(client, { currency: 'cash', amount: -Number(l.bid), reason: 'market:death' });
+        }
+      }
     }
     ch.cash = Number(ch.cash) - price;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'market:bid' });
@@ -457,10 +481,6 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
     const { net } = await paySeller(client, h, l.seller_character, gross);
     if (l.kind === 'precursor') {
       h.owned.makings[l.good_id] = (h.owned.makings[l.good_id] || 0) + n;
-      await client.query(
-        'UPDATE account_persistent SET smuggled_precursors = COALESCE(smuggled_precursors, 0) + 1 WHERE account_id=$1',
-        [ch.account_id],
-      );
     } else {
       const addBook = n * 2500;
       const nextBook = Math.floor(Number(ch.contraband || 0)) + addBook;
@@ -525,9 +545,8 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
   if (l.bidder && !belowUnmetReserve) throw new GameError('bid_standing', 'Someone holds a bid that can take it — the hammer decides now.');
   if (l.kind === 'car') {
     if (l.bidder && Number(l.bid) > 0) { // refund the locked-out under-reserve bidder if alive; otherwise burn dead escrow
-      const bidderRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1 FOR UPDATE', [l.bidder])).rows[0];
-      if (bidderRow?.alive) {
-        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [l.bidder, Number(l.bid)]);
+      const paidB = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [l.bidder, Number(l.bid)]);
+      if (paidB.rowCount) {
         await h.ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
         await notify(client, l.bidder, 'market_outbid', { listing: l.id, cancelled: true });
       } else {
@@ -825,10 +844,19 @@ export async function voidListingsAtDeath(client: PoolClientLike, victimId: Doma
     } else if (l.kind === 'boat' && l.boat_id) {
       await client.query('UPDATE boats SET listed=false WHERE id=$1', [l.boat_id]);
     } else if (l.bidder && Number(l.bid) > 0) {
-      if (killerCh && l.bidder === killerCh.id) selfRefund += Number(l.bid);
-      else await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [l.bidder, Number(l.bid)]);
-      await ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
-      await notify(client, l.bidder, 'market_outbid', { listing: l.id, voided: true });
+      if (killerCh && l.bidder === killerCh.id) {
+        selfRefund += Number(l.bid);
+        await ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+        await notify(client, l.bidder, 'market_outbid', { listing: l.id, voided: true });
+      } else {
+        const refunded = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [l.bidder, Number(l.bid)]);
+        if (refunded.rowCount) {
+          await ledger(client, { characterId: l.bidder, currency: 'cash', amount: Number(l.bid), reason: 'market:refund' });
+          await notify(client, l.bidder, 'market_outbid', { listing: l.id, voided: true });
+        } else {
+          await ledger(client, { currency: 'cash', amount: -Number(l.bid), reason: 'market:death' });
+        }
+      }
     }
   }
   await client.query('DELETE FROM market_listings WHERE seller_character=$1', [victimId]);

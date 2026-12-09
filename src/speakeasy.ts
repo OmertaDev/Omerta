@@ -319,6 +319,7 @@ export async function buySpeakeasy(ch: CharacterRecord, seller: DomainValue, dis
   if (safeHoused(ch)) throw new GameError('safe', "You can't do a public sit-down while you're supposed to be to ground.");
   if (levelOf(Number(ch.respect)) < SPEAKEASY.MIN_LEVEL)
     throw new GameError('level', `Running a house of your own opens up at level ${SPEAKEASY.MIN_LEVEL}.`);
+  if (!isMade(h.acct)) throw new GameError('made', 'The room only hands a house to a made man. Pay your dues first.');
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there to take over.");
   if (seller.id === ch.id) throw new GameError('own_club', 'You already run that house.');
   const mine = (await client.query('SELECT district_id FROM speakeasies WHERE owner_character=$1', [ch.id])).rows[0];
@@ -332,8 +333,11 @@ export async function buySpeakeasy(ch: CharacterRecord, seller: DomainValue, dis
   if (!raid.raided) {
     const inc = accruedIncome(row);
     if (inc > 0) {
-      seller.cash = Number(seller.cash) + inc;
+      const upkeep = Math.floor(inc * SPEAKEASY.UPKEEP_BPS / 10000);
+      const netInc = inc - upkeep;
+      seller.cash = Number(seller.cash) + netInc;
       await h.ledger(client, { characterId: seller.id, currency: 'cash', amount: inc, reason: 'speakeasy:income' });
+      if (upkeep > 0) await h.ledger(client, { characterId: seller.id, currency: 'cash', amount: -upkeep, reason: 'speakeasy:upkeep' });
     }
   }
   const fee = Math.ceil(price * 0.01), tax = Math.ceil(price * 0.01);
@@ -383,6 +387,7 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
     safe: "You can't run a standover while you're supposed to be to ground." } });
   if (hospitalized(owner)) throw new GameError('hosp', "They're under the Doc's care — even we have rules."); // audit F1: shakedown parity
   if (levelOf(Number(ch.respect)) < SPEAKEASY.MIN_LEVEL) throw new GameError('level', `Standing over a made man's club takes level ${SPEAKEASY.MIN_LEVEL}.`);
+  if (!isMade(h.acct)) throw new GameError('made', 'The room only hands a house to a made man. Pay your dues first.');
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there to lean on the place.");
   if (owner.id === ch.id) throw new GameError('own_club', "You don't stand over your own joint.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");

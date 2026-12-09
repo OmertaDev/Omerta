@@ -282,6 +282,8 @@ assert.equal(Number((await pool.query(`SELECT COUNT(*) n FROM store_cosmetics WH
 // rival now owns neon (tier 1, The Lounge): the assessed BUILD value = open $750k + tier-1 $600k = $1.35M.
 const assessed = 1350000, S_FEE = SPEAKEASY.STANDOVER.FEE;
 await seed(bruno.id, `respect=${lvlRespect(20)}, loc='neon'`);
+assert.equal((await call('POST', '/v1/speakeasy/neon/standover', { token: bruno.token })).body.error, 'made', 'standover requires a made man');
+await pool.query(`UPDATE account_persistent SET made_until = now() + interval '30 days' WHERE account_id=(SELECT account_id FROM characters WHERE id='${bruno.id}')`);
 // a fresh challenger can't afford the fee + the forced purchase
 assert.equal((await call('POST', '/v1/speakeasy/neon/standover', { token: bruno.token })).body.error, 'cash', 'no standover without the fee + the assessed price on hand');
 await grantCash(bruno.id, 2000000);

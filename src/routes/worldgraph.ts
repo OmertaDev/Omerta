@@ -195,7 +195,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.post('/v1/city/home/activate', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      activateHomeInterior(ch, { furnishings: req.body?.furnishings }, client)));
+      activateHomeInterior(ch, { homeKey: req.body?.homeKey, furnishings: req.body?.furnishings }, client)));
 
   app.post('/v1/city/home/layout', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>

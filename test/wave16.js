@@ -132,10 +132,14 @@ try {
 
   // 3) Levels 1-15 Push-Your-Luck Crime Micro-Beat (`POST /v1/crimes/push-luck`)
   const rookie = await mk('Lucky Louie');
-  // Seed guaranteed high cunning/speed (still Level 1) so starter crime succeeds deterministically
-  await pool.query('UPDATE characters SET cunning=80, speed=80, nerve=20 WHERE id=$1', [rookie.id]);
-  const jobRes = await call('POST', '/v1/crimes/pick', { token: rookie.token, body: { approach: 'standard' } });
-  assert.equal(jobRes.code, 200);
+  // Seed guaranteed high cunning/speed (still Level 1) so starter crime succeeds reliably (pick caps at 95%)
+  let jobRes = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await pool.query('UPDATE characters SET cunning=80, speed=80, nerve=20, heat=0, jail_until=NULL, lc_crime=0 WHERE id=$1', [rookie.id]);
+    jobRes = await call('POST', '/v1/crimes/pick', { token: rookie.token, body: { approach: 'standard' } });
+    assert.equal(jobRes.code, 200);
+    if (jobRes.body.success) break;
+  }
   assert.equal(jobRes.body.success, true);
   assert.equal(jobRes.body.pushLuck?.available, true, 'L1-15 crime success opens a 60s push-your-luck window');
   assert(jobRes.body.pushLuck.potentialBonus > 0);

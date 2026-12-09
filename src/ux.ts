@@ -50,8 +50,9 @@ const APPROACH_SPECS = Object.freeze([
 
 function crimeEstimate(crime: DomainValue, stats: { muscle: number; cunning: number; speed: number }, lvl: number) {
   const statVal = Number(stats[crime.stat as keyof typeof stats] ?? stats.cunning ?? 5);
-  const baseProb = Math.max(0.15, Math.min(0.95, 0.48 + (statVal - Number(crime.req || crime.lvl || 1)) * 0.015 + Math.max(0, lvl - Number(crime.lvl || 1)) * 0.01));
-  const baseJail = Math.max(30, Number(crime.jail || 120));
+  const crimeBase = Number(crime.base ?? 0.48);
+  const baseProb = Math.max(0.15, Math.min(0.95, crimeBase + (statVal - Number(crime.req || crime.lvl || 1)) * 0.015 + Math.max(0, lvl - Number(crime.lvl || 1)) * 0.01));
+  const baseJail = Math.max(30, Number(crime.jail || 2) * 60);
   return APPROACH_SPECS.map((a) => ({
     approach: a.approach,
     probability: Math.round(Math.max(0.05, Math.min(0.98, baseProb + a.oddsBonus)) * 1000) / 1000,
@@ -97,7 +98,7 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
   };
 
   const conflicts: string[] = [];
-  const totalBudget = Math.max(0, Math.floor(lvl / 2));
+  const totalBudget = Math.max(0, Math.floor(lvl / Number(SKILLS.LVL_PER_POINT || 4)));
   let proposedCost = 0;
   for (const sid of proposedSkills) {
     const sk = skillOf(sid);
@@ -108,7 +109,7 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
       conflicts.push(`${sk.name} requires ${parent.name}.`);
     }
   }
-  if (proposedSkills.length > knownSkills.length && proposedCost > totalBudget + knownSkills.length) {
+  if (proposedSkills.length > knownSkills.length && proposedCost > totalBudget) {
     conflicts.push(`Proposed skills require ${proposedCost} skill points.`);
   }
 
@@ -116,13 +117,18 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
     .filter((a: DomainValue) => ['muscle', 'cunning', 'speed'].includes(a.stat) && Number(a.boost) > 0 && Number(a.price) > 0 && !ownedAssets.includes(a.id))
     .sort((a: DomainValue, b: DomainValue) => Number(a.price) - Number(b.price))
     .slice(0, 6)
-    .map((a: DomainValue) => ({
-      id: a.id,
-      name: a.name,
-      stat: a.stat,
-      boost: Number(a.boost),
-      cost: { price: Number(a.price), fee: 0, tax: 0, total: Number(a.price) },
-    }));
+    .map((a: DomainValue) => {
+      const price = Number(a.price);
+      const fee = Math.ceil(price * 0.01);
+      const tax = Math.ceil(price * 0.01);
+      return {
+        id: a.id,
+        name: a.name,
+        stat: a.stat,
+        boost: Number(a.boost),
+        cost: { price, fee, tax, total: price + fee + tax },
+      };
+    });
 
   const catalog = MARKET.map((m: DomainValue) => ({
     id: m.id,
@@ -506,9 +512,13 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     );
   } else if (type === 'emote') {
     const emoteId = String(body?.emote || '');
-    const line = (COMMUNITY_EMOTES as Record<string, string>)[emoteId];
+    const line = Object.hasOwn(COMMUNITY_EMOTES, emoteId) ? (COMMUNITY_EMOTES as Record<string, string>)[emoteId] : null;
     if (!line) throw new GameError('bad_emote', 'Choose one of the listed emotes.');
     const threadId = body?.threadId ? String(body.threadId) : null;
+    if (threadId) {
+      const thread = (await client.query(`SELECT id, status FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='thread'`, [threadId, ctx.crew.id])).rows[0];
+      if (!thread || thread.status !== 'open') throw new GameError('thread_closed', 'That conversation is closed.');
+    }
     await client.query(
       `INSERT INTO ux_crew_community (id, crew_id, kind, anchor_kind, anchor_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,'emote',$3,$4,$5,$6,$7,'open',$8)`,
@@ -527,9 +537,10 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, ch.account_id, ch.id, ch.name, JSON.stringify({ title, destinationId, note, spoiler: Boolean(body?.spoiler) })],
     );
   } else if (type === 'manual') {
+    await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
     const expectedRev = Number(body?.revision ?? 0);
     const cur = (await client.query(`SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind='manual' ORDER BY revision DESC LIMIT 1 FOR UPDATE`, [ctx.crew.id])).rows[0];
-    const currentRev = cur ? Number(cur.revision) : 0;
+    const currentRev = cur && cur.status !== 'removed' ? Number(cur.revision) : 0;
     if (expectedRev !== currentRev) {
       throw new GameError('community_conflict', 'A crewmate updated the manual. Refresh before saving.');
     }
@@ -541,9 +552,10 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
         })).filter((s: DomainValue) => s.heading || s.body)
       : [];
     if (cur) {
+      const nextRev = Number(cur.revision) + 1;
       await client.query(
-        `UPDATE ux_crew_community SET revision=$2, account_id=$3, character_id=$4, author_name=$5, data_json=$6, updated_at=now() WHERE id=$1`,
-        [cur.id, currentRev + 1, ch.account_id, ch.id, ch.name, JSON.stringify({ sections })],
+        `UPDATE ux_crew_community SET status='open', revision=$2, account_id=$3, character_id=$4, author_name=$5, data_json=$6, updated_at=now() WHERE id=$1`,
+        [cur.id, nextRev, ch.account_id, ch.id, ch.name, JSON.stringify({ sections })],
       );
     } else {
       await client.query(
@@ -554,9 +566,10 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     }
   } else if (type === 'crest') {
     if (!ctx.crew.leader) throw new GameError('leader_only', 'Only the crew leader can publish the crew crest.');
+    await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
     const expectedRev = Number(body?.revision ?? 0);
     const cur = (await client.query(`SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind='crest' ORDER BY revision DESC LIMIT 1 FOR UPDATE`, [ctx.crew.id])).rows[0];
-    const currentRev = cur ? Number(cur.revision) : 0;
+    const currentRev = cur && cur.status !== 'removed' ? Number(cur.revision) : 0;
     if (expectedRev !== currentRev) throw new GameError('community_conflict', 'The crew crest changed. Refresh before publishing.');
     const shape = CREST_OPTIONS.shapes.includes(body?.shape) ? body.shape : 'shield';
     const symbol = CREST_OPTIONS.symbols.includes(body?.symbol) ? body.symbol : 'key';
@@ -565,9 +578,10 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     const motto = clampStr(body?.motto, 24);
     const payload = JSON.stringify({ shape, symbol, primary, secondary, motto });
     if (cur) {
+      const nextRev = Number(cur.revision) + 1;
       await client.query(
-        `UPDATE ux_crew_community SET revision=$2, account_id=$3, character_id=$4, author_name=$5, data_json=$6, updated_at=now() WHERE id=$1`,
-        [cur.id, currentRev + 1, ch.account_id, ch.id, ch.name, payload],
+        `UPDATE ux_crew_community SET status='open', revision=$2, account_id=$3, character_id=$4, author_name=$5, data_json=$6, updated_at=now() WHERE id=$1`,
+        [cur.id, nextRev, ch.account_id, ch.id, ch.name, payload],
       );
     } else {
       await client.query(
@@ -598,8 +612,11 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
   } else if (type === 'consent') {
     const portraitId = String(body?.portraitId || '');
     const row = (await client.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='portrait' FOR UPDATE`, [portraitId, ctx.crew.id])).rows[0];
-    if (!row) throw new GameError('not_found', 'That group portrait could not be found.');
+    if (!row || row.status !== 'open') throw new GameError('not_found', 'That group portrait is no longer open.');
     const data = safeJson<DomainValue>(row.data_json, {});
+    if (data.expiresAt && Date.parse(String(data.expiresAt)) <= Date.now()) {
+      throw new GameError('expired', 'That group portrait has expired.');
+    }
     const parts = Array.isArray(data.participants) ? data.participants : [];
     const mine = parts.find((p: DomainValue) => p.accountId === ch.account_id);
     if (!mine) throw new GameError('forbidden', 'You are not invited to that portrait.');
@@ -621,9 +638,14 @@ export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portra
   const ctx = await loadCrewContext(db, ch);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
   const row = (await db.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='portrait'`, [String(portraitId || ''), ctx.crew.id])).rows[0];
-  if (!row) throw new GameError('not_found', 'Portrait record not found.');
+  if (!row || row.status !== 'open') throw new GameError('not_found', 'Portrait record not found.');
   const data = safeJson<DomainValue>(row.data_json, {});
-  const accepted = (Array.isArray(data.participants) ? data.participants : []).filter((p: DomainValue) => p.status === 'accepted');
+  if (data.expiresAt && Date.parse(String(data.expiresAt)) <= Date.now()) {
+    throw new GameError('expired', 'That group portrait has expired.');
+  }
+  const currentAccounts = new Set(ctx.members.map((m) => m.accountId));
+  const accepted = (Array.isArray(data.participants) ? data.participants : [])
+    .filter((p: DomainValue) => p.status === 'accepted' && currentAccounts.has(p.accountId));
   if (accepted.length < 2) throw new GameError('consent_required', 'At least two crewmates must consent before downloading a portrait.');
   const width = Math.max(480, accepted.length * 140 + 80);
   const cards = accepted.map((p: DomainValue, i: number) => {
@@ -681,6 +703,10 @@ export async function mentorSubjectsBoard(db: Queryable, ch: CharacterRecord) {
 }
 
 export async function saveMentorSubjects(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
+  const lvl = levelOf(Number(ch.respect || 0));
+  if (body?.publish && lvl < 5) {
+    throw new GameError('level', 'Reach Level 5 before publishing mentor availability.');
+  }
   const specialties = Array.isArray(body?.specialties)
     ? body.specialties.map((s: DomainValue) => clampStr(s, 40)).filter(Boolean).slice(0, 5)
     : [];

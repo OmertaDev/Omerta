@@ -256,8 +256,15 @@ export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClie
   if (safeHoused(ch)) throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — collection waits until you leave marshal cover.");
   const now = new Date();
-  const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
-  const held = (await client.query('SELECT id, name, tribute_at FROM gangs WHERE held_by_gang=$1 AND npc_flag FOR UPDATE', [h.owned.gangId])).rows;
+  const gangIds = (await client.query(
+    'SELECT id FROM gangs WHERE id=$1 OR (held_by_gang=$1 AND npc_flag) ORDER BY id',
+    [h.owned.gangId],
+  )).rows.map((r: DomainValue) => String(r.id));
+  for (const gid of gangIds) {
+    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
+  }
+  const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+  const held = (await client.query('SELECT id, name, tribute_at FROM gangs WHERE held_by_gang=$1 AND npc_flag ORDER BY id', [h.owned.gangId])).rows;
   let total = 0; const collected: DomainValue[] = [];
   for (const r of held) {
     const owed = familyTribute(r.tribute_at, now.getTime());
