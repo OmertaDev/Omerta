@@ -23,11 +23,11 @@ export async function xfetch(url: DomainValue, opts: DomainValue = {}) {
 // ── WHICH SOCIAL CHECKS THIS SERVER CAN ACTUALLY PERFORM ────────────────────────────────────────
 export function socialProviders() {
   const mode = process.env.SOCIAL_VERIFY_MODE || 'off';
-  if (mode === 'off') return { mode, x: false, posts: false };
   if (mode === 'trust') {
     const prod = process.env.NODE_ENV === 'production';   // trust is refused in production below
     return { mode, x: !prod, posts: !prod };
   }
+  if (mode !== 'live') return { mode, x: false, posts: false };
   return {
     mode,
     x: !!(process.env.X_BEARER_TOKEN && process.env.X_TARGET_USER_ID),
@@ -176,7 +176,12 @@ async function verifyNormalizedPostUp(normalized: DomainValue, ctx: DomainValue,
 
 export async function verifyPostUp(proof: DomainValue, ctx: DomainValue = {}) {
   const mode = process.env.SOCIAL_VERIFY_MODE || 'off';
-  if (mode !== 'live') return true;
+  if (mode === 'trust') {
+    if (process.env.NODE_ENV === 'production')
+      throw new GameError('verify_unavailable', 'Honor-system verification is disabled in production.');
+    return true;
+  }
+  if (mode !== 'live') throw new GameError('verify_unavailable', 'Social verification is not configured on this server yet.');
   if (!process.env.X_BEARER_TOKEN) throw new GameError('verify_unavailable', 'X verification not configured.');
   const normalized = normalizeSocialPostProof(proof);
   if (!normalized) throw new GameError('need_proof', 'Register the share with a link to your post so it can be verified.');
@@ -185,7 +190,12 @@ export async function verifyPostUp(proof: DomainValue, ctx: DomainValue = {}) {
 
 export async function verifyLegacyPostUp(proof: DomainValue, ctx: DomainValue = {}) {
   const mode = process.env.SOCIAL_VERIFY_MODE || 'off';
-  if (mode !== 'live') return true;
+  if (mode === 'trust') {
+    if (process.env.NODE_ENV === 'production')
+      throw new GameError('verify_unavailable', 'Honor-system verification is disabled in production.');
+    return true;
+  }
+  if (mode !== 'live') throw new GameError('verify_unavailable', 'Social verification is not configured on this server yet.');
   if (!process.env.X_BEARER_TOKEN) throw new GameError('verify_unavailable', 'X verification not configured.');
   const normalized = normalizeLegacySocialPostProof(proof);
   if (!normalized) throw new GameError('need_proof', 'Register the share with a link to your post so it can be verified.');
@@ -218,7 +228,12 @@ function matchesGrowthReferralUrl(raw: DomainValue, baseRaw: DomainValue, validR
 
 export async function verifyGrowthTweet(proof: DomainValue, ctx: DomainValue = {}) {
   const mode = process.env.SOCIAL_VERIFY_MODE || 'off';
-  if (mode !== 'live') return { ok: true, id: null, normalized: null };
+  if (mode === 'trust') {
+    if (process.env.NODE_ENV === 'production')
+      throw new GameError('verify_unavailable', 'Honor-system verification is disabled in production.');
+    return { ok: true, id: null, normalized: null };
+  }
+  if (mode !== 'live') throw new GameError('verify_unavailable', 'Social verification is not configured on this server yet.');
   if (!process.env.X_BEARER_TOKEN) throw new GameError('verify_unavailable', 'X verification not configured.');
   const normalized = normalizeSocialPostProof(proof);
   if (!normalized) throw new GameError('need_proof', 'Paste a link to your X post so we can verify it.');

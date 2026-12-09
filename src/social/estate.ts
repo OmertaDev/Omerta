@@ -6,7 +6,7 @@ import { rememberedSkills } from '../skills.ts';
 import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
-import { voidLoansAtDeath } from '../loans.ts';
+import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
 import { voidFavorsAtDeath } from '../favors.ts';
 import { wipeSpeakeasyAtDeath } from '../speakeasy.ts';
 import { wipeRingAtDeath } from '../ring.ts';
@@ -104,6 +104,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const priorPrestige = Number(acct.prestige);  // muscle memory reads the bloodline's ACCUMULATED prestige (pre-death) — a fresh line's skills still fully die
   acct.prestige = Number(acct.prestige) + legacy;
   if (!isVoluntaryRetire) acct.deaths = Number(acct.deaths) + 1;
+  const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
+  // Wave 27 #37: Refund/settle open collateral_loan_requests BEFORE computing deathDuty so pledged $OMR cannot evade death duty.
+  await settleCollateralLoanRequestsAtDeath(client, victim.id, h, opts.killerCh, estateLootRate);
   if (!isVoluntaryRetire) {
     const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
     const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
@@ -553,7 +556,6 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   for (const e of escrowed)
     await h.ledger(client, { currency: e.item_kind, amount: -Number(e.q), reason: 'death:escrow', counterparty: victim.id });
   await client.query('DELETE FROM listings WHERE seller_character=$1', [victim.id]);
-  const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
   const mkt = await voidListingsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
   if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
   await burnBidsAtDeath(client, victim.id);

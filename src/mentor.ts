@@ -48,8 +48,14 @@ export async function acceptMentor(ch: CharacterRecord, mentorCharId: DomainValu
   const m = await whoIs(client, mentorCharId);
   if (!m) throw new GameError('gone', 'That mentor is no longer around.');
   if (m.account_id === ch.account_id) throw new GameError('self', "You can't mentor yourself.");
+  // Serialize concurrent acceptMentor calls for the same mentor via mentor_offers lock (domain table, canonical lock order)
+  await client.query('SELECT protege_account FROM mentor_offers WHERE mentor_account=$1 ORDER BY protege_account FOR UPDATE', [m.account_id]);
   const offer = (await client.query('SELECT 1 FROM mentor_offers WHERE mentor_account=$1 AND protege_account=$2', [m.account_id, ch.account_id])).rows[0];
   if (!offer) throw new GameError('no_offer', 'They have to offer first.');
+  const activeCount = Number((await client.query('SELECT COUNT(*) n FROM mentorships WHERE mentor_account=$1 AND NOT graduated', [m.account_id])).rows[0].n);
+  if (activeCount >= MENTOR.ACTIVE_MAX) {
+    throw new GameError('full', `${m.name} already has ${MENTOR.ACTIVE_MAX} protégés under their wing.`);
+  }
   const ins = await client.query('INSERT INTO mentorships (protege_account, mentor_account) VALUES ($1,$2) ON CONFLICT (protege_account) DO NOTHING RETURNING protege_account', [ch.account_id, m.account_id]);
   if (!ins.rows[0]) throw new GameError('have_mentor', 'You already have a mentor.');
   await client.query('DELETE FROM mentor_offers WHERE protege_account=$1', [ch.account_id]);   // all pending offers void

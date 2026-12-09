@@ -1,7 +1,7 @@
 import type { CharacterRecord, DomainValue } from './types.ts';
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { CRIMES, M3, levelOf, jailed, coolLeft, coolWait } from './rules.ts';
+import { CRIMES, M3, levelOf, jailed, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
 
 const KIND = 'signal-lock';
 const TTL_MS = 5 * 60 * 1000;
@@ -16,13 +16,16 @@ export function crimeRequiresMinigame(crimeOrId: DomainValue) {
 }
 const secret = () => process.env.JWT_SECRET || 'dev-secret-change-me';
 const sign = (value: DomainValue) => crypto.createHmac('sha256', secret()).update(`crime-minigame:${value}`).digest('base64url');
-const approachOf = (approach: DomainValue) => M3.CRIME_APPROACHES[approach]?.id || 'standard';
+const approachOf = (approach: DomainValue) => (typeof approach === 'string' && Object.hasOwn(M3.CRIME_APPROACHES, approach) ? M3.CRIME_APPROACHES[approach].id : 'standard');
 const streetClock = (ch: CharacterRecord) => ch.street_action_at ? new Date(ch.street_action_at).toISOString() : null;
 
 function eligible(ch: CharacterRecord, crimeId: DomainValue) {
   const crime = CRIMES.find((entry: DomainValue) => entry.id === crimeId);
   if (!crime) throw new GameError('bad_crime', 'No such job.');
   if (jailed(ch)) throw new GameError('jailed', 'You are in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "No street work from a safehouse — a shield, not a bunker.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < crime.lvl) throw new GameError('level', `That job needs level ${crime.lvl}.`);
   if (Number(ch.nerve) < crime.nerve) throw new GameError('nerve', `Takes ${crime.nerve} nerve.`);
   const remaining = coolLeft(ch.street_action_at);

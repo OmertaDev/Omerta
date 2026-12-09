@@ -1191,11 +1191,50 @@ export async function buildServer() {
       if (!authed) return; // keyless GET: throttled, but no account context for anything below
     }
     if (!guarded(req)) return;
-    try { await verifyJwtOnce(req); } catch { return; } // unauthenticated → the route 401s
+    try {
+      await verifyJwtOnce(req);
+    } catch {
+      if (rateLimitsEnabled()) {
+        const limited = await checkAuthRateLimit({ ip: 'badauth:' + req.clientIp });
+        if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
+          .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
+      }
+      return; // unauthenticated → the route 401s
+    }
     const acct = await loadAuthAccountOnce(req);
-    if (!acct || acct.status === 'banned') return reply.code(403).send({ error: 'banned' });
-    if (req.user.tv !== undefined && Number(req.user.tv) !== Number(acct.token_version))
+    if (!acct || acct.status === 'banned') {
+      if (rateLimitsEnabled()) {
+        const limited = await checkAuthRateLimit({ ip: 'badauth:' + req.clientIp });
+        if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
+          .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
+      }
+      return reply.code(403).send({ error: 'banned' });
+    }
+    if (req.user.tv !== undefined && Number(req.user.tv) !== Number(acct.token_version)) {
+      if (rateLimitsEnabled()) {
+        const limited = await checkAuthRateLimit({ ip: 'badauth:' + req.clientIp });
+        if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
+          .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
+      }
       return reply.code(401).send({ error: 'token_revoked' });
+    }
+    const idem = req.headers['idempotency-key'];
+    let idemKey: string | null = null;
+    let idemBodyHash: string | null = null;
+    if (idem) {
+      idemKey = String(idem);
+      const qIdx = String(req.url || '').indexOf('?');
+      const canonicalRawUrl = safeDecodePathname(req.url) + (qIdx >= 0 ? String(req.url).slice(qIdx) : '');
+      idemBodyHash = crypto.createHash('sha256')
+        .update(req.method + '\n' + canonicalRawUrl + '\n' + JSON.stringify(req.body ?? null)).digest('hex');
+      const existing = (await readHttpIdempotency(pool, req.user.sub, idemKey)).rows[0];
+      if (existing) {
+        if (existing.body_hash !== idemBodyHash)
+          return reply.code(422).send({ error: 'idempotency_key_reuse', message: 'This Idempotency-Key was used with a different request.' });
+        if (existing.status !== 0)
+          return reply.code(existing.status).header('x-idempotent-replay', 'true').type('application/json').send(existing.response);
+      }
+    }
     if (rateLimitsEnabled()) {
       const limited = ['/v1/commands/observations', '/v1/screens'].includes(p)
         ? await checkObservationLimit({ accountId: req.user.sub })
@@ -1205,13 +1244,9 @@ export async function buildServer() {
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
-    const idem = req.headers['idempotency-key'];
-    if (idem) {
-      const key = String(idem);
-      const qIdx = String(req.url || '').indexOf('?');
-      const canonicalRawUrl = safeDecodePathname(req.url) + (qIdx >= 0 ? String(req.url).slice(qIdx) : '');
-      const bodyHash = crypto.createHash('sha256')
-        .update(req.method + '\n' + canonicalRawUrl + '\n' + JSON.stringify(req.body ?? null)).digest('hex');
+    if (idemKey && idemBodyHash) {
+      const key = idemKey;
+      const bodyHash = idemBodyHash;
       for (let attempt = 0; attempt < 5; attempt++) {
         const reservationToken = crypto.randomUUID();
         let reserved = false;
@@ -1379,14 +1414,16 @@ export async function buildServer() {
     .map((c: DomainValue) => c.trim().split('=')).find(([k]: DomainValue) => k === name)?.[1];
   app.post('/v1/auth/x/start', async (req: DomainValue, reply: DomainValue) => {
     let accountId: DomainValue = null;
+    let tokenVersion: DomainValue = null;
     try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = a fresh sign-in */ }
     if (accountId) {
       const a = (await pool.query(
         'SELECT status, token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
       const revoked = req.user.tv !== undefined && Number(req.user.tv) !== Number(a?.token_version);
       if (!a || a.status === 'banned' || revoked) accountId = null;
+      else tokenVersion = Number(a.token_version ?? 0);
     }
-    const { url, state } = await A.xOAuthStart(pool, { accountId, invite: req.body?.inviteCode });
+    const { url, state } = await A.xOAuthStart(pool, { accountId, invite: req.body?.inviteCode, tokenVersion });
     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
     reply.header('Set-Cookie', `omerta_oauth=${state}; Path=/v1/auth/x; HttpOnly; SameSite=Lax; Max-Age=900${secure}`);
     return { url };
@@ -1401,8 +1438,12 @@ export async function buildServer() {
       }
       const r = await A.xOAuthCallback(pool, { code: req.query?.code, state: req.query?.state });
       if (r.purpose === 'upgrade' && r.accountId) {
-        await A.upgradeAccount(pool, r.accountId, r.identity);
-        return reply.redirect('/#claimed=x');
+        const up = await A.upgradeAccount(pool, r.accountId, r.identity, { rotateToken: true });
+        closeAccountSockets(r.accountId, 4008, 'token_revoked');
+        const token = await signFor(r.accountId, {}, '30d', up.tokenVersion);
+        const claims: DomainValue = app.jwt.verify(token);
+        reply.header('Set-Cookie', [reply.getHeader('Set-Cookie'), accessCookie(r.accountId, claims.tv)]);
+        return reply.redirect(`/#claimed=x&token=${encodeURIComponent(token)}`);
       }
       const { accountId } = await A.accountForIdentity(
         pool, r.identity, req.clientIp, r.invite, req.clientIpAuthority,
@@ -1417,16 +1458,26 @@ export async function buildServer() {
       return reply.redirect(`/#autherr=${encodeURIComponent(code)}`);
     }
   });
-  app.post('/v1/auth/upgrade', { preHandler: auth }, async (req: DomainValue) => {
+  app.post('/v1/auth/upgrade', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     const verify = req.body?.provider === 'x' ? A.verifyX
       : req.body?.provider === 'privy' ? A.verifyPrivy : null;
     if (!verify) throw new G.GameError('bad_provider', 'Providers: x, privy.');
     const identity = await verify(req.body?.token);
-    return A.upgradeAccount(pool, req.user.sub, identity);
+    const up = await A.upgradeAccount(pool, req.user.sub, identity, { rotateToken: true });
+    closeAccountSockets(req.user.sub, 4008, 'token_revoked');
+    const token = await signFor(req.user.sub, {}, '30d', up.tokenVersion);
+    const claims: DomainValue = app.jwt.verify(token);
+    reply.header('Cache-Control', 'no-store').header('Set-Cookie', accessCookie(req.user.sub, claims.tv));
+    return { ok: true, provider: up.provider, token };
   });
   app.post('/v1/auth/agent-key', { preHandler: auth }, async (req: DomainValue) => {
     await A.acknowledgeGuestBootstrap(pool, req.user.sub);
     await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [req.user.sub]);
+    await pool.query(
+      'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
+      [req.user.sub],
+    );
+    closeAccountSockets(req.user.sub, 4009, 'agent_converted');
     cluster.markAgentPresence(req.user.sub);
     return { token: await signFor(req.user.sub, { agent: true }, '90d'), agent: true };
   });
@@ -1434,6 +1485,11 @@ export async function buildServer() {
     await pool.query(
       `UPDATE accounts SET token_version=token_version+1,
          guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
+      [req.user.sub],
+    );
+    await A.invalidatePendingAuthFlows(pool, req.user.sub);
+    await pool.query(
+      'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
       [req.user.sub],
     );
     closeAccountSockets(req.user.sub, 4008, 'token_revoked');
@@ -1461,11 +1517,13 @@ export async function buildServer() {
   });
   app.post('/v1/auth/email/start', { schema: { body: emailAuthStartBodySchema } }, async (req: DomainValue, reply: DomainValue) => {
     let accountId: DomainValue = null;
+    let accountTv = 0;
     try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = cross-device login */ }
     if (accountId) {
       const a = (await pool.query('SELECT status, token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
       const revoked = req.user.tv !== undefined && Number(req.user.tv) !== Number(a?.token_version);
       if (!a || a.status === 'banned' || revoked) accountId = null;
+      else accountTv = Number(a.token_version ?? 0);
     }
     const started = await A.startEmailAuth(pool, {
       email: req.body?.email,
@@ -1474,7 +1532,7 @@ export async function buildServer() {
     });
     if (started.purpose === 'upgrade' && accountId) {
       const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-      const binding = A.signEmailUpgradeBinding(String(accountId));
+      const binding = A.signEmailUpgradeBinding(String(accountId), accountTv, req.body?.email);
       reply.header('Set-Cookie', `omerta_email_up=${binding}; Path=/v1/auth/email; HttpOnly; SameSite=Lax; Max-Age=900${secure}`);
     }
     return started;
@@ -1488,8 +1546,13 @@ export async function buildServer() {
       if (a && a.status !== 'banned' && !revoked) callerAccountId = req.user.sub;
     } catch { /* no bearer — fall back to HttpOnly upgrade cookie if present */ }
     if (!callerAccountId) {
-      const cookieAcct = A.verifyEmailUpgradeBinding(cookieVal(req, 'omerta_email_up'));
-      if (cookieAcct) callerAccountId = cookieAcct;
+      const cookieBinding = A.verifyEmailUpgradeBinding(cookieVal(req, 'omerta_email_up'), req.body?.email);
+      if (cookieBinding) {
+        const a = (await pool.query('SELECT status, token_version FROM accounts WHERE id=$1', [cookieBinding.accountId])).rows[0];
+        if (a && a.status !== 'banned' && Number(a.token_version ?? 0) === cookieBinding.tv) {
+          callerAccountId = cookieBinding.accountId;
+        }
+      }
     }
     const res = await A.verifyEmailAuth(pool, {
       email: req.body?.email,
@@ -1667,7 +1730,17 @@ export async function buildServer() {
     return { ok: true, counted: 0 };
   });
   app.post('/v1/bank/:dir', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.bank(ch, req.params.dir, req.body?.amount, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.bank(ch, req.params.dir, req.body?.amount, client, h),
+      req.params.dir === 'deposit' ? {
+        beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+          const me = (await client.query('SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+          if (!me || !(Number(me.welsher_debt || 0) > 0) || !me.welsher_lender || me.welsher_lender === me.id) return null;
+          for (const cid of [String(me.id), String(me.welsher_lender)].sort()) {
+            await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+          }
+          return null;
+        },
+      } : null));
   app.post('/v1/travel/:district', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.travel(ch, req.params.district, client, h)));
 
@@ -2498,24 +2571,37 @@ export async function buildServer() {
     res.on('close', cleanup);
     const safeWrite = (chunk: string) => {
       if (closed || res.writableEnded || res.destroyed) { cleanup(); return false; }
-      if (!res.write(chunk)) { cleanup(); return false; }
-      return true;
+      try {
+        if (!res.write(chunk)) { cleanup(); return false; }
+        return true;
+      } catch {
+        cleanup();
+        return false;
+      }
     };
+    const tokenExpMs = typeof req.user?.exp === 'number' && Number.isFinite(req.user.exp) ? req.user.exp * 1000 : null;
     const writeEvent = (ev: DomainValue) => safeWrite(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
     if (!safeWrite(': ready\n\n')) return;
     for (const ev of initial.events) { if (!writeEvent(ev)) return; }
     let draining = false;
+    let pendingDrain = false;
     const drain = async () => {
-      if (closed || draining || res.writableEnded) return;
+      if (closed || res.writableEnded) return;
+      if (draining) { pendingDrain = true; return; }
       draining = true;
       try {
-        const page = await Syndicate.readAgentEvents(pool, req.user.sub, {
-          after: cursor,
-          limit: 25,
-          topics: req.query?.topics,
-        });
-        cursor = page.nextCursor;
-        for (const ev of page.events) { if (!writeEvent(ev)) return; }
+        do {
+          pendingDrain = false;
+          if (closed || res.writableEnded) return;
+          if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
+          const page = await Syndicate.readAgentEvents(pool, req.user.sub, {
+            after: cursor,
+            limit: 25,
+            topics: req.query?.topics,
+          });
+          cursor = page.nextCursor;
+          for (const ev of page.events) { if (!writeEvent(ev)) return; }
+        } while (pendingDrain && !closed && !res.writableEnded);
       } catch { /* stream closed or cursor error */ }
       finally { draining = false; }
     };
@@ -2524,6 +2610,7 @@ export async function buildServer() {
     };
     G.bus.on('agent:wakeup', onWake);
     hb = setInterval(() => {
+      if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
       safeWrite(`: heartbeat ${Date.now()}\n\n`);
     }, 25000);
     hb.unref?.();
@@ -3072,6 +3159,8 @@ export async function buildServer() {
   app.get('/v1/blotter', async (req: DomainValue) => cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit }));
   let activeBlotterSse = 0;
   const BLOTTER_SSE_MAX = 150;
+  const BLOTTER_SSE_MAX_PER_IP = 3;
+  const blotterSseByIp = new Map<string, number>();
   const blotterCategoryFor = (type: string) => (
     type === 'kill' || type === 'sacked' || type === 'scandal' || type === 'vendetta_settled' || type === 'breakout' ? 'hits'
       : type === 'family_war_declared' || type === 'family_war_won' || type === 'frontier_seized' || type === 'sov_built' || type === 'megaproject_complete' ? 'turf'
@@ -3091,46 +3180,61 @@ export async function buildServer() {
       return { ...snapshot, streamAvailable: true, sseHeader: 'Accept: text/event-stream' };
     }
     if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) return;
-    if (activeBlotterSse >= BLOTTER_SSE_MAX) {
+    const ipKey = String(req.clientIp || req.ip || 'unknown');
+    const ipCount = blotterSseByIp.get(ipKey) || 0;
+    if (activeBlotterSse >= BLOTTER_SSE_MAX || ipCount >= BLOTTER_SSE_MAX_PER_IP) {
       return reply.code(503).send({ error: 'busy', message: 'Public blotter stream is at capacity — poll /v1/blotter instead.' });
     }
     activeBlotterSse++;
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    res.write(': ready\n\n');
-    res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
-    if (String(req.query?.once || '') === '1') {
-      activeBlotterSse = Math.max(0, activeBlotterSse - 1);
-      res.write(': done\n\n');
-      res.end();
-      return;
-    }
+    blotterSseByIp.set(ipKey, ipCount + 1);
     let closed = false;
     let hb: DomainValue = null;
     let onStreet: DomainValue = null;
+    const res = reply.raw;
     const cleanup = () => {
       if (closed) return;
       closed = true;
       activeBlotterSse = Math.max(0, activeBlotterSse - 1);
+      const curIp = (blotterSseByIp.get(ipKey) || 1) - 1;
+      if (curIp > 0) blotterSseByIp.set(ipKey, curIp);
+      else blotterSseByIp.delete(ipKey);
       blotterSseStreams.delete(cleanup);
       if (hb) clearInterval(hb);
       if (onStreet) G.bus.off('streets', onStreet);
       if (!res.writableEnded) { try { res.end(); } catch { /* gone */ } }
     };
+    const safeWrite = (chunk: string) => {
+      if (closed || res.writableEnded || res.destroyed) { cleanup(); return false; }
+      try {
+        if (!res.write(chunk)) { cleanup(); return false; }
+        return true;
+      } catch {
+        cleanup();
+        return false;
+      }
+    };
     blotterSseStreams.add(cleanup);
     req.raw.on('close', cleanup);
     res.on('close', cleanup);
-    const safeWrite = (chunk: string) => {
-      if (closed || res.writableEnded || res.destroyed) { cleanup(); return false; }
-      if (!res.write(chunk)) { cleanup(); return false; }
-      return true;
-    };
+    try {
+      reply.hijack();
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+    } catch {
+      cleanup();
+      return;
+    }
+    if (!safeWrite(': ready\n\n')) return;
+    if (!safeWrite(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)) return;
+    if (String(req.query?.once || '') === '1') {
+      safeWrite(': done\n\n');
+      cleanup();
+      return;
+    }
     onStreet = (ev: DomainValue) => {
       if (closed || res.writableEnded) return;
       const rawLine = cityWireLine(ev);
@@ -3307,13 +3411,17 @@ export async function buildServer() {
     return loc;
   };
   app.get('/v1/ws', { websocket: true }, async (socket: DomainValue, req: DomainValue) => {
-    let accountId: DomainValue, tokenTv: DomainValue;
+    let accountId: DomainValue, tokenTv: DomainValue, tokenExpMs: number | null = null;
     const sub = String(req.headers['sec-websocket-protocol'] || '').split(',').map((s: DomainValue) => s.trim());
     const headerBearer = sub[0] === 'bearer' ? sub[1] : null;
     const allowQuery = process.env.WS_ALLOW_QUERY_TOKEN === 'on';
     const bearer = headerBearer || (allowQuery ? req.query?.token : null);
-    try { const claims: DomainValue = app.jwt.verify(String(bearer || '')); accountId = claims.sub; tokenTv = claims.tv; }
-    catch { socket.close(4001, 'auth'); return; }
+    try {
+      const claims: DomainValue = app.jwt.verify(String(bearer || ''));
+      accountId = claims.sub;
+      tokenTv = claims.tv;
+      tokenExpMs = typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
+    } catch { socket.close(4001, 'auth'); return; }
     const live = wsClients.get(accountId)?.size || 0;
     const reserving = wsReserving.get(accountId) || 0;
     if (live + reserving >= WS_MAX_PER_ACCOUNT) { socket.close(4008, 'too_many'); return; }
@@ -3377,6 +3485,7 @@ export async function buildServer() {
       let alive = true;
       socket.on('pong', () => { alive = true; });
       const hb = setInterval(() => {
+        if (tokenExpMs && Date.now() >= tokenExpMs) { try { socket.close(4001, 'token_expired'); } catch { /* gone */ } return; }
         if (!alive) { try { socket.terminate(); } catch { /* gone */ } return; }
         alive = false; try { socket.ping(); } catch { /* gone */ }
       }, WS_PING_MS);

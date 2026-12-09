@@ -4,6 +4,7 @@ import { capoPerksOf } from './rules.ts';
 const buckets = new Map<DomainValue, DomainValue>(); // key → {tokens, updatedAt}
 
 const BUCKET_TTL_MS = 5 * 60_000;
+const MAX_BUCKETS = 50_000;
 let sweeper: DomainValue = null;
 function ensureSweeper() {
   if (sweeper) return;
@@ -16,12 +17,27 @@ function ensureSweeper() {
 
 function takeMemory(key: DomainValue, ratePerSec: DomainValue, burst: DomainValue, now = Date.now()) {
   ensureSweeper();
-  const b = buckets.get(key) || { tokens: burst, updatedAt: now };
-  b.tokens = Math.min(burst, b.tokens + ((now - b.updatedAt) / 1000) * ratePerSec);
+  let b = buckets.get(key);
+  if (!b) {
+    if (buckets.size >= MAX_BUCKETS) {
+      const cutoff = now - BUCKET_TTL_MS;
+      for (const [k, entry] of buckets) {
+        if (entry.updatedAt < cutoff) buckets.delete(k);
+        if (buckets.size < MAX_BUCKETS) break;
+      }
+      if (buckets.size >= MAX_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
+    }
+    b = { tokens: burst, updatedAt: now };
+  }
+  const elapsedSec = Math.max(0, (now - b.updatedAt) / 1000);
+  b.tokens = Math.min(burst, b.tokens + elapsedSec * ratePerSec);
   b.updatedAt = now;
   if (b.tokens >= 1) { b.tokens -= 1; buckets.set(key, b); return { ok: true }; }
   buckets.set(key, b);
-  return { ok: false, retryAfter: Math.ceil((1 - b.tokens) / ratePerSec) };
+  return { ok: false, retryAfter: Math.max(1, Math.ceil((1 - b.tokens) / ratePerSec)) };
 }
 
 let redis: DomainValue = null;

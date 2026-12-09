@@ -78,7 +78,7 @@ function trainerDiscipline(npc: DomainValue, disc: DomainValue) {
 
 // ── claim a trainer's daily drill ──
 export async function claimDrill(ch: CharacterRecord, npc: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (!(npc in REGIMEN.TRAINERS)) throw new GameError('bad_trainer', 'Nobody by that name runs drills.');
+  if (typeof npc !== 'string' || !Object.hasOwn(REGIMEN.TRAINERS, npc)) throw new GameError('bad_trainer', 'Nobody by that name runs drills.');
   const day = dayOf();
   const d = drillOf(npc, day);
   const counters = await drillProgress(client, ch.id, day);

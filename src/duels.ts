@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 // THE DUELING LADDER (slate #5 — the ranked ELO circuit; design
 import crypto from 'crypto';
 import { GameError, notify, bumpMastery } from './game.ts';
-import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, activeGearOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
+import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, activeGearOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
 
 const rand = (lo: DomainValue, hi: DomainValue) => lo + Math.random() * (hi - lo);
 
@@ -21,6 +21,7 @@ export async function listDuel(ch: CharacterRecord, limit: DomainValue, client: 
     ch.duel_limit = null; // (red-team) mirror the direct-SQL write — the same response renders the view
     return { ok: true, listed: false };
   }
+  if (safeHoused(ch)) throw new GameError('safe', 'No listing on the dueling circuit from a safehouse — surface first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No listing on the dueling circuit under marshal protection.');
   const cap = Math.floor(Number(limit));
   if (!Number.isFinite(cap) || cap < DUELS.STAKE_MIN)
@@ -65,8 +66,10 @@ export async function duelBoard(pool: DomainValue, ch: CharacterRecord) {
 export async function challenge(ch: CharacterRecord, opponent: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No duels from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to duel.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No dueling from a safehouse — a shield, not a bunker.');
   if (witproActive(ch)) throw new GameError('witpro', 'No dueling under marshal protection — break witpro first.');
   if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "They can't answer a challenge right now.");
+  if (safeHoused(opponent)) throw new GameError('safe', "They've gone to ground — off the circuit for now.");
   if (witproActive(opponent)) throw new GameError('witpro', "The marshals have them — they're off the circuit.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No family matchups — spar off the books.');
   if (levelOf(Number(ch.respect)) < DUELS.MIN_LVL || levelOf(Number(opponent.respect)) < DUELS.MIN_LVL)

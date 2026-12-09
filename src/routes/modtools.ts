@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { generateInviteCode } from '../invites.ts';
 import { runLedgerInvariants, alertDrift } from '../invariants.ts';
 import { TAX, withdrawTaxBps } from '../rules.ts';
+import * as A from '../auth.ts';
 import * as Bank from '../bank.ts';
 import * as Brokers from '../brokers.ts';
 import * as Bonds from '../bonds.ts';
@@ -36,6 +37,8 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       const { accountId, reason } = req.body || {};
       if (!accountId) throw new G.GameError('args', 'accountId required.');
       await pool.query("UPDATE accounts SET status='banned' WHERE id=$1", [accountId]);
+      await A.invalidatePendingAuthFlows(pool, accountId);
+      await pool.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
       await pool.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
         [accountId, 'ban', reason || null, 'mod']);
       closeAccountSockets(accountId, 4003, 'banned'); // red-team R4 F1: cut the live intel feed now, not at their leisure
@@ -49,6 +52,8 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
            guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
         [accountId],
       );
+      await A.invalidatePendingAuthFlows(pool, accountId);
+      await pool.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
       closeAccountSockets(accountId, 4008, 'token_revoked'); // cut any live socket too
       return { ok: true };
     });

@@ -23,7 +23,7 @@ import { dynastyBoard } from '../dynasty.ts';
 import { diplomacyBoard } from '../diplomacy.ts';
 import { accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } from '../business.ts';
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, unclaimedCityIntelCountOf } from '../syndicate.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, loanOwed, weekOf, jailed, hospitalized } from '../rules.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, M3, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, hospitalized } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
 
 const pick = (value: DomainValue, keys: DomainValue) => Object.fromEntries(keys.filter((key: DomainValue) => value?.[key] !== undefined).map((key: DomainValue) => [key, value[key]]));
@@ -808,7 +808,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const unitPrice = goodPriceOf(good.id, ch.loc, block);
           const have = Number(owned.cargo?.[good.id] || 0);
           const available = args.side === 'buy' ? Number(ch.cash) >= unitPrice * args.qty : have >= args.qty;
-          return { available, action: name, side: args.side, district: ch.loc, goodId: good.id, goodName: good.name, qty: args.qty, referenceUnitPrice: unitPrice, priceBlock: block };
+          return { available, action: name, characterId: ch.id, side: args.side, district: ch.loc, goodId: good.id, goodName: good.name, qty: args.qty, referenceUnitPrice: unitPrice, totalCost: unitPrice * args.qty, priceBlock: block };
         }
         if (args.side === 'fill') {
           if (!args.orderId || !args.qty || args.goodId) fail('gateway_bad_input', 'Provide orderId and qty.');
@@ -820,16 +820,16 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const good = GOODS.find((row: DomainValue) => row.id === order.good_id);
           const have = Number(owned.cargo?.[order.good_id] || 0);
           const available = ch.loc === order.district && have >= args.qty && Number(order.qty) >= args.qty;
-          return { available, action: name, side: 'fill', orderId: order.id, district: order.district, goodId: order.good_id, goodName: good?.name || order.good_id, qty: args.qty, unitPrice: Number(order.price) };
+          return { available, action: name, characterId: ch.id, side: 'fill', orderId: order.id, district: order.district, goodId: order.good_id, goodName: good?.name || order.good_id, qty: args.qty, unitPrice: Number(order.price) };
         }
         fail();
       }
       if (name === 'prepare_transaction') {
         if (!args.action) return unavailable('Specify action ("bank_deposit", "loan_repay", or "business_collect").');
-        const { ch } = await snapshot();
+        const { ch, owned } = await snapshot();
         if (args.action === 'bank_deposit') {
           if (!args.amount || args.loanId) fail('gateway_bad_input', 'Provide amount for bank_deposit.');
-          return { available: Number(ch.cash) >= args.amount, action: name, kind: 'bank_deposit', amount: args.amount };
+          return { available: Number(ch.cash) >= args.amount, action: name, characterId: ch.id, kind: 'bank_deposit', amount: args.amount };
         }
         if (args.action === 'loan_repay') {
           if (!args.loanId || args.amount) fail('gateway_bad_input', 'Provide loanId for loan_repay.');
@@ -838,9 +838,9 @@ export function createContextGateway({ pool }: DomainValue = {}) {
               "SELECT id, principal, rate FROM loans WHERE borrower_character=$1 AND status='active' AND lender_character='HOUSE'",
               [ch.id],
             )).rows[0];
-            if (!marker) return { available: false, action: name, kind: 'loan_repay', loanId: 'house', owed: 0 };
+            if (!marker) return { available: false, action: name, characterId: ch.id, kind: 'loan_repay', loanId: 'house', owed: 0 };
             const owed = Math.ceil(Number(marker.principal) * (1 + Number(marker.rate)));
-            return { available: Number(ch.cash) >= owed, action: name, kind: 'loan_repay', loanId: 'house', owed };
+            return { available: Number(ch.cash) >= owed, action: name, characterId: ch.id, kind: 'loan_repay', loanId: 'house', owed };
           }
           const loan = (await pool.query(
             "SELECT id, principal, rate FROM loans WHERE id=$1 AND borrower_character=$2 AND status='active' AND lender_character<>'HOUSE'",
@@ -848,40 +848,47 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           )).rows[0];
           if (!loan) fail();
           const owed = Math.ceil(Number(loan.principal) * (1 + Number(loan.rate)));
-          return { available: Number(ch.cash) >= owed, action: name, kind: 'loan_repay', loanId: loan.id, owed };
+          return { available: Number(ch.cash) >= owed, action: name, characterId: ch.id, kind: 'loan_repay', loanId: loan.id, owed };
         }
         if (args.action === 'business_collect') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'business_collect takes no extra parameters.');
           const businessCount = Number((await pool.query('SELECT COUNT(*)::int AS n FROM businesses WHERE character_id=$1', [ch.id])).rows[0]?.n || 0);
-          return { available: businessCount > 0, action: name, kind: 'business_collect', businessCount };
+          return { available: businessCount > 0, action: name, characterId: ch.id, kind: 'business_collect', businessCount };
         }
         if (args.action === 'business_upkeep') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'business_upkeep takes no extra parameters.');
-          const businessCount = Number((await pool.query('SELECT COUNT(*)::int AS n FROM businesses WHERE character_id=$1', [ch.id])).rows[0]?.n || 0);
-          return { available: businessCount > 0, action: name, kind: 'business_upkeep', businessCount };
+          const bizRows = (await pool.query('SELECT * FROM businesses WHERE character_id=$1', [ch.id])).rows;
+          const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row) || 0))), 0);
+          return { available: bizRows.length > 0, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length, totalUpkeep };
         }
         if (args.action === 'syndicate_rounds') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'syndicate_rounds takes no extra parameters.');
-          return { available: true, action: name, kind: 'syndicate_rounds' };
+          return { available: true, action: name, characterId: ch.id, kind: 'syndicate_rounds' };
         }
         if (args.action === 'heal') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'heal takes no extra parameters.');
-          return { available: Number(ch.health) < 100, action: name, kind: 'heal', currentHealth: Number(ch.health) };
+          const cost = G.healCostOf(ch, owned);
+          return { available: Number(ch.health) < 100 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'heal', currentHealth: Number(ch.health), cost };
         }
         if (args.action === 'law_bribe') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'law_bribe takes no extra parameters.');
-          return { available: !ch.indicted_at && Number(ch.heat_exposure || 0) >= 25, action: name, kind: 'law_bribe', exposure: Math.round(Number(ch.heat_exposure || 0)) };
+          const exposure = Math.round(Number(ch.heat_exposure || 0));
+          const cost = bribeCostOf(Number(ch.heat_exposure || 0));
+          return { available: !ch.indicted_at && exposure >= 25 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'law_bribe', exposure, cost };
         }
         if (args.action === 'post_retainer') {
           if (!args.duty || !args.amount || args.loanId) fail('gateway_bad_input', 'Provide duty and amount for post_retainer.');
           const batches = Number(args.batches || 1);
           const totalOutlay = Math.ceil(args.amount * batches * 1.05);
-          return { available: args.amount >= 5000 && Number(ch.cash) >= totalOutlay, action: name, kind: 'post_retainer', duty: args.duty, district: args.district || ch.loc, reward: args.amount, batches, totalOutlay };
+          return { available: args.amount >= 5000 && Number(ch.cash) >= totalOutlay, action: name, characterId: ch.id, kind: 'post_retainer', duty: args.duty, district: args.district || ch.loc, reward: args.amount, batches, totalOutlay };
         }
         if (args.action === 'safehouse') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'safehouse takes no extra parameters.');
           const inSafe = Boolean(ch.safe_until && new Date(ch.safe_until).getTime() > Date.now());
-          return { available: !inSafe && !jailed(ch), action: name, kind: 'safehouse', alreadySafe: inSafe };
+          const cost = Math.max(M3.SAFEHOUSE_COST, Math.floor(Math.max(M3.SAFEHOUSE_COST,
+            Math.floor((Number(ch.cash) + Number(ch.bank)) * CONSTANTS.SAFEHOUSE_NW_BPS / 10000))
+            * (seasonModOf().safehouseMult || 1)));
+          return { available: !inSafe && !jailed(ch) && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'safehouse', alreadySafe: inSafe, cost };
         }
         if (args.action === 'travel') {
           if (!args.district || args.amount || args.loanId) fail('gateway_bad_input', 'Provide district for travel.');
@@ -891,33 +898,38 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             available: ch.loc !== validDist.id && !jailed(ch) && !hospitalized(ch)
               && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && Number(ch.cash) >= CONSTANTS.TRAVEL_COST,
             action: name,
+            characterId: ch.id,
             kind: 'travel',
             from: ch.loc,
             to: validDist.id,
             districtName: validDist.name,
+            cost: CONSTANTS.TRAVEL_COST,
           };
         }
         if (args.action === 'business_buy') {
           if (!args.businessKind || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessKind for business_buy.');
           const existing = (await pool.query('SELECT 1 FROM businesses WHERE character_id=$1 AND kind=$2', [ch.id, args.businessKind])).rows[0];
-          return { available: !existing, action: name, kind: 'business_buy', businessKind: args.businessKind };
+          const cost = Number(businessTierOf(args.businessKind, 1)?.cost || 0);
+          return { available: !existing && cost > 0 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'business_buy', businessKind: args.businessKind, cost };
         }
         if (args.action === 'business_upgrade') {
           if (!args.businessId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessId for business_upgrade.');
           const biz = (await pool.query('SELECT id, kind, tier FROM businesses WHERE id=$1 AND character_id=$2', [args.businessId, ch.id])).rows[0];
           if (!biz) fail();
-          return { available: Number(biz.tier) < 5, action: name, kind: 'business_upgrade', businessId: biz.id, businessKind: biz.kind, businessKindName: businessOf(biz.kind)?.name || biz.kind, currentTier: Number(biz.tier) };
+          const nextTier = Number(biz.tier) + 1;
+          const cost = Number(businessTierOf(biz.kind, nextTier)?.cost || 0);
+          return { available: Number(biz.tier) < 5 && cost > 0 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'business_upgrade', businessId: biz.id, businessKind: biz.kind, businessKindName: businessOf(biz.kind)?.name || biz.kind, currentTier: Number(biz.tier), cost };
         }
         if (args.action === 'heist_plan') {
           if (!args.jobId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide jobId for heist_plan.');
           const active = (await pool.query("SELECT 1 FROM crew_heist_members m JOIN crew_heists h ON h.id=m.heist_id WHERE m.character_id=$1 AND h.status='planning'", [ch.id])).rows[0];
-          return { available: !active, action: name, kind: 'heist_plan', jobId: args.jobId, role: args.role || 'driver' };
+          return { available: !active, action: name, characterId: ch.id, kind: 'heist_plan', jobId: args.jobId, role: args.role || 'wheelman' };
         }
         if (args.action === 'heist_join') {
           if (!args.heistId || !args.role || args.amount || args.loanId) fail('gateway_bad_input', 'Provide heistId and role for heist_join.');
           const plan = (await pool.query("SELECT id, job FROM crew_heists WHERE id=$1 AND status='planning'", [args.heistId])).rows[0];
           if (!plan) fail();
-          return { available: true, action: name, kind: 'heist_join', heistId: plan.id, job: plan.job, role: args.role };
+          return { available: true, action: name, characterId: ch.id, kind: 'heist_join', heistId: plan.id, job: plan.job, role: args.role };
         }
         if (args.action === 'concession_bid') {
           if (!args.concessionId || !args.amount || args.loanId) fail('gateway_bad_input', 'Provide concessionId and amount for concession_bid.');
@@ -939,7 +951,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const delta = Number(args.amount) - prior;
           const closed = Boolean(conc && (conc.settled_at || new Date(conc.closes_at).getTime() <= Date.now()));
           const available = !closed && !jailed(ch) && Number(args.amount) >= minNext && delta > 0 && Number(ch.cash) >= delta;
-          return { available, action: name, kind: 'concession_bid', concessionId: concId, charterName: cat.name, amount: args.amount, addedEscrow: Math.max(0, delta), minNextBid: minNext };
+          return { available, action: name, characterId: ch.id, kind: 'concession_bid', concessionId: concId, charterName: cat.name, amount: args.amount, addedEscrow: Math.max(0, delta), minNextBid: minNext };
         }
         if (args.action === 'concession_refund') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'concession_refund takes no extra parameters.');
@@ -947,8 +959,8 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             `SELECT b.concession_id, b.amount, m.settled_at, m.closes_at
                FROM cash_auction_bids b
                LEFT JOIN municipal_concessions m ON m.id = b.concession_id
-              WHERE b.account_id = $1`,
-            [accountId],
+              WHERE b.account_id = $1 AND (b.bidder_character IS NULL OR b.bidder_character = $2)`,
+            [accountId, ch.id],
           )).rows;
           let refundable = 0;
           for (const mb of myBids) {
@@ -962,11 +974,10 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             )).rows[0];
             if (top && top.account_id !== accountId) refundable += Math.floor(Number(mb.amount || 0));
           }
-          return { available: refundable > 0, action: name, kind: 'concession_refund', refundableCash: refundable };
+          return { available: refundable > 0, action: name, characterId: ch.id, kind: 'concession_refund', refundableCash: refundable };
         }
         if (args.action === 'b2b_fill') {
           if (!args.orderId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide orderId for b2b_fill.');
-          const { owned } = await snapshot();
           const ord = (await pool.query(
             'SELECT id, buyer_account, district, item_kind, qty, price, status FROM business_b2b_orders WHERE id=$1',
             [args.orderId],
@@ -977,21 +988,22 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             ? ['gin', 'shine', 'cigars', 'bearer', 'silk', 'coffee'].some((g: string) => Number(owned.cargo?.[g] || 0) >= qty)
             : Number(owned.cargo?.[ord.item_kind] || 0) >= qty;
           const available = ord.status === 'open' && ord.buyer_account !== accountId && ch.loc === ord.district && haveCargo;
-          return { available, action: name, kind: 'b2b_fill', orderId: ord.id, district: ord.district, itemKind: ord.item_kind, qty, price: Number(ord.price) };
+          return { available, action: name, characterId: ch.id, kind: 'b2b_fill', orderId: ord.id, district: ord.district, itemKind: ord.item_kind, qty, price: Number(ord.price) };
         }
         if (args.action === 'convoy_escort') {
           if (!args.convoyId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide convoyId for convoy_escort.');
           const esc = (await pool.query(
-            `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cc.escort_id, cv.origin, cv.destination, cv.status
+            `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cc.escort_id, cv.origin, cv.destination, cv.status, cv.arrives_at
                FROM convoy_contracts cc
                JOIN convoys cv ON cv.id = cc.convoy_id
               WHERE cc.convoy_id = $1`,
             [args.convoyId],
           )).rows[0];
           if (!esc) fail();
-          const available = esc.status === 'transit' && !esc.escort_id && Number(esc.escort_reward) > 0
-            && esc.shipper_id !== ch.id && ch.loc === esc.origin && Number(ch.energy) >= 8;
-          return { available, action: name, kind: 'convoy_escort', convoyId: esc.convoy_id, from: esc.origin, to: esc.destination, reward: Number(esc.escort_reward) };
+          const inFlight = !esc.arrives_at || new Date(esc.arrives_at).getTime() > Date.now();
+          const available = esc.status === 'transit' && inFlight && !esc.escort_id && Number(esc.escort_reward) > 0
+            && esc.shipper_id !== ch.id && ch.loc === esc.origin && Number(ch.energy) >= 10;
+          return { available, action: name, characterId: ch.id, kind: 'convoy_escort', convoyId: esc.convoy_id, from: esc.origin, to: esc.destination, reward: Number(esc.escort_reward) };
         }
         if (args.action === 'city_intel') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'city_intel takes optional sourceId only.');
@@ -999,6 +1011,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           return {
             available: !jailed(ch) && !hospitalized(ch) && unclaimed > 0,
             action: name,
+            characterId: ch.id,
             kind: 'city_intel',
             unclaimedCount: unclaimed,
             ...(args.sourceId ? { sourceId: args.sourceId } : {}),
@@ -1007,25 +1020,26 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         fail();
       }
       if (name === 'prepare_crafting_operation') {
+        const { ch, view } = await snapshot();
         const recipe = (await recipes()).recipes.find((row: DomainValue) => row.id === args.recipeId);
         if (!recipe) fail();
         const isSalvage = recipe.id.includes('salvage');
         if (isSalvage !== !!args.carId) fail();
         let car: DomainValue = null;
         if (isSalvage) {
-          const { view } = await snapshot();
           car = view.cars.find((row: DomainValue) => row.id === args.carId);
           if (!car) fail();
         }
-        return { available: recipe.available, action: name, recipe, ...(car ? { car } : {}), consumesResources: true };
+        return { available: recipe.available, action: name, characterId: ch.id, recipe, ...(car ? { car } : {}), consumesResources: true };
       }
       if (name === 'submit_mystery_action') {
+        const { ch } = await snapshot();
         const catalog = (await mysteryCatalog()).mysteries;
         const entry = catalog.find((row: DomainValue) => row.graphId === args.graphId);
         if (!entry) fail();
         if (args.action === 'start') {
           if (args.nodeId || args.instanceId || args.interactionId) fail();
-          return { available: !entry.started, action: name, mystery: entry, kind: 'start' };
+          return { available: !entry.started, action: name, characterId: ch.id, mystery: entry, kind: 'start' };
         }
         if (args.action === 'cancel') {
           if (!entry.started || args.instanceId !== entry.instanceId || args.nodeId || args.interactionId) fail();

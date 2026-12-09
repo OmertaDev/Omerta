@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, ledger, rngLog, notify, track, bus, npcTier } from './game.ts';
 import { bumpHonor } from './honor.ts';
 import { LAW, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
-         cityLawEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, usd } from './rules.ts';
+         cityLawEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, levelOf, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { decayedScrutiny } from './business.ts';
 
@@ -33,7 +33,7 @@ export function lawBoard(ch: CharacterRecord, h: DomainValue) {
   const ricoSeals = Number(acct.rico_seals || 0);
   const sealCut = 0.03 * Math.min(5, Math.max(0, ricoSeals));
   const rawConvictionP = indicted ? bustProbOf(ch, Date.now(), foundationTier) : 0;
-  const effConvictionP = indicted ? (sealCut > 0 ? Math.max(0.05, rawConvictionP - sealCut) : rawConvictionP) : 0;
+  const effConvictionP = indicted ? (sealCut > 0 ? Math.min(rawConvictionP, Math.max(0.05, rawConvictionP - sealCut)) : rawConvictionP) : 0;
   const maxFrontScrutiny = (h.owned?.businesses || []).reduce(
     (mx: number, b: DomainValue) => Math.max(mx, Math.round(decayedScrutiny(b))),
     0,
@@ -115,7 +115,7 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
     : Number((await client.query('SELECT rico_seals FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.rico_seals || 0);
   const sealCut = 0.03 * Math.min(5, Math.max(0, ricoSeals));
   const rawP = bustProbOf(ch, Date.now(), foundationTier);
-  const p = process.env.LAW_BUST_P != null ? Number(process.env.LAW_BUST_P) : (sealCut > 0 ? Math.max(0.05, rawP - sealCut) : rawP);
+  const p = process.env.LAW_BUST_P != null ? Number(process.env.LAW_BUST_P) : (sealCut > 0 ? Math.min(rawP, Math.max(0.05, rawP - sealCut)) : rawP);
   const roll = Math.random();
   const convicted = roll < p;
   await rngLog(client, ch.id, 'rico', roll, convicted ? `convicted (P ${p.toFixed(3)})` : `acquitted (P ${p.toFixed(3)})`);
@@ -175,6 +175,12 @@ export async function buyJury(ch: CharacterRecord, client: PoolClientLike, h: Ac
   const useCash = opts?.currency === 'cash';
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No trial to fix.');
   if (ch.jury_bought) throw new GameError('done', 'The jury is already seen to.');
+  const juryOddsOf = () => {
+    const ricoSeals = Number(h.acct?.rico_seals || 0);
+    const sealCut = 0.03 * Math.min(5, Math.max(0, ricoSeals));
+    const raw = bustProbOf(ch, Date.now(), appliedFoundationTier(ch, h));
+    return Math.round((sealCut > 0 ? Math.min(raw, Math.max(0.05, raw - sealCut)) : raw) * 100);
+  };
   if (useCash) {
     if (npcTier(h, 'fixer') < 3)
       throw new GameError('standing', 'Cash juror tampering takes Fixer tier 3 underworld standing — earn her trust or reach the box with $OMR.');
@@ -184,14 +190,14 @@ export async function buyJury(ch: CharacterRecord, client: PoolClientLike, h: Ac
     ch.jury_bought = true;
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [JURY_CASH_COST]);
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: -JURY_CASH_COST, reason: 'law:jury' });
-    return { ok: true, spent: 0, cashSpent: JURY_CASH_COST, convictionOdds: Math.round(bustProbOf(ch, Date.now(), appliedFoundationTier(ch, h)) * 100) };
+    return { ok: true, spent: 0, cashSpent: JURY_CASH_COST, convictionOdds: juryOddsOf() };
   }
   const acct = h.acct;
   if (Number(acct.omr) < LAW.JURY_COST_OMR) throw new GameError('omr', `Reaching the jury costs ${LAW.JURY_COST_OMR} $OMR.`);
   acct.omr = Number(acct.omr) - LAW.JURY_COST_OMR;
   ch.jury_bought = true;
   await ledger(client, { accountId: ch.account_id, currency: 'omr', amount: -LAW.JURY_COST_OMR, reason: 'law:jury' });
-  return { ok: true, spent: LAW.JURY_COST_OMR, convictionOdds: Math.round(bustProbOf(ch, Date.now(), appliedFoundationTier(ch, h)) * 100) };
+  return { ok: true, spent: LAW.JURY_COST_OMR, convictionOdds: juryOddsOf() };
 }
 
 // ── Phase 3 — demand trial now (resolve the indictment immediately, player agency) ──
@@ -205,6 +211,9 @@ export async function demandTrial(ch: CharacterRecord, client: PoolClientLike, h
 export async function flip(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!ch.indicted_at) throw new GameError('not_indicted', "You've nothing to trade — no case against you.");
   if (h.acct.rat) throw new GameError('already_rat', "You've already turned. There's no lower to go.");
+  if (victim.is_npc) throw new GameError('npc', 'The prosecutors want a real player, not a nobody.');
+  if (witproActive(victim)) throw new GameError('witpro', 'They are already in protective custody — the marshals will not touch them.');
+  if (levelOf(Number(victim.respect || 0)) < 2) throw new GameError('too_weak', 'The feds will not deal for a level-1 nobody.');
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
   const flipBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(flipBase + LAW.FLIP_JAIL_S * 1000);

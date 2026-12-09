@@ -145,6 +145,7 @@ export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: A
   const out = { ok: true, npc: c.name, line: c.line, effect: c.effect };
   if (c.effect === 'wisdom') {
     const total = await addXp(client, ch.id, 'composure', PEN.TALK_WISDOM_XP);
+    if (h?.owned?.disciplines) h.owned.disciplines.composure = total;
     Object.assign(out, { xp: PEN.TALK_WISDOM_XP, discipline: 'composure', total, level: disciplineLvlOf(total) });
   } else if (c.effect === 'shortcut') {
     const left = new Date(ch.jail_until).getTime() - Date.now();
@@ -332,6 +333,7 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
   insideOnly(ch); // the leader must be inside + out of the hole
   const ev = activeYardEvent();
   if (ev.shankBlock) throw new GameError('lockdown', 'Lockdown — guards on every tier. No wall to go over today.');
+  if (Number(ch.energy) < PEN.BREAK_ENERGY) throw new GameError('energy', `Going over the wall takes ${PEN.BREAK_ENERGY} energy.`);
   const pre = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning'", [breakId])).rows[0];
   if (!pre) throw new GameError('no_break', 'That break is gone.');
   if (pre.leader_character !== ch.id) throw new GameError('not_leader', 'The one who planned it calls the go.');
@@ -355,6 +357,7 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
     if (inHole(m)) throw new GameError('crew_hole', "One of the crew is in the hole — nobody moves without them.");
     if (hospitalized(m)) throw new GameError('crew_hurt', 'One of the crew is in the infirmary. Wait for them.');
   }
+  ch.energy = Number(ch.energy) - PEN.BREAK_ENERGY;
   const rats = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1 AND ratted', [breakId])).rows.map((r: DomainValue) => r.character_id);
   await client.query("UPDATE pen_breaks SET status='done' WHERE id=$1", [breakId]);
   await client.query('DELETE FROM pen_break_members WHERE break_id=$1', [breakId]);
@@ -368,8 +371,9 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
         : new Date(baseJail + PEN.BREAK_CAUGHT_ADD_S * 1000);
       const hole = new Date(Math.min(Date.now() + PEN.HOLE_MS, newJail.getTime()));
       const health = isRat ? Number(m.health) : Math.max(1, Number(m.health) - rand(PEN.BREAK_FAIL_DMG[0], PEN.BREAK_FAIL_DMG[1]));
-      if (m.id === ch.id) { dmgTook = Number(m.health) - health; ch.health = health; ch.jail_until = newJail; ch.hole_until = hole; }
-      else { await setMemberRat(m.id, 'health=$2, jail_until=$3, hole_until=$4', [health, newJail, hole]); await h.notify(client, m.id, 'break_failed', { reason: 'talked' }); }
+      const heat = isRat ? Number(m.heat || 0) : Math.min(100, Number(m.heat || 0) + PEN.BREAK_HEAT);
+      if (m.id === ch.id) { dmgTook = Number(m.health) - health; ch.health = health; ch.jail_until = newJail; ch.hole_until = hole; ch.heat = heat; }
+      else { await setMemberRat(m.id, 'health=$2, jail_until=$3, hole_until=$4, heat=$5', [health, newJail, hole, heat]); await h.notify(client, m.id, 'break_failed', { reason: 'talked' }); }
     }
     await h.rngLog(client, ch.id, 'pen:coopbreak', 0, `blown — somebody talked (crew ${crewRows.length})`);
     bus.emit('streets', { type: 'breakout_foiled', crew: crewRows.length });
@@ -402,10 +406,11 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
   for (const m of crewRows) {
     const dmg = rand(PEN.BREAK_FAIL_DMG[0], PEN.BREAK_FAIL_DMG[1]);
     const health = Math.max(1, Number(m.health) - dmg);
+    const heat = Math.min(100, Number(m.heat || 0) + PEN.BREAK_HEAT);
     const newJail = new Date(new Date(m.jail_until).getTime() + PEN.BREAK_CAUGHT_ADD_S * 1000);
     const hole = new Date(Math.min(Date.now() + PEN.HOLE_MS, newJail.getTime())); // capped at the (extended) sentence
-    if (m.id === ch.id) { caughtDmg = Number(m.health) - health; ch.health = health; ch.jail_until = newJail; ch.hole_until = hole; }
-    else { await setMember(m.id, 'health=$2, jail_until=$3, hole_until=$4', [health, newJail, hole]); await h.notify(client, m.id, 'break_failed', { addSeconds: PEN.BREAK_CAUGHT_ADD_S }); }
+    if (m.id === ch.id) { caughtDmg = Number(m.health) - health; ch.health = health; ch.heat = heat; ch.jail_until = newJail; ch.hole_until = hole; }
+    else { await setMember(m.id, 'health=$2, heat=$3, jail_until=$4, hole_until=$5', [health, heat, newJail, hole]); await h.notify(client, m.id, 'break_failed', { addSeconds: PEN.BREAK_CAUGHT_ADD_S }); }
   }
   await h.track(client, ch.account_id, 'pen_coop_break', { made: false, crew: crewRows.length });
   return { ok: true, escaped: false, caught: true, crew: crewRows.length, dmg: caughtDmg,
@@ -465,8 +470,12 @@ export async function sweepStaleBreaks(pool: DbPool) {
 export async function shank(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   insideOnly(ch);
   if (penSafe(ch)) throw new GameError('safe', "You're under the yard boss's protection — take it or hunt, not both.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no shanking under marshal cover.");
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're on the infirmary cot — you're not walking the yard tonight.");
   if (!jailed(victim)) throw new GameError('target_free', "They've walked — you can't reach them out there.");
+  if (h.acct?.agent_flag && !victim.is_npc && !h.victimAcct?.npc_flag && levelOf(Number(victim.respect)) < 5 && !isWanted(victim) && !h.victimAcct?.rat) {
+    throw new GameError('rookie_shield', 'Autonomous agents cannot target unflagged rookies under level 5.');
+  }
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim))
     throw new GameError('family', "They're family. Even in here.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim))
@@ -522,10 +531,14 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
   }
   await h.notify(client, victim.id, 'shanked', { from: ch.name });
   const { total: bounty } = await claimBounty(client, h, ch, victim.id, ['hospitalize', 'kill']);
-  await client.query('INSERT INTO kill_log (id, killer_account, victim_account, victim_name, rep) VALUES ($1,$2,$3,$4,0)',
-    [crypto.randomUUID(), ch.account_id, victim.account_id, victim.name]);
+  if (!victim.is_npc) {
+    await client.query('INSERT INTO kill_log (id, killer_account, victim_account, victim_name, rep) VALUES ($1,$2,$3,$4,0)',
+      [crypto.randomUUID(), ch.account_id, victim.account_id, victim.name]);
+  }
   const estate = await runEstate(client, h, victim, ch.name, { killerCh: ch, vendetta: true });
-  await bumpMastery(client, h, ch, 'wetwork', 'shank'); // THE TRADES — a yard kill is still the lethal art
+  if (!victim.is_npc) {
+    await bumpMastery(client, h, ch, 'wetwork', 'shank'); // THE TRADES — a real yard kill is the lethal art
+  }
   await bumpHonor(client, ch, HONOR.SHANK); // #1: a shiv in the yard is a coward's kill — the street remembers
   ch.jail_until = new Date(new Date(ch.jail_until).getTime() + PEN.KILL_ADD_S * 1000); // a body means more time
   bus.emit('streets', { type: 'shank', by: ch.name, victim: victim.name });

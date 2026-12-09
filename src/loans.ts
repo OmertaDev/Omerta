@@ -877,6 +877,17 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
     }
   }
   await client.query("DELETE FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active'", [victimId]);
+  await settleCollateralLoanRequestsAtDeath(client, victimId, h, killerCh, lootRate);
+  return { looted, inherited, repossessedCars };
+}
+
+export async function settleCollateralLoanRequestsAtDeath(
+  client: PoolClientLike,
+  victimId: DomainValue,
+  h: ActionContext,
+  killerCh: DomainValue = null,
+  lootRate = 0,
+) {
   const openReqs = (await client.query(
     "SELECT * FROM collateral_loan_requests WHERE borrower_id=$1 AND status='open' FOR UPDATE", [victimId],
   )).rows;
@@ -903,7 +914,7 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
     }
     await client.query("UPDATE collateral_loan_requests SET status='cancelled' WHERE id=$1", [rq.id]);
   }
-  return { looted, inherited, repossessedCars };
+  return openReqs.length;
 }
 
 export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {

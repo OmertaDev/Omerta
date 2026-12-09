@@ -99,9 +99,11 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     security,
     context,
     capabilities: CAPABILITIES,
-    resolveReceipt: async ({ accountId, idempotencyKey }: DomainValue) => {
-      const row = (await pool.query('SELECT status FROM idempotency WHERE account_id=$1 AND key=$2', [accountId, idempotencyKey])).rows[0];
-      return row && Number(row.status) >= 200 && Number(row.status) < 300 ? { statusCode: Number(row.status) } : null;
+    resolveReceipt: async ({ accountId, idempotencyKey, bodyHash }: DomainValue) => {
+      const row = (await pool.query('SELECT status, body_hash FROM idempotency WHERE account_id=$1 AND key=$2', [accountId, idempotencyKey])).rows[0];
+      if (!row || !(Number(row.status) >= 200 && Number(row.status) < 300)) return null;
+      if (bodyHash && row.body_hash && row.body_hash !== bodyHash) return null;
+      return { statusCode: Number(row.status) };
     },
     dispatch: dispatchOverride || (async ({ url, body, authorization, idempotencyKey }: DomainValue) => {
       const response = await app.inject({ method: 'POST', url, payload: body, headers: { authorization, 'idempotency-key': idempotencyKey } });
@@ -127,7 +129,9 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     try { return await handler(req, reply); }
     catch (error: DomainValue) {
       if (error instanceof GameError) {
-        return reply.code(400).send({ error: error.code || 'bad_request' });
+        const geStatus = Number((error as DomainValue).statusCode);
+        const outStatus = geStatus >= 400 && geStatus <= 499 ? geStatus : 400;
+        return reply.code(outStatus).send({ error: error.code || 'bad_request' });
       }
       const status = Number(error.statusCode);
       const known = error instanceof GatewayError || (status >= 400 && status <= 499 && /^[a-z][a-z0-9_]{1,79}$/.test(error.code || ''));
@@ -214,24 +218,29 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       'x-accel-buffering': 'no', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     let stream: DomainValue;
     let backpressureClosed = false;
+    const writeSse = (chunk: string) => {
+      if (backpressureClosed || reply.raw.destroyed || reply.raw.writableEnded) return;
+      try {
+        if (!reply.raw.write(chunk)) {
+          backpressureClosed = true;
+          stream?.close('backpressure');
+          if (!reply.raw.writableEnded) reply.raw.end();
+        }
+      } catch {
+        backpressureClosed = true;
+        stream?.close('disconnect');
+        if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
+      }
+    };
     try {
       stream = await events.stream(req.gatewayPrincipal, { ...input,
         onEvent: (event: DomainValue) => {
-          if (reply.raw.destroyed) return;
-          if (!reply.raw.write(`id: ${event.cursor}\nevent: ${event.topic}\ndata: ${JSON.stringify(event)}\n\n`)) {
-            backpressureClosed = true;
-            stream?.close('backpressure');
-            reply.raw.end();
-          }
+          writeSse(`id: ${event.cursor}\nevent: ${event.topic}\ndata: ${JSON.stringify(event)}\n\n`);
         },
         onHeartbeat: ({ cursor }: DomainValue) => {
-          if (!reply.raw.destroyed && !reply.raw.write(`event: cursor\ndata: ${JSON.stringify({ cursor })}\n\n`)) {
-            backpressureClosed = true;
-            stream?.close('backpressure');
-            reply.raw.end();
-          }
+          writeSse(`event: cursor\ndata: ${JSON.stringify({ cursor })}\n\n`);
         },
-        onClose: () => { if (stream) streams.delete(stream); reply.raw.end(); },
+        onClose: () => { if (stream) streams.delete(stream); if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } } },
       });
       if (backpressureClosed || reply.raw.destroyed) {
         stream.close(backpressureClosed ? 'backpressure' : 'disconnect');

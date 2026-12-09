@@ -132,6 +132,9 @@ export async function claimDropSolana(ch: CharacterRecord, client: PoolClientLik
 
 // ── THE PROVENANCE COLORS (dynasty §9) — the portrait carries the colors of the tribe you came
 export async function claimColors(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, { communities, pick }: DomainValue = {}) {
+  if (h.acct.provenance_pick != null) {
+    throw new GameError('already', 'This bloodline already claimed its provenance colors — a birth certificate is issued once.');
+  }
   const wallet = h.acct.wallet_address;
   let row: DomainValue = null;
   if (wallet) row = (await client.query(
@@ -159,7 +162,7 @@ export async function claimColors(ch: CharacterRecord, client: PoolClientLike, h
   const qualifying = parseCommunities(row.communities).filter((c: DomainValue) => wardOf(c));
   if (!qualifying.length) throw new GameError('no_colors', 'No colors ride that wallet.');
   const want = Array.isArray(communities) && communities.length
-    ? communities.map(Number).filter((c: DomainValue) => qualifying.includes(c)) : qualifying;
+    ? [...new Set(communities.map(Number).filter((c: DomainValue) => qualifying.includes(c)))] : qualifying;
   if (!want.length) throw new GameError('no_colors', 'None of those colors ride that wallet.');
   let visible = Number(pick);
   if (!want.includes(visible)) {

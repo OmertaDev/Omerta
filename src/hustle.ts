@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE HUSTLE — the daily three-stop job chain (founder-directed 2026-07-30: the crime loop must
-import { HUSTLE, hustleOf, dayOf, levelOf, DISTRICTS, jailed, districtName, assetEnergyCap, energyCapOf, ladderFx } from './rules.ts';
+import { HUSTLE, hustleOf, dayOf, levelOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, districtName, assetEnergyCap, energyCapOf, ladderFx } from './rules.ts';
 import { GameError, dailyCounterAdvanced, bumpMastery } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { hustlePuzzle, taskPuzzleContext } from './task-puzzle-jobs.ts';
@@ -61,6 +61,9 @@ export async function hustleBoard(ch: CharacterRecord, client: PoolClientLike) {
 // ── advance the chain: claim the CURRENT stop (location-gated; the legwork stop also needs the
 export async function advanceHustle(ch: CharacterRecord, client: PoolClientLike, h2: DomainValue, puzzle: DomainValue) {
   if (jailed(ch)) throw new GameError('jailed', 'No working the streets from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No hustling from a safehouse — a shield, not a bunker.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const day = dayOf();
   if ((await accountDailyClaims(client, ch.account_id, day, 'hustle')).has('payoff'))
     throw new GameError('done', 'Today\'s hustle is done — fresh work tomorrow.');

@@ -27,7 +27,8 @@ export async function logCollect(client: PoolClientLike, accountId: DomainValue,
 }
 
 async function maybeCompleteCategory(client: PoolClientLike, accountId: DomainValue, category: DomainValue) {
-  const cat = collectionCatalog()[category];
+  const catalog = collectionCatalog();
+  const cat = Object.hasOwn(catalog, category) ? catalog[category] : null;
   if (!cat) return null;
   const firstId = `collection:${category}`;
   if (await firstTaken(client, firstId)) return null;
@@ -90,7 +91,8 @@ export async function collectionBoard(client: Queryable, accountId: DomainValue)
 
 export async function claimCollectionMilestone(ch: CharacterRecord, category: DomainValue, tier: DomainValue, client: PoolClientLike, h: ActionContext) {
   const catId = String(category || '').trim();
-  const cat = collectionCatalog()[catId];
+  const catalog = collectionCatalog();
+  const cat = Object.hasOwn(catalog, catId) ? catalog[catId] : null;
   if (!cat) throw new GameError('bad_category', 'No such collection category.');
   const t = Number(tier);
   if (t !== 50 && t !== 100) throw new GameError('bad_tier', 'Collection milestones are claimed at tier 50 or 100.');

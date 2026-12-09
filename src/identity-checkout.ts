@@ -34,10 +34,11 @@ async function context(pool: DbPool, accountId: DomainValue, client: DomainValue
   if (await client.readContract({ address: domain.verifyingContract, abi: readAbi('paused', 'bool'), functionName: 'paused' }))
     throw new GameError('unavailable', 'Character trophy claims are paused.');
   const beat = (await pool.query('SELECT beat_at FROM worker_heartbeat WHERE id=1')).rows[0];
-  const beatAge = (Date.now() - new Date(beat?.beat_at).getTime()) / 1000;
+  const rawBeatAge = (Date.now() - new Date(beat?.beat_at).getTime()) / 1000;
   const staleSeconds = Number(process.env.WORKER_STALE_SEC || 5400);
-  if (!Number.isFinite(beatAge) || beatAge < 0 || beatAge > staleSeconds)
+  if (!Number.isFinite(rawBeatAge) || rawBeatAge < -30 || rawBeatAge > staleSeconds)
     throw new GameError('unavailable', 'Character confirmation worker is unavailable. No payment is offered.');
+  const beatAge = Math.max(0, rawBeatAge);
   const head = await client.getBlock();
   const cursors = (await pool.query("SELECT stream,last_block FROM chain_cursor WHERE stream IN ('fees','dynasty_minted','dynasty_transfer')")).rows;
   const maxLagSeconds = Math.min(staleSeconds, Math.max(120, Number(process.env.CHAIN_POLL_MS || 30000) * 3 / 1000));

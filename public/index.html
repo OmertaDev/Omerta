@@ -7965,8 +7965,11 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       claim.querySelector('#claim-go').onclick = async () => {
         const r = await api('POST', '/v1/auth/upgrade',
           { provider: claim.querySelector('#claim-provider').value, token: claim.querySelector('#claim-token').value.trim() });
-        if (r.code < 400) { toast('Your account is linked. Your street and progress are saved.'); session = (await api('GET', '/v1/session')).body; renderSheet(); }
-        else toast(r.body?.message || r.body?.error, true);
+        if (r.code < 400) {
+          toast('Your account is linked. Your street and progress are saved.');
+          if (r.body?.token) await landToken(r);
+          else { session = (await api('GET', '/v1/session')).body; renderSheet(); }
+        } else toast(r.body?.message || r.body?.error, true);
       };
     } else if (claim) claim.innerHTML = '';
     // THE TWO CHROME BUTTONS STATE THEIR TERMS. They sit in the always-visible row beside the money

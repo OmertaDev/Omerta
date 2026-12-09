@@ -52,10 +52,17 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
   // reconciled after it — so the money has moved and the buyer is owed what they bought. Refusing
   // would cancel a paid purchase AND crash sweepUncreditedStore for every other parked payment behind
   // it. What stops is buying it ANEW: recordStorePurchase and payPackagePlex both refuse.
-  const pkg = packageOf(sku) || RETIRED_PACKAGES[sku];
+  const pkg = packageOf(sku) || (typeof sku === 'string' && Object.hasOwn(RETIRED_PACKAGES, sku) ? RETIRED_PACKAGES[sku] : null);
   if (!pkg) throw new GameError('bad_sku', `Unknown package: ${sku}`);
   const g = pkg.grant || {};
   const now = Date.now();
+  // Wave 27 #35: enforce global canonical lock order (characters -> account_persistent) BEFORE any account update,
+  // and lock account_persistent FOR UPDATE so concurrent pass_until/pass_tier grants serialize cleanly.
+  let wireChar: DomainValue = null;
+  if (g.wireDays) {
+    wireChar = (await client.query('SELECT id, wire_until, wire_tier FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0] || null;
+  }
+  const acctCur = (await client.query('SELECT pass_until, pass_tier FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0] || null;
   // THE PATRON PROGRAM (Tier-4): a REAL contribution (a txHash'd ETH purchase — never a comp) bumps the
   // lifetime patron_spent status meter by the SKU's ETH price. Direct SQL, OFF persistAccount's list.
   if (real && pkg.priceEth > 0) await client.query('UPDATE account_persistent SET patron_spent = patron_spent + $2 WHERE account_id=$1', [accountId, pkg.priceEth]);
@@ -69,14 +76,9 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
       await client.query('INSERT INTO store_cosmetics (account_id, style) VALUES ($1,$2)', [accountId, g.cosmetic]);
   }
   if (g.passDays) {
-    // EXTEND from the later of now / current end (the retainer/subscription precedent); absolute write
-    // (pg-mem timestamp-interval arithmetic is unreliable — compute in JS, the setCargo discipline).
-    const cur = (await client.query('SELECT pass_until, pass_tier FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+    const cur = acctCur;
     const wasActive = cur?.pass_until && new Date(cur.pass_until).getTime() > now;
     const until = new Date(laterMs(now, cur?.pass_until) + g.passDays * 86400000);
-    // buying the pass while it's LAPSED starts a FRESH season — reset the Ledger track. Renewing an
-    // ACTIVE pass keeps your progress (the track just runs longer). THE LEDGER PRESTIGE (Tier-4): if the
-    // prior track was COMPLETED (all tiers claimed), the fresh season bumps the lifetime pass_seasons meter.
     if (wasActive) await client.query('UPDATE account_persistent SET pass_until=$2 WHERE account_id=$1', [accountId, until]);
     else {
       const completed = Number(cur?.pass_tier || 0) >= PASS.TRACK.length;
@@ -84,20 +86,11 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
     }
   }
   if (g.wireDays) {
-    // the ETH Street Wire — extend the LIVING character's wire_until (character-level access window).
-    // LOCK the character row (full-system v3 concurrency #2): wire_until is a persist-list column, and
-    // this headless grant reads-then-writes it ABSOLUTE. Without the lock, a concurrent subscribeWire
-    // (which mutates wire_until under the withCharacter char lock) could commit in the read→write gap
-    // and be clobbered by the stale-read value — silently shortening a paid window. FOR UPDATE
-    // serializes the two; grantPackage locks no account row here (its account updates are relative),
-    // so char-first introduces no lock-order inversion.
-    const ch = (await client.query('SELECT id, wire_until FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
-    if (ch) {
-      const until = new Date(laterMs(now, ch.wire_until) + g.wireDays * 86400000);
-      await client.query('UPDATE characters SET wire_until=$2 WHERE id=$1', [ch.id, until]);
+    if (wireChar) {
+      const until = new Date(laterMs(now, wireChar.wire_until) + g.wireDays * 86400000);
+      const nextTier = Math.max(Number(wireChar.wire_tier || 0), Number(g.wireTier || 1));
+      await client.query('UPDATE characters SET wire_until=$2, wire_tier=$3 WHERE id=$1', [wireChar.id, until, nextTier]);
     } else {
-      // no living character (bought pre-creation, or in a death→heir gap): PARK the days on the
-      // account so the paid benefit isn't dropped — applied at the next character's birth (audit).
       await client.query('UPDATE account_persistent SET wire_pending_days = wire_pending_days + $2 WHERE account_id=$1', [accountId, g.wireDays]);
     }
   }
@@ -310,7 +303,14 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
       await client.query('UPDATE account_persistent SET pass_until=$2, pass_tier=0, pass_at=NULL, pass_seasons=pass_seasons+$3 WHERE account_id=$1', [ch.account_id, until, completed ? 1 : 0]);
     }
   }
-  if (g.wireDays) ch.wire_until = new Date(laterMs(now, ch.wire_until) + g.wireDays * 86400000); // persistCharacter commits
+  if (g.wireDays) {
+    ch.wire_until = new Date(laterMs(now, ch.wire_until) + g.wireDays * 86400000); // persistCharacter commits
+    if (g.wireTier) {
+      const nextTier = Math.max(Number(ch.wire_tier || 0), Number(g.wireTier));
+      await client.query('UPDATE characters SET wire_tier=$2 WHERE id=$1', [ch.id, nextTier]);
+      ch.wire_tier = nextTier;
+    }
+  }
   await client.query('INSERT INTO store_grants (id, account_id, sku, ref) VALUES ($1,$2,$3,NULL)', [uid(), ch.account_id, sku]);
   await h.track(client, ch.account_id, 'plex_package', { sku, omr: price });
   return { ok: true, sku, name: pkg.name, omrSpent: price };

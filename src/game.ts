@@ -20,7 +20,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          REGIMEN, disciplineLvlOf, energyCapOf, nerveCapOf, BUSINESSES, WIRE, RIVALS, CORNER, cornerTasksOf,
          KITCHENS, labModuleCost, recyclesToDesk, DESK_RECYCLE_REASON, isMade, madeSeconds,
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
-         ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized,
+         ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
 import { accrue } from './accrual.ts';
@@ -301,6 +301,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const accountCornerClaimed = new Set(accountDay.filter((r: DomainValue) => r.scope === 'corner').map((r: DomainValue) => r.claimId));
   const accountHustlePaid = accountDay.some((r: DomainValue) => r.scope === 'hustle' && r.claimId === 'payoff');
   const accountCheckinClaimed = accountDay.some((r: DomainValue) => r.scope === 'checkin' && r.claimId === 'claim');
+  const accountDinerUsed = accountDay.filter((r: DomainValue) => r.scope === 'diner').length;
+  const accountSecondWindClaimed = accountDay.some((r: DomainValue) => r.scope === 'second_wind' && r.claimId === 'claim');
   const work = {
     dailyClaimedIds: (() => {
       let local: DomainValue[] = [];
@@ -405,6 +407,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       .filter(([, c]: DomainValue) => c > 0)),
     work, // THE WORK BOARD — today's unclaimed repeatable work, for the coach's never-empty tail
     checkinClaimed: accountCheckinClaimed, // account/day uniqueness is authoritative under concurrent heirs
+    dinerUsed: accountDinerUsed,
+    secondWindClaimed: accountSecondWindClaimed,
     estate: est.rows[0] || null, // account-level compound (survives death) — a summary; the board is the full view
     deed: deed.rows[0] || null,  // account-level street deed (survives death) — a summary; /v1/deeds is the full view
     recentRivals: (() => {
@@ -748,14 +752,15 @@ export async function activateCharacterBoost(client: PoolClientLike, ch: Charact
     [String(ch.id), until, spec.id, spec.cdMult, spec.repMult, spec.cashMult, spec.successBonus, spec.jobsLeft, spec.nerveRegenMult],
   );
   const lvl = levelOf(Number(ch.respect || 0));
-  const maxNerve = nerveCapOf(lvl, h?.owned?.disciplines, ladderFx(h?.acct, 'nerve'));
+  const curatorNerveBonus = h?.owned?.curator100?.has?.('crimes') ? 2 : 0;
+  const maxNerve = nerveCapOf(lvl, h?.owned?.disciplines, ladderFx(h?.acct, 'nerve')) + curatorNerveBonus;
   const nerveBefore = Number(ch.nerve || 0);
   let nerveGained = 0;
   let bonusItem: DomainValue = null;
   if (spec.nerveRefillFull) {
     if (nerveBefore < maxNerve) {
-      ch.nerve = maxNerve;
-      nerveGained = Math.max(0, Math.floor(maxNerve - nerveBefore));
+      ch.nerve = Math.max(nerveBefore, maxNerve);
+      nerveGained = Math.max(0, Math.floor(Number(ch.nerve) - nerveBefore));
     } else {
       await client.query(
         `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, 'flaskitem', 1)
@@ -766,10 +771,10 @@ export async function activateCharacterBoost(client: PoolClientLike, ch: Charact
       bonusItem = { id: 'flaskitem', name: 'Hip Flask' };
     }
   } else if (spec.nerveBonus > 0) {
-    const nextNerve = Math.min(maxNerve, nerveBefore + spec.nerveBonus);
+    const nextNerve = Math.max(nerveBefore, Math.min(maxNerve, nerveBefore + spec.nerveBonus));
     ch.nerve = nextNerve;
     nerveGained = Math.max(0, Math.floor(nextNerve - nerveBefore));
-    if (nerveGained < spec.nerveBonus) {
+    if (nerveGained === 0) {
       await client.query(
         `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, 'flaskitem', 1)
          ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
@@ -805,6 +810,7 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
     deedActiveFrom: owned.deedActiveFrom,
     racketLevels: owned.racketLevels, // Tier-4 — per-racket upgrade levels multiply the drip
     disciplines: owned.disciplines, // THE REGIMEN — stamina/composure raise the regen CAPS (pool, not rate)
+    curatorNerveBonus: owned?.curator100?.has?.('crimes') ? 2 : 0,
     nerveRegenMult: boost?.nerveRegenMult || 1,
     foundationTier: owned.gang?.foundation || 0 }); // THE FOUNDATION step two: the family charity speeds the exposure bleed
 }
@@ -898,17 +904,19 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
       else { ch.refill_used = used; ch.refill_at = new Date(); }
     }
     if (allow) {
+      const curE = Number(ch.energy || 0);
+      const curN = Number(ch.nerve || 0);
       const maxE = energyCapOf(after, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h?.acct, 'energy'));
-      const maxN = nerveCapOf(after, h.owned?.disciplines, ladderFx(h?.acct, 'nerve'));
+      const maxN = nerveCapOf(after, h.owned?.disciplines, ladderFx(h?.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
       if (after <= PACING.LEVEL_UP_REFILL_FULL_MAX_LVL) {
-        ch.energy = maxE;
-        ch.nerve = maxN;
+        ch.energy = Math.max(curE, maxE);
+        ch.nerve = Math.max(curN, maxN);
       } else {
         const flatN = after >= 30
           ? Math.max(Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * 0.40))
           : Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10);
-        ch.energy = Math.min(maxE, Number(ch.energy) + PACING.LEVEL_UP_REFILL_FLAT_ENERGY);
-        ch.nerve = Math.min(maxN, Number(ch.nerve) + flatN);
+        ch.energy = Math.max(curE, Math.min(maxE, curE + PACING.LEVEL_UP_REFILL_FLAT_ENERGY));
+        ch.nerve = Math.max(curN, Math.min(maxN, curN + flatN));
       }
     }
   }
@@ -1424,8 +1432,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     ammo: Number(ch.ammo || 0), cb: Number(ch.cb || 0), heat: Math.round(Number(ch.heat || 0)),
     welsher: !!ch.welsher, // LOAN SHARKING: defaulted on a debt — can't borrow again (dies with the street)
     welsherDebt: Math.max(0, Math.floor(Number(ch.welsher_debt || 0))),
-    dinerLeft: Math.max(0, 2 - (Number(ch.diner_day || 0) === dayOf() ? Number(ch.diner_used || 0) : 0)),
-    secondWindReady: lvl <= 12 && Number(ch.second_wind_day || 0) < dayOf(),
+    dinerLeft: Math.max(0, 2 - Math.max(Number(ch.diner_day || 0) === dayOf() ? Number(ch.diner_used || 0) : 0, Number(owned?.dinerUsed || 0))),
+    secondWindReady: lvl <= 12 && Number(ch.second_wind_day || 0) < dayOf() && !owned?.secondWindClaimed,
     wanted: !!(ch.wanted_until && new Date(ch.wanted_until) > new Date()),
     wantedSeconds: ch.wanted_until && new Date(ch.wanted_until) > new Date() ? Math.ceil((new Date(ch.wanted_until).getTime() - Date.now()) / 1000) : 0,
     law: { stage: rapStageOf(ch.heat_exposure, ch.indicted_at), exposure: Math.round(Number(ch.heat_exposure || 0)),
@@ -1629,6 +1637,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   if (!c) throw new GameError('bad_crime', 'No such job.');
   const lvl = levelOf(Number(ch.respect));
   if (jailed(ch)) throw new GameError('jailed', 'You are in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No street jobs from a safehouse — a shield, not a bunker.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (lvl < c.lvl) throw new GameError('level', `That job needs level ${c.lvl}.`);
   if (Number(ch.nerve) < c.nerve) throw new GameError('nerve', `Takes ${c.nerve} nerve.`);
   const streetCool = coolLeft(ch.street_action_at);
@@ -1705,7 +1716,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const effectiveCdMs = effectiveStreetCooldownMs(lvl, !isHuman, boostState?.cdMult || 1);
   await consumeStreetActionCooldown(ch, client, effectiveCdMs);
   await client.query('UPDATE characters SET crime_puzzle_revision=crime_puzzle_revision+1 WHERE id=$1', [ch.id]);
-  const ap = M3.CRIME_APPROACHES[approach] || M3.CRIME_APPROACHES.standard;
+  const ap = (typeof approach === 'string' && Object.hasOwn(M3.CRIME_APPROACHES, approach))
+    ? M3.CRIME_APPROACHES[approach]
+    : M3.CRIME_APPROACHES.standard;
   ch.nerve = Number(ch.nerve) - c.nerve;
   const rattledActive = Boolean(tactRow?.rattled_until && new Date(tactRow.rattled_until).getTime() > nowMs);
   const wireRigActive = Boolean(tactRow?.wire_rig_until && new Date(tactRow.wire_rig_until).getTime() > nowMs);
@@ -1832,14 +1845,17 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take - funded, reason: `crime:${c.id}` });
       const pCrate = Math.min(0.65, (0.18 + c.nerve * 0.012) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult);
       let crates = 0;
-      const guaranteedCrate = (isHuman && isFirstCrime) || fireHit;
+      const firstCrimeBonusAllowed = isHuman && isFirstCrime
+        ? await takeAccountDailyClaim(client, ch.account_id, 0, 'starter', 'first_crime')
+        : false;
+      const guaranteedCrate = firstCrimeBonusAllowed || fireHit;
       if (guaranteedCrate || Math.random() < pCrate) {
-        crates = Math.max(isHuman && isFirstCrime ? FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_CB : 1, Math.min(3, 1 + Math.floor(c.nerve / 12)));
+        crates = Math.max(firstCrimeBonusAllowed ? FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_CB : 1, Math.min(3, 1 + Math.floor(c.nerve / 12)));
         ch.cb = Number(ch.cb || 0) + crates;
         await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: `crime:${c.id}:cb` });
       }
       let starterDrop: DomainValue = null;
-      if (isHuman && isFirstCrime) {
+      if (firstCrimeBonusAllowed) {
         await client.query(
           `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, $2, 1)
            ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,
@@ -1956,9 +1972,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         ...extra };
     }
     await client.query(
-      `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left)
-       VALUES ($1, 0, $2)
-       ON CONFLICT (actor_id) DO UPDATE SET crime_streak=0, buzz_jobs_left=$2`,
+      `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left, push_luck_until, push_luck_crime, push_luck_pot)
+       VALUES ($1, 0, $2, NULL, NULL, 0)
+       ON CONFLICT (actor_id) DO UPDATE SET crime_streak=0, buzz_jobs_left=$2, push_luck_until=NULL, push_luck_crime=NULL, push_luck_pot=0`,
       [String(ch.id), nextBoostJobsLeft],
     );
     if (h.owned?.tactical) {
@@ -2077,6 +2093,9 @@ export function healCostOf(ch: CharacterRecord, owned: DomainValue = {}) {
     * pathFx(ch, 'healCost')); // PATHS v2 — the Ring's handicap (a brawler's medical bills)
 }
 export async function heal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', 'No seeing the Doc from solitary confinement.');
+  if (safeHoused(ch)) throw new GameError('safe', "The Doc doesn't make house calls to a safehouse — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep off the Doc's ledger.");
   const cost = healCostOf(ch, h.owned);
   if (cost <= 0) throw new GameError('healthy', 'Already healthy.');
   if (Number(ch.cash) < cost) throw new GameError('cash', `The Doc wants ${usd(cost)}.`);
@@ -2127,7 +2146,7 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
   const energyBefore = Number(ch.energy);
   const lvl = levelOf(Number(ch.respect));
   const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
-  ch.energy = Math.min(maxE, Number(ch.energy) + 20);
+  ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 20));
   const hasCrimeCurator = Boolean(h.owned?.curator100?.has?.('crimes')) || (await client.query(
     "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='crimes' AND tier=100 LIMIT 1",
     [ch.account_id],
@@ -2136,7 +2155,7 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
   if (hasCrimeCurator) {
     const nerveBefore = Number(ch.nerve || 0);
     const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + 2;
-    ch.nerve = Math.min(maxN, nerveBefore + 2);
+    ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 2));
     nerveGained = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
   }
   h.acct.checkins_lifetime = Number(h.acct.checkins_lifetime || 0) + 1; // referral gate §7.13
@@ -2155,6 +2174,8 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
 export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'Sirens already caught up — no double-dipping from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "No pushing your luck from a safehouse — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const lvl = levelOf(Number(ch.respect));
   if (lvl > 15) throw new GameError('level', 'Push-your-luck double-dips are for street newcomers up to level 15.');
   const tact = (await client.query(
@@ -2165,6 +2186,11 @@ export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, 
   const untilMs = tact?.push_luck_until ? new Date(tact.push_luck_until).getTime() : 0;
   if (!pot || untilMs <= Date.now()) {
     throw new GameError('expired', 'The street cleared out — pull a fresh job to open a push-your-luck window.');
+  }
+  const wantFine = Math.floor(pot * 0.60);
+  const liquidCash = Math.max(0, Math.floor(Number(ch.cash))) + Math.max(0, Math.floor(Number(ch.bank)));
+  if (liquidCash < wantFine) {
+    throw new GameError('cash', `Need at least ${usd(wantFine)} in pocket or bank to cover the bust risk.`);
   }
   await client.query(
     'UPDATE character_tactical_state SET push_luck_until=NULL, push_luck_crime=NULL, push_luck_pot=0 WHERE actor_id=$1',
@@ -2182,9 +2208,13 @@ export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, 
     await h.rngLog(client, ch.id, 'crime:push_luck', roll, `win (+$${bonusCash}, +${bonusRep} rep)`);
     return { ok: true, win: true, crimeId: tact.push_luck_crime || null, bonusCash, bonusRep, heatAdded: 3 };
   }
-  const fine = Math.min(Math.max(0, Math.floor(Number(ch.cash))), Math.floor(pot * 0.60));
+  const fromPocket = Math.min(wantFine, Math.max(0, Math.floor(Number(ch.cash))));
+  const fromBank = Math.min(wantFine - fromPocket, Math.max(0, Math.floor(Number(ch.bank))));
+  const fine = fromPocket + fromBank;
   if (fine > 0) {
-    ch.cash = Number(ch.cash) - fine;
+    ch.cash = Number(ch.cash) - fromPocket;
+    ch.bank = Number(ch.bank) - fromBank;
+    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank));
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [fine]);
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fine, reason: 'crime:push_luck:bust' });
   }
@@ -2198,7 +2228,10 @@ export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike
   if (jailed(ch)) throw new GameError('jailed', 'No diner runs from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   const today = dayOf();
-  const prevUsed = Number(ch.diner_day || 0) === today ? Number(ch.diner_used || 0) : 0;
+  const prevUsed = Math.max(
+    Number(ch.diner_day || 0) === today ? Number(ch.diner_used || 0) : 0,
+    Number(h.owned?.dinerUsed || 0),
+  );
   if (prevUsed >= 2) throw new GameError('daily_cap', 'Two cups at the all-night counter is all your nerves can handle today.');
   const lvl = levelOf(Number(ch.respect));
   const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
@@ -2208,34 +2241,44 @@ export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike
   if (curE >= maxE && curN >= maxN) throw new GameError('full', 'Your energy and nerve are already full.');
   const cost = 400;
   if (Number(ch.cash) < cost) throw new GameError('cash', `A cup of diner coffee runs ${usd(cost)}.`);
-  const used = prevUsed + 1;
+  let slotClaimed = 0;
+  if (await takeAccountDailyClaim(client, ch.account_id, today, 'diner', 'cup1')) slotClaimed = 1;
+  else if (await takeAccountDailyClaim(client, ch.account_id, today, 'diner', 'cup2')) slotClaimed = 2;
+  else throw new GameError('daily_cap', 'Two cups at the all-night counter is all your nerves can handle today.');
+  const used = Math.max(prevUsed + 1, slotClaimed);
   ch.cash = Number(ch.cash) - cost;
   ch.energy = Math.max(curE, Math.min(maxE, curE + 15));
   ch.nerve = Math.max(curN, Math.min(maxN, curN + 6));
   ch.diner_day = today;
   ch.diner_used = used;
+  if (h.owned) h.owned.dinerUsed = used;
   const energyGained = Math.max(0, Math.round(Number(ch.energy) - curE));
   const nerveGained = Math.max(0, Math.round(Number(ch.nerve) - curN));
   await client.query('UPDATE characters SET diner_day=$2, diner_used=$3 WHERE id=$1', [ch.id, today, used]);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'diner:coffee' });
-  return { ok: true, op: 'diner_coffee', cost, energyGained, nerveGained, remainingToday: 2 - used };
+  return { ok: true, op: 'diner_coffee', cost, energyGained, nerveGained, remainingToday: Math.max(0, 2 - used) };
 }
 
 export async function claimSecondWind(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No second wind from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   const lvl = levelOf(Number(ch.respect));
   if (lvl > 12) throw new GameError('level', 'Second Wind is a rookie recovery perk for levels 1–12.');
   const today = dayOf();
-  if (Number(ch.second_wind_day || 0) >= today) throw new GameError('done', 'Already claimed your Second Wind today.');
+  if (Number(ch.second_wind_day || 0) >= today || h.owned?.secondWindClaimed) throw new GameError('done', 'Already claimed your Second Wind today.');
   const curE = Number(ch.energy || 0);
   const curN = Number(ch.nerve || 0);
   if (!(curE < 15 || curN < 4)) throw new GameError('not_winded', 'Burn below 15 energy or 4 nerve before catching a Second Wind.');
+  if (!await takeAccountDailyClaim(client, ch.account_id, today, 'second_wind', 'claim')) {
+    throw new GameError('done', 'Already claimed your Second Wind today.');
+  }
   const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
   const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
   ch.energy = Math.max(curE, Math.min(maxE, curE + 25));
   ch.nerve = Math.max(curN, Math.min(maxN, curN + 8));
   ch.second_wind_day = today;
+  if (h.owned) h.owned.secondWindClaimed = true;
   const energyGained = Math.max(0, Math.round(Number(ch.energy) - curE));
   const nerveGained = Math.max(0, Math.round(Number(ch.nerve) - curN));
   await client.query('UPDATE characters SET second_wind_day=$2 WHERE id=$1', [ch.id, today]);
@@ -2244,6 +2287,9 @@ export async function claimSecondWind(ch: CharacterRecord, client: PoolClientLik
 
 // ── BANK & TRAVEL ──
 export async function bank(ch: CharacterRecord, dir: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (dir !== 'deposit' && dir !== 'withdraw') throw new GameError('bad_dir', 'Choose deposit or withdraw.');
+  if (jailed(ch)) throw new GameError('jailed', 'No banking from lockup.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no banking under marshal cover.");
   amount = Math.floor(Number(amount));
   if (!(Number.isFinite(amount) && amount > 0)) throw new GameError('amount', 'Positive amounts only.'); // Number.isFinite rejects Infinity/NaN (E-L3 defense-in-depth)
   let garnished = 0;
@@ -2252,7 +2298,7 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
       throw new GameError('safe', "The courier won't come to a safehouse — banking waits until you surface.");
     if (Number(ch.cash) < amount) throw new GameError('cash', 'Not that much in pocket.');
     const debt = Math.max(0, Math.floor(Number(ch.welsher_debt || 0)));
-    if (debt > 0) garnished = Math.min(debt, Math.floor(amount * 0.5));
+    if (debt > 0) garnished = Math.min(debt, Math.min(amount, Math.ceil(amount * 0.5)));
     const netDeposit = amount - garnished;
     ch.cash = Number(ch.cash) - amount;
     ch.bank = Number(ch.bank) + netDeposit;
@@ -2271,8 +2317,11 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
       const lenderNet = Math.max(0, garnished - vig);
       let paidLender = false;
       if (lenderId && lenderNet > 0) {
+        // Canonical lock order: lender character is pre-locked in sorted ID order by bankLockHooks; SKIP LOCKED prevents post-account AB-BA if called directly.
         const lUpd = await client.query(
-          'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
+          `UPDATE characters SET cash = cash + $2
+            WHERE id = (SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE SKIP LOCKED)
+            RETURNING id`,
           [lenderId, lenderNet],
         );
         if (lUpd.rowCount) {
@@ -2302,6 +2351,9 @@ export async function travel(ch: CharacterRecord, district: DomainValue, client:
   if (!DISTRICTS.find((d: DomainValue) => d.id === district)) throw new GameError('bad_district', 'No such district.');
   if (ch.loc === district) throw new GameError('there', 'You are already there.');
   if (jailed(ch)) throw new GameError('jailed', 'No travel from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "No travel while you're off the grid — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — stay put.");
   if (Number(ch.energy) < CONSTANTS.TRAVEL_ENERGY)
     throw new GameError('energy', `A ride across town takes ${CONSTANTS.TRAVEL_ENERGY} energy.`);
   const ord = await activeOrdinance(client);
@@ -2604,7 +2656,8 @@ export async function maybeGrandReferral(pool: DbPool, r2AccountId: DomainValue)
     await client.query('BEGIN');
     const aChar = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [aAccountId])).rows[0];
     if (!aChar) { await client.query('ROLLBACK'); return null; } // grandrecruiter has no living street — nobody to pay
-    await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [aChar.id]); // lock the payee char (characters first)
+    const lockedPayee = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [aChar.id])).rows[0];
+    if (!lockedPayee) { await client.query('ROLLBACK'); return null; } // grandrecruiter died between probe and lock
     const lockedA: DomainRow = {}; // accounts sorted — the global lock order
     for (const id of [aAccountId, rAccountId, r2AccountId].sort())
       lockedA[id] = (await client.query('SELECT agent_flag, npc_flag, ref_paid, ref_l2_paid, referred_by, referral_same_ip_hold FROM account_persistent WHERE account_id=$1 FOR UPDATE', [id])).rows[0];
