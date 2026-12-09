@@ -205,7 +205,6 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
   if (isMadDog(ch)) throw new GameError('mad_dog', "Nobody stands beside a mad dog — joining doesn't dodge that.");
   const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', 'Coalitions are family business.');
-  if (oathbroken(us)) throw new GameError('oathbreaker', "An oathbreaker family can't rally into a coalition.");
   const c = (await client.query('SELECT * FROM coalitions WHERE id=$1 AND expires_at > now() FOR UPDATE', [coalitionId])).rows[0];
   if (!c) throw new GameError('no_coalition', 'That coalition has dissolved.');
   if (c.target_gang === h.owned.gangId) throw new GameError('self', 'It\'s aimed at YOU.');

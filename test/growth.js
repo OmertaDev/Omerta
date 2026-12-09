@@ -716,6 +716,7 @@ assert.equal((await call('POST', '/v1/onboard/ob_crime/claim', { token: chef.tok
 assert.equal((await call('GET', '/v1/onboard', { token: chef.token })).body.tasks.find((t) => t.id === 'ob_crime').claimed, true, 'the board marks it claimed');
 await seedCh(chef.id, 'gta_at=NULL, energy=200, jail_until=NULL');
 await call('POST', '/v1/garage/boost', { token: chef.token }); // gta_at set win or lose
+await seedCh(chef.id, 'jail_until=NULL'); // boost can jail on miss; bank() refuses jailed actors
 await call('POST', '/v1/bank/deposit', { token: chef.token, body: { amount: 100 } });
 // the legacy base58 wallet route is retired (EVM migration) — it now redirects to SIWE
 assert.equal((await call('POST', '/v1/wallet', { token: chef.token, body: { address: 'So1anaAddre55Fake1111111111111111111111111' } })).code, 400, 'legacy /v1/wallet redirects to SIWE');

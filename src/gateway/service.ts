@@ -128,7 +128,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       if (row.state === 'completed') return previewView(row, true);
       const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
       const expectedBodyHash = hash('POST\n' + target.url + '\n' + JSON.stringify(target.body ?? null));
-      if (resolveReceipt && ['pending', 'executing'].includes(row.state)) {
+      if (resolveReceipt) {
         const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: 'gateway-' + row.id, bodyHash: expectedBodyHash });
         if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {
           await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1

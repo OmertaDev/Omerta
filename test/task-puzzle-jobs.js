@@ -145,6 +145,7 @@ try {
       const puzzle = prep ? solveTaskPuzzle(await issue(b, 'crime', 'pick')) : undefined;
       await pool.query('UPDATE characters SET cash=50000,respect=10000,heat=0,cb=0,nerve=30,lc_crime=0,jail_until=NULL,street_action_at=NULL,last_accrued_at=now() WHERE id=$1', [b.id]);
       await pool.query('UPDATE character_tactical_state SET crime_streak=0 WHERE actor_id=$1', [b.id]);
+      await pool.query("DELETE FROM account_daily_claims WHERE account_id=(SELECT account_id FROM characters WHERE id=$1) AND day=0 AND scope='starter' AND claim_id='first_crime'", [b.id]);
       let draws = 0;
       return as(b, async (ch, c, hooks) => {
         let result;
