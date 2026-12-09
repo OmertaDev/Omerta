@@ -352,13 +352,15 @@ export async function cutStash(ch: CharacterRecord, drugId: DomainValue, client:
   if (jailed(ch)) throw new GameError('jailed', "You can't cut product from a cell.");
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);
   if (!s || Number(s.qty) < 1) throw new GameError('stash', `No ${d.name} in the stash to cut.`);
-  if (Number(s.quality) <= KITCHEN.CUT_FLOOR)
+  const curQuality = Number(s.quality);
+  const minCuttableQuality = KITCHEN.CUT_FLOOR / (1 - KITCHEN.CUT_QUALITY);
+  if (curQuality <= KITCHEN.CUT_FLOOR || curQuality < minCuttableQuality)
     throw new GameError('too_weak', `That ${d.name} is already cut to nothing — step on it more and it's baby powder.`);
   if (Number(ch.cash) < KITCHEN.CUT_COST) throw new GameError('cash', `A cutting agent runs ${usd(KITCHEN.CUT_COST)}.`);
   ch.cash = Number(ch.cash) - KITCHEN.CUT_COST;
   const added = Math.max(1, Math.floor(Number(s.qty) * KITCHEN.CUT_UNITS));
   s.qty = Number(s.qty) + added;
-  s.quality = Math.max(KITCHEN.CUT_FLOOR, Number(s.quality) * (1 - KITCHEN.CUT_QUALITY));
+  s.quality = Math.max(KITCHEN.CUT_FLOOR, curQuality * (1 - KITCHEN.CUT_QUALITY));
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -KITCHEN.CUT_COST, reason: 'kitchen:cut' });
   return { ok: true, op: 'cut', drug: drugId, name: d.name, added, qty: Number(s.qty), quality: Math.round(s.quality * 100) / 100, cost: KITCHEN.CUT_COST };
 }

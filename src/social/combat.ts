@@ -248,6 +248,7 @@ export async function callOffSearch(ch: CharacterRecord, client: PoolClientLike,
 async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: CharacterRecord, h: ActionContext) {
   if (!M3.SACK_ON_KILL) return null;
   if (victim.is_npc) return null;
+  if (levelOf(Number(victim.respect)) < (M3.LOOT_MIN_LVL || 0)) return null;
   const fronts = (await client.query('SELECT id, kind, tier FROM businesses WHERE character_id=$1', [victim.id])).rows;
   if (!fronts.length) return null;
   const killerLvl = levelOf(Number(ch.respect));
@@ -265,6 +266,11 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
       ? fronts.find((f: DomainValue) => f.kind === victim.will_business_kind)
       : null;
     if (willedFront) {
+      const recentVictimKill = (await client.query(
+        "SELECT 1 FROM kill_log WHERE victim_account=$1 AND at > now() - interval '24 hours' LIMIT 1",
+        [victim.account_id],
+      )).rows[0];
+      if (recentVictimKill) return null;
       const cat = BUSINESSES.find((b: DomainValue) => b.kind === willedFront.kind);
       const tierSpec = cat?.tiers?.[willedFront.tier - 1];
       if (cat && tierSpec && killerLvl >= cat.lvl) {
@@ -466,14 +472,28 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     }
     // ── THE KILL ──
     const rep = Math.max(10, vicLvl * 2);
-    const chop = Math.floor(fleetValue((h.victimOwned.cars || []).filter((c: DomainValue) => !c.pledged)) * M3.CHOP_RATE);
+    const lootable = vicLvl >= (M3.LOOT_MIN_LVL || 0);
+    let preservedHeirloomCarId: string | null = null;
+    if (!victim.is_npc && victim.account_id) {
+      const vHl = (await client.query('SELECT heirloom_car_id, cash_vault_annex FROM dynasty_heirlooms WHERE account_id=$1', [victim.account_id])).rows[0];
+      if (vHl?.heirloom_car_id) {
+        const vEst = (await client.query('SELECT features FROM estates WHERE account_id=$1', [victim.account_id])).rows[0];
+        const vFeats = String(vEst?.features || '').split(',').map((s: string) => s.trim());
+        if (vHl.cash_vault_annex || vFeats.includes('vault') || vFeats.includes('trophy_room')) {
+          preservedHeirloomCarId = String(vHl.heirloom_car_id);
+        }
+      }
+    }
+    const choppableCars = (h.victimOwned.cars || []).filter(
+      (c: DomainValue) => !c.pledged && !c.minted_onchain && (!preservedHeirloomCarId || String(c.id) !== preservedHeirloomCarId),
+    );
+    const chop = lootable ? Math.floor(fleetValue(choppableCars) * M3.CHOP_RATE) : 0;
     gainRespect(h, ch, rep);
     if (chop > 0) {
       ch.cash = Number(ch.cash) + chop;
       await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: chop, reason: 'whack:chop', counterparty: victim.id });
     }
     const inTransit = Math.min(Math.floor(Number(victim.bank_intransit || 0)), Math.floor(Number(victim.bank)));
-    const lootable = vicLvl >= (M3.LOOT_MIN_LVL || 0);
     const seasonLootMult = seasonModOf().lootMult || 1;
     const bloodOath = (await activeDecree(client))?.id === 'blood_oath' ? (COMMISSION.BLOOD_OATH_LOOT_MULT || 1) : 1;
     const cashLootRate = Math.min(0.5, M3.CASH_LOOT_RATE * seasonLootMult * bloodOath);

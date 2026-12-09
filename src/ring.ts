@@ -35,8 +35,8 @@ async function persist(client: PoolClientLike, t: DomainValue, seats: DomainValu
   for (const s of seats) {
     if (s._gone) await client.query('DELETE FROM poker_ring_seats WHERE table_id=$1 AND seat=$2', [t.id, s.seat]);
     else await client.query(
-      'UPDATE poker_ring_seats SET stack=$3, hole=$4, in_hand=$5, bet_street=$6, acted=$7 WHERE table_id=$1 AND seat=$2',
-      [t.id, s.seat, s.stack, s.hole, s.in_hand, s.bet_street, s.acted]);
+      'UPDATE poker_ring_seats SET stack=$3, hole=$4, in_hand=$5, bet_street=$6, acted=$7, contributed=$8 WHERE table_id=$1 AND seat=$2',
+      [t.id, s.seat, s.stack, s.hole, s.in_hand, s.bet_street, s.acted, Number(s.contributed || 0)]);
   }
 }
 
@@ -57,7 +57,7 @@ function finishHand(t: DomainValue, seats: DomainValue, winners: DomainValue, sh
     hand: Number(t.hand_no), pot, rake: t._rake, showdown: !!showdown,
     winners: winners.map((w: DomainValue) => ({ name: w.name, hand: showdown ? showdown[w.seat] : null })),
   });
-  for (const s of seats) { if (!s._gone) { s.in_hand = false; s.hole = null; s.bet_street = 0; s.acted = false; } }
+  for (const s of seats) { if (!s._gone) { s.in_hand = false; s.hole = null; s.bet_street = 0; s.acted = false; s.contributed = 0; } }
   t.street = null; t.deck = null; t.board = null; t.pot = 0; t.current_bet = 0; t.acting_seat = null; t.act_deadline = null;
 }
 
@@ -66,11 +66,100 @@ function showdown(t: DomainValue, seats: DomainValue) {
   const board = asCards(P(t.board) || []);
   const scored = live.map((s: DomainValue) => ({ s, score: best7([...asCards(P(s.hole)), ...board]) }));
   scored.sort((a: DomainValue, b: DomainValue) => cmpHand(b.score, a.score));
-  const best = scored[0].score;
-  const winners = scored.filter((x: DomainValue) => cmpHand(x.score, best) === 0).map((x: DomainValue) => x.s);
   const names: DomainRow = {};
-  for (const x of scored) names[x.s.seat] = handName(x.score);
-  finishHand(t, seats, winners, names);
+  const scoreBySeat = new Map<number, DomainValue>();
+  for (const x of scored) {
+    names[x.s.seat] = handName(x.score);
+    scoreBySeat.set(Number(x.s.seat), x.score);
+  }
+
+  const levels = [...new Set<number>(live.map((s: DomainValue) => Math.max(0, Math.floor(Number(s.contributed || 0)))))]
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b);
+
+  // If all live players contributed identically (or legacy pre-migration hand with contributed=0), run the single-pot settlement.
+  if (levels.length <= 1) {
+    const best = scored[0].score;
+    const winners = scored.filter((x: DomainValue) => cmpHand(x.score, best) === 0).map((x: DomainValue) => x.s);
+    finishHand(t, seats, winners, names);
+    return;
+  }
+
+  const pot = Math.floor(Number(t.pot));
+  const rake = Math.min(Math.floor(pot * CASINO.RING.RAKE_BPS / 10000), CASINO.RING.RAKE_CAP_BB * Number(t.bb));
+  const slices: Array<{ eligible: DomainValue[]; amount: number }> = [];
+  let accounted = 0;
+  for (let i = 0; i < levels.length; i++) {
+    const lo = i === 0 ? 0 : levels[i - 1];
+    const hi = levels[i];
+    let amt = 0;
+    for (const s of seats) {
+      const c = Math.max(0, Math.floor(Number(s.contributed || 0)));
+      amt += Math.max(0, Math.min(c, hi) - lo);
+    }
+    const eligible = live.filter((s: DomainValue) => Math.floor(Number(s.contributed || 0)) >= hi);
+    slices.push({ eligible, amount: amt });
+    accounted += amt;
+  }
+  const maxLive = levels[levels.length - 1];
+  let foldedExcess = 0;
+  for (const s of seats) {
+    const c = Math.max(0, Math.floor(Number(s.contributed || 0)));
+    if (c > maxLive) foldedExcess += (c - maxLive);
+  }
+  if (foldedExcess > 0) {
+    slices[slices.length - 1].amount += foldedExcess;
+    accounted += foldedExcess;
+  }
+  let rem = pot - accounted;
+  if (rem > 0) {
+    slices[0].amount += rem;
+  } else if (rem < 0) {
+    let excess = -rem;
+    for (let i = slices.length - 1; i >= 0 && excess > 0; i--) {
+      const take = Math.min(excess, slices[i].amount);
+      slices[i].amount -= take;
+      excess -= take;
+    }
+  }
+
+  const activeSlices = slices.filter((sl) => sl.amount > 0 && sl.eligible.length > 0);
+  let rakeLeft = rake;
+  const winnerMap = new Map<number, DomainValue>();
+  const sidePots: Array<{ amount: number; winners: string[] }> = [];
+  for (let i = 0; i < activeSlices.length; i++) {
+    const sl = activeSlices[i];
+    const sRake = i === activeSlices.length - 1
+      ? rakeLeft
+      : Math.min(rakeLeft, Math.floor(rake * sl.amount / Math.max(1, pot)));
+    rakeLeft -= sRake;
+    const netSlice = sl.amount - sRake;
+    const eligibleScored = sl.eligible
+      .map((s: DomainValue) => ({ s, score: scoreBySeat.get(Number(s.seat)) }))
+      .sort((a: DomainValue, b: DomainValue) => cmpHand(b.score, a.score));
+    const best = eligibleScored[0].score;
+    const potWinners = eligibleScored.filter((x: DomainValue) => cmpHand(x.score, best) === 0).map((x: DomainValue) => x.s);
+    const share = Math.floor(netSlice / potWinners.length);
+    let handed = 0;
+    for (const w of potWinners) {
+      w.stack = Number(w.stack) + share;
+      handed += share;
+      winnerMap.set(Number(w.seat), w);
+    }
+    potWinners[0].stack = Number(potWinners[0].stack) + (netSlice - handed);
+    sidePots.push({ amount: sl.amount, winners: potWinners.map((w: DomainValue) => w.name) });
+  }
+
+  t._rake = activeSlices.length ? rake : 0;
+  t._deadPot = activeSlices.length ? 0 : pot;
+  const allWinners = [...winnerMap.values()];
+  t.last_result = J({
+    hand: Number(t.hand_no), pot, rake: t._rake, showdown: true,
+    winners: allWinners.map((w: DomainValue) => ({ name: w.name, hand: names[w.seat] || null })),
+    sidePots,
+  });
+  for (const s of seats) { if (!s._gone) { s.in_hand = false; s.hole = null; s.bet_street = 0; s.acted = false; s.contributed = 0; } }
+  t.street = null; t.deck = null; t.board = null; t.pot = 0; t.current_bet = 0; t.acting_seat = null; t.act_deadline = null;
 }
 
 function dealStreet(t: DomainValue) {
@@ -217,8 +306,8 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
   for (const s of seats) {
     if (Number(s.stack) >= Number(t.bb)) {
       s.stack = Number(s.stack) - Number(t.bb); pot += Number(t.bb);
-      s.hole = J([deck.shift(), deck.shift()]); s.in_hand = true; s.bet_street = 0; s.acted = false;
-    } else { s.in_hand = false; s.hole = null; }
+      s.hole = J([deck.shift(), deck.shift()]); s.in_hand = true; s.bet_street = 0; s.acted = false; s.contributed = Number(t.bb);
+    } else { s.in_hand = false; s.hole = null; s.contributed = 0; }
   }
   t.street = 'preflop'; t.deck = J(deck); t.board = J([]); t.pot = pot; t.current_bet = 0;
   t.hand_no = Number(t.hand_no) + 1;
@@ -259,8 +348,9 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
   } else if (action === 'call') {
     const need = cur - myBet;
     if (need <= 0) { mine.acted = true; } else {
-      mine.stack = Number(mine.stack) - need; t.pot = Number(t.pot) + need;
-      mine.bet_street = cur; mine.acted = true;
+      const pay = Math.min(need, Math.max(0, Number(mine.stack)));
+      mine.stack = Number(mine.stack) - pay; t.pot = Number(t.pot) + pay;
+      mine.bet_street = myBet + pay; mine.contributed = Number(mine.contributed || 0) + pay; mine.acted = true;
     }
   } else if (action === 'raise' || action === 'bet') {
     const liveSeats = inHand(seats);
@@ -274,7 +364,7 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
     if (target <= cur) throw new GameError('amount', 'A raise has to raise.');
     const pay = target - myBet;
     mine.stack = Number(mine.stack) - pay; t.pot = Number(t.pot) + pay;
-    mine.bet_street = target; t.current_bet = target; mine.acted = true;
+    mine.bet_street = target; mine.contributed = Number(mine.contributed || 0) + pay; t.current_bet = target; mine.acted = true;
     for (const s of inHand(seats)) if (s.seat !== mine.seat) s.acted = false; // the raise reopens the action
   } else throw new GameError('action', 'check, call, raise, or fold.');
   advance(t, seats, mine.seat);

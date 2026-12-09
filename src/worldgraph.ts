@@ -2,9 +2,10 @@ import type { ActionContext, CharacterRecord, DomainValue, OwnedState, PoolClien
 // Compact data-driven World Graph: conserved crafting recipes + mystery journals (Belladonna & Property Inquiry).
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { levelOf, jailed, hospitalized, nerveCapOf, ladderFx } from './rules.ts';
+import { levelOf, jailed, hospitalized, nerveCapOf, ladderFx, dayOf } from './rules.ts';
 import { inventoryBoard, grantMaterial, consumeMaterial, mintItem } from './items.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 
 export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   'material:salvaged_steel': { title: 'Salvaged Steel', description: 'Recovered chassis steel from stripped iron.' },
@@ -707,10 +708,6 @@ export async function completeMysteryNode(client: PoolClientLike, accountId: Dom
       const keepsakeId = `item:district_${dist}_keepsake`;
       if (ITEM_TEMPLATES[keepsakeId]) await mintItem(client, owner, keepsakeId);
     } else if (typeof graph.id === 'string' && graph.id.startsWith('timed-case-')) {
-      await client.query(
-        'INSERT INTO city_intel_claims (account_id, source_id) VALUES ($1, $2) ON CONFLICT (account_id, source_id) DO NOTHING',
-        [String(accountId), graph.id],
-      );
       await grantMaterial(client, owner, 'mat:salvage_parts', 1);
       await grantDistrictResidentFavor(client, ch, node.district || graph.district || ch.loc);
     }
@@ -1393,11 +1390,16 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
   );
 
   if (status === 'won') {
-    await client.query(
-      'INSERT INTO city_intel_claims (account_id, source_id) VALUES ($1, $2) ON CONFLICT (account_id, source_id) DO NOTHING',
-      [String(ch.account_id), `drill:${row.scenario_id}`],
+    const firstDailyWin = await takeAccountDailyClaim(
+      client,
+      String(ch.account_id),
+      dayOf(),
+      'drill_favor',
+      String(row.scenario_id || row.district || 'drill'),
     );
-    await grantDistrictResidentFavor(client, ch, row.district);
+    if (firstDailyWin) {
+      await grantDistrictResidentFavor(client, ch, row.district);
+    }
   }
 
   const updated = (await client.query('SELECT * FROM city_encounters WHERE id=$1', [row.id])).rows[0];

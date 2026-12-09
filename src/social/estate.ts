@@ -354,6 +354,52 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await client.query("UPDATE business_b2b_orders SET status='voided' WHERE id=$1", [r.id]);
   }
 
+  // Wave 26 #4: Forfeit open agent retainers posted by the dead character so retainer escrow cannot smuggle cash across permadeath.
+  const retRows = (await client.query(
+    `SELECT id, reward FROM agent_retainers
+      WHERE status='open' AND (employer_character=$1 OR (employer_character IS NULL AND employer_account=$2))
+      ORDER BY id FOR UPDATE`,
+    [victim.id, victim.account_id],
+  )).rows;
+  const retBurn = retRows.reduce((acc: number, r: DomainValue) => acc + Math.max(0, Math.floor(Number(r.reward || 0))), 0);
+  if (retBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -retBurn, reason: 'syndicate:retainer:death', counterparty: victim.id });
+  for (const r of retRows) {
+    await client.query("UPDATE agent_retainers SET status='forfeited', completed_at=now() WHERE id=$1", [r.id]);
+  }
+
+  // Wave 26 #5: Forfeit municipal concession auction bids posted by the dead character so bids cannot smuggle cash across permadeath.
+  const concBidIds = (await client.query(
+    `SELECT DISTINCT concession_id FROM cash_auction_bids
+      WHERE bidder_character=$1 OR (bidder_character IS NULL AND account_id=$2)
+      ORDER BY concession_id ASC`,
+    [victim.id, victim.account_id],
+  )).rows.map((r: DomainValue) => r.concession_id);
+  let concBurn = 0;
+  for (const cid of concBidIds) {
+    await client.query('SELECT 1 FROM municipal_concessions WHERE id=$1 FOR UPDATE', [cid]);
+    const deadBid = (await client.query(
+      `SELECT amount FROM cash_auction_bids
+        WHERE concession_id=$1 AND (bidder_character=$2 OR (bidder_character IS NULL AND account_id=$3))
+        FOR UPDATE`,
+      [cid, victim.id, victim.account_id],
+    )).rows[0];
+    if (deadBid) {
+      concBurn += Math.max(0, Math.floor(Number(deadBid.amount || 0)));
+      await client.query(
+        'DELETE FROM cash_auction_bids WHERE concession_id=$1 AND (bidder_character=$2 OR (bidder_character IS NULL AND account_id=$3))',
+        [cid, victim.id, victim.account_id],
+      );
+    }
+  }
+  if (concBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -concBurn, reason: 'concession:death', counterparty: victim.id });
+
+  // Wave 26 #6: Void active war bonds held by the dead character so war bonds cannot act as a death-proof cash shelter.
+  await client.query(
+    `UPDATE gang_war_bonds SET status='voided'
+      WHERE status='active' AND (holder_character=$1 OR (holder_character IS NULL AND holder_account=$2))`,
+    [victim.id, victim.account_id],
+  );
+
   // Revoke any hosted deed home activities and rotate deed room authority on character death/retirement.
   await client.query(
     `UPDATE city_home_activities
@@ -466,6 +512,42 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   await client.query('DELETE FROM bounty_contributors WHERE target_character=$1', [victim.id]);
   await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1', [victim.id]);
   await client.query('UPDATE bounties SET hitman=NULL, opens_at=NULL WHERE hitman=$1', [victim.id]);
+
+  // Wave 26 #7: Burn personal bounty contributions funded by the dead character on OTHER marks so bounties cannot smuggle cash across permadeath.
+  const fundedTargets = (await client.query(
+    `SELECT target_character, kind FROM bounty_contributors
+      WHERE contributor=$1 AND NOT funder_gang
+      ORDER BY target_character ASC, kind ASC`,
+    [victim.id],
+  )).rows;
+  for (const ft of fundedTargets) {
+    const pot = (await client.query(
+      'SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE',
+      [ft.target_character, ft.kind],
+    )).rows[0];
+    const contrib = (await client.query(
+      'SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND NOT funder_gang FOR UPDATE',
+      [ft.target_character, ft.kind, victim.id],
+    )).rows[0];
+    if (!contrib) continue;
+    const burnAmt = Math.max(0, Math.floor(Number(contrib.amount || 0)));
+    await client.query(
+      'DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND NOT funder_gang',
+      [ft.target_character, ft.kind, victim.id],
+    );
+    if (pot) {
+      const rem = Math.max(0, Math.floor(Number(pot.amount || 0)) - burnAmt);
+      if (rem > 0) {
+        await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [ft.target_character, ft.kind, rem]);
+      } else {
+        await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [ft.target_character, ft.kind]);
+        await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2', [ft.target_character, ft.kind]);
+      }
+      if (burnAmt > 0) {
+        await h.ledger(client, { characterId: null, currency: 'cash', amount: -burnAmt, reason: 'death:bounty', counterparty: ft.target_character });
+      }
+    }
+  }
   await client.query("SELECT 1 FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') FOR UPDATE", [victim.id]);
   const escrowed = (await client.query("SELECT item_kind, SUM(qty) q FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') GROUP BY item_kind", [victim.id])).rows;
   for (const e of escrowed)
@@ -486,11 +568,31 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   if (h.victimOwned.gangId) {
     if (!victim.is_npc) {
       await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.victimOwned.gangId]);
-      const gRow = (await client.query('SELECT id, name, npc_flag FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
+      const gRow = (await client.query('SELECT id, name, npc_flag, treasury, omr_reserve, ammo_bank FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
       const mRows = (await client.query('SELECT character_id FROM gang_members WHERE gang_id=$1', [h.victimOwned.gangId])).rows;
       if (gRow && !gRow.npc_flag && mRows.length === 1 && mRows[0].character_id === victim.id && victim.will_business_kind) {
         inheritSoloGangId = gRow.id;
         report.kept.family = gRow.name;
+        // Wave 26 #8: Solo-gang inheritance cannot act as a tax-free death vault for cash, $OMR, or ammo.
+        const gCash = Math.max(0, Math.floor(Number(gRow.treasury || 0)));
+        const gOmr = Math.max(0, Number(gRow.omr_reserve || 0));
+        const gAmmo = Math.max(0, Math.floor(Number(gRow.ammo_bank || 0)));
+        const cashBurn = isVoluntaryRetire
+          ? Math.floor(gCash * 0.35)
+          : Math.max(0, gCash - 250_000);
+        const omrBurn = isVoluntaryRetire
+          ? 0
+          : Math.floor(gOmr * (M3.DEATH_DUTY_RATE || 0));
+        const ammoBurn = isVoluntaryRetire ? 0 : gAmmo;
+        if (cashBurn > 0 || omrBurn > 0 || ammoBurn > 0) {
+          await client.query(
+            'UPDATE gangs SET treasury = treasury - $2, omr_reserve = omr_reserve - $3, ammo_bank = ammo_bank - $4 WHERE id=$1',
+            [gRow.id, cashBurn, omrBurn, ammoBurn],
+          );
+          if (cashBurn > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -cashBurn, reason: 'gang:dissolved', counterparty: gRow.id });
+          if (omrBurn > 0) await h.ledger(client, { characterId: null, currency: 'omr', amount: -omrBurn, reason: 'gang:dissolved', counterparty: gRow.id });
+          if (ammoBurn > 0) await h.ledger(client, { characterId: null, currency: 'ammo', amount: -ammoBurn, reason: 'gang:dissolved', counterparty: gRow.id });
+        }
       } else if (gRow && !gRow.npc_flag && mRows.length >= 2) {
         await removeMember(client, h.victimOwned.gangId, victim.id);
         rejoinMultiplayerGangId = gRow.id;

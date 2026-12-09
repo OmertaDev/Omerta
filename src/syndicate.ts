@@ -1,6 +1,8 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // ── src/syndicate.js — AGENT SYNDICATES, PERMANENT REF CODES, WARRANTS & LIVE BADGES ──
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { GameError, cleanText, ledger, bus as gameBus, withCharacter } from './game.ts';
 import {
   CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
@@ -40,6 +42,19 @@ export async function ensureRefCode(db: Queryable, accountId: DomainValue) {
 export async function resolveReferralCode(client: PoolClientLike, rawCode: DomainValue, excludeAccountId: DomainValue) {
   const code = cleanText(String(rawCode ?? '')).slice(0, 40).trim();
   if (!code) return null;
+  const lookupRefCode = async () => {
+    const byCode = (await client.query(
+      'SELECT account_id, dynasty_name FROM account_persistent WHERE LOWER(ref_code)=LOWER($1) AND NOT npc_flag AND account_id<>$2 LIMIT 1',
+      [code, excludeAccountId],
+    )).rows[0];
+    if (!byCode) return null;
+    const live = (await client.query('SELECT name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [byCode.account_id])).rows[0];
+    return { accountId: byCode.account_id, name: live?.name || byCode.dynasty_name || code };
+  };
+  if (/^omr_/i.test(code)) {
+    const refHit = await lookupRefCode();
+    if (refHit) return refHit;
+  }
   let rec = (await client.query(
     'SELECT account_id, name FROM characters WHERE name=$1 AND alive AND NOT is_npc AND account_id<>$2 LIMIT 1',
     [code, excludeAccountId],
@@ -51,13 +66,7 @@ export async function resolveReferralCode(client: PoolClientLike, rawCode: Domai
     )).rows[0];
   }
   if (rec) return { accountId: rec.account_id, name: rec.name };
-  const byCode = (await client.query(
-    'SELECT account_id, dynasty_name FROM account_persistent WHERE LOWER(ref_code)=LOWER($1) AND NOT npc_flag AND account_id<>$2 LIMIT 1',
-    [code, excludeAccountId],
-  )).rows[0];
-  if (!byCode) return null;
-  const live = (await client.query('SELECT name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [byCode.account_id])).rows[0];
-  return { accountId: byCode.account_id, name: live?.name || byCode.dynasty_name || code };
+  return lookupRefCode();
 }
 
 export async function recordSyndicateTributeFromTax(client: PoolClientLike, acct: AccountPersistentRecord, tax: DomainValue) {
@@ -428,22 +437,48 @@ export async function districtKeepsakesOf(db: Queryable, accountId: DomainValue,
   return out;
 }
 
+function cityIntelKeyForMystery(row: DomainValue) {
+  const gid = String(row.graph_id || row.id);
+  if (gid.startsWith('timed-case-')) {
+    const day = dayOf(new Date(row.updated_at || row.completed_at || Date.now()).getTime());
+    return `mystery:${gid}:${day}`;
+  }
+  return `mystery:${gid}`;
+}
+
+function cityIntelKeyForEncounter(row: DomainValue) {
+  const sid = String(row.scenario_id || row.id);
+  const day = dayOf(new Date(row.completed_at || row.created_at || Date.now()).getTime());
+  return `drill:${sid}:${day}`;
+}
+
 export async function unclaimedCityIntelCountOf(db: Queryable, accountId: DomainValue, ch: DomainValue) {
   if (!accountId || !ch?.id) return 0;
   const claimedSet = new Set(
     (await db.query('SELECT source_id FROM city_intel_claims WHERE account_id=$1', [accountId])).rows.map((r: DomainValue) => r.source_id),
   );
   const mysteries = (await db.query(
-    `SELECT id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' ORDER BY updated_at DESC LIMIT 25`,
+    `SELECT id, graph_id, updated_at, completed_at FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' ORDER BY updated_at DESC LIMIT 25`,
     [accountId],
   )).rows;
   const encounters = (await db.query(
-    `SELECT id FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce') ORDER BY id DESC LIMIT 25`,
+    `SELECT id, scenario_id, completed_at, created_at FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce') ORDER BY id DESC LIMIT 25`,
     [ch.id, Number(ch.generation || 1)],
   )).rows;
+  const seenKeys = new Set<string>();
   let count = 0;
-  for (const r of mysteries) if (!claimedSet.has(`mystery:${r.id}`)) count++;
-  for (const r of encounters) if (!claimedSet.has(`encounter:${r.id}`)) count++;
+  for (const r of mysteries) {
+    const key = cityIntelKeyForMystery(r);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    if (!claimedSet.has(key) && !claimedSet.has(`mystery:${r.id}`)) count++;
+  }
+  for (const r of encounters) {
+    const key = cityIntelKeyForEncounter(r);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    if (!claimedSet.has(key) && !claimedSet.has(`encounter:${r.id}`)) count++;
+  }
   return count;
 }
 
@@ -921,9 +956,9 @@ export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue =
     ids.push(rid);
     await client.query(
       `INSERT INTO agent_retainers
-         (id, employer_account, employer_name, gang_id, duty, district, reward, vig, status, target_agent_account, target_agent_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9,$10)`,
-      [rid, h.accountId, ch.name, h.owned?.gangId || null, duty.id, dist.id, reward, vig, target.accountId, target.name],
+         (id, employer_account, employer_character, employer_name, gang_id, duty, district, reward, vig, status, target_agent_account, target_agent_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'open',$10,$11)`,
+      [rid, h.accountId, ch.id, ch.name, h.owned?.gangId || null, duty.id, dist.id, reward, vig, target.accountId, target.name],
     );
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -reward, reason: 'syndicate:retainer:post' });
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -vig, reason: 'syndicate:retainer:vig' });
@@ -949,7 +984,9 @@ export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue =
 
 export async function cancelAgentRetainer(ch: CharacterRecord, retainerId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
-  if (!row || row.employer_account !== h.accountId) throw new GameError('not_yours', 'No such retainer under your account.');
+  if (!row || row.employer_account !== h.accountId || (row.employer_character && row.employer_character !== ch.id)) {
+    throw new GameError('not_yours', 'No such retainer under your living character.');
+  }
   if (row.status !== 'open') throw new GameError('closed', 'That retainer is no longer open.');
   const reward = Number(row.reward);
   await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [retainerId]);
@@ -1340,22 +1377,124 @@ function parseWebhookTopics(rawTopics: DomainValue) {
   return [...new Set(list)].sort();
 }
 
-function isPrivateOrLoopbackHost(hostname: DomainValue) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) return true;
-  if (h === '::1' || h === '0:0:0:0:0:0:0:1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-  }
+function isPrivateIpv4(ip: string): boolean {
+  const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return true;
+  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if ([a, b, c, d].some((n) => n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true; // multicast + reserved + broadcast
   return false;
 }
 
+function expandIpv6Words(ip: string): number[] | null {
+  const clean = ip.split('%')[0].toLowerCase();
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const m = tok.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (!m) return null;
+        const oct = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+        if (oct.some((n) => n < 0 || n > 255)) return null;
+        out.push((oct[0] << 8) | oct[1], (oct[2] << 8) | oct[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  const left = parsePart(halves[0]);
+  const right = halves.length === 2 ? parsePart(halves[1]) : [];
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 0) return null;
+  return [...left, ...Array(Math.max(0, missing)).fill(0), ...right];
+}
+
+function isPrivateIpAddress(rawIp: string): boolean {
+  const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const kind = net.isIP(ip);
+  if (kind === 4) return isPrivateIpv4(ip);
+  if (kind === 6) {
+    const words = expandIpv6Words(ip);
+    if (!words || words.length !== 8) return true;
+    const allZero = words.every((w) => w === 0);
+    const isLoopback = words.slice(0, 7).every((w) => w === 0) && words[7] === 1;
+    if (allZero || isLoopback) return true;
+    // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::0:0/96)
+    const isV4Mapped = words.slice(0, 5).every((w) => w === 0) && (words[5] === 0xffff || words[5] === 0);
+    if (isV4Mapped) {
+      const v4 = `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`;
+      return isPrivateIpv4(v4);
+    }
+    // NAT64 well-known / local-use prefixes (64:ff9b::/96, 64:ff9b:1::/48)
+    if (words[0] === 0x0064 && words[1] === 0xff9b && (words[2] === 0 || words[2] === 1)) return true;
+    if (words[0] === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0) return true; // 100::/64 discard
+    if (words[0] === 0x2001 && words[1] === 0x0db8) return true; // documentation
+    if ((words[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+    if ((words[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((words[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    return false;
+  }
+  return true;
+}
+
+function isPrivateOrLoopbackHost(hostname: DomainValue) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.home.arpa')) {
+    return true;
+  }
+  if (net.isIP(h)) return isPrivateIpAddress(h);
+  return false;
+}
+
+async function assertPublicWebhookUrl(parsed: URL) {
+  const allowLoopback = process.env.NODE_ENV !== 'production' && process.env.ALLOW_LOOPBACK_WEBHOOKS === '1';
+  const isLoopbackHttp = allowLoopback && parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  if (isLoopbackHttp) return;
+  if (parsed.protocol !== 'https:' || isPrivateOrLoopbackHost(parsed.hostname)) {
+    throw new GameError('bad_url', 'Webhook URL must use https:// on a public host.');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isPrivateIpAddress(host)) {
+      throw new GameError('bad_url', 'Webhook URL must use https:// on a public host.');
+    }
+    return;
+  }
+  let addrs: Array<{ address: string; family: number }> = [];
+  try {
+    addrs = await dns.lookup(host, { all: true });
+  } catch {
+    throw new GameError('bad_url', 'Webhook host could not be resolved to a public address.');
+  }
+  if (!addrs.length || addrs.some((a) => isPrivateIpAddress(a.address))) {
+    throw new GameError('bad_url', 'Webhook URL must resolve exclusively to public addresses.');
+  }
+}
+
 export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue, body: DomainRow = {}) {
+  const acctRow = (await pool.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+  if (!acctRow?.agent_flag) {
+    throw new GameError('agent_only', 'Only registered autonomous agent accounts can register wakeup webhooks.');
+  }
   const rawUrl = String(body.url || '').trim();
   if (!rawUrl || rawUrl.length > 240) {
     throw new GameError('bad_url', 'Webhook URL must be a valid https:// endpoint (max 240 chars).');
@@ -1363,13 +1502,7 @@ export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue,
   let parsed: URL;
   try { parsed = new URL(rawUrl); }
   catch { throw new GameError('bad_url', 'Webhook URL must be a valid https:// endpoint.'); }
-  const allowLoopback = process.env.NODE_ENV !== 'production' && process.env.ALLOW_LOOPBACK_WEBHOOKS === '1';
-  const isLoopbackHttp = allowLoopback && parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
-  if (!isLoopbackHttp) {
-    if (parsed.protocol !== 'https:' || isPrivateOrLoopbackHost(parsed.hostname)) {
-      throw new GameError('bad_url', 'Webhook URL must use https:// on a public host.');
-    }
-  }
+  await assertPublicWebhookUrl(parsed);
   const topics = parseWebhookTopics(body.topics);
   const existing = (await pool.query(
     'SELECT id, url, topics_json FROM agent_webhooks WHERE account_id=$1 AND active ORDER BY created_at ASC',
@@ -1428,7 +1561,14 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
         }
         const bodyStr = JSON.stringify(event);
         const sig = crypto.createHmac('sha256', String(hk.signing_secret || '')).update(bodyStr).digest('hex');
-        await fetch(hk.url, {
+        let targetUrl: URL;
+        try {
+          targetUrl = new URL(String(hk.url || ''));
+          await assertPublicWebhookUrl(targetUrl);
+        } catch {
+          continue;
+        }
+        await fetch(targetUrl.href, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
@@ -1436,6 +1576,7 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
             'x-omerta-signature': `sha256=${sig}`,
           },
           body: bodyStr,
+          redirect: 'error',
           signal: AbortSignal.timeout(3000),
         }).catch(() => {});
       }
@@ -1565,32 +1706,51 @@ export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainR
   const claimedSet = new Set(claimedRows.map((r: DomainValue) => r.source_id));
 
   const mysteries = (await client.query(
-    `SELECT id, graph_id, updated_at
+    `SELECT id, graph_id, updated_at, completed_at
        FROM mystery_instances
       WHERE authority_account_id=$1 AND status='completed'
       ORDER BY updated_at DESC, id DESC
       LIMIT 25`,
     [h.accountId],
-  )).rows.map((r: DomainValue) => ({ sourceId: `mystery:${r.id}`, kind: 'mystery', label: r.graph_id, district: ch.loc }));
+  )).rows.map((r: DomainValue) => ({
+    sourceId: cityIntelKeyForMystery(r),
+    legacyId: `mystery:${r.id}`,
+    kind: 'mystery',
+    label: r.graph_id,
+    district: ch.loc,
+  }));
 
   const encounters = (await client.query(
-    `SELECT id, scenario_id, district
+    `SELECT id, scenario_id, district, completed_at, created_at
        FROM city_encounters
       WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce')
       ORDER BY id DESC
       LIMIT 25`,
     [ch.id, Number(ch.generation || 1)],
-  )).rows.map((r: DomainValue) => ({ sourceId: `encounter:${r.id}`, kind: 'encounter', label: r.scenario_id, district: r.district || ch.loc }));
+  )).rows.map((r: DomainValue) => ({
+    sourceId: cityIntelKeyForEncounter(r),
+    legacyId: `encounter:${r.id}`,
+    kind: 'encounter',
+    label: r.scenario_id,
+    district: r.district || ch.loc,
+  }));
 
-  const candidates = [...mysteries, ...encounters];
+  const seenKeys = new Set<string>();
+  const candidates: DomainValue[] = [];
+  for (const c of [...mysteries, ...encounters]) {
+    if (seenKeys.has(c.sourceId)) continue;
+    seenKeys.add(c.sourceId);
+    candidates.push(c);
+  }
+  const isClaimed = (c: DomainValue) => claimedSet.has(c.sourceId) || claimedSet.has(c.legacyId);
   const pick = wantedSource
-    ? candidates.find((c: DomainValue) => c.sourceId === wantedSource || c.sourceId.endsWith(`:${wantedSource}`))
-    : candidates.find((c: DomainValue) => !claimedSet.has(c.sourceId));
+    ? candidates.find((c: DomainValue) => c.sourceId === wantedSource || c.legacyId === wantedSource || c.sourceId.endsWith(`:${wantedSource}`) || c.legacyId.endsWith(`:${wantedSource}`))
+    : candidates.find((c: DomainValue) => !isClaimed(c));
 
   if (!pick) {
     throw new GameError('no_city_intel', 'Complete a City case or district patrol encounter first to extract street intel.');
   }
-  if (claimedSet.has(pick.sourceId)) {
+  if (isClaimed(pick)) {
     throw new GameError('already_claimed', 'Street intel from that City case or encounter was already extracted.');
   }
 
@@ -1887,10 +2047,10 @@ export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, raw
   }
   ch.cash = Number(ch.cash) - delta;
   await client.query(
-    `INSERT INTO cash_auction_bids (concession_id, account_id, amount, bidder_name, updated_at)
-     VALUES ($1, $2, $3, $4, now())
-     ON CONFLICT (concession_id, account_id) DO UPDATE SET amount=$3, bidder_name=$4, updated_at=now()`,
-    [concId, h.accountId, amount, ch.name],
+    `INSERT INTO cash_auction_bids (concession_id, account_id, bidder_character, amount, bidder_name, updated_at)
+     VALUES ($1, $2, $3, $4, $5, now())
+     ON CONFLICT (concession_id, account_id) DO UPDATE SET bidder_character=$3, amount=$4, bidder_name=$5, updated_at=now()`,
+    [concId, h.accountId, ch.id, amount, ch.name],
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -delta, reason: 'concession:bid', counterparty: concId });
   return {
@@ -1924,6 +2084,7 @@ export async function claimConcessionRefund(ch: CharacterRecord, client: PoolCli
     )).rows;
     const mine = allBids.find((b: DomainValue) => b.account_id === h.accountId);
     if (!mine) continue;
+    if (mine.bidder_character && mine.bidder_character !== ch.id) continue;
     const top = allBids[0];
     const isOutbidOrSettled = Boolean(conc?.settled_at) || Boolean(top && top.account_id !== h.accountId);
     if (!isOutbidOrSettled) continue;
