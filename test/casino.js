@@ -666,8 +666,10 @@ await pool.query(`UPDATE track_entries SET day=${winDay} WHERE character_id='${o
 const claimPre = (await meOf(ownTok)).cash;
 const trClaim = await call('POST', '/v1/casino/track/claim', { token: ownTok });
 assert.equal(trClaim.body.settled, 1, 'the ticket settled'); assert.equal(trClaim.body.results[0].hit, true, 'Rocket Dog came home');
-assert.equal(trClaim.body.won, Math.floor(1000 * lockedOdds), 'paid at the LOCKED odds (the bookmaker board), not a recomputed price');
-assert.equal((await meOf(ownTok)).cash, claimPre + Math.floor(1000 * lockedOdds), 'the payout landed');
+const winClosingOdds = trackFieldOf('dogs', winDay, myEntry)[CASINO.TRACK.FIELD - 1].odds;
+const expectedWinOdds = Math.min(lockedOdds, winClosingOdds);
+assert.equal(trClaim.body.won, Math.floor(1000 * expectedWinOdds), 'paid at min(lockedOdds, closingOdds) when player entries modify the card');
+assert.equal((await meOf(ownTok)).cash, claimPre + Math.floor(1000 * expectedWinOdds), 'the payout landed');
 // the worker banks the racer's card win (status only — its record + the owner legend)
 const winsPre = Number((await pool.query(`SELECT wins FROM racers WHERE id='${rocket}'`)).rows[0].wins);
 const legPre = Number((await pool.query(`SELECT racer_wins FROM account_persistent WHERE account_id='${oAid}'`)).rows[0].racer_wins);
@@ -743,6 +745,49 @@ await pool.query(`DELETE FROM track_entries WHERE character_id IN ('${owners[0].
   assert.equal(scratchClaim.body.won, 0, 'a refund is not a win — the two quantities ride separate fields');
   assert.equal((await meOf(bTok)).cash, scratchPre + 500, 'exactly the stake came back');
   await pool.query(`DELETE FROM track_entries WHERE character_id='${sId}'`); // don't disturb the §10.4 sweep below
+}
+
+// ── regression (Wave 19 #8): CLOSING-ODDS CAP ON SCRUB-ENTRY MANIPULATION. Even when a bettor backs an
+// untouched post (so it does not scratch), a later scrub racer entering another post lowers Σw and inflates
+// the untouched post's true win probability. Capping payout at min(lockedOdds, closingOdds) blocks multi-account
+// scrub-entry +EV manipulation across every calendar day.
+{
+  const { body: { token: capTok } } = await call('POST', '/v1/auth/guest');
+  await call('POST', '/v1/character', { token: capTok, body: { name: 'Cap Bettor' } });
+  const capId = (await meOf(capTok)).id;
+  await pool.query(`UPDATE characters SET respect=1000, cash=200000, loc='neon' WHERE id='${capId}'`);
+  const { body: { token: scTok } } = await call('POST', '/v1/auth/guest');
+  await call('POST', '/v1/character', { token: scTok, body: { name: 'Scrub Owner' } });
+  const scId = (await meOf(scTok)).id;
+  await pool.query(`UPDATE characters SET respect=1000, cash=300000, loc='neon' WHERE id='${scId}'`);
+  const scBuy = await call('POST', '/v1/stable/buy', { token: scTok, body: { kind: 'horse', name: 'Scrub Nag' } });
+  const scRacer = scBuy.body.id;
+  await pool.query(`UPDATE racers SET speed=1, stamina=1, heart=1 WHERE id='${scRacer}'`);
+  const scEntry = [{ post: CASINO.TRACK.FIELD - 1, form: 3, racer_name: 'Scrub Nag', character_id: scId, racer_id: scRacer }];
+  let capDay = null, preOdds = null, postOdds = null;
+  for (let d = dayOf() - 1; d > dayOf() - 500 && capDay === null; d--) {
+    const before = trackFieldOf('horses', d, []);
+    const after = trackFieldOf('horses', d, scEntry);
+    if (winnerIdx('horses', d, scEntry) === 0 && after[0].odds < before[0].odds) {
+      capDay = d; preOdds = before[0].odds; postOdds = after[0].odds;
+    }
+  }
+  assert(capDay !== null, 'found a day where a scrub entry shrinks closing odds for winning post 0');
+  const capBet = await call('POST', '/v1/casino/track', { token: capTok, body: { race: 'horses', runner: 0, amount: 1000 } });
+  assert.equal(capBet.code, 200, 'bettor backs untouched post 0');
+  await pool.query(`UPDATE track_bets SET day=${capDay}, odds=${preOdds} WHERE character_id='${capId}' AND race='horses'`);
+  await pool.query(
+    `INSERT INTO track_entries (day, race, post, character_id, racer_id, racer_name, form) VALUES ($1,'horses',$2,$3,$4,'Scrub Nag',3)`,
+    [capDay, CASINO.TRACK.FIELD - 1, scId, scRacer],
+  );
+  const capPre = (await meOf(capTok)).cash;
+  const capClaim = await call('POST', '/v1/casino/track/claim', { token: capTok });
+  assert.equal(capClaim.body.settled, 1, 'scrub-modified ticket settled');
+  assert.equal(capClaim.body.results[0].hit, true, 'post 0 won');
+  assert.equal(capClaim.body.won, Math.floor(1000 * postOdds), 'payout capped at closingOdds rather than inflated pre-entry lockedOdds');
+  assert(capClaim.body.won < Math.floor(1000 * preOdds), 'closing-odds cap strictly reduced inflated scrub-entry payout');
+  assert.equal((await meOf(capTok)).cash, capPre + Math.floor(1000 * postOdds), 'capped payout landed');
+  await pool.query(`DELETE FROM track_entries WHERE character_id='${scId}'`);
 }
 
 // ── (red-team) THE NOMINATION FEE IS WHAT MAKES FIXED ODDS SAFE. A track ticket locks its price at bet
