@@ -127,51 +127,57 @@ contract EthStakingV2Test is Test {
     }
 
     function testStakeSecondsAndPrincipalExitHaveNoProtocolTax() public {
-        _stake(ALICE, 100 ether); vm.warp(origin + DURATION / 2); _stake(BOB, 100 ether);
-        distributor.fund(3 ether); vm.prank(ALICE);
+        distributor.fund(3 ether); // funds prospective epoch 1
+        vm.warp(origin + DURATION);
+        _stake(ALICE, 100 ether); vm.warp(origin + DURATION + DURATION / 2); _stake(BOB, 100 ether);
+        vm.prank(ALICE);
         vm.expectRevert(OmertaEthStakingV2.LockNotMature.selector); vault.withdraw(0, 100 ether, ALICE);
-        vm.warp(origin + DURATION); vault.finalizeEpoch(0);
-        assertEq(vault.stakeSeconds(ALICE, 0), 100 ether * DURATION);
-        assertEq(vault.claimable(ALICE, 0), 2 ether); assertEq(vault.claimable(BOB, 0), 1 ether);
-        _claim(ALICE, 0, ALICE); _claim(BOB, 0, BOB);
+        vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
+        assertEq(vault.stakeSeconds(ALICE, 1), 100 ether * DURATION);
+        assertEq(vault.claimable(ALICE, 1), 2 ether); assertEq(vault.claimable(BOB, 1), 1 ether);
+        _claim(ALICE, 1, ALICE); _claim(BOB, 1, BOB);
         vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE);
-        vm.warp(origin + DURATION + DURATION / 2); vm.prank(BOB); vault.withdraw(0, 100 ether, BOB);
+        vm.warp(origin + DURATION * 2 + DURATION / 2); vm.prank(BOB); vault.withdraw(0, 100 ether, BOB);
         assertEq(omr.balanceOf(ALICE), 1_000_000 ether); assertEq(omr.balanceOf(BOB), 1_000_000 ether);
         assertEq(ALICE.balance, 2 ether); assertEq(BOB.balance, 1 ether); assertEq(address(vault).balance, 0);
         assertEq(vault.totalEthClaimed(), vault.totalEthFunded());
     }
 
     function testSameTimestampEarlyExitRejectsAndElapsedWeightStartsAtZero() public {
+        distributor.fund(1 ether); // funds epoch 1
+        vm.warp(origin + DURATION);
         _stake(ALICE, 100 ether); vm.prank(ALICE);
         vm.expectRevert(OmertaEthStakingV2.LockNotMature.selector); vault.withdraw(0, 100 ether, ALICE);
-        assertEq(vault.stakeSeconds(ALICE, 0), 0); assertEq(vault.lockedBalance(ALICE), 100 ether);
-        distributor.fund(1 ether); vm.warp(origin + DURATION); vault.finalizeEpoch(0);
-        assertEq(vault.stakeSeconds(ALICE, 0), 100 ether * DURATION); assertEq(vault.claimable(ALICE, 0), 1 ether);
+        assertEq(vault.stakeSeconds(ALICE, 1), 0); assertEq(vault.lockedBalance(ALICE), 100 ether);
+        vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
+        assertEq(vault.stakeSeconds(ALICE, 1), 100 ether * DURATION); assertEq(vault.claimable(ALICE, 1), 1 ether);
         assertEq(vault.lockedBalance(ALICE), 0); assertEq(vault.stakedBalance(ALICE), 100 ether);
     }
 
     function testExactEpochBoundaryCannotRewriteClosedWeightOrBudget() public {
-        _stake(ALICE, 100 ether); distributor.fund(1 ether);
-        vm.warp(origin + DURATION); _stake(BOB, 500 ether); distributor.fund(2 ether); vault.finalizeEpoch(0);
-        assertEq(vault.epoch(0).budget, 1 ether); assertEq(vault.claimable(ALICE, 0), 1 ether);
-        assertEq(vault.claimable(BOB, 0), 0); assertEq(vault.epoch(1).budget, 2 ether);
-        vm.expectRevert(OmertaEthStakingV2.EpochAlreadyFinalized.selector); vault.finalizeEpoch(0);
+        distributor.fund(1 ether); // funds epoch 1
+        vm.warp(origin + DURATION); _stake(ALICE, 100 ether);
+        vm.warp(origin + DURATION * 2); _stake(BOB, 500 ether); distributor.fund(2 ether); vault.finalizeEpoch(1);
+        assertEq(vault.epoch(1).budget, 1 ether); assertEq(vault.claimable(ALICE, 1), 1 ether);
+        assertEq(vault.claimable(BOB, 1), 0); assertEq(vault.epoch(3).budget, 2 ether);
+        vm.expectRevert(OmertaEthStakingV2.EpochAlreadyFinalized.selector); vault.finalizeEpoch(1);
     }
 
     function testEmptyEpochFundsGoToNextFullFutureEpoch() public {
-        distributor.fund(1 ether); vm.warp(origin + DURATION * 3 + 1);
-        _stake(ALICE, 100 ether); vault.finalizeEpoch(0);
+        distributor.fund(1 ether); // funds epoch 1
+        vm.warp(origin + DURATION * 3 + 1);
+        _stake(ALICE, 100 ether); vault.finalizeEpoch(1);
         assertEq(vault.epoch(3).budget, 0); assertEq(vault.epoch(4).budget, 1 ether);
-        assertEq(vault.epoch(0).budget, 0); assertEq(vault.totalEthFunded(), 1 ether);
+        assertEq(vault.epoch(1).budget, 0); assertEq(vault.totalEthFunded(), 1 ether);
     }
 
     function testPauseAndExcludedStatusNeverBlockEarnedClaimsOrPrincipalExit() public {
-        _stake(ALICE, 100 ether); distributor.fund(1 ether);
-        vm.warp(origin + DURATION); vault.finalizeEpoch(0);
+        _stake(ALICE, 100 ether); distributor.fund(1 ether); // funds epoch 1
+        vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
         vm.prank(SAFE); vault.setPaused(true);
         vm.prank(BOB); vm.expectRevert(OmertaEthStakingV2.StakingPaused.selector); vault.stake(1 ether);
         omr.setBlocked(ALICE, true); omr.setHolder(ALICE, bytes32(uint256(1)));
-        vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE); _claim(ALICE, 0, ALICE);
+        vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE); _claim(ALICE, 1, ALICE);
         distributor.fund(1 ether);
         assertEq(omr.balanceOf(ALICE), 1_000_000 ether); assertEq(ALICE.balance, 1 ether);
         assertEq(vault.totalStaked(), 0); assertEq(vault.totalEthFunded(), 2 ether);
@@ -199,39 +205,39 @@ contract EthStakingV2Test is Test {
     }
 
     function testRejectingEthReceiverRollsBackClaimAndCanRetryWithoutBlockingOthers() public {
-        _stake(ALICE, 100 ether); _stake(BOB, 100 ether); distributor.fund(2 ether);
-        vm.warp(origin + DURATION); vault.finalizeEpoch(0);
+        _stake(ALICE, 100 ether); _stake(BOB, 100 ether); distributor.fund(2 ether); // funds epoch 1
+        vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
         EthClaimReceiver receiver = new EthClaimReceiver(vault); receiver.mode(true, false);
-        vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.EthTransferFailed.selector); vault.claim(_one(0), address(receiver));
-        assertFalse(vault.claimed(0, ALICE)); assertEq(vault.totalEthClaimed(), 0);
-        _claim(BOB, 0, BOB); vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE);
-        receiver.mode(false, false); _claim(ALICE, 0, address(receiver));
+        vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.EthTransferFailed.selector); vault.claim(_one(1), address(receiver));
+        assertFalse(vault.claimed(1, ALICE)); assertEq(vault.totalEthClaimed(), 0);
+        _claim(BOB, 1, BOB); vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE);
+        receiver.mode(false, false); _claim(ALICE, 1, address(receiver));
         assertEq(address(receiver).balance, 1 ether); assertEq(vault.totalEthClaimed(), 2 ether);
     }
 
     function testNativeRecipientCallbackCannotReenterClaims() public {
-        _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION); vault.finalizeEpoch(0);
+        _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
         EthClaimReceiver receiver = new EthClaimReceiver(vault); receiver.mode(false, true);
-        _claim(ALICE, 0, address(receiver)); assertFalse(receiver.callbackSucceeded());
+        _claim(ALICE, 1, address(receiver)); assertFalse(receiver.callbackSucceeded());
         assertEq(vault.totalEthClaimed(), 1 ether); assertEq(address(receiver).balance, 1 ether);
     }
 
     function testInvalidClaimBatchesAndDuplicateClaimsRemainAtomic() public {
-        _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION); vault.finalizeEpoch(0);
-        uint64[] memory bad = new uint64[](2); bad[1] = 0;
+        _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
+        uint64[] memory bad = new uint64[](2); bad[0] = 1; bad[1] = 1;
         vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.InvalidClaimBatch.selector); vault.claim(bad, ALICE);
-        assertFalse(vault.claimed(0, ALICE));
+        assertFalse(vault.claimed(1, ALICE));
         vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.InvalidClaimBatch.selector); vault.claim(new uint64[](25), ALICE);
-        vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.InvalidRecipient.selector); vault.claim(_one(0), address(vault));
-        _claim(ALICE, 0, ALICE);
-        vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.AlreadyClaimed.selector); vault.claim(_one(0), ALICE);
+        vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.InvalidRecipient.selector); vault.claim(_one(1), address(vault));
+        _claim(ALICE, 1, ALICE);
+        vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.AlreadyClaimed.selector); vault.claim(_one(1), ALICE);
     }
 
     function testForcedEthAndOmrDonationsNeverCreateRewardOrPrincipalCredits() public {
         vm.deal(address(vault), 10 ether); omr.mint(address(vault), 20 ether);
         assertEq(vault.totalEthFunded(), 0); assertEq(vault.totalStaked(), 0); assertEq(vault.epoch(0).budget, 0);
-        _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION); vault.finalizeEpoch(0);
-        _claim(ALICE, 0, ALICE); assertEq(ALICE.balance, 1 ether); assertEq(address(vault).balance, 10 ether);
+        _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
+        _claim(ALICE, 1, ALICE); assertEq(ALICE.balance, 1 ether); assertEq(address(vault).balance, 10 ether);
         vm.deal(ALICE, 1 ether); vm.prank(ALICE); (bool accepted,) = address(vault).call{value: 1 wei}("");
         assertFalse(accepted);
     }
@@ -244,7 +250,7 @@ contract EthStakingV2Test is Test {
     function testLifetimeClaimsSurviveLongInactivityAndLaterCheckpoints() public {
         _stake(ALICE, 100 ether); distributor.fund(1 ether); vm.warp(origin + DURATION * 40);
         for (uint256 i; i < 30; ++i) { vm.warp(block.timestamp + 1); _stake(BOB, 1 ether); }
-        vault.finalizeEpoch(0); _claim(ALICE, 0, ALICE); assertEq(ALICE.balance, 1 ether);
+        vault.finalizeEpoch(1); _claim(ALICE, 1, ALICE); assertEq(ALICE.balance, 1 ether);
     }
 
     function testExactThirtyDayMaturityPermitsExitButKeepsAccruingWithoutAnyTransaction() public {
@@ -281,7 +287,7 @@ contract EthStakingV2Test is Test {
     }
 
     function testPartialMatureWithdrawalAndRelockPreserveHeldPrincipalAndPastWeight() public {
-        _stake(ALICE, 100 ether); distributor.fund(1 ether);
+        _stake(ALICE, 100 ether); distributor.fund(1 ether); // funds epoch 1
         vm.warp(origin + 35 days); vault.finalizeEpoch(0);
         vm.prank(ALICE); vault.withdraw(0, 30 ether, ALICE);
         vm.prank(ALICE); uint256 next = vault.relock(0, 40 ether);
@@ -290,10 +296,13 @@ contract EthStakingV2Test is Test {
         assertEq(vault.lockPosition(ALICE, 1).unlocksAt, origin + 65 days);
         assertEq(vault.stakedBalance(ALICE), 70 ether); assertEq(vault.totalStaked(), 70 ether);
         assertEq(vault.lockedBalance(ALICE), 40 ether); assertEq(vault.totalLocked(), 40 ether);
-        assertEq(vault.stakeSeconds(ALICE, 0), 100 ether * 30 days); assertEq(vault.claimable(ALICE, 0), 1 ether);
+        assertEq(vault.stakeSeconds(ALICE, 0), 100 ether * 30 days);
         vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.InvalidAmount.selector); vault.relock(0, 31 ether);
         vm.prank(ALICE); vm.expectRevert(OmertaEthStakingV2.LockNotMature.selector); vault.withdraw(1, 40 ether, ALICE);
-        _claim(ALICE, 0, ALICE); vm.warp(origin + 65 days);
+        vm.warp(origin + 65 days);
+        vault.finalizeEpoch(1);
+        assertEq(vault.claimable(ALICE, 1), 1 ether);
+        _claim(ALICE, 1, ALICE);
         assertEq(vault.stakeSeconds(ALICE, 1), 100 ether * 5 days + 70 ether * 25 days);
         assertEq(vault.stakeSeconds(ALICE, 2), 70 ether * 5 days);
         vm.prank(ALICE); vault.withdraw(0, 30 ether, ALICE); vm.prank(ALICE); vault.withdraw(1, 40 ether, ALICE);
@@ -312,15 +321,15 @@ contract EthStakingV2Test is Test {
     }
 
     function testMatureUnwithdrawnPrincipalReceivesLaterRewardsWithoutRenewalEvenWhilePaused() public {
-        _stake(ALICE, 100 ether); distributor.fund(1 ether);
-        vm.warp(origin + DURATION); distributor.fund(2 ether);
+        _stake(ALICE, 100 ether); distributor.fund(1 ether); // funds epoch 1
+        vm.warp(origin + DURATION); distributor.fund(2 ether); // funds epoch 2
         vm.prank(SAFE); vault.setPaused(true);
         assertEq(vault.lockCount(ALICE), 1); assertEq(vault.lockedBalance(ALICE), 0);
         assertEq(vault.stakedBalance(ALICE), 100 ether);
-        vm.warp(origin + DURATION * 2); vault.finalizeEpoch(0); vault.finalizeEpoch(1);
-        assertEq(vault.stakeSeconds(ALICE, 1), 100 ether * DURATION);
-        assertEq(vault.claimable(ALICE, 1), 2 ether);
-        uint64[] memory ids = new uint64[](2); ids[1] = 1;
+        vm.warp(origin + DURATION * 3); vault.finalizeEpoch(1); vault.finalizeEpoch(2);
+        assertEq(vault.stakeSeconds(ALICE, 2), 100 ether * DURATION);
+        assertEq(vault.claimable(ALICE, 2), 2 ether);
+        uint64[] memory ids = new uint64[](2); ids[0] = 1; ids[1] = 2;
         vm.prank(ALICE); vault.claim(ids, ALICE);
         assertEq(ALICE.balance, 3 ether); assertEq(vault.totalEthClaimed(), 3 ether);
         assertEq(vault.lockCount(ALICE), 1); assertEq(vault.totalStaked(), 100 ether);
@@ -379,7 +388,7 @@ contract EthStakingV2Test is Test {
 
     function testFuzzHeldRewardWeightAndWithdrawalLocksHaveIndependentIntervals(uint96 rawA, uint96 rawB, uint32 rawDelay, uint32 rawElapsed) public {
         uint256 amountA = bound(rawA, 1 ether, 1000 ether);
-        uint256 amountB = bound(rawB, 1 ether, 1000 ether);
+        uint256 amountB = bound(rawB, 2 ether, 1000 ether);
         uint256 delay = bound(rawDelay, 0, DURATION * 2);
         uint256 elapsed = bound(rawElapsed, 0, DURATION * 3);
         _stake(ALICE, amountA); vm.warp(origin + delay);
@@ -411,17 +420,19 @@ contract EthStakingV2Test is Test {
     }
 
     function testFuzzNativeRewardsAndPrincipalConserve(uint96 rawA, uint96 rawB, uint32 rawDelay, uint64 rawReward) public {
-        uint256 amountA = bound(rawA, 1, 1_000_000 ether);
-        uint256 amountB = bound(rawB, 1, 1_000_000 ether);
+        uint256 amountA = bound(rawA, 1 ether, 1_000_000 ether);
+        uint256 amountB = bound(rawB, 1 ether, 1_000_000 ether);
         uint256 delay = bound(rawDelay, 0, DURATION - 1);
         uint256 reward = bound(rawReward, 1, 1000 ether);
-        _stake(ALICE, amountA); vm.warp(origin + delay); _stake(BOB, amountB); distributor.fund(reward);
-        vm.warp(origin + DURATION); vault.finalizeEpoch(0);
-        uint256 a = vault.claimable(ALICE, 0);
-        uint256 b = vault.claimable(BOB, 0);
+        distributor.fund(reward); // funds prospective epoch 1
+        vm.warp(origin + DURATION);
+        _stake(ALICE, amountA); vm.warp(origin + DURATION + delay); _stake(BOB, amountB);
+        vm.warp(origin + DURATION * 2); vault.finalizeEpoch(1);
+        uint256 a = vault.claimable(ALICE, 1);
+        uint256 b = vault.claimable(BOB, 1);
         assertLe(a + b, reward); assertLe(reward - a - b, 1);
-        _claim(ALICE, 0, ALICE); _claim(BOB, 0, BOB);
-        vm.warp(origin + DURATION + delay);
+        _claim(ALICE, 1, ALICE); _claim(BOB, 1, BOB);
+        vm.warp(origin + DURATION * 2 + delay);
         vm.prank(ALICE); vault.withdraw(0, amountA, ALICE); vm.prank(BOB); vault.withdraw(0, amountB, BOB);
         assertEq(vault.totalStaked(), 0); assertEq(omr.balanceOf(ALICE), 1_000_000 ether);
         assertEq(omr.balanceOf(BOB), 1_000_000 ether); assertEq(vault.totalEthFunded(), vault.totalEthClaimed() + address(vault).balance);

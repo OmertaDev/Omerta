@@ -89,10 +89,13 @@ interface IStockTokenRegistryV2 {
     error ImmutableVersionMismatch();
     error VersionNotFound();
     error VersionNotActive();
+    error VersionAlreadyActive();
     error VersionActivatedAfterDayClose();
     error DayNotClosed();
     error BallotAlreadyPublished();
     error BallotNotFound();
+    error EmptyTallyHash();
+    error InvalidCatalogVersion();
     error EmptyMaxEthWei();
     error InvalidPurchaseUntil();
 

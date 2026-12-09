@@ -11,6 +11,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 interface IGearVault {
     function mint(address to, uint256 gearId, uint256 amount) external;
+    function minted(uint256 tokenId) external view returns (uint256);
     /// @notice Burned back toward the game so far (GearVault's re-import counter). Read on the
     ///         gear path so this bridge's pre-flight bounds the same quantity the asset layer
     ///         does — LIVE on-chain supply — instead of lifetime mints. See `claim`.
@@ -151,9 +152,14 @@ contract VoucherClaim is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
             // even with every one of them burned back and zero live on-chain. Fail-closed either
             // way — nothing over-mints — but the shipped feature dies, so the two must agree.
             uint256 cap = gearSupplyCap[v.gearId];
-            uint256 minted = gearMinted[v.gearId] + v.amount;
-            require(cap != 0 && minted <= cap + gear.redeemed(v.gearId), "VC: gear cap");
-            gearMinted[v.gearId] = minted;
+            // Read global vault minted count (falling back to bridge-local counter for legacy mocks)
+            // so a rotated VoucherClaim cannot combine local 0 minted with historical global redeemed.
+            uint256 globalMinted = gearMinted[v.gearId];
+            (bool okMinted, bytes memory mintedData) =
+                address(gear).staticcall(abi.encodeWithSignature("minted(uint256)", v.gearId));
+            if (okMinted && mintedData.length == 32) globalMinted = abi.decode(mintedData, (uint256));
+            require(cap != 0 && globalMinted + v.amount <= cap + gear.redeemed(v.gearId), "VC: gear cap");
+            gearMinted[v.gearId] += v.amount;
             gear.mint(v.to, v.gearId, v.amount);
         } else {
             revert("VC: bad kind");

@@ -87,7 +87,15 @@ contract WorkEscrowV2Test is Test {
         vm.prank(funder);vm.expectRevert(OmertaWorkEscrowV2.Unauthorized.selector);escrow.accept(id);
         vm.prank(worker);vm.expectRevert(OmertaWorkEscrowV2.Unauthorized.selector);escrow.allocate(id,outcome);
         vm.prank(worker);escrow.accept(id);vm.warp(block.timestamp+120);
-        vm.prank(funder);vm.expectRevert(OmertaWorkEscrowV2.InvalidState.selector);escrow.allocate(id,outcome);
+        // Funder may still allocate accepted work after deadline until explicitly recovered.
+        vm.prank(funder);escrow.allocate(id,outcome);
+        assertEq(uint256(escrow.work(id).state),uint256(OmertaWorkEscrowV2.State.Allocated));
+        uint64 tNow = uint64(vm.getBlockTimestamp());
+        vm.prank(funder);
+        bytes32 id2=escrow.fund{value:1 ether}(2,worker,address(0),1 ether,keccak256("work2"),tNow+120);
+        vm.warp(tNow+120);
+        vm.prank(funder);escrow.recover(id2);
+        vm.prank(funder);vm.expectRevert(OmertaWorkEscrowV2.InvalidState.selector);escrow.allocate(id2,outcome);
     }
     function testRejectedRecipientRetainsAllocatedLiability() public {
         RejectWorkRecipient rejector=new RejectWorkRecipient();bytes32 id=funded(address(0),1 ether,address(rejector));

@@ -20,6 +20,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     uint256 public constant SUPPLY = 100_000_000e18;
     bytes32 public constant REVENUE_POLICY_ID = keccak256("OMERTA_RESTRICTED_LP_REVENUE_V2_350_BASE_50_ETH_STAKERS_BOTH_DIRECTIONS");
     uint64 public constant override POLICY_UPDATE_DELAY = 7 days;
+    uint64 public constant PROPOSAL_GRACE_PERIOD = 14 days;
 
     error PolicySealed();
     error InvalidOperator();
@@ -33,6 +34,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     error PolicyNotSealed();
     error InvalidPolicyUpdate();
     error PolicyUpdateNotReady();
+    error PolicyUpdateExpired();
 
     event OperatorSet(address indexed operator, OperatorRole role, bytes32 runtimeHash);
     event SettlementManagerBound(address indexed manager, bytes32 runtimeHash);
@@ -200,11 +202,12 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         emit OperatorProposalCancelled(operator);
     }
 
-    /// @notice Anyone may execute exactly the published proposal once its delay has elapsed.
-    function executeOperatorProposal(address operator) external override {
+    /// @notice Only governance may execute the published proposal within its bounded grace window.
+    function executeOperatorProposal(address operator) external override onlyOwner {
         _checkExtensionAuthority();
         OperatorProposal memory proposal = operatorProposal[operator];
         if (proposal.executableAt == 0 || block.timestamp < proposal.executableAt) revert PolicyUpdateNotReady();
+        if (block.timestamp > uint256(proposal.executableAt) + PROPOSAL_GRACE_PERIOD) revert PolicyUpdateExpired();
         _checkNewOperator(operator, proposal.role);
         _checkRuntimeHash(operator, proposal.runtimeHash);
         delete operatorProposal[operator];
@@ -229,10 +232,11 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         emit ContractHolderProposalCancelled(holder);
     }
 
-    function executeContractHolderProposal(address holder) external override {
+    function executeContractHolderProposal(address holder) external override onlyOwner {
         _checkExtensionAuthority();
         ContractHolderProposal memory proposal = contractHolderProposal[holder];
         if (proposal.executableAt == 0 || block.timestamp < proposal.executableAt) revert PolicyUpdateNotReady();
+        if (block.timestamp > uint256(proposal.executableAt) + PROPOSAL_GRACE_PERIOD) revert PolicyUpdateExpired();
         _checkNewHolder(holder);
         _checkRuntimeHash(holder, proposal.runtimeHash);
         delete contractHolderProposal[holder];

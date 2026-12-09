@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { parseUnits } from 'viem';
 import { BAND, DESK_BUYBACK, dayOf } from './rules.ts';
 import { bandAnchor } from './desk.ts';
+import { bondQuoteBudgetUsage } from './bonds.ts';
 import { liquidityKeeperConfig } from './liquiditykeeper.ts';
 import { setLiquidityObservation } from './liquiditystate.ts';
 import { GameError } from './game.ts';
@@ -137,8 +138,12 @@ export async function ensureDailyBondOffering(pool: DbPool, { dailyOmr, now = Da
     const day = dayOf(now);
     const existing = (await q.query('SELECT offered_omr FROM bond_offerings WHERE day=$1', [day])).rows[0];
     if (existing) { await q.query('COMMIT'); return { created: false, reason: 'already_defined', offeredOmr: Number(existing.offered_omr) }; }
-    const remaining = (parseUnits(String(reserve?.capacity_omr || 0), 6)
-      - parseUnits(String(reserve?.committed_omr || 0), 6)) / 1_000_000n;
+    const budget = await bondQuoteBudgetUsage(q);
+    const remainingMicros = parseUnits(String(reserve?.capacity_omr || 0), 6)
+      - parseUnits(String(reserve?.committed_omr || 0), 6)
+      - budget.outstanding
+      - budget.settledAdjustment;
+    const remaining = remainingMicros > 0n ? remainingMicros / 1_000_000n : 0n;
     const amount = remaining <= 0n ? 0 : Number(remaining < BigInt(cappedLimit) ? remaining : BigInt(cappedLimit));
     if (!amount) { await q.query('COMMIT'); return { created: false, reason: 'lifetime_capacity_exhausted' }; }
     await q.query('INSERT INTO bond_offerings (day,offered_omr) VALUES ($1,$2)', [day, amount]);

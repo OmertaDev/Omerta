@@ -317,9 +317,6 @@ export async function claimVaulted(ch: CharacterRecord, omr: DomainValue, client
     ? (Date.now() - new Date(ch.rwa_at).getTime()) / PORTFOLIO.SCRUTINY_WINDOW_MS * PORTFOLIO.SCRUTINY_MIN_OMR
     : PORTFOLIO.SCRUTINY_MIN_OMR;
   const windowUsed = Math.max(0, Number(ch.rwa_used || 0) - Math.max(0, refill));
-  const scrutiny = windowUsed + amt >= PORTFOLIO.SCRUTINY_MIN_OMR;
-  if (scrutiny && safeHoused(ch))
-    throw new GameError('safe', "You can't move big money into the vault while you're to ground.");
   if (process.env.DATABASE_URL) await client.query('SELECT pg_advisory_xact_lock($1)', [0x45544856]); // 'ETHV'
   const { available } = await heldAndAllocated(client);
   if (available <= 1e-9)
@@ -330,11 +327,16 @@ export async function claimVaulted(ch: CharacterRecord, omr: DomainValue, client
       ? 'The vault is closed — the ETH price is stale, and it will not guess one.'
       : 'The vault is closed — no ETH price has printed yet, and it will not guess one.');
   if (!perEth) throw new GameError('no_price', 'The vault is closed — no ETH price has printed yet, and it will not guess one.');
-  const wanted = round6(amt / perEth);
+  // Floor ETH output down to 6dp (never round up) and ceiling clamped $OMR cost (capped at amt)
+  // so rounding always favors vault solvency; evaluate scrutiny against the finalized charge.
+  const wanted = Math.floor((amt / perEth) * 1e6) / 1e6;
   const eth = Math.min(wanted, available);
   if (!(eth > 0))
     throw new GameError('amount', `ETH runs ${perEth} $OMR — that ask buys none of it.`);
-  const charge = eth < wanted ? Math.max(1, Math.floor(eth * perEth)) : amt; // clamp → pay only for what you got
+  const charge = eth < wanted ? Math.min(amt, Math.max(1, Math.ceil(eth * perEth))) : amt;
+  const scrutiny = windowUsed + charge >= PORTFOLIO.SCRUTINY_MIN_OMR;
+  if (scrutiny && safeHoused(ch))
+    throw new GameError('safe', "You can't move big money into the vault while you're to ground.");
   await spendOmr(client, h, charge, 'rwa:vault'); // gates balance, debits, ledgers the burn (rwa:% — audited vocabulary)
   const cur = (await client.query('SELECT eth, cost_omr FROM eth_vault WHERE account_id=$1', [ch.account_id])).rows[0];
   const total = round6(Number(cur?.eth || 0) + eth);

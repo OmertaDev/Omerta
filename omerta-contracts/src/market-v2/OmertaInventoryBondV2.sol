@@ -176,10 +176,10 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
         // Notes cannot change beneficiary. Reject buyers the token cannot pay before reserving inventory.
         // EOAs register directly before purchase; this custody module has no wallet-registration authority.
         if (!IOmertaRestrictedOMRV2(address(omr)).isRecipient(msg.sender)) revert InvalidRecipient();
-        IOmertaMarketStateV2.Snapshot memory s = _observation(expectedEpoch);
+        (IOmertaMarketStateV2.Snapshot memory s, uint256 effectiveOmrPerEth) = _observation(expectedEpoch);
         id = keccak256(abi.encode(block.chainid, address(this), msg.sender, nonce));
         if (notes[id].beneficiary != address(0)) revert Replay();
-        amount = _price(msg.value, s.omrPerEth);
+        amount = _price(msg.value, effectiveOmrPerEth);
         if (amount < minimumOmr) revert InvalidQuote();
         if (s.epoch < lastPurchaseEpoch || s.observedAt < lastPurchaseObservedAt) revert InvalidObservation();
         if (s.epoch > lastPurchaseEpoch) {
@@ -210,7 +210,8 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
 
     function quote(uint256 nativeAmount, uint64 expectedEpoch) external view returns (uint256 amount) {
         if (nativeAmount < minNativePurchase || nativeAmount > maxNativePurchase) revert InvalidQuote();
-        return _price(nativeAmount, _observation(expectedEpoch).omrPerEth);
+        (, uint256 effectiveOmrPerEth) = _observation(expectedEpoch);
+        return _price(nativeAmount, effectiveOmrPerEth);
     }
 
     /// @notice Claims remain available during oracle outages, exhausted sale budgets and pauses.
@@ -258,16 +259,36 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
         return Math.mulDiv(atMarket, 10_000, 10_000 - discountBps);
     }
 
-    function _observation(uint64 epoch) private view returns (IOmertaMarketStateV2.Snapshot memory s) {
+    function _observation(uint64 epoch)
+        private
+        view
+        returns (IOmertaMarketStateV2.Snapshot memory s, uint256 effectiveOmrPerEth)
+    {
         s = marketState.snapshot();
         if (
             !s.valid || s.epoch == 0 || s.epoch != epoch || s.observedAt == 0 || s.observedAt > block.timestamp
                 || block.timestamp - s.observedAt > maxObservationAge || s.omrPerEth == 0 || s.omrPerEth > maxOmrPerEth
                 || s.minLiquidity < minLiquidity || manager.getLiquidity(poolId) < minLiquidity
         ) revert InvalidObservation();
+        // Reject stale snapshots whenever a newer complete epoch is already available on the source hook.
+        (bool okSrc, bytes memory srcData) = address(marketState).staticcall(abi.encodeWithSignature("source()"));
+        if (okSrc && srcData.length == 32) {
+            address src = abi.decode(srcData, (address));
+            if (src.code.length != 0) {
+                (bool okDur, bytes memory durData) = src.staticcall(abi.encodeWithSignature("epochDuration()"));
+                if (okDur && durData.length == 32) {
+                    uint256 dur = abi.decode(durData, (uint256));
+                    if (dur != 0 && block.timestamp / dur > uint256(s.epoch) + 1) revert InvalidObservation();
+                }
+            }
+        }
         (uint160 spot, int24 tick,,) = manager.getSlot0(poolId);
         int256 difference = int256(tick) - s.meanTick;
         if (difference < 0) difference = -difference;
         if (spot == 0 || uint256(difference) > maxSpotDeviationTicks) revert InvalidObservation();
+        uint256 spotOmrPerEth = Math.mulDiv(spot, uint256(spot) * 1e18, uint256(1) << 192);
+        if (spotOmrPerEth == 0 || spotOmrPerEth > maxOmrPerEth) revert InvalidObservation();
+        // Conservative pricing: grant fewer OMR of TWAP and live spot so buyers get no free lookback option.
+        effectiveOmrPerEth = Math.min(s.omrPerEth, spotOmrPerEth);
     }
 }

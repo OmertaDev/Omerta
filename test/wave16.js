@@ -135,7 +135,7 @@ try {
   // Seed guaranteed high cunning/speed (still Level 1) so starter crime succeeds reliably (pick caps at 95%)
   let jobRes = null;
   for (let attempt = 0; attempt < 6; attempt++) {
-    await pool.query('UPDATE characters SET cunning=80, speed=80, nerve=20, heat=0, jail_until=NULL, lc_crime=0 WHERE id=$1', [rookie.id]);
+    await pool.query('UPDATE characters SET cunning=80, speed=80, nerve=20, heat=0, health=100, jail_until=NULL, hosp_until=NULL, lc_crime=0 WHERE id=$1', [rookie.id]);
     jobRes = await call('POST', '/v1/crimes/pick', { token: rookie.token, body: { approach: 'standard' } });
     assert.equal(jobRes.code, 200);
     if (jobRes.body.success) break;

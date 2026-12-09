@@ -1879,6 +1879,7 @@ CREATE TABLE IF NOT EXISTS vig_buyback (
 ALTER TABLE vig_buyback ADD COLUMN IF NOT EXISTS tx_hash TEXT;
 
 ALTER TABLE vig_buyback ADD COLUMN IF NOT EXISTS real BOOLEAN NOT NULL DEFAULT true;
+CREATE UNIQUE INDEX IF NOT EXISTS vig_buyback_tx_hash_uniq ON vig_buyback (lower(tx_hash)) WHERE tx_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS vig_prize_pool (
   id INT PRIMARY KEY,
@@ -4951,13 +4952,14 @@ CREATE TABLE IF NOT EXISTS gang_invites (
 CREATE TABLE IF NOT EXISTS omr_deposits (
   id TEXT PRIMARY KEY,
   ref TEXT NOT NULL UNIQUE,
-  account_id TEXT NOT NULL,
+  account_id TEXT,
   sender_address TEXT NOT NULL,
   amount NUMERIC NOT NULL DEFAULT 0,
   tx_hash TEXT,
   real BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE omr_deposits ALTER COLUMN account_id DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS syndicate_tribute (
   recruiter_account TEXT PRIMARY KEY,

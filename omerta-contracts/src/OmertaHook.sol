@@ -205,6 +205,9 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     ///      the transaction and must not cost a cold SSTORE on every trade.
     bytes32 private constant PRE_PRICE_SLOT = keccak256("omerta.hook.prePrice");
     bytes32 private constant OPENING_BUY_SLOT = keccak256("omerta.hook.openingBuy");
+    /// @dev Packed `(blockNum << 160) | sqrtPriceX96` per pool so same-block multi-tx split dumps
+    ///      retain the opening block's pre-swap price alongside pool-keyed transient storage.
+    mapping(PoolId => uint256) private _blockPrePrice;
 
     /// @notice Fees taken and not yet swept, per currency. Four counters rather than one total, so
     ///         the split that the event reports is exactly the split that gets transferred.
@@ -463,15 +466,24 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         // Stamp the birth block. Written ONCE, here, and never updated anywhere — that is what makes
         // the opening window non-renewable, and it is why this is recorded rather than configured.
         PoolId id = key.toId();
-        openedAt[id] = block.number;
-        openingEndsAt[id] = block.number + antiSnipeBlocks;
+        uint256 nowBlock = _blockNumber();
+        openedAt[id] = nowBlock;
+        openingEndsAt[id] = nowBlock + antiSnipeBlocks;
         _tickAccumulators[id] = TickAccumulator({
             tickCumulative: 0, tick: tick, blockTimestamp: uint32(block.timestamp), initialized: true,
             fullTimestamp: uint64(block.timestamp)
         });
-        emit PoolOpened(id, block.number);
+        emit PoolOpened(id, nowBlock);
         emit ObservationRequested(id);
         return IHooks.afterInitialize.selector;
+    }
+
+    function _blockNumber() internal view returns (uint256) {
+        if (address(100).code.length != 0) {
+            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return abi.decode(data, (uint256));
+        }
+        return block.number;
     }
 
     /// @notice THE OPENING WINDOW, and the surge's price snapshot.
@@ -492,18 +504,27 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     {
         _guardOpening(key, params);
 
-        // Snapshot for the surge. Write only on the first hop of a transaction so atomic
-        // multi-swap splitting inside a single unlock() cannot reset cumulative price impact.
+        // Snapshot for the surge, keyed per PoolId so multi-hop/cross-pool swaps never alias,
+        // and anchored across same-block transactions via `_blockPrePrice[id]`.
         if (surgeMaxBps > 0) {
-            bytes32 slot = PRE_PRICE_SLOT;
+            PoolId id = key.toId();
+            bytes32 slot = keccak256(abi.encode(PRE_PRICE_SLOT, id));
             uint256 existing;
             assembly ("memory-safe") {
                 existing := tload(slot)
             }
             if (existing == 0) {
-                (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(poolManager, key.toId());
+                uint256 nowBlock = _blockNumber();
+                uint256 packed = _blockPrePrice[id];
+                uint160 prePrice;
+                if ((packed >> 160) == nowBlock && uint160(packed) != 0) {
+                    prePrice = uint160(packed);
+                } else {
+                    (prePrice,,,) = StateLibrary.getSlot0(poolManager, id);
+                    _blockPrePrice[id] = (nowBlock << 160) | uint256(prePrice);
+                }
                 assembly ("memory-safe") {
-                    tstore(slot, sqrtPriceX96)
+                    tstore(slot, prePrice)
                 }
             }
         }
@@ -519,18 +540,21 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         uint256 deadline = openingEndsAt[id];
         // A pool that predates the stamp (impossible for a pool created against this hook, since
         // `afterInitialize` always runs) reads zero and is treated as long since open.
-        if (opened == 0 || block.number >= deadline) return;
+        if (opened == 0 || _blockNumber() >= deadline) return;
 
         bool zeroIsOmr = Currency.unwrap(key.currency0) == omr;
         if (zeroIsOmr == (Currency.unwrap(key.currency1) == omr)) return; // not an OMR pool: not ours to guard
         if (params.zeroForOne == zeroIsOmr) return; // OMR is the INPUT ⇒ a sell ⇒ untouched
+
+        uint256 cap = antiSnipeMaxBuy;
+        // If Safe explicitly disarmed anti-snipe (cap == 0 and fee == 0), stop refusing exact-output buys.
+        if (cap == 0 && antiSnipeBuyBps == 0) return;
 
         // EXACT-OUTPUT BUYS ARE REFUSED OUTRIGHT, and this is the load-bearing half of the cap rather
         // than an extra. A cap on the quote spent is trivially circumvented by naming the OMR you
         // want and letting the router work out the input — so a cap without this is not a cap.
         if (params.amountSpecified > 0) revert SnipeExactOutput();
 
-        uint256 cap = antiSnipeMaxBuy;
         if (cap == 0) return; // fee-only window: legitimate, and the default when no size is set
         // Track cumulative exact-input buy spend across hops within the same transaction so atomic
         // multi-swap splitting cannot bypass the opening buy cap.
@@ -628,7 +652,7 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         // rather than permanent. The permanent buy-side rate the four-slice resolution calls for is
         // deliberately NOT this (design §3): it is an economic surface with a fourth recipient, and it
         // should not arrive smuggled in behind a launch guard.
-        uint256 rate = isSell ? _sellRate(postSqrtPriceX96) : _openingBuyRate(key);
+        uint256 rate = isSell ? _sellRate(key.toId(), postSqrtPriceX96) : _openingBuyRate(key);
         if (rate == 0) return (feeCurrency, 0);
 
         // The unspecified currency is the OUTPUT for an exact-input swap and the INPUT for an
@@ -652,12 +676,12 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     ///      there is no oracle, no liquidity math, and nothing for a manipulated feed to loosen.
     ///      The result can only ever sit BETWEEN `sellTaxBps` and `surgeMaxBps`, both of which the
     ///      Safe set under `MAX_SELL_TAX_BPS` — the anti-rug wall binds the surge by construction.
-    function _sellRate(uint160 postSqrtPriceX96) private view returns (uint256) {
+    function _sellRate(PoolId id, uint160 postSqrtPriceX96) private view returns (uint256) {
         uint256 base = sellTaxBps;
         uint256 ceil = surgeMaxBps;
         if (ceil <= base) return base; // surge off, or configured at/below base: flat
 
-        bytes32 slot = PRE_PRICE_SLOT;
+        bytes32 slot = keccak256(abi.encode(PRE_PRICE_SLOT, id));
         uint256 pre;
         assembly ("memory-safe") {
             pre := tload(slot)
@@ -681,7 +705,7 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     function _openingBuyRate(PoolKey calldata key) private view returns (uint256) {
         PoolId id = key.toId();
         uint256 opened = openedAt[id];
-        if (opened == 0 || block.number >= openingEndsAt[id]) return 0;
+        if (opened == 0 || _blockNumber() >= openingEndsAt[id]) return 0;
         return antiSnipeBuyBps;
     }
 

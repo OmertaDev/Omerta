@@ -16,6 +16,7 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
     using SafeERC20 for IERC20;
     using PoolIdLibrary for PoolKey;
     uint64 public constant CONTROLLER_UPDATE_DELAY = 7 days;
+    uint64 public constant PROPOSAL_GRACE_PERIOD = 14 days;
     address public immutable safe;
     IERC20 public immutable omr;
     Controller.Tranche public immutable tranche;
@@ -31,6 +32,7 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
     error AlreadyBound();
     error Unbound();
     error ControllerUpdateNotReady();
+    error ControllerUpdateExpired();
     event ControllerBound(address indexed controller);
     event Funded(uint256 nativeAmount, uint256 omrAmount);
     event ControllerProposed(address indexed controller, bytes32 runtimeHash, uint64 executableAt);
@@ -53,6 +55,17 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
             address(controller_) == address(this) || address(controller_).code.length == 0 || controller_.safe() != safe
                 || address(controller_.omr()) != address(omr)
         ) revert InvalidConfiguration();
+        // When the token is sealed restricted OMR, require ProtocolCustody role upfront so binding
+        // a non-custody controller can never deadlock future flushes or controller rotations.
+        try IOmertaRestrictedOMRV2(address(omr)).policySealed() returns (bool isSealed) {
+            if (isSealed) {
+                IOmertaRestrictedOMRV2 policy = IOmertaRestrictedOMRV2(address(omr));
+                if (
+                    !policy.isOperator(address(controller_))
+                        || policy.operatorRole(address(controller_)) != IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody
+                ) revert InvalidConfiguration();
+            }
+        } catch {}
         controller = controller_;
         emit ControllerBound(address(controller_));
     }
@@ -81,9 +94,29 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
     /// @notice Flush every asset held at execution to the old controller before changing future inflows.
     /// No principal, fee debt, or spent authority is transferred out of either controller.
     function executeControllerProposal() external nonReentrant {
-        Controller candidate = pendingController;
+        if (msg.sender != safe) revert Unauthorized();
+        Controller candidate = _validateReadyCandidate();
+        Controller previous = controller;
+        _flush();
+        _commitController(previous, candidate);
+    }
+
+    /// @notice Safe escape hatch to rotate off a broken/invalidated old controller whose flush reverts.
+    function forceExecuteControllerProposal() external nonReentrant {
+        if (msg.sender != safe) revert Unauthorized();
+        Controller candidate = _validateReadyCandidate();
+        Controller previous = controller;
+        _commitController(previous, candidate);
+        _flush();
+    }
+
+    function _validateReadyCandidate() private view returns (Controller candidate) {
+        candidate = pendingController;
         if (address(candidate) == address(0) || block.timestamp < controllerExecutableAt) {
             revert ControllerUpdateNotReady();
+        }
+        if (block.timestamp > uint256(controllerExecutableAt) + PROPOSAL_GRACE_PERIOD) {
+            revert ControllerUpdateExpired();
         }
         _checkSuccessor(candidate, pendingControllerRuntimeHash);
         IOmertaRestrictedOMRV2 policy = IOmertaRestrictedOMRV2(address(omr));
@@ -93,8 +126,9 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
         ) {
             revert InvalidConfiguration();
         }
-        Controller previous = controller;
-        _flush();
+    }
+
+    function _commitController(Controller previous, Controller candidate) private {
         delete pendingController;
         delete pendingControllerRuntimeHash;
         delete controllerExecutableAt;

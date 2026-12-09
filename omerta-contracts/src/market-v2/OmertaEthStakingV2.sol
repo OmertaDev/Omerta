@@ -31,6 +31,8 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
     uint256 public constant EPOCH_DURATION = 30 days;
     uint256 public constant LOCK_DURATION = 30 days;
     uint256 public constant MAX_CLAIM_EPOCHS = 24;
+    uint256 public constant MIN_STAKE = 1 ether;
+    uint256 public constant MIN_EPOCH_STAKE_SECONDS = 1 ether * 1 hours;
 
     struct FlowCheckpoint {
         uint64 timestamp;
@@ -146,7 +148,7 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
 
     function stake(uint256 amount) external nonReentrant returns (uint256 lockId) {
         _checkStaker(msg.sender);
-        if (amount == 0) revert InvalidAmount();
+        if (amount < MIN_STAKE) revert InvalidAmount();
         uint256 balance = stakedBalance[msg.sender] + amount;
         uint256 total = totalStaked + amount;
         if (balance > type(uint192).max || total > type(uint192).max) revert InvalidAmount();
@@ -199,13 +201,14 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
 
     function totalLocked() external view returns (uint256) { return _lockedAmount(_totalFlows, _timestamp()); }
 
-    /// @notice Only the pinned distributor credits actual received ETH to the open receipt-time epoch.
+    /// @notice Only the pinned distributor credits actual received ETH to the next full future epoch,
+    /// preventing last-second retroactive sniping of an almost-closed epoch.
     /// Forced ETH and unsolicited balance changes never create reward budget or stake credits.
     function fundEth() external payable nonReentrant {
         if (!active) revert Inactive();
         if (msg.sender != distributor || msg.sender.codehash != distributorRuntimeHash) revert InvalidDistributor();
         if (msg.value == 0) revert InvalidAmount();
-        uint64 id = currentEpoch();
+        uint64 id = currentEpoch() + 1;
         _epochs[id].budget += msg.value;
         totalEthFunded += msg.value;
         emit EthFunded(id, msg.value);
@@ -217,15 +220,18 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
         Epoch storage e = _epochs[id];
         if (e.finalized) revert EpochAlreadyFinalized();
         uint256 weight = totalStakeSeconds(id);
-        e.totalStakeSeconds = weight;
         e.finalized = true;
-        if (weight == 0 && e.budget != 0) {
+        if (weight < MIN_EPOCH_STAKE_SECONDS && e.budget != 0) {
             uint256 amount = e.budget;
             uint64 nextFullEpoch = currentEpoch() + 1;
             e.budget = 0;
+            e.totalStakeSeconds = 0;
             _epochs[nextFullEpoch].budget += amount;
             emit EthRolledForward(id, nextFullEpoch, amount);
+            emit EpochFinalized(id, 0, 0);
+            return;
         }
+        e.totalStakeSeconds = weight;
         emit EpochFinalized(id, e.budget, weight);
     }
 

@@ -8,10 +8,12 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {Ownable2Step, Ownable} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IOmertaRestrictedOMRV2} from "./IOmertaRestrictedOMRV2.sol";
 
 interface IGameCustodyTokenV2 is IERC20 {
     function policySealed() external view returns (bool);
     function isOperator(address) external view returns (bool);
+    function operatorRole(address) external view returns (IOmertaRestrictedOMRV2.OperatorRole);
     function isRecipient(address) external view returns (bool);
 }
 
@@ -66,6 +68,7 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
     event RequiredReserveSet(uint256 amount);
     event Deposited(address indexed payer, uint256 amount);
     event ReserveFunded(address indexed payer, uint256 amount);
+    event PreActivationReserveRecovered(address indexed recipient, uint256 amount);
     event Claimed(uint256 indexed nonce, address indexed to, uint8 kind, uint256 amount, uint256 gearId);
 
     constructor(address safe_, address signer_, IGameCustodyTokenV2 omr_, IGameCustodyGenesisV2 genesis_, uint256 cap_)
@@ -84,6 +87,7 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
 
     function activate() external onlyOwner {
         if (activated || !omr.policySealed() || !omr.isOperator(address(this))
+            || omr.operatorRole(address(this)) != IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody
             || address(genesis).codehash != genesisRuntimeHash || !genesis.playerClaimsOpen()
             || requiredReserve == 0 || cumulativeReserveFunded < requiredReserve
             || omr.balanceOf(address(this)) < requiredReserve) revert NotReady();
@@ -121,11 +125,28 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
         emit Deposited(msg.sender, amount);
     }
 
-    /// @dev Treasury funding is not a player credit. No arbitrary sweep exists.
+    /// @dev Treasury funding is not a player credit. No arbitrary sweep exists once activated.
     function fundReserve(uint256 amount) external onlyOwner nonReentrant whenNotPaused {
+        if (omr.policySealed()
+            && (!omr.isOperator(address(this))
+                || omr.operatorRole(address(this)) != IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody)) {
+            revert NotReady();
+        }
         _receive(amount);
         cumulativeReserveFunded += amount;
         emit ReserveFunded(msg.sender, amount);
+    }
+
+    /// @notice Recover pre-funded treasury reserve only if custody has never activated (e.g. failed launch).
+    function recoverPreActivationReserve(address recipient) external onlyOwner nonReentrant {
+        if (activated) revert NotReady();
+        if (recipient == address(0) || recipient == address(this)) revert InvalidConfiguration();
+        uint256 amount = omr.balanceOf(address(this));
+        if (amount == 0) revert InvalidAmount();
+        cumulativeReserveFunded = 0;
+        cumulativeFunded = 0;
+        IERC20(address(omr)).safeTransfer(recipient, amount);
+        emit PreActivationReserveRecovered(recipient, amount);
     }
 
     function _receive(uint256 amount) private {

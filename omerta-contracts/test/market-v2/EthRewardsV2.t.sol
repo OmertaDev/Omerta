@@ -102,6 +102,10 @@ contract EthRewardsManagerMock {
         require(Currency.unwrap(currency) == address(0) && amount == _nativeOutput);
         (bool ok,) = to.call{value: amount}(""); require(ok);
     }
+    function extsload(bytes32) external pure returns (bytes32) {
+        // Sufficient pool liquidity and sqrt(1000) * 2^96 (1000 OMR/ETH) at tick 0.
+        return bytes32(uint256(2505414483750479311864138015697));
+    }
     receive() external payable {}
 }
 
@@ -175,8 +179,9 @@ contract EthRewardsV2Test is Test {
         assertFalse(rewards.active()); assertTrue(rewards.paused()); assertFalse(rewards.healthReady());
         assertEq(vault.totalEthFunded(), 0.1 ether); assertEq(rewards.totalEthFunded(), 0.1 ether);
         assertEq(rewards.nativeFundedOnDay(block.timestamp / 1 days), 0.1 ether);
-        vm.warp(vault.lockPosition(ALICE, 0).unlocksAt); vault.finalizeEpoch(0);
-        uint64[] memory ids = new uint64[](1); vm.prank(ALICE); vault.claim(ids, ALICE);
+        // fundEth() credits currentEpoch() + 1 (epoch 1) prospectively.
+        vm.warp(vault.lockPosition(ALICE, 0).unlocksAt + vault.EPOCH_DURATION()); vault.finalizeEpoch(1);
+        uint64[] memory ids = new uint64[](1); ids[0] = 1; vm.prank(ALICE); vault.claim(ids, ALICE);
         vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE);
         assertEq(ALICE.balance, 0.1 ether); assertEq(omr.balanceOf(ALICE), 1000 ether);
         assertEq(vault.totalEthClaimed(), 0.1 ether); assertEq(address(vault).balance, 0);
@@ -292,8 +297,9 @@ contract EthRewardsV2Test is Test {
     function testPausedConversionDoesNotGatePrincipalOrAlreadyEarnedEth() public {
         _activate(); vm.prank(ALICE); vault.stake(100 ether); _collect(0.1 ether, 0); rewards.fundRewards(0.1 ether);
         vm.prank(KEEPER); rewards.pause(); rewards.revokeHealth(); vault.setPaused(true);
-        vm.warp(vault.lockPosition(ALICE, 0).unlocksAt); vault.finalizeEpoch(0);
-        uint64[] memory ids = new uint64[](1); vm.prank(ALICE); vault.claim(ids, ALICE);
+        // fundEth() credits currentEpoch() + 1 (epoch 1) prospectively.
+        vm.warp(vault.lockPosition(ALICE, 0).unlocksAt + vault.EPOCH_DURATION()); vault.finalizeEpoch(1);
+        uint64[] memory ids = new uint64[](1); ids[0] = 1; vm.prank(ALICE); vault.claim(ids, ALICE);
         vm.prank(ALICE); vault.withdraw(0, 100 ether, ALICE);
         assertEq(ALICE.balance, 0.1 ether); assertEq(omr.balanceOf(ALICE), 1000 ether);
     }

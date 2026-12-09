@@ -94,8 +94,11 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
     int256 private _tickCumulative;
     Epoch private _active;
     Epoch private _latest;
+    Epoch private _lastActive;
     uint24 public sellPressureTicks;
     uint64 public pressureUpdatedAt;
+    uint64 private _sellPressureScaled;
+    uint256 private constant PRESSURE_SCALE = 1e9;
     bytes32 private constant PRE_TICK_SLOT = keccak256("omerta.v2.hook.preTick");
     bytes32 private constant OPENING_BUY_SLOT = keccak256("omerta.v2.hook.openingBuy");
 
@@ -200,8 +203,9 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
         _checkPool(key);
         if (initialized) revert PoolNotAllowed();
         initialized = true;
-        openedAtBlock = uint64(block.number);
-        openingEndsAtBlock = uint64(block.number + openingBlocks);
+        uint64 nowBlock = _blockNumber();
+        openedAtBlock = nowBlock;
+        openingEndsAtBlock = nowBlock + openingBlocks;
         lastTick = tick;
         lastTimestamp = uint64(block.timestamp);
         _active = _newEpoch(uint64(block.timestamp / epochDuration));
@@ -329,8 +333,24 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
         return _latest;
     }
 
+    function lastActiveEpoch() external view returns (Epoch memory) {
+        return _lastActive;
+    }
+
     function activeEpoch() external view returns (Epoch memory) {
         return _active;
+    }
+
+    function currentBlock() external view returns (uint64) {
+        return _blockNumber();
+    }
+
+    function _blockNumber() internal view returns (uint64) {
+        if (address(100).code.length != 0) {
+            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
+        }
+        return uint64(block.number);
     }
 
     function currentTickCumulative(PoolId id) external view returns (int56 cumulative, uint32 timestamp, bool ready) {
@@ -361,7 +381,7 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
     }
 
     function _openingRate(uint256 actualQuote, bool exactOutput) private returns (uint16) {
-        if (block.number >= openingEndsAtBlock) return 0;
+        if (_blockNumber() >= openingEndsAtBlock) return 0;
         // Check cumulative actual ETH input across hops in the same tx so split buys obey the cap.
         // Reverting here atomically undoes the entire swap. No sell path enters this function.
         uint256 grossQuote = actualQuote;
@@ -395,19 +415,22 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
     }
 
     /// @dev Progressive bounded tick-pressure toll. Buy reversals do not erase recent sell pressure.
-    ///      Pressure decays on a real clock, not by calls or blocks. This raises repeated split-sale
-    ///      costs but is not sandwich protection or a proof of order/splitting-independent pricing.
+    ///      Pressure decays linearly at a constant clock rate, strictly independent of call cadence.
     function _surgeRate() private returns (uint16 rate) {
         uint256 elapsed = block.timestamp - pressureUpdatedAt;
-        uint256 pressure = elapsed >= PRESSURE_DECAY_SECONDS
-            ? 0
-            : uint256(sellPressureTicks) * (PRESSURE_DECAY_SECONDS - elapsed) / PRESSURE_DECAY_SECONDS;
+        uint256 limit = surgeFullTicks;
+        uint256 capScaled = limit * PRESSURE_SCALE;
+        uint256 decay = elapsed >= PRESSURE_DECAY_SECONDS
+            ? capScaled
+            : capScaled * elapsed / PRESSURE_DECAY_SECONDS;
+        uint256 currentScaled = _sellPressureScaled;
+        uint256 pressureScaled = currentScaled > decay ? currentScaled - decay : 0;
+        uint256 pressure = pressureScaled / PRESSURE_SCALE;
         bytes32 slot = PRE_TICK_SLOT;
         int256 beforeTick;
         assembly ("memory-safe") { beforeTick := signextend(2, tload(slot)) }
         uint256 movement = int256(lastTick) > beforeTick ? uint256(int256(lastTick) - beforeTick) : 0;
         uint256 end = pressure + movement;
-        uint256 limit = surgeFullTicks;
         // Integrate min(pressure/limit,1) over the traversed tick interval rather than charging the
         // last rate to the entire move. Weighted trade amounts still make exact partitioning nontrivial.
         if (movement == 0) {
@@ -418,7 +441,10 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
             uint256 below = limit - pressure;
             rate = uint16(MAX_SURGE_BPS - below * below * MAX_SURGE_BPS / (2 * limit * movement));
         }
-        sellPressureTicks = uint24(end > limit ? limit : end);
+        uint256 endScaled = pressureScaled + movement * PRESSURE_SCALE;
+        uint256 clampedScaled = endScaled > capScaled ? capScaled : endScaled;
+        _sellPressureScaled = uint64(clampedScaled);
+        sellPressureTicks = uint24(clampedScaled / PRESSURE_SCALE);
         pressureUpdatedAt = uint64(block.timestamp);
     }
 
@@ -469,10 +495,14 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
             _active = _integrate(_active, uint32(now_ - lastTimestamp));
         } else {
             Epoch memory finished = _integrate(_active, uint32(_active.end - lastTimestamp));
+            if (finished.swaps != 0) _lastActive = finished;
             // There were no pool mutations/checkpoints in skipped intervals: the cached tick and
-            // active L prevailed for every second. Synthesize the LAST complete quiet interval;
-            // never iterate over an arbitrarily long gap or copy ancient volume into fresh epochs.
-            if (epoch > finished.id + 1) finished = _integrate(_newEpoch(epoch - 1), epochDuration);
+            // active L prevailed for every second. Preserve the actual active epoch in `_lastActive`
+            // and emit its finalization before synthesizing the newest complete quiet interval.
+            if (epoch > finished.id + 1) {
+                if (finished.swaps != 0) emit EpochFinalized(finished.id, finished.end, finished.observedSeconds);
+                finished = _integrate(_newEpoch(epoch - 1), epochDuration);
+            }
             _latest = finished;
             emit EpochFinalized(finished.id, finished.end, finished.observedSeconds);
             _active = _integrate(_newEpoch(epoch), uint32(now_ - epoch * epochDuration));

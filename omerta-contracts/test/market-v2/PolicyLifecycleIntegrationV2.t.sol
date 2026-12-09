@@ -63,7 +63,7 @@ contract PolicyLifecycleIntegrationV2Test is Test {
             abi.encode(
                 manager,
                 address(token),
-                address(this),
+                target,
                 uint24(3000),
                 int24(60),
                 hookRecipients,
@@ -101,6 +101,7 @@ contract PolicyLifecycleIntegrationV2Test is Test {
         token.setContractHolder(address(funding), address(funding).codehash);
         token.bindSettlementManager(address(manager), address(manager).codehash);
         token.sealPolicy();
+        vm.prank(address(hook));
         manager.initialize(key, 79228162514264337593543950336);
         token.approve(address(bootstrap), 1 ether);
         bootstrap.modifyLiquidity{value: 1 ether}(key, ModifyLiquidityParams(-887220, 887220, 1 ether, bytes32(0)), "");

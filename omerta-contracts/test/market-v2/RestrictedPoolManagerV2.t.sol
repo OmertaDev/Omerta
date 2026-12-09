@@ -649,6 +649,9 @@ contract RestrictedPoolManagerV2Test is Test {
         PoolKey memory another = noHookKey;
         another.fee = 100;
         vm.prank(address(0xBAD));
+        vm.expectRevert(OmertaPoolManagerV2.RestrictedOperatorRequired.selector);
+        manager.initialize(another, Q96);
+        // Only ProtocolCustody operators may initialize pools on OmertaPoolManagerV2.
         manager.initialize(another, Q96);
         (uint160 sqrtPrice,,,) = manager.getSlot0(another.toId());
         assertEq(sqrtPrice, Q96);

@@ -50,6 +50,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     address public quoteOracle;
     uint256 public maxQuoteAge;
     uint256 public dailyEthCap;
+    uint256 public minEthIn;
 
     mapping(uint256 => uint256) public spentOnDay;
     mapping(uint256 => bool) public purchased;
@@ -59,6 +60,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     event AdapterSet(address indexed adapter);
     event QuoteOracleSet(address indexed oracle, uint256 maxAge);
     event DailyEthCapSet(uint256 cap);
+    event MinEthInSet(uint256 minEthIn);
     event StockBought(
         uint256 indexed ballotDay,
         bytes32 indexed assetKey,
@@ -82,6 +84,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     error BallotAssetInactive();
     error DailyCapExceeded();
     error DailyCapRequired();
+    error BelowMinEthIn();
     error ContractRequired(address target);
     error ConfigurationIncomplete();
     error InsufficientBalance();
@@ -153,6 +156,11 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
         emit DailyEthCapSet(cap);
     }
 
+    function setMinEthIn(uint256 minEthIn_) external onlyOwner whenPaused {
+        minEthIn = minEthIn_;
+        emit MinEthInSet(minEthIn_);
+    }
+
     function pause() external onlyOwner {
         _pause();
     }
@@ -174,6 +182,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     {
         if (adapter == address(0)) revert AdapterDisabled();
         if (ethIn == 0 || minUnits == 0) revert ZeroAmount();
+        if (minEthIn != 0 && ethIn < minEthIn) revert BelowMinEthIn();
         uint256 currentDay = block.timestamp / 1 days;
         if (currentDay == 0 || ballotDay != currentDay - 1) revert UnexpectedBallotDay();
         if (purchased[ballotDay]) revert AlreadyPurchased();
@@ -187,8 +196,17 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
         _chargeDailyCap(ethIn);
 
         token = resolvedToken;
+        uint256 ethBefore = address(this).balance;
         units = _acquire(resolvedToken, ethIn, enforcedMinUnits, routeData);
-        emit StockBought(ballotDay, assetKey, token, ethIn, units, stockVault);
+        // Reconcile any unused ETH refunded by partial-fill adapters back into daily cap headroom.
+        uint256 ethAfter = address(this).balance;
+        if (ethAfter > ethBefore) revert InsufficientOutput();
+        uint256 actualEthSpent = ethBefore - ethAfter;
+        if (actualEthSpent == 0 || actualEthSpent > ethIn) revert InsufficientOutput();
+        if (actualEthSpent < ethIn) {
+            spentOnDay[currentDay] -= (ethIn - actualEthSpent);
+        }
+        emit StockBought(ballotDay, assetKey, token, actualEthSpent, units, stockVault);
     }
 
     function _resolveActiveBallot(uint256 ballotDay) private view returns (bytes32 assetKey, address token) {

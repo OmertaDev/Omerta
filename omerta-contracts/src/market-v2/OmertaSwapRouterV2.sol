@@ -58,7 +58,10 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         returns (BalanceDelta delta)
     {
         if (block.timestamp > deadline) revert DeadlineExpired();
-        if (Currency.unwrap(key.currency0) != address(0) || Currency.unwrap(key.currency1) != address(omr)) {
+        if (
+            Currency.unwrap(key.currency0) != address(0) || Currency.unwrap(key.currency1) != address(omr)
+                || address(key.hooks) == address(0)
+        ) {
             revert InvalidPool();
         }
         if (

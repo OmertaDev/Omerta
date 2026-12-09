@@ -117,6 +117,11 @@ contract GenesisPlayerSale is ReentrancyGuard {
     function contribute(uint8 daysPlayed, bytes32[] calldata proof) external payable nonReentrant {
         if (cancelled || closesAt == 0 || block.timestamp >= closesAt || block.chainid != chainId) revert WrongPhase();
         _validateContributor(msg.sender);
+        // On restricted OMR tokens, reject non-recipient smart accounts up front so ETH is never
+        // accepted for a contributor whose later claim() would permanently revert InvalidRecipient().
+        (bool okRec, bytes memory recData) =
+            address(token).staticcall(abi.encodeWithSignature("isRecipient(address)", msg.sender));
+        if (okRec && recData.length == 32 && !abi.decode(recData, (bool))) revert InvalidEligibility();
         uint256 maximum = cap(daysPlayed);
         if (msg.value == 0 || requested[msg.sender] + msg.value > maximum
             || !MerkleProof.verifyCalldata(proof, merkleRoot, leaf(msg.sender, daysPlayed))) revert InvalidEligibility();
@@ -162,11 +167,19 @@ contract GenesisPlayerSale is ReentrancyGuard {
         emit Refunded(msg.sender, amount);
     }
     function claim() external nonReentrant {
+        _claim(msg.sender);
+    }
+    /// @notice Claim settled allocation to an explicit eligible recipient address.
+    function claimTo(address recipient) external nonReentrant {
+        if (recipient == address(0) || recipient == address(this)) revert InvalidEligibility();
+        _claim(recipient);
+    }
+    function _claim(address recipient) private {
         if (!released || cancelled || claimed[msg.sender] || allocation[msg.sender] == 0
             || block.chainid != chainId || address(integration).codehash != integrationCodeHash
             || !integration.playerClaimsOpen()) revert WrongPhase();
-        claimed[msg.sender] = true; token.safeTransfer(msg.sender, allocation[msg.sender]);
-        emit Claimed(msg.sender, allocation[msg.sender]);
+        claimed[msg.sender] = true; token.safeTransfer(recipient, allocation[msg.sender]);
+        emit Claimed(recipient, allocation[msg.sender]);
     }
     function recoverUnsold() external nonReentrant {
         if ((!released && !cancelled) || unsoldRecovered) revert WrongPhase();

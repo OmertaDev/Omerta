@@ -296,10 +296,13 @@ contract Alchemist is Ownable2Step, ReentrancyGuard, FlashGuard {
         uint256 totalBefore = e.totalAssets();
         uint256 p = principalOf[msg.sender];
         uint256 accruedYield = totalBefore > p ? totalBefore - p : 0;
+        // Active borrowers must harvest accrued yield (paying harvestFeeBps and self-repaying debt)
+        // before withdrawing collateral; otherwise borrowers could withdraw 100% of yield tax-free.
+        if (debtOf[msg.sender] > 0 && accruedYield > 0) revert Undercollateralised();
 
         e.withdraw(assets, msg.sender);
-        // Consume accrued yield first so withdrawing yield does not turn remaining principal into
-        // taxable yield, and clamp principal to remaining assets if the vault took a loss.
+        // Consume accrued yield first (when debt == 0) so withdrawing yield does not turn remaining
+        // principal into taxable yield, and clamp principal to remaining assets if the vault took a loss.
         uint256 principalWithdrawn = assets > accruedYield ? assets - accruedYield : 0;
         uint256 nextPrincipal = principalWithdrawn >= p ? 0 : p - principalWithdrawn;
         uint256 remainingAssets = e.totalAssets();
@@ -307,6 +310,16 @@ contract Alchemist is Ownable2Step, ReentrancyGuard, FlashGuard {
 
         // the invariant, checked AFTER the move
         if (debtOf[msg.sender] > maxDebtOf(msg.sender)) revert Undercollateralised();
+        emit Withdrawn(msg.sender, assets);
+    }
+
+    /// @notice Full share-exact exit when debt is zero, eliminating stranded ERC-4626 share dust.
+    function withdrawAll() external nonReentrant onlyAllowedCaller notSameBlockAsEntry(msg.sender) returns (uint256 assets) {
+        CollateralEscrow e = escrowOf[msg.sender];
+        if (address(e) == address(0)) revert NoEscrow();
+        if (debtOf[msg.sender] != 0) revert Undercollateralised();
+        assets = e.withdrawAll(msg.sender);
+        principalOf[msg.sender] = 0;
         emit Withdrawn(msg.sender, assets);
     }
 
@@ -423,13 +436,15 @@ contract Alchemist is Ownable2Step, ReentrancyGuard, FlashGuard {
         uint256 fee = feeBps == 0 ? 0 : (take * feeBps) / (BPS - feeBps);
         if (take + fee > yield_) fee = yield_ - take;
 
+        uint256 deficitBefore = _deficit(user);
+
         e.withdraw(take + fee, address(this));
         debtOf[user] = d - asDebt;
 
         // Fee-bearing/nonlinear ERC-4626 vaults can consume more share value than the requested
-        // underlying transfer suggests. Value collateral from redeemable assets (in the escrow)
-        // and re-assert the position invariant after the shares have actually been burned.
-        if (debtOf[user] > maxDebtOf(user)) revert Undercollateralised();
+        // underlying transfer suggests. Ensure harvest never makes a healthy position unhealthy
+        // or worsens an existing undercollateralization deficit (e.g. after governance lowers ltvBps).
+        if (_deficit(user) > deficitBefore) revert Undercollateralised();
 
         // THE FEE ACCRUES; `sweepFees` pushes it. Do NOT "simplify" this into an in-tx transfer to
         // `feeRecipient`. `harvest` is the self-repaying mechanism and it is PERMISSIONLESS — a
@@ -449,5 +464,11 @@ contract Alchemist is Ownable2Step, ReentrancyGuard, FlashGuard {
         asset.forceApprove(address(transmuter), 0);
 
         emit Harvested(user, take, asDebt);
+    }
+
+    function _deficit(address user) private view returns (uint256) {
+        uint256 curDebt = debtOf[user];
+        uint256 maxAllowed = maxDebtOf(user);
+        return curDebt > maxAllowed ? curDebt - maxAllowed : 0;
     }
 }

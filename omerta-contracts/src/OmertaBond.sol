@@ -400,12 +400,10 @@ contract OmertaBond is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         // WALL 1 — the per-UTC-day cap. It used to be the second line of defence behind the tranche;
         // with no tranche it is the only thing bounding a compromised signer's TOTAL extraction over
         // time, which is why the header calls it the most load-bearing number in the system.
-        if (dailyCapOMR != 0) {
-            uint256 day = block.timestamp / 1 days;
-            uint256 dayTotal = bondedOnDay[day] + payout;
-            require(dayTotal <= dailyCapOMR, "OB: daily cap");
-            bondedOnDay[day] = dayTotal;
-        }
+        uint256 day = block.timestamp / 1 days;
+        uint256 dayTotal = bondedOnDay[day] + payout;
+        if (dailyCapOMR != 0) require(dayTotal <= dailyCapOMR, "OB: daily cap");
+        bondedOnDay[day] = dayTotal;
 
         bondId = nextBondId++;
         bonds[bondId] = Bond({

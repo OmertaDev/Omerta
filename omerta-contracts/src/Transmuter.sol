@@ -93,6 +93,7 @@ contract Transmuter is Ownable2Step, ReentrancyGuard, FlashGuard {
 
     error NotFunder();
     error FloorTooLow();
+    error FloorTooHigh();
     error ZeroAmount();
     error InsufficientReserves();
     error AssetTransferMismatch(uint256 received, uint256 expected);
@@ -114,6 +115,7 @@ contract Transmuter is Ownable2Step, ReentrancyGuard, FlashGuard {
 
     function setBufferFloorBps(uint16 bps) external onlyOwner {
         if (bps < MIN_BUFFER_FLOOR_BPS) revert FloorTooLow();
+        if (bps > BPS) revert FloorTooHigh();
         bufferFloorBps = bps;
         emit BufferFloorSet(bps);
     }

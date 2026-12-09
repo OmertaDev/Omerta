@@ -320,8 +320,9 @@ contract PlayerGenesisProductionStackV2Test is Test, DeployPermit2 {
         vm.roll(10_000);
         coordinator.migrate();
         OmertaHookV2 hook = OmertaHookV2(payable(address(coordinator.poolKey().hooks)));
-        assertEq(hook.openedAtBlock(), 10_000);
-        assertEq(hook.openingEndsAtBlock(), 10_000 + hook.openingBlocks());
+        // On Arbitrum Orbit, OmertaHookV2 uses ArbSys L2 block numbers (130), not L1 block.number (10,000).
+        assertEq(hook.openedAtBlock(), 130);
+        assertEq(hook.openingEndsAtBlock(), 130 + hook.openingBlocks());
         assertTrue(coordinator.playerClaimsOpen());
         _enroll(bob);
         auction.claimTokens(id);

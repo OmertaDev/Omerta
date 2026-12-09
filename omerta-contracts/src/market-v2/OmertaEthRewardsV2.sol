@@ -11,6 +11,8 @@ import {PoolId, PoolIdLibrary} from "v4-core/types/PoolId.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {SwapParams} from "v4-core/types/PoolOperation.sol";
 import {TickMath} from "v4-core/libraries/TickMath.sol";
+import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
+import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {IOmertaRestrictedOMRV2} from "./IOmertaRestrictedOMRV2.sol";
 import {IOmertaMarketStateV2} from "./IOmertaMarketStateV2.sol";
 import {OmertaSwapRouterV2} from "./OmertaSwapRouterV2.sol";
@@ -46,7 +48,9 @@ interface IEthRewardVaultV2 {
 contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
     using SafeERC20 for IERC20;
     using PoolIdLibrary for PoolKey;
+    using StateLibrary for IPoolManager;
     uint16 public constant MAX_CANONICAL_TRADE_COST_BPS = 450;
+    uint24 public constant MAX_SPOT_DEVIATION_TICKS = 2000;
 
     struct Policy {
         uint256 maxOmrPerCall;
@@ -138,9 +142,9 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
 
     function minimumNativeFor(uint256 amount) external view whenNotPaused returns (uint256) {
         _requireActive(uint64(block.timestamp));
-        IOmertaMarketStateV2.Snapshot memory s = _checkHealthAndMarket();
+        (, uint256 effectiveOmrPerEth) = _checkHealthAndMarket();
         _checkCap(amount, true);
-        return _nativeFloor(amount, s.omrPerEth);
+        return _nativeFloor(amount, effectiveOmrPerEth);
     }
     function setKeeper(address next) external onlySafe {
         if (next == address(0)) revert InvalidConfiguration();
@@ -200,9 +204,9 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         external onlyExecutor nonReentrant whenNotPaused returns (uint256 received)
     {
         _requireActive(deadline);
-        IOmertaMarketStateV2.Snapshot memory s = _checkHealthAndMarket();
+        (, uint256 effectiveOmrPerEth) = _checkHealthAndMarket();
         _consumeCap(amount, true);
-        if (minNative == 0 || minNative < _nativeFloor(amount, s.omrPerEth)) revert OutputBelowMinimum();
+        if (minNative == 0 || minNative < _nativeFloor(amount, effectiveOmrPerEth)) revert OutputBelowMinimum();
         uint256 nativeBefore = address(this).balance;
         uint256 omrBefore = omr.balanceOf(address(this));
         IERC20(address(omr)).forceApprove(address(canonicalRouter), amount);
@@ -242,12 +246,27 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         if (!IEthRewardVaultV2(rewardVault).active()
             || IEthRewardVaultV2(rewardVault).distributor() != address(this)) revert NotReady();
     }
-    function _checkHealthAndMarket() private view returns (IOmertaMarketStateV2.Snapshot memory s) {
+    function _checkHealthAndMarket()
+        private
+        view
+        returns (IOmertaMarketStateV2.Snapshot memory s, uint256 effectiveOmrPerEth)
+    {
         if (!healthReady()) revert HealthUnavailable();
         s = marketState.snapshot();
         if (!s.valid || s.epoch == 0 || s.observedAt == 0 || s.observedAt > block.timestamp
             || block.timestamp - s.observedAt > _policy.maxMarketAge || s.minLiquidity == 0
             || s.omrPerEth == 0 || s.stressBps > _policy.maxStressBps) revert MarketUnavailable();
+        PoolId id = PoolId.wrap(canonicalPoolId);
+        if (IPoolManager(manager).getLiquidity(id) == 0) revert MarketUnavailable();
+        (uint160 spot, int24 tick,,) = IPoolManager(manager).getSlot0(id);
+        int256 diff = int256(tick) - s.meanTick;
+        if (diff < 0) diff = -diff;
+        if (spot == 0 || uint256(diff) > MAX_SPOT_DEVIATION_TICKS) revert MarketUnavailable();
+        uint256 spotOmrPerEth = Math.mulDiv(spot, uint256(spot) * 1e18, uint256(1) << 192);
+        if (spotOmrPerEth == 0) revert MarketUnavailable();
+        // Use the conservative (lower OMR/ETH => higher ETH/OMR) of TWAP and live spot so MEV
+        // searchers cannot sandwich OMR conversions down to a lagging TWAP after a rally.
+        effectiveOmrPerEth = Math.min(s.omrPerEth, spotOmrPerEth);
         if (IEthRewardHookV2(address(_key.hooks)).rewardsRecipient() != address(this)
             || !omr.policySealed() || omr.settlementManager() != manager
             || !omr.isRecipient(address(this))) revert NotReady();

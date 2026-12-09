@@ -1,6 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // Risk-to-Earn Phase 2 — THE VIG: the real-revenue redistribution engine (off-chain core).
 import crypto from 'node:crypto';
+import { parseEther } from 'viem';
 import { GameError, ledger } from './game.ts';
 import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY, M4 } from './rules.ts';
 import { drainQueue, fundReserveInTx, onchainParams } from './chain.ts';
@@ -64,23 +65,46 @@ const sumEth = async (pool: DomainValue, table: DomainValue, col: DomainValue, w
   Number((await pool.query(`SELECT COALESCE(SUM(${col}),0) s FROM ${table} ${where}`)).rows[0].s);
 
 // ── the buyback (the bot's accounting half) ──
-export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHash }: DomainValue = {}) {
+export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHash, markSwapRef = null }: DomainValue = {}) {
   const price = Number(priceOmrPerEth);
-  const real = !!txHash;
+  const normTxHash = txHash ? String(txHash).trim() : null;
+  const real = !!normTxHash;
   if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'A buyback needs a positive $OMR/ETH price.');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE');
+    if (normTxHash) {
+      const dup = (await client.query(
+        'SELECT eth_spent, omr_bought, to_reserve, to_prize, real FROM vig_buyback WHERE lower(tx_hash)=lower($1) LIMIT 1',
+        [normTxHash],
+      )).rows[0];
+      if (dup) {
+        if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
+        await client.query('COMMIT');
+        return {
+          duplicate: true,
+          ethSpent: num(dup.eth_spent),
+          omrBought: num(dup.omr_bought),
+          toReserve: num(dup.to_reserve),
+          toPrize: num(dup.to_prize),
+          real: !!dup.real,
+        };
+      }
+    }
     const jump = Number(process.env.VIG_MAX_PRICE_JUMP) || 10;
     const last = Number((await client.query('SELECT price_omr_per_eth FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0]?.price_omr_per_eth || 0);
     if (last > 0 && (price > last * jump || price < last / jump))
       throw new GameError('price_sanity', `Buyback price ${price} is more than ${jump}× off the last (${last}) — refusing (set VIG_MAX_PRICE_JUMP to override).`);
     const revenueIn = await sumEth(client, 'vig_revenue', 'vig_eth');
-    const alreadySpent = await sumEth(client, 'vig_buyback', 'eth_spent');
+    const alreadySpent = await sumEth(client, 'vig_buyback', 'eth_spent', 'WHERE real');
     let ethToSpend = round6(revenueIn - alreadySpent);           // only ever spend money that came in
     if (maxEth != null) ethToSpend = Math.min(ethToSpend, Number(maxEth));
-    if (!(ethToSpend > 0)) { await client.query('COMMIT'); return null; }
+    if (!(ethToSpend > 0)) {
+      if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
+      await client.query('COMMIT');
+      return null;
+    }
     const omrBought = round6(ethToSpend * price);
     const toReserve = round6(omrBought * RESERVE_BPS / 10000);
     const toPrize = round6(omrBought - toReserve);
@@ -90,9 +114,10 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     const prizeBooked = real ? toPrize : 0;
     await client.query(
       'INSERT INTO vig_buyback (id, eth_spent, omr_bought, price_omr_per_eth, to_reserve, to_prize, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [uid(), spentBooked, boughtBooked, price, reserveBooked, prizeBooked, txHash || null, real]);
+      [uid(), spentBooked, boughtBooked, price, reserveBooked, prizeBooked, normTxHash, real]);
     if (prizeBooked > 0) await client.query('UPDATE vig_prize_pool SET balance = balance + $1 WHERE id=1', [prizeBooked]);
     if (reserveBooked > 0) await fundReserveInTx(client, reserveBooked);
+    if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
     await client.query('COMMIT');
     if (reserveBooked > 0) await drainQueue(pool);
     return { ethSpent: spentBooked, omrBought: boughtBooked, toReserve: reserveBooked, toPrize: prizeBooked, real };
@@ -192,7 +217,7 @@ export async function chainParity() {
   cmp('OmertaBond.devBps', chain.bondDevBps, BONDS.DEV_BPS);
   cmp('OmertaBond.rwaBps', chain.bondRwaBps, BONDS.RWA_BPS);
 
-  const wei = (eth: DomainValue) => BigInt(Math.round(Number(eth) * 1e18));
+  const wei = (eth: DomainValue) => parseEther(String(eth));
   const cmpWei = (what: DomainValue, onchainWei: DomainValue, backendEth: DomainValue) => {
     if (onchainWei === undefined || onchainWei === null) return;
     if (BigInt(onchainWei) !== wei(backendEth))
@@ -239,7 +264,7 @@ export async function runVigInvariants(pool: DbPool) {
   const deskToReserve = round6(await sumEth(pool, 'desk_buys', 'omr_bought', 'WHERE real') + directDesk);
   const cityPaid = round6(num((await pool.query(
     'SELECT COALESCE(paid_total,0) s FROM bank_city_pool WHERE id=1')).rows[0]?.s));
-  const playerDeposited = round6(await sumEth(pool, 'omr_deposits', 'amount', 'WHERE real'));
+  const playerDeposited = round6(await sumEth(pool, 'omr_deposits', 'amount', 'WHERE real AND account_id IS NOT NULL'));
 
   const eps = 1e-6;
   push('spend ≤ revenue', ethSpent <= revenueIn + eps, { ethSpent, revenueIn });

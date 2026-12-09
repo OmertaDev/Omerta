@@ -100,17 +100,21 @@ export function windowCashForUnits(balance: DomainValue, units: bigint): number 
   while (rem > 0n && bal > above) {
     const rate = windowRateOf(bal);
     const tierFloor = above + (rate - EXCHANGE.RATE) * step;
-    const tierCashAvail = bal > tierFloor ? (bal - tierFloor) : step;
-    const cashAtRate = Number(rem * BigInt(rate) / 1000000n);
+    // Strict half-open downward integration: at an exact boundary bal === tierFloor,
+    // every dollar below tierFloor sits in the lower tier (rate - 1).
+    const effectiveRate = bal > tierFloor ? rate : Math.max(EXCHANGE.RATE, rate - 1);
+    const effectiveFloor = above + (effectiveRate - EXCHANGE.RATE) * step;
+    const tierCashAvail = Math.max(1, bal - effectiveFloor);
+    const cashAtRate = Number(rem * BigInt(effectiveRate) / 1000000n);
     if (cashAtRate <= tierCashAvail) {
       totalCash += cashAtRate;
       bal -= cashAtRate;
       rem = 0n;
       break;
     }
-    const tierUnits = BigInt(Math.max(1, Math.ceil((tierCashAvail * 1e6) / rate)));
+    const tierUnits = BigInt(Math.max(1, Math.ceil((tierCashAvail * 1e6) / effectiveRate)));
     const useUnits = tierUnits < rem ? tierUnits : rem;
-    const paid = Number(useUnits * BigInt(rate) / 1000000n);
+    const paid = Number(useUnits * BigInt(effectiveRate) / 1000000n);
     totalCash += paid;
     bal -= paid;
     rem -= useUnits;

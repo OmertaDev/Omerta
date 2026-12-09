@@ -12,6 +12,7 @@ contract MutableMigrationCandidate {
     address public predecessor;
     address public owner;
     bool public paused;
+    bool public retired;
     bool public rejectReceipt;
     bool public attemptWithdrawalReentry;
     bool public withdrawalReentrySucceeded;

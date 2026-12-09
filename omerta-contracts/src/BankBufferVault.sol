@@ -30,6 +30,7 @@ contract BankBufferVault is Ownable2Step, Pausable, ReentrancyGuard {
     uint256 public immutable periodBudget;
     mapping(uint256 => uint256) public spentInPeriod;
     uint256 public totalFunded;
+    uint256 public lastFundedBlock;
 
     event BufferFunded(uint256 amount, uint256 indexed period, uint256 spent, uint256 reserves);
     event Recovered(address indexed owner, uint256 amount);
@@ -60,7 +61,7 @@ contract BankBufferVault is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Exact currently fundable amount in backing-asset units. Zero is a funded no-op.
     function fundingAmount() public view returns (uint256 amount) {
         _checkDependencies();
-        if (paused()) return 0;
+        if (paused() || _blockNumber() <= lastFundedBlock) return 0;
         uint256 required = transmuter.requiredBuffer();
         uint256 current = transmuter.reserves();
         if (current >= required) return 0;
@@ -77,6 +78,7 @@ contract BankBufferVault is Ownable2Step, Pausable, ReentrancyGuard {
         uint256 sourceBefore = asset.balanceOf(address(this));
         uint256 destinationBefore = asset.balanceOf(address(transmuter));
         uint256 reservesBefore = transmuter.reserves();
+        lastFundedBlock = _blockNumber();
         spentInPeriod[period] += amount;
         totalFunded += amount;
 
@@ -104,6 +106,14 @@ contract BankBufferVault is Ownable2Step, Pausable, ReentrancyGuard {
         if (asset.balanceOf(address(this)) != sourceBefore - amount
             || asset.balanceOf(owner()) != recipientBefore + amount) revert FundingMismatch();
         emit Recovered(owner(), amount);
+    }
+
+    function _blockNumber() internal view returns (uint256) {
+        if (address(100).code.length != 0) {
+            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return abi.decode(data, (uint256));
+        }
+        return block.number;
     }
 
     function _checkDependencies() private view {

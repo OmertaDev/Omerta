@@ -39,6 +39,8 @@ contract PolicyLifecycleV2Test is Test {
         token.executeOperatorProposal(address(candidate));
         vm.warp(executableAt);
         vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        token.executeOperatorProposal(address(candidate));
         token.executeOperatorProposal(address(candidate));
         assertEq(token.pendingPolicyUpdates(), 0);
         assertTrue(token.isOperator(address(candidate)));
@@ -175,6 +177,7 @@ contract PolicyLifecycleV2Test is Test {
         vm.prank(alice);
         token.acceptOwnership();
         vm.warp(vm.getBlockTimestamp() + 7 days);
+        vm.prank(alice);
         vm.expectRevert(RestrictedOMR.InvalidPolicyUpdate.selector);
         token.executeOperatorProposal(address(candidate));
     }

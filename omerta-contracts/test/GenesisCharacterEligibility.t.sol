@@ -102,6 +102,7 @@ contract CharacterAuctionAdmissionTest is Test {
         token.mint(address(this), 2000 ether);
         auction = new OmertaCharacterGuardedAuction(address(token), 1000 ether, parameters(address(gate)), gate, characterNft);
         token.transfer(address(auction), 1000 ether); auction.onTokensReceived();
+        token.setRecipient(alice, true);
         vm.deal(alice, 10 ether);
     }
     function completedBid() internal returns (uint256 id) {
@@ -193,6 +194,7 @@ contract CharacterAuctionAdmissionTest is Test {
     function testBothOverloadsRejectRecipientWithoutNft() public {
         vm.roll(10);
         address recipient = address(0xDEAD);
+        token.setRecipient(recipient, true);
         uint256 previousTick = auction.floorPrice();
         expectIneligibleBid();
         vm.prank(alice); auction.submitBid{value: 1 ether}(Q96, uint128(1 ether), recipient, bytes(""));
@@ -204,6 +206,7 @@ contract CharacterAuctionAdmissionTest is Test {
     function testRelayerCannotSubstituteOwnNftForRecipient() public {
         vm.roll(10);
         address recipient = address(0xDEAD);
+        token.setRecipient(recipient, true);
         expectIneligibleBid();
         vm.prank(alice); auction.submitBid{value: 1 ether}(Q96, uint128(1 ether), recipient, bytes(""));
     }
@@ -229,6 +232,7 @@ contract CharacterAuctionAdmissionTest is Test {
 
     function testFuzzNoNonholderCanBid(address recipient) public {
         vm.assume(recipient != address(0) && recipient != alice);
+        token.setRecipient(recipient, true);
         vm.roll(10);
         expectIneligibleBid();
         vm.prank(alice); auction.submitBid{value: 1 ether}(Q96, uint128(1 ether), recipient, bytes(""));
@@ -245,7 +249,8 @@ contract CharacterAuctionAdmissionTest is Test {
         new OmertaCharacterGuardedAuction(address(token), 1000 ether, p, gate, characterNft);
     }
     function testChangedChainRejectsBid() public {
-        vm.roll(10); vm.chainId(block.chainid + 1); expectIneligibleBid();
+        vm.roll(10); vm.chainId(block.chainid + 1);
+        vm.expectRevert(OmertaCharacterGuardedAuction.LaunchBidsClosed.selector);
         vm.prank(alice); auction.submitBid{value: 1 ether}(Q96, uint128(1 ether), alice, bytes(""));
     }
 }

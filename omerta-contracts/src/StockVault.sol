@@ -237,12 +237,10 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
         usedDeliveryId[deliveryId] = true;
 
         uint256 cap = effectiveDailyCap(token);
-        if (cap != 0) {
-            uint256 day = block.timestamp / 1 days;
-            uint256 newTotal = deliveredOnDay[token][day] + units;
-            require(newTotal <= cap, "SV: daily cap");
-            deliveredOnDay[token][day] = newTotal;
-        }
+        uint256 day = block.timestamp / 1 days;
+        uint256 newTotal = deliveredOnDay[token][day] + units;
+        if (cap != 0) require(newTotal <= cap, "SV: daily cap");
+        deliveredOnDay[token][day] = newTotal;
 
         IERC20(token).safeTransfer(to, units); // transfers a pre-held balance; reverts if > held; NEVER mints
         emit Delivered(deliveryId, token, to, units);
