@@ -828,6 +828,25 @@ export const HOME_PUZZLE_IDS = Object.freeze([
   'visitor-welcome',
 ]);
 
+const HOME_PUZZLE_SPECS: Record<string, { clue: string; answers: readonly string[] }> = Object.freeze({
+  'evening-notebook': {
+    clue: 'Match the cipher notebook to the harbor desk fixture in this room (e.g. cipher_desk).',
+    answers: ['cipher_desk', 'cipher desk', 'notebook', 'ledger', 'pier'],
+  },
+  'lights-out': {
+    clue: 'Name the hidden wall fixture that stays sealed when the room goes dark (e.g. wall_safe).',
+    answers: ['wall_safe', 'wall safe', 'breaker', 'blackout', 'lights out'],
+  },
+  'visitor-welcome': {
+    clue: 'Name the room fixture where visitors sign in and prep tools (e.g. workbench).',
+    answers: ['workbench', 'guestbook', 'welcome', 'parlor', 'map_table', 'map table'],
+  },
+});
+
+function normalizeHomeAnswer(raw: DomainValue) {
+  return String(raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 function safeParseFurnishings(raw: DomainValue): string[] {
   if (Array.isArray(raw)) return raw.map((x: DomainValue) => String(x));
   try {
@@ -916,6 +935,7 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
       hostCharacterId: a.host_character_id,
       mine: a.host_account_id === ch.account_id,
       puzzleId: a.puzzle_id,
+      clue: HOME_PUZZLE_SPECS[String(a.puzzle_id)]?.clue || 'Inspect the hosted room furnishings to answer.',
       layoutRevision: Number(a.layout_revision || 1),
       furnishings: safeParseFurnishings(a.layout_json),
       createdAt: new Date(a.created_at).toISOString(),
@@ -950,7 +970,11 @@ export async function activateHomeInterior(ch: CharacterRecord, body: DomainValu
     await client.query('UPDATE street_deeds SET home_authority_token=$2 WHERE name=$1', [deed.name, token]);
   }
   const homeKey = String(deed.name_lc).slice(0, 128);
-  const defaultFurnishings = ['cipher_desk', 'workbench', 'wall_safe'];
+  const rawFurn = body?.furnishings ?? body?.layout;
+  const parsedFurn = Array.isArray(rawFurn)
+    ? [...new Set(rawFurn.map((x: DomainValue) => String(x || '').trim()).filter((x: string) => HOME_FURNISHINGS.includes(x)))].slice(0, 6)
+    : [];
+  const defaultFurnishings = parsedFurn.length ? parsedFurn : ['cipher_desk', 'workbench', 'wall_safe'];
   const defaultJson = JSON.stringify(defaultFurnishings);
   const existing = (await client.query(
     'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
@@ -1084,8 +1108,25 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
   )).rows[0];
   if (!act || act.status !== 'open') throw new GameError('activity_closed', 'That hosted room puzzle is no longer open.');
   const isHost = act.host_account_id === ch.account_id || act.host_character_id === ch.id;
-  if (!isHost && ch.loc !== act.district) {
+  if (isHost) {
+    throw new GameError('own_activity', 'Guests solve hosted deed room puzzles — invite a visitor to solve yours.');
+  }
+  if (ch.loc !== act.district) {
     throw new GameError('location', `Travel to ${act.district} to join this hosted room puzzle.`, { district: act.district });
+  }
+  const acceptedInvite = (await client.query(
+    `SELECT 1 FROM city_home_invitations
+      WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND status='accepted'
+      LIMIT 1`,
+    [act.home_key, act.authority_token, ch.account_id],
+  )).rows[0];
+  if (!acceptedInvite) {
+    throw new GameError('invitation_required', 'Accept an invitation from the deed holder before entering this hosted room puzzle.');
+  }
+  const spec = HOME_PUZZLE_SPECS[String(act.puzzle_id)] || null;
+  const normAns = normalizeHomeAnswer(answer);
+  if (!spec || !spec.answers.includes(normAns)) {
+    throw new GameError('wrong_answer', `That answer does not match the room clue. Hint: ${spec?.clue || 'Check the room furnishings.'}`);
   }
   const claimed = await client.query(
     `INSERT INTO city_home_activity_completions (activity_id, character_id)
@@ -1292,6 +1333,8 @@ export async function startCityEncounter(client: PoolClientLike, ch: CharacterRe
 }
 
 export async function actCityEncounter(client: PoolClientLike, ch: CharacterRecord, encounterId: DomainValue, body: DomainValue) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot run a street tactical drill from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Recover from the hospital before continuing a street drill.');
   const move = String(body?.move || '').trim();
   if (!DRILL_MOVES.includes(move as typeof DRILL_MOVES[number])) {
     throw new GameError('bad_move', 'Choose strike, guard, feint, negotiate, or retreat.');
@@ -1302,6 +1345,9 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
     [String(encounterId || ''), ch.id, gen],
   )).rows[0];
   if (!row || row.status !== 'active') throw new GameError('encounter_closed', 'That tactical drill is no longer active.');
+  if (move !== 'retreat' && ch.loc !== row.district) {
+    throw new GameError('location', `Return to ${row.district} to finish this tactical drill (or retreat).`, { district: row.district });
+  }
   const m = parseEncounterModel(row.model_json);
   let pHp = m.playerHp;
   let pStam = m.playerStamina;
@@ -1566,10 +1612,16 @@ export async function createHomeInvitation(client: PoolClientLike, ch: Character
 
 export async function respondHomeInvitation(client: PoolClientLike, ch: CharacterRecord, invitationId: DomainValue, body: DomainValue) {
   const inv = (await client.query(
-    'SELECT * FROM city_home_invitations WHERE id=$1 FOR UPDATE',
+    `SELECT i.*, sd.home_authority_token AS current_token
+       FROM city_home_invitations i
+       LEFT JOIN street_deeds sd ON sd.name_lc = i.home_key AND sd.onchain_token_id IS NULL
+      WHERE i.id=$1 FOR UPDATE OF i`,
     [String(invitationId || '')],
   )).rows[0];
   if (!inv) throw new GameError('no_invitation', 'That home invitation does not exist.');
+  if (!inv.current_token || String(inv.current_token) !== String(inv.authority_token)) {
+    throw new GameError('invitation_closed', 'That deed room authority changed — the invitation is no longer valid.');
+  }
   const isOwner = inv.owner_account_id === ch.account_id;
   const isGuest = inv.guest_account_id === ch.account_id;
   if (!isOwner && !isGuest) throw new GameError('forbidden', 'You cannot modify that home invitation.');

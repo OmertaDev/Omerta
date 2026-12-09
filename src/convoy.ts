@@ -242,6 +242,9 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
 export async function cancelConvoy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const convoy = await myActive(client, ch.id);
   if (!convoy || convoy.status !== 'loading') throw new GameError('no_convoy', 'No shipment loading.');
+  if (ch.loc !== convoy.origin) {
+    throw new GameError('district', `Return to ${districtName(convoy.origin)} to unload and cancel the convoy.`, { district: convoy.origin });
+  }
   const contract = (await client.query('SELECT * FROM convoy_contracts WHERE convoy_id=$1 FOR UPDATE', [convoy.id])).rows[0];
   if (contract?.cargo_kind === 'stash') {
     const retQty = Math.floor(Number(contract.drug_qty || 0));
@@ -453,7 +456,7 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
   if (isStash) {
     const stashQty = Math.floor(Number(contract.drug_qty || 0));
     if (stashQty > 0) {
-      const landedQ = Math.min(1.8, (Number(contract.drug_quality || 100) / 100) * 1.10);
+      const landedQ = Math.min(1.6, Number(contract.drug_quality || 100) / 100);
       const cur = (h.owned.stash || []).find((s: DomainValue) => s.drug_id === contract.drug_id);
       if (cur) {
         const tot = Number(cur.qty) + stashQty;
@@ -565,14 +568,20 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
         if (escortAlive && (taken > 0 || !c.ambushed)) {
           const take = Math.ceil(reward * 0.03);
           const net = reward - take;
-          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [escortAlive.id, net]);
-          await h.ledger(client, { characterId: escortAlive.id, currency: 'cash', amount: net, reason: 'convoy:escort:pay', counterparty: convoyId });
-          if (take > 0) {
-            await h.ledger(client, { currency: 'cash', amount: -take, reason: 'convoy:escort:take', counterparty: convoyId });
-            await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+          const paidEsc = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [escortAlive.id, net]);
+          if (paidEsc.rowCount) {
+            await h.ledger(client, { characterId: escortAlive.id, currency: 'cash', amount: net, reason: 'convoy:escort:pay', counterparty: convoyId });
+            if (take > 0) {
+              await h.ledger(client, { currency: 'cash', amount: -take, reason: 'convoy:escort:take', counterparty: convoyId });
+              await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+            }
+            await h.notify(client, escortAlive.id, 'convoy_escort_paid', { from: c.origin, to: c.destination, net });
+            escortPaid = net;
+          } else {
+            ch.cash = Number(ch.cash) + reward;
+            await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'convoy:escort:refund', counterparty: convoyId });
+            escortRefunded = reward;
           }
-          await h.notify(client, escortAlive.id, 'convoy_escort_paid', { from: c.origin, to: c.destination, net }).catch(() => {});
-          escortPaid = net;
         } else {
           ch.cash = Number(ch.cash) + reward;
           await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'convoy:escort:refund', counterparty: convoyId });

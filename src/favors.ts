@@ -115,7 +115,7 @@ export async function postFavor(ch: CharacterRecord, opts: DomainValue, client: 
        JOIN characters c ON c.account_id = ct.owner_account AND c.alive AND NOT c.is_npc
       WHERE ct.contact_account = $1 LIMIT 50`, [ch.account_id])).rows;
   for (const holder of holders)
-    await notify(client, holder.id, 'favor_posted', { from: ch.name, good: good.id, qty, pay, district }).catch(() => {});
+    await notify(client, holder.id, 'favor_posted', { from: ch.name, good: good.id, qty, pay, district });
   bus.emit('streets', { type: 'favor', by: ch.name, good: good.id, qty, district, public: isPublic });
   return { ok: true, favor: 'posted', id, good: good.id, qty, pay, district, public: isPublic,
     expiresSeconds: Math.floor(FAVOR.TTL_MS / 1000) };
@@ -188,6 +188,14 @@ export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client
   if (f.status !== 'open' || new Date(f.expires_at) <= new Date())
     throw new GameError('gone', 'Somebody else already ran that one.');
   if (f.poster_character === ch.id) throw new GameError('own', "It's your own favor.");
+  const canSee = (await client.query(
+    `SELECT 1 FROM public_favors WHERE favor_id=$1
+     UNION ALL
+     SELECT 1 FROM contacts WHERE owner_account=$2 AND contact_account=$3
+     LIMIT 1`,
+    [f.id, ch.account_id, poster.account_id],
+  )).rows[0];
+  if (!canSee) throw new GameError('private', 'That favor is private — hold their number first.');
   if (ch.loc !== f.district)
     throw new GameError('district', `They want it at ${districtName(f.district)} — travel there first.`, { district: f.district });
   const qty = Number(f.qty);
@@ -214,7 +222,7 @@ export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client
   const { net, take } = await payRunner(client, h, ch, Number(f.pay));
   await client.query("UPDATE favors SET status='filled', runner_character=$2 WHERE id=$1", [f.id, ch.id]);
   await client.query('DELETE FROM public_favors WHERE favor_id=$1', [f.id]);
-  await notify(client, f.poster_character, 'favor_filled', { by: ch.name, good: f.good_id, qty, pay: Number(f.pay) }).catch(() => {});
+  await notify(client, f.poster_character, 'favor_filled', { by: ch.name, good: f.good_id, qty, pay: Number(f.pay) });
   await h.track(client, ch.account_id, 'favor_run', { good: f.good_id, qty, pay: Number(f.pay) });
   return { ok: true, favor: 'ran', good: f.good_id, qty, pay: Number(f.pay), net, take, for: f.poster_character };
 }
@@ -244,10 +252,16 @@ export async function sweepFavors(pool: DbPool) {
       await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [poster_character]);
       const f = (await client.query("SELECT pay, status FROM favors WHERE id=$1 FOR UPDATE", [id])).rows[0];
       if (!f || f.status !== 'open') { await client.query('ROLLBACK'); continue; }
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [poster_character, Number(f.pay)]);
-      await client.query(
-        'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
-        [uid(), poster_character, 'cash', Number(f.pay), 'favor:refund']);
+      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [poster_character, Number(f.pay)]);
+      if (paid.rowCount) {
+        await client.query(
+          'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,$3,$4,$5)',
+          [uid(), poster_character, 'cash', Number(f.pay), 'favor:refund']);
+      } else {
+        await client.query(
+          'INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,NULL,$2,$3,$4)',
+          [uid(), 'cash', -Number(f.pay), 'favor:death']);
+      }
       await client.query("UPDATE favors SET status='expired' WHERE id=$1", [id]);
       await client.query('DELETE FROM public_favors WHERE favor_id=$1', [id]);
       await notify(client, poster_character, 'favor_expired', { refund: Number(f.pay) }).catch(() => {});

@@ -61,7 +61,7 @@ export async function acceptMentor(ch: CharacterRecord, mentorCharId: DomainValu
   await client.query('DELETE FROM mentor_offers WHERE protege_account=$1', [ch.account_id]);   // all pending offers void
   await client.query('UPDATE characters SET seeking_mentor=false WHERE id=$1', [ch.id]);
   const ms = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [m.account_id])).rows[0];
-  if (ms) await notify(client, ms.id, 'mentor_accepted', { protege: ch.name }).catch(() => {});
+  if (ms) await notify(client, ms.id, 'mentor_accepted', { protege: ch.name });
   return { ok: true, mentor: m.name };
 }
 
@@ -95,17 +95,19 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
       const mentorBonus = Math.floor(cash * 0.25);
       const mentorRespect = 10 * hit.length;
       if (mentorChar && mentorChar.id !== ch.id && mentorBonus > 0) {
-        await client.query(
-          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1',
+        const paidM = await client.query(
+          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1 AND alive RETURNING id',
           [mentorChar.id, mentorBonus, mentorRespect],
         );
-        await h.ledger(client, {
-          characterId: mentorChar.id,
-          currency: 'cash',
-          amount: mentorBonus,
-          reason: 'mentor:kickback',
-          counterparty: ch.id,
-        });
+        if (paidM.rowCount) {
+          await h.ledger(client, {
+            characterId: mentorChar.id,
+            currency: 'cash',
+            amount: mentorBonus,
+            reason: 'mentor:kickback',
+            counterparty: ch.id,
+          });
+        }
       }
     }
   }

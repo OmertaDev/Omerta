@@ -500,6 +500,8 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       throw new GameError('own_mark', "The mark is standing IN your crew.");
     if (biz.inside_at && Date.now() - new Date(biz.inside_at).getTime() < HEIST_INSIDE_CD_MS)
       throw new GameError('mark_hot', 'That front just got hit — the books are locked down. Give it a day.');
+    if (Date.now() - new Date(biz.upkeep_at).getTime() >= CONSTANTS.BUSINESS_UPKEEP_COLD_MS)
+      throw new GameError('cold', 'That front is cold — unpaid upkeep shut the register down.');
     if (decayedScrutiny(biz) >= CONSTANTS.BUSINESS_RAID_THRESHOLD)
       throw new GameError('feds_watching', 'The Bureau is parked outside that front. No crew goes near it.');
     const ownerGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [biz.character_id])).rows[0]?.gang_id;
@@ -630,8 +632,9 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   if (roll < p) {
     let pot: DomainValue;
     if (biz) {
-      const markNpc = (await client.query('SELECT is_npc FROM characters WHERE id=$1', [biz.character_id])).rows[0]?.is_npc;
-      const pending = npcPendingScale(!!markNpc, accrued(biz));
+      const markRow = (await client.query('SELECT is_npc, respect FROM characters WHERE id=$1', [biz.character_id])).rows[0];
+      const ownerLvl = levelOf(Number(markRow?.respect || 0));
+      const pending = npcPendingScale(!!markRow?.is_npc, accrued(biz, ownerLvl));
       pot = Math.floor(pending * job.rateBps / 10000);
       const elapsed = Math.min(Date.now() - new Date(biz.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
       await client.query('UPDATE businesses SET last_collect_at=$2 WHERE id=$1',

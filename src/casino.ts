@@ -393,10 +393,6 @@ export async function betTrack(ch: CharacterRecord, race: DomainValue, runner: D
   ch.cash = Number(ch.cash) - amt;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'casino:bet:track' });
   await bumpProfit(client, amt);              // the open bet's odds exposure is held back by openLiability
-  await takeHouse(client, h, Math.ceil(amt * 0.01), amt);
-  await bumpVolume(client, amt);
-  await bumpStanding(client, h, ch, 'madame', 2, { action: 'track' }); // her floor, her book
-  if (amt >= MASTERY.GAMBLER_MIN_STAKE) await bumpMastery(client, h, ch, 'gambling', 'trackbet');
   await h.track(client, ch.account_id, 'casino', { game: 'track', race, runner: idx, amt });
   return { ok: true, game: 'track', race, day, runner: idx, post: pick.post, horse: pick.name, odds: pick.odds, stake: amt, player: !!pick.player };
 }
@@ -424,6 +420,11 @@ export async function claimTrack(ch: CharacterRecord, client: PoolClientLike, h:
       await client.query('DELETE FROM track_bets WHERE character_id=$1 AND day=$2 AND race=$3', [ch.id, d, b.race]);
       continue;
     }
+    const stake = Math.floor(Number(b.stake));
+    await takeHouse(client, h, Math.ceil(stake * 0.01), stake);
+    await bumpVolume(client, stake);
+    await bumpStanding(client, h, ch, 'madame', 2, { action: 'track' });
+    if (stake >= MASTERY.GAMBLER_MIN_STAKE) await bumpMastery(client, h, ch, 'gambling', 'trackbet');
     const hit = Number(b.runner) === winner;
     if (hit) {
       const closingOdds = cur ? Number(cur.odds) : Number(b.odds);
@@ -1390,13 +1391,19 @@ export async function settleWarBookPool(
     }
     const creditBettor = async (charId: string, amt: number, reason: string) => {
       if (amt <= 0) return;
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, amt]);
-      for (const act of actors) {
-        if (act && act.id === charId) {
-          act.cash = Number(act.cash) + amt;
-        }
+      const matched = actors.filter((act) => act && act.id === charId);
+      if (matched.length) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, amt]);
+        for (const act of matched) act.cash = Number(act.cash) + amt;
+        await ledger(client, { characterId: charId, currency: 'cash', amount: amt, reason, counterparty: p.id });
+        return;
       }
-      await ledger(client, { characterId: charId, currency: 'cash', amount: amt, reason, counterparty: p.id });
+      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [charId, amt]);
+      if (paid.rowCount) {
+        await ledger(client, { characterId: charId, currency: 'cash', amount: amt, reason, counterparty: p.id });
+      } else {
+        await ledger(client, { characterId: null, currency: 'cash', amount: -amt, reason: 'war_book:death', counterparty: p.id });
+      }
     };
 
     const winSide = (winnerSide && (String(winnerSide) === String(p.side_a) || String(winnerSide) === String(p.side_b)))

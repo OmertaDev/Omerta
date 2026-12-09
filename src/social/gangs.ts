@@ -1275,13 +1275,17 @@ export async function serviceGangWarBonds(
     }
     const holderMember = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [holderChar.id])).rows[0];
     if (holderMember?.gang_id === gangId) continue;
-    availTreasury -= coupon;
-    totalDiverted += coupon;
     if (inMemoryActor && holderChar.id === inMemoryActor.id) {
       inMemoryActor.cash = Number(inMemoryActor.cash) + coupon;
     } else {
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [holderChar.id, coupon]);
+      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [holderChar.id, coupon]);
+      if (!paid.rowCount) {
+        await client.query("UPDATE gang_war_bonds SET status='voided' WHERE id=$1", [b.id]);
+        continue;
+      }
     }
+    availTreasury -= coupon;
+    totalDiverted += coupon;
     const nextRepaid = Math.floor(Number(b.repaid || 0)) + coupon;
     const nextStatus = nextRepaid >= Number(b.repay_cap) ? 'repaid' : 'active';
     await client.query(

@@ -2226,7 +2226,17 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Business.postB2bOrder(ch, { district: req.body?.district, itemKind: req.body?.itemKind, qty: req.body?.qty, price: req.body?.price }, client, h)));
   app.post('/v1/business/b2b/:id/fill', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.fillB2bOrder(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.fillB2bOrder(ch, req.params.id, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [req.params.id])).rows[0];
+        const buyerRow = ordRow?.buyer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    }));
   app.post('/v1/business/b2b/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.cancelB2bOrder(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/specialize', { preHandler: auth }, async (req: DomainValue) =>
@@ -2355,7 +2365,16 @@ export async function buildServer() {
   app.post('/v1/loans/square', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.squareWanted(ch, client, h)));
   app.post('/v1/loans/settle-debt', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.settleWelsherDebt(ch, req.body?.amount, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.settleWelsherDebt(ch, req.body?.amount, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const lenderRows = meRow
+          ? (await client.query("SELECT DISTINCT lender_character FROM loans WHERE borrower_character=$1 AND status='defaulted' AND lender_character IS NOT NULL", [meRow.id])).rows
+          : [];
+        const ids = [...new Set([meRow?.id, ...lenderRows.map((r: DomainValue) => r.lender_character)].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    }));
   app.post('/v1/loans/:id/buy', { preHandler: auth }, async (req: DomainValue) => {
     const l = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active' AND for_sale IS NOT NULL", [req.params.id])).rows[0];
     if (!l) throw new G.GameError('gone', 'That paper is off the market.');
@@ -2471,7 +2490,17 @@ export async function buildServer() {
   app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
   app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, req.params.id, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [req.params.id])).rows[0];
+        const empRow = retRow?.employer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    }));
   app.get('/v1/syndicate/directives', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.capoDirectivesBoard(pool, req.user.sub));
   app.post('/v1/syndicate/directives', { preHandler: auth }, async (req: DomainValue) =>
@@ -3669,7 +3698,14 @@ export async function buildServer() {
       district: req.body?.district, note: req.body?.note, public: req.body?.public,
     }, client, h)));
   app.post('/v1/favors/:id/run', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Favors.runFavor(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Favors.runFavor(ch, req.params.id, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const favRow = (await client.query('SELECT poster_character FROM favors WHERE id=$1', [req.params.id])).rows[0];
+        const ids = [...new Set([meRow?.id, favRow?.poster_character].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    }));
   app.delete('/v1/favors/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Favors.cancelFavor(ch, req.params.id, client, h)));
 
@@ -3689,7 +3725,11 @@ export async function buildServer() {
   app.post('/v1/crew/invite', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.inviteToCrew(ch, req.body?.name, client, h)));
   app.post('/v1/crew/accept/:crewId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.acceptInvite(ch, req.params.crewId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.acceptInvite(ch, req.params.crewId, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [req.params.crewId]);
+      },
+    }));
   app.post('/v1/crew/decline/:crewId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.declineInvite(ch, req.params.crewId, client)));
   app.post('/v1/crew/leave', { preHandler: auth }, async (req: DomainValue) =>
@@ -3720,7 +3760,8 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.claimObjective(ch, client, h)));
   app.post('/v1/crew/objective/pivot', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Crew.pivotCrewObjective(ch, { kind: req.body?.kind }, client, h)));
+      Crew.pivotCrewObjective(ch, { kind: req.body?.kind }, client, h),
+      Crew.CREW_FIRST_CHARACTER_LOCKS));
   app.post('/v1/crew/sap/:districtId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.sapHegemonTurf(ch, req.params.districtId, client, h)));
 

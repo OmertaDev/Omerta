@@ -91,12 +91,32 @@ export async function grantMaterial(
   quality = 'standard',
 ): Promise<void> {
   const o = checkOwner(owner);
-  await client.query(
+  const n = Math.floor(Number(qty) || 0);
+  if (n <= 0) return;
+  const res = await client.query(
     `INSERT INTO item_stacks (owner_scope, owner_id, template_id, quality, quantity)
      VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (owner_scope, owner_id, template_id, quality)
-     DO UPDATE SET quantity = item_stacks.quantity + EXCLUDED.quantity, updated_at = now()`,
-    [o.scope, o.id, templateId, quality, qty],
+     DO UPDATE SET quantity = item_stacks.quantity + EXCLUDED.quantity, updated_at = now()
+     RETURNING quantity`,
+    [o.scope, o.id, templateId, quality, n],
+  );
+  const after = Number(res.rows[0]?.quantity ?? n);
+  const before = Math.max(0, after - n);
+  const eventId = crypto.randomUUID();
+  const guardKey = `stack:grant:${eventId}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'grant_stack', $2, $3, $4, $5, '{}', now())`,
+    [guardKey, o.scope, o.id, reqHash, eventId],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, template_id, quality, quantity_delta, quantity_before, quantity_after, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'stack_granted:0', 'stack_granted', $2, $3, $4, $5, $6, $7, $8, 'grant_material', $9)`,
+    [eventId, templateId, quality, n, before, after, o.scope, o.id, guardKey],
   );
 }
 
@@ -108,12 +128,32 @@ export async function consumeMaterial(
   quality = 'standard',
 ): Promise<void> {
   const o = checkOwner(owner);
+  const n = Math.floor(Number(qty) || 0);
+  if (n <= 0) throw new GameError('material_quantity', 'Insufficient crafting materials.');
   const res = await client.query(
     `UPDATE item_stacks SET quantity = quantity - $5, updated_at = now()
-      WHERE owner_scope=$1 AND owner_id=$2 AND template_id=$3 AND quality=$4 AND quantity >= $5`,
-    [o.scope, o.id, templateId, quality, qty],
+      WHERE owner_scope=$1 AND owner_id=$2 AND template_id=$3 AND quality=$4 AND quantity >= $5
+      RETURNING quantity`,
+    [o.scope, o.id, templateId, quality, n],
   );
   if (!res.rowCount) throw new GameError('material_quantity', 'Insufficient crafting materials.');
+  const after = Number(res.rows[0]?.quantity ?? 0);
+  const before = after + n;
+  const eventId = crypto.randomUUID();
+  const guardKey = `stack:consume:${eventId}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'consume_stack', $2, $3, $4, $5, '{}', now())`,
+    [guardKey, o.scope, o.id, reqHash, eventId],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, template_id, quality, quantity_delta, quantity_before, quantity_after, from_owner_scope, from_owner_id, reason, idempotency_key)
+     VALUES ($1, 'stack_consumed:0', 'stack_consumed', $2, $3, $4, $5, $6, $7, $8, 'consume_material', $9)`,
+    [eventId, templateId, quality, -n, before, after, o.scope, o.id, guardKey],
+  );
 }
 
 export async function mintItem(

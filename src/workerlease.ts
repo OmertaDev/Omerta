@@ -51,6 +51,8 @@ export async function withWorkerJobLease(
     if (local) local.delete(name);
   };
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+  let deferredCleanup = false;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   try {
     if ((process.env.DATABASE_URL || forceAdvisory) && typeof pool?.connect === 'function') {
@@ -61,26 +63,32 @@ export async function withWorkerJobLease(
     }
     const work = Promise.resolve().then(() => fn({ signal: controller?.signal }));
     if (Number(timeoutMs) > 0) {
-      // Suppress unhandled rejection if work settles after timeout already rejected.
+      // Hold PG advisory lock & in-memory lease until `work` actually settles so overlapping ticks cannot race a timed-out job (#93).
       work.catch(() => {});
-      return await Promise.race([
-        work,
-        new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            controller?.abort();
-            void cleanup(true);
-            if (typeof onTimeout === 'function') {
-              try { onTimeout(name, Number(timeoutMs)); } catch { /* ignore observer error */ }
-            }
-            reject(new Error(`worker job '${name}' timed out after ${Number(timeoutMs)}ms`));
-          }, Number(timeoutMs));
-          timer.unref?.();
-        }),
-      ]);
+      try {
+        return await Promise.race([
+          work,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              timedOut = true;
+              deferredCleanup = true;
+              controller?.abort();
+              if (typeof onTimeout === 'function') {
+                try { onTimeout(name, Number(timeoutMs)); } catch { /* ignore observer error */ }
+              }
+              void work.finally(() => cleanup(true));
+              reject(new Error(`worker job '${name}' timed out after ${Number(timeoutMs)}ms`));
+            }, Number(timeoutMs));
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
     return await work;
   } finally {
     if (timer) clearTimeout(timer);
-    await cleanup(false);
+    if (!deferredCleanup) await cleanup(timedOut);
   }
 }

@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // PRIME TIME — the nightly synchronous window (the answer to "nothing draws players to be online at
 import { PRIME_TIME, primeTimeOf, dayOf, levelOf } from './rules.ts';
 import { GameError, ledger, notify, bumpMastery } from './game.ts';
+import { accountDailyClaimRows, accountDailyClaims, takeAccountDailyClaim, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 
 const HOUR = 3600000, DAY = 86400000;
 
@@ -48,6 +49,20 @@ async function activeHumanCount(client: PoolClientLike) {
   )).rows[0];
   return Number(row?.c || 0);
 }
+async function persistedSiegeTarget(client: PoolClientLike, day: DomainValue, persist = false) {
+  const saved = (await client.query('SELECT target FROM primetime_siege_targets WHERE day=$1', [day])).rows[0];
+  if (saved) return Number(saved.target);
+  const computed = siegeTarget(await activeHumanCount(client));
+  if (persist) {
+    await client.query(
+      'INSERT INTO primetime_siege_targets (day, target) VALUES ($1,$2) ON CONFLICT (day) DO NOTHING',
+      [day, computed],
+    );
+    const reread = (await client.query('SELECT target FROM primetime_siege_targets WHERE day=$1', [day])).rows[0];
+    if (reread) return Number(reread.target);
+  }
+  return computed;
+}
 export const siegeDamage = (fighters: DomainValue) => fighters * PRIME_TIME.SIEGE_STRIKE;
 
 export function primeTimeSummary(now = Date.now()) {
@@ -78,9 +93,15 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
   });
   const happy = s.pt.mechanic === 'happyhour';
   const siege = s.pt.mechanic === 'siege';
-  const rounds = happy ? await roundsOf(client, day, ch.id) : 0;
-  const partic = !happy && !!(await client.query('SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2', [day, ch.id])).rows.length;
+  const acctHappyRounds = happy ? (await accountDailyClaimRows(client, ch.account_id, day, 'primetime-happy')).length : 0;
+  const rounds = happy ? Math.max(await roundsOf(client, day, ch.id), acctHappyRounds) : 0;
+  const acctPtClaims = !happy ? await accountDailyClaims(client, ch.account_id, day, 'primetime') : new Set();
+  const partic = !happy && (
+    acctPtClaims.has(siege ? 'siege' : 'rally')
+    || !!(await client.query('SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2', [day, ch.id])).rows.length
+  );
   const fighters = !happy ? await turnoutOf(client, day) : 0;   // count of rows tonight (turnout / siege fighters)
+  const target = siege ? await persistedSiegeTarget(client, day, false) : siegeTarget();
   return {
     mechanic: s.pt.mechanic, mode: s.pt.mode, hour: s.pt.hour,
     live: s.live, opensSeconds: s.secondsToStart, closesSeconds: s.secondsToEnd,
@@ -91,7 +112,7 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
     rounds, roundsMax: PRIME_TIME.HAPPY_ROUNDS, roundsLeft: happy ? Math.max(0, PRIME_TIME.HAPPY_ROUNDS - rounds) : 0,
     roundCash: PRIME_TIME.HAPPY_CASH,
     joined: siege ? partic : false, fighters: siege ? fighters : 0,
-    damage: siege ? siegeDamage(fighters) : 0, target: siege ? siegeTarget(await activeHumanCount(client)) : siegeTarget(), cracked: siege ? siegeDamage(fighters) >= siegeTarget(await activeHumanCount(client)) : false,
+    damage: siege ? siegeDamage(fighters) : 0, target, cracked: siege ? siegeDamage(fighters) >= target : false,
     siegeCash: PRIME_TIME.SIEGE_CASH,
   };
 }
@@ -106,15 +127,18 @@ export async function answerCall(ch: CharacterRecord, client: PoolClientLike, h:
   const day = s.pt.day;
   const seen = await client.query('SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2', [day, ch.id]);
   if (seen.rows.length) throw new GameError('already', 'You\'ve already answered tonight\'s call.');
+  if (!(await takeAccountDailyClaim(client, ch.account_id, day, 'primetime', 'rally'))) {
+    throw new GameError('already', 'You\'ve already answered tonight\'s call.');
+  }
   await client.query('INSERT INTO primetime_rally (day, character_id, settled) VALUES ($1,$2,$3)',
     [day, ch.id, s.pt.mode === 'honor']);  // honor rows are born settled (they pay no cash — the worker skips them)
   const turnout = await turnoutOf(client, day);
   if (s.pt.mode === 'honor') {
     ch.title = s.pt.title;              // status — persisted by withCharacter ($30 title slot)
-    await notify(client, ch.id, 'primetime_answered', { mode: 'honor', title: s.pt.title, turnout }).catch(() => {});
+    await notify(client, ch.id, 'primetime_answered', { mode: 'honor', title: s.pt.title, turnout });
     return { answered: true, mode: 'honor', title: s.pt.title, turnout };
   }
-  await notify(client, ch.id, 'primetime_answered', { mode: 'value', turnout }).catch(() => {});
+  await notify(client, ch.id, 'primetime_answered', { mode: 'value', turnout });
   return { answered: true, mode: 'value', turnout, pending: true,
     reward: rallyReward(turnout), perHead: PRIME_TIME.RALLY_PER, turnoutCap: PRIME_TIME.RALLY_TURNOUT_CAP };
 }
@@ -127,9 +151,13 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
   if (s.pt.mode === 'value' && h?.acct?.agent_flag)
     throw new GameError('agent', 'The house does not buy rounds for machines.');
   const day = s.pt.day;
-  const rounds = await roundsOf(client, day, ch.id);
+  const acctRounds = (await accountDailyClaimRows(client, ch.account_id, day, 'primetime-happy')).length;
+  const rounds = Math.max(await roundsOf(client, day, ch.id), acctRounds);
   if (rounds >= PRIME_TIME.HAPPY_ROUNDS) throw new GameError('done', `You've had your ${PRIME_TIME.HAPPY_ROUNDS} rounds tonight — pace yourself.`);
   const next = rounds + 1;
+  if (!(await takeBoundedAccountDailyClaim(client, ch.account_id, day, 'primetime-happy', `round:${next}`, PRIME_TIME.HAPPY_ROUNDS))) {
+    throw new GameError('done', `You've had your ${PRIME_TIME.HAPPY_ROUNDS} rounds tonight — pace yourself.`);
+  }
   const upd = await client.query('UPDATE primetime_happy SET rounds=$3 WHERE day=$1 AND character_id=$2', [day, ch.id, next]);
   if (!upd.rowCount) await client.query('INSERT INTO primetime_happy (day, character_id, rounds) VALUES ($1,$2,$3)', [day, ch.id, next]);
   const left = PRIME_TIME.HAPPY_ROUNDS - next;
@@ -137,11 +165,11 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
     const cash = PRIME_TIME.HAPPY_CASH;
     ch.cash = Number(ch.cash) + cash;      // paid immediately (persistCharacter commits); the faucet is character_id'd
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'primetime:happy', counterparty: `d${day}` });
-    await notify(client, ch.id, 'primetime_round', { mode: 'value', cash, left }).catch(() => {});
+    await notify(client, ch.id, 'primetime_round', { mode: 'value', cash, left });
     return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'value', cash };
   }
   await bumpMastery(client, h, ch, 'gambling', 'primetime');
-  await notify(client, ch.id, 'primetime_round', { mode: 'honor', left }).catch(() => {});
+  await notify(client, ch.id, 'primetime_round', { mode: 'honor', left });
   return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'honor' };
 }
 
@@ -155,10 +183,13 @@ export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: 
   const day = s.pt.day;
   const seen = await client.query('SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2', [day, ch.id]);
   if (seen.rows.length) throw new GameError('already', 'You\'ve already made your run on the gates tonight.');
+  if (!(await takeAccountDailyClaim(client, ch.account_id, day, 'primetime', 'siege'))) {
+    throw new GameError('already', 'You\'ve already made your run on the gates tonight.');
+  }
   await client.query('INSERT INTO primetime_rally (day, character_id, settled) VALUES ($1,$2,false)', [day, ch.id]);  // settled at close (win or lose)
   const fighters = await turnoutOf(client, day);
-  const dmg = siegeDamage(fighters), target = siegeTarget(await activeHumanCount(client));
-  await notify(client, ch.id, 'primetime_siege', { fighters, damage: dmg, target }).catch(() => {});
+  const dmg = siegeDamage(fighters), target = await persistedSiegeTarget(client, day, true);
+  await notify(client, ch.id, 'primetime_siege', { fighters, damage: dmg, target });
   return { joined: true, fighters, damage: dmg, target, cracked: dmg >= target, pending: true,
     mode: s.pt.mode, reward: s.pt.mode === 'value' ? PRIME_TIME.SIEGE_CASH : PRIME_TIME.SIEGE_TITLE };
 }
@@ -180,10 +211,11 @@ export async function settlePrimeTime(pool: DbPool) {
         `SELECT r.character_id, ap.agent_flag, c.alive
            FROM primetime_rally r JOIN characters c ON c.id=r.character_id
            JOIN account_persistent ap ON ap.account_id=c.account_id
-          WHERE r.day=$1 AND NOT r.settled`, [d])).rows;
+          WHERE r.day=$1 AND NOT r.settled
+          ORDER BY r.character_id`, [d])).rows;
       if (!rows.length) continue;
       const turnout = await turnoutOf(client, d);       // final count — no new participation can land after close
-      const cracked = isSiege && siegeDamage(turnout) >= siegeTarget(await activeHumanCount(client));
+      const cracked = isSiege && siegeDamage(turnout) >= await persistedSiegeTarget(client, d, false);
       const reward = isSiege ? PRIME_TIME.SIEGE_CASH : rallyReward(turnout);
       for (const r of rows) {
         const claim = await client.query(
@@ -194,12 +226,15 @@ export async function settlePrimeTime(pool: DbPool) {
         if (!r.alive) continue;
         if (r.agent_flag && !(isSiege && pt.mode === 'honor')) continue;
         if (isSiege && pt.mode === 'honor') {           // a cracked HONOR siege grants the badge — status, no §10.4
-          await client.query('UPDATE characters SET title=$2 WHERE id=$1', [r.character_id, PRIME_TIME.SIEGE_TITLE]);
-          await notify(client, r.character_id, 'primetime_siege_won', { mode: 'honor', title: PRIME_TIME.SIEGE_TITLE, fighters: turnout });
+          const titled = await client.query('UPDATE characters SET title=$2 WHERE id=$1 AND alive RETURNING id', [r.character_id, PRIME_TIME.SIEGE_TITLE]);
+          if (titled.rowCount) {
+            await notify(client, r.character_id, 'primetime_siege_won', { mode: 'honor', title: PRIME_TIME.SIEGE_TITLE, fighters: turnout });
+          }
           continue;
         }
         const reason = isSiege ? 'primetime:siege' : 'primetime:rally';
-        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [r.character_id, reward]);
+        const credited = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [r.character_id, reward]);
+        if (!credited.rowCount) continue;
         await ledger(client, { characterId: r.character_id, currency: 'cash', amount: reward, reason, counterparty: `d${d}` });
         await notify(client, r.character_id, isSiege ? 'primetime_siege_won' : 'primetime_paid', isSiege ? { mode: 'value', reward, fighters: turnout } : { reward, turnout });
         paid++;
@@ -208,6 +243,7 @@ export async function settlePrimeTime(pool: DbPool) {
     const cutoff = dayOf(Date.now()) - 3;
     await client.query('DELETE FROM primetime_rally WHERE day < $1', [cutoff]);
     await client.query('DELETE FROM primetime_happy WHERE day < $1', [cutoff]);
+    await client.query('DELETE FROM primetime_siege_targets WHERE day < $1', [cutoff]);
     await client.query('COMMIT');
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }

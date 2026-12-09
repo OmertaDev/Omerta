@@ -1421,6 +1421,7 @@ CREATE TABLE IF NOT EXISTS loans (
 -- the `loan omr pledge escrow` check). An ALTER, never inline — `loans` is a live table and a
 -- CREATE TABLE IF NOT EXISTS is a no-op on one (the 2026-08-06 boot-outage class).
 ALTER TABLE loans ADD COLUMN IF NOT EXISTS collateral_omr NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS inherited BOOLEAN NOT NULL DEFAULT false;
 -- regenerates lazily toward the fixture max on `strength_at`. A raid loots a bounded slice
 -- (world:raid — a ledgered cash faucet capped by the reservoir/regen). Seeded lazily on first touch.
 CREATE TABLE IF NOT EXISTS world_npcs (
@@ -3458,6 +3459,11 @@ CREATE TABLE IF NOT EXISTS primetime_rally (
   character_id TEXT NOT NULL,
   settled BOOLEAN NOT NULL DEFAULT false,
   PRIMARY KEY (day, character_id)
+);
+
+CREATE TABLE IF NOT EXISTS primetime_siege_targets (
+  day INT PRIMARY KEY,
+  target INT NOT NULL
 );
 
 -- HAPPY HOUR (step two) — rounds bought per (night, street). value pays cash per round immediately (no

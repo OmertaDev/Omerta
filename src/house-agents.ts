@@ -338,13 +338,22 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
     }
     if (chRow.agent_policy === 'syndicate_banker' && cash >= 15000) {
       const paper = (await pool.query(
-        `SELECT l.id, l.lender_character, l.principal, l.rate, l.for_sale
-           FROM loans l JOIN characters s ON s.id = l.lender_character AND s.alive
+        `SELECT l.id, l.lender_character, l.principal, l.rate, l.for_sale, l.collateral_car, l.collateral_omr,
+                b.cash AS borrower_cash, b.bank AS borrower_bank
+           FROM loans l
+           JOIN characters s ON s.id = l.lender_character AND s.alive
+           JOIN characters b ON b.id = l.borrower_character AND b.alive AND NOT b.welsher AND COALESCE(b.welsher_debt, 0) = 0
           WHERE l.status = 'active' AND l.for_sale IS NOT NULL
+            AND l.due_at > now() + interval '1 hour'
             AND l.lender_character <> $1 AND l.borrower_character <> $1
           ORDER BY l.for_sale ASC LIMIT 5`,
         [chRow.id],
-      )).rows.find((p: DomainValue) => Number(p.for_sale) <= Math.floor(loanOwed(p.principal, p.rate) * 0.90) && cash - Number(p.for_sale) >= 8000);
+      )).rows.find((p: DomainValue) => {
+        const owed = loanOwed(p.principal, p.rate);
+        const secured = Boolean(p.collateral_car) || Number(p.collateral_omr || 0) > 0;
+        const solvent = Number(p.borrower_cash || 0) + Number(p.borrower_bank || 0) >= owed;
+        return (secured || solvent) && Number(p.for_sale) <= Math.floor(owed * 0.90) && cash - Number(p.for_sale) >= 8000;
+      });
       if (paper) {
         const bought = await G.withTwoCharacters(pool, accountId, paper.lender_character, (ch: CharacterRecord, seller: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
           Loans.buyPaper(ch, seller, paper.id, client, h), { meet: false }).catch(() => null);
@@ -392,7 +401,9 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
       const openOffer = (await pool.query(
         `SELECT l.id FROM loans l JOIN characters s ON s.id = l.lender_character AND s.alive AND NOT s.is_npc
           WHERE l.status = 'open' AND l.collateral_min = 0 AND COALESCE(l.collateral_omr, 0) = 0
-            AND l.offered_to IS NULL AND l.principal <= 25000 AND l.lender_character <> $1
+            AND l.offered_to IS NULL AND l.principal <= 25000 AND l.rate <= 0.15 AND l.hours >= 12
+            AND l.lender_character <> $1
+            AND (SELECT COUNT(*) FROM loans l2 WHERE l2.lender_character = l.lender_character AND l2.status IN ('active','repaid') AND l2.offered_at > now() - interval '24 hours') < 2
           ORDER BY l.rate ASC LIMIT 1`,
         [chRow.id],
       )).rows[0];

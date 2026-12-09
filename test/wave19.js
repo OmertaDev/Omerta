@@ -72,20 +72,23 @@ try {
   const hosted = await call('POST', '/v1/city/home/host', { token: host.token, body: { puzzleId: 'evening-notebook' } });
   assert.equal(hosted.code, 200);
   const actId = hosted.body.activityId;
+  const invG = await call('POST', '/v1/city/home/invitations', { token: host.token, body: { guestCharacterId: guest.id } });
+  assert.equal(invG.code, 200, JSON.stringify(invG.body));
+  assert.equal((await call('POST', `/v1/city/home/invitations/${invG.body.id}/respond`, { token: guest.token, body: { accept: true } })).code, 200);
   const noAns = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: guest.token, body: {} });
   assert.equal(noAns.code, 400);
   assert.equal(noAns.body.error, 'answer', 'empty answer rejected');
-  const solve1 = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: guest.token, body: { answer: 'confirmed' } });
+  const solve1 = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: guest.token, body: { answer: 'cipher_desk' } });
   assert.equal(solve1.code, 200);
   assert.equal(solve1.body.nerveGained, 4);
-  const solve2 = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: guest.token, body: { answer: 'confirmed' } });
+  const solve2 = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: guest.token, body: { answer: 'cipher_desk' } });
   assert.equal(solve2.code, 400);
   assert.equal(solve2.body.error, 'already_solved', 'second solve on same activity rejected');
   // Kill host -> room activity closes & becomes unsolvable
   const host2Guest = await signup('LateGuest');
   await pool.query("UPDATE characters SET loc='docks' WHERE id=$1", [host2Guest.id]);
   await call('POST', '/v1/mod/kill', { mod: true, body: { characterId: host.id, reason: 'wave19-test' } });
-  const deadSolve = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: host2Guest.token, body: { answer: 'confirmed' } });
+  const deadSolve = await call('POST', `/v1/city/home/activities/${actId}/solve`, { token: host2Guest.token, body: { answer: 'cipher_desk' } });
   assert.equal(deadSolve.code, 400);
   assert.equal(deadSolve.body.error, 'activity_closed', 'dead host closes hosted room puzzle');
 

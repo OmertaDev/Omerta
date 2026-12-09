@@ -33,7 +33,17 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
   app.post('/v1/mentor/accept/:mentorCharId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.acceptMentor(ch, req.params.mentorCharId, client, h)));
   app.post('/v1/mentor/claim', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.claimMentor(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.claimMentor(ch, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const msRow = (await client.query('SELECT mentor_account FROM mentorships WHERE protege_account=$1', [req.user.sub])).rows[0];
+        const mentorRow = msRow?.mentor_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [msRow.mentor_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, mentorRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    }));
   app.post('/v1/mentor/gift/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.protegeCharId, (ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) => Mentor.mentorGift(ch, protege, client, h), { requireKnown: true }));
   app.get('/v1/leaderboard/mentors', { preHandler: auth }, async () => Mentor.mentorLeaderboard(pool));

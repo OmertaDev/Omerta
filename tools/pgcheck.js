@@ -987,7 +987,7 @@ function pausePlayerRefundBeforeSend(funderId) {
       const restore = () => { client.query = query; client.release = release; restorations.delete(restore); };
       restorations.add(restore);
       client.query = function (...queryArgs) {
-        if (reachedPid === null && queryArgs[0] === refundSql && queryArgs[1]?.[0] === funderId) {
+        if (reachedPid === null && typeof queryArgs[0] === 'string' && queryArgs[0].startsWith(refundSql) && queryArgs[1]?.[0] === funderId) {
           reachedPid = Number(client.processID); restorePool();
           return gate.then(() => query.apply(client, queryArgs));
         }
@@ -1032,7 +1032,7 @@ const waitForPlayerRefundBlockedBy = async ({ holderPid, startedAfter, requestSe
           AND a.state = 'active'
           AND a.wait_event_type = 'Lock'
           AND a.query_start >= $2::timestamptz
-          AND a.query = $3
+          AND a.query LIKE $3 || '%'
           AND $1::int = ANY(pg_blocking_pids(a.pid))
         LIMIT 2`, [holderPid, startedAfter, refundSql]);
     if (rows.length === 1) return Number(rows[0].pid);

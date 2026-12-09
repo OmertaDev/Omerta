@@ -7,6 +7,7 @@ import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, 
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
+import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
 import { voidFavorsAtDeath } from '../favors.ts';
 import { wipeSpeakeasyAtDeath } from '../speakeasy.ts';
 import { wipeRingAtDeath } from '../ring.ts';
@@ -105,9 +106,10 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   acct.prestige = Number(acct.prestige) + legacy;
   if (!isVoluntaryRetire) acct.deaths = Number(acct.deaths) + 1;
   const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
-  // Wave 27 #37: Refund/settle open collateral_loan_requests BEFORE computing deathDuty so pledged $OMR cannot evade death duty.
+  // Wave 27 #37 + Wave 28 #48: Refund/settle open collateral_loan_requests and live auction bids BEFORE computing deathDuty.
   await settleCollateralLoanRequestsAtDeath(client, victim.id, h, opts.killerCh, estateLootRate);
   if (!isVoluntaryRetire) {
+    await refundOpenAuctionBidsAtDeath(client, victim.account_id, acct);
     const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
     const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
     if (deathDuty > 0) {
@@ -262,6 +264,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     .map(([t, xp]: DomainValue) => ({ t, xp: Math.floor(Number(xp)
       * (h.victimOwned.traits?.[t] === 'dynast' ? MASTERY.TRAIT_HEIR_BPS : MASTERY.HEIR_KEEP_BPS) / 10000) }))
     .filter((r: DomainValue) => r.xp >= 1);
+  await client.query('SELECT 1 FROM boats WHERE character_id=$1 ORDER BY id FOR UPDATE', [victim.id]);
   await client.query('DELETE FROM port_intercepts WHERE boat_id IN (SELECT id FROM boats WHERE character_id=$1)', [victim.id]);
   await client.query('UPDATE territory_rackets SET specialist=NULL, spec_power=0 WHERE specialist=$1', [victim.id]);
   await client.query('SELECT 1 FROM port_rendezvous_offers WHERE owner_id=$1 FOR UPDATE', [String(victim.id)]);
@@ -298,10 +301,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       opts.killerCh.cash = Number(opts.killerCh.cash) + bAmt;
       await h.ledger(client, { characterId: opts.killerCh.id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: victim.id });
     } else {
-      const pRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1', [row.principal_id])).rows[0];
-      if (pRow?.alive) {
-        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [pRow.id, bAmt]);
-        await h.ledger(client, { characterId: pRow.id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: victim.id });
+      const paidP = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [row.principal_id, bAmt]);
+      if (paidP.rowCount) {
+        await h.ledger(client, { characterId: row.principal_id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: victim.id });
       } else {
         await h.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: victim.id });
       }
@@ -762,11 +764,11 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) {
     throw new GameError('welsher', 'Settle every welsher stain and debt before retiring.');
   }
-  const activeBorrowerLoan = (await client.query(
-    "SELECT 1 FROM loans WHERE borrower_character=$1 AND status='active' LIMIT 1",
+  const activeLoan = (await client.query(
+    "SELECT 1 FROM loans WHERE (borrower_character=$1 OR lender_character=$1) AND status IN ('open','active') LIMIT 1",
     [ch.id],
   )).rows[0];
-  if (activeBorrowerLoan) throw new GameError('active_debt', 'Repay all active borrower loans before retiring.');
+  if (activeLoan) throw new GameError('active_debt', 'Settle all active or open loans before retiring.');
   const activeSearch = (await client.query('SELECT 1 FROM searches WHERE target=$1 LIMIT 1', [ch.id])).rows[0];
   if (activeSearch) throw new GameError('hunted', 'Active hitmen are searching for you — survive or outlast the hunt first.');
 
