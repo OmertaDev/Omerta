@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
-import { PACING, MENTOR, collectionCatalog, ACTIVITY, DISTRICTS } from '../src/rules.ts';
+import { PACING, MENTOR, collectionCatalog, DISTRICTS } from '../src/rules.ts';
 import { signEmailUpgradeBinding, verifyEmailUpgradeBinding, verifyPrivy } from '../src/auth.ts';
 import { verifyPostUp, verifyLegacyPostUp, verifyGrowthTweet, socialProviders } from '../src/verify.ts';
 import { socialRewardsLive } from '../src/growth.ts';
@@ -370,11 +370,10 @@ try {
     assert.ok(sell.json.pay <= 15_000, `cash-dug broker pay must be <= $15,000, got ${sell.json.pay}`);
   });
 
-  // #42 & #91 — Collection catalog includes 'gear', yardtale maps to 'larceny', curator crimes +2 nerve persists across accrue
-  await check('#42/#91 collection catalog includes gear, ACTIVITY.TRACK_OF.yardtale set, curator crimes +2 nerve persists', async () => {
+  // #42 & #91 — Collection catalog includes 'gear', curator crimes +2 nerve persists across accrue
+  await check('#42/#91 collection catalog includes gear and curator crimes +2 nerve persists', async () => {
     const cat = collectionCatalog();
     assert.ok(Array.isArray(cat.gear?.items) && cat.gear.items.length > 0, 'collectionCatalog must include gear');
-    assert.equal(ACTIVITY.TRACK_OF.yardtale, 'larceny');
 
     const p = await mkPlayer('W27 Curator', { cash: 50_000 });
     for (const item of cat.crimes.items) {

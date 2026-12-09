@@ -3397,7 +3397,7 @@ export const ACTIVITY: DomainValue = {
     port: 'seamanship', piracy: 'seamanship',
     score: 'scores', heist: 'scores', hustle: 'scores',
     bout: 'fists', exhibition: 'fists',
-    cards: 'gambling', yardtale: 'larceny', primetime: 'gambling', numbers: 'gambling', trackbet: 'gambling',
+    cards: 'gambling', primetime: 'gambling', numbers: 'gambling', trackbet: 'gambling',
     convoy: 'commerce',
   },
   MIN_SCORE: 25,
