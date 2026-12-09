@@ -4,6 +4,7 @@ import { DISTRICTS, MEGAPROJECT, CONSTANTS, districtNeighbours, worldNpcOf, libe
   territoryTypeOf, territoryTierOf, SOV, M3, seasonPhaseOf, dayOf, flashpointOf, regionShockOf, megaMonumentAt } from './rules.ts';
 import * as S from './social/gangs.ts';
 import * as World from './world.ts';
+import { activeOrdinance } from './commission.ts';
 
 export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGangId: DomainValue = null) {
   // ── one flat query per control table, joined in JS (the /v1/gangs pg-mem precedent) ──
@@ -126,10 +127,16 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     .sort((a: DomainValue, b: DomainValue) => b.districts - a.districts || b.treasury - a.treasury)
     .slice(0, 8);
 
+  const ord = await activeOrdinance(client);
+  const hasDistrictCurator = (await client.query(
+    "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
+    [ch.account_id],
+  )).rows.length > 0;
+  const effectiveTravelFee = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
   const phase = seasonPhaseOf(dayOf());
   return {
     currentDistrict: ch.loc,
-    travelFee: CONSTANTS.TRAVEL_COST,
+    travelFee: effectiveTravelFee,
     travelEnergy: CONSTANTS.TRAVEL_ENERGY,
     flashpoint: { ...fp, district: fp.districtId },
     districts, powers,

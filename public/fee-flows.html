@@ -328,6 +328,27 @@ const destLabel = d => (DESTS.find(x=>x.id===d)||{}).label || d;
    and to Import to recover). An Import or Reset re-saves under the current version, so a chosen
    variant persists. */
 const SEED_VERSION = 9;
+const RESERVED_DEST_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'tostring', 'valueof', 'hasownproperty']);
+function safeDest(raw) {
+  const clean = String(raw || 'treasury').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  return (!clean || RESERVED_DEST_KEYS.has(clean)) ? 'treasury' : clean;
+}
+function sanitizeSource(s) {
+  if (!s || typeof s !== 'object') return null;
+  const out = {
+    id: String(s.id || ('src' + Math.random().toString(36).slice(2, 6))),
+    name: String(s.name || 'Untitled'),
+    splits: Array.isArray(s.splits) ? s.splits.filter(x => x && typeof x === 'object').map(x => {
+      const sp = { dest: safeDest(x.dest), bps: Math.max(0, Math.min(10000, Math.round(+x.bps || 0))) };
+      if (Object.hasOwn(x, 'lands')) sp.lands = String(x.lands || '');
+      if (Object.hasOwn(x, 'implicit')) sp.implicit = !!x.implicit;
+      return sp;
+    }) : [],
+  };
+  if (Object.hasOwn(s, 'currency')) out.currency = ['eth', 'omr', 'usd'].includes(s.currency) ? s.currency : 'eth';
+  if (Object.hasOwn(s, 'retired')) out.retired = !!s.retired;
+  return out;
+}
 let staleLocal = false;
 let localSaveFailed = false;
 let hasLocalEdits = false;
@@ -336,7 +357,10 @@ let model = load();
 function load(){
   try{ const s=localStorage.getItem("omerta_fee_model"); if(s){
     const o=JSON.parse(s);
-    if(o && o._seedVersion===SEED_VERSION && Array.isArray(o.model)){hasLocalEdits=true;return o.model;} // edits on the current seed
+    if(o && o._seedVersion===SEED_VERSION && Array.isArray(o.model)){
+      hasLocalEdits=true;
+      return o.model.map(sanitizeSource).filter(Boolean);
+    } // edits on the current seed
     staleLocal = true; // older seed (or pre-versioning array) — the pushed baseline wins
   }}catch(e){}
   return structuredClone(LIVE);
@@ -360,33 +384,36 @@ function renderLedger(){
     const card=document.createElement("div");
     card.className="src"+(src.retired?" retired":"");
     card.dataset.src=src.id;
-    const curClass="cur-"+src.currency;
+    const cur = ['eth', 'omr', 'usd'].includes(src.currency) ? src.currency : 'eth';
+    const curClass = "cur-" + cur;
+    const curLabel = esc(cur.toUpperCase());
     card.innerHTML=`
       <div class="src-head">
-        <span class="cur-chip ${curClass}" title="denomination">${src.currency.toUpperCase()}</span>
+        <span class="cur-chip ${curClass}" title="denomination">${curLabel}</span>
         <span class="src-name"><span contenteditable role="textbox" aria-label="Source ${si+1} name" data-f="name" data-si="${si}">${esc(src.name)}</span></span>
         <span class="src-sum ${ok?'ok':'bad'}" title="slices must total 10000 bps">${sum.toLocaleString()} / 10,000</span>
       </div>
       <div class="rows"></div>
       <div class="src-foot">
         <button class="addrow" data-si="${si}" aria-label="Add a slice to ${esc(src.name)}">Add slice</button>
-        <button class="cyc" data-si="${si}" aria-label="Change currency for ${esc(src.name)}; currently ${src.currency.toUpperCase()}">Currency: ${src.currency.toUpperCase()}</button>
+        <button class="cyc" data-si="${si}" aria-label="Change currency for ${esc(src.name)}; currently ${curLabel}">Currency: ${curLabel}</button>
         <button class="ret" data-si="${si}" aria-label="${src.retired?'Restore':'Retire'} ${esc(src.name)}">${src.retired?'Restore source':'Retire source'}</button>
         <span class="grow" style="flex:1"></span>
         <button class="delsrc warn" data-si="${si}" aria-label="Delete ${esc(src.name)}">Delete source</button>
       </div>`;
     const rows=card.querySelector(".rows");
     src.splits.forEach((sp,pi)=>{
-      const pct=(sp.bps/100).toFixed(2).replace(/\.00$/,"")+"%";
+      const bpsVal = Math.max(0, Math.min(10000, Math.round(+sp.bps || 0)));
+      const pct=(bpsVal/100).toFixed(2).replace(/\.00$/,"")+"%";
       const row=document.createElement("div");
       row.className="split-row";
       const opts=DESTS.map(d=>`<option value="${d.id}" ${d.id===sp.dest?'selected':''}>${d.id}</option>`).join("")
         + (DESTS.some(d=>d.id===sp.dest)?"":`<option value="${esc(sp.dest)}" selected>${esc(sp.dest)}</option>`);
       row.innerHTML=`
-        <select class="dest-sel" aria-label="Destination for ${esc(src.name)}, slice ${pi+1}" data-si="${si}" data-pi="${pi}" style="border-color:${destColor(sp.dest)}">${opts}</select>
+        <select class="dest-sel" aria-label="Destination for ${esc(src.name)}, slice ${pi+1}" data-si="${si}" data-pi="${pi}" style="border-color:${esc(destColor(sp.dest))}">${opts}</select>
         <span class="lands" contenteditable role="textbox" aria-label="Destination note for ${esc(src.name)}, slice ${pi+1}" data-f="lands" data-si="${si}" data-pi="${pi}" title="${esc(sp.lands||'')}">${esc(sp.lands||'')}</span>
         <div class="bps-wrap">
-          <input class="bps" type="number" min="0" max="10000" step="1" value="${sp.bps}" aria-label="Basis points for ${esc(src.name)}, slice ${pi+1}" data-si="${si}" data-pi="${pi}">
+          <input class="bps" type="number" min="0" max="10000" step="1" value="${bpsVal}" aria-label="Basis points for ${esc(src.name)}, slice ${pi+1}" data-si="${si}" data-pi="${pi}">
           <span class="bps-pct">${pct}</span>
         </div>
         <button class="rowbtn delrow" data-si="${si}" data-pi="${pi}" aria-label="Remove slice ${pi+1} from ${esc(src.name)}">Remove</button>`;
@@ -450,8 +477,8 @@ function draw(){
   // Destination totals. Sources are different currencies/scales, so this is a STRUCTURE view: each
   // source counts as one unit split by its bps, which keeps the picture about SHAPE — what an editor
   // of the structure needs. Not a claim about dollar volume.
-  const destTotals={};
-  live.forEach(s=>{ const sum=sumOf(s)||1; s.splits.forEach(sp=>{ destTotals[sp.dest]=(destTotals[sp.dest]||0)+ (sp.bps/sum); }); });
+  const destTotals = Object.create(null);
+  live.forEach(s=>{ const sum=sumOf(s)||1; s.splits.forEach(sp=>{ const d=safeDest(sp.dest); destTotals[d]=(destTotals[d]||0)+ (sp.bps/sum); }); });
   const destIds=Object.keys(destTotals).sort((a,b)=>destTotals[b]-destTotals[a]);
   const grand=Object.values(destTotals).reduce((a,b)=>a+b,0)||1;
 
@@ -466,7 +493,7 @@ function draw(){
     const h=Math.max(26,(destTotals[id]/grand)*(H-2*padY - (nDst-1)*bandGap));
     const n={id, x:dstX, w:dstW, y:dy, h, cursorIn:0}; dy+=h+bandGap; return n;
   });
-  const dstMap=Object.fromEntries(dstNodes.map(n=>[n.id,n]));
+  const dstMap = Object.assign(Object.create(null), Object.fromEntries(dstNodes.map(n=>[n.id,n])));
 
   const linkG=el("g",{}); svg.appendChild(linkG);
   srcNodes.forEach(sn=>{
@@ -567,7 +594,7 @@ document.getElementById("imp").onclick=()=>{
     if(!Array.isArray(arr)) throw new Error("no sources array");
     model=arr.map(s=>({id:String(s.id||("src"+Math.random().toString(36).slice(2,6))),name:String(s.name||"Untitled"),
       currency:["eth","omr","usd"].includes(s.currency)?s.currency:"eth",retired:!!s.retired,
-      splits:(s.splits||[]).map(x=>{const rawDest=String(x.dest||"treasury").trim().toLowerCase().replace(/[^a-z0-9-]/g,"");return {dest:rawDest||"treasury",bps:Math.max(0,Math.min(10000,Math.round(+x.bps||0))),lands:String(x.lands||""),implicit:!!x.implicit};})}));
+      splits:(s.splits||[]).map(x=>({dest:safeDest(x.dest),bps:Math.max(0,Math.min(10000,Math.round(+x.bps||0))),lands:String(x.lands||""),implicit:!!x.implicit}))}));
     commit(); dlg.close();
   }catch(e){document.getElementById('io-error').textContent='The JSON could not be loaded. Use an exported fee structure or a sources array, then try again.';ioText.focus();} };
   dlg.showModal();

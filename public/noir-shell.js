@@ -137,7 +137,7 @@
         row.hidden = !!me.onchainCrafting || !current;
         text(row.querySelector('dd'), current + (limit ? ` / ${limit}` : ''));
       }
-      text(card.querySelector('.noir-player-status'), me.onchainCrafting ? 'Onchain mode · live balances in Garage' : number(me.heat) ? `Heat ${number(me.heat)}` : '');
+      text(card.querySelector('.noir-player-status'), me.onchainCrafting ? 'Onchain mode · live balances in Garage' : Number(me.heat) > 0 ? `Heat ${number(me.heat)}` : '');
     }
 
     function renderHeading() {
@@ -162,7 +162,8 @@
       const result = latest?.querySelector('[data-operation-receipt]');
       if (!result) return;
       const id = result.dataset.operationReceipt;
-      if (!receipt || receipt.owner !== owner || receipt.id !== id) receipt = { owner, id, tab: state().currentTab, open: false };
+      const isNewReceipt = !receipt || receipt.owner !== owner || receipt.id !== id;
+      if (isNewReceipt) receipt = { owner, id, tab: state().currentTab, open: false };
       let disclosure = latest.parentElement?.matches('details.noir-previous-result') ? latest.parentElement : null;
       if (state().currentTab === receipt.tab) {
         if (disclosure) disclosure.replaceWith(latest);
@@ -173,10 +174,11 @@
         const summary = document.createElement('summary'); summary.textContent = 'Last operation · View result';
         disclosure.append(summary); disclosure.open = receipt.open;
         latest.before(disclosure); disclosure.append(latest);
-        const current = receipt;
         disclosure.addEventListener('toggle', () => {
-          if (disclosure.isConnected && receipt === current && current.owner === owner) current.open = disclosure.open;
+          if (disclosure.isConnected && receipt && receipt.owner === owner) receipt.open = disclosure.open;
         });
+      } else if (isNewReceipt) {
+        disclosure.open = receipt.open;
       }
     }
 

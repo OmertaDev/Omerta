@@ -490,7 +490,7 @@
   #installbar > div { flex: 1; min-width: 0; font-size: 13.5px; }
   #installbar .act { padding: 6px 11px; font-size: 12.5px; }
   #installbar #install-x { border-color: transparent; color: var(--dim); padding: 6px 8px; }
-  @media (max-width: 760px) { #installbar { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } }
+  @media (max-width: 1000px) { #installbar { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } }
   body:has(#game-menu[open]) #installbar { display: none !important; }
   #toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%;
     display: flex; align-items: center; gap: 9px; max-width: min(70vw, 520px); z-index: 10;
@@ -2801,8 +2801,26 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       return `Intel recorded from ${txt(body.encounteredActor.name || 'your district contact')}: ${txt(body.intel.title || body.intel.text || 'a clue in your private journal')}.`;
     if (!body?.error && body?.ok === true && body?.homeKey && body?.authorityToken !== undefined && typeof body?.message === 'string')
       return body.message;
-    if (!body?.error && body?.ok === true && body?.encounter)
-      return typeof body.message === 'string' ? body.message : 'Your encounter move is confirmed.';
+    if (!body?.error && body?.ok === true && body?.encounter) {
+      const enc = body.encounter;
+      const lastEntry = Array.isArray(enc.log) && enc.log.length ? enc.log[enc.log.length - 1]?.text : '';
+      const statusLabel = enc.status === 'won' ? 'Victory' : enc.status === 'lost' ? 'Defeat' : enc.status === 'retreated' ? 'Retreated' : null;
+      if (statusLabel) {
+        return `⚔️ ${txt(enc.title || 'District drill')}: ${statusLabel}${lastEntry ? ` — ${txt(lastEntry)}` : ''}`;
+      }
+      return lastEntry ? txt(lastEntry) : (typeof body.message === 'string' ? body.message : 'Your encounter move is confirmed.');
+    }
+    if (!body?.error && body?.ok === true && body?.unified && body?.totalCash !== undefined) {
+      const parts = [`📅 Daily check-in claimed — +$${fmt(body.totalCash)}`];
+      if (Number(body.energyGained) > 0) parts.push(`+${fmt(body.energyGained)} energy`);
+      if (body.streak?.day != null) parts.push(`Day ${body.streak.day} streak`);
+      if (body.streak?.milestoneReward) parts.push(`milestone: ${txt(body.streak.milestoneReward)}`);
+      return parts.join(' · ');
+    }
+    if (!body?.error && body?.ok === true && (body.kind === 'discord' || body.kind === 'telegram') && body.masked !== undefined)
+      return `🔔 ${body.kind === 'discord' ? 'Discord' : 'Telegram'} alert channel connected (${txt(body.masked)}).`;
+    if (!body?.error && body?.ok === true && typeof body.removed === 'boolean' && (body.kind === 'discord' || body.kind === 'telegram'))
+      return body.removed ? `🔕 ${body.kind === 'discord' ? 'Discord' : 'Telegram'} alert channel removed.` : 'No alert channel was connected.';
     if (!body?.error && body?.ok === true && typeof body?.instanceId === 'string' && typeof body?.action === 'string') {
       const change = body.favor ? ` Favor ${body.favor.before} → ${body.favor.after}.` : '';
       const heat = body.heat ? ` Heat ${body.heat.before} → ${body.heat.after}.` : '';
@@ -3980,6 +3998,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       body.elo !== undefined ||
       body.theft !== undefined || body.trunk !== undefined || body.boatTheft !== undefined || body.sabotage !== undefined ||
       body.op === 'piracy' ||
+      (body.crimeId && (body.bonusCash !== undefined || body.fine !== undefined)) ||
       (body.win === false && body.dmg !== undefined);
     // A RE-ROLL SPENDS A PAID CREDIT (the 0.01 ETH on-chain fee — the refusal one call earlier says
     // so), and neither the reply nor this line mentioned it. Its own sibling on the SAME credit, one
@@ -4106,6 +4125,13 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       : body.verified ? "📬 digest on — we'll email you what you missed while you're away"
       : '✉ check your inbox — confirm the address and the digest starts');
     if (body.op === 'piracy' && body.win === true) bits.push(`\u{1F3F4} took the load off the water — $${fmt(body.take)} off ${art(body.routeName || body.route)}`);
+    if (body.crimeId && (body.bonusCash !== undefined || body.fine !== undefined)) {
+      if (body.win === true) {
+        bits.push(`🎲 PUSH YOUR LUCK WON — +$${fmt(body.bonusCash || 0)}${body.bonusRep ? `, +${fmt(body.bonusRep)} respect` : ''}${body.heatAdded ? ` (+${body.heatAdded} heat)` : ''}`);
+      } else {
+        bits.push(`🎲 PUSH YOUR LUCK BUSTED — −$${fmt(body.fine || 0)} fine${body.jailSeconds ? ` · ${minsTxt(body.jailSeconds)} in lockup` : ''}${body.heatAdded ? ` (+${body.heatAdded} heat)` : ''}`);
+      }
+    }
     if (body.win === true && !spec) bits.push(`WIN — +$${fmt(Math.abs(body.net ?? 0))}`);
     if (body.win === false && !spec) bits.push(`the house keeps it (−$${fmt(Math.abs(body.net ?? 0))})`);
     // street jump / extortion / convoy hijack — carry a `win` but no cash `net`, so each gets its own line
@@ -5786,7 +5812,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const url = name ? shareUrl(name) : (rules?.share?.gameUrl || location.origin);
     const handle = (rules?.share?.xHandle || '').replace(/^@/, '');
     const tweet = `I ${line} in OMERTÀ — a noir mob RPG. Come take the city.${handle ? ` @${handle}` : ''}`;
-    b.innerHTML = `<span class="bt">🏆 ${line}</span>
+    b.innerHTML = `<span class="bt">🏆 ${esc(line)}</span>
       <a class="act" id="brag-go" href="${xIntent(tweet, url)}" target="_blank" rel="noopener noreferrer">brag on X ↗</a>
       <span class="d" style="font-size:11px;color:var(--neon)">paste link in Overdrive for Victory Lap (+5 nerve)</span>
       <span id="brag-x" title="dismiss" style="cursor:pointer;color:var(--dim)">✕</span>`;
@@ -6101,6 +6127,18 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         // THE BEAT. cineFor() returns null for almost everything — a pickpocket is a toast. When it
         // does fire, the overlay goes up and the refresh runs BEHIND it, so the cinematic never
         // costs the player a frame of responsiveness.
+        const cm = method === 'POST' && /^\/v1\/crimes\/([a-z0-9_]+)$/.exec(path);
+        if (cm && typeof r.body?.success === 'boolean') {
+          if (r.body.pushLuck?.available) {
+            pushLuckOffer = {
+              ...r.body.pushLuck,
+              characterId: me?.id || null,
+              expiresAt: Date.now() + Number(r.body.pushLuck.expiresInSeconds || 60) * 1000,
+            };
+          } else {
+            pushLuckOffer = null;
+          }
+        }
         const spec = cineFor(r.body);
         if (spec) playCine(spec);
         else {
@@ -6109,16 +6147,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           // that carry a real result, so it can never go off on an unrelated response.
           revealFor(r.body);
           // a CRIME result plays its vignette — the job's scene plate, stamped with the outcome
-          const cm = method === 'POST' && /^\/v1\/crimes\/([a-z0-9_]+)$/.exec(path);
           if (cm && typeof r.body?.success === 'boolean') {
-            if (r.body.pushLuck?.available) {
-              pushLuckOffer = {
-                ...r.body.pushLuck,
-                expiresAt: Date.now() + Number(r.body.pushLuck.expiresInSeconds || 60) * 1000,
-              };
-            } else {
-              pushLuckOffer = null;
-            }
             // every job is against SOMEBODY (founder): the mark's name rides the result card
             const mk = r.body.victim ? ` · the mark: ${r.body.victim}` : '';
             playVignette({ art: `/v1/art/crime/${cm[1]}`, good: r.body.success,
@@ -6821,6 +6850,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     // and a working tab rail can still play; a player with neither can only reload and hope.
     try { renderSheet(); } catch (e) { console.error('renderSheet failed', e); }
     buildTabs(); connectWs(); backfillFeed(); wireFeedFilter(); cityPulse();
+    refreshConsigliereDrawer(false).catch(() => {});
     registerPWA();   // PWA — register the app-shell service worker + offer "Install" (independent of push)
     // WEB PUSH — show/hide the 🔔 button per server config + browser support; if already opted in, make
     // sure the service worker + subscription are live (a browser can drop a subscription).
@@ -7882,96 +7912,119 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     // a GHOST account lives in this browser only — the claim card upgrades it in place (same
     // account row, same street, §4 guest→provider) so a lost device doesn't mean a lost life
     const claim = $('#claim-card');
+    const claimState = (window.__omertaGuestClaim ||= { actor: '', email: '', code: '', codeSent: false, status: '', recoveryHtml: '' });
     if (claim && session?.provider === 'guest') {
-      const oneClick = rules?.auth?.xOAuth;
-      const emailOn = rules?.auth?.emailAuth;
-      claim.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--neon)">
-        <span class="t" style="color:var(--neon)">CLAIM YOUR ACCOUNT</span>
-        <div class="d">You're playing as a guest in this browser. Link your street to keep access to your progress.</div>
-        ${oneClick
-          ? '<button class="act cta" id="claim-x">LINK TO 𝕏 →</button><div class="d" style="margin-top:4px">Authorize with X, then return here with your current street linked.</div>'
-          : '<div class="d" style="margin-top:4px">X account linking is unavailable on this server. You can keep playing as a guest.</div>'}
-        ${emailOn ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
-          <div class="d" style="margin-bottom:4px"><b>Link by email code</b> — keep this guest street across devices.</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-            <input id="claim-email-addr" type="email" placeholder="you@email.com" size="20" autocomplete="email">
-            <button class="act" id="claim-email-start" type="button">send code</button>
-            <input id="claim-email-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" size="10" class="hidden">
-            <button class="act prime hidden" id="claim-email-verify" type="button">verify &amp; link</button>
-          </div>
-          <div id="claim-email-status" class="d" role="status" aria-live="polite" style="margin-top:4px"></div>
-        </div>` : ''}
-        <details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
-          <div style="margin-top:6px">
-            <select id="claim-provider"><option value="x">X</option><option value="privy">Privy</option></select>
-            <input id="claim-token" placeholder="provider token" size="16">
-            <button class="act" id="claim-go">claim it</button>
-          </div>
-        </details>
-        <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
-          <button class="act" id="claim-recovery-btn" type="button">🔑 generate recovery code</button>
-          <span class="d" style="margin-left:6px">Save a backup key to restore this guest street on any browser or device.</span>
-          <div id="claim-recovery-out" class="d" style="margin-top:4px;overflow-wrap:anywhere"></div>
-        </div></div>`;
-      const cx = claim.querySelector('#claim-x');
-      if (cx) cx.onclick = async () => {
-        // an AUTHED start binds the OAuth state to THIS guest server-side → the callback upgrades
-        // in place (same account row, same street) and lands back here with #claimed=x
-        const r = await api('POST', '/v1/auth/x/start', {});
-        if (r.body?.url) location.href = r.body.url;
-        else toast(r.body?.message || 'one-click claim is not configured here yet', true);
-      };
-      const ces = claim.querySelector('#claim-email-start'), cev = claim.querySelector('#claim-email-verify');
-      if (ces) ces.onclick = async () => {
-        const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
-        const st = claim.querySelector('#claim-email-status');
-        if (!email) return toast('Enter an email address first.', true);
-        ces.disabled = true;
-        try {
-          const r = await api('POST', '/v1/auth/email/start', { email });
+      const oneClick = !!rules?.auth?.xOAuth;
+      const emailOn = !!rules?.auth?.emailAuth;
+      const claimActor = String(session?.accountId || me?.id || '');
+      const claimSig = `${claimActor}:${oneClick ? 1 : 0}:${emailOn ? 1 : 0}`;
+      if (claimState.actor !== claimActor) {
+        claimState.actor = claimActor; claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+      }
+      if (claim.dataset.guestClaimBuilt !== claimSig) {
+        claim.dataset.guestClaimBuilt = claimSig;
+        claim.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--neon)">
+          <span class="t" style="color:var(--neon)">CLAIM YOUR ACCOUNT</span>
+          <div class="d">You're playing as a guest in this browser. Link your street to keep access to your progress.</div>
+          ${oneClick
+            ? '<button class="act cta" id="claim-x">LINK TO 𝕏 →</button><div class="d" style="margin-top:4px">Authorize with X, then return here with your current street linked.</div>'
+            : '<div class="d" style="margin-top:4px">X account linking is unavailable on this server. You can keep playing as a guest.</div>'}
+          ${emailOn ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
+            <div class="d" style="margin-bottom:4px"><b>Link by email code</b> — keep this guest street across devices.</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              <input id="claim-email-addr" type="email" placeholder="you@email.com" size="20" autocomplete="email" value="${esc(claimState.email)}">
+              <button class="act" id="claim-email-start" type="button">send code</button>
+              <input id="claim-email-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" size="10" value="${esc(claimState.code)}" class="${claimState.codeSent ? '' : 'hidden'}">
+              <button class="act prime ${claimState.codeSent ? '' : 'hidden'}" id="claim-email-verify" type="button">verify &amp; link</button>
+            </div>
+            <div id="claim-email-status" class="d" role="status" aria-live="polite" style="margin-top:4px">${esc(claimState.status)}</div>
+          </div>` : ''}
+          <details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
+            <div style="margin-top:6px">
+              <select id="claim-provider"><option value="x">X</option><option value="privy">Privy</option></select>
+              <input id="claim-token" placeholder="provider token" size="16">
+              <button class="act" id="claim-go">claim it</button>
+            </div>
+          </details>
+          <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
+            <button class="act" id="claim-recovery-btn" type="button">🔑 generate recovery code</button>
+            <span class="d" style="margin-left:6px">Save a backup key to restore this guest street on any browser or device.</span>
+            <div id="claim-recovery-out" class="d" style="margin-top:4px;overflow-wrap:anywhere">${claimState.recoveryHtml}</div>
+          </div></div>`;
+        const cx = claim.querySelector('#claim-x');
+        if (cx) cx.onclick = async () => {
+          const r = await api('POST', '/v1/auth/x/start', {});
+          if (r.body?.url) location.href = r.body.url;
+          else toast(r.body?.message || 'one-click claim is not configured here yet', true);
+        };
+        const cea = claim.querySelector('#claim-email-addr'), cec = claim.querySelector('#claim-email-code');
+        const ces = claim.querySelector('#claim-email-start'), cev = claim.querySelector('#claim-email-verify');
+        if (cea) cea.oninput = () => { claimState.email = cea.value; };
+        if (cec) cec.oninput = () => { claimState.code = cec.value; };
+        if (ces) ces.onclick = async () => {
+          const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
+          const st = claim.querySelector('#claim-email-status');
+          if (!email) return toast('Enter an email address first.', true);
+          claimState.email = email;
+          ces.disabled = true;
+          try {
+            const r = await api('POST', '/v1/auth/email/start', { email });
+            if (r.code < 400) {
+              claimState.codeSent = true;
+              claimState.status = 'Check your email for the 6-digit code.';
+              claim.querySelector('#claim-email-code')?.classList.remove('hidden');
+              cev?.classList.remove('hidden');
+              if (st) st.textContent = claimState.status;
+            } else {
+              claimState.status = r.body?.message || 'Could not send verification code.';
+              if (st) st.textContent = claimState.status;
+              toast(claimState.status, true);
+            }
+          } finally { ces.disabled = false; }
+        };
+        if (cev) cev.onclick = async () => {
+          const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
+          const code = (claim.querySelector('#claim-email-code')?.value || '').trim();
+          if (!email || !code) return toast('Enter both email and 6-digit code.', true);
+          cev.disabled = true;
+          try {
+            const r = await api('POST', '/v1/auth/email/verify', { email, code });
+            if (r.code < 400 && r.body?.token) {
+              claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+              delete claim.dataset.guestClaimBuilt;
+              toast('Your email is linked to this street.');
+              await landToken(r);
+            } else toast(r.body?.message || 'Verification failed.', true);
+          } finally { cev.disabled = false; }
+        };
+        const crb = claim.querySelector('#claim-recovery-btn');
+        if (crb) crb.onclick = async () => {
+          const r = await api('POST', '/v1/auth/recovery-code', {});
+          const out = claim.querySelector('#claim-recovery-out');
+          if (r.code < 400 && r.body?.recoveryCode) {
+            claimState.recoveryHtml = `<b style="color:var(--neon)">${esc(r.body.recoveryCode)}</b> — copy &amp; store safely (issued ${esc(new Date(r.body.issuedAt).toLocaleTimeString())}).`;
+            if (out) out.innerHTML = claimState.recoveryHtml;
+            try { await navigator.clipboard.writeText(r.body.recoveryCode); toast('Recovery code copied to clipboard — store it somewhere safe.'); }
+            catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
+          } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
+        };
+        claim.querySelector('#claim-go').onclick = async () => {
+          const r = await api('POST', '/v1/auth/upgrade',
+            { provider: claim.querySelector('#claim-provider').value, token: claim.querySelector('#claim-token').value.trim() });
           if (r.code < 400) {
-            claim.querySelector('#claim-email-code')?.classList.remove('hidden');
-            cev?.classList.remove('hidden');
-            if (st) st.textContent = 'Check your email for the 6-digit code.';
-          } else {
-            if (st) st.textContent = r.body?.message || 'Could not send verification code.';
-            toast(r.body?.message || 'Could not send verification code.', true);
-          }
-        } finally { ces.disabled = false; }
-      };
-      if (cev) cev.onclick = async () => {
-        const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
-        const code = (claim.querySelector('#claim-email-code')?.value || '').trim();
-        if (!email || !code) return toast('Enter both email and 6-digit code.', true);
-        cev.disabled = true;
-        try {
-          const r = await api('POST', '/v1/auth/email/verify', { email, code });
-          if (r.code < 400 && r.body?.token) {
-            toast('Your email is linked to this street.');
-            await landToken(r);
-          } else toast(r.body?.message || 'Verification failed.', true);
-        } finally { cev.disabled = false; }
-      };
-      const crb = claim.querySelector('#claim-recovery-btn');
-      if (crb) crb.onclick = async () => {
-        const r = await api('POST', '/v1/auth/recovery-code', {});
-        const out = claim.querySelector('#claim-recovery-out');
-        if (r.code < 400 && r.body?.recoveryCode) {
-          if (out) out.innerHTML = `<b style="color:var(--neon)">${esc(r.body.recoveryCode)}</b> — copy &amp; store safely (issued ${esc(new Date(r.body.issuedAt).toLocaleTimeString())}).`;
-          try { await navigator.clipboard.writeText(r.body.recoveryCode); toast('Recovery code copied to clipboard — store it somewhere safe.'); }
-          catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
-        } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
-      };
-      claim.querySelector('#claim-go').onclick = async () => {
-        const r = await api('POST', '/v1/auth/upgrade',
-          { provider: claim.querySelector('#claim-provider').value, token: claim.querySelector('#claim-token').value.trim() });
-        if (r.code < 400) {
-          toast('Your account is linked. Your street and progress are saved.');
-          if (r.body?.token) await landToken(r);
-          else { session = (await api('GET', '/v1/session')).body; renderSheet(); }
-        } else toast(r.body?.message || r.body?.error, true);
-      };
-    } else if (claim) claim.innerHTML = '';
+            claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+            delete claim.dataset.guestClaimBuilt;
+            toast('Your account is linked. Your street and progress are saved.');
+            if (r.body?.token) await landToken(r);
+            else { session = (await api('GET', '/v1/session')).body; renderSheet(); }
+          } else toast(r.body?.message || r.body?.error, true);
+        };
+      }
+    } else if (claim) {
+      delete claim.dataset.guestClaimBuilt;
+      claimState.actor = ''; claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+      claim.innerHTML = '';
+    }
     // THE TWO CHROME BUTTONS STATE THEIR TERMS. They sit in the always-visible row beside the money
     // figure and said only "heal" and "check in": a price with the purchase left off, and a ladder
     // invisible until after the money landed. Both figures come from the server (the bill stacks
@@ -7981,7 +8034,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const terms = $('#sheet-terms');
     if (terms) {
       const ci = me.checkin || {}, lines = [];
-      const healBtn = $('[data-do="POST /v1/heal"]'), ciBtn = $('[data-do="POST /v1/checkin"]');
+      const healBtn = $('[data-do="POST /v1/heal"]'), ciBtn = $('[data-do="POST /v1/daily/checkin"], [data-do="POST /v1/checkin"]');
       if (healBtn) { healBtn.disabled = !me.healCost; healBtn.title = me.healCost ? `the Doc wants $${fmt(me.healCost)}` : 'nothing to patch up'; }
       if (ciBtn) { ciBtn.disabled = !!ci.done; ciBtn.title = ci.done ? 'already checked in today' : (ci.pay ? `day ${ci.streak} pays $${fmt(ci.pay)}` : ''); }
       if (me.healCost) lines.push(`<b>heal</b> — the Doc wants <b class="neon">$${fmt(me.healCost)}</b> to put you back on 100`);
@@ -9061,7 +9114,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         ${!me.crewCold && me.crewColdSeconds != null ? `<div class="d" style="color:var(--warn)">they down tools in ${minsTxt(me.crewColdSeconds)} unless the nut is squared</div>` : ''}
         ${me.crewNextCost != null ? `<button class="act" data-do="POST /v1/kitchen/crew/hire">hire (next: $${fmt(me.crewNextCost)})</button>` : `<button class="act" disabled>the crew is full — ${me.crewMax} hands</button>`}
         <button class="act" data-do="POST /v1/kitchen/crew/wages">pay the nut${Number(me.crewWageOwed || 0) > 0 ? ` — $${fmt(me.crewWageOwed)} owed` : ''}</button>
-        ${(me.crew || 0) > 0 ? `<button class="act" data-do="DELETE /v1/kitchen/crew" data-confirm="Let one hand go? ${me.crewCold ? 'They downed tools — they walk for nothing.' : `You settle the $${fmt(me.crewWageOwed || 0)} owed first. Their buy-in is gone for good.`}">let one go</button>` : ''}</div>`,
+        ${(me.crew || 0) > 0 ? `<button class="act" data-do="DELETE /v1/kitchen/crew" data-confirm="Let one hand go?|${me.crewCold ? 'They downed tools — they walk for nothing.' : `You settle the $${fmt(me.crewWageOwed || 0)} owed first. Their buy-in is gone for good.`}">let one go</button>` : ''}</div>`,
         !!me.crewCold || Number(me.crewWageOwed || 0) > 0 || (me.crew || 0) > 0)}
 
       <h2 style="margin-top:12px">Heat (${me.heat})</h2>
@@ -9073,7 +9126,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         const omr = c.cleanPapersOmr ? ` — ${fmt(c.cleanPapersOmr)} $OMR` : ' ($OMR)';
         return `<div class="d" style="margin-bottom:6px">Heat fades on its own. <b>Lay low</b> takes a bite out of it for cash; <b>clean papers</b> wipes the file to zero for $OMR. The cash price is the base — the Fast Talker skill, a Man of Honor's standing and a Commission amnesty each cut it.</div>
       <button class="act" data-do="POST /v1/kitchen/laylow">lay low${cash}${cool}${nrg}</button>
-      <button class="act" data-do="POST /v1/kitchen/cleanpapers" data-confirm="Clean your papers?\n\nThis wipes your heat to ZERO and burns ${fmt(c.cleanPapersOmr || 0)} $OMR — the premium currency, and there is no refund.">clean papers${omr} · wipes it all</button>`;
+      <button class="act" data-do="POST /v1/kitchen/cleanpapers" data-confirm="Clean your papers?|This wipes your heat to ZERO and burns ${fmt(c.cleanPapersOmr || 0)} $OMR — the premium currency, and there is no refund.">clean papers${omr} · wipes it all</button>`;
       })()}`;
     wireSects(t);
 
@@ -9262,7 +9315,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       ${dip.oathbreaker ? `<div class="card" style="border-color:var(--blood)"><span class="t" style="color:var(--bad)">OATHBREAKER</span> <span class="d">you broke a sworn treaty — marked for ${mins(dip.oathbreaker.seconds)}</span></div>` : ''}
       ${(dip.dominant || []).length ? `<div class="d" style="color:var(--dim);font-size:12px">dominant families (fair game for a coalition): ${dip.dominant.map((x) => `[${esc(x.tag)}] ${esc(x.name)}`).join(', ')}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(dip.relations || []).map((r) => `
-        <div class="card"><span class="t">${r.with}</span> <span class="chip ${r.active ? 'good' : ''}">${r.active ? `pact — ${mins(r.seconds || 0)}` : r.pending ? (r.mine ? 'offered — awaiting them' : 'they offered you a pact') : 'lapsed'}</span>
+        <div class="card"><span class="t">${esc(r.with)}</span> <span class="chip ${r.active ? 'good' : ''}">${r.active ? `pact — ${mins(r.seconds || 0)}` : r.pending ? (r.mine ? 'offered — awaiting them' : 'they offered you a pact') : 'lapsed'}</span>
           ${boss && r.pending && !r.mine ? `<button class="act" data-pactaccept="${r.withId}">accept the pact</button>` : ''}
           ${boss && r.active ? `<button class="act" data-pactbreak="${r.withId}" style="border-color:var(--blood)">break it (oathbreak)</button>` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no treaties. A pact is a handshake that stops a war before it starts.</span>'}</div>
@@ -9288,7 +9341,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
         || '<span class="d" style="color:var(--dim)">no strongholds. Build one on turf you hold to make it costly to take — and to draw tribute.</span>'}</div>
       ${(sov.structures || []).some((s) => s.mine && s.incomeOwed) ? `<button class="act" data-do="POST /v1/sov/collect" style="margin-top:4px"${groundOff('The stronghold tribute')}>collect tribute → treasury</button>` : ''}
       ${(sov.structures || []).some((s) => !s.mine && s.vulnerable) ? `<div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => !s.mine && s.vulnerable).map((s) => `
-        <div class="card" style="border-color:var(--blood)"><span class="t">${s.district} — ${s.holderTag ? `[${s.holderTag}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">VULNERABLE</span></span>
+        <div class="card" style="border-color:var(--blood)"><span class="t">${esc(s.district)} — ${s.holderTag ? `[${esc(s.holderTag)}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">VULNERABLE</span></span>
           <div class="d">stand at ${s.district} and lay siege ($${fmt(s.siegeCost || sov.siegeCost || 50000)}) — a win knocks a tier off</div>
           ${boss ? `<button class="act" data-sovsiege="${s.district}" style="border-color:var(--blood)">lay siege</button>` : ''}</div>`).join('')}</div>` : ''}
       ${boss && (g.held || []).length ? `<div style="margin-top:6px">
@@ -9349,7 +9402,7 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           <div class="d" style="margin-top:3px">${esc(c.blurb)}</div>
           <div style="margin-top:4px"><span class="chip good">${c.good}</span> <span class="chip bad">${c.bad}</span></div>
           <button class="act" style="margin-top:5px" data-do="POST /v1/gangs/charter/${c.id}"
-            data-confirm="Run the family as ${esc(c.name)}? You take the handicap with the edge${g.charter ? `, and re-founding costs ${g.charter.changeOmr} $OMR from the reserve` : ' — free the first time'}.">${g.charter ? `re-found as ${esc(c.name)}` : `charter as ${esc(c.name)}`}</button></div>`).join('')
+            data-confirm="Run the family as ${esc(c.name)}?|You take the handicap with the edge${g.charter ? `, and re-founding costs ${g.charter.changeOmr} $OMR from the reserve` : ' — free the first time'}.">${g.charter ? `re-found as ${esc(c.name)}` : `charter as ${esc(c.name)}`}</button></div>`).join('')
         : '<div class="d" style="margin-top:4px;color:var(--dim)">the boss says what the family is</div>'}`)}
 
       ${sect('fam-regalia', 'Family Regalia', 'status badges bought from the $OMR reserve — the boss\'s call', `
@@ -9767,9 +9820,19 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
   function destroyFieldwork() { _fieldworkEpoch++; _fieldwork?.destroy(); _fieldwork = null; _fieldworkEntryView = 'inventory'; }
 
   async function mountFieldworkCity15Drawer(host) {
-    if (!host || host.querySelector('#fieldwork-city15-drawer')) return;
+    if (!host) return;
+    const existing = host.querySelector('#fieldwork-city15-drawer');
+    const curLoc = String(me?.loc || '');
+    if (existing) {
+      if (existing.dataset.district !== curLoc && typeof existing._reloadCity15 === 'function') {
+        existing.dataset.district = curLoc;
+        existing._reloadCity15();
+      }
+      return;
+    }
     const drawer = document.createElement('div');
     drawer.id = 'fieldwork-city15-drawer';
+    drawer.dataset.district = curLoc;
     drawer.style.marginTop = '12px';
     drawer.innerHTML = `
       <div class="card" style="border-color:var(--neon)">
@@ -9787,13 +9850,14 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     const det = drawer.querySelector('#fw-city-adventures-details');
     const advRoot = drawer.querySelector('#fw-city-adventures-root');
     const cityGet = (m, p) => api(m, p);
-    const cityAct = (m, p, b) => act(m, p, b);
-    const state = { encounters: null, index: null, detail: null, pending: false };
+    const cityAct = (m, p, b) => act(m, p, b, { refreshBoard: false });
+    const state = { encounters: null, index: null, detail: null, lastEncounter: null, pending: false };
     const paint = () => {
       if (!window.CityAdventureUi || !advRoot.isConnected) return;
       advRoot.replaceChildren();
       window.CityAdventureUi.render(advRoot, {
-        encounters: state.encounters, index: state.index, detail: state.detail, pending: state.pending,
+        encounters: state.encounters, index: state.index, detail: state.detail, lastEncounter: state.lastEncounter, pending: state.pending,
+        onDismissEncounter: () => { state.lastEncounter = null; paint(); },
         onBind: (el, ev, fn) => el.addEventListener(ev, fn),
         onCrew: () => setTab('crew'),
         onRead: async (kind, input = {}) => {
@@ -9815,6 +9879,9 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           try {
             const r = await cityAct(issued.method || 'POST', issued.path, issued.body || {});
             if (r.code < 400) {
+              if (r.body?.encounter) {
+                state.lastEncounter = r.body.encounter.status && r.body.encounter.status !== 'active' ? r.body.encounter : null;
+              }
               const eR = await cityGet('GET', '/v1/city/encounters');
               const oR = await cityGet('GET', '/v1/city/opportunities');
               if (eR.code < 400) state.encounters = eR.body;
@@ -9829,20 +9896,27 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
       });
     };
     let loaded = false;
+    const loadCity15 = async () => {
+      try {
+        await loadGameScript('/city-adventure-ui.js?v=20261209-2', () => !!window.CityAdventureUi);
+        if (!advRoot.isConnected) return;
+        const eR = await cityGet('GET', '/v1/city/encounters');
+        const oR = await cityGet('GET', '/v1/city/opportunities');
+        if (!advRoot.isConnected) return;
+        if (eR.code < 400) state.encounters = eR.body;
+        if (oR.code < 400) state.index = oR.body;
+        state.detail = null;
+        paint();
+      } catch {
+        if (advRoot.isConnected) advRoot.innerHTML = '<p class="d">District adventures could not be loaded right now.</p>';
+        loaded = false;
+      }
+    };
+    drawer._reloadCity15 = () => { if (det.open) loadCity15(); else loaded = false; };
     det.addEventListener('toggle', async () => {
       if (!det.open || loaded) return;
       loaded = true;
-      try {
-        await loadGameScript('/city-adventure-ui.js?v=20261207-1', () => !!window.CityAdventureUi);
-        const eR = await cityGet('GET', '/v1/city/encounters');
-        const oR = await cityGet('GET', '/v1/city/opportunities');
-        if (eR.code < 400) state.encounters = eR.body;
-        if (oR.code < 400) state.index = oR.body;
-        paint();
-      } catch {
-        advRoot.innerHTML = '<p class="d">District adventures could not be loaded right now.</p>';
-        loaded = false;
-      }
+      await loadCity15();
     });
   }
 
@@ -10564,17 +10638,19 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
     if (!det || det.dataset.wired === '1') return;
     det.dataset.wired = '1';
     const cityGet = (m, p) => api(m, p);
-    const cityAct = (m, p, b) => act(m, p, b);
+    const cityAct = (m, p, b) => act(m, p, b, { refreshBoard: false });
     const state = { board: null, invitations: null, recovery: null, history: null, homes: null, actors: [], pending: false };
     const paintHome = () => {
+      if (!det.isConnected) return;
       const root = det.querySelector('#deed-city-home-root');
-      if (!root || !window.CityHomeUi) return;
+      if (!root || !root.isConnected || !window.CityHomeUi) return;
       root.replaceChildren();
       window.CityHomeUi.render(root, {
         board: state.board, invitations: state.invitations, recovery: state.recovery,
         history: state.history, homes: state.homes, actors: state.actors, pending: state.pending,
         onBind: (el, ev, fn) => el.addEventListener(ev, fn),
         onRead: async (kind, input = {}) => {
+          if (!det.isConnected) return;
           if (kind === 'home-list') {
             const r = await cityGet('GET', `/v1/city/homes?district=${encodeURIComponent(me?.loc || 'docks')}`);
             if (r.code < 400) state.homes = r.body;
@@ -10591,18 +10667,20 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
             const r = await cityGet('GET', '/v1/city/home/activity-history');
             if (r.code < 400) state.history = r.body;
           }
-          paintHome();
+          if (det.isConnected) paintHome();
         },
         onAction: async (issued, fields = {}) => {
-          if (!issued?.path || state.pending) return;
+          if (!issued?.path || state.pending || !det.isConnected) return;
           state.pending = true; paintHome();
           try {
             const r = await cityAct(issued.method || 'POST', issued.path, { ...(issued.body || {}), ...(fields || {}) });
+            if (!det.isConnected) return;
             if (r.code < 400) {
               if (state.board?.home?.key) {
                 const bR = await cityGet('GET', `/v1/city/home/interior?homeKey=${encodeURIComponent(state.board.home.key)}`);
                 if (bR.code < 400) state.board = bR.body;
               }
+              if (!det.isConnected) return;
               const iR = await cityGet('GET', '/v1/city/home/invitations');
               const recR = await cityGet('GET', '/v1/city/home/recovery');
               const hR = await cityGet('GET', '/v1/city/home/activity-history');
@@ -10610,20 +10688,33 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
               if (recR.code < 400) state.recovery = recR.body;
               if (hR.code < 400) state.history = hR.body;
             }
-          } finally { state.pending = false; paintHome(); }
+          } finally { state.pending = false; if (det.isConnected) paintHome(); }
         },
       });
     };
     let loaded = false;
-    det.addEventListener('toggle', async () => {
-      if (!det.open || loaded) return;
-      loaded = true;
+    const loadDrawer = async () => {
+      if (!det.isConnected) return;
       const ksBox = det.querySelector('#deed-keepsakes-box');
       try {
         const invR = await cityGet('GET', '/v1/worldgraph/inventory');
-        const items = [...(invR.body?.currentCharacterItems || invR.body?.items || []), ...(invR.body?.currentCharacterStacks || invR.body?.stacks || [])];
-        const keepsakes = items.filter((it) => /^item:district_[a-z0-9_]+_keepsake$/.test(String(it.templateId || it.template_id || '')));
-        if (ksBox) {
+        if (!det.isConnected) return;
+        const allInv = [
+          ...(invR.body?.items || []),
+          ...(invR.body?.currentCharacterItems || []),
+          ...(invR.body?.stacks || []),
+          ...(invR.body?.currentCharacterStacks || []),
+        ];
+        const seenKs = new Set();
+        const keepsakes = allInv.filter((it) => {
+          const tid = String(it?.templateId || it?.template_id || '');
+          if (!/^item:district_[a-z0-9_]+_keepsake$/.test(tid)) return false;
+          const k = String(it?.id || tid);
+          if (seenKs.has(k)) return false;
+          seenKs.add(k);
+          return true;
+        });
+        if (ksBox && ksBox.isConnected) {
           ksBox.innerHTML = keepsakes.length
             ? keepsakes.map((k) => {
                 const tid = String(k.templateId || k.template_id || '');
@@ -10632,12 +10723,14 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
               }).join(' ')
             : '<span class="d" style="color:var(--dim)">Complete District Story Arcs in Fieldwork to earn permanent district keepsakes (−10% front upkeep &amp; +5% crime cash in that district).</span>';
         }
-        await loadGameScript('/city-home-ui.js?v=20261207-1', () => !!window.CityHomeUi);
+        await loadGameScript('/city-home-ui.js?v=20261209-2', () => !!window.CityHomeUi);
+        if (!det.isConnected) return;
         const hmR = await cityGet('GET', `/v1/city/homes?district=${encodeURIComponent(me?.loc || 'docks')}`);
         const invsR = await cityGet('GET', '/v1/city/home/invitations');
         const recR = await cityGet('GET', '/v1/city/home/recovery');
         const histR = await cityGet('GET', '/v1/city/home/activity-history');
         const stR = await cityGet('GET', '/v1/streets');
+        if (!det.isConnected) return;
         if (hmR.code < 400) state.homes = hmR.body;
         if (invsR.code < 400) state.invitations = invsR.body;
         if (recR.code < 400) state.recovery = recR.body;
@@ -10647,35 +10740,55 @@ html[data-omerta-skin="retro"] #screen-auth .landing-proof b { color:var(--retro
           const bR = await cityGet('GET', `/v1/city/home/interior?homeKey=${encodeURIComponent(state.homes.myHome.key)}`);
           if (bR.code < 400) state.board = bR.body;
         }
+        if (!det.isConnected) return;
         const prepHost = det.querySelector('#deed-home-prep-box');
-        if (prepHost) {
+        if (prepHost && prepHost.isConnected) {
           const hiR = await cityGet('GET', '/v1/city/home/interior');
+          if (!det.isConnected) return;
           const hi = hiR.body || {};
           const rm = hi.room;
-          const actv = (hi.openActivities || [])[0] || null;
+          const openActs = Array.isArray(hi.openActivities) ? hi.openActivities : [];
           const buff = hi.prepBuff;
+          const actRows = openActs.map((a) => `
+            <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              <span class="d"><b>${esc(a.puzzleId || 'briefing')}</b> · ${esc(a.streetName || a.homeKey || 'deed room')} (${esc(a.hostName || 'host')})</span>
+              ${a.solvedByMe
+                ? '<span class="chip good">✓ Solved</span>'
+                : `<input data-prep-ans="${esc(a.id)}" placeholder="clue note (optional)" size="20"><button type="button" class="act prime" data-prep-solve="${esc(a.id)}">solve (+5% prep)</button>`}
+            </div>`).join('');
           prepHost.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--gold)">
             <span class="t">🧩 Hosted Home Prep Room &amp; Syndicate Briefing</span>
             ${buff ? `<span class="chip good">+${Math.round((Number(buff.crimeOddsBonus || 0.05)) * 100)}% Crime &amp; Heist Prep Active</span>` : ''}
             <div class="d">${rm ? `Furnishings: ${(rm.furnishings || []).map(esc).join(', ') || 'standard'}` : 'Activate your deed home room to arrange furnishings and host crew prep puzzles (+5% crime &amp; heist odds for 6h).'}</div>
             <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
               ${!rm ? '<button type="button" class="act prime" id="dh-prep-act">activate prep room</button>' : '<button type="button" class="act" id="dh-prep-lay">arrange cipher desk &amp; map table</button>'}
-              ${rm && !actv ? '<select id="dh-prep-puz"><option value="evening-notebook">Evening Notebook</option><option value="lights-out">Lights Out</option><option value="visitor-welcome">Visitor Welcome</option></select><button type="button" class="act prime" id="dh-prep-host">host prep briefing</button>' : ''}
-              ${actv ? `<input id="dh-prep-ans" placeholder="clue note (optional)" size="22"><button type="button" class="act prime" id="dh-prep-solve" data-actid="${esc(actv.id)}">solve ${esc(actv.puzzleId || 'briefing')} (+5% prep)</button>` : ''}
-            </div></div>`;
+              ${rm ? '<select id="dh-prep-puz"><option value="evening-notebook">Evening Notebook</option><option value="lights-out">Lights Out</option><option value="visitor-welcome">Visitor Welcome</option></select><button type="button" class="act prime" id="dh-prep-host">host prep briefing</button>' : ''}
+            </div>
+            ${actRows ? `<div style="margin-top:6px;border-top:1px solid var(--line);padding-top:6px"><div class="d"><b>Open district briefings (${openActs.length})</b></div>${actRows}</div>` : ''}
+          </div>`;
           const bAct = prepHost.querySelector('#dh-prep-act');
-          if (bAct) bAct.onclick = () => cityAct('POST', '/v1/city/home/activate', { furnishings: ['cipher_desk', 'workbench', 'wall_safe'] }).then(() => { loaded = false; det.dispatchEvent(new Event('toggle')); });
+          if (bAct) bAct.onclick = () => cityAct('POST', '/v1/city/home/activate', { furnishings: ['cipher_desk', 'workbench', 'wall_safe'] }).then(() => { if (det.isConnected) loadDrawer(); });
           const bLay = prepHost.querySelector('#dh-prep-lay');
-          if (bLay) bLay.onclick = () => cityAct('POST', '/v1/city/home/layout', { furnishings: ['cipher_desk', 'workbench', 'wall_safe', 'map_table'] }).then(() => { loaded = false; det.dispatchEvent(new Event('toggle')); });
+          if (bLay) bLay.onclick = () => cityAct('POST', '/v1/city/home/layout', { furnishings: ['cipher_desk', 'workbench', 'wall_safe', 'map_table'] }).then(() => { if (det.isConnected) loadDrawer(); });
           const bHst = prepHost.querySelector('#dh-prep-host');
-          if (bHst) bHst.onclick = () => cityAct('POST', '/v1/city/home/host', { puzzleId: prepHost.querySelector('#dh-prep-puz').value }).then(() => { loaded = false; det.dispatchEvent(new Event('toggle')); });
-          const bSlv = prepHost.querySelector('#dh-prep-solve');
-          if (bSlv) bSlv.onclick = () => cityAct('POST', `/v1/city/home/activities/${bSlv.dataset.actid}/solve`, { answer: prepHost.querySelector('#dh-prep-ans').value.trim() || 'confirmed' }).then(() => { loaded = false; det.dispatchEvent(new Event('toggle')); });
+          if (bHst) bHst.onclick = () => cityAct('POST', '/v1/city/home/host', { puzzleId: prepHost.querySelector('#dh-prep-puz').value }).then(() => { if (det.isConnected) loadDrawer(); });
+          prepHost.querySelectorAll('[data-prep-solve]').forEach((btn) => {
+            btn.onclick = () => {
+              const aid = btn.dataset.prepSolve;
+              const inp = prepHost.querySelector(`[data-prep-ans="${CSS.escape(aid)}"]`);
+              cityAct('POST', `/v1/city/home/activities/${encodeURIComponent(aid)}/solve`, { answer: (inp?.value || '').trim() || 'confirmed' }).then(() => { if (det.isConnected) loadDrawer(); });
+            };
+          });
         }
         paintHome();
       } catch {
         loaded = false;
       }
+    };
+    det.addEventListener('toggle', async () => {
+      if (!det.open || loaded) return;
+      loaded = true;
+      await loadDrawer();
     });
   }
   let deedPropertyFocus = null;
@@ -11991,8 +12104,18 @@ async function renderStart() {
         const flagship = pillars.length ? `<div style="margin-top:10px"><div class="d" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)">Flagship 6-Pillar Leaders</div>
           <div class="grid" style="margin-top:6px">${pillars.map((pl) => {
             const lead = (pl.top || [])[0];
+            const statParts = [];
+            if (lead) {
+              if (lead.level != null) statParts.push(`lvl ${lead.level}`);
+              if (lead.standing != null) statParts.push(`${fmt(lead.standing)} standing`);
+              if (lead.earned != null) statParts.push(`$${fmt(lead.earned)} earned`);
+              if (lead.recruits != null) statParts.push(`${fmt(lead.recruits)} recruits`);
+              if (lead.kills != null) statParts.push(`${fmt(lead.kills)} kills`);
+              if (lead.rep != null && lead.kills == null) statParts.push(`${fmt(lead.rep)} rep`);
+              if (lead.wealthBand) statParts.push(esc(lead.wealthBand));
+            }
             return `<div class="card"><span class="t">${esc(pl.title)}</span>
-              <div class="d">${lead ? `<b>#1 ${esc(lead.name || lead.tag || 'Leader')}</b>${lead.level != null ? ` · lvl ${lead.level}` : ''}${lead.standing != null ? ` · ${fmt(lead.standing)}` : ''}` : 'No leader yet'}</div></div>`;
+              <div class="d">${lead ? `<b>#1 ${esc(lead.name || lead.tag || 'Leader')}</b>${statParts.length ? ` · ${statParts.join(' · ')}` : ''}` : 'No leader yet'}</div></div>`;
           }).join('')}</div></div>` : '';
         el.innerHTML = mine + `<div class="grid" style="margin-top:8px">${top || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>` + flagship;
         el.style.color = ''; el.style.fontSize = '';
@@ -12136,13 +12259,13 @@ async function renderStart() {
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <input id="alch-discord-url" type="url" placeholder="https://discord.com/api/webhooks/..." style="flex:1;min-width:180px">
             <button type="button" class="act" id="alch-discord-save">${discordCh ? 'update Discord' : 'connect Discord'}</button>
-            ${discordCh ? `<span class="chip good">Discord ${esc(discordCh.masked || 'connected')}</span> <button type="button" class="act" data-alch-del="discord">remove</button>` : ''}
+            ${discordCh ? `<span class="chip ${discordCh.enabled === false ? 'bad' : 'good'}">Discord ${esc(discordCh.masked || 'connected')}${discordCh.enabled === false ? ' (disabled — update webhook)' : ''}</span> <button type="button" class="act" data-alch-del="discord">remove</button>` : ''}
           </div>
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <input id="alch-tg-token" type="password" placeholder="Telegram bot token" autocomplete="off" style="flex:1;min-width:140px">
             <input id="alch-tg-chat" placeholder="Chat ID" size="12" autocomplete="off">
             <button type="button" class="act" id="alch-tg-save">${telegramCh ? 'update Telegram' : 'connect Telegram'}</button>
-            ${telegramCh ? `<span class="chip good">Telegram ${esc(telegramCh.masked || 'connected')}</span> <button type="button" class="act" data-alch-del="telegram">remove</button>` : ''}
+            ${telegramCh ? `<span class="chip ${telegramCh.enabled === false ? 'bad' : 'good'}">Telegram ${esc(telegramCh.masked || 'connected')}${telegramCh.enabled === false ? ' (disabled — update token)' : ''}</span> <button type="button" class="act" data-alch-del="telegram">remove</button>` : ''}
           </div>
         </div>`;
     const digestBox = dg.available ? `
@@ -12314,16 +12437,16 @@ async function renderStart() {
     { const dsave = t.querySelector('#alch-discord-save'); if (dsave) dsave.onclick = () => {
       const webhookUrl = (t.querySelector('#alch-discord-url')?.value || '').trim();
       if (!webhookUrl) return toast('Enter a Discord webhook URL.', true);
-      act('POST', '/v1/alerts/channels', { kind: 'discord', webhookUrl }).then(() => renderProfile());
+      act('POST', '/v1/alerts/channels', { kind: 'discord', webhookUrl }, { refreshBoard: false }).then((r) => { if (r && r.code < 400) renderProfile(); });
     }; }
     { const tsave = t.querySelector('#alch-tg-save'); if (tsave) tsave.onclick = () => {
       const botToken = (t.querySelector('#alch-tg-token')?.value || '').trim();
       const chatId = (t.querySelector('#alch-tg-chat')?.value || '').trim();
       if (!botToken || !chatId) return toast('Enter both Telegram bot token and chat ID.', true);
-      act('POST', '/v1/alerts/channels', { kind: 'telegram', botToken, chatId }).then(() => renderProfile());
+      act('POST', '/v1/alerts/channels', { kind: 'telegram', botToken, chatId }, { refreshBoard: false }).then((r) => { if (r && r.code < 400) renderProfile(); });
     }; }
     t.querySelectorAll('[data-alch-del]').forEach((b) => b.onclick = () =>
-      act('DELETE', `/v1/alerts/channels/${encodeURIComponent(b.dataset.alchDel)}`, {}).then(() => renderProfile()));
+      act('DELETE', `/v1/alerts/channels/${encodeURIComponent(b.dataset.alchDel)}`, {}, { refreshBoard: false }).then((r) => { if (r && r.code < 400) renderProfile(); }));
     { const rch = t.querySelector('#ret-clear-hire'); if (rch) rch.onclick = () => {
       try { sessionStorage.removeItem('omerta_hire_agent'); } catch {}
       renderProfile();
@@ -12665,10 +12788,11 @@ async function renderStart() {
       <span class="t">👥 On Your Block (${esc(me?.loc || 'here')})</span> <span class="chip good">${nearbyHere.length} nearby</span>
       <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${nearbyHere.map((s) => `<span class="chip" style="display:inline-flex;align-items:center;gap:5px">${s.name ? `<b>${esc(s.name)}</b>` : 'Unintroduced face'}${s.level != null ? ` L${s.level}` : ''}${s.gangTag ? ` [${esc(s.gangTag)}]` : ''}${s.npc ? ' · resident' : ''}${s.jailed ? ' · lockup' : ''}${s.hospitalized ? ' · hosp' : ''}${!s.name ? ` <button type="button" class="act" data-meetstreet="${esc(s.id)}" style="padding:1px 6px;font-size:10.5px">Introduce yourself</button>` : ''}</span>`).join('')}</div>
     </div>` : '';
-    const pushLuckBanner = (pushLuckOffer && pushLuckOffer.expiresAt > Date.now() && lvl <= 15 && !(me?.jailSeconds > 0)) ? `<div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,rgba(232,179,75,.10),transparent);margin-bottom:8px">
+    const pushLuckLeft = pushLuckOffer ? Math.max(0, Math.ceil((pushLuckOffer.expiresAt - Date.now()) / 1000)) : 0;
+    const pushLuckBanner = (pushLuckOffer && pushLuckLeft > 0 && (!pushLuckOffer.characterId || pushLuckOffer.characterId === me?.id) && lvl <= 15 && !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0)) ? `<div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,rgba(232,179,75,.10),transparent);margin-bottom:8px">
       <span class="t" style="color:var(--gold)">🎲 PUSH YOUR LUCK — DOUBLE-DIP WINDOW</span>
       <span class="chip good">${pushLuckOffer.winPct || 58}% win · +$${fmt(pushLuckOffer.potentialBonus || 0)}</span>
-      <div class="d">Reach back for one extra envelope before the sirens pull up (${Math.max(1, Math.ceil((pushLuckOffer.expiresAt - Date.now()) / 1000))}s left). Win for +$${fmt(pushLuckOffer.potentialBonus || 0)} + rep; bust pays a $${fmt(pushLuckOffer.bustFine || 0)} fine and 30s lockup.</div>
+      <div class="d">Reach back for one extra envelope before the sirens pull up (${cd(pushLuckLeft, 'expired')} left). Win for +$${fmt(pushLuckOffer.potentialBonus || 0)} + rep; bust pays a $${fmt(pushLuckOffer.bustFine || 0)} fine and 30s lockup.</div>
       <div style="margin-top:6px"><button type="button" class="act prime" id="st-push-luck"${groundOff('Pushing your luck')}>🎲 Push Your Luck (+$${fmt(pushLuckOffer.potentialBonus || 0)})</button></div>
     </div>` : '';
     t.innerHTML = `
@@ -12775,8 +12899,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-daily]').forEach((b) => b.onclick = () => act('POST', `/v1/daily/${b.dataset.daily}/claim`, {}).then(renderStreets));
     t.querySelectorAll('[data-dailyreroll]').forEach((b) => b.onclick = () => act('POST', `/v1/daily/${b.dataset.dailyreroll}/reroll`, {}).then(renderStreets));
     { const plBtn = t.querySelector('#st-push-luck'); if (plBtn) plBtn.onclick = () => {
-      pushLuckOffer = null;
-      act('POST', '/v1/crimes/push-luck', {}).then(renderStreets);
+      act('POST', '/v1/crimes/push-luck', {}).then((r) => {
+        if (r && (r.code < 400 || ['no_push_luck', 'expired', 'level'].includes(r.body?.error))) pushLuckOffer = null;
+        renderStreets();
+      });
     }; }
     { const dc = t.querySelector('#st-diner-coffee'); if (dc) dc.onclick = () => act('POST', '/v1/streets/diner', {}).then(renderStreets); }
     { const sw = t.querySelector('#st-second-wind'); if (sw) sw.onclick = () => act('POST', '/v1/streets/second-wind', {}).then(renderStreets); }
@@ -13001,8 +13127,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${(f.allies || []).length ? `<div class="d" style="color:var(--dim)">🤝 allied with ${f.allies.map(esc).join(', ')}</div>` : ''}
           ${f.pact?.active ? '<div class="d" style="color:var(--good)">☮ at peace — they won\'t come for your family (and you can\'t raid them)</div>' : (f.pact?.pending && f.pact?.mine ? '<div class="d" style="color:var(--dim)">peace offer pending — they\'ll answer soon</div>' : '')}
           ${f.pact?.active ? '' : (f.canRaid ? `<button class="act" data-familyraid="${f.id}" style="border-color:var(--blood)">raid them (energy + ammo — they hit back)</button>` : `<span class="chip">need lvl ${bw.you?.minLvl || 8}</span>`)}
-          ${bw.you && !f.heldBy?.mine && cityBoss ? (f.pact?.active ? `<button class="act" data-do="DELETE /v1/diplomacy/pact/${f.id}" data-confirm="Breaking a sworn peace marks your family OATHBREAKER and costs the boss honor.">break the peace (oathbreak)</button>` : (!f.pact?.pending && !f.atWar ? `<button class="act" data-do="POST /v1/diplomacy/pact/${f.id}" data-confirm="Sue this outfit for peace — while the pact stands they won't open hostilities on your family, and you agree not to raid them.">sue for peace (a pact)</button>` : '')) : ''}
-          ${!f.atWar && !f.heldBy?.mine && !f.pact?.active && bw.you && bw.you.activeWars === 0 && cityBoss ? `<button class="act" data-do="POST /v1/npcfamily/${f.id}/war" data-confirm="A war chest of $${fmt(bw.you.warCost)} comes out of the family treasury. Land ${bw.you.warWinScore} raids on them inside a day to win a campaign trophy.">declare a family war ($${fmt(bw.you.warCost)})</button>` : ''}</div>`).join('') || '<span class="d" style="color:var(--dim)">no rival families on the map yet</span>'}</div>
+          ${bw.you && !f.heldBy?.mine && cityBoss ? (f.pact?.active ? `<button class="act" data-do="DELETE /v1/diplomacy/pact/${f.id}" data-confirm="Break the peace?|Breaking a sworn peace marks your family OATHBREAKER and costs the boss honor.">break the peace (oathbreak)</button>` : (!f.pact?.pending && !f.atWar ? `<button class="act" data-do="POST /v1/diplomacy/pact/${f.id}" data-confirm="Sue for peace?|While the pact stands they won't open hostilities on your family, and you agree not to raid them.">sue for peace (a pact)</button>` : '')) : ''}
+          ${!f.atWar && !f.heldBy?.mine && !f.pact?.active && bw.you && bw.you.activeWars === 0 && cityBoss ? `<button class="act" data-do="POST /v1/npcfamily/${f.id}/war" data-confirm="Declare a family war?|A war chest of $${fmt(bw.you.warCost)} comes out of the family treasury. Land ${bw.you.warWinScore} raids on them inside a day to win a campaign trophy.">declare a family war ($${fmt(bw.you.warCost)})</button>` : ''}</div>`).join('') || '<span class="d" style="color:var(--dim)">no rival families on the map yet</span>'}</div>
       ${bw.you && !cityBoss ? '<div class="d" style="color:var(--dim);margin-top:6px">Treaties and war declarations are the boss\'s call — you can raid them, but suing for peace or opening a campaign takes the boss or underboss.</div>' : ''}
       <h2 style="margin-top:12px">🏛 Weekly Municipal Concessions <span class="d" style="font-size:11px">(week ${conc.week ?? '—'} · cash-escrow charters — outbid cash is refundable any time)</span></h2>
       ${(conc.refundableCash || 0) > 0 ? `<div class="card" style="border-color:var(--neon);margin-bottom:6px"><span class="t">Outbid Escrow Ready: $${fmt(conc.refundableCash)}</span> <button class="act prime" id="conc-refund"${groundOff('Claiming concession refund')}>claim refund</button></div>` : ''}
@@ -13072,7 +13198,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const lm = (await api('GET', '/v1/landmarks')).body;
     $('#landmark-slot').innerHTML = `<div class="grid">${(lm?.landmarks || []).map((l) => `
       <div class="card"><span class="t">${l.place}</span>
-        <div class="d">${l.holder ? `held by <b>${l.holder}</b> (${fmt(l.amount)} $OMR)` : 'open — no plaque yet'}</div>
+        <div class="d">${l.holder ? `held by <b>${esc(l.holder)}</b> (${fmt(l.amount)} $OMR)` : 'open — no plaque yet'}</div>
         <input data-lmamt="${l.district}" placeholder="≥${fmt(l.nextMin)} $OMR" size="8"> <button class="act" data-lm="${l.district}">dedicate</button>
         <div class="d" style="font-size:11px;margin-top:4px">the $OMR is BURNED, and a bigger flex takes the plaque off you — no refund, ever. Bid what the glory is worth.</div></div>`).join('')}</div>`;
     $('#landmark-slot').querySelectorAll('[data-lm]').forEach((b) => b.onclick = () =>
@@ -13164,7 +13290,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:14px">The Track <span class="d" style="font-size:11px">(the dogs &amp; the ponies — daily card, one bet a race, pays the posted odds)</span></h2>
       ${(() => { const tk = den.track || {};
         const card = (race, runners) => `<div class="d" style="font-size:12.5px;margin:3px 0"><b>${race === 'dogs' ? '🐕 The Greyhounds' : '🐎 The Ponies'}:</b> ${(runners || []).map((rn) => `${rn.post}. ${rn.player ? '<span style="color:var(--neon)">' + esc(rn.name) + ' ★</span>' : esc(rn.name)} <span style="color:var(--gold)">${rn.odds}:1</span>`).join(' &nbsp;·&nbsp; ') || '—'}</div>`;
-        const mine = (tk.myEntries || []).map((e) => `${e.racer} in the ${e.race} (post ${e.post}, form ${e.form})`).join(' · ');
+        const mine = (tk.myEntries || []).map((e) => `${esc(e.racer)} in the ${esc(e.race)} (post ${e.post}, form ${e.form})`).join(' · ');
         return card('dogs', tk.dogs) + card('horses', tk.horses) +
           `${mine ? `<div class="d" style="font-size:12.5px;color:var(--neon)">your runners: ${mine}</div>` : ''}
            <div style="margin-top:4px"><select id="trk-race"><option value="dogs">the dogs</option><option value="horses">the horses</option></select>
@@ -13998,7 +14124,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d" style="margin-top:4px">
           the law: <b style="color:${stageColor[i.law.stage] || 'var(--dim)'};text-transform:uppercase">${i.law.stage}</b>${i.law.indicted ? ' · INDICTED' : ''} · heat <b style="color:${bandColor(i.law.heat)}">${i.law.heat}</b><br>
           money: ${i.wealth}<br>
-          rackets: ${i.ops.businesses} front(s) · ${i.ops.rackets} racket(s) · ${i.ops.territory} turf op(s)${i.ops.family ? ' · <b>' + i.ops.family + '</b>' : ' · unaffiliated'}
+          rackets: ${i.ops.businesses} front(s) · ${i.ops.rackets} racket(s) · ${i.ops.territory} turf op(s)${i.ops.family ? ' · <b>' + esc(i.ops.family) + '</b>' : ' · unaffiliated'}
         </div>
         <div class="d" style="font-size:11px;margin-top:4px">${esc(PX.source('tap',i.expiresSeconds))} Wire expires ${mins(i.expiresSeconds)}.</div>
       </div>`).join('');
@@ -14009,7 +14135,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${i.huntingYou ? '<span class="chip bad">HUNTING YOU</span>' : ''}${i.wanted ? '<span class="chip bad">WANTED</span>' : ''}
         <div class="d" style="margin-top:4px">
           the law: <b style="color:${stageColor[i.law.stage] || 'var(--dim)'};text-transform:uppercase">${i.law.stage}</b> · heat <b style="color:${bandColor(i.law.heat)}">${i.law.heat}</b> · money: ${i.wealth}<br>
-          rackets: ${i.ops.businesses} front(s) · ${i.ops.rackets} racket(s) · ${i.ops.territory} turf op(s)${i.ops.family ? ' · <b>' + i.ops.family + '</b>' : ''}<br>
+          rackets: ${i.ops.businesses} front(s) · ${i.ops.rackets} racket(s) · ${i.ops.territory} turf op(s)${i.ops.family ? ' · <b>' + esc(i.ops.family) + '</b>' : ''}<br>
           hunting ${i.huntingAnyone} mark(s) right now
         </div>
         <div class="d" style="font-size:11px;margin-top:4px">${esc(PX.source('informant',i.paidSeconds))} Retainer expires ${mins(i.paidSeconds)}.</div>
@@ -14093,7 +14219,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <button class="act" id="sec-dig-cash"${groundOff('Working a gumshoe trash-run')}>gumshoe trash-run ($${fmt(SEC.digCash || 25000)} + 5 nv · local)</button>
       </div>
       ${(SEC.held || []).length ? `<div class="grid" style="margin-top:6px">${SEC.held.map((s) => `
-        <div class="card"><span class="t">🗂 ${esc(s.kindName)}</span> <span class="chip">on ${s.on}</span>
+        <div class="card"><span class="t">🗂 ${esc(s.kindName)}</span> <span class="chip">on ${esc(s.on)}</span>
           ${s.demand != null ? `<div class="d">demand out: $${fmt(s.demand)} — ${mins(s.deadlineSeconds)} to pay or it blows</div>`
             : `<div class="d">worth up to $${fmt(s.hushCap)} hush · goes stale in ${mins(s.ttlSeconds)}</div>
                <div style="margin-top:4px"><input data-secamt="${s.id}" placeholder="demand $" size="9">
@@ -14108,7 +14234,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">${W.premium.threats.huntersCount} hunter(s) have a search out on you${W.premium.threats.contracts.length ? ' · contracts on your head: ' + W.premium.threats.contracts.map((c) => `${c.kind} $${fmt(c.pot)}`).join(', ') : ' · no open contracts'}</div>
       </div>
       ${W.premium.warRoom ? `<div class="card"><span class="t">${esc(W.premium.warRoom.name)}</span>
-        <div class="d">turf held: ${(W.premium.warRoom.held || []).join(', ') || 'none'}${W.premium.warRoom.war ? ` · AT WAR with ${W.premium.warRoom.war.with} (${W.premium.warRoom.war.us}–${W.premium.warRoom.war.them})` : ' · at peace'}</div></div>` : ''}
+        <div class="d">turf held: ${(W.premium.warRoom.held || []).map(esc).join(', ') || 'none'}${W.premium.warRoom.war ? ` · AT WAR with ${esc(W.premium.warRoom.war.with)} (${W.premium.warRoom.war.us}–${W.premium.warRoom.war.them})` : ' · at peace'}</div></div>` : ''}
       <h2 style="margin-top:12px">Law Forecast</h2>
       <div class="grid">${(() => { const today = (W.premium.forecast || [])[0]?.day || 0; return (W.premium.forecast || []).map((f) => `<div class="card"><span class="t">${f.day === today ? 'today' : '+' + (f.day - today) + 'd'}</span><div class="d">${f.city || ''} · law: ${f.law || ''}</div></div>`).join(''); })()}</div>
       ` : ''}`;
@@ -14331,7 +14457,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card">${ico('car', c.model)}<span class="t">${c.model}${c.trim ? ' · ' + c.trim : ''}</span>
           ${c.rarity && c.rarity !== 'common' ? `<span class="chip good">${esc(c.rarity.toUpperCase())}</span>` : ''}
           ${c.run ? `<span class="chip warn" title="only ${c.runCap} will ever exist — melting one takes it out of the world for good">${esc(c.runName)} · ${c.serial}/${c.runCap}</span>` : ''}
-          ${c.plate ? `<span class="chip">[${c.plate}]</span>` : ''}${me.getawayCarId === c.id ? '<span class="chip good">GETAWAY RIDE</span>' : ''}${c.listed ? '<span class="chip cold">ON THE BLOCK</span>' : ''}${c.pledged ? '<span class="chip cold">PLEDGED</span>' : ''}
+          ${c.plate ? `<span class="chip">[${esc(c.plate)}]</span>` : ''}${me.getawayCarId === c.id ? '<span class="chip good">GETAWAY RIDE</span>' : ''}${c.listed ? '<span class="chip cold">ON THE BLOCK</span>' : ''}${c.pledged ? '<span class="chip cold">PLEDGED</span>' : ''}
           <div class="d">damage ${c.dmg}%</div>
           ${c.choices ? `<dl class="d"><dt>Fence</dt><dd>$${fmt(c.choices.fence.net)} after fees and tax. Removes the car.</dd>
             <dt>Melt</dt><dd>${fmt(c.choices.melt.personal)} rounds for you${c.choices.melt.family ? `; ${fmt(c.choices.melt.family)} rounds and $${fmt(c.choices.melt.treasury)} for your Family` : ''}. Removes the car${c.run ? ' and permanently reduces this limited run' : ''}.</dd>
@@ -14839,7 +14965,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">The Circuit <span class="d" style="font-size:11px">(other managers' fighters — belt holder first)</span></h2>
       <div class="grid">${(b.circuit || []).filter((f) => !f.mine).map((f) => `
         <div class="card"><span class="t">${f.belt ? '🏆 ' : ''}${esc(f.name)}</span><span class="chip">${f.rank}</span>
-          <div class="d">${f.manager} · ${f.record} · form ${f.form}${f.injured ? ' · <span style="color:var(--bad)">laid up</span>' : ''}${f.boutLimit ? ' · takes $' + fmt(f.boutLimit) : ''}</div>
+          <div class="d">${esc(f.manager)} · ${esc(f.record)} · form ${f.form}${f.injured ? ' · <span style="color:var(--bad)">laid up</span>' : ''}${f.boutLimit ? ' · takes $' + fmt(f.boutLimit) : ''}</div>
           ${f.taking && ready.length ? `<div style="margin-top:4px" class="d">
             <select id="bx-my-${f.fighterId}">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (${m.form})</option>`).join('')}</select>
             <input id="bx-purse-${f.fighterId}" placeholder="purse $" size="7"> <button class="act" data-fight="${f.managerId}" data-oppf="${f.fighterId}" style="border-color:var(--bad)">make the match${f.belt ? ' (TITLE)' : ''}</button>
@@ -14855,7 +14981,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="row" style="margin:7px 0 2px;font-size:12px"><span>${esc(m.a.name)}</span><span class="k">pot $${fmt(total)}</span><span>${esc(m.b.name)}</span></div>
           <div class="bar tug" style="height:12px;margin:0 0 3px"><i style="width:${oddsA}%"></i></div>
           <div class="row" style="margin:0 0 4px;font-size:11.5px"><span class="k">$${fmt(m.a.pool)} (${oddsA}%)</span><span class="k">$${fmt(m.b.pool)} (${100 - oddsA}%)</span></div>
-          ${m.yourBet ? `<div class="d" style="color:var(--neon)">your bet: $${fmt(m.yourBet.amount)} on ${m.yourBet.on}</div>`
+          ${m.yourBet ? `<div class="d" style="color:var(--neon)">your bet: $${fmt(m.yourBet.amount)} on ${esc(m.yourBet.on)}</div>`
             : (m.isPrincipal || m.closesSeconds <= 0) ? '' : `<div style="margin-top:4px" class="d">
               <input id="bx-bet-${m.id}" placeholder="$${fmt(b.betMin)}–${fmt(b.betMax)}" size="9">
               <button class="act" data-bet="${m.id}" data-bf="${m.a.fighterId}">on ${esc(m.a.name)}</button>
@@ -15012,7 +15138,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>
       <div class="card"><span class="t">The Strip (PvP)</span>
         <div class="d">Other drivers' cars taking a race. Wager races: pick your own ride, name a wager up to their limit — winner takes the pot minus a 5% rake, the loser's car takes damage. <b style="color:var(--bad)">🎀 pinks</b> races have no cash — the winner <b>takes the loser's car</b>.</div>
-        ${strip.length ? strip.map((s) => `<div class="row" style="margin-top:4px"><span>${s.owner}'s ${s.model} <span class="chip">${s.band}</span>${s.limit ? ` · up to $${fmt(s.limit)}` : ''}${s.forPinks ? ' · <span class="chip" style="color:var(--bad)">🎀 for pinks</span>' : ''}</span>
+        ${strip.length ? strip.map((s) => `<div class="row" style="margin-top:4px"><span>${esc(s.owner)}'s ${esc(s.model)} <span class="chip">${esc(s.band)}</span>${s.limit ? ` · up to $${fmt(s.limit)}` : ''}${s.forPinks ? ' · <span class="chip" style="color:var(--bad)">🎀 for pinks</span>' : ''}</span>
           <span><select class="rc-mycar" data-for="${s.carId}">${carOpts}</select><button class="act nosbtn rc-nos" data-for="${s.carId}" data-armed="0">NOS</button>
           ${s.limit ? `<input id="rc-w-${s.carId}" type="number" placeholder="wager $" style="width:90px"><button class="act" data-race="${s.ownerId}" data-car="${s.carId}"${cd > 0 ? ' disabled' : ''}>race</button>` : ''}
           ${s.forPinks ? `<button class="act" data-pinkrace="${s.ownerId}" data-car="${s.carId}"${cd > 0 ? ' disabled' : ''} style="color:var(--bad)">🎀 for pinks</button>` : ''}</span></div>`).join('') : '<div class="d">Nobody\'s on the strip right now. List one of your own — for a wager or for pinks — to draw a challenger.</div>'}
@@ -15106,7 +15232,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>
       ${(b.seas && b.seas.length) ? `<div class="card" style="margin-top:12px"><span class="t">The Seas — runs out there now <span class="chip">piracy</span></span>
         <div class="d">Run down a rival's cargo with your own fast boat + guns (${(b.piracy||{}).ammo} rounds, ${(b.piracy||{}).energy} energy). A win takes a cut of the haul; a loss puts you in the water. ${b.atDocks ? '' : '<b>Travel to the docks to give chase.</b>'}</div>
-        ${b.seas.map((s) => `<div class="row" style="margin-top:4px"><span><b>${s.runner}</b> — ${esc(s.routeName)} · <span class="chip">${s.band}</span> · in ${mins(s.etaSeconds)}</span><button class="act" data-pirate="${s.boatId}"${b.atDocks ? '' : ' disabled'}>run her down</button></div>`).join('')}
+        ${b.seas.map((s) => `<div class="row" style="margin-top:4px"><span><b>${esc(s.runner)}</b> — ${esc(s.routeName)} · <span class="chip">${esc(s.band)}</span> · in ${mins(s.etaSeconds)}</span><button class="act" data-pirate="${s.boatId}"${b.atDocks ? '' : ' disabled'}>run her down</button></div>`).join('')}
       </div>` : (me.level >= ((b.piracy||{}).minLevel||10) ? '<div class="card" style="margin-top:12px"><span class="t">The Seas</span><div class="d">No rival runs out there right now. Keep a fast boat docked and check back — a loaded run is worth chasing.</div></div>' : '')}`;
     if (currentTab === 'port') retroUX?.port?.(t, b);
     t.querySelectorAll('[data-buy]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.buy}`, null).then(() => renderPort()));
@@ -15239,7 +15365,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <button class="act" id="cv-open">open a shipment</button>
         ${Object.values(me.cargo || {}).every((q) => !q) ? '<span class="d" style="color:var(--dim);font-size:12.5px"> (trunk empty — buy goods on the Streets or switch to lab stash)</span>' : ''}`}
       ${(cb.inTransit || []).length ? `<div class="grid" style="margin-top:6px">${cb.inTransit.map((c) => `
-        <div class="card"><span class="t">${c.npc ? '🚚 An unmarked truck' : `${c.owner}'s convoy`}${c.npc ? ' <span class="chip">NPC</span>' : ''}</span>
+        <div class="card"><span class="t">${c.npc ? '🚚 An unmarked truck' : `${esc(c.owner)}'s convoy`}${c.npc ? ' <span class="chip">NPC</span>' : ''}</span>
           <div class="d">${c.from} → ${c.to} · value ${c.band} · arrives ${mins(c.arrivesSeconds)} · ${c.ambushesLeft} ambush${c.ambushesLeft === 1 ? '' : 'es'} left</div>
           <button class="act" data-ambush="${c.id}"${c.canAmbush !== false ? '' : ' disabled'}>AMBUSH (energy + ammo + heat)</button>
           ${!c.npc ? ` <button class="act" data-escort="${c.id}"${groundOff('Signing on as convoy escort')}>🛡 sign on as armed escort</button>` : ''}</div>`).join('')}</div>`
@@ -15415,7 +15541,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(b.active || []).length ? `<div class="grid">${b.active.map((l) => `
         <div class="card"><span class="t">${l.role === 'lender' ? 'they owe you' : 'YOU OWE'} $${fmt(l.owed)}</span>
           ${l.overdue ? '<span class="chip bad">OVERDUE</span>' : ''}${l.collateral ? '<span class="chip">secured</span>' : ''}${l.pledgedOmr > 0 ? `<span class="chip">${fmt(l.pledgedOmr)} $OMR pledged</span>` : ''}${l.forSale ? `<span class="chip cold">paper listed $${fmt(l.forSale)}</span>` : ''}
-          <div class="d">${l.role === 'lender' ? 'to' : 'to'} ${l.counterparty} · ${l.overdue ? 'past due' : 'due in ' + mins(l.dueSeconds)}</div>
+          <div class="d">${l.role === 'lender' ? 'to' : 'from'} ${esc(l.counterparty)} · ${l.overdue ? 'past due' : 'due in ' + mins(l.dueSeconds)}</div>
           ${l.role === 'borrower' ? `<button class="act" data-loando="repay:${l.id}">square it</button>`
             : `${l.overdue ? `<button class="act" data-loando="collect:${l.id}" style="border-color:var(--blood)"${groundOff('Collecting a marker')}>COLLECT (break legs)</button>` : ''}
                ${l.forSale ? `<button class="act" data-loando="unsell:${l.id}">pull the paper</button>`
@@ -15786,7 +15912,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                  <b>twelve archetypes</b>, with up to <b>+${fg.bonusMax}</b> on its strong suit, a deep history forging up to <b>+${fg.budgetMax}</b>
                  onto the whole budget, and a head start in the archetype's own <b>discipline</b>. Once per wallet, ever.
                  ${fg.free ? '<b>Free at your level.</b>' : `Past level ${fg.freeLvl} it takes one paid re-roll credit (you hold ${fg.rerollCredits}).`}</div>
-                 <button class="act" id="forge-go" data-do="POST /v1/character/forge" data-confirm="Forge your build from this wallet's history? It replaces your current base stats, and the wallet can never forge again." style="border-color:var(--neon)">forge the build</button>`}
+                 <button class="act" id="forge-go" data-do="POST /v1/character/forge" data-confirm="Forge your build?|This uses your wallet's history to replace your current base stats, and the wallet can never forge again." style="border-color:var(--neon)">forge the build</button>`}
       </div>` : ''}
 
       ${dr.announced ? `
@@ -16097,7 +16223,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           : `${ga.canThrow ? `<button class="act" data-do="POST /v1/estate/gala">throw a gala (${ga.cost} $OMR)</button>` : `<span class="d" style="color:var(--dim)">a gala takes a tier-${ga.minTier}+ house, a Butler on staff, and a square wage book.</span>`}`}
         <div class="d">hosted: ${ga.hosted} · best turnout: ${ga.best}</div>
         ${(ga.parties || []).filter((p) => !p.mine).length ? `<div style="margin-top:6px"><span class="t" style="font-size:12.5px">Parties on tonight</span>
-          ${ga.parties.filter((p) => !p.mine).map((p) => `<div class="d">${p.estate} — ${p.host}'s place · ${Math.ceil(p.untilSeconds / 3600)}h left
+          ${ga.parties.filter((p) => !p.mine).map((p) => `<div class="d">${esc(p.estate)} — ${esc(p.host)}'s place · ${Math.ceil(p.untilSeconds / 3600)}h left
             <button class="act" data-galago="${p.hostId}">make an entrance</button></div>`).join('')}</div>` : ''}
       </div>
       <div class="d" style="margin-top:4px"><a href="#" id="estate-lb-link">the great houses of the city →</a></div>
@@ -16106,7 +16232,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="card">
         <div class="d">fleet: ${tr.fleet || 0}${tr.rarestCar ? ` · finest: ${tr.rarestCar}` : ''}</div>
         <div class="d">arsenal: ${tr.arsenal || 0} gun${tr.arsenal === 1 ? '' : 's'}</div>
-        <div class="d">bodies: ${tr.kills || 0} · ${tr.hitmanTitle || 'Associate'}${tr.crest ? ` · ${tr.crest}` : ''}</div>
+        <div class="d">bodies: ${tr.kills || 0} · ${esc(tr.hitmanTitle || 'Associate')}${tr.crest ? ` · ${esc(tr.crest)}` : ''}</div>
       </div>
 
       <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated)</span></h2>
@@ -16327,7 +16453,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="card">
         ${(bl.ancestors || []).length ? (bl.ancestors || []).slice().reverse().map((a) => `
           <div class="d" style="margin-top:4px">⚰ <b>${esc(a.title)}</b>${a.epithet ? `, ${esc(a.epithet)}` : ''} <span class="chip">${a.honorTier}</span>
-            <span class="d" style="color:var(--dim)">— ${a.cause} · lvl ${a.level}${a.kills ? ` · ${a.kills} kills` : ''}</span></div>`).join('')
+            <span class="d" style="color:var(--dim)">— ${esc(a.cause)} · lvl ${a.level}${a.kills ? ` · ${a.kills} kills` : ''}</span></div>`).join('')
           : '<div class="d" style="color:var(--dim)">No ancestors yet — your line begins with you. When this street dies, the next one inherits a quarter of your name and reads your story here.</div>'}
         ${(bl.availableDoctrines || []).length ? `<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px">
           <span class="t" style="font-size:12.5px">🏛️ Ancestral Bloodline Doctrines</span> ${bl.bloodlineDoctrine ? `<span class="chip good">active: ${esc(bl.bloodlineDoctrine)}</span>` : '<span class="chip">none sworn</span>'}
@@ -16373,7 +16499,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div><input id="van-name" placeholder="new street name" size="16" maxlength="24"> <button class="act" id="van-name-go">rename yourself (${rules?.vanity?.nameOmr ?? ''} $OMR)</button></div>
         <div style="margin-top:4px"><input id="van-title" placeholder="custom title (blank clears it, free)" size="20" maxlength="24"> <button class="act" id="van-title-go">set title (${rules?.vanity?.titleOmr ?? ''} $OMR)</button></div>
         ${(me.cars || []).filter((c) => !c.listed && !c.pledged).length
-          ? `<div style="margin-top:4px"><select id="van-car">${(me.cars || []).filter((c) => !c.listed && !c.pledged).map((c) => `<option value="${c.id}">${c.model}${c.trim ? ' ' + c.trim : ''}${c.plate ? ` [${c.plate}]` : ''}</option>`).join('')}</select>
+          ? `<div style="margin-top:4px"><select id="van-car">${(me.cars || []).filter((c) => !c.listed && !c.pledged).map((c) => `<option value="${esc(c.id)}">${esc(c.model)}${c.trim ? ' ' + esc(c.trim) : ''}${c.plate ? ` [${esc(c.plate)}]` : ''}</option>`).join('')}</select>
              <input id="van-plate" placeholder="PLATE" size="7" maxlength="8"> <button class="act" id="van-plate-go">plate it (${rules?.vanity?.plateOmr ?? ''} $OMR)</button></div>`
           : '<div class="d" style="color:var(--dim)">boost a car in the Garage to give it a vanity plate</div>'}
       </div>
@@ -16626,8 +16752,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     let body = m === 'GET' ? undefined : {};
     if (btn.dataset.body) { try { body = JSON.parse(btn.dataset.body); } catch { /* keep {} */ } }
     if (btn.dataset.confirm) {
-      const [title, ...rest] = btn.dataset.confirm.split('|');
-      if (!await ask(title, rest.join('|'), { yes: btn.dataset.confirmYes || 'do it', danger: true })) return;
+      const [first, ...rest] = btn.dataset.confirm.split('|');
+      const title = rest.length ? first : 'Confirm action';
+      const detail = rest.length ? rest.join('|') : first;
+      if (!await ask(title, detail, { yes: btn.dataset.confirmYes || 'do it', danger: true })) return;
     }
     act(m, p, body);
   });
@@ -17396,12 +17524,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   $('#btn-consigliere-drawer')?.addEventListener('click', openConsigliereModal);
   $('#btn-menu-consigliere')?.addEventListener('click', openConsigliereModal);
   $('#consigliere-close')?.addEventListener('click', () => $('#consigliere-modal')?.classList.add('hidden'));
+  $('#consigliere-modal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#consigliere-modal')?.classList.add('hidden'); });
   $('#city-feed-toggle').onclick = () => toggleWire($('#wirepanel').hidden);
   $('#city-pulse-strip')?.addEventListener('click', () => toggleWire(true));
   $('#wire-close').onclick = () => toggleWire(false, true);
   gameMenu.addEventListener('toggle', () => { if (gameMenu.open) toggleWire(false); });
   document.addEventListener('click', event => {
-    if (event.target.closest('.modal-bg, dialog')) return;
+    if (event.target.closest('.modal-bg, dialog, .fieldwork-confirm, [role="alertdialog"]')) return;
     if (!gameMenu.contains(event.target)) closeGameMenu();
     if (!wideNavigation.matches && event.target.closest('#city-sidebar [data-tab], #city-sidebar [data-group]')) cityDirectory.open = false;
   });
@@ -17415,9 +17544,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       }
     }
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (document.querySelector('.modal-bg:not(.hidden), dialog[open]')) return;
+    if (document.querySelector('.modal-bg:not(.hidden), dialog[open], .fieldwork-confirm, [role="alertdialog"]')) return;
     if (gameMenu.open) { event.preventDefault(); closeGameMenu(true); }
-    else if (!$('#wirepanel').hidden && !document.querySelector('.modal-bg:not(.hidden), dialog[open]')) { event.preventDefault(); toggleWire(false, true); }
+    else if (!$('#wirepanel').hidden && !document.querySelector('.modal-bg:not(.hidden), dialog[open], .fieldwork-confirm, [role="alertdialog"]')) { event.preventDefault(); toggleWire(false, true); }
   });
 
   uxCall('render');

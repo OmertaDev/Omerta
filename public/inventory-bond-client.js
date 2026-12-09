@@ -3,7 +3,23 @@ import { keccak_256 } from './genesis-deploy-vendor/sha3.js';
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
 const HASH = /^0x[0-9a-f]{64}$/i;
 const NETWORK = '0x1237';
-const word = value => BigInt(value).toString(16).padStart(64, '0');
+const MAX_UINT64 = (1n << 64n) - 1n;
+const MAX_UINT256 = (1n << 256n) - 1n;
+const word = (value, max = MAX_UINT256) => {
+  const s = String(value);
+  if ((typeof value === 'number' && !Number.isSafeInteger(value)) || s.length > 78
+    || (!/^(0|[1-9][0-9]*)$/.test(s) && !/^0x[0-9a-f]{1,64}$/i.test(s)))
+    throw Error('Invalid bond encoding parameter.');
+  const n = BigInt(value);
+  if (n < 0n || n > max) throw Error('Bond encoding parameter out of range.');
+  return n.toString(16).padStart(64, '0');
+};
+const parsePrincipalWei = value => {
+  if (typeof value !== 'string' || value.length > 98 || !/^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  const wei = BigInt(whole) * 10n ** 18n + BigInt(fraction.padEnd(18, '0'));
+  return wei > 0n && wei <= MAX_UINT256 ? wei : null;
+};
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
 function digest(hex) {
@@ -24,11 +40,13 @@ async function verifyWallet(provider, pin, buyer) {
 
 export function validateBondQuote(quote, pin, buyer, principalEth) {
   const intent = quote?.intent;
+  const principalWei = parsePrincipalWei(principalEth);
   if (!pin || intent?.principalEth !== principalEth || !same(intent?.buyer,buyer) || !ADDRESS.test(buyer)
     || intent.chainId !== 4663 || !ADDRESS.test(intent.to) || !same(intent.to,pin.address)
     || !HASH.test(intent.nonce) || !/^([1-9][0-9]*)$/.test(intent.epoch) || !/^([1-9][0-9]*)$/.test(intent.minimumOmr)
-    || !Number.isSafeInteger(intent.deadline) || intent.deadline <= Date.now()/1000
-    || !/^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$/.test(principalEth))
+    || BigInt(intent.epoch) > MAX_UINT64 || BigInt(intent.minimumOmr) > MAX_UINT256
+    || !Number.isSafeInteger(intent.deadline) || intent.deadline <= Date.now()/1000 || BigInt(intent.deadline) > MAX_UINT64
+    || principalWei === null)
     throw Error('Wallet or purchase terms changed. Request a fresh quote.');
   const id = digest('0x'+word(4663)+word(pin.address)+word(buyer)+intent.nonce.slice(2));
   if (!same(id,quote.noteId)) throw Error('The note ID does not match the wallet and purchase nonce.');
@@ -44,9 +62,10 @@ export function savedBondIds(storage, pin, buyer) {
 export async function submitPurchase(provider, pin, quote, tx, buyer, storage) {
   const intent = quote.intent;
   validateBondQuote(quote,pin,buyer,intent.principalEth);
-  const [whole, fraction=''] = intent.principalEth.split('.');
-  const value = '0x'+(BigInt(whole)*10n**18n + BigInt(fraction.padEnd(18,'0'))).toString(16);
-  const data = '0x811fcacc'+word(intent.epoch)+word(intent.minimumOmr)+word(intent.deadline)+intent.nonce.slice(2);
+  const principalWei = parsePrincipalWei(intent.principalEth);
+  if (principalWei === null) throw Error('Invalid principal amount.');
+  const value = '0x' + principalWei.toString(16);
+  const data = '0x811fcacc'+word(intent.epoch, MAX_UINT64)+word(intent.minimumOmr, MAX_UINT256)+word(intent.deadline, MAX_UINT64)+intent.nonce.slice(2);
   if (Object.keys(intent).some(key => tx.intent?.[key] !== intent[key])
     || !same(tx.noteId,quote.noteId) || tx.value !== value || !same(data,tx.data))
     throw Error('The prepared payment differs from the displayed quote.');

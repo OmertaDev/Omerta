@@ -204,6 +204,87 @@ async function loadCrewContext(db: Queryable, ch: CharacterRecord) {
   };
 }
 
+async function loadCrewOperations(db: Queryable, ctx: { crew: { id: string; name: string }; members: DomainValue[] }) {
+  const ops: DomainValue[] = [];
+  const worldRows = (await db.query(
+    `SELECT id, graph_id, operation_node_id, status, created_at
+       FROM world_operations
+      WHERE crew_id=$1
+      ORDER BY updated_at DESC LIMIT 12`,
+    [ctx.crew.id],
+  )).rows;
+  for (const op of worldRows) {
+    const roleRows = (await db.query(
+      'SELECT role_id, account_id, character_id FROM world_operation_roles WHERE operation_id=$1',
+      [op.id],
+    )).rows;
+    const nodeRows = (await db.query(
+      'SELECT node_id, state FROM world_operation_node_state WHERE operation_id=$1',
+      [op.id],
+    )).rows;
+    const contribRows = (await db.query(
+      'SELECT role_id, node_id FROM world_operation_contributions WHERE operation_id=$1',
+      [op.id],
+    )).rows;
+    const contribByRole = new Map<string, number>();
+    for (const c of contribRows) contribByRole.set(String(c.role_id), (contribByRole.get(String(c.role_id)) || 0) + 1);
+    const completedSteps = nodeRows.filter((n: DomainValue) => n.state === 'completed').map((n: DomainValue) => String(n.node_id));
+    ops.push({
+      id: String(op.id),
+      title: String(op.operation_node_id || op.graph_id || op.id).replace(/[_:-]+/g, ' '),
+      status: String(op.status || 'forming'),
+      roles: roleRows.map((r: DomainValue) => ({
+        title: String(r.role_id).replace(/[_:-]+/g, ' '),
+        filled: Boolean(r.character_id),
+        contributions: contribByRole.get(String(r.role_id)) || 0,
+      })),
+      nodes: nodeRows.map((n: DomainValue) => ({
+        id: String(n.node_id),
+        type: 'operation_step',
+        title: String(n.node_id).replace(/[_:-]+/g, ' '),
+        status: String(n.state || 'open'),
+      })),
+      summary: {
+        contributionCount: contribRows.length,
+        completedSteps,
+        awaitedSteps: [],
+      },
+    });
+  }
+  const memberCharIds = ctx.members.map((m: DomainValue) => m.characterId).filter(Boolean);
+  if (memberCharIds.length) {
+    const placeholders = memberCharIds.map((_: DomainValue, i: number) => `$${i + 1}`).join(',');
+    const heistRows = (await db.query(
+      `SELECT id, job, leader_character, status, created_at
+         FROM crew_heists
+        WHERE leader_character IN (${placeholders})
+        ORDER BY created_at DESC LIMIT 8`,
+      memberCharIds,
+    )).rows;
+    for (const h of heistRows) {
+      const hm = (await db.query('SELECT character_id, role FROM crew_heist_members WHERE heist_id=$1', [h.id])).rows;
+      const status = h.status === 'done' ? 'completed' : h.status === 'abandoned' ? 'abandoned' : 'forming';
+      ops.push({
+        id: `heist:${h.id}`,
+        title: `Heist · ${String(h.job || 'Crew job').replace(/[_:-]+/g, ' ')}`,
+        status,
+        roles: hm.map((m: DomainValue) => ({
+          title: String(m.role || 'crew'),
+          filled: Boolean(m.character_id),
+          contributions: status === 'completed' ? 1 : 0,
+        })),
+        nodes: [],
+        summary: {
+          contributionCount: status === 'completed' ? hm.length : 0,
+          completedSteps: status === 'completed' ? [String(h.job || 'execution')] : [],
+          awaitedSteps: status === 'forming' ? ['Fill seats and execute'] : [],
+        },
+      });
+    }
+  }
+  return ops;
+}
+
 // ── 3. CREW PLANNING WORKSPACE (/v1/ux/crew-workspace) ──────────────────────────────────────────
 export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord) {
   const serverTime = new Date().toISOString();
@@ -259,12 +340,13 @@ export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord) {
       });
     }
   }
+  const operations = await loadCrewOperations(db, ctx);
   return {
     available: true,
     serverTime,
     crew: { id: ctx.crew.id, name: ctx.crew.name, leader: ctx.crew.leader },
     members: ctx.members,
-    operations: [],
+    operations,
     signals,
     notes,
   };
@@ -459,13 +541,14 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord) {
     entries.push(base);
   }
 
+  const operations = await loadCrewOperations(db, ctx);
   return {
     available: true,
     serverTime,
     crew: { id: ctx.crew.id, name: ctx.crew.name, leader: ctx.crew.leader },
     members: ctx.members,
     anchors: {
-      operations: [],
+      operations: operations.map((o: DomainValue) => ({ id: o.id, title: o.title, status: o.status })),
       plans: planRows.map((p: DomainValue) => ({ id: p.id, title: safeJson<DomainValue>(p.data_json, {}).title || 'Plan' })),
     },
     destinations: DISTRICTS.map((d: DomainValue) => ({ id: d.id, name: d.name })),
@@ -660,12 +743,18 @@ export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, 
   const ctx = await loadCrewContext(db, ch);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
   const opId = String(operationId || '').slice(0, 80);
+  const operations = await loadCrewOperations(db, ctx);
+  const matchedOp = operations.find((o: DomainValue) => o.id === opId) || null;
   const rows = (await db.query(
     `SELECT kind, author_name, data_json, created_at FROM ux_crew_planning WHERE crew_id=$1 AND operation_id=$2 ORDER BY created_at ASC LIMIT 50`,
     [ctx.crew.id, opId],
   )).rows;
   return {
-    operation: { id: opId, title: `Operation ${opId}`, status: rows.length ? 'recorded' : 'archived' },
+    operation: {
+      id: opId,
+      title: matchedOp?.title || `Operation ${opId}`,
+      status: matchedOp?.status || (rows.length ? 'recorded' : 'archived'),
+    },
     events: rows.map((r: DomainValue) => ({
       at: new Date(r.created_at).toISOString(),
       label: `${r.author_name} filed ${r.kind}: ${safeJson<DomainValue>(r.data_json, {}).title || r.kind}`,
@@ -821,7 +910,8 @@ export async function investigationDetail(db: Queryable, accountId: DomainValue,
         conclusions: [{ title: graph.title, text: 'Case closed and archived in your bloodline ledger.' }],
       }
     : null;
-  return { graphId: graph.id, title: graph.title, status: proj.status, nodes, explanation };
+  const visibleState = (proj.nodes || []).map((n: DomainValue) => `${n.id}:${n.status}`).join('|');
+  return { graphId: graph.id, title: graph.title, status: proj.status, visibleState, nodes, explanation };
 }
 
 export async function investigationHint(db: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue, nodeId: DomainValue, rawLevel: DomainValue) {

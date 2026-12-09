@@ -167,8 +167,15 @@
     $('approval-heading').textContent = result.state === 'completed' ? 'Your action is complete' : 'Review the action result';
     $('approval-payload-label').textContent = 'Action receipt';
     $('approval-payload').open = true;
-    $('approve').hidden = result.state === 'completed';
-    if (result.state !== 'completed' && result.result) {
+    const statusCode = Number(result.result?.status || 0);
+    const ambiguousRefusal = result.state === 'refused' && (!statusCode || statusCode >= 500 || [408, 409, 429].includes(statusCode));
+    const terminal = result.state === 'completed' || result.state === 'canceled'
+      || (result.state === 'expired' && !result.result)
+      || (result.state === 'refused' && !ambiguousRefusal);
+    $('approve').hidden = terminal;
+    if (terminal) {
+      $('approve').disabled = true;
+    } else if (result.result || result.state === 'executing' || retryPending) {
       preparation = result;
       $('approve').textContent = retryPending ? 'Retry approved action' : 'Check action result';
       $('approve').disabled = false;
@@ -249,6 +256,7 @@
       $('approval-result').textContent = error.message;
       // Fetch the current proposal before another attempt; never reuse an uncertain confirmation blindly.
       await loadPreparation(preparation.id).catch(() => {});
+      if (error?.code === 'preparation_unavailable') $('approve').disabled = true;
     }
   });
   addEventListener('pagehide', clearToken);

@@ -145,9 +145,9 @@
       || !key || key.length > 120 || list(plan.seen).includes(key)) return plan;
     const next = { ...plan, seen: [...list(plan.seen), key].slice(-80) };
     if (!plan.job && /^\/v1\/crimes\/[a-z0-9_-]+$/.test(receipt.path || '') && body.success === true
-      && body.decisionContext?.crimeId === receipt.path.split('/').pop()
-      && Number.isFinite(Date.parse(body.decisionContext.projectedAt))
-      && Date.parse(body.decisionContext.projectedAt) >= Date.parse(plan.serverStartedAt || plan.startedAt)
+      && (!body.decisionContext || (body.decisionContext.crimeId === receipt.path.split('/').pop()
+        && Number.isFinite(Date.parse(body.decisionContext.projectedAt))
+        && Date.parse(body.decisionContext.projectedAt) >= Date.parse(plan.serverStartedAt || plan.startedAt)))
       && number(body.take) > 0 && Number(after.cash) > Number(before.cash)) {
       next.job = { name: String(receipt.label || 'A street job').slice(0, 100), take: number(body.take), at: receipt.atIso || new Date().toISOString() };
     }
@@ -209,11 +209,16 @@
       data.scrapbook = data.scrapbook.slice(-100); return true;
     }
     const endpoint = { mastery: '/v1/mastery', skills: '/v1/skills', underworld: '/v1/underworld',
-      collection: '/v1/collection', seasons: '/v1/season/recap', content: '/v1/content', tactics: '/v1/ux/tactics' };
+      collection: '/v1/collection', seasons: '/v1/season/recap', content: '/v1/content', mysteries: '/v1/worldgraph/mysteries', tactics: '/v1/ux/tactics' };
     function observe(path, body) {
       if (!ensureScope()) return;
       if (path === '/v1/me' && body?.character && actorKey(body.character) === character) { rememberCharacter(body.character); return; }
-      const key = Object.keys(endpoint).find(k => path.split('?')[0] === endpoint[k]);
+      const basePath = String(path || '').split('?')[0];
+      if (/^\/v1\/worldgraph\/mysteries\/[^/]+$/.test(basePath) && body?.status === 'completed' && body?.graph?.id) {
+        remember({ id: `case:${body.graph.id}`, title: body.graph.title || body.graph.id, detail: 'Case closed · server record', kind: 'case', tab: 'fieldwork' });
+        save(true); return;
+      }
+      const key = Object.keys(endpoint).find(k => basePath === endpoint[k]);
       if (!key || !body || typeof body !== 'object') return;
       if (key === 'tactics' && body.tactics?.characterId !== getState().me?.id) return;
       boards[key] = key === 'tactics' ? { openingUpgrades: list(body.tactics.openingUpgrades), generatedAt: body.tactics.generatedAt } : body;
@@ -221,7 +226,9 @@
       if (key === 'seasons') for (const s of list(body.recaps)) remember({ id: `season:${s.season}`,
         title: `Season ${s.season} · ${s.title || 'Your season'}`, detail: `Level ${s.level} · ${count(s.prestigeGained)} prestige gained`, kind: 'season', tab: 'life' });
       if (key === 'content') for (const c of list(body.instances).filter(c => c.status === 'completed')) remember({
-        id: `case:${c.id}`, title: c.title, detail: 'Case closed · server record', kind: 'case', tab: 'desk' });
+        id: `case:${c.id}`, title: c.title, detail: 'Case closed · server record', kind: 'case', tab: 'fieldwork' });
+      if (key === 'mysteries') for (const m of list(body.mysteries || body.graphs).filter(m => m.status === 'completed')) remember({
+        id: `case:${m.graphId || m.id}`, title: m.title || m.graphId || m.id, detail: 'Case closed · server record', kind: 'case', tab: 'fieldwork' });
       save(true);
     }
     function rememberCharacter(me) {
@@ -393,9 +400,15 @@
       const grid = el('div', 'ux-journal-grid');
       const places = list(boards.collection?.categories).find(c => c.id === 'districts');
       const people = list(boards.collection?.categories).find(c => c.id === 'fixtures');
+      const closedCases = new Map();
+      for (const c of list(boards.content?.instances).filter(c => c.status === 'completed')) closedCases.set(c.id, { id: c.id, name: c.title, kind: 'case', label: 'Closed case' });
+      for (const m of list(boards.mysteries?.mysteries || boards.mysteries?.graphs).filter(m => m.status === 'completed')) {
+        const id = m.graphId || m.id;
+        if (id && !closedCases.has(id)) closedCases.set(id, { id, name: m.title || id, kind: 'case', label: 'Closed case' });
+      }
       const entries = [...list(places?.items).filter(item => item.got).map(item => ({ ...item, kind: 'district', label: 'Visited district' })),
         ...list(people?.items).filter(item => item.got).map(item => ({ ...item, kind: 'npc', label: 'Underworld contact' })),
-        ...list(boards.content?.instances).filter(c => c.status === 'completed').map(c => ({ id: c.id, name: c.title, kind: 'case', label: 'Closed case' }))];
+        ...closedCases.values()];
       for (const entry of entries.slice(0, 36)) {
         const card = el('article', 'ux-journal-entry');
         if (entry.kind !== 'case') { const image = el('img'); image.src = `/v1/art/${entry.kind}/${encodeURIComponent(entry.id)}`; image.alt = ''; image.loading = 'lazy'; card.append(image); }
@@ -403,7 +416,7 @@
         card.append(el('strong', '', entry.name), el('small', '', entry.label)); grid.append(card);
       }
       if (!entries.length) root.append(el('p', 'ux-progress-note', 'Your journal starts with the places you visit and the cases you close.'));
-      root.append(grid, button('Continue a case', () => go('desk'))); return root;
+      root.append(grid, button('Continue a case', () => go('fieldwork'))); return root;
     }
     function seasonPanel() {
       const root = details('Your season keepsakes', 'seasons', 'Season records belong to your bloodline. Save an illustrated SVG dossier that opens offline, or share your season when you choose.');
@@ -595,8 +608,9 @@
       else if (tabTracks[tab]?.length) mount(active, 'context-trades', contextualTracks);
       // Life's renderer already reads its four progression boards. Reuse observe() instead of
       // racing those reads from refresh(). Extra archives load on entry, never on sheet polls.
-      const needs = tab === 'profile' ? ['skills', 'seasons', 'collection', 'content']
-        : ['map', 'city', 'estate'].includes(tab) ? ['collection'] : [];
+      const needs = tab === 'profile' ? ['skills', 'seasons', 'collection', 'mysteries']
+        : tab === 'estate' ? ['collection', 'mysteries']
+        : ['map', 'city'].includes(tab) ? ['collection'] : [];
       if (entered) await Promise.all(needs.map(load));
       if (requestedScope !== activeScope() || currentRevision !== revision || getState().currentTab !== tab) return;
       mount(document.querySelector('#sheet-body'), 'goal', goalTracker);

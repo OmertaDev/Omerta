@@ -798,8 +798,10 @@
             + (ov.mintTier.flat ? ' · <span class="note">the published table is fully minted</span>'
                                 : ` of ${fmt(ov.mintTier.through)}`))
           + rowHtml('price', ov.mintTier.offSchedule
-            ? `<span style="color:var(--bad)">⚠ OFF SCHEDULE</span>: live Ξ${ov.mintTier.liveEth} / ${ov.mintTier.liveOmr} $OMR; scheduled Ξ${ov.mintTier.priceEth} / ${ov.mintTier.priceOmr}`
-            : `Ξ${ov.mintTier.priceEth} / ${ov.mintTier.priceOmr} $OMR <span class="note">both rails on schedule</span>`)) : '')
+            ? `<span style="color:var(--bad)">⚠ OFF SCHEDULE</span>: live Ξ${ov.mintTier.liveEth}${ov.mintTier.liveOmr != null ? ` / ${ov.mintTier.liveOmr} $OMR` : ''}; scheduled Ξ${ov.mintTier.priceEth}${ov.mintTier.priceOmr != null ? ` / ${ov.mintTier.priceOmr} $OMR` : ''}`
+            : (ov.mintTier.priceOmr != null
+              ? `Ξ${ov.mintTier.priceEth} / ${ov.mintTier.priceOmr} $OMR <span class="note">both rails on schedule</span>`
+              : `Ξ${ov.mintTier.priceEth} <span class="note">ETH-only · on schedule</span>`))) : '')
       // THE BANK'S CITY LEG — borrowers' profit buys $OMR and the players who play receive it.
       // RULE 1 (`distributed <= bought`) is the wall; the rest is books. It is on THIS screen for the
       // same reason every sibling runner is: the nightly alarm fires into alertDrift, and an alarm
@@ -871,14 +873,22 @@
         : `<div style="color:var(--ok)">✓ All inflows match the declared allocations (${(inv.checks || []).length} checks)</div>`)
       + (rt.waterfall || []).map((src) => {
         const lf = life[src.id] || {};
-        const unit = src.currency === 'omr' ? '$OMR ' : 'Ξ';
+        const unit = src.currency === 'omr' ? '$OMR ' : src.currency === 'usd' ? '$' : 'Ξ';
+        const fmtVal = (v) => {
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            const parts = Object.entries(v).map(([ak, av]) =>
+              av && typeof av === 'object' ? `${esc(ak)}: ${fmtVal(av)}` : `${fmt(av)} ${esc(ak)}`);
+            return parts.length ? parts.join(', ') : 'none';
+          }
+          return `${unit}${fmt(v)}`;
+        };
         const slices = src.splits.map((sp) =>
           `${esc(sp.dest)} ${sp.bps / 100}%${sp.implicit ? '<span class="note">*</span>' : ''}`).join(' · ');
         const nums = Object.entries(lf).filter(([k]) => k !== 'gross')
-          .map(([k, v]) => `${esc(k)} ${unit}${fmt(v)}`).join(' · ');
+          .map(([k, v]) => `${esc(k)} ${fmtVal(v)}`).join(' · ');
         return `<div class="note" style="margin-top:8px">${esc(src.name)}</div>`
           + rowHtml('split', slices)
-          + rowHtml('lifetime', `${lf.gross !== undefined ? `gross ${unit}${fmt(lf.gross)} → ` : ''}${nums || '—'}`);
+          + rowHtml('lifetime', `${lf.gross !== undefined ? `gross ${fmtVal(lf.gross)} → ` : ''}${nums || '—'}`);
       }).join('')
       + `<div class="note" style="margin-top:8px">* The remainder is calculated from the split. The wallet holds it on-chain without a separate ledger entry.</div>`;
   }
@@ -1083,7 +1093,11 @@
       busy(button, 'Recording single delivery…');
       const r = await j('POST', '/v1/mod/treasury/deliver', { epochId, accountId, ticker, units,
         ...(txHash ? { txHash } : {}) });
-      out(resultText(r, r.body?.delivered ? 'Delivery recorded and allocation advanced.' : 'Simulation recorded; allocation remains owed.'), r.code !== 200);
+      out(resultText(r, r.body?.duplicate
+        ? 'That delivery was already recorded; nothing changed.'
+        : (r.body?.confirmed || r.body?.delivered)
+          ? 'Delivery recorded and allocation advanced.'
+          : 'Simulation recorded; allocation remains owed.'), r.code !== 200);
       done(button); if (r.code === 200) refreshAll();
     };
   }

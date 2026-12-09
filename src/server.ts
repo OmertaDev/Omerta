@@ -1641,7 +1641,10 @@ export async function buildServer() {
 
   // ── M1 actions (crimes/gym/doc/checkin/bank/travel) ──
   app.get('/v1/crimes/:id/challenge', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord) => crimeChallenge(ch, req.params.id, req.query?.approach)));
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+      const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
+      return crimeChallenge(ch, req.params.id, req.query?.approach, { forgiveMistake });
+    }));
   app.post('/v1/crimes/push-luck', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.pushYourLuck(ch, client, h)));
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req: DomainValue) =>

@@ -3,6 +3,7 @@
 (() => {
   'use strict';
   const element = (tag, text, className) => { const node = document.createElement(tag); if (text != null) node.textContent = String(text); if (className) node.className = className; return node; };
+  let lastFeedback = null;
   window.renderOmertaCluePuzzle = (slot, board, { action, refresh } = {}) => {
     const scroll = board?.scroll, puzzle = scroll?.interaction;
     if (!slot || puzzle?.version !== 2) return false;
@@ -25,7 +26,8 @@
     }
     const submit = element('button', `${puzzle.actionLabel || 'Submit deduction'} (${board.digEnergy} energy)`, 'act');
     submit.type = 'submit';
-    const result = element('p', '', 'clue-puzzle-result'); result.setAttribute('role', 'status'); result.setAttribute('aria-live', 'polite');
+    const prior = lastFeedback && lastFeedback.step === scroll.step && Date.now() - lastFeedback.at < 30000 ? lastFeedback.text : '';
+    const result = element('p', prior, 'clue-puzzle-result'); result.setAttribute('role', 'status'); result.setAttribute('aria-live', 'polite');
     form.append(fieldset, submit, result); card.append(form);
     card.append(element('p', 'Travel to the district in the riddle first. Each deduction costs energy; a wrong answer keeps the current step.', 'clue-puzzle-meta'));
     let busy = false;
@@ -40,10 +42,20 @@
         // late action feedback into that replacement.
         if (!card.isConnected || !slot.contains(card)) return;
         const body = reply?.body || {};
-        result.textContent = reply?.code >= 200 && reply.code < 300
+        const ok2xx = reply?.code >= 200 && reply.code < 300;
+        const text = ok2xx
           ? body.casket ? `Casket found: $${Number(body.take || 0).toLocaleString()}.` : body.ok ? 'The trail continues.' : body.hint || 'Review the evidence and try again.'
           : body.message || 'The deduction could not be confirmed. Refresh the trail.';
-        if (typeof refresh === 'function') await refresh();
+        result.textContent = text;
+        if (ok2xx && body.casket) {
+          lastFeedback = null;
+          if (typeof refresh === 'function') await refresh();
+        } else if (ok2xx && body.ok) {
+          lastFeedback = { step: Number(body.step || (scroll.step + 1)), text, at: Date.now() };
+          if (typeof refresh === 'function') await refresh();
+        } else {
+          lastFeedback = { step: scroll.step, text, at: Date.now() };
+        }
       } catch {
         if (card.isConnected && slot.contains(card)) result.textContent = 'The deduction could not be confirmed. Refresh the trail before trying again.';
       } finally { busy = false; submit.disabled = false; fieldset.disabled = false; }

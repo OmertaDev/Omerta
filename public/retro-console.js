@@ -147,12 +147,26 @@
         }
       }
     }
+    let pendingFocus = null;
     function rememberFocus(tabEl, target) {
       if (target?.id && tabEl?.id?.startsWith('tab-')) {
         lastFocus = { tab: tabEl.id.slice(4), id: target.id, at: Date.now() };
       }
     }
+    function applyPendingFocus(tabEl) {
+      if (!pendingFocus || !tabEl || tabEl.id !== 'tab-' + pendingFocus.tab) return false;
+      if (Date.now() - pendingFocus.at >= 5000) { pendingFocus = null; return false; }
+      const el = tabEl.querySelector(pendingFocus.selector) || document.querySelector(pendingFocus.selector);
+      if (el && typeof el.focus === 'function') {
+        pendingFocus = null;
+        el.focus({ preventScroll: true });
+        el.scrollIntoView?.({ block: 'center' });
+        return true;
+      }
+      return false;
+    }
     function restoreFocus(tabEl) {
+      if (applyPendingFocus(tabEl)) return;
       if (!lastFocus.id || !tabEl || tabEl.id !== 'tab-' + lastFocus.tab) return;
       if (Date.now() - lastFocus.at >= 2500 || document.activeElement !== document.body) return;
       const el = document.getElementById(lastFocus.id);
@@ -167,17 +181,12 @@
       userNavigated = true;
       if (directory) directory.open = false;
       retroSfx('click');
+      if (opts?.focusSelector) pendingFocus = { tab: id, selector: opts.focusSelector, at: Date.now() };
+      else pendingFocus = null;
       navigate(id);
       if (opts?.focusSelector && typeof document.querySelector === 'function') {
-        const focusAfter = () => {
-          const el = document.querySelector(opts.focusSelector);
-          if (el && typeof el.focus === 'function') {
-            el.focus({ preventScroll: true });
-            el.scrollIntoView?.({ block: 'center' });
-          }
-        };
-        if (typeof setTimeout === 'function') setTimeout(focusAfter, 60);
-        else focusAfter();
+        const panel = typeof document.getElementById === 'function' ? document.getElementById('tab-' + id) : null;
+        if (panel) applyPendingFocus(panel);
       } else if (!opts?.keepFocus) {
         if (typeof document.querySelector === 'function') {
           const focusScreen = () => {
@@ -478,6 +487,7 @@
           const target = id ? tab.querySelector('[data-sect="' + id + '"]') : jobs;
           const focus = id ? target?.querySelector('summary') : target;
           if (!target || !focus) continue;
+          if (!focus.id) focus.id = id ? ('retro-sect-' + id) : 'retro-street-jobs';
           if (!id) focus.tabIndex = -1;
           const key = document.createElement('button');
           key.type = 'button';
@@ -486,6 +496,7 @@
             const liveTarget = id ? tab.querySelector('[data-sect="' + id + '"]') : tab.querySelector('.noir-job-card');
             const liveFocus = id ? liveTarget?.querySelector('summary') : liveTarget;
             if (!liveTarget || !liveFocus?.isConnected) return;
+            if (!liveFocus.id) liveFocus.id = id ? ('retro-sect-' + id) : 'retro-street-jobs';
             if (id) liveTarget.open = true;
             else liveFocus.tabIndex = -1;
             rememberFocus(tab, liveFocus);
@@ -723,7 +734,16 @@
         + '<div><dt>Posted hourly rate</dt><dd data-retro-empire-rate></dd></div>'
         + '</dl><p class="retro-empire-note"></p><nav aria-label="Empire sections"></nav>';
       const rows=Array.isArray(owned)?owned:null;
-      const total=field=>rows?.reduce((sum,front)=>sum+(Number.isFinite(front[field])?front[field]:NaN),0);
+      const effectiveRate = front => {
+        if (!Number.isFinite(front.incomePerHr)) return NaN;
+        if (front.cold || front.torched) return 0;
+        const pct = Number.isFinite(front.standingEfficiencyPct) ? front.standingEfficiencyPct : 100;
+        return front.incomePerHr * (pct / 100);
+      };
+      const total=field=>rows?.reduce((sum,front)=>{
+        const val = field === 'incomePerHr' ? effectiveRate(front) : (Number.isFinite(front[field]) ? front[field] : NaN);
+        return sum + val;
+      },0);
       for(const [label,field] of [['pending','pending'],['upkeep','upkeepOwed'],['rate','incomePerHr']]){
         const amount=total(field);
         panel.querySelector('[data-retro-empire-'+label+']').textContent=Number.isFinite(amount)
@@ -1731,7 +1751,7 @@
           return;
         }
         const openModal = typeof document.querySelector === 'function'
-          && document.querySelector('dialog[open], .modal-bg:not(.hidden)');
+          && document.querySelector('dialog[open], .modal-bg:not(.hidden), .fieldwork-confirm, [role="alertdialog"]');
         if (openModal) return;
         const state = getState() || {};
         if (!state.me || !state.tabs) return;

@@ -239,8 +239,9 @@ def api(method, path, token=None, body=None, idem=False):
         return json.loads(r.read().decode())
 
 tok = api("POST", "/v1/auth/agent", body={"bootstrapSecret": SECRET})["token"]
-me = api("GET", "/v1/me", tok)
-if not me.get("character"):
+api("POST", "/v1/auth/guest/bootstrap/ack", tok)
+sess = api("GET", "/v1/session", tok)
+if not sess.get("hasCharacter"):
     api("POST", "/v1/character", tok, {"name": f"PySoldato {secrets.token_hex(2)}"}, idem=True)
 
 for step in range(10):
@@ -269,8 +270,9 @@ async function api(method, path, token, body, idem = false) {
 }
 
 const { token } = await api('POST', '/v1/auth/agent', null, { bootstrapSecret: SECRET });
-const me = await api('GET', '/v1/me', token);
-if (!me.character) {
+await api('POST', '/v1/auth/guest/bootstrap/ack', token);
+const sess = await api('GET', '/v1/session', token);
+if (!sess.hasCharacter) {
   await api('POST', '/v1/character', token, { name: `NodeCapo ${crypto.randomBytes(2).toString('hex')}` }, true);
 }
 for (let i = 0; i &lt; 10; i++) {

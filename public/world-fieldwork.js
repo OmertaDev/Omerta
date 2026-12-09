@@ -283,7 +283,7 @@
                 const role = await options.api('GET', '/v1/worldgraph/operations/' + encodeURIComponent(selectedOperation) + '/role');
                 if (destroyed || token !== revision) return;
                 if (sessionError(readError(role))) throw readError(role);
-                if (!role || (role.code >= 400 && !([400, 403].includes(role.code) && role.body?.error === 'operation_unavailable'))) throw readError(role);
+                if (!role || (role.code >= 400 && !([400, 403, 404].includes(role.code) && role.body?.error === 'operation_unavailable'))) throw readError(role);
                 if (role.code < 400 && !Array.isArray(role.body?.nodes)) throw new Error('The role record is incomplete. Retry to read it again.');
                 roleDetail = role.code < 400 ? role.body : null;
               } else operationDetail = roleDetail = null;

@@ -75,29 +75,30 @@
         input.type = 'text';
         input.placeholder = 'Living player name to invite';
         input.maxLength = 32;
-        if (actors.length) {
-          const select = el('select');
+        const humanActors = actors.filter((a) => a && !a.npc && !a.isNpc && a.id && a.name);
+        let select = null;
+        if (humanActors.length) {
+          select = el('select');
           const blank = el('option', '', 'Pick a street player…');
           blank.value = '';
           select.append(blank);
-          for (const a of actors.slice(0, 20)) {
-            if (!a?.id || !a?.name) continue;
+          for (const a of humanActors.slice(0, 20)) {
             const o = el('option', '', a.name);
             o.value = a.id;
             select.append(o);
           }
+          select.addEventListener('change', () => { if (select.value) input.value = ''; });
+          input.addEventListener('input', () => { if (input.value.trim() && select) select.value = ''; });
           inviteRow.append(select);
-          inviteRow.append(btn('Invite guest', opts.onBind, () => {
-            if (!select.value && !input.value.trim()) return;
-            opts.onAction?.({ method: 'POST', path: '/v1/city/home/invitations' }, select.value ? { guestCharacterId: select.value } : { guestName: input.value.trim() });
-          }, { cls: 'prime', disabled: opts.pending }));
-        } else {
-          inviteRow.append(input);
-          inviteRow.append(btn('Invite guest', opts.onBind, () => {
-            if (!input.value.trim()) return;
-            opts.onAction?.({ method: 'POST', path: '/v1/city/home/invitations' }, { guestName: input.value.trim() });
-          }, { cls: 'prime', disabled: opts.pending }));
         }
+        inviteRow.append(input);
+        inviteRow.append(btn('Invite guest', opts.onBind, () => {
+          const typed = input.value.trim();
+          const picked = select ? select.value : '';
+          if (!typed && !picked) return;
+          opts.onAction?.({ method: 'POST', path: '/v1/city/home/invitations' },
+            typed ? { guestName: typed } : { guestCharacterId: picked });
+        }, { cls: 'prime', disabled: opts.pending }));
         intSec.append(inviteRow);
       }
       wrap.append(intSec);

@@ -40,10 +40,16 @@
       const total=known(me.bank), transit=known(me.bankInTransit);
       return {pocket:known(me.cash),total,transit,cleared:total===null||transit===null||transit>total?null:total-transit,seconds:known(me.bankClearSeconds)};
     },
-    travel(me, cost, destination) {
-      cost=known(cost); const cash=known(me?.cash);
+    travel(me, cost, destination, energyCost = 3) {
+      cost=known(cost); const cash=known(me?.cash); const energy=known(me?.energy);
       const reason=!me?.id || !me.loc || !destination || cost===null || cash===null ? 'Refresh the travel terms.'
-        : destination===me.loc ? 'You are here.' : number(me.jailSeconds)>0 ? 'Leave jail before travel.' : cash<cost ? 'Not enough pocket cash.' : '';
+        : destination===me.loc ? 'You are here.'
+        : number(me.jailSeconds)>0 ? 'Leave jail before travel.'
+        : number(me.hospSeconds)>0 ? 'Recover from the hospital before travel.'
+        : number(me.safeSeconds)>0 ? 'Leave the safehouse before travel.'
+        : number(me.witproSeconds)>0 ? 'Stay put while in witness protection.'
+        : (energy!==null && energy < number(energyCost)) ? `Need ${number(energyCost)} energy to travel.`
+        : cash<cost ? 'Not enough pocket cash.' : '';
       return {ready:!reason,reason,cost,after:cash===null||cost===null?null:cash-cost};
     },
     defence(me) {

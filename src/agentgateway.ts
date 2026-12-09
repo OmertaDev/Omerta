@@ -197,6 +197,7 @@ const OPERATION_CONTRACTS: DomainValue = {
         turnId: { type: 'string', pattern: '^turn_[0-9a-f]{64}$' },
         actionId: { type: 'string', minLength: 1 },
         minigame: CRIME_MINIGAME_SUBMISSION,
+        decisionCallId: { type: 'string', maxLength: 128 },
       },
     },
     responseSchema: { $ref: '#/components/schemas/AgentActReceipt' },
@@ -605,7 +606,15 @@ const OPERATION_CONTRACTS: DomainValue = {
   'GET /v1/alerts/channels': { operationId: 'listAlertChannels' },
   'POST /v1/alerts/channels': {
     operationId: 'upsertAlertChannel',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['kind', 'endpoint'], properties: { kind: { type: 'string', enum: ['discord', 'telegram'] }, endpoint: { type: 'string', maxLength: 400 }, target: { type: 'string', maxLength: 120 }, enabled: { type: 'boolean' } } },
+    requestSchema: {
+      type: 'object', additionalProperties: false, required: ['kind'], properties: {
+        kind: { type: 'string', enum: ['discord', 'telegram'] },
+        webhookUrl: { type: 'string', maxLength: 400 },
+        url: { type: 'string', maxLength: 400 },
+        botToken: { type: 'string', maxLength: 120 },
+        chatId: { type: 'string', maxLength: 64 },
+      },
+    },
   },
   'DELETE /v1/alerts/channels/:kind': { operationId: 'deleteAlertChannel' },
   'GET /v1/leaderboard/flagship': { operationId: 'getFlagshipLeaderboard' },

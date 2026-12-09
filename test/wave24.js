@@ -33,7 +33,8 @@ assert.ok(consigliereJs.includes("$('approve').hidden = false;")
   '#65 consigliere.js loadPreparation() resets approval button & receipt headings');
 
 // ── #85: Service Worker v13, Network-First gameplay scripts, ?v= precache match, offline fallback & push navigate ──
-assert.ok(swJs.includes("const CACHE = 'omerta-shell-v13'"), '#85 sw.js bumped to omerta-shell-v13');
+const swCacheVer = swJs.match(/const CACHE = 'omerta-shell-v(\d+)'/);
+assert.ok(swCacheVer && Number(swCacheVer[1]) >= 13, '#85 sw.js bumped to omerta-shell-v13+');
 {
   const origin = 'https://omerta.test';
   const keyOf = (req) => new URL(typeof req === 'string' ? req : req.url, origin).href;

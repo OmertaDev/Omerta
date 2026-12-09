@@ -15,9 +15,9 @@
   window.createOmertaQuests = ({ getState, read, action, navigate, notify, workspace }) => {
     let owner = '', actor = '', epoch = 0, board = null, workshop = null, legacy = null, mystery = null, selected = '', view = 'cases';
     let root = null, districtRoot = null, loading = false, busy = false, error = '', destroyed = false, queued = false;
-    let legacyReadAt = 0, districtAttemptAt = 0, requestedCase = '';
+    let legacyReadAt = 0, districtAttemptAt = 0, requestedCase = '', workshopDraft = null;
     const districtTabs = new Set(['streets', 'city', 'map', 'fieldwork']);
-    const pending = new Map(), local = new Map(), openSections = new Set(), interactionDrafts = new Map();
+    const pending = new Map(), local = new Map(), openSections = new Set(), interactionDrafts = new Map(), practiceDrafts = new Map();
     const qualityButtonDisabled = new WeakMap();
     const sectionStates = new WeakMap();
     const state = () => getState() || {};
@@ -33,7 +33,7 @@
       const [next, character] = identity();
       if (next !== owner || character !== actor) {
         owner = next; actor = character; epoch++; board = workshop = legacy = mystery = null; selected = ''; view = 'cases';
-        loading = busy = false; error = ''; legacyReadAt = districtAttemptAt = 0; requestedCase = ''; pending.clear(); openSections.clear(); interactionDrafts.clear(); root?.remove(); root = null; districtRoot?.remove(); districtRoot = null;
+        loading = busy = false; error = ''; legacyReadAt = districtAttemptAt = 0; requestedCase = ''; workshopDraft = null; pending.clear(); openSections.clear(); interactionDrafts.clear(); practiceDrafts.clear(); root?.remove(); root = null; districtRoot?.remove(); districtRoot = null;
         qualityUX?.reset();
       }
       return !!owner && !!actor && !destroyed;
@@ -392,20 +392,33 @@
     }
     function builder() {
       const form = el('form', 'quest-form'), title = field('Mystery title'), template = field('Story template', 'select'), scene = field('Scene', 'select'), culprit = field('Culprit', 'select');
+      const draft = workshopDraft || (workshopDraft = { title: '', templateId: '', sceneId: '', culpritId: '', clueIds: [] });
       title.input.required = true; title.input.maxLength = 80; title.input.minLength = 3;
+      title.input.value = draft.title || '';
       list(workshop.templates).forEach(item => template.input.append(option(item.id, item.title)));
       list(workshop.scenes).forEach(item => scene.input.append(option(item.id, item.label)));
       list(workshop.suspects).forEach(item => culprit.input.append(option(item.id, item.label)));
+      if (draft.templateId && [...template.input.options].some(o => o.value === draft.templateId)) template.input.value = draft.templateId;
+      if (draft.sceneId && [...scene.input.options].some(o => o.value === draft.sceneId)) scene.input.value = draft.sceneId;
+      if (draft.culpritId && [...culprit.input.options].some(o => o.value === draft.culpritId)) culprit.input.value = draft.culpritId;
+      title.input.addEventListener('input', () => { draft.title = title.input.value; });
+      template.input.addEventListener('change', () => { draft.templateId = template.input.value; });
+      scene.input.addEventListener('change', () => { draft.sceneId = scene.input.value; });
+      culprit.input.addEventListener('change', () => { draft.culpritId = culprit.input.value; });
       form.append(title.label, template.label, scene.label, culprit.label);
       const clues = el('fieldset', 'quest-item-choices'); clues.append(el('legend', '', 'Evidence available to the solver · choose two to six clues'));
+      const savedClues = new Set(list(draft.clueIds));
       for (const clue of list(workshop.clues)) {
-        const label = el('label', 'quest-item'), check = el('input'); check.type = 'checkbox'; check.value = clue.id; check.name = 'clueId'; label.append(check, el('span', '', clue.text)); clues.append(label);
+        const label = el('label', 'quest-item'), check = el('input'); check.type = 'checkbox'; check.value = clue.id; check.name = 'clueId'; check.checked = savedClues.has(clue.id);
+        check.addEventListener('change', () => { draft.clueIds = [...clues.querySelectorAll('input:checked')].map(input => input.value); });
+        label.append(check, el('span', '', clue.text)); clues.append(label);
       }
       form.append(clues); const submit = button('Save mystery draft'); submit.type = 'submit'; submit.disabled = busy; form.append(submit);
       form.onsubmit = async event => {
         event.preventDefault(); const clueIds = [...clues.querySelectorAll('input:checked')].map(input => input.value);
+        draft.title = title.input.value; draft.templateId = template.input.value; draft.sceneId = scene.input.value; draft.culpritId = culprit.input.value; draft.clueIds = clueIds;
         const reply = await mutate('/v1/quest-workshop', { title: title.input.value, templateId: template.input.value, sceneId: scene.input.value, culpritId: culprit.input.value, clueIds }, 'Save community mystery');
-        if (reply?.code >= 200 && reply.code < 300) { openSections.add('workshop:mine'); notify?.('Your mystery draft was saved. Review it in Your mysteries before publication.'); paint(); }
+        if (reply?.code >= 200 && reply.code < 300) { workshopDraft = null; openSections.add('workshop:mine'); notify?.('Your mystery draft was saved. Review it in Your mysteries before publication.'); paint(); }
       };
       return form;
     }
@@ -452,9 +465,23 @@
           if (exercise.solved) entry.append(el('p', 'quest-complete', 'Practice deduction solved.'));
           else {
             const form = el('form', 'quest-form'), choices = el('fieldset', 'quest-item-choices'); choices.append(el('legend', '', 'Choose your evidence'));
-            for (const item of list(exercise.items)) { const label = el('label', 'quest-item'), check = el('input'); check.type = 'checkbox'; check.value = item.id; label.append(check, el('span', '', item.label)); choices.append(label); }
+            const savedPractice = practiceDrafts.get(exercise.id) || new Set();
+            for (const item of list(exercise.items)) {
+              const label = el('label', 'quest-item'), check = el('input'); check.type = 'checkbox'; check.value = item.id; check.checked = savedPractice.has(item.id);
+              check.addEventListener('change', () => {
+                const next = new Set([...choices.querySelectorAll('input:checked')].map(input => input.value));
+                practiceDrafts.set(exercise.id, next);
+              });
+              label.append(check, el('span', '', item.label)); choices.append(label);
+            }
             const submit = button('Test reading-room deduction'); submit.type = 'submit'; submit.disabled = busy; form.append(choices, submit);
-            form.onsubmit = async event => { event.preventDefault(); const ids = [...choices.querySelectorAll('input:checked')].map(input => input.value); const reply = await mutate('/v1/questing/practice', { exerciseId: exercise.id, ids }, 'Practice case deduction'); if (reply?.body?.message) notify?.(reply.body.message, !reply.body.solved); }; entry.append(form);
+            form.onsubmit = async event => {
+              event.preventDefault(); const ids = [...choices.querySelectorAll('input:checked')].map(input => input.value);
+              practiceDrafts.set(exercise.id, new Set(ids));
+              const reply = await mutate('/v1/questing/practice', { exerciseId: exercise.id, ids }, 'Practice case deduction');
+              if (reply?.code >= 200 && reply.code < 300 && reply.body?.solved) practiceDrafts.delete(exercise.id);
+              if (reply?.body?.message) notify?.(reply.body.message, !reply.body.solved);
+            }; entry.append(form);
           }
         }
         root.append(entry);

@@ -33,13 +33,17 @@
     }
     function capture(explicit = false) {
       if (!scope()) return;
+      let changed = false;
       for (const [key, storage] of Object.entries(oldKeys())) {
         let value;
         try { const raw = localStorage.getItem(storage); if (!raw) continue; value = JSON.parse(raw); } catch { continue; }
         if (!hydrated && !explicit && !legacySeeds.has(key) && !Object.hasOwn(values, key)) continue;
-        if (!same(value, values[key])) { if (explicit) remember(key); values[key] = value; dirty[key] = clone(value); }
+        if (!same(value, values[key])) { if (explicit) remember(key); values[key] = value; dirty[key] = clone(value); changed = true; }
       }
-      persist(); if (Object.keys(dirty).length && state !== 'conflict') schedule();
+      if (changed) {
+        persist();
+        if (Object.keys(dirty).length && state !== 'conflict') schedule();
+      }
     }
     function schedule() { clearTimeout(timer); state = 'pending'; timer = setTimeout(flush, 1200); emit(); }
     async function hydrate() {
@@ -53,17 +57,26 @@
         // Existing local customizations seed a new account workspace. Remote records win on a
         // new device, while edits made during the request are kept as pending local changes.
         const local = { ...values }, edits = { ...dirty };
-        if (reply.body.revision > 0) {
-          const conflicts = Object.keys(edits).some(key => Object.hasOwn(remote, key) && !same(remote[key], edits[key]));
+        const remoteRev = Number(reply.body.revision || 0);
+        if (remoteRev > 0) {
+          const remoteAdvanced = remoteRev !== revision;
+          const conflicts = remoteAdvanced && Object.keys(edits).some(key => Object.hasOwn(remote, key) && !same(remote[key], edits[key]));
           if (conflicts) {
-            revision = Number(reply.body.revision); hydrated = true; state = 'conflict';
+            revision = remoteRev; hydrated = true; state = 'conflict';
             pending = { remote: reply.body }; clearTimeout(timer); emit(); return;
           }
           const merged = { ...remote };
-          for (const [key, value] of Object.entries(edits)) if (!Object.hasOwn(remote, key)) merged[key] = value;
-          for (const [key, value] of Object.entries(local)) if (!Object.hasOwn(merged, key)) merged[key] = value;
-          values = merged;
-          dirty = Object.fromEntries(Object.entries(edits).filter(([key]) => !Object.hasOwn(remote, key)));
+          if (!remoteAdvanced) {
+            for (const [key, value] of Object.entries(edits)) merged[key] = value;
+            for (const [key, value] of Object.entries(local)) if (!Object.hasOwn(merged, key)) merged[key] = value;
+            values = merged;
+            dirty = { ...edits };
+          } else {
+            for (const [key, value] of Object.entries(edits)) if (!Object.hasOwn(remote, key)) merged[key] = value;
+            for (const [key, value] of Object.entries(local)) if (!Object.hasOwn(merged, key)) merged[key] = value;
+            values = merged;
+            dirty = Object.fromEntries(Object.entries(edits).filter(([key]) => !Object.hasOwn(remote, key)));
+          }
         } else { values = local; dirty = { ...values, ...edits }; }
         revision = Number(reply.body.revision || 0); hydrated = true;
         applyOld(values); persist(); state = Object.keys(dirty).length ? 'pending' : 'saved';
