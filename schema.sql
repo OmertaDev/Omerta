@@ -5598,3 +5598,8 @@ CREATE TABLE IF NOT EXISTS ux_questing_practice (
   solved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (account_id, exercise_id)
 );
+
+-- Wave 26: character-scoped escrow ownership & Ring Poker side-pot contribution tracking.
+ALTER TABLE agent_retainers ADD COLUMN IF NOT EXISTS employer_character TEXT;
+ALTER TABLE cash_auction_bids ADD COLUMN IF NOT EXISTS bidder_character TEXT;
+ALTER TABLE poker_ring_seats ADD COLUMN IF NOT EXISTS contributed NUMERIC NOT NULL DEFAULT 0;

@@ -194,7 +194,7 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
     try { reckoning = await recordReckoning(pool, season) || reckoning; }
     catch (e: DomainValue) {
       console.error('reckoning:', e.message);
-      const saved = (await pool.query('SELECT season FROM season_records WHERE season=$1', [season])).rows[0];
+      const saved = (await pool.query('SELECT season FROM season_records WHERE season=$1 AND crowned', [season])).rows[0];
       if (!saved) throw e;
     }
   }

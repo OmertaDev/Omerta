@@ -14,9 +14,12 @@ export async function changeName(ch: CharacterRecord, name: DomainValue, client:
   name = cleanText(name).trim().slice(0, 24); // strip HTML-injection chars (stored-XSS fix, R6)
   if (name.length < 2) throw new GameError('name', 'Pick a name (2–24 chars).');
   if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Letters, numbers and simple punctuation only (no look-alike unicode).'); // R8: no homoglyph impersonation
+  if (/^omr_/i.test(name)) throw new GameError('name', 'Names starting with omr_ are reserved for referral codes.');
   if (name === ch.name) throw new GameError('name', "That's already what they call you.");
-  const clash = await client.query('SELECT 1 FROM characters WHERE name=$1 AND alive AND id<>$2', [name, ch.id]);
+  const clash = await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND id<>$2', [name, ch.id]);
   if (clash.rows.length) throw new GameError('name_taken', 'Someone on the streets already goes by that name.');
+  const refClash = await client.query('SELECT 1 FROM account_persistent WHERE LOWER(ref_code)=LOWER($1)', [name]);
+  if (refClash.rows.length) throw new GameError('name_taken', 'That name collides with a reserved referral code.');
   await spendOmr(client, h, VANITY.NAME_CHANGE_OMR, 'vanity:name');
   await client.query('UPDATE characters SET name=$2 WHERE id=$1', [ch.id, name]);
   const was = ch.name;
@@ -105,7 +108,7 @@ export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: Do
   if (newTag != null && !/^[A-Z0-9]{2,4}$/.test(newTag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const finalName = newName ?? g.name, finalTag = newTag ?? g.tag;
-  const clash = await client.query('SELECT id FROM gangs WHERE (name=$1 OR tag=$2) AND id<>$3', [finalName, finalTag, h.owned.gangId]);
+  const clash = await client.query('SELECT id FROM gangs WHERE (LOWER(name)=LOWER($1) OR LOWER(tag)=LOWER($2)) AND id<>$3', [finalName, finalTag, h.owned.gangId]);
   if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
   await spendOmr(client, h, VANITY.GANG_RENAME_OMR, 'vanity:gang:name');
   await client.query('UPDATE gangs SET name=$2, tag=$3 WHERE id=$1', [h.owned.gangId, finalName, finalTag]);

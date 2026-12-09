@@ -271,8 +271,11 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
       const unlocked = DRUGS.filter((d) => d.unlock <= rankIdx);
       const drug = unlocked[unlocked.length - 1] || DRUGS[0];
-      const makingsQty = Math.max(8, Number(boat.run_hold) * 3);
-      const crates = Math.max(2, Math.floor(Number(boat.run_hold) / 3));
+      const toll = await harborToll(client, h, ch, sale, rep.tollMult);
+      const effectiveValue = Math.max(0, sale - toll);
+      const mkCost = Math.max(1, Number(drug.mk || 30));
+      const makingsQty = Math.max(1, Math.floor((effectiveValue * 0.75) / mkCost));
+      const crates = Math.max(2, Math.min(25, Math.floor(effectiveValue / 12000)));
       h.owned.makings[drug.id] = (h.owned.makings[drug.id] || 0) + makingsQty;
       ch.cb = Number(ch.cb || 0) + crates;
       await client.query(
@@ -281,11 +284,11 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       );
       await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: crates, reason: 'port:crates' });
       await clearRun();
-      await h.track(client, ch.account_id, 'port', { act: 'precursors', route: route.id, drug: drug.id, makingsQty, crates });
+      await h.track(client, ch.account_id, 'port', { act: 'precursors', route: route.id, drug: drug.id, makingsQty, crates, toll });
       return {
         ok: true, interdicted: false,
         precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
-        cost: Number(boat.run_cost), route: route.id, routeName: route.name,
+        cost: Number(boat.run_cost), toll, route: route.id, routeName: route.name,
       };
     }
     if (warehouse) {

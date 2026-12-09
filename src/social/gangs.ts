@@ -1193,12 +1193,21 @@ export async function repayWarBond(
   if (Number(g.treasury) < payAmt) {
     throw new GameError('treasury', `Family treasury holds ${usd(Math.floor(Number(g.treasury)))} — short of ${usd(payAmt)}.`);
   }
-  const holderChar = lockedHolder && (lockedHolder.account_id === bond.holder_account || lockedHolder.id === bond.holder_character)
-    ? lockedHolder
-    : (bond.holder_account
-      ? (await client.query('SELECT id, name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [bond.holder_account])).rows[0]
-      : (await client.query('SELECT id, name FROM characters WHERE id=$1 AND alive', [bond.holder_character])).rows[0]);
-  if (!holderChar) throw new GameError('no_holder', 'Bondholder has no living character on the street right now.');
+  const holderChar = bond.holder_character
+    ? (lockedHolder && lockedHolder.id === bond.holder_character
+      ? lockedHolder
+      : (await client.query('SELECT id, name FROM characters WHERE id=$1 AND alive', [bond.holder_character])).rows[0])
+    : (lockedHolder && lockedHolder.account_id === bond.holder_account
+      ? lockedHolder
+      : (await client.query('SELECT id, name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [bond.holder_account])).rows[0]);
+  if (!holderChar) throw new GameError('no_holder', 'Bondholder character is no longer alive on the street.');
+  if (holderChar.id === ch.id) {
+    throw new GameError('own_family', 'Members cannot redeem their own family war bonds.');
+  }
+  const holderMember = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [holderChar.id])).rows[0];
+  if (holderMember?.gang_id === bond.gang_id) {
+    throw new GameError('own_family', 'Cannot repay a family war bond to a current member of the issuing family.');
+  }
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, payAmt]);
   if (holderChar.id === ch.id) {
     ch.cash = Number(ch.cash) + payAmt;
@@ -1257,10 +1266,15 @@ export async function serviceGangWarBonds(
     const share = Math.floor(grossInflow * Number(b.rev_share_bps || 0) / 10000);
     const coupon = Math.min(share, rem, availTreasury);
     if (coupon <= 0) continue;
-    const holderChar = b.holder_account
-      ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [b.holder_account])).rows[0]
-      : (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [b.holder_character])).rows[0];
-    if (!holderChar) continue;
+    const holderChar = b.holder_character
+      ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [b.holder_character])).rows[0]
+      : (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [b.holder_account])).rows[0];
+    if (!holderChar) {
+      await client.query("UPDATE gang_war_bonds SET status='voided' WHERE id=$1", [b.id]);
+      continue;
+    }
+    const holderMember = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [holderChar.id])).rows[0];
+    if (holderMember?.gang_id === gangId) continue;
     availTreasury -= coupon;
     totalDiverted += coupon;
     if (inMemoryActor && holderChar.id === inMemoryActor.id) {

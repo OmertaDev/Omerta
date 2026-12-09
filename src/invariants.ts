@@ -380,7 +380,8 @@ async function collectLedgerChecks(pool: DomainValue) {
   const concBid = -(await sum(pool, "currency='cash' AND reason='concession:bid'"));
   const concRefund = await sum(pool, "currency='cash' AND reason='concession:refund'");
   const concWin = -(await sum(pool, "currency='cash' AND reason='concession:win'"));
-  push('concession auction escrow', concEscrow, concBid - concRefund - concWin);
+  const concDeath = -(await sum(pool, "currency='cash' AND reason='concession:death'"));
+  push('concession auction escrow', concEscrow, concBid - concRefund - concWin - concDeath);
 
   const b2bEscrow = await one(pool, "SELECT COALESCE(SUM(price),0) s FROM business_b2b_orders WHERE status='open'");
   const b2bPosted = -(await sum(pool, "currency='cash' AND reason='b2b:post'"));
@@ -566,8 +567,11 @@ async function collectLedgerChecks(pool: DomainValue) {
   push('agent referral claim ledger', paidAgentClaims, agentReferralLedger, 0);
 
   const openRetainerEscrow = await one(pool, "SELECT COALESCE(SUM(reward), 0) s FROM agent_retainers WHERE status IN ('open', 'accepted')");
-  const retainerEscrowLedger = -(await sum(pool, "currency='cash' AND reason IN ('syndicate:retainer:post','syndicate:retainer:pay','syndicate:retainer:cancel')"));
-  push('agent retainer escrow', openRetainerEscrow, retainerEscrowLedger, 0);
+  const retainerPosted = -(await sum(pool, "currency='cash' AND reason='syndicate:retainer:post'"));
+  const retainerPaid = await sum(pool, "currency='cash' AND reason='syndicate:retainer:pay'");
+  const retainerCancelled = await sum(pool, "currency='cash' AND reason='syndicate:retainer:cancel'");
+  const retainerDeath = -(await sum(pool, "currency='cash' AND reason='syndicate:retainer:death'"));
+  push('agent retainer escrow', openRetainerEscrow, retainerPosted - retainerPaid - retainerCancelled - retainerDeath, 0);
 
   const negativeStacks = await one(pool, 'SELECT COUNT(*) s FROM item_stacks WHERE quantity < 0');
   push('world graph stack conservation', negativeStacks, 0, 0);

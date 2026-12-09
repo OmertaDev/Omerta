@@ -11,7 +11,7 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
   const phase = seasonPhaseOf();
   const mod = seasonModOf();
   const past = (await pool.query(
-    'SELECT * FROM season_records ORDER BY season DESC LIMIT $1', [limit])).rows;
+    'SELECT * FROM season_records WHERE crowned ORDER BY season DESC LIMIT $1', [limit])).rows;
   return {
     season,
     day: seasonDayOf() + 1, of: SEASON_LEN,
@@ -69,16 +69,26 @@ export async function recordReckoning(pool: DbPool, season: DomainValue) {
     fam = ranked[0] || null;
   }
 
-  await pool.query(
-    `INSERT INTO season_records (season, mod_id, champion_account, champion_name, champion_standing,
-                                 family_gang, family_name, family_tag, family_districts)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (season) DO NOTHING`,
-    [season, seasonModOf(season).id, championAccount, top?.name || null, top?.standing || null,
-     fam?.id || null, fam?.name || null, fam?.tag || null, fam?.districts || null]);
-
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO season_records (season, mod_id, champion_account, champion_name, champion_standing,
+                                   family_gang, family_name, family_tag, family_districts, crowned, at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,now())
+       ON CONFLICT (season) DO UPDATE SET
+         mod_id = EXCLUDED.mod_id,
+         champion_account = EXCLUDED.champion_account,
+         champion_name = EXCLUDED.champion_name,
+         champion_standing = EXCLUDED.champion_standing,
+         family_gang = EXCLUDED.family_gang,
+         family_name = EXCLUDED.family_name,
+         family_tag = EXCLUDED.family_tag,
+         family_districts = EXCLUDED.family_districts,
+         at = now()
+       WHERE NOT season_records.crowned`,
+      [season, seasonModOf(season).id, championAccount, top?.name || null, top?.standing || null,
+       fam?.id || null, fam?.name || null, fam?.tag || null, fam?.districts || null]);
     const claim = (await client.query(
       `UPDATE season_records SET crowned = true WHERE season=$1 AND NOT crowned
        RETURNING champion_account, champion_name, champion_standing, family_gang, family_name, family_districts`, [season])).rows[0];

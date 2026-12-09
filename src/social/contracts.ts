@@ -106,6 +106,14 @@ export async function claimBounty(client: PoolClientLike, h: ActionContext, ch: 
     const contributed = (await client.query('SELECT 1 FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND (contributor=$3 OR contributor=$4)',
       [victimId, p.kind, ch.id, h.owned.gangId || ch.id])).rows.length;
     if (contributed) continue;
+    const acctContributed = (await client.query(
+      `SELECT 1 FROM bounty_contributors bc
+         JOIN characters c ON c.id = bc.contributor
+        WHERE bc.target_character=$1 AND bc.kind=$2 AND NOT bc.funder_gang AND c.account_id=$3
+        LIMIT 1`,
+      [victimId, p.kind, ch.account_id],
+    )).rows.length;
+    if (acctContributed) continue;
     const wasFamily = (await client.query('SELECT 1 FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2 AND character_id=$3',
       [victimId, p.kind, ch.id])).rows.length;
     if (wasFamily) continue;

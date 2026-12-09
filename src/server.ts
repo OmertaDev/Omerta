@@ -1153,25 +1153,34 @@ export async function buildServer() {
     return reply.code(403).send({ error: 'invite_required', message: 'An invite is required to view the city. Sign in to continue.' });
   });
   await initRateLimiter();
-  const guarded = (req: DomainValue) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
-    && req.url.startsWith('/v1') && req.url !== '/v1/path-quiz' && req.url !== '/v1/csp-report'
-    && !req.url.startsWith('/v1/auth') && !req.url.startsWith('/v1/access') && !req.url.startsWith('/v1/mod');
+  const safeDecodePathname = (rawUrl: DomainValue) => {
+    const raw = String(rawUrl || '').split('?')[0];
+    try { return decodeURIComponent(raw); } catch { return raw; }
+  };
+  const canonicalUrlPath = (req: DomainValue) => String(req.routeOptions?.url || safeDecodePathname(req.url));
+  const guarded = (req: DomainValue) => {
+    const p = canonicalUrlPath(req);
+    return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+      && p.startsWith('/v1') && p !== '/v1/path-quiz' && p !== '/v1/csp-report'
+      && !p.startsWith('/v1/auth') && !p.startsWith('/v1/access') && !p.startsWith('/v1/mod');
+  };
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
-    if (rateLimitsEnabled() && req.method === 'POST' && (req.url.startsWith('/v1/auth') || req.url.startsWith('/v1/access'))) {
+    const p = canonicalUrlPath(req);
+    if (rateLimitsEnabled() && req.method === 'POST' && (p.startsWith('/v1/auth') || p.startsWith('/v1/access'))) {
       const limited = await checkAuthRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
-      && (req.url.startsWith('/card/') || req.url.startsWith('/u/') || req.url.startsWith('/beef/')
-        || req.url.startsWith('/rivalry/') || req.url.startsWith('/warrant/') || req.url.startsWith('/badge/') || req.url.startsWith('/deed/'))) {
+      && (p.startsWith('/card/') || p.startsWith('/u/') || p.startsWith('/beef/')
+        || p.startsWith('/rivalry/') || p.startsWith('/warrant/') || p.startsWith('/badge/') || p.startsWith('/deed/'))) {
       const limited = await checkPublicRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
     // BLUE-TEAM H4: a KEYLESS /v1 GET (no valid token) used to `catch { return }` here — UNTHROTTLED.
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
-      && req.url.startsWith('/v1') && !req.url.startsWith('/v1/mod')) {
+      && p.startsWith('/v1') && !p.startsWith('/v1/mod')) {
       let authed = true;
       try { await verifyJwtOnce(req); } catch { authed = false; }
       const limited = authed
@@ -1188,10 +1197,10 @@ export async function buildServer() {
     if (req.user.tv !== undefined && Number(req.user.tv) !== Number(acct.token_version))
       return reply.code(401).send({ error: 'token_revoked' });
     if (rateLimitsEnabled()) {
-      const limited = ['/v1/commands/observations', '/v1/screens'].includes(req.routeOptions?.url)
+      const limited = ['/v1/commands/observations', '/v1/screens'].includes(p)
         ? await checkObservationLimit({ accountId: req.user.sub })
         : await checkRateLimit({ accountId: req.user.sub, agent: !!acct.agent_flag,
-          path: req.routeOptions?.url || req.url,
+          path: p,
           capoRecruits: effectiveCapoRecruits(acct.capo_recruits, acct.capo_recruits_at) });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
@@ -1199,8 +1208,10 @@ export async function buildServer() {
     const idem = req.headers['idempotency-key'];
     if (idem) {
       const key = String(idem);
+      const qIdx = String(req.url || '').indexOf('?');
+      const canonicalRawUrl = safeDecodePathname(req.url) + (qIdx >= 0 ? String(req.url).slice(qIdx) : '');
       const bodyHash = crypto.createHash('sha256')
-        .update(req.method + '\n' + req.url + '\n' + JSON.stringify(req.body ?? null)).digest('hex');
+        .update(req.method + '\n' + canonicalRawUrl + '\n' + JSON.stringify(req.body ?? null)).digest('hex');
       for (let attempt = 0; attempt < 5; attempt++) {
         const reservationToken = crypto.randomUUID();
         let reserved = false;
@@ -1513,8 +1524,11 @@ export async function buildServer() {
       await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [req.user.sub]);
       const existing = await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub]);
       if (existing.rows.length) throw new G.GameError('exists', 'One living character per account.');
-      const nameClash = await client.query('SELECT 1 FROM characters WHERE name=$1 AND alive', [name]);
+      if (/^omr_/i.test(name)) throw new G.GameError('name', 'Names starting with omr_ are reserved for referral codes.');
+      const nameClash = await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive', [name]);
       if (nameClash.rows.length) throw new G.GameError('name_taken', 'Someone on the streets already goes by that name.');
+      const refClash = await client.query('SELECT 1 FROM account_persistent WHERE LOWER(ref_code)=LOWER($1)', [name]);
+      if (refClash.rows.length) throw new G.GameError('name_taken', 'That name collides with a reserved referral code.');
       await client.query('INSERT INTO characters (id, account_id, name, season, muscle, cunning, speed) VALUES ($1,$2,$3,$4,$5,$6,$7)',
         [id, req.user.sub, name, season, st.muscle, st.cunning, st.speed]);
       await client.query('INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1,$2,$3,$4,$5)',
@@ -1793,10 +1807,10 @@ export async function buildServer() {
     if (!meRow) throw new G.GameError('no_character', 'No living street.');
     const bond = (await pool.query('SELECT holder_account, holder_character FROM gang_war_bonds WHERE id=$1', [req.params.id])).rows[0];
     if (!bond) throw new G.GameError('no_bond', 'No such war bond on your family books.');
-    const holder = bond.holder_account
-      ? (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [bond.holder_account])).rows[0]
-      : (bond.holder_character
-        ? (await pool.query('SELECT id FROM characters WHERE id=$1 AND alive', [bond.holder_character])).rows[0]
+    const holder = bond.holder_character
+      ? (await pool.query('SELECT id FROM characters WHERE id=$1 AND alive', [bond.holder_character])).rows[0]
+      : (bond.holder_account
+        ? (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [bond.holder_account])).rows[0]
         : null);
     if (!holder || holder.id === meRow.id) {
       return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>

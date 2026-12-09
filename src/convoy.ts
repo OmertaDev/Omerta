@@ -66,7 +66,7 @@ export async function openConvoy(ch: CharacterRecord, to: DomainValue, goodId: D
     const n = Math.min(Math.max(1, Math.floor(Number(qty) || 0)), have);
     if (n <= 0) throw new GameError('stash', `No ${d.name} in your stash to load.`);
     st.qty = have - n;
-    const qInt = Math.max(60, Math.round(Number(st.quality || 1) * 100));
+    const qInt = Math.max(1, Math.round(Number(st.quality || 1) * 100));
     await client.query(
       `INSERT INTO convoy_contracts (convoy_id, shipper_id, cargo_kind, drug_id, drug_qty, drug_quality, escort_reward)
        VALUES ($1, $2, 'stash', $3, $4, $5, 0)`,
