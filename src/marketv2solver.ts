@@ -169,11 +169,25 @@ export async function prepareMarketV2SolverAction(input: DomainValue, saved: Dom
       || BigInt(p.deadline) > c.block.timestamp + 300n) throw fail('expired_or_underfunded_plan');
   const commitment = await c.pub.readContract({ address: c.target.address, abi: c.abi, functionName: 'commitments', args: [m.upkeep.keeper], blockNumber: c.block.number });
   const [committedHash, committedBlock] = commitment;
-  if (phase === 'execute' && (committedHash !== record.planHash || c.block.number <= BigInt(committedBlock)
-      || c.block.number > BigInt(committedBlock) + 64n)) throw fail('commitment_not_executable');
+  // Compare against the contract's own block clock when exposed (handles Arbitrum Orbit L1 vs L2
+  // block.number divergence while staying identical on standard EVM chains).
+  let nowBlock = c.block.number;
+  try {
+    const onchainBlock = await c.pub.readContract({
+      address: c.target.address,
+      abi: [{ type: 'function', name: 'currentBlock', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] }],
+      functionName: 'currentBlock',
+      blockNumber: c.block.number,
+    });
+    if (onchainBlock != null) nowBlock = BigInt(onchainBlock);
+  } catch {
+    if (c.block.l1BlockNumber != null) nowBlock = BigInt(c.block.l1BlockNumber);
+  }
+  if (phase === 'execute' && (committedHash !== record.planHash || nowBlock <= BigInt(committedBlock)
+      || nowBlock > BigInt(committedBlock) + 64n)) throw fail('commitment_not_executable');
   if (phase === 'commit') {
     if (committedHash !== `0x${'00'.repeat(32)}` && committedHash !== record.planHash
-        && c.block.number <= BigInt(committedBlock) + 64n) throw fail('another_live_commitment');
+        && nowBlock <= BigInt(committedBlock) + 64n) throw fail('another_live_commitment');
     const quote = await quoteCycle(m, c, p.alternative, p.canonicalFirst, p.amount);
     if (quote.grossProfit < BigInt(p.minimumProfit)) throw fail('profit_disappeared');
   }

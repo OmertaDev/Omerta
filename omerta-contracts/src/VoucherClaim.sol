@@ -71,6 +71,7 @@ contract VoucherClaim is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         Ownable(owner_)
     {
         require(signer_ != address(0), "VC: zero signer");
+        require(address(omr_) != address(0), "VC: zero omr");
         signer = signer_;
         omr = omr_;
         gear = gear_;
@@ -138,6 +139,7 @@ contract VoucherClaim is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
             claimedOnDay[day] = newTotal;
             omr.safeTransfer(v.to, v.amount); // transfers pre-funded balance; NEVER mints
         } else if (v.kind == KIND_GEAR) {
+            require(address(gear) != address(0), "VC: gear disabled");
             require(v.gearId != 0, "VC: zero gear");
             // Fail-closed per-gearId cap — bounds a compromised signer's gear blast radius the way
             // the tranche bounds OMR (cap 0 => class can't mint). The bound is `minted - redeemed

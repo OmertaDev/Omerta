@@ -446,7 +446,9 @@ export async function readLpPositions() {
   const ranges = new Map<DomainValue, DomainValue>(); // tokenId → { tickLower, tickUpper }
   for (let from = BigInt(process.env.DEX_POOL_FROM_BLOCK || 0); from <= head; from += chunk) {
     const to = from + chunk - 1n > head ? head : from + chunk - 1n;
-    const logs: DomainValue = await client.getLogs({ address: poolManager, event: modifyEv, args: { id: poolId }, fromBlock: from, toBlock: to });
+    // Filter sender=PositionManager so arbitrary contracts cannot emit spoofed ModifyLiquidity
+    // events with another player's salt/tokenId to overwrite tick ranges.
+    const logs: DomainValue = await client.getLogs({ address: poolManager, event: modifyEv, args: { id: poolId, sender: pm }, fromBlock: from, toBlock: to });
     for (const l of logs) {
       const tokenId = BigInt(l.args.salt);
       if (tokenId === 0n) continue; // not a PositionManager position (some other salt convention)
@@ -458,17 +460,40 @@ export async function readLpPositions() {
     inputs: [{ type: 'uint256' }], outputs: [{ type: 'uint128' }] }];
   const ownerAbi = [{ type: 'function', name: 'ownerOf', stateMutability: 'view',
     inputs: [{ type: 'uint256' }], outputs: [{ type: 'address' }] }];
+  const infoAbi = [{ type: 'function', name: 'getPoolAndPositionInfo', stateMutability: 'view',
+    inputs: [{ type: 'uint256' }], outputs: [
+      { type: 'tuple', components: [
+        { name: 'currency0', type: 'address' }, { name: 'currency1', type: 'address' },
+        { name: 'fee', type: 'uint24' }, { name: 'tickSpacing', type: 'int24' }, { name: 'hooks', type: 'address' },
+      ] },
+      { type: 'uint256' },
+    ] }];
+  const decodeInt24 = (raw: bigint) => {
+    const n = Number(raw & 0xffffffn);
+    return n >= 0x800000 ? n - 0x1000000 : n;
+  };
 
   const byWallet = new Map<DomainValue, DomainValue>();
   for (const [id, r] of ranges) {
     const tokenId = BigInt(id);
     let liquidity: DomainValue, owner: DomainValue;
+    let tickLower = r.tickLower, tickUpper = r.tickUpper;
     try {
       liquidity = await client.readContract({ address: pm, abi: liqAbi, functionName: 'getPositionLiquidity', args: [tokenId] });
       if (!(BigInt(liquidity) > 0n)) continue;             // closed — no depth to credit
       owner = await client.readContract({ address: pm, abi: ownerAbi, functionName: 'ownerOf', args: [tokenId] });
+      // Read canonical ticks directly from PositionManager PositionInfo bitfield when supported
+      // (bits [8..31] = tickLower, [32..55] = tickUpper per v4-periphery PositionInfoLibrary).
+      try {
+        const infoRes: DomainValue = await client.readContract({ address: pm, abi: infoAbi, functionName: 'getPoolAndPositionInfo', args: [tokenId] });
+        const packed = BigInt(infoRes?.[1] ?? 0n);
+        if (packed !== 0n) {
+          tickLower = decodeInt24(packed >> 8n);
+          tickUpper = decodeInt24(packed >> 32n);
+        }
+      } catch { /* mock / legacy PositionManager without getPoolAndPositionInfo */ }
     } catch { continue; }                                   // burned token — ownerOf reverts
-    const eth = ethSideOf(liquidity, r.tickLower, r.tickUpper, sqrtPrice);
+    const eth = ethSideOf(liquidity, tickLower, tickUpper, sqrtPrice);
     if (!(eth > 0)) continue;
     const w = String(owner).toLowerCase();
     byWallet.set(w, (byWallet.get(w) || 0) + eth);
@@ -515,7 +540,8 @@ async function swapEthForOmrOnchain({ ethIn, minOmrOut }: DomainValue) {
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const txHash = await wallet.writeContract({ address: router, abi, functionName: 'execute',
     args: [commands, [v4Input], deadline], value: amountIn });
-  await pub.waitForTransactionReceipt({ hash: txHash });
+  const rcpt = await pub.waitForTransactionReceipt({ hash: txHash });
+  if (rcpt?.status !== 'success') throw new Error(`swapEthForOmrOnchain reverted (tx ${txHash})`);
   const after: DomainValue = await pub.readContract({ address: omr, abi: erc20, functionName: 'balanceOf', args: [me] });
   return { txHash, ethSpent: ethIn, omrReceived: Number(formatUnits(BigInt(after) - BigInt(before), 18)) };
 }
@@ -555,7 +581,11 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
     const Q96 = 1n << 96n;
     const l0 = (amountEth * sqrtP) / Q96;       // ETH-side liquidity at ~full range
     const l1 = (amountOmr * Q96) / sqrtP;       // OMR-side liquidity at ~full range
-    liquidity = l0 < l1 ? l0 : l1;
+    // Apply 1% slippage headroom on liquidity so minor intra-block price movement does not revert
+    // modifyLiquidities against amountEth/amountOmr max caps.
+    const rawLiquidity = l0 < l1 ? l0 : l1;
+    liquidity = (rawLiquidity * 99n) / 100n;
+    if (liquidity <= 0n) throw new Error('addLiquidityOnchain: computed zero liquidity');
   }
   const keyComponents = [
     { name: 'currency0', type: 'address' }, { name: 'currency1', type: 'address' },
@@ -579,18 +609,29 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
   const unlockData = encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes[]' }], [actions, [mintParams, settleParams, sweepParams]]);
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const me = wallet.account.address;
+  const erc20Bal = [{ type: 'function', name: 'balanceOf', stateMutability: 'view',
+    inputs: [{ type: 'address' }], outputs: [{ type: 'uint256' }] }];
   const ethBefore = await pub.getBalance({ address: me });
+  const omrBefore = BigInt(String(await pub.readContract({ address: key.currency1, abi: erc20Bal, functionName: 'balanceOf', args: [me] })));
   const txHash = await wallet.writeContract({ address: pm,
     abi: [{ type: 'function', name: 'modifyLiquidities', stateMutability: 'payable',
       inputs: [{ name: 'unlockData', type: 'bytes' }, { name: 'deadline', type: 'uint256' }], outputs: [] }],
     functionName: 'modifyLiquidities', args: [unlockData, deadline], value: amountEth });
   const rcpt = await pub.waitForTransactionReceipt({ hash: txHash });
+  if (rcpt?.status !== 'success') throw new Error(`addLiquidityOnchain reverted (tx ${txHash})`);
   // Report what the position actually CONSUMED, not what was sent — the swept remainder is still
   // the bond programme's to pair, so booking it as paired would retire budget that never became
   // liquidity (and `pol_pairings` is the root cap's only book).
   const ethAfter = await pub.getBalance({ address: me });
+  const omrAfter = BigInt(String(await pub.readContract({ address: key.currency1, abi: erc20Bal, functionName: 'balanceOf', args: [me] })));
   const gas = BigInt(rcpt.gasUsed) * BigInt(rcpt.effectiveGasPrice ?? 0n);
   const consumed = ethBefore - ethAfter - gas;
-  const ethPaired = consumed > 0n && consumed <= amountEth ? Number(formatEther(consumed)) : ethIn;
-  return { txHash, ethPaired, omrPaired: omrIn };
+  const omrConsumed = omrBefore - omrAfter;
+  if (consumed <= 0n || consumed > amountEth) {
+    throw new Error(`addLiquidityOnchain: invalid ETH consumption (${consumed.toString()}) for tx ${txHash}`);
+  }
+  const { formatUnits } = await import('viem');
+  const ethPaired = Number(formatEther(consumed));
+  const omrPaired = omrConsumed > 0n && omrConsumed <= amountOmr ? Number(formatUnits(omrConsumed, 18)) : omrIn;
+  return { txHash, ethPaired, omrPaired };
 }

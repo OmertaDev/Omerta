@@ -407,4 +407,21 @@ contract GenesisCoordinatorV2Test is Test, DeployPermit2 {
         assertEq(address(coordinator).balance, credit);
         assertEq(address(sale).balance, 0);
     }
+
+    function testTreasuryRecoversForcedEthSurplusWithoutTouchingCredit() public {
+        _buyAndSettle();
+        coordinator.migrate();
+        uint256 credit = coordinator.totalOutstandingCredit();
+        assertEq(address(coordinator).balance, credit);
+        vm.deal(address(coordinator), credit + 2 ether);
+        uint256 treasuryBefore = address(0x11).balance;
+        vm.prank(alice);
+        vm.expectRevert(OmertaGenesisCoordinatorV2.WrongPhase.selector);
+        coordinator.recoverEthSurplus();
+        vm.prank(address(0x11));
+        coordinator.recoverEthSurplus();
+        assertEq(address(0x11).balance, treasuryBefore + 2 ether);
+        assertEq(address(coordinator).balance, credit);
+        assertEq(coordinator.totalOutstandingCredit(), credit);
+    }
 }

@@ -356,6 +356,14 @@ contract OmertaHookV2Test is OmertaHookV2Fixture {
         assertEq(hook.owed(currency, 5), gross * 50 / 10_000);
         _assertConserved(currency);
     }
+
+    function test_opening_buy_cap_accumulates_across_split_swaps_in_one_tx() public {
+        vm.roll(101); // inside 200-block opening window; maxBuyQuote = 10 ether
+        _swap(true, -int256(6 ether));
+        // A second 6 ether buy in the same tx exceeds cumulative 10 ether cap and must revert.
+        vm.expectRevert();
+        _swap(true, -int256(6 ether));
+    }
 }
 
 contract OmertaHookV2InvariantHandler is Test {

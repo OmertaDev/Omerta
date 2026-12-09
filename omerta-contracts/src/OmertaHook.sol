@@ -204,6 +204,7 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     ///      written in `beforeSwap` and read in `afterSwap` of the SAME call, so it must not survive
     ///      the transaction and must not cost a cold SSTORE on every trade.
     bytes32 private constant PRE_PRICE_SLOT = keccak256("omerta.hook.prePrice");
+    bytes32 private constant OPENING_BUY_SLOT = keccak256("omerta.hook.openingBuy");
 
     /// @notice Fees taken and not yet swept, per currency. Four counters rather than one total, so
     ///         the split that the event reports is exactly the split that gets transferred.
@@ -491,13 +492,19 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     {
         _guardOpening(key, params);
 
-        // Snapshot for the surge. Unconditional and transient: cheaper than branching on whether the
-        // surge is armed, and it must be written before the swap moves the price.
+        // Snapshot for the surge. Write only on the first hop of a transaction so atomic
+        // multi-swap splitting inside a single unlock() cannot reset cumulative price impact.
         if (surgeMaxBps > 0) {
-            (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(poolManager, key.toId());
             bytes32 slot = PRE_PRICE_SLOT;
+            uint256 existing;
             assembly ("memory-safe") {
-                tstore(slot, sqrtPriceX96)
+                existing := tload(slot)
+            }
+            if (existing == 0) {
+                (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(poolManager, key.toId());
+                assembly ("memory-safe") {
+                    tstore(slot, sqrtPriceX96)
+                }
             }
         }
         return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
@@ -506,7 +513,7 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     /// @dev The opening window's refusals, split out to keep `beforeSwap` readable.
     ///      Applies to BUYS only: a sell during the window is already taxed, and refusing sells would
     ///      be a honeypot — the exact thing `MAX_SELL_TAX_BPS` exists to make impossible.
-    function _guardOpening(PoolKey calldata key, SwapParams calldata params) private view {
+    function _guardOpening(PoolKey calldata key, SwapParams calldata params) private {
         PoolId id = key.toId();
         uint256 opened = openedAt[id];
         uint256 deadline = openingEndsAt[id];
@@ -525,9 +532,19 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
 
         uint256 cap = antiSnipeMaxBuy;
         if (cap == 0) return; // fee-only window: legitimate, and the default when no size is set
-        // Exact input: `amountSpecified` is negative and denominated in the input, which for a buy is
-        // the QUOTE currency. That is the number the cap is written in.
-        if (uint256(-params.amountSpecified) > cap) revert SnipeTooLarge();
+        // Track cumulative exact-input buy spend across hops within the same transaction so atomic
+        // multi-swap splitting cannot bypass the opening buy cap.
+        uint256 spent = uint256(-params.amountSpecified);
+        bytes32 buySlot = keccak256(abi.encode(OPENING_BUY_SLOT, id));
+        uint256 prev;
+        assembly ("memory-safe") {
+            prev := tload(buySlot)
+        }
+        if (spent > cap || prev > cap - spent) revert SnipeTooLarge();
+        uint256 next = prev + spent;
+        assembly ("memory-safe") {
+            tstore(buySlot, next)
+        }
     }
 
     /// @notice THE SELL TAX. Returns a positive delta on the unspecified currency, which the

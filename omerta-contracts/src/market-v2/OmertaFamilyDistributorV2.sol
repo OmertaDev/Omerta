@@ -280,6 +280,30 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
         _payout(member);
     }
 
+    /// @notice A member may claim ETH and OMR independently to chosen recipients (e.g. if their
+    ///         wallet contract rejects ETH transfers or splits custody).
+    function claim(address payable nativeRecipient, address omrRecipient) external nonReentrant {
+        Credit storage c = credits[msg.sender];
+        uint256 nativeAmount = nativeRecipient != address(0) ? c.nativeAmount : 0;
+        uint256 omrAmount = omrRecipient != address(0) ? c.omrAmount : 0;
+        if (nativeAmount == 0 && omrAmount == 0) return;
+        if (nativeRecipient == address(this) || omrRecipient == address(this)) revert InvalidTransfer();
+        if (nativeAmount != 0) {
+            c.nativeAmount = 0;
+            nativeLiability -= nativeAmount;
+        }
+        if (omrAmount != 0) {
+            c.omrAmount = 0;
+            omrLiability -= omrAmount;
+        }
+        if (omrAmount != 0) IERC20(address(omr)).safeTransfer(omrRecipient, omrAmount);
+        if (nativeAmount != 0) {
+            (bool ok,) = nativeRecipient.call{value: nativeAmount}("");
+            if (!ok) revert InvalidTransfer();
+        }
+        emit Paid(msg.sender, nativeAmount, omrAmount);
+    }
+
     /// @notice Bounded unattended payouts; a rejecting member cannot block the crew.
     function payoutBatch(address payable[] calldata recipients) external nonReentrant {
         if (recipients.length == 0 || recipients.length > MAX_MEMBERS) revert InvalidConfiguration();

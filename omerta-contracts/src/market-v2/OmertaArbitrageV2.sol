@@ -94,10 +94,23 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
         return keccak256(abi.encode(block.chainid, address(this), solver, plan));
     }
 
+    function currentBlock() public view returns (uint64) {
+        return _blockNumber();
+    }
+
+    function _blockNumber() internal view returns (uint64) {
+        if (address(100).code.length != 0) {
+            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
+        }
+        return uint64(block.number);
+    }
+
     function commit(bytes32 planHash) external {
         if (planHash == bytes32(0)) revert InvalidPlan();
-        commitments[msg.sender] = Commitment(planHash, uint64(block.number));
-        emit Committed(msg.sender, planHash, uint64(block.number));
+        uint64 blk = _blockNumber();
+        commitments[msg.sender] = Commitment(planHash, blk);
+        emit Committed(msg.sender, planHash, blk);
     }
 
     function execute(Plan calldata plan) external payable nonReentrant returns (uint256 profit) {
@@ -111,7 +124,8 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
         ) revert InvalidPlan();
         bytes32 h = hashPlan(msg.sender, plan);
         Commitment memory c = commitments[msg.sender];
-        if (c.planHash != h || block.number <= c.blockNumber || block.number > uint256(c.blockNumber) + 64) {
+        uint256 nowBlock = _blockNumber();
+        if (c.planHash != h || nowBlock <= c.blockNumber || nowBlock > uint256(c.blockNumber) + 64) {
             revert InvalidCommitment();
         }
         delete commitments[msg.sender];

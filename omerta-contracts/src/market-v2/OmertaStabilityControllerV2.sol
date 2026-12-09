@@ -303,7 +303,7 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         );
         if (liquidity == 0 || liquidity > uint128(type(int128).max)) revert BudgetExhausted();
         ++p.nonce;
-        p.deployedBlock = uint64(block.number);
+        p.deployedBlock = _blockNumber();
         a.lastDeploymentEpoch = s.epoch;
         a.lastDeploymentAt = uint64(block.timestamp);
         _modify(t, Operation.Add, liquidity, budget0, budget1);
@@ -332,10 +332,22 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
 
     /// @notice Anyone can settle a band that has fully converted in its intended direction.
     /// This is an actual withdrawal: reversing price before this transaction reverses inventory.
+    function currentBlock() external view returns (uint64) {
+        return _blockNumber();
+    }
+
+    function _blockNumber() internal view returns (uint64) {
+        if (address(100).code.length != 0) {
+            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
+        }
+        return uint64(block.number);
+    }
+
     function finalize(Tranche t) external nonReentrant {
         Position storage p = _positions[uint256(t)];
         (uint160 spot,,,) = manager.getSlot0(poolId);
-        if (p.liquidity == 0 || block.number <= p.deployedBlock) revert NoPosition();
+        if (p.liquidity == 0 || _blockNumber() <= p.deployedBlock) revert NoPosition();
         if (!((_downside(t) && spot >= TickMath.getSqrtPriceAtTick(p.upper))
                     || (_upside(t) && spot <= TickMath.getSqrtPriceAtTick(p.lower)))) revert WrongRegime();
         _exit(t);

@@ -97,6 +97,7 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
     uint24 public sellPressureTicks;
     uint64 public pressureUpdatedAt;
     bytes32 private constant PRE_TICK_SLOT = keccak256("omerta.v2.hook.preTick");
+    bytes32 private constant OPENING_BUY_SLOT = keccak256("omerta.v2.hook.openingBuy");
 
     error InvalidConfiguration();
     error HookAddressMismatch();
@@ -359,16 +360,23 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
         lastLiquidity = StateLibrary.getLiquidity(poolManager, id);
     }
 
-    function _openingRate(uint256 actualQuote, bool exactOutput) private view returns (uint16) {
+    function _openingRate(uint256 actualQuote, bool exactOutput) private returns (uint16) {
         if (block.number >= openingEndsAtBlock) return 0;
-        // Check actual ETH input AFTER swap, so exact-output buys and partial fills obey the same cap.
+        // Check cumulative actual ETH input across hops in the same tx so split buys obey the cap.
         // Reverting here atomically undoes the entire swap. No sell path enters this function.
         uint256 grossQuote = actualQuote;
         // Exact-output buys pay their opening fee in ETH; exact-input buys pay it in OMR output.
         if (exactOutput) grossQuote += actualQuote * openingBuyBps / 10_000;
         if (exactOutput) grossQuote += actualQuote * REWARDS_BPS / 10_000;
         if (exactOutput && managerCollectsRevenue) grossQuote += actualQuote * BASE_SELL_BPS / 10_000;
-        if (openingMaxBuyQuote != 0 && grossQuote > openingMaxBuyQuote) revert OpeningBuyTooLarge();
+        if (openingMaxBuyQuote != 0) {
+            bytes32 slot = OPENING_BUY_SLOT;
+            uint256 prev;
+            assembly ("memory-safe") { prev := tload(slot) }
+            if (grossQuote > openingMaxBuyQuote || prev > openingMaxBuyQuote - grossQuote) revert OpeningBuyTooLarge();
+            uint256 next = prev + grossQuote;
+            assembly ("memory-safe") { tstore(slot, next) }
+        }
         return openingBuyBps;
     }
 

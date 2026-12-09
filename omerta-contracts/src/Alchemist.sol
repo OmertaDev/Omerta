@@ -293,11 +293,17 @@ contract Alchemist is Ownable2Step, ReentrancyGuard, FlashGuard {
         CollateralEscrow e = escrowOf[msg.sender];
         if (address(e) == address(0)) revert NoEscrow();
 
-        e.withdraw(assets, msg.sender);
-        // principal is a floor-tracked figure: withdrawing more than principal means the excess
-        // came from yield, and principal simply bottoms out at zero.
+        uint256 totalBefore = e.totalAssets();
         uint256 p = principalOf[msg.sender];
-        principalOf[msg.sender] = assets >= p ? 0 : p - assets;
+        uint256 accruedYield = totalBefore > p ? totalBefore - p : 0;
+
+        e.withdraw(assets, msg.sender);
+        // Consume accrued yield first so withdrawing yield does not turn remaining principal into
+        // taxable yield, and clamp principal to remaining assets if the vault took a loss.
+        uint256 principalWithdrawn = assets > accruedYield ? assets - accruedYield : 0;
+        uint256 nextPrincipal = principalWithdrawn >= p ? 0 : p - principalWithdrawn;
+        uint256 remainingAssets = e.totalAssets();
+        principalOf[msg.sender] = nextPrincipal > remainingAssets ? remainingAssets : nextPrincipal;
 
         // the invariant, checked AFTER the move
         if (debtOf[msg.sender] > maxDebtOf(msg.sender)) revert Undercollateralised();

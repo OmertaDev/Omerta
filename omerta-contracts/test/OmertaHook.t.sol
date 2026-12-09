@@ -981,4 +981,20 @@ contract OmertaHookTest is Test {
         assertEq(d1 + r1 + l1, d0 + r0 + l0, "no ETH-side fee on a buy");
         assertEq(od1 + or1 + ol1, od0 + or0 + ol0, "no OMR-side fee on a buy");
     }
+
+    function test_split_sells_in_one_tx_cannot_bypass_surge_tax() public {
+        vm.prank(safe);
+        hook.setSurge(1000, 50); // +10% at 50 bps impact
+        // Two consecutive sells in the same EVM tx share transient pre-tx price anchor.
+        BalanceDelta d1 = _sellExactIn(20e18);
+        (uint256 a0, uint256 b0, uint256 c0) = _owed(eth);
+        uint256 fee1 = a0 + b0 + c0;
+        uint256 net1 = uint256(uint128(int128(d1.amount0())));
+        BalanceDelta d2 = _sellExactIn(20e18);
+        (uint256 a1, uint256 b1, uint256 c1) = _owed(eth);
+        uint256 fee2 = (a1 + b1 + c1) - fee1;
+        uint256 net2 = uint256(uint128(int128(d2.amount0())));
+        // Second chunk sees cumulative drop from the pre-tx anchor -> strictly higher effective rate!
+        assertGt(fee2 * (net1 + fee1), fee1 * (net2 + fee2), "second split sell pays strictly higher surge rate");
+    }
 }

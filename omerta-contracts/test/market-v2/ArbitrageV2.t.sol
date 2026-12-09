@@ -187,5 +187,15 @@ contract ArbitrageV2Test is Test {
         assertEq(token.balanceOf(address(arb)), 0);
     }
 
+    function testCurrentBlockUsesArbSysWhenPresent() public {
+        assertEq(arb.currentBlock(), uint64(block.number));
+        address arbSys = address(100);
+        vm.etch(arbSys, hex"6001");
+        vm.mockCall(arbSys, abi.encodeWithSignature("arbBlockNumber()"), abi.encode(uint256(777_777)));
+        assertEq(arb.currentBlock(), uint64(777_777));
+        vm.clearMockedCalls();
+        vm.etch(arbSys, bytes(""));
+    }
+
     receive() external payable {}
 }

@@ -298,6 +298,17 @@ contract StockVaultTest is Test {
         );
     }
 
+    function test_deliverAuthorized_rejects_deadline_beyond_max_auth_ttl() public {
+        vm.prank(safe);
+        vault.setAllocationSigner(allocationSigner);
+        StockVault.DeliveryAuthorization memory auth = _authorization(99, 10 ether);
+        auth.deadline = block.timestamp + vault.MAX_AUTH_TTL() + 1;
+        bytes memory sig = _sign(auth, allocationSignerPk);
+        vm.prank(keeper);
+        vm.expectRevert("SV: authorization ttl too long");
+        vault.deliverAuthorized(auth, sig);
+    }
+
     function _authorization(uint256 deliveryId, uint256 units)
         private
         view

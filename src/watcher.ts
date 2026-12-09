@@ -98,27 +98,35 @@ async function setCursor(pool: DbPool, stream: DomainValue, block: DomainValue) 
 }
 
 // Compute the [from,to] window to scan this tick: everything after the cursor, up to
-// `confirmations` blocks behind head. Returns null when there's nothing safe to process yet.
-async function windowFor(pool: DbPool, source: DomainValue, stream: DomainValue, confirmations: DomainValue, startBlock: DomainValue) {
+// `confirmations` blocks behind head and bounded by MAX_LOG_CHUNK so L2 RPC block-range limits
+// never wedge ingestion after downtime. Returns null when there's nothing safe to process yet.
+const MAX_LOG_CHUNK = Math.max(1, Number(process.env.WATCHER_MAX_LOG_CHUNK || 2000));
+async function windowFor(pool: DbPool, source: DomainValue, stream: DomainValue, confirmations: DomainValue, startBlock: DomainValue, maxChunk = MAX_LOG_CHUNK) {
   const head = Number(await source.head());
-  const safeHead = head - confirmations;
-  // first run with no cursor: seed at the configured start block (deploy block) so we don't
-  // scan from genesis, but never ahead of the safe head.
-  const from = (await getCursor(pool, stream, startBlock ?? safeHead)) + 1;
+  const safeHead = head - Number(confirmations || 0);
+  if (!Number.isFinite(safeHead) || safeHead < 0) return null;
+  // first run with no cursor: seed at startBlock when configured (scanning from startBlock + 1),
+  // or at safeHead when unset so a fresh deploy starts from chain tip.
+  const explicitStart = startBlock != null ? Math.max(0, Math.floor(Number(startBlock))) : null;
+  const seed = explicitStart != null ? explicitStart : safeHead;
+  const cursor = await getCursor(pool, stream, seed);
+  const from = cursor + 1;
   if (safeHead < from) return null;
-  return { from, to: safeHead, head };
+  const chunk = Math.max(1, Math.floor(Number(maxChunk || MAX_LOG_CHUNK)));
+  const to = Math.min(safeHead, from + chunk - 1);
+  return { from, to, head };
 }
 
 // Sync fee payments: MintFeePaid / RespawnFeePaid → recordFeePayment (idempotent on nonce).
-// `source.feeLogs(from,to)` returns normalized [{ kind:'mint'|'respawn', nonce, payer, amount, txHash }].
+// `source.feeLogs(from,to)` returns normalized [{ kind:'mint'|'respawn', nonce, payer, amount, txHash, routing? }].
 export async function syncFeeEvents(pool: DbPool, source: DomainValue, opts: DomainValue = {}) {
   const confirmations = opts.confirmations ?? DEFAULT_CONFIRMATIONS;
-  const w = await windowFor(pool, source, 'fees', confirmations, opts.startBlock);
+  const w = await windowFor(pool, source, 'fees', confirmations, opts.startBlock, opts.maxChunk);
   if (!w) return { processed: 0 };
   const logs = await source.feeLogs(w.from, w.to);
   let processed = 0;
   for (const l of logs) {
-    if (await isolate('fee', () => recordFeePayment(pool, { nonce: l.nonce, kind: l.kind, payer: l.payer, amountWei: l.amount, txHash: l.txHash }))) processed++;
+    if (await isolate('fee', () => recordFeePayment(pool, { nonce: l.nonce, kind: l.kind, payer: l.payer, amountWei: l.amount, txHash: l.txHash, routing: l.routing ?? null }))) processed++;
   }
   await setCursor(pool, 'fees', w.to);
   return { processed, from: w.from, to: w.to };
@@ -373,6 +381,7 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
   const client = publicClient || createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
   const feesAddr = process.env.OMERTA_FEES_ADDRESS;
   const claimAddr = process.env.VOUCHER_CLAIM_ADDRESS;
+  const custodyAddr = process.env.OMR_CUSTODY_ADDRESS || claimAddr;
   const bondAddr = process.env.OMERTA_BOND_ADDRESS;    // the OmertaBond contract (Bonded events)
   const gearVaultAddr = process.env.GEARVAULT_ADDRESS; // GearVault (Redeemed events — NFT re-import)
   const streetDeedAddr = process.env.STREET_DEED_ADDRESS; // StreetDeed (Extracted/Redeemed — the deed NFT)
@@ -388,6 +397,7 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
   const respawnEv = parseAbiItem('event RespawnFeePaid(address indexed payer, uint256 indexed nonce, uint256 amount)');
   const rerollEv = parseAbiItem('event RerollFeePaid(address indexed payer, uint256 indexed nonce, uint256 amount)');
   const claimedEv = parseAbiItem('event Claimed(uint256 indexed nonce, address indexed to, uint8 kind, uint256 amount, uint256 gearId)');
+  const omrDepositedEv = parseAbiItem('event Deposited(address indexed payer, uint256 amount)');
   const packagePaidEv = parseAbiItem('event PackagePaid(address indexed payer, uint256 indexed nonce, uint256 indexed sku, uint256 amount)');
   const feeSplitEv = parseAbiItem('event FeeSplit(uint256 indexed nonce, uint256 toDev, uint256 toVig)');
   const nonMintRoutedEv = parseAbiItem('event NonMintFeeRouted(uint256 indexed nonce, address indexed router, uint256 gross)');
@@ -454,9 +464,23 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
         client.getLogs({ address: feesAddr, event: respawnEv, ...range(from, to) }),
         client.getLogs({ address: feesAddr, event: rerollEv, ...range(from, to) }),
       ]);
-      const norm = (kind: DomainValue) => (l: DomainValue) => ({ kind, nonce: Number(l.args.nonce), payer: l.args.payer,
-        amount: l.args.amount?.toString(), txHash: l.transactionHash });
-      return [...mints.map(norm('mint')), ...respawns.map(norm('respawn')), ...rerolls.map(norm('reroll'))];
+      const out: DomainValue[] = mints.map((l: DomainValue) => ({
+        kind: 'mint', nonce: Number(l.args.nonce), payer: l.args.payer,
+        amount: l.args.amount?.toString(), txHash: l.transactionHash, routing: null,
+      }));
+      for (const [kind, rows] of [['respawn', respawns], ['reroll', rerolls]] as const) {
+        for (const l of rows) {
+          let routing: DomainValue = null;
+          if (typeof client.getTransactionReceipt === 'function') {
+            try { routing = await packageRouting(l); } catch { routing = null; }
+          }
+          out.push({
+            kind, nonce: Number(l.args.nonce), payer: l.args.payer,
+            amount: l.args.amount?.toString(), txHash: l.transactionHash, routing,
+          });
+        }
+      }
+      return out;
     },
     storePaidLogs: async (from: DomainValue, to: DomainValue) => {
       if (!feesAddr) return [];
@@ -475,6 +499,16 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
       if (!claimAddr) return [];
       const logs = await client.getLogs({ address: claimAddr, event: claimedEv, ...range(from, to) });
       return logs.map((l: DomainValue) => ({ nonce: Number(l.args.nonce) }));
+    },
+    omrDepositLogs: async (from: DomainValue, to: DomainValue) => {
+      if (!custodyAddr) return [];
+      const logs = await client.getLogs({ address: custodyAddr, event: omrDepositedEv, ...range(from, to) });
+      return logs.map((l: DomainValue) => ({
+        ref: `${l.transactionHash}:${l.logIndex}`,
+        sender: l.args.payer,
+        amount: l.args.amount?.toString(),
+        txHash: l.transactionHash,
+      }));
     },
     harvestFeeLogs: async (from: DomainValue, to: DomainValue) => {
       if (!alchAddr) return [];

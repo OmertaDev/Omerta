@@ -39,7 +39,7 @@ export const VOUCHER_TYPES = {
   ],
 };
 const KIND_OMR = 0, KIND_GEAR = 1;
-const WITHDRAW_TTL_SEC = 24 * 3600;                 // short deadline, well under MAX_VOUCHER_TTL (30d)
+const WITHDRAW_TTL_SEC = 23 * 3600;                 // 23h deadline: 1h clock-skew headroom under OmertaGameCustodyV2 MAX_VOUCHER_TTL (1 day)
 // A signed-but-unclaimed voucher whose deadline passed THIS long ago can never be claimed on-chain
 // (the contract requires block.timestamp ≤ deadline) and any valid claim is already processed by the
 // watcher — so it's safe to reverse. Must exceed the watcher's confirmation lag (CHAIN_CONFIRMATIONS

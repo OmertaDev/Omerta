@@ -74,7 +74,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'bond.oracle', contract: 'OmertaBond', env: 'OMERTA_BOND_ADDRESS',
     label: 'Accretion oracle + tolerance + max age', unit: 'address, bps, seconds',
-    read: 'oracle', write: { fn: 'setOracle', args: ['oracle', 'toleranceBps', 'maxAge'] },
+    read: 'oracle', readType: 'address', write: { fn: 'setOracle', args: ['oracle', 'toleranceBps', 'maxAge'], types: ['address', 'uint256', 'uint256'] },
     wall: 'Tolerance is hard-capped at 2000 bps. maxAge 0 = unset = every bond refuses.',
     why: 'WALL 4, and the launch\'s one cutover: the genesis window runs on GenesisOracle, then this '
       + 'is repointed at OmrTwapOracle when the pool exists. A gap between the two is a bond outage. '
@@ -83,7 +83,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'bond.recipients', contract: 'OmertaBond', env: 'OMERTA_BOND_ADDRESS',
     label: 'ETH split recipients (POL / dev / treasury / vig)', unit: 'addresses',
-    read: 'polBps', write: { fn: 'setRecipients', args: ['pol', 'dev', 'rwa', 'vig'] },
+    read: 'polBps', write: { fn: 'setRecipients', args: ['pol', 'dev', 'rwa', 'vig'], types: ['address', 'address', 'address', 'address'] },
     wall: 'No zero addresses. The treasury and Vig recipients MUST be different keys — setting them '
       + 'equal silently re-creates the custody defect the four-way split was built to fix.',
     why: 'The bps themselves are IMMUTABLE on purpose (on-chain/off-chain drift), so this is the only '
@@ -99,7 +99,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'bond.signer', contract: 'OmertaBond', env: 'OMERTA_BOND_ADDRESS',
     label: 'Quote signer', unit: 'address',
-    read: 'signer', write: { fn: 'setSigner', args: ['signer'] },
+    read: 'signer', readType: 'address', write: { fn: 'setSigner', args: ['signer'], types: ['address'] },
     wall: 'Must match the backend\'s VOUCHER_SIGNER_PK address, or every honest quote reverts.',
     why: 'The crown jewel. Rotating it here is the response to a suspected key compromise — and it is '
       + 'the cheap half: the expensive half is that in-flight signed quotes stop working.',
@@ -144,7 +144,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'omr.pair', contract: 'OMR', env: 'OMR_ADDRESS',
     label: 'Register / unregister an AMM pair', unit: 'address, bool',
-    read: null, write: { fn: 'setPair', args: ['pair', 'isPair'] },
+    read: null, write: { fn: 'setPair', args: ['pair', 'isPair'], types: ['address', 'bool'] },
     wall: 'Only transfers INTO a registered pair are taxed. Buys and wallet transfers never are.',
     why: 'Which pools the ERC-20 backstop applies to. Registering the wrong address taxes nothing; '
       + 'it does not break anything.',
@@ -152,7 +152,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'omr.minter', contract: 'OMR', env: 'OMR_ADDRESS',
     label: 'Minter (the bond contract)', unit: 'address',
-    read: 'minter', write: { fn: 'setMinter', args: ['minter'] },
+    read: 'minter', readType: 'address', write: { fn: 'setMinter', args: ['minter'], types: ['address'] },
     wall: 'There is NO owner mint. address(0) is minting OFF.',
     why: 'setMinter(0) is the one-transaction emergency stop for ALL issuance, and the reason "the '
       + 'Safe was compromised" and "supply was inflated" stay two separate events. Arm it LAST at '
@@ -191,7 +191,7 @@ export const CHAIN_PARAMS = [
       + 'compromised signer could drain the funded tranche, not how much can exist.',
   },
   {
-    key: 'gear.cap', contract: 'GearVault', env: 'GEAR_VAULT_ADDRESS',
+    key: 'gear.cap', contract: 'GearVault', env: 'GEARVAULT_ADDRESS',
     label: 'Per-gearId lifetime supply cap', unit: 'gearId, count',
     read: null, write: { fn: 'setGearCap', args: ['gearId', 'cap'] },
     wall: 'FAIL-CLOSED at 0 — an unset cap mints nothing, even with a valid signature.',
@@ -211,7 +211,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'alchemist.ltv', contract: 'Alchemist', env: 'ALCHEMIST_ADDRESS',
     label: 'Max LTV', ...bps,
-    read: 'ltvBps', write: { fn: 'setLtvBps', args: ['bps'] },
+    read: 'ltvBps', readType: 'uint16', write: { fn: 'setLtvBps', args: ['bps'], types: ['uint16'] },
     wall: 'Compile-time ceiling.',
     why: 'There is NO oracle on the borrow path and no liquidate() anywhere — the market is '
       + 'denomination-matched, so a borrow decision never reads a price. Raising LTV raises how much '
@@ -228,7 +228,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'transmuter.buffer', contract: 'Transmuter', env: 'TRANSMUTER_ADDRESS',
     label: 'Buffer floor', ...bps,
-    read: 'bufferFloorBps', write: { fn: 'setBufferFloorBps', args: ['bps'] },
+    read: 'bufferFloorBps', readType: 'uint16', write: { fn: 'setBufferFloorBps', args: ['bps'], types: ['uint16'] },
     wall: 'Compile-time minimum. Gates MINT, never REDEEM — the protocol must stop issuing before it '
       + 'stops paying.',
     why: '⚠ SEED THE BUFFER BEFORE ARMING THE MARKET. At zero supply the required buffer is zero, so '
@@ -248,7 +248,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'denari.minter', contract: 'Denari', env: 'DENARI_ADDRESS',
     label: 'Denari (DNR) minter', unit: 'address',
-    read: 'minter', write: { fn: 'setMinter', args: ['minter'] },
+    read: 'minter', readType: 'address', write: { fn: 'setMinter', args: ['minter'], types: ['address'] },
     wall: 'setMinter(0) halts ISSUANCE without touching redemption — and that asymmetry is the point.',
     why: 'The Bank\'s emergency stop. Do not "simplify" it into a pause that covers both directions.',
   },
@@ -258,7 +258,7 @@ export const CHAIN_PARAMS = [
 /// list is a second thing to drift (the restatement lesson).
 function abiFor(p: DomainValue) {
   const out: DomainValue[] = [];
-  if (p.read) out.push({ type: 'function', name: p.read, stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] });
+  if (p.read) out.push({ type: 'function', name: p.read, stateMutability: 'view', inputs: [], outputs: [{ type: p.readType || 'uint256' }] });
   return out;
 }
 
@@ -310,30 +310,45 @@ export async function buildParamTx(key: DomainValue, values: DomainValue) {
   const { encodeFunctionData, isAddress } = await import('viem');
   if (!to || !isAddress(to)) throw new Error(`${p.env} is unset or not an address — deploy ${p.contract} first`);
 
+  const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+  const argTypes = p.write.args.map((name: DomainValue, i: number) => {
+    if (p.write.types?.[i]) return p.write.types[i];
+    const v = values?.[name];
+    if (typeof v === 'string' && v.startsWith('0x')) return 'address';
+    if (v === true || v === false || v === 'true' || v === 'false') return 'bool';
+    return 'uint256';
+  });
+
   // Shape the arguments the same way the setter declares them, so a missing field is a named error
   // rather than an encoded call with a silent zero in it.
-  const args = p.write.args.map((name: DomainValue) => {
+  const args = p.write.args.map((name: DomainValue, i: number) => {
     const raw = values?.[name];
+    const ty = argTypes[i];
     if (raw === undefined || raw === null || raw === '') throw new Error(`missing argument: ${name}`);
+    if (ty === 'address') {
+      const normalized = (raw === 0 || String(raw).trim() === '0') ? ZERO_ADDR : String(raw).trim();
+      if (!isAddress(normalized)) throw new Error(`${name} is not a valid address`);
+      return normalized;
+    }
+    if (ty === 'bool') {
+      if (raw === true || raw === 'true') return true;
+      if (raw === false || raw === 'false') return false;
+      throw new Error(`${name} must be true or false`);
+    }
     if (typeof raw === 'string' && raw.startsWith('0x')) {
       if (!isAddress(raw)) throw new Error(`${name} is not a valid address`);
       return raw;
     }
-    if (raw === true || raw === false || raw === 'true' || raw === 'false') return raw === true || raw === 'true';
     let n: DomainValue;
     try { n = BigInt(String(raw)); } catch { throw new Error(`${name} must be a whole number (base units, no decimals)`); }
     if (n < 0n) throw new Error(`${name} cannot be negative`);
-    return n;
+    if (ty === 'uint16' && n > 65535n) throw new Error(`${name} exceeds uint16 maximum (65535)`);
+    return ty === 'uint16' ? Number(n) : n;
   });
 
   const abi = [{
     type: 'function', name: p.write.fn, stateMutability: 'nonpayable', outputs: [],
-    inputs: p.write.args.map((name: DomainValue) => {
-      const v = values[name];
-      if (typeof v === 'string' && v.startsWith('0x')) return { name, type: 'address' };
-      if (v === true || v === false || v === 'true' || v === 'false') return { name, type: 'bool' };
-      return { name, type: 'uint256' };
-    }),
+    inputs: p.write.args.map((name: DomainValue, i: number) => ({ name, type: argTypes[i] })),
   }];
 
   return {

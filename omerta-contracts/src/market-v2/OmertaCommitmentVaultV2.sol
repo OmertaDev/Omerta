@@ -76,6 +76,9 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
     uint256 public rewardLiability;
     uint256 public availableBudget;
     mapping(uint64 => Campaign) private _campaigns;
+    mapping(uint64 => uint256) private _campaignCommitments;
+    mapping(uint64 => uint256) private _campaignSettledCount;
+    mapping(uint64 => uint256) private _campaignSettledRewards;
     mapping(uint256 => Commitment) public commitments;
     mapping(address => uint256) public rewards;
     uint256 private _acceptingTokenId;
@@ -150,16 +153,22 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         CampaignTerms memory t = _campaigns[campaignId].terms;
         if (block.timestamp < t.startsAt || block.timestamp >= t.endsAt || duration < t.minLock || duration > t.maxLock
             || block.timestamp + duration > t.endsAt) revert InvalidCampaign();
-        if (commitments[tokenId].depositor != address(0) || positionManager.ownerOf(tokenId) != msg.sender) revert InvalidPosition();
+        Commitment storage p = commitments[tokenId];
+        if (p.depositor != address(0)) {
+            // Allow re-committing a previously withdrawn & settled LP NFT into a future campaign.
+            if (!p.withdrawn || !p.rewardSettled || p.campaignId == campaignId) revert InvalidPosition();
+            delete commitments[tokenId];
+        }
+        if (positionManager.ownerOf(tokenId) != msg.sender) revert InvalidPosition();
         (PoolKey memory key, PositionInfo info) = positionManager.getPoolAndPositionInfo(tokenId);
         if (PoolId.unwrap(key.toId()) != poolId || info.hasSubscriber() || positionManager.getPositionLiquidity(tokenId) == 0)
             revert InvalidPosition();
-        Commitment storage p = commitments[tokenId];
         p.depositor = msg.sender;
         p.campaignId = campaignId;
         p.depositedAt = uint64(block.timestamp);
         p.maturesAt = uint64(block.timestamp + duration);
         p.generation = pauseGeneration;
+        ++_campaignCommitments[campaignId];
         _acceptingTokenId = tokenId;
         _acceptingFrom = msg.sender;
         positionManager.safeTransferFrom(msg.sender, address(this), tokenId);
@@ -228,6 +237,8 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         p.rewardSettled = true;
         p.rewardCredited = amount;
         rewards[p.depositor] += amount;
+        _campaignSettledRewards[p.campaignId] += amount;
+        ++_campaignSettledCount[p.campaignId];
         emit RewardSettled(tokenId, p.depositor, amount);
     }
 
@@ -261,6 +272,24 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         (bool ok,) = recipient.call{value: amount}("");
         if (!ok) revert InvalidTransfer();
         emit UnusedBudgetRecovered(id, recipient, amount);
+    }
+
+    /// @notice Recovers integer-division rounding dust remaining after every commitment in a finalized
+    /// campaign has settled. Never touches credited user rewards or active campaign liabilities.
+    function recoverSettlementDust(uint64 id, address payable recipient) external onlyOwner nonReentrant {
+        Campaign storage c = _campaigns[id];
+        if (recipient == address(0) || recipient == address(this) || !c.finalized) revert InvalidCampaign();
+        if (_campaignCommitments[id] == 0 || _campaignSettledCount[id] != _campaignCommitments[id]) {
+            revert InvalidCampaign();
+        }
+        uint256 settled = _campaignSettledRewards[id];
+        if (c.settlementBudget <= settled) revert InvalidTransfer();
+        uint256 dust = c.settlementBudget - settled;
+        _campaignSettledRewards[id] = c.settlementBudget;
+        rewardLiability -= dust;
+        (bool ok,) = recipient.call{value: dust}("");
+        if (!ok) revert InvalidTransfer();
+        emit UnusedBudgetRecovered(id, recipient, dust);
     }
 
     function usefulDepth(uint256 tokenId, IOmertaMarketStateV2.Snapshot memory s, uint24 halfWidth)

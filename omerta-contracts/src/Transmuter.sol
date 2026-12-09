@@ -168,11 +168,12 @@ contract Transmuter is Ownable2Step, ReentrancyGuard, FlashGuard {
     ///         drain without gating who may repair the peg — that is the right tool for this path.
     function redeem(uint256 debtAmount) external nonReentrant returns (uint256 assetsOut) {
         if (debtAmount == 0) revert ZeroAmount();
-        // Round DOWN in the protocol's favour: a redeemer can never extract more underlying than
-        // the debt they burned represents. With scale == 1 this is exact.
+        // Round DOWN in the protocol's favour and pull/burn only the exact debt represented by
+        // `assetsOut` so sub-unit `debtAmount % scale` dust is never burned for nothing.
         assetsOut = debtAmount / scale;
         if (assetsOut == 0) revert ZeroAmount(); // dust below one asset unit would burn for nothing
         if (assetsOut > reserves) revert InsufficientReserves();
+        uint256 debtBurned = assetsOut * scale;
 
         _meter(_redeemFlow, assetsOut, redeemPerBlockCap, redeemPerDayCap);
 
@@ -181,10 +182,10 @@ contract Transmuter is Ownable2Step, ReentrancyGuard, FlashGuard {
 
         // pull the debt in, then burn our own balance (never a third party's — no allowance is
         // checked inside Denari.burn, and this is the reason that is safe)
-        IERC20(address(debtToken)).safeTransferFrom(msg.sender, address(this), debtAmount);
-        debtToken.burn(address(this), debtAmount);
+        IERC20(address(debtToken)).safeTransferFrom(msg.sender, address(this), debtBurned);
+        debtToken.burn(address(this), debtBurned);
 
         asset.safeTransfer(msg.sender, assetsOut);
-        emit Redeemed(msg.sender, debtAmount, assetsOut);
+        emit Redeemed(msg.sender, debtBurned, assetsOut);
     }
 }

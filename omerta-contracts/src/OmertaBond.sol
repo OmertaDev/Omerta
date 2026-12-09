@@ -217,6 +217,7 @@ contract OmertaBond is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
     event Swept(address indexed to, uint256 amount);
 
     error ZeroAddress();
+    error ZeroAmount();
     error BadBps();
     error NotPayer();
     error WrongValue(uint256 sent, uint256 required);
@@ -387,6 +388,7 @@ contract OmertaBond is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         // discounted payout: principal's market OMR value, scaled UP by the discount (cheaper OMR)
         uint256 marketOmr = (q.principal * q.priceOmrPerEth) / 1e18;
         uint256 payout = (marketOmr * 10000) / (10000 - q.discountBps);
+        if (payout == 0) revert ZeroAmount();
 
         // WALL 3 — THE ABSOLUTE MINT-RATE CEILING, checked on the POST-DISCOUNT rate, which is the
         // rate actually issued. FAIL-CLOSED at zero. This is deliberately INDEPENDENT of wall 4: it

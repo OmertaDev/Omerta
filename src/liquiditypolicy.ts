@@ -16,6 +16,26 @@ const dailyCapMatches = (policy: DomainValue, cap: DomainValue) => {
   catch { return false; }
 };
 
+// Expand JS scientific notation (e.g. "5e-7" at 2M OMR/ETH) to plain fixed decimal without
+// introducing IEEE-754 .toFixed(18) rounding noise (e.g. Number(0.1).toFixed(18) === "0.100000000000000006").
+function decimalString18(n: number) {
+  const s = String(n);
+  let plain = s;
+  if (/[eE]/.test(s)) {
+    const [mantissa, expStr] = s.toLowerCase().split('e');
+    const exp = Number(expStr);
+    const neg = mantissa.startsWith('-');
+    const [wholeRaw, fracRaw = ''] = (neg ? mantissa.slice(1) : mantissa).split('.');
+    const all = wholeRaw + fracRaw;
+    const point = wholeRaw.length + exp;
+    if (point <= 0) plain = `${neg ? '-' : ''}0.${'0'.repeat(-point)}${all}`;
+    else if (point >= all.length) plain = `${neg ? '-' : ''}${all}${'0'.repeat(point - all.length)}`;
+    else plain = `${neg ? '-' : ''}${all.slice(0, point)}.${all.slice(point)}`;
+  }
+  const dot = plain.indexOf('.');
+  return dot === -1 ? plain : plain.slice(0, dot + 19);
+}
+
 // Called only with the freshly verified chain snapshot from readLiquiditySnapshot, before planning.
 // The database heartbeat lets separate web and worker processes enforce the same launch state.
 export async function buildLiquidityPlanningContext(pool: DomainValue, manifest: DomainValue, snapshot: DomainValue, { persist = true }: DomainValue = {}) {
@@ -40,7 +60,13 @@ export async function buildLiquidityPlanningContext(pool: DomainValue, manifest:
     if (ready) {
       const band: DomainValue = await bandAnchor(pool, snapshot.readAt);
       if (!band.stale && band.anchor > 0 && band.ageMs >= 0) {
-        const anchorWei = parseUnits(String(band.anchor), 18);
+        // Format fixed-decimal (never scientific notation like "5e-7" for 10 ETH / 20M OMR)
+        // without float .toFixed(18) noise, falling back to BigInt reciprocal when anchor < 1e-18.
+        let anchorWei = parseUnits(decimalString18(Number(band.anchor)), 18);
+        if (anchorWei === 0n && Number(band.omrPerEth) > 0) {
+          const omrPerEthWei = parseUnits(decimalString18(Number(band.omrPerEth)), 18);
+          if (omrPerEthWei > 0n) anchorWei = 10n ** 36n / omrPerEthWei;
+        }
         const ceilingWei = anchorWei * BigInt(BAND.LOWER_BPS) / 10000n;
         const floorWei = anchorWei * BigInt(DESK_BUYBACK.PRICE_FLOOR_BPS) / 10000n;
         const oraclePrice = BigInt(snapshot.oracle.omrPerEth);
