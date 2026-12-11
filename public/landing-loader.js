@@ -131,24 +131,24 @@ export function landingLoader() {
     const opProfiles = {
       quiet: {
         mode: 'QUIET · CASE IT',
-        outcome: 'recorded by server · steadier odds',
-        reward: 'smaller cut + respect earned',
-        cost: 'nerve spent · lower heat drawn',
-        recovery: 'cooldown & next move shown',
+        outcome: 'higher success chance',
+        reward: 'smaller cash cut · same respect',
+        cost: 'nerve spent',
+        recovery: 'shorter jail time',
       },
       standard: {
         mode: 'STANDARD · DO IT',
-        outcome: 'recorded by the server',
-        reward: 'cash + respect earned',
-        cost: 'nerve spent · heat recorded',
-        recovery: 'timer and next move shown',
+        outcome: 'base success chance',
+        reward: 'base cash + respect',
+        cost: 'nerve spent',
+        recovery: 'base jail time',
       },
       loud: {
         mode: 'LOUD · GO LOUD',
-        outcome: 'recorded by server · higher variance',
-        reward: 'raised payout + sharp respect',
-        cost: 'nerve spent · heavy heat & jail risk',
-        recovery: 'heat clock & escape move shown',
+        outcome: 'lower success chance',
+        reward: 'bigger cash cut · more respect',
+        cost: 'nerve spent · extra heat',
+        recovery: 'longer jail time',
       },
     };
     const setApproach = key => {
