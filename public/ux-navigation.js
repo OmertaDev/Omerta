@@ -314,7 +314,7 @@
       if (!main || main.dataset.uxLanding) return;
       main.dataset.uxLanding = '1';
       const economy = $('#omr-economy .omr-pillars');
-      if (economy) {
+      if (economy && !economy.closest('details')) {
         const details = document.createElement('details'); details.className = 'ux-landing-details';
         details.innerHTML = '<summary>Read the economy, API, and feature details</summary>';
         economy.before(details); details.append(economy);
@@ -322,14 +322,14 @@
         const hash = location.hash;
         if (hash && [...economy.querySelectorAll('[id]')].some((n) => '#' + n.id === hash)) details.open = true;
       }
-      const agentBody = $('#agent-players .agent-showcase__body');
-      if (agentBody) {
-        const details = document.createElement('details'); details.className = 'ux-landing-details';
-        details.innerHTML = '<summary>Explore agent capabilities and setup</summary>'; agentBody.before(details); details.append(agentBody);
+      const existingDrawer = $('#omr-economy details.omr-pillars-drawer');
+      if (existingDrawer) {
+        const hash = location.hash;
+        if (hash && [...existingDrawer.querySelectorAll('[id]')].some((n) => '#' + n.id === hash)) existingDrawer.open = true;
       }
       const practice = document.createElement('details'); practice.id = 'ux-practice'; practice.className = 'ux-practice';
       practice.innerHTML = `<summary>Try a practice job · no account needed</summary><div class="ux-practice-body"><span class="ux-kicker">LOCAL PRACTICE · SCRIPTED EXAMPLE</span><h3>A note under the door</h3><p>Choose an approach to see how an action becomes a receipt. This example changes no game state and awards nothing.</p><div class="ux-practice-choices" role="group" aria-label="Choose a practice approach"><button type="button" class="act" data-practice="quiet">Case it</button><button type="button" class="act prime" data-practice="standard">Do it</button><button type="button" class="act" data-practice="loud">Go loud</button></div><div class="ux-practice-receipt" aria-live="polite" aria-atomic="true"></div></div>`;
-      ($('#enter-city')?.parentElement || main).append(practice);
+      ($('#operation-practice-slot') || $('#enter-city')?.parentElement || main).append(practice);
       const outcomes = {
         quiet: ['QUIET APPROACH', 'You read the room before moving. A live receipt would show the outcome, nerve spent, heat, and funded reward.'],
         standard: ['STANDARD APPROACH', 'The job is complete in this scripted example. A live result can succeed or fail and always uses the current server rules.'],
