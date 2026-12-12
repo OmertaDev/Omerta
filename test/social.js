@@ -4,6 +4,7 @@
 // invariants (earn-only cash ledger, car conservation across death).
 // Runs on pg-mem — zero infra. Production timers shrunk via env (§9 note in social.js).
 process.env.SEARCH_MS = '0';
+process.env.BLEED_OUT_MS = '0';
 // SEASON PIN — the seasonal twist is ARMED in production since 2026-08-02, and its draw moves
 // with the real calendar. This file measures SIGNED baselines (loot rate, safehouse cost), so
 // without a pin its exact-number assertions would pass today and fail in three weeks for no
@@ -201,8 +202,8 @@ await seedCh(don.id, 'hosp_until=NULL'); // heal the boss up for the rest of the
   assert.deepEqual(intents.map((i) => i.id), ['rob', 'standard', 'message'], 'the three jump intents surface on /v1/rules');
   // NB deliberately does NOT touch ammo — the suite provisions rounds through the armory (ledgered),
   // and a later test fires 2200 of them; a jump only costs JUMP_AMMO 5, so the stock stands.
-  const ready = () => seedCh(don.id, 'energy=100, health=100, hosp_until=NULL, heat=0, jump_at=NULL');
-  const freshMark = () => seedCh(rocco.id, 'cash=40000, hosp_until=NULL, health=100');
+  const ready = () => seedCh(don.id, 'respect=5000, energy=100, health=100, hosp_until=NULL, heat=0, jump_at=NULL');
+  const freshMark = () => seedCh(rocco.id, 'respect=1000, cash=40000, hosp_until=NULL, health=100');
   // ROLL THEM — you're there for the wallet: a bigger cut, but nobody's impressed
   await ready(); await freshMark();
   const rob = await call('POST', `/v1/streets/${rocco.id}/jump`, { token: don.token, body: { intent: 'rob' } });
@@ -247,6 +248,7 @@ await seedCh(don.id, 'hosp_until=NULL'); // heal the boss up for the rest of the
   assert.equal(cdJump.code, 400);
   assert.equal(cdJump.body.error, 'cooldown', 'immediate repeat jump refused by per-attacker cooldown');
   assert(cdJump.body.cooldownSeconds > 0, 'jump cooldown carries cooldownSeconds');
+  await seedCh(don.id, 'respect=25000');
   // jump respect cap: a low-level attacker jumping a high-respect mark cannot farm uncapped rep
   {
     const rookie = await mk('Rookie Jumper');
@@ -303,7 +305,7 @@ assert.equal((await call('POST', `/v1/contracts/${rocco.id}/hospitalize/cancel`,
 assert.equal(Number((await pool.query(`SELECT COUNT(*) n FROM bounties WHERE target_character='${rocco.id}' AND kind='hospitalize'`)).rows[0].n), 0, 'empty pot removed');
 
 // ── red-team M1: reposting onto an expired-but-unswept pot refunds the old funder + posts fresh (no 500) ──
-const snitch = await mk('Snitch Sammy');
+const snitch = await mk('Snitch Sammy'); await seedCh(snitch.id, 'respect=160');
 assert.equal((await call('POST', `/v1/streets/${snitch.id}/bounty`, { token: vito.token, body: { amount: 1000, kind: 'kill' } })).code, 200, 'first contract on snitch');
 await pool.query(`UPDATE bounties SET expires_at = now() - interval '1 hour' WHERE target_character='${snitch.id}' AND kind='kill'`);
 const vitoBefore = (await meOf(vito.token)).cash;
@@ -315,7 +317,7 @@ assert.equal(Number((await pool.query(`SELECT amount FROM bounties WHERE target_
 
 // ── red-team M2: a DEAD funder's stake is BURNED on expiry (death:bounty), not paid to their corpse ──
 const ghost = await mk('Ghost Funder'); await seedCh(ghost.id, 'cash=5000');
-const markd = await mk('Marked Man');
+const markd = await mk('Marked Man'); await seedCh(markd.id, 'respect=160');
 assert.equal((await call('POST', `/v1/streets/${markd.id}/bounty`, { token: ghost.token, body: { amount: 1500, kind: 'kill' } })).code, 200, 'ghost funds a contract');
 const ghostCash = (await meOf(ghost.token)).cash;
 await pool.query(`UPDATE characters SET alive=false WHERE id='${ghost.id}'`); // ghost dies, stake still escrowed on markd
@@ -379,6 +381,7 @@ assert.equal((await call('POST', `/v1/streets/${mook.id}/search`, { token: don.t
   assert.ok((await meOf(don.token)).hunt.placedSeconds > 3500,
     'the sheet counts down the real search clock — the same one fire refuses on');
   process.env.SEARCH_MS = '0';
+process.env.BLEED_OUT_MS = '0';
   assert.equal((await meOf(don.token)).hunt.placedSeconds, 0, 'and stops counting exactly when fire stops refusing');
 }
 await seedCh(don.id, "energy=200, jail_until=NULL, loc='docks'");
@@ -530,6 +533,7 @@ const wsReady = new Promise((res, rej) => {
 });
 await new Promise((res) => { ws.onopen = res; });
 await seedCh(don.id, 'energy=200, jail_until=NULL, jump_at=NULL');
+await seedCh(heir.id, 'respect=160');
 r = await call('POST', `/v1/streets/${heir.id}/jump`, { token: don.token });
 assert.equal(r.code, 200, 'heir jumped (life is hard)');
 await wsReady;
@@ -562,7 +566,7 @@ const rookie = await mk('Rookie Ricky');
 // nothing, so value can't be funnelled through disposable rookies onto one main. Death is still
 // death (the estate runs) — only the payday is withheld.
 await pool.query(`UPDATE account_persistent SET omr = omr + 50 WHERE account_id=(SELECT account_id FROM characters WHERE id='${rookie.id}')`);
-await seedCh(rookie.id, 'cash=400000');
+await seedCh(rookie.id, "cash=400000, wanted_until = now() + interval '1 hour'");
 const donPreRookie = await meOf(don.token);
 let k = await whack(rookie.id);
 assert(k.kill, 'rookie whacked'); assert.equal(k.hitman.repGain, 0, 'no rep for a rookie (below the level floor)');
@@ -1025,7 +1029,7 @@ assert.equal((await call('POST', `/v1/streets/${barry.id}/meet`, { token: paula.
 // audit: the offer is discoverable on the streets board (else the whole hire market is dead)
 const barryOnBoard = (await call('GET', '/v1/streets', { token: paula.token })).body.streets.find((s) => s.id === barry.id);
 assert.equal(barryOnBoard.guardPrice, 15000, 'the guard price is surfaced on the streets board');
-await seedCh(paula.id, "cash=100000, loc='docks'");
+await seedCh(paula.id, "respect=160, cash=100000, loc='docks'");
 const barryCash0 = (await meOf(barry.token)).cash;
 r = await call('POST', `/v1/bodyguard/hire/${barry.id}`, { token: paula.token });
 assert.equal(r.code, 200, 'paula hired protection');
@@ -1080,7 +1084,7 @@ const om = await call('POST', `/v1/streets/${otherMark.id}/npchit`, { token: hir
 assert.equal(om.code, 200, 'a DIFFERENT mark is fair game immediately');
 // sim-audit regression (F8): a DEAD guard releases his principals — protection was already void,
 // but the stale pointer also blocked a replacement hire for the rest of the paid window
-const doug = await mk('Doomed Doug');
+const doug = await mk('Doomed Doug'); await seedCh(doug.id, 'respect=160');
 assert.equal((await call('POST', '/v1/bodyguard/offer', { token: doug.token, body: { price: 15000 } })).code, 200, 'doug lists himself');
 await seedCh(carla.id, "hosp_until=NULL, cash=100000, loc='docks'");
 assert.equal((await call('POST', `/v1/bodyguard/hire/${doug.id}`, { token: carla.token })).code, 200, 'carla hired doug');
@@ -1171,7 +1175,7 @@ assert(names.includes('The New Fabrizi (family)'), 'a family stake is attributed
   const feed = [];
   const spy = (e) => feed.push(e);
   bus.on('streets', spy);
-  const anonMark = await mk('Anon Mark');
+  const anonMark = await mk('Anon Mark'); await seedCh(anonMark.id, 'respect=160');
   await seedCh(don.id, 'cash=100000');
   assert.equal((await call('POST', '/v1/gangs/tribute', { token: don.token, body: { amount: 50000 } })).code, 200, 'don topped up the treasury');
   await seedOmr(don.id, 10 * M8.BOARD_ANON_OMR);
@@ -1291,6 +1295,7 @@ await pool.query(`UPDATE account_persistent SET rat=false WHERE account_id='${jm
   assert.equal((await pool.query(`SELECT count(*)::int n FROM searches WHERE hunter='${jboss.id}'`)).rows[0].n, 0,
     'and the search is really gone — "it\'s off" has to be true, not just said');
   assert.equal((await meOf(jboss.token)).hunt, null, 'the sheet that ships with the refusal agrees — no hunt');
+  await seedCh(mook.id, 'respect=160');
   await know(jboss, mook.id);
   assert.equal((await call('POST', `/v1/streets/${mook.id}/search`, { token: jboss.token })).code, 200,
     'so the slot is free — the hunter can take a new contract instead of being told they already have one');
@@ -1739,7 +1744,7 @@ assert.equal((await meOf(rich.token)).cash, 6000000 - 200000, 'charged from pock
 
 // ══ VENDETTAS & BLOOD FEUDS: every death gets a story hook ══
 const kane = await mk('Kane Killer');
-const vitoB = await mk('Vito Vendetta');
+const vitoB = await mk('Vito Vendetta'); await seedCh(vitoB.id, 'respect=160');
 await seedCh(vitoB.id, "respect=1000, muscle=1, loc='docks', hosp_until=NULL");
 await seedCh(kane.id, "respect=1000, muscle=1, cash=100000, cb=5, energy=200, ammo=8000, loc='docks'");
 assert.equal((await call('POST', '/v1/armory/gun/lastresort/buy', { token: kane.token })).code, 200, 'kane armed');
@@ -1792,7 +1797,7 @@ assert.equal((await call('GET', `/v1/feud/${kaneStreet}`, { token: vitoB.token }
 // ══ VENDETTA step two — ESCALATION + THE SIT-DOWN + the blood-debt board (pure status) ══
 // escalation: a repeat kill DEEPENS the feud (kills++, a higher tier + a longer TTL). Seed a live
 // vendetta at kills=1, then a real repeat kill escalates it to a Blood Feud with a stretched window.
-const esK = await mk('Escalation Kane'); const esV = await mk('Escalation Vito');
+const esK = await mk('Escalation Kane'); const esV = await mk('Escalation Vito'); await seedCh(esV.id, 'respect=160');
 await seedCh(esK.id, "respect=1000, muscle=100, cash=100000, cb=5, energy=200, ammo=8000, loc='docks', hosp_until=NULL, jail_until=NULL");
 await seedCh(esV.id, "respect=1000, muscle=1, loc='docks', hosp_until=NULL");
 assert.equal((await call('POST', '/v1/armory/gun/lastresort/buy', { token: esK.token })).code, 200, 'armed');
@@ -1807,7 +1812,7 @@ assert.equal(Number(vrow.kills), 1, 'the feud opens at kills=1 (Vendetta)');
 const firstExpiry = new Date(vrow.expires_at).getTime();
 // the killer runs it back on the heir → the feud DEEPENS
 const esVheir = await meOf(esV.token);
-await seedCh(esVheir.id, "muscle=1, loc='docks', hosp_until=NULL, jail_until=NULL");
+await seedCh(esVheir.id, "respect=160, muscle=1, loc='docks', hosp_until=NULL, jail_until=NULL");
 // shoot_cd_until=NULL because the trigger now cools on a KILL as well as a miss (it used to cool on
 // the miss alone), so a killer running it back on the heir must have his own trigger reset the way
 // `whack()` already does — restoring the precondition, not weakening what is asserted below.
@@ -1825,7 +1830,7 @@ assert.equal(esFeud.myVendetta.tier, 'Blood Feud', 'the ledger shows the escalat
 assert.equal(esFeud.myVendetta.kills, 2, 'and the blood count');
 
 // THE SIT-DOWN: peace gates + the consensual clear
-const neutral = await mk('Neutral Ned');
+const neutral = await mk('Neutral Ned'); await seedCh(neutral.id, 'respect=160');
 assert.equal((await call('POST', `/v1/feud/${esK.id}/peace`, { token: neutral.token })).body.error, 'no_feud', 'no peace to offer without a feud');
 assert.equal((await call('POST', `/v1/feud/${esV.id}/peace/accept`, { token: esK.token })).body.error, 'no_offer', "can't accept an offer that isn't there");
 r = await call('POST', `/v1/feud/${esK.id}/peace`, { token: esV.token }); // the aggrieved line sues for peace
@@ -1871,7 +1876,7 @@ assert(vocabLoot.ok, `market:loot rides the vocabulary (${JSON.stringify(vocabLo
 
 // ── STEP FOUR: WANTED — a defaulter forfeits omertà (family may hit them); NPC hunters come ──
 const boss4 = await mk('Boss Fourette');
-const mem4 = await mk('Deadbeat Member');
+const mem4 = await mk('Deadbeat Member'); await seedCh(mem4.id, 'respect=160');
 await seedCh(boss4.id, 'cash=200000, respect=12500'); // level to found a family
 const g4 = (await call('POST', '/v1/gangs', { token: boss4.token, body: { name: 'The Welchers', tag: 'WEL' } })).body.gangId;
 await call('POST', `/v1/gangs/${g4}/join`, { token: mem4.token });
@@ -1881,13 +1886,13 @@ assert.equal((await call('POST', `/v1/streets/${mem4.id}/bounty`, { token: boss4
 await seedCh(mem4.id, 'wanted_until = NULL'); // clear so the hunt below targets only the fresh mark
 // the NPC bounty hunters whack a WANTED mark (WANTED_HUNT_P forced to 1)
 process.env.WANTED_HUNT_P = '1';
-const mark = await mk('Hunted Mark');
+const mark = await mk('Hunted Mark'); await seedCh(mark.id, 'respect=160');
 await seedCh(mark.id, "wanted_until = now() + interval '3 days'");
 let hunt = await huntWanted(pool);
 assert.equal(hunt.killed, 1, 'the NPC bounty hunter whacks the wanted mark');
 assert.equal((await pool.query(`SELECT alive FROM characters WHERE id='${mark.id}'`)).rows[0].alive, false, 'the mark is dead (the estate ran)');
 // a SAFEHOUSED wanted player is beyond the hunter's reach this tick (hide or square up)
-const safe4 = await mk('Hiding Deadbeat');
+const safe4 = await mk('Hiding Deadbeat'); await seedCh(safe4.id, 'respect=160');
 await seedCh(safe4.id, "wanted_until = now() + interval '3 days', safe_until = now() + interval '4 hours'");
 hunt = await huntWanted(pool);
 assert.equal(hunt.killed, 0, 'a safehoused wanted player survives the hunt');

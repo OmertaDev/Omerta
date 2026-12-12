@@ -4432,6 +4432,8 @@
     // describe() has no gear catalog and no handle on the shipment board.
     if (body.kill) bits.push(`THEY'RE DONE.${body.loot ? ` looted $${fmt(body.loot)}` : ''}${body.chop ? ` · chopped their fleet for $${fmt(body.chop)}` : ''}${body.omrLoot ? ` · took ${fmt(body.omrLoot)} $OMR off them` : ''}${body.gearLootName ? ` · stripped their ${txt(body.gearLootName)}` : ''}${body.matLoot ? ` · ${fmt(body.matLoot)} × ${txt(body.matLootName || 'shipment material')}` : ''}${body.contraLoot ? ` · seized $${fmt(body.contraLoot)} in contraband` : ''}${body.orderLoot ? ` · $${fmt(body.orderLoot)} out of their buy orders` : ''}${body.empireLoot ? ` · 🏢 TOOK OVER their ${body.empireLoot.name}` : ''}${body.bounty ? ` · contract paid $${fmt(body.bounty)}` : ''}${body.ammoBack ? ` · the contract covered ${fmt(body.ammoBack)} rounds` : ''}${body.rep ? ` · +${fmt(body.rep)} respect` : ''}${body.hitman?.repGain ? ` · +${fmt(body.hitman.repGain)} feared${body.hitman.title ? ` (${txt(body.hitman.title)})` : ''}` : ''}${body.vendetta ? ' · 🩸 THE FEUD IS SETTLED — vengeance pays double' : ''}${body.warKill ? ' · ⚔ it scores in your family’s war' : ''}${body.hitman?.blood?.ours > 1 ? ` · that's ${nth(body.hitman.blood.ours)} body between your bloodlines` : ''}${body.op === 'shank' && body.sentenceSeconds ? ` · a yard killing, so your own stretch runs ${minsTxt(body.sentenceSeconds)} now` : ''}${body.fired ? ` · it cost ${fmt(body.fired)} rounds and ${body.energy} energy` : ''}${body.heat ? ` · +${body.heat} law heat (${body.heatNow}/100)` : ''}${body.lootable === false ? " · a mark that green pays no loot and no feared name — the rookie floor" : ''}${body.shootCdSeconds ? ` · your search is burned and the trigger cools ${minsTxt(body.shootCdSeconds)}` : ''}`);
     if (body.hospitalized && !body.kill) bits.push('they went down — hospital job');
+    if (body.bleeding) bits.push(`THEY'RE DOWN — bleeding out (${body.bleedSeconds || 90}s for an ally to pull them out)`);
+    if (body.rescued) bits.push(`pulled ${txt(body.victim || 'your ally')} off the pavement — ${minsTxt(body.hospSeconds || 1200)} in hospital`);
     // The two SHIELD outcomes: the shot resolved, so it cost the search, the rounds and the trigger
     // exactly like a miss — and both read as a bare event with none of that on it.
     if (body.absorbed) bits.push(`their cover took the hit${body.shootCdSeconds ? ` · your search is burned and the trigger cools ${minsTxt(body.shootCdSeconds)}` : ''}`);
@@ -17345,6 +17347,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       // a sentence in THE MORNING PAPER's own map, which is how one surface could describe an event
       // the other could not.)
       whacked: () => `${d.from} PUT YOU IN THE GROUND — your line goes on without you`,
+      bleeding_out: () => `${d.from} put you down — BLEEDING OUT (${d.bleedSeconds || 90}s for an ally to pull you out)`,
+      ally_bleeding: () => `${d.victim} is BLEEDING OUT after ${d.from}'s hit — ${d.bleedSeconds || 90}s to rescue them`,
+      target_rescued: () => (d.victim ? `${d.by} pulled ${d.victim} off the pavement before they bled out` : `${d.by} dragged you off the pavement and into the Doc's care`),
+      bled_out: () => `${d.victim} bled out — the hit is confirmed`,
+      revenge_window: () => `${d.from} punched ${d.gap || 'way'} levels down — you have ${minsTxt(d.windowSeconds || 1800)} of free revenge`,
       attack: () => `${d.from} jumped you${d.stolen ? ` — took ${$c(d.stolen)}` : ''}${d.cb ? ` and ${d.cb} crates` : ''}`,
       attempt: () => (d.soldier ? `${d.from} came for your life — your guard soldier ${d.soldier} intercepted the shot${d.kia ? ' and fell in the line of duty' : ''}`
         : d.criticalWound ? `${d.from} shot you — CRITICAL WOUND (${d.dmg} dmg, ${minsTxt(d.hospSeconds || 1200)} in hospital)`

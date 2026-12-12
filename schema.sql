@@ -5627,3 +5627,20 @@ CREATE TABLE IF NOT EXISTS family_favors (
 );
 CREATE INDEX IF NOT EXISTS ix_family_favors_gang ON family_favors (gang_id);
 ALTER TABLE mentorships ADD COLUMN IF NOT EXISTS welcome_at TIMESTAMPTZ;
+
+-- Track A (Combat Safety & Rescue): free bleeding-out rescue window for allied targets.
+CREATE TABLE IF NOT EXISTS bleed_outs (
+  victim_id TEXT PRIMARY KEY,
+  victim_account TEXT NOT NULL,
+  killer_id TEXT NOT NULL,
+  killer_account TEXT NOT NULL,
+  killer_name TEXT NOT NULL,
+  ctx TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'bleeding',
+  rescued_by TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  resolved_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_bleed_outs_status_exp ON bleed_outs (status, expires_at);

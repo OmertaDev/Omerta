@@ -6949,4 +6949,12 @@ Consent-preserving social onboarding and async coordination levers (zero new cas
 - **Family Favors (`FAVOR.FAMILY_RESPECT` `25`, `FAVOR.FAMILY_RESPECT_DAY_CAP` `3`):** trade-good favors posted with `family: true` are visible to and runnable by members of the poster's family (`family_favors`). Filling a family favor (runner != poster) awards 25 respect to both runner and poster, each capped at 3 awards per account per day via `account_daily_claims`; cash settlement uses the existing `favor:post` / `favor:pay` / `favor:take` escrow with zero ledger drift.
 - **Mentor Welcome Envelope (`MENTOR.WELCOME_CASH` `2500`, `MENTOR.WELCOME_RESPECT` `30`):** once per mentorship (`mentorships.welcome_at IS NULL`), a human mentor may send a mentor-funded $2,500 welcome envelope (`mentor:welcome`, two-sided zero-sum cash transfer) to their active human protégé and earn 30 respect.
 
+---
+
+### 2026-12-12 — Track A: Combat Safety & Rescue (signed)
+
+- **Human Rookie Shield (`M3.ROOKIE_SHIELD_LVL` = 5):** extends the under-level-5 rookie shield from autonomous agents to all attackers across jump, search, fire, pen shank, personal bounties, and family contracts. NPCs, WANTED defaulters, and flagged rats remain targetable.
+- **Level-Gap Penalty & Revenge Window (`M3.LEVEL_GAP_MAX` = 15, `M3.LEVEL_GAP_HEAT` = 15, `M3.REVENGE_WINDOW_MS` = 30m, `M3.REVENGE_WINDOW_MULT` = 1.2):** attacking a non-NPC, non-wanted, non-rat player more than 15 levels below you (outside war, sworn vendetta, or owed revenge) yields `0` respect and `0` hitman rep, adds `+15` heat, logs a `'bully'` rival event, and opens a 30-minute revenge window where the victim bypasses jump cooldown and gets `1.2×` combat strength against the bully.
+- **Free Bleeding-Out Rescue Window (`M3.BLEED_OUT_MS` = 90s):** when a fatal shot bypasses bodyguard, soldier guard, and revive insurance, a target with at least one living ally (family member, crew member, spouse, or active bodyguard, excluding the killer) enters a 90-second bleeding-out state instead of dying instantly. Allies can pull them off the pavement (`POST /v1/streets/:targetId/rescue`) for `HONOR.BODYGUARD_SAVE`; if unrescued at expiry, the kill and estate settle automatically with zero ledger drift. Loners still die immediately.
+
 

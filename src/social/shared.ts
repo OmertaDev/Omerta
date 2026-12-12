@@ -1,7 +1,7 @@
-import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Shared predicates and the house take — the leaf of the social package.
 import crypto from 'node:crypto';
-import { LOAN } from '../rules.ts';
+import { LOAN, M3, levelOf } from '../rules.ts';
 
 export const uid = () => crypto.randomUUID();
 
@@ -10,6 +10,25 @@ export const now = () => new Date();
 export { jailed, safeHoused, hospitalized } from '../rules.ts';
 
 export const isWanted = (ch: DomainValue) => ch && ch.wanted_until && new Date(ch.wanted_until) > new Date(); // LOAN step 4: a WANTED defaulter forfeits omertà (the rat precedent)
+
+export const rookieShielded = (victim: DomainValue, victimAcct?: DomainValue) =>
+  Boolean(
+    victim
+    && !victim.is_npc
+    && !victimAcct?.npc_flag
+    && levelOf(Number(victim.respect || 0)) < M3.ROOKIE_SHIELD_LVL
+    && !isWanted(victim)
+    && !victimAcct?.rat,
+  );
+
+export async function isBleedingOut(q: Queryable, charId: DomainValue): Promise<boolean> {
+  if (!charId) return false;
+  const r = (await q.query(
+    `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at > now() LIMIT 1`,
+    [charId],
+  )).rows[0];
+  return Boolean(r);
+}
 
 export const rand = (a: DomainValue, b: DomainValue) => Math.floor(Math.random() * (b - a + 1)) + a;
 

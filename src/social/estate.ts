@@ -622,6 +622,10 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     'UPDATE characters SET alive=false, cash=0, bank=0, cb=0, ammo=0, gun=NULL, vest=NULL, welsher_debt=0, welsher_lender=NULL, getaway_car_id=NULL WHERE id=$1',
     [victim.id],
   );
+  await client.query(
+    "UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'",
+    [victim.id],
+  );
 
   const heirName = opts.heirName ? String(opts.heirName) : victim.name;
   const stake = 500 + 100 * Number(acct.prestige);

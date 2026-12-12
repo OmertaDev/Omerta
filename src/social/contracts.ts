@@ -4,7 +4,7 @@ import { GameError, bus, ledger, track, npcTier, bumpStanding, cleanText } from 
 import { DISTRICTS, M3, M8, LOAN, hitmanRankOf, VENDETTA, LAW, jailed, safeHoused, witproActive, usd, districtName, coolLeft } from '../rules.ts';
 import { spendOmr } from '../vanity.ts';
 import { fire, jump } from './combat.ts';
-import { canCommand, isWanted, now, takeHouse, uid } from './shared.ts';
+import { canCommand, isBleedingOut, isWanted, now, rookieShielded, takeHouse, uid } from './shared.ts';
 import { ensureWeeklyBulletinSnapshot } from '../bulletin.ts';
 
 // ═══════════════════ BOUNTIES / THE CONTRACT BOARD (§5.2, M7 Phase 1) ═══════════════════
@@ -16,7 +16,7 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   if (targetCharacterId === ch.id) throw new GameError('self', 'A price on your own head? See the Doc.');
   const kind = opts.kind || 'kill';
   if (!BKINDS.has(kind)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
-  const t = (await client.query('SELECT id, name, account_id, welsher, wanted_until FROM characters WHERE id=$1 AND alive', [targetCharacterId])).rows[0];
+  const t = (await client.query('SELECT id, name, account_id, respect, is_npc, welsher, wanted_until FROM characters WHERE id=$1 AND alive', [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
   const imm = (await client.query(
     'SELECT until FROM bounty_immunities WHERE target_character=$1 AND poster_key=$2 AND until > now()',
@@ -27,7 +27,11 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
       cooldownSeconds: coolLeft(imm.until),
     });
   }
-  const targetRat = !!(await client.query('SELECT rat FROM account_persistent WHERE account_id=$1', [t.account_id])).rows[0]?.rat;
+  const targetAcct = (await client.query('SELECT rat, npc_flag FROM account_persistent WHERE account_id=$1', [t.account_id])).rows[0];
+  if (rookieShielded(t, targetAcct)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
+  const targetRat = !!targetAcct?.rat;
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === h.owned.gangId && !targetRat && !isWanted(t)) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId) {
@@ -134,6 +138,9 @@ export async function claimBounty(client: PoolClientLike, h: ActionContext, ch: 
 export async function cancelBounty(ch: CharacterRecord, targetCharacterId: DomainValue, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
   const k = kind || 'kill';
   if (!BKINDS.has(k)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
+  if (await isBleedingOut(client, targetCharacterId)) {
+    throw new GameError('bleeding', "Target is bleeding out — you can't pull the contract now.");
+  }
   const pot = (await client.query('SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
   if (!pot) throw new GameError('no_contract', 'No open contract of yours there (a lapsed one refunds itself).');
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 FOR UPDATE', [targetCharacterId, k, ch.id])).rows[0];
@@ -154,8 +161,16 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   if (targetCharacterId === ch.id) throw new GameError('self', 'A price on your own head? See the Doc.');
   const kind = opts.kind || 'kill';
   if (!BKINDS.has(kind)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
-  const t = (await client.query('SELECT id, name FROM characters WHERE id=$1 AND alive', [targetCharacterId])).rows[0];
+  const t = (await client.query(
+    `SELECT c.id, c.name, c.account_id, c.respect, c.is_npc, c.wanted_until, a.rat, a.npc_flag
+       FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
+      WHERE c.id=$1 AND c.alive`,
+    [targetCharacterId],
+  )).rows[0];
   if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
+  if (rookieShielded(t, t)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
   const imm = (await client.query(
     'SELECT until FROM bounty_immunities WHERE target_character=$1 AND poster_key=$2 AND until > now()',
     [targetCharacterId, gangId],
@@ -225,6 +240,9 @@ export async function cancelFamilyContract(ch: CharacterRecord, targetCharacterI
   const gangId = h.owned.gangId;
   const k = kind || 'kill';
   if (!BKINDS.has(k)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
+  if (await isBleedingOut(client, targetCharacterId)) {
+    throw new GameError('bleeding', "Target is bleeding out — the family can't pull the contract now.");
+  }
   await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const pot = (await client.query('SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
   if (!pot) throw new GameError('no_contract', 'No open family contract there (a lapsed one refunds itself).');
@@ -381,14 +399,14 @@ export async function sweepExpiredBounties(pool: DbPool) {
 // ═══════════════════ THE ASSASSIN'S REPUTATION (M7 Phase 2) ═══════════════════
 
 // ═══════════════════ THE ASSASSIN'S REPUTATION (M7 Phase 2) ═══════════════════
-export async function awardHitmanRep(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, victim: CharacterRecord, vicLvl: DomainValue, directed: DomainValue, vendetta = false) {
+export async function awardHitmanRep(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, victim: CharacterRecord, vicLvl: DomainValue, directed: DomainValue, vendetta = false, opts: DomainValue = {}) {
   const qualifies = vicLvl >= M3.HITMAN_MIN_TARGET_LVL; // a real target, not rookie/alt farming
   let repGain = 0;
   if (qualifies) {
     await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'kills', Number(h.acct.kills || 0));
     h.acct.kills = Number(h.acct.kills || 0) + 1;
     ch.season_kills = Number(ch.season_kills || 0) + 1;
-    if (!h.acct.agent_flag) {
+    if (!h.acct.agent_flag && !opts?.noRep) {
       const prior = Number((await client.query(
         'SELECT COUNT(*) n FROM kill_log WHERE killer_account=$1 AND victim_account=$2 AND rep > 0', [ch.account_id, victim.account_id])).rows[0].n);
       const mult = Math.max(directed ? M3.HITMAN_DIRECTED_BONUS : 1, vendetta ? VENDETTA.REP_BONUS : 1);
@@ -429,6 +447,9 @@ export async function hitmanLeaderboard(pool: DbPool, limit = 20) {
 export async function buyoutContract(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
   const k = String(kind || 'kill');
   if (!BKINDS.has(k)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
+  if (await isBleedingOut(client, ch.id)) {
+    throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+  }
   if (jailed(ch)) throw new GameError('jailed', 'Cannot broker a sit-down buyout from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before sitting down to buy out paper.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot buy out contracts under witness protection.');

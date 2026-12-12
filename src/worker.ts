@@ -20,7 +20,7 @@ import { runBondInvariants, syncLpDepth, __setLpReader } from './bonds.ts';
 import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
-import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, settleWars, huntWanted, sweepContests } from './social.ts';
+import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, sweepBleedOuts, settleWars, huntWanted, sweepContests } from './social.ts';
 import { sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
@@ -363,6 +363,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     const sw = await safe('bounty sweep', () => sweepExpiredBounties(pool));
     if (sw?.pots > 0) console.log(`📜 contracts: refunded ${sw.pots} expired pot(s) → $${sw.refunded}`);
     await safe('bodyguard escrow sweep', () => sweepExpiredBodyguardEscrow(pool));
+    await safe('bleed-out sweep', () => sweepBleedOuts(pool));
     await safe('sabotage sweep', () => sweepExpiredSabotage(pool));
     await safe('deed offer sweep', () => sweepExpiredDeedOffers(pool));
     await safe('family pvp war settle', () => settleWars(pool));

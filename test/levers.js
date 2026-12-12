@@ -331,6 +331,13 @@ const SIGNED = [
   ['M3.JUMP_REP_MAX_BASE', 15],
   ['M3.JUMP_REP_MAX_PER_LVL', 5],
   ['M3.JUMP_STEAL_CAP', 25000],
+  // Track A — Combat Safety & Rescue (human rookie shield, level-gap bully penalty + revenge window, bleed-out rescue)
+  ['M3.ROOKIE_SHIELD_LVL', 5],
+  ['M3.LEVEL_GAP_MAX', 15],
+  ['M3.LEVEL_GAP_HEAT', 15],
+  ['M3.REVENGE_WINDOW_MS', 30 * 60 * 1000],
+  ['M3.REVENGE_WINDOW_MULT', 1.2],
+  ['M3.BLEED_OUT_MS', 90_000],
   ['M3.NPC_HIT_TARGET_CD_MS', 86400000],
   ['M3.OMR_LOOT_IDLE', 0.5],
   ['M3.OMR_LOOT_COMMITTED', 0.2],
