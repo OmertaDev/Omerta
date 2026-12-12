@@ -6,9 +6,11 @@ import { carChoiceQuote } from './car-choices.ts';
 import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.ts';
 import { recordSyndicateTributeFromTax } from './syndicate.ts';
 import { logCollect } from './collection.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
+import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial } from './items.ts';
 import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
+import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -80,9 +82,28 @@ export async function boostCar(ch: CharacterRecord, client: PoolClientLike, h: A
     await h.bumpDaily(client, ch.id, 'gta');
     await bumpFamilyTask(client, h, 'gta', 1);
     await bumpMastery(client, h, ch, 'wheels', 'boost'); // THE TRADES — a clean boost is the wheelman's craft
+    let secretCombo: { id: string; title: string; beat: string } | null = null;
+    const matchedCombo = matchSecretCombo('boost', { district: ch.loc, phase: cityHourOf().phase, model });
+    if (matchedCombo) {
+      const latched = await takeAccountDailyClaim(client, ch.account_id, 0, 'secret', matchedCombo.id);
+      if (latched) {
+        await logCollect(client, ch.account_id, 'secrets', matchedCombo.id);
+        if (!ch.title) ch.title = matchedCombo.title;
+        const chopNpc = (await client.query(
+          'SELECT account_id FROM characters WHERE is_npc AND alive AND loc=$1 ORDER BY respect ASC LIMIT 1',
+          [ch.loc],
+        )).rows[0];
+        if (chopNpc?.account_id) {
+          await recordContact(client, ch.account_id, chopNpc.account_id, 'secret');
+        }
+        await notify(client, ch.id, 'secret_combo', { id: matchedCombo.id, title: matchedCombo.title, beat: matchedCombo.beat });
+        secretCombo = { id: matchedCombo.id, title: matchedCombo.title, beat: matchedCombo.beat };
+      }
+    }
     return { ok: true, success: true, car: { id: carId, model: model.id, name: model.name, trim: trim.id,
       trimName: trim.name || '', dmg, rare: !!model.rare, rarity,
-      run: run ? { id: run.runId, name: run.name, serial: run.serial, cap: run.cap } : null } };
+      run: run ? { id: run.runId, name: run.name, serial: run.serial, cap: run.cap } : null },
+      ...(secretCombo ? { secretCombo } : {}) };
   }
   const stint = 15 + Math.floor(Math.random() * 16); // 15–30s
   ch.jail_until = new Date(Date.now() + stint * 1000);

@@ -45,6 +45,7 @@ import { heirloomSchoolingMult } from './mastery.ts';
 const uid = () => crypto.randomUUID();
 import { startFirstBlood } from './firstblood.ts';   // THE AHA MOMENT — assign a fresh player their first rival
 import { offerStarterCrew } from './crew.ts';        // D1 — consent-preserving starter crew offers at L5
+import { maybeCallback } from './callbacks.ts';       // E1 — mid-game narrative callback referencing prior history
 export class GameError extends Error {
   code: string;
   data?: unknown;
@@ -1021,6 +1022,10 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       try { await offerStarterCrew(pool, accountId); }
       catch (e: DomainValue) { console.error('starter crew offer (post-commit, non-fatal)', e?.code || e); }
     }
+    try {
+      const cb = await maybeCallback(pool, accountId);
+      if (cb) bus.emit(`me:${cb.characterId}`, { type: 'callback', payload: cb.payload });
+    } catch (e: DomainValue) { console.error('callback (post-commit, non-fatal)', e?.code || e); }
     let character: DomainValue = null;
     try { character = view(ch, acct, owned); } catch (e: DomainValue) { console.error('view render (post-commit, non-fatal)', e?.code || e); }
     return { character, ...result };
@@ -1249,6 +1254,10 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       try { await offerStarterCrew(pool, accountId); }
       catch (e: DomainValue) { console.error('starter crew offer (post-commit, non-fatal)', e?.code || e); }
     }
+    try {
+      const cb = await maybeCallback(pool, accountId);
+      if (cb) bus.emit(`me:${cb.characterId}`, { type: 'callback', payload: cb.payload });
+    } catch (e: DomainValue) { console.error('callback (post-commit, non-fatal)', e?.code || e); }
     let character: DomainValue = null;
     try { character = view(ch, acct, owned); } catch (e: DomainValue) { console.error('view render (post-commit, non-fatal)', e?.code || e); }
     return { character, ...result };

@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const TABLES = ['CRIMES', 'MISSIONS', 'RACKETS', 'CITY_EVENTS', 'CARS', 'TRIMS', 'GUNS', 'VESTS',
   'CONSUMABLES', 'GOODS', 'ASSETS', 'MARKET', 'DAILY_POOL', 'FAMILY_TASKS', 'DRUGS', 'KITCHENS',
-  'TRADE_RANKS', 'PATHS', 'RANKS', 'DISTRICTS', 'ONBOARD_TASKS', 'RECRUIT_MILESTONES'];
+  'TRADE_RANKS', 'PATHS', 'RANKS', 'DISTRICTS', 'ONBOARD_TASKS', 'RECRUIT_MILESTONES', 'CALLBACKS', 'SECRET_COMBOS'];
 
 const header = `import type { DomainValue } from './types.ts';
 // AUTO-GENERATED — do not hand-edit. Regenerate with:

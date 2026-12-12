@@ -476,3 +476,77 @@ export const RECRUIT_MILESTONES = [
   { n: 10, name: "THE RAINMAKER", cash: 75000, omr: 10, title: "THE RAINMAKER" },
   { n: 25, name: "PILLAR OF THE CITY", cash: 250000, omr: 25, title: "PILLAR OF THE CITY" },
 ]
+
+export const CALLBACKS = [
+  {
+    id: "first_blood_echo",
+    source: "first_blood",
+    minLvl: 25,
+    maxLvl: 35,
+    beat: "Word came back about your first blood — somebody who watched you settle it finally thinks you're worth a call.",
+    reward: "call",
+  },
+  {
+    id: "contact_veteran_tip",
+    source: "contact_jobs",
+    minLvl: 25,
+    maxLvl: 35,
+    beat: "One of your regulars from the old routes passed an unmarked envelope across the bar — clean route, quiet ward.",
+    reward: "tip",
+  },
+  {
+    id: "npc_favor_return",
+    source: "npc_favor",
+    minLvl: 27,
+    maxLvl: 35,
+    beat: "A ward fixture you did a good turn for remembered the debt — they put a quiet job on your line.",
+    reward: "call",
+  },
+  {
+    id: "rival_settled_tip",
+    source: "rival_settled",
+    minLvl: 29,
+    maxLvl: 35,
+    beat: "The old beef you settled still buys silence on the corner. Somebody tipped you where the patrol's thin tonight.",
+    reward: "tip",
+  },
+]
+
+export const SECRET_COMBOS = [
+  {
+    id: "docks_midnight_heist",
+    trigger: "boost",
+    carClass: "any",
+    district: "docks",
+    phase: "night",
+    title: "Midnight Pier Runner",
+    beat: "You boosted off the pier after dark without waking a single watchman. Word reached the chop-shop before the engine cooled.",
+  },
+  {
+    id: "foundry_iron_shift",
+    trigger: "boost",
+    carClass: "workhorse",
+    district: "foundry",
+    phase: "night",
+    title: "Graveyard Shift Mechanic",
+    beat: "A working truck lifted off the Foundry lot after hours. The night foreman left a number taped under the dash.",
+  },
+  {
+    id: "neon_velvet_keys",
+    trigger: "boost",
+    carClass: "sedan",
+    district: "neon",
+    phase: "night",
+    title: "Velvet Valet",
+    beat: "Lifted a clean cruiser right off the Neon Mile marquee after midnight. Even the bouncer respected the nerve.",
+  },
+  {
+    id: "cathedral_black_carriage",
+    trigger: "boost",
+    carClass: "rare",
+    district: "cathedral",
+    phase: "night",
+    title: "Ghost of Cathedral Hill",
+    beat: "A rare chassis lifted off Cathedral Hill under cover of night. The old garages still talk about that pull.",
+  },
+]

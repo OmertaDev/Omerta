@@ -73,9 +73,16 @@
       return { level: Number(next[0].lvl), names: next.filter(c=>Number(c.lvl)===Number(next[0].lvl)).map(c=>c.name) };
     },
     recovery(me) {
+      const flavor = globalThis.OmertaFlavor;
+      const jailLine = flavor && typeof flavor.line === 'function'
+        ? flavor.line('jail', { seed: me?.id || me?.jailSeconds || 0 })
+        : '';
+      const hospLine = flavor && typeof flavor.line === 'function'
+        ? flavor.line('hospital', { seed: me?.id || me?.hospSeconds || 0 })
+        : '';
       return [
-        number(me.jailSeconds)>0 && { label:'Review prison work and escape options', tab:'pen', seconds:number(me.jailSeconds) },
-        number(me.hospSeconds)>0 && { label:'Review recovery at the Doc', tab:'life', seconds:number(me.hospSeconds) },
+        number(me.jailSeconds)>0 && { label: jailLine || 'Review prison work and escape options', tab:'pen', seconds:number(me.jailSeconds) },
+        number(me.hospSeconds)>0 && { label: hospLine || 'Review recovery at the Doc', tab:'life', seconds:number(me.hospSeconds) },
         number(me.safeSeconds)>0 && { label:'Review your safehouse before returning to the street', tab:'pvp', seconds:number(me.safeSeconds) },
       ].filter(Boolean);
     },

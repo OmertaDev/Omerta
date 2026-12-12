@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainRow, DomainValue, OwnedState } from './types.ts';
 // The HAND-WRITTEN half of the rules: every constant, catalog, ladder, helper and founder-signed
 import {
-  ASSETS, CARS, CITY_EVENTS, CRIMES, DAILY_POOL, DISTRICTS, DRUGS, FAMILY_TASKS, GOODS, GUNS, KITCHENS, MARKET, RACKETS, RANKS, RECRUIT_MILESTONES, TRADE_RANKS, TRIMS, VESTS,
+  ASSETS, CARS, CITY_EVENTS, CRIMES, DAILY_POOL, DISTRICTS, DRUGS, FAMILY_TASKS, GOODS, GUNS, KITCHENS, MARKET, RACKETS, RANKS, RECRUIT_MILESTONES, SECRET_COMBOS, TRADE_RANKS, TRIMS, VESTS,
 } from './rules.generated.ts';
 
 export function recruitRankOf(n: DomainValue) {
@@ -2318,6 +2318,7 @@ export const collectionCatalog: DomainValue = () => ({
   relics:    { name: 'The Relics',         items: CLUES.RELICS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // Tier-4 §C — casket trophies
   runs:      { name: 'The Limited Runs',   items: LIMITED_RUNS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // scarcity §2 — N of each, ever
   bespoke:   { name: 'The Bespoke',        items: SHIPMENT.COMMISSIONS.map((c: DomainValue) => ({ id: c.id, name: c.name })) }, // scarcity §3 — commissioned from the shipment
+  secrets:   { name: 'City Secrets',       items: SECRET_COMBOS.map((s: DomainValue) => ({ id: s.id, name: s.title })) }, // E2 — planted hidden combos (status only, zero cash)
 })
 
 // ═══ THE FIRSTS (omerta-scarcity-design.md §1) — the one trophy that can only ever be won once.
@@ -4059,6 +4060,24 @@ export function curatorPerkOf(category: DomainValue) {
     districts: { label: 'Six-Ward Walker (-10% travel fare at 100%)', cash50: 4000, cash100: 12000 },
     gear: { label: 'Vault Collector (+3% dig luck at 100%)', cash50: 10000, cash100: 30000 },
     relics: { label: 'Antiquarian (+5% casket cash at 100%)', cash50: 10000, cash100: 30000 },
+    secrets: { label: 'Whispered Name (status only — zero cash)', cash50: 0, cash100: 0 },
   };
   return map[String(category || '')] || { label: 'Syndicate Archivist', cash50: 5000, cash100: 15000 };
+}
+
+export function matchSecretCombo(trigger: string, ctx: { district?: string; phase?: string; model?: DomainValue }) {
+  for (const combo of SECRET_COMBOS) {
+    if (combo.trigger !== trigger) continue;
+    if (combo.phase && ctx.phase !== combo.phase) continue;
+    if (combo.district && ctx.district !== combo.district) continue;
+    const model = ctx.model;
+    if (combo.carClass && combo.carClass !== 'any') {
+      if (!model) continue;
+      if (combo.carClass === 'rare' && !model.rare) continue;
+      if (combo.carClass === 'workhorse' && (model.rare || Number(model.val || 0) >= 5000)) continue;
+      if (combo.carClass === 'sedan' && (model.rare || Number(model.val || 0) < 5000)) continue;
+    }
+    return combo;
+  }
+  return null;
 }
