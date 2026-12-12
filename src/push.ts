@@ -53,6 +53,8 @@ export const PUSH_TITLES: DomainValue = {
   till_capped: 'Business register is full',
   streak_at_risk: 'Keep your street streak alive',
   prime_time: 'Prime Time just opened in the city',
+  front_cooling: 'A business front is about to go cold',
+  crew_idle_wages: 'Your Kitchen crew is draining wages with no stash',
 };
 
 function bodyFor(type: DomainValue, p: DomainValue) {
@@ -76,6 +78,8 @@ function bodyFor(type: DomainValue, p: DomainValue) {
     case 'till_capped': return `Your ${p.kind || 'front'} hit its 24h cash cap — empty the register so income keeps flowing.`;
     case 'streak_at_risk': return 'Check in before the day turns over to protect your streak multiplier.';
     case 'prime_time': return `${p.label || 'Prime Time'} is live for the next hour — bonus payouts on the street.`;
+    case 'front_cooling': return `Your ${p.kind || 'front'} has unpaid upkeep and goes cold in under 24h — pay the pad to keep it running.`;
+    case 'crew_idle_wages': return `Your Kitchen crew is burning wages with an empty stash — cook a batch or lay them off.`;
     default: return 'Something happened in the city.';
   }
 }
@@ -460,6 +464,56 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       );
       inserted++;
     }
+  }
+
+  // 8) Business fronts approaching cold state (48h–72h unpaid upkeep, `front_cooling`)
+  const coolingFronts = (await pool.query(
+    `SELECT b.id, b.kind, b.upkeep_at, c.id AS character_id
+       FROM businesses b
+       JOIN characters c ON c.id = b.character_id AND c.alive
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+      WHERE b.upkeep_at IS NOT NULL
+        AND b.upkeep_at < now() - interval '48 hours'
+        AND b.upkeep_at >= now() - interval '72 hours'
+      LIMIT 100`,
+  )).rows;
+  for (const r of coolingFronts) {
+    const key = `cool:${r.id}:${Math.floor(new Date(r.upkeep_at).getTime() / 3600000)}`;
+    const exists = (await pool.query(
+      "SELECT 1 FROM notifications WHERE character_id=$1 AND type='front_cooling' AND payload LIKE $2 LIMIT 1",
+      [r.character_id, `%${key}%`],
+    )).rows[0];
+    if (exists) continue;
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'front_cooling', JSON.stringify({ key, businessId: r.id, kind: r.kind })],
+    );
+    inserted++;
+  }
+
+  // 9) Kitchen crew draining wages with empty stash (`crew_idle_wages`)
+  const idleCrews = (await pool.query(
+    `SELECT c.id AS character_id, c.crew
+       FROM characters c
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+      WHERE c.alive AND COALESCE(c.crew, 0) > 0
+        AND c.crew_paid_at IS NOT NULL
+        AND c.crew_paid_at < now() - interval '24 hours'
+        AND NOT EXISTS (SELECT 1 FROM stash s WHERE s.character_id = c.id AND s.qty > 0)
+      LIMIT 100`,
+  )).rows;
+  for (const r of idleCrews) {
+    const key = `idlecrew:${today}`;
+    const exists = (await pool.query(
+      "SELECT 1 FROM notifications WHERE character_id=$1 AND type='crew_idle_wages' AND payload LIKE $2 LIMIT 1",
+      [r.character_id, `%${key}%`],
+    )).rows[0];
+    if (exists) continue;
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'crew_idle_wages', JSON.stringify({ key, crew: Number(r.crew) })],
+    );
+    inserted++;
   }
 
   return inserted;

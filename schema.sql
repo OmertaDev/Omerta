@@ -690,8 +690,10 @@ CREATE TABLE IF NOT EXISTS daily_progress (
   day INT NOT NULL,
   counters TEXT NOT NULL DEFAULT '{}',
   claimed TEXT NOT NULL DEFAULT '[]',
+  board TEXT,
   PRIMARY KEY (character_id, day)
 );
+ALTER TABLE daily_progress ADD COLUMN IF NOT EXISTS board TEXT;
 
 -- Cash/token daily rewards survive a character only as ledgered value, so their replay latch must
 -- survive too. `scope` separates boards and `claim_id` preserves each board's existing semantics.
@@ -5135,12 +5137,22 @@ CREATE TABLE IF NOT EXISTS character_tactical_state (
   buzz_nerve_mult NUMERIC NOT NULL DEFAULT 1,
   push_luck_until TIMESTAMPTZ,
   push_luck_crime TEXT,
-  push_luck_pot INTEGER NOT NULL DEFAULT 0
+  push_luck_pot INTEGER NOT NULL DEFAULT 0,
+  favor_jobs_left INT NOT NULL DEFAULT 0,
+  favor_bonus NUMERIC NOT NULL DEFAULT 0,
+  favor_max_lvl INT
 );
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_until TIMESTAMPTZ;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_crime TEXT;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_pot INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS favor_jobs_left INT NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS favor_bonus NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS favor_max_lvl INT;
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS season_revives_used INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS streak_freezes INT NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS rank_lap_until TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS rested_at TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS rested_respect NUMERIC NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS collateral_loan_requests (
   id TEXT PRIMARY KEY,

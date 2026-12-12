@@ -6,12 +6,23 @@ import { STREAK, streakReward, streakRankOf, streakMilestonesNew, dayOf } from '
 export async function claimStreak(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const acct = ch.account_id;
   const row = (await client.query(
-    'SELECT login_streak, login_day, streak_best, streak_milestone, agent_flag FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acct])).rows[0];
+    'SELECT login_streak, login_day, streak_best, streak_milestone, streak_freezes, agent_flag FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acct])).rows[0];
   if (row.agent_flag) throw new GameError('agent', 'Agent accounts do not draw the daily check-in.');
   const today = dayOf();
   const lastDay = Number(row.login_day || 0);
   if (lastDay === today) throw new GameError('claimed', 'You already checked in today — come back tomorrow.');
-  const run = (lastDay === today - 1) ? Number(row.login_streak || 0) + 1 : 1;
+  let freezes = Math.max(0, Number(row.streak_freezes || 0));
+  let freezeUsed = false;
+  let run: number;
+  if (lastDay === today - 1) {
+    run = Number(row.login_streak || 0) + 1;
+  } else if (lastDay === today - 2 && Number(row.login_streak || 0) > 0 && freezes > 0) {
+    run = Number(row.login_streak || 0) + 1;
+    freezes -= 1;
+    freezeUsed = true;
+  } else {
+    run = 1;
+  }
   const best = Math.max(Number(row.streak_best || 0), run);
   const cash = streakReward(run);
   ch.cash = Number(ch.cash) + cash;
@@ -19,10 +30,15 @@ export async function claimStreak(ch: CharacterRecord, client: PoolClientLike, h
   const newMs = streakMilestonesNew(best, row.streak_milestone);
   let milestone: DomainValue = null, bonus = 0;
   let awarded = Number(row.streak_milestone || 0);
+  let freezeEarned = false;
   for (const m of newMs) {
     bonus += m.bonus;
     milestone = m;   // the highest crossed becomes the displayed title
     awarded = Math.max(awarded, m.day);
+    if (m.day === 7 && freezes < STREAK.FREEZE_MAX) {
+      freezes = Math.min(STREAK.FREEZE_MAX, freezes + 1);
+      freezeEarned = true;
+    }
   }
   if (bonus > 0) {
     ch.cash = Number(ch.cash) + bonus;
@@ -31,25 +47,32 @@ export async function claimStreak(ch: CharacterRecord, client: PoolClientLike, h
     await notify(client, ch.id, 'streak_milestone', { day: milestone.day, title: milestone.title, bonus }).catch(() => {});
   }
   await client.query(
-    'UPDATE account_persistent SET login_streak=$2, login_day=$3, streak_best=$4, streak_milestone=$5 WHERE account_id=$1',
-    [acct, run, today, best, awarded]);
+    'UPDATE account_persistent SET login_streak=$2, login_day=$3, streak_best=$4, streak_milestone=$5, streak_freezes=$6 WHERE account_id=$1',
+    [acct, run, today, best, awarded, freezes]);
   return { ok: true, streak: run, cash, best, rank: streakRankOf(best).name,
+    streakFreezes: freezes,
+    ...(freezeUsed ? { freezeUsed: true } : {}),
+    ...(freezeEarned ? { freezeEarned: true } : {}),
     milestone: milestone ? { day: milestone.day, title: milestone.title, bonus } : undefined };
 }
 
 export async function streakBoard(ch: CharacterRecord, client: PoolClientLike) {
   const acct = (await client.query(
-    'SELECT login_streak, login_day, streak_best, streak_milestone FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0] || {};
+    'SELECT login_streak, login_day, streak_best, streak_milestone, streak_freezes FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0] || {};
   const today = dayOf();
   const lastDay = Number(acct?.login_day || 0);
   const run = Number(acct?.login_streak || 0);
+  const freezes = Math.max(0, Number(acct?.streak_freezes || 0));
   const claimedToday = lastDay === today;
-  const nextRun = claimedToday ? run : (lastDay === today - 1 ? run + 1 : 1);
+  const nextRun = claimedToday ? run
+    : (lastDay === today - 1 || (lastDay === today - 2 && run > 0 && freezes > 0) ? run + 1 : 1);
   const best = Number(acct?.streak_best || 0);
   return {
     streak: run,
     claimedToday,
     atRisk: !claimedToday && run >= 1 && lastDay === today - 1,
+    streakFreezes: freezes,
+    freezeMax: STREAK.FREEZE_MAX,
     todayReward: claimedToday ? 0 : streakReward(nextRun),
     todayDay: nextRun,
     best, rank: streakRankOf(best).name,

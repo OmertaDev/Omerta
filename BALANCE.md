@@ -6938,3 +6938,17 @@ Founder-approved follow-up to smooth the post-rebalance early/mid-game curve wit
 - **Prime-Time Siege threshold (`PRIME_TIME.SIEGE_NEED` `8 → 3`):** sizes the 1-hour city siege for launch co-presence (3 strikers to crack 300 HP) while keeping solo strikes short of cracking it alone.
 - **Starter L12 Business Front (`Corner Newsstand`, `$65k / $150k / $350k`, `$2,200 / $5,200 / $12,000` per hr) & L25/L28/L32 crimes:** bridges the `$12.5k` L3 racket to `$250k` L15 Laundromat gap (`29.5h` gross payback) and fills every gap in the L24–L35 street-crime curve.
 
+---
+
+### 2026-12-12 — Track B Pacing Systems (B1–B8)
+
+Retention and session-cadence hooks (all server-authoritative, §10.4 ledger-conserving):
+
+- **B1 Tiered Daily Contracts (`DAILY_POOL` `tier`/`minLvl`/`needs`, `dailyJobsFor`):** draws 1 `easy`, 1 `medium`, and 1 `stretch` contract per player/day passing level, lab, and gang gates (excluding uncompletable solo dice contracts), frozen in `daily_progress.board` on first write. Payouts (`200*lvl`, full envelope `500*lvl`) unchanged.
+- **B2 Fixer's Favor (`CRIME_FAVOR.JOBS` `2`, `CRIME_FAVOR.BONUS` `0.08`):** a crime fail resulting in jail (`jailS > 0`) grants `+8%` success chance (clamped `0.97`) on the next `2` attempts at or below that crime's level, logged in `rng_audit`.
+- **B3 Rank Victory Lap (`RANK_LAP.MS` `900000`, `RANK_LAP.CASH_MULT` `1.5`):** crossing a rank boundary grants a 15-minute victory lap (`characters.rank_lap_until`) giving `1.5×` cash and zero jail on lower-tier crimes (`c.lvl < RANKS[rankIdx].lvl`).
+- **B4 Daily Hot Crime (`HOT_CRIME.CASH_MULT` `2`, `hotCrimeOf`):** one deterministic lower-tier crime per day & rank band pays `2×` cash (reflected in `quoteCrime` and `view`).
+- **B5 Rested Respect Bonus (`REST.MIN_IDLE_MS` `7200000`, `REST.RATE_PER_HR` `15`, `REST.CAP_BASE` `150`, `REST.CAP_PER_LVL` `10`):** human players idle `>= 2h` accrue rested respect at `15/hr` up to `150 + 10*lvl`, spent at `2×` respect (`rep + min(pool, rep)`) on crime wins.
+- **B7 Earned Streak Freeze (`STREAK.FREEZE_MAX` `2`):** crossing the day-7 streak milestone grants `+1` freeze (capped at `2`), preserving a 1-day miss (`lastDay === today - 2`) across both `checkin` and `claimStreak`.
+
+

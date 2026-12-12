@@ -33,6 +33,7 @@ export const CLIENT_ASSETS = [
   'ux-coordination.js',
   'ux-tools.js',
   'ux-feel.js',
+  'ux-session.js',
   'ux-story.js',
   'ux-world.js',
   'ux-identity.js',

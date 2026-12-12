@@ -638,16 +638,16 @@ for (let i = 0; i < 3; i++) {
     heist:   { how: 'Pull the Daily Score (the card right here — the solo Score is what counts).', tab: 'streets' },
     bust:    { how: 'Spring ANYONE from lockup — Wet Work → The Streets roster: anyone with a LOCKUP chip shows a "bust them out" button. A success frees them and pays you; best odds near the end of a stretch.', tab: 'pvp' },
   };
+  const { dailyGuidanceFor } = await import('../src/rules.ts');
   const kinds = [...new Set(DAILY_POOL.map((j) => j.k))].sort();
   assert.deepEqual(kinds, Object.keys(expectedGuidance).sort(), 'the test table covers every DAILY_POOL kind exactly once');
   for (const [kind, guide] of Object.entries(expectedGuidance)) {
-    let forcedDay = null;
-    for (let d = dayOf(); d < dayOf() + DAILY_POOL.length; d++) {
-      if (jobsForDay(d).some((j) => j.k === kind)) { forcedDay = d; break; }
-    }
-    assert.notEqual(forcedDay, null, `${kind} is drawn during one full pool cycle`);
-    const job = (await getDaily(pool, chef.id, forcedDay)).jobs.find((j) => j.kind === kind);
-    assert.deepEqual({ how: job.how, tab: job.tab }, guide, `${kind} carries its exact server guide`);
+    assert.deepEqual(dailyGuidanceFor({ k: kind }), guide, `${kind} carries its exact server guide`);
+  }
+  const todayJobs = (await getDaily(pool, chef.id, dayOf())).jobs;
+  assert.equal(todayJobs.length, 3, 'getDaily returns 3 tiered jobs');
+  for (const job of todayJobs) {
+    assert.deepEqual({ how: job.how, tab: job.tab }, expectedGuidance[job.kind], `${job.kind} live job carries its exact server guide`);
   }
 }
 
@@ -672,11 +672,21 @@ for (let i = 0; i < 3; i++) {
   assert.equal(dailyBlockedFor(dailyJobsOf(tributeDay).find((j) => j.k !== 'tribute'), { gangId: null }), null,
     'nothing else in the pool needs a family');
 
-  // the BOARD: the card says why it is out of reach, and only that card
+  // the BOARD: a fresh solo player is never dealt a gang-gated tribute contract (B1 tiered dailies),
+  // AND if a frozen board still carries one (e.g. player left their family mid-day), the card says why it is out of reach
   let board = await getDaily(pool, chef.id, tributeDay);
+  assert.equal(board.jobs.filter((j) => j.blocked).length, 0, 'solo player is never dealt a blocked tribute contract');
+  await pool.query(
+    `INSERT INTO daily_progress (character_id, day, board)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (character_id, day) DO UPDATE SET board = EXCLUDED.board`,
+    [chef.id, tributeDay, JSON.stringify(dailyJobsOf(tributeDay).map((j) => j.id))],
+  );
+  board = await getDaily(pool, chef.id, tributeDay);
   assert.equal(board.jobs.find((j) => j.id === trib.id).blocked, 'you need a family to pay tribute',
-    'the tribute card carries the reason instead of a bar that never moves');
-  assert.equal(board.jobs.filter((j) => j.blocked).length, 1, 'and nothing else on the board is blocked');
+    'a frozen tribute card carries the reason instead of a bar that never moves');
+  assert.equal(board.jobs.filter((j) => j.blocked).length, 1, 'and nothing else on the frozen board is blocked');
+  await pool.query('UPDATE daily_progress SET board = NULL WHERE character_id=$1 AND day=$2', [chef.id, tributeDay]);
   // the COACH counts only what is live: two of three, not three
   assert.equal(dailyLiveFor([], { gangId: null }, tributeDay).length, 2, 'a family-less street has two live contracts that day');
   assert.equal(dailyLiveFor([trib.id], { gangId: null }, tributeDay).length, 2, 'and a blocked one is never double-subtracted');

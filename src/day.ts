@@ -106,7 +106,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   // 2) daily contracts — count only the LIVE ones (a solo player's gang-gated tribute is not "todo",
   // it's out of reach — the coach work-board discipline, so the number never points at a dead task)
   const claimedIds = daily.jobs.filter((j: DomainValue) => j.claimed).map((j: DomainValue) => j.id);
-  const live = dailyLiveFor(claimedIds, { gangId: h.owned.gangId });
+  const live = dailyLiveFor(claimedIds, { gangId: h.owned.gangId }, undefined, daily.jobs);
   const liveIds = new Set(live.map((j: DomainValue) => j.id));
   const ready = daily.jobs.filter((j: DomainValue) => liveIds.has(j.id) && j.progress >= j.goal).length;
   const openN = live.length;
@@ -178,6 +178,18 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         cta: 'Triage Empire', tab: 'empire',
       });
     } else {
+      const coolingN = bizRows.filter((b: DomainValue) => {
+        if (!b.upkeep_at || isCold(b, nowMs) || isTorched(b, nowMs)) return false;
+        const ageMs = nowMs - new Date(b.upkeep_at).getTime();
+        return ageMs >= 48 * 3600 * 1000 && ageMs < 72 * 3600 * 1000;
+      }).length;
+      if (coolingN > 0) {
+        alerts.push({
+          id: 'fronts_cooling', severity: 'warn', icon: '⏳',
+          label: `${coolingN} front${coolingN === 1 ? '' : 's'} going cold within 24h — pay upkeep`,
+          cta: 'Pay Upkeep', tab: 'empire',
+        });
+      }
       const safeRows = bizRows.filter((b: DomainValue) =>
         !isCold(b, nowMs)
         && !isTorched(b, nowMs)
@@ -200,6 +212,14 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       id: 'kitchen_ready', severity: 'ready', icon: '🧪',
       label: `${readyBatches} cooked batch${readyBatches === 1 ? '' : 'es'} ready to pull`,
       cta: 'Collect Lab', tab: 'kitchen', actionMethod: 'POST', actionPath: '/v1/kitchen/collect', actionBody: {},
+    });
+  }
+  const hasStash = Array.isArray(h?.owned?.stash) && h.owned.stash.some((s: DomainValue) => Number(s?.qty || 0) > 0);
+  if (Number(ch.crew || 0) > 0 && !hasStash && ch.crew_paid_at && nowMs - new Date(ch.crew_paid_at).getTime() >= 24 * 3600 * 1000) {
+    alerts.push({
+      id: 'crew_idle', severity: 'warn', icon: '💸',
+      label: `Kitchen crew (${ch.crew}) is draining wages with no product to sell`,
+      cta: 'Check Kitchen', tab: 'kitchen',
     });
   }
   if (arrivedConvoy) {
