@@ -1996,6 +1996,12 @@ export async function buildServer() {
       tasks: t.tasks.map((k: DomainValue) => ({ id: k.id, name: k.name, cash: k.cash })) })) },
     jumpIntents: Object.values(M3.JUMP_INTENTS).map((i: DomainValue) => ({ id: i.id, name: i.name,
       stealMult: i.stealMult, repMult: i.repMult, dmgMult: i.dmgMult, hospMult: i.hospMult, heat: i.heat })),
+    pvp: {
+      rookieShieldLevel: M3.ROOKIE_SHIELD_LVL,
+      levelGapMax: M3.LEVEL_GAP_MAX,
+      revengeWindowMinutes: Math.round(M3.REVENGE_WINDOW_MS / 60000),
+      bleedOutSeconds: Math.round(M3.BLEED_OUT_MS / 1000),
+    },
     dealPlays: Object.values(M4.DEAL_PLAYS).map((p: DomainValue) => ({ id: p.id, name: p.name,
       heatMult: p.heatMult, nerveMult: p.nerveMult, repMult: p.repMult })),
     districts: DISTRICTS,
@@ -3371,6 +3377,8 @@ export async function buildServer() {
     await closeSocketsOnKill(r, req.params.targetId); // a kill left the victim's account gangless — cut its stale gang: feed
     return r;
   });
+  app.post('/v1/streets/:targetId/rescue', { preHandler: auth }, async (req: DomainValue) =>
+    G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.rescue(ch, victim, client, h), { meet: false }));
   app.post('/v1/streets/:targetId/bust', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.bust(ch, victim, client, h), { requireKnown: true }));
 

@@ -1,7 +1,7 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE RIVALS LEDGER — who has shown you malice (omerta-street-rivals-design.md §3).
 import { randomUUID as uid } from 'node:crypto';
-import { RIVALS } from './rules.ts';
+import { M3, RIVALS } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 let savepointsWork: DomainValue = null; // null = unprobed
@@ -72,4 +72,16 @@ export async function revengeOwed(client: PoolClientLike, myAccountId: DomainVal
     'SELECT COUNT(*) n FROM rival_events WHERE victim_account=$1 AND aggressor_account=$2',
     [theirAccountId, myAccountId])).rows[0].n);
   return them > mine;
+}
+
+export async function revengeWindowOpen(client: PoolClientLike, meAcct: DomainValue, themAcct: DomainValue) {
+  if (!meAcct || !themAcct || meAcct === themAcct) return false;
+  const cutoff = new Date(Date.now() - M3.REVENGE_WINDOW_MS);
+  const r = (await client.query(
+    `SELECT 1 FROM rival_events
+      WHERE victim_account=$1 AND aggressor_account=$2 AND kind='bully' AND at > $3
+      LIMIT 1`,
+    [meAcct, themAcct, cutoff],
+  )).rows[0];
+  return Boolean(r);
 }

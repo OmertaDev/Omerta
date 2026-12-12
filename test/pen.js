@@ -229,7 +229,7 @@ assert.equal(Number((await rawCh(yardKiller.id)).cash) - ykCash0, 100000, 'the s
 // THE HOLE: a caught shank throws the killer in solitary — no yard actions, and untouchable.
 const holed = await mk('Holed Hank');
 const holeMark = await mk('Hole Mark');
-await seedCh(holed.id, `${jailFuture}, energy=200, cash=200000, health=100`);
+await seedCh(holed.id, `${jailFuture}, respect=1250, energy=200, cash=200000, health=100`);
 await seedCh(holeMark.id, `${jailFuture}, respect=1250`);
 await call('POST', '/v1/pen/buy/shiv', { token: holed.token });
 process.env.SHANK_P = '0';
@@ -472,7 +472,7 @@ assert.equal((await call('POST', '/v1/pen/break/plan', { token: dm.token })).cod
 
 // ══ STEP FIVE — PRISON FACTIONS + SHOT-CALLERS ══
 const fal = await mk('Faction Al'); const fbo = await mk('Faction Bo'); const fcy = await mk('Faction Cy');
-await seedCh(fal.id, `${jailFuture}, energy=200`); await seedCh(fbo.id, `${jailFuture}`); await seedCh(fcy.id, `${jailFuture}`);
+await seedCh(fal.id, `${jailFuture}, respect=1250, energy=200`); await seedCh(fbo.id, `${jailFuture}, respect=1250`); await seedCh(fcy.id, `${jailFuture}, respect=1250`);
 const freeFred = await mk('Yardless Yuri');
 assert.equal((await call('POST', '/v1/pen/faction/northside', { token: freeFred.token })).body.error, 'free', 'no yard crew on the outside');
 assert.equal((await call('POST', '/v1/pen/faction/nope', { token: fal.token })).body.error, 'bad_faction', 'no such crew runs this yard');

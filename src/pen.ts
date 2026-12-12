@@ -6,7 +6,7 @@ import { PEN, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, l
          yardEventOf, yardEventById, dayOf, yardCharacterOf, MASTERY, disciplineLvlOf, usd , coolLeft, coolWait } from './rules.ts';
 import { trainDiscipline, addXp } from './regimen.ts';
 import { runEstate, claimBounty, npcHit } from './social.ts';
-import { isWanted } from './social/shared.ts';
+import { isWanted, rookieShielded } from './social/shared.ts';
 import { bumpHonor } from './honor.ts';
 import { HONOR , MAX_REVIVES_PER_SEASON, jailed, hospitalized } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
@@ -473,8 +473,8 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no shanking under marshal cover.");
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're on the infirmary cot — you're not walking the yard tonight.");
   if (!jailed(victim)) throw new GameError('target_free', "They've walked — you can't reach them out there.");
-  if (h.acct?.agent_flag && !victim.is_npc && !h.victimAcct?.npc_flag && levelOf(Number(victim.respect)) < 5 && !isWanted(victim) && !h.victimAcct?.rat) {
-    throw new GameError('rookie_shield', 'Autonomous agents cannot target unflagged rookies under level 5.');
+  if (rookieShielded(victim, h.victimAcct)) {
+    throw new GameError('rookie_shield', 'Rookies under level 5 are off-limits unless wanted or flagged as a rat.');
   }
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim))
     throw new GameError('family', "They're family. Even in here.");

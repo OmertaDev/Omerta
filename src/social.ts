@@ -1,5 +1,5 @@
 // M3 social systems — gangs, wars, turf, jumps, bounties, hit contracts, death,
-export { bust, callOffSearch, fire, huntWanted, jump, npcHit, startSearch, stealCar, robTrunk, stealBoat, sabotage } from './social/combat.ts';
+export { bust, callOffSearch, fire, huntWanted, jump, npcHit, rescue, resolveBleedOut, sweepBleedOuts, startSearch, stealCar, robTrunk, stealBoat, sabotage } from './social/combat.ts';
 export { cancelBounty, cancelFamilyContract, claimBounty, hitmanLeaderboard, listContracts, peekContracts, postBounty, postFamilyContract, sweepExpiredBounties, buyoutContract, sabotageBoard, postSabotageContract, cancelSabotageContract, sweepExpiredSabotage } from './social/contracts.ts';
 export { bodyguardBoard, enterSafehouse, hireBodyguard, offerBodyguard, sweepExpiredBodyguardEscrow } from './social/defense.ts';
 export { acceptPeace, feudLeaderboard, proposePeace, retireElder, runEstate } from './social/estate.ts';

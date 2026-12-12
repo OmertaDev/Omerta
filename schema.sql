@@ -5617,3 +5617,20 @@ ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS token_version INT;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS guard_hits_left INT;
 ALTER TABLE secrets ADD COLUMN IF NOT EXISTS dig_currency TEXT NOT NULL DEFAULT 'omr';
 ALTER TABLE digs ADD COLUMN IF NOT EXISTS digger_account TEXT;
+
+-- Track A (Combat Safety & Rescue): free bleeding-out rescue window for allied targets.
+CREATE TABLE IF NOT EXISTS bleed_outs (
+  victim_id TEXT PRIMARY KEY,
+  victim_account TEXT NOT NULL,
+  killer_id TEXT NOT NULL,
+  killer_account TEXT NOT NULL,
+  killer_name TEXT NOT NULL,
+  ctx TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'bleeding',
+  rescued_by TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  resolved_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_bleed_outs_status_exp ON bleed_outs (status, expires_at);

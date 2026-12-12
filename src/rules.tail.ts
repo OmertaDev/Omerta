@@ -492,6 +492,13 @@ export const M3: DomainValue = {
     standard: { id: 'standard', name: 'Jump Them',      stealMult: 1.0,  repMult: 1.0, dmgMult: 1.0, hospMult: 1.0, heat: 0, energyMult: 1.0 },
     message:  { id: 'message',  name: 'Send a Message', stealMult: 0.4,  repMult: 1.5, dmgMult: 1.4, hospMult: 1.5, heat: 5, energyMult: 1.5 },
   },
+  // ── Combat Safety & Rescue (Track A) ──
+  ROOKIE_SHIELD_LVL: 5,
+  LEVEL_GAP_MAX: 15,
+  LEVEL_GAP_HEAT: 15,
+  REVENGE_WINDOW_MS: 30 * 60 * 1000,
+  REVENGE_WINDOW_MULT: 1.2,
+  BLEED_OUT_MS: process.env.BLEED_OUT_MS !== undefined ? Number(process.env.BLEED_OUT_MS) : 90_000,
 };
 
 // ── THE ROSTER — the five posts a family can fill (the strategy package's SCARCE PEOPLE) ──

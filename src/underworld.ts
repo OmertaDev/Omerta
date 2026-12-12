@@ -1,6 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE UNDERWORLD (design: omerta-underworld-design.md). Four NAMED fixtures, one per loop —
 import { GameError, npcTier, bumpStanding, bestNpc } from './game.ts';
+import { isBleedingOut } from './social/shared.ts';
 import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, usd } from './rules.ts';
 
 export async function underworldBoard(ch: CharacterRecord, client: Queryable, h: DomainValue) {
@@ -56,6 +57,9 @@ export async function giftNpc(ch: CharacterRecord, npcId: DomainValue, client: P
 }
 
 export async function discharge(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (await isBleedingOut(client, ch.id)) {
+    throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+  }
   if (jailed(ch)) throw new GameError('jailed', 'The Doc makes no house calls to lockup.');
   const tier = npcTier(h, 'doc');
   if (tier < 2) throw new GameError('standing', 'Doc Moretti signs early papers for friends, not customers.');

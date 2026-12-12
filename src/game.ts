@@ -818,7 +818,7 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
 const accrualMark = (ch: DomainValue, acct: AccountPersistentRecord) =>
   `${+new Date(ch.last_accrued_at)}|${Number(ch.bank_intransit || 0)}|${Number(acct?.unbonding || 0)}`;
 
-async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState) {
+export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState) {
   const economyBefore = captureAccrualEconomy(ch, owned);
   accrueInMemory(ch, acct, owned);
   if (ch._accruedIncome > 0) {
@@ -849,7 +849,7 @@ async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: Ac
   }
 }
 
-async function persistKitchen(client: PoolClientLike, ch: DomainValue, owned: OwnedState) {
+export async function persistKitchen(client: PoolClientLike, ch: DomainValue, owned: OwnedState) {
   await client.query('DELETE FROM stash WHERE character_id=$1', [ch.id]);
   const stashRows = owned.stash.filter((s: DomainValue) => Number(s.qty) > 0);
   if (stashRows.length) {
@@ -958,7 +958,39 @@ async function settleIfDue(pool: DbPool, accountId: DomainValue) {
   } finally { client.release(); }
 }
 
+const settlingBleed = new Set<string>();
+export async function settleBleedIfDue(pool: DbPool, accountId: DomainValue) {
+  if (!accountId) return false;
+  let dueRows: DomainValue[] = [];
+  try {
+    dueRows = (await pool.query(
+      `SELECT victim_id FROM bleed_outs
+        WHERE (victim_account=$1 OR killer_account=$1)
+          AND status='bleeding' AND expires_at <= now()`,
+      [accountId],
+    )).rows;
+  } catch {
+    return false;
+  }
+  if (!dueRows.length) return false;
+  const { resolveBleedOut } = await import('./social/combat.ts');
+  let settled = false;
+  for (const row of dueRows) {
+    const vid = String(row.victim_id);
+    if (settlingBleed.has(vid)) continue;
+    settlingBleed.add(vid);
+    try {
+      const r = await resolveBleedOut(pool, vid);
+      if (r?.resolved) settled = true;
+    } finally {
+      settlingBleed.delete(vid);
+    }
+  }
+  return settled;
+}
+
 export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: DomainValue, lockHooks: DomainValue = null) {
+  await settleBleedIfDue(pool, accountId);
   await settleIfDue(pool, accountId);
   try {
     let ch: DomainValue, acct: DomainValue, owned: DomainValue, result: DomainValue;
@@ -971,6 +1003,13 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       if (!r.rows.length) r = await client.query('SELECT * FROM characters WHERE account_id = $1 AND alive FOR UPDATE', [accountId]);
       if (!r.rows.length) throw new GameError('no_character', 'Create a character first.');
       ch = r.rows[0];
+      if (!lockHooks?.allowBleeding) {
+        const bleeding = (await client.query(
+          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at > now() LIMIT 1`,
+          [ch.id],
+        )).rows[0];
+        if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+      }
       acct = (await client.query('SELECT * FROM account_persistent WHERE account_id = $1 FOR UPDATE', [accountId])).rows[0];
       if (lockHooks?.afterAccountLock) {
         await lockHooks.afterAccountLock(client, accountId, ch, prelockState);
@@ -1092,8 +1131,9 @@ function readOnlyClient(client: PoolClientLike) {
 }
 
 export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: DomainValue) {
+  await settleBleedIfDue(pool, accountId);
   const fast = await withCharacterRead(pool, accountId, fn);
-  return fast !== null ? fast : withCharacter(pool, accountId, fn);
+  return fast !== null ? fast : withCharacter(pool, accountId, fn, { allowBleeding: true });
 }
 
 // ═══ THE PERSIST COLUMN LISTS — named columns, never positions ═══════════════════════════════════
@@ -1139,7 +1179,7 @@ const valuesOf = (cols: DomainValue, row: DomainValue) => cols.map(([c, d]: Doma
 const ACCOUNT_SET = accountSetClauseOf(ACCOUNT_PERSIST_COLUMNS);
 const CHARACTER_SET = setClauseOf(CHARACTER_PERSIST_COLUMNS);
 
-async function persistAccount(client: PoolClientLike, accountId: DomainValue, a: DomainValue) {
+export async function persistAccount(client: PoolClientLike, accountId: DomainValue, a: DomainValue) {
   await client.query(`UPDATE account_persistent SET ${ACCOUNT_SET} WHERE account_id=$1`,
     [accountId, ...valuesOf(ACCOUNT_PERSIST_COLUMNS, a)]);
 }
@@ -1156,10 +1196,14 @@ export async function persistAccountFields(client: PoolClientLike, accountId: Do
     [accountId, ...valuesOf(cols, a)]);
 }
 
-export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, targetCharacterId: DomainValue, fn: DomainValue, { meet = true, requireKnown = false }: DomainValue = {}) {
+export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, targetCharacterId: DomainValue, fn: DomainValue, { meet = true, requireKnown = false, allowBleeding = false }: DomainValue = {}) {
+  await settleBleedIfDue(pool, accountId);
   await settleIfDue(pool, accountId);
   const tgt = await pool.query('SELECT account_id FROM characters WHERE id = $1 AND alive', [targetCharacterId]);
-  if (tgt.rows.length && tgt.rows[0].account_id !== accountId) await settleIfDue(pool, tgt.rows[0].account_id);
+  if (tgt.rows.length && tgt.rows[0].account_id !== accountId) {
+    await settleBleedIfDue(pool, tgt.rows[0].account_id);
+    await settleIfDue(pool, tgt.rows[0].account_id);
+  }
   try {
     let ch: DomainValue, acct: DomainValue, owned: DomainValue, result: DomainValue;
     const client = await pool.connect();
@@ -1178,6 +1222,13 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       const victim = lockedChars.find((row: DomainValue) => row.id === targetCharacterId);
       if (!ch) throw new GameError('no_character', 'Create a character first.');
       if (!victim) throw new GameError('no_target', "They're gone — nobody by that name on the streets.");
+      if (!allowBleeding) {
+        const bleeding = (await client.query(
+          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at > now() LIMIT 1`,
+          [ch.id],
+        )).rows[0];
+        if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+      }
       if (requireKnown && (victim.loc !== ch.loc || !meet)) await requireKnownPlayer(client, ch, victim.id);
 
       const lockAcct = async (accId: DomainValue) =>
@@ -1243,7 +1294,7 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
   } catch (e: DomainValue) { throw deadlockToRetry(e); }
 }
 
-async function persistCharacter(client: PoolClientLike, ch: DomainValue) {
+export async function persistCharacter(client: PoolClientLike, ch: DomainValue) {
   await recordDeedBenefitEligibility(client, ch);
   await client.query(`UPDATE characters SET ${CHARACTER_SET} WHERE id=$1`,
     [ch.id, ...valuesOf(CHARACTER_PERSIST_COLUMNS, ch)]);
