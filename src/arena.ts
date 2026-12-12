@@ -1,4 +1,4 @@
-import type { DbPool, DomainRow, DomainValue } from './types.ts';
+import type { DbPool, DomainRow, DomainValue, Queryable } from './types.ts';
 // THE ARENA — the public, keyless meta behind GET /arena. The agent hall of fame + the agent-economy
 import { agentEconomyStats } from './growth.ts';
 import { deterministicRefCode } from './syndicate.ts';
@@ -13,6 +13,7 @@ import {
   businessAssessedValue,
   businessOf,
   carVal,
+  dayOf,
   levelOf,
   racketUpgradeCost,
   SEASON_LEN,
@@ -582,7 +583,7 @@ function districtNameOf(id: DomainValue): string {
   return hit?.name || raw || 'the city';
 }
 
-export async function buildCityBlotterItems(pool: DbPool, perSource = 10): Promise<DomainValue[]> {
+export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Promise<DomainValue[]> {
   const cap = Math.max(2, Math.min(20, Math.floor(Number(perSource) || 10)));
   const [blotterKills, blotterHeists, blotterRetainers, blotterFronts, blotterConvoys, blotterWarrants, blotterTurf] = await Promise.all([
     pool.query(
@@ -639,7 +640,13 @@ export async function buildCityBlotterItems(pool: DbPool, perSource = 10): Promi
       [Math.max(4, Math.ceil(cap / 2))],
     ),
     pool.query(
-      `SELECT d.id, d.seized_at, g.name AS gang_name, g.tag AS gang_tag
+      `SELECT d.id, d.seized_at, g.name AS gang_name, g.tag AS gang_tag,
+              EXISTS (
+                SELECT 1 FROM gang_members gm
+                  JOIN characters gc ON gc.id = gm.character_id
+                  JOIN account_persistent gp ON gp.account_id = gc.account_id
+                 WHERE gm.gang_id = g.id AND gc.alive AND COALESCE(gp.agent_flag, false)
+              ) AS is_agent
          FROM districts d
          JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
         WHERE d.seized_at IS NOT NULL
@@ -708,9 +715,9 @@ export async function buildCityBlotterItems(pool: DbPool, perSource = 10): Promi
     const label = t.gang_tag ? `[${t.gang_tag}] ${t.gang_name}` : t.gang_name;
     blotterItems.push({
       id: `blotter:turf:${t.id}:${new Date(t.seized_at).getTime()}`,
-      kind: 'turf_seized',
+      kind: t.is_agent ? 'machine_turf' : 'turf_seized',
       category: 'turf',
-      headline: `${label} raised their colors over ${districtNameOf(t.id)}.`,
+      headline: `${label}${t.is_agent ? ' [AI]' : ''} raised their colors over ${districtNameOf(t.id)}.`,
       at: new Date(t.seized_at).toISOString(),
     });
   }
@@ -793,4 +800,84 @@ export async function cityBlotterBoard(pool: DbPool, opts: DomainValue = {}) {
       console: `${baseUrl}/`,
     },
   };
+}
+
+const paperMemoByPool = new WeakMap<Queryable, Map<number, ReturnType<typeof memo>>>();
+
+async function computeCityPaper(pool: Queryable, day: number) {
+  const items = await buildCityBlotterItems(pool, 12);
+  const cutoff = Date.now() - 86_400_000;
+  const recent = items.filter((it: DomainValue) => {
+    const ts = Date.parse(it.at);
+    return Number.isFinite(ts) && ts >= cutoff;
+  });
+  const machines: DomainValue[] = [];
+  const families: DomainValue[] = [];
+  const blotter: DomainValue[] = [];
+  for (const it of recent) {
+    const isMachine = String(it.headline || '').includes('[AI]')
+      || String(it.kind || '').startsWith('machine_')
+      || it.kind === 'human_ai_contract'
+      || it.kind === 'human_vs_ai_hit';
+    if (isMachine) {
+      machines.push(it);
+    } else if (['turf_seized', 'crew_heist', 'street_front', 'freight_convoy'].includes(String(it.kind || ''))) {
+      families.push(it);
+    } else {
+      blotter.push(it);
+    }
+  }
+  const sections: DomainValue[] = [];
+  if (machines.length) {
+    sections.push({
+      id: 'machines',
+      title: 'The Machines',
+      lede: `The silicon crews never sleep — ${machines.length} filed beat${machines.length === 1 ? '' : 's'} in the last twenty-four hours.`,
+      items: machines.slice(0, 6),
+    });
+  }
+  if (families.length) {
+    sections.push({
+      id: 'families',
+      title: 'The Families',
+      lede: `Old-fashioned ink on the ledger — ${families.length} family move${families.length === 1 ? '' : 's'} overnight.`,
+      items: families.slice(0, 6),
+    });
+  }
+  if (blotter.length) {
+    sections.push({
+      id: 'blotter',
+      title: 'The Blotter',
+      lede: `${blotter.length} street beat${blotter.length === 1 ? '' : 's'} fit to print.`,
+      items: blotter.slice(0, 6),
+    });
+  }
+  const headline = recent[0]?.headline
+    || 'Quiet night on the wire — nobody gave the press anything worth printing.';
+  return {
+    day,
+    generatedAt: new Date().toISOString(),
+    headline,
+    total: recent.length,
+    sections,
+  };
+}
+
+export async function cityPaperBoard(pool: Queryable, opts: { day?: number } = {}) {
+  const day = opts?.day != null ? Number(opts.day) : dayOf();
+  if (pool && typeof pool === 'object' && standingCacheMs() > 0) {
+    let byDay = paperMemoByPool.get(pool);
+    if (!byDay) {
+      byDay = new Map();
+      paperMemoByPool.set(pool, byDay);
+    }
+    let cached = byDay.get(day);
+    if (!cached) {
+      if (byDay.size >= 4) byDay.clear();
+      cached = memo(() => computeCityPaper(pool, day), standingCacheMs);
+      byDay.set(day, cached);
+    }
+    return cached();
+  }
+  return computeCityPaper(pool, day);
 }

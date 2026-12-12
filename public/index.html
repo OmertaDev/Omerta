@@ -2018,6 +2018,7 @@
 <script src="/ux-clues.js?v=20261106-1"></script>
 <script src="/ux-task-puzzles.js?v=20261110-1"></script>
 <script src="/ux-crime-minigame.js?v=20261115-1"></script>
+<script src="/ux-flavor.js?v=20261212-1"></script>
 <script src="/ux-community.js?v=20261025-1"></script>
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
@@ -6204,6 +6205,7 @@
   const crimeMinigameAttempts = new Map();
   async function act(method, path, body, options = {}) {
     if (acting || crimeMinigamePending) { toast('easy — one move at a time', false); return { code: 429, body: {} }; }
+    if (options.confirm && !(await ask(options.confirm.title, options.confirm.body, options.confirm))) return { code: 0, body: { cancelled: true }, ignored: true };
     const trigger = activatedControl?.isConnected ? activatedControl : null;
     activatedControl = null;
     const label = operationName(method, path, trigger, options.label);
@@ -6297,13 +6299,15 @@
           if (cm && typeof r.body?.success === 'boolean') {
             // every job is against SOMEBODY (founder): the mark's name rides the result card
             const mk = r.body.victim ? ` · the mark: ${r.body.victim}` : '';
+            const flavorKind = r.body.success ? 'success' : (r.body.alleySlip ? 'alleySlip' : (r.body.jailSeconds ? 'bust' : 'fail'));
+            const flavorLine = globalThis.OmertaFlavor?.line?.(flavorKind, { crimeId: cm[1], idempotencyKey }) || '';
             playVignette({ art: `/v1/art/crime/${cm[1]}`, good: r.body.success,
               stamp: r.body.success
                 ? (r.body.fatEnvelope ? 'FAT ENVELOPE · 2× CASH' : r.body.hotHand ? `HOT HAND · ${r.body.crimeStreak}×` : 'CLEAN JOB')
                 : (r.body.alleySlip ? 'SLIPPED THE ALLEY' : 'BUSTED'),
               sub: (r.body.success
                 ? `+$${fmt(r.body.take || 0)}${r.body.rep ? ` · +${r.body.rep} respect` : ''}${r.body.crates ? ` · +${r.body.crates} crate${r.body.crates > 1 ? 's' : ''}` : ''}${r.body.starterDrop ? ' · +1 Hip Flask' : ''}`
-                : (r.body.alleySlip ? 'No lockup (rookie grace · +3 heat)' : r.body.jailSeconds ? `${minsTxt(r.body.jailSeconds)} in lockup` : 'it went sideways')) + mk });
+                : (r.body.alleySlip ? 'No lockup (rookie grace · +3 heat)' : r.body.jailSeconds ? `${minsTxt(r.body.jailSeconds)} in lockup` : 'it went sideways')) + mk + (flavorLine ? ` · ${flavorLine}` : '') });
           } else {
             // no cinematic: still let a gain LAND somewhere, rather than only in a corner toast
             const d = Number(r.body?.earned ?? r.body?.payout ?? r.body?.take ?? r.body?.won ?? 0);
@@ -9578,7 +9582,7 @@
           ${bd.status === 'open' ? `<button class="act prime" data-wbbuy="${bd.id}"${groundOff('Subscribing to a war bond')}>fund bond ($${fmt(bd.principal)})</button>` : ''}</div>`).join('')}</div>`
         : '<div class="d" style="color:var(--dim);margin-top:4px">No open war bonds across the city right now.</div>'}`)}
 
-      <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" style="border-color:var(--blood)">walk away from the family</button></div>`;
+      <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" data-confirm="Walk away from the family?|You give up your seat, family turf perks, and treasury access. Rejoining takes a fresh invite.|Leave family" style="border-color:var(--blood)">walk away from the family</button></div>`;
     retroUX?.family?.(t, 'member');
     wireSects(t);
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
@@ -11796,13 +11800,25 @@ async function renderStart() {
     const mClock = ev.marqueeClock || [];
     const marqueeClockLine = mClock.length ? `<div class="d" style="margin-bottom:12px;font-size:11.5px">⏱ <b>Hourly Marquee Schedule:</b> ${mClock.map((mc) =>
       `<span role="button" tabindex="0" data-go-tab="${mc.tab}" style="cursor:pointer;color:${mc.liveOpen ? 'var(--neon)' : 'var(--fg)'}">${mc.icon} :${String(mc.minuteOfHour).padStart(2, '0')} ${esc(mc.title)} (${mc.liveOpen ? 'LIVE' : mins(mc.nextInSeconds)})</span>`).join(' · ')}</div>` : '';
+    const paper = ev.paper;
+    const paperBlock = (paper && Array.isArray(paper.sections) && paper.sections.length) ? `
+      <div class="card" style="margin-top:8px;border-color:var(--dim)">
+        <span class="t">📰 Tonight's Paper</span> <span class="chip">Day ${Number(paper.day || 0)}</span>
+        <div class="d" style="font-style:italic;margin:4px 0 8px">${esc(paper.headline || '')}</div>
+        <div class="grid">${paper.sections.map((sec) => `
+          <div class="card" style="padding:8px">
+            <span class="t" style="font-size:13px">${esc(sec.title)}</span>
+            <div class="d" style="font-size:11.5px;margin:2px 0 6px">${esc(sec.lede || '')}</div>
+            ${(sec.items || []).map((it) => `<div class="d" style="font-size:12px;margin:3px 0">· ${esc(it.headline || '')}</div>`).join('')}
+          </div>`).join('')}</div>
+      </div>` : '';
     const eventStrip = (evs.length ? `
       <h2>Tonight in the City <span class="d" style="font-size:11.5px">— what's on right now, and closing soon</span></h2>
       <div class="grid" style="margin-bottom:12px">${evs.map((e) => `
         <div class="card" style="border-color:var(--gold)"><span class="t">${e.icon || '🎟'} ${esc(e.title)}</span>
           ${e.closesSeconds != null ? `<span class="chip">closes ${mins(e.closesSeconds)}</span>` : e.pct != null ? `<span class="chip good">${e.pct}% built</span>` : ''}
           <div class="d">${esc(e.subtitle || '')}</div>
-          <div class="row"><button class="act" data-go-tab="${e.tab}">${e.closesSeconds != null ? 'get in →' : 'chip in →'}</button></div></div>`).join('')}</div>` : '') + marqueeClockLine + dailyLine;
+          <div class="row"><button class="act" data-go-tab="${e.tab}">${e.closesSeconds != null ? 'get in →' : 'chip in →'}</button></div></div>`).join('')}</div>` : '') + marqueeClockLine + dailyLine + paperBlock;
     // ── THE RESULTS SHOW — the payoff companion to TONIGHT: how the marquee events actually fell. The
     // shared "did you see what happened last night" surface (a personal "your bet paid $X" beat rides the
     // wire + a win toast). Hidden when nothing's resolved yet (the empty-state honesty rule).
@@ -12580,7 +12596,7 @@ async function renderStart() {
     t.querySelectorAll('[data-retcancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/syndicate/retainers/${b.dataset.retcancel}/cancel`, {}).then(() => renderProfile()));
     { const pwt = t.querySelector('#prof-will-trust'); if (pwt) pwt.onclick = () => act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderProfile()); }
-    { const pwc = t.querySelector('#prof-will-clear'); if (pwc) pwc.onclick = () => act('DELETE', '/v1/syndicate/will', {}).then(() => renderProfile()); }
+    { const pwc = t.querySelector('#prof-will-clear'); if (pwc) pwc.onclick = () => act('DELETE', '/v1/syndicate/will', {}, { confirm: { title: 'Clear your will?', body: 'Your heir loses the designated succession front or Bloodline Trust if you fall.', yes: 'Clear will', no: 'Keep will', danger: true } }).then(() => renderProfile()); }
     { const dsave = t.querySelector('#alch-discord-save'); if (dsave) dsave.onclick = () => {
       const webhookUrl = (t.querySelector('#alch-discord-url')?.value || '').trim();
       if (!webhookUrl) return toast('Enter a Discord webhook URL.', true);
@@ -12693,7 +12709,7 @@ async function renderStart() {
           return `<div class="card"${isQuiz ? ' style="border-color:var(--gold)"' : ''}><span class="t" style="color:var(--neon)">${esc(p.name)}</span>${isQuiz ? ' <span class="chip good">★ YOUR QUIZ MATCH</span>' : ''}<div class="d">${esc(p.desc)}</div>
           ${kit ? `<div class="d" style="margin-top:4px;color:var(--gold)">Starter Gear: <b>${esc(kit.name)}</b> (+${kit.boost} ${esc(kit.stat || '')}) · 30m Path Debut overdrive</div>` : ''}
           ${fx ? `<div class="d" style="margin-top:4px"><span style="color:var(--ok)">×${rules.pathFx.xpHome}:</span> ${fx.home.map(tn).join(', ')} · <span style="color:var(--bad)">×${rules.pathFx.xpRival}:</span> ${fx.rival.map(tn).join(', ')}</div>` : ''}
-          <button class="act${isQuiz ? ' prime' : ''}" data-do="POST /v1/path" data-body='{"path":"${p.id}"}'>swear oath to ${esc(p.name)}${firstCost === 0 ? ' (FREE)' : ''}</button></div>`; }).join('') + `</div>`;
+          <button class="act${isQuiz ? ' prime' : ''}" data-do="POST /v1/path" data-body='{"path":"${p.id}"}' data-confirm="Swear oath to ${esc(p.name)}?|Locks in your Path trade multipliers. Switching later costs a heavy fee.|Swear oath">swear oath to ${esc(p.name)}${firstCost === 0 ? ' (FREE)' : ''}</button></div>`; }).join('') + `</div>`;
     } else if (me) {
       pathBlock = `<h2 style="margin-top:14px">Your Path</h2><div class="card coach-card"><div class="d">${quizPath
         ? `You tested as <b>${esc(quizPath.name)}</b>! Reach <b>level 5</b> to swear your Path Oath <b>for free</b>, claim your starter gear, and trigger a 30-minute overdrive.`
@@ -13021,7 +13037,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-soldassign]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, b.dataset.soldduty === 'guard' ? { duty: 'guard' } : {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
-      act('DELETE', `/v1/soldiers/${b.dataset.solddismiss}`, {}).then(() => renderStreets()));
+      act('DELETE', `/v1/soldiers/${b.dataset.solddismiss}`, {}, { confirm: { title: 'Cut this soldier loose?', body: 'They leave your roster for good — their level and XP are lost permanently.', yes: 'Cut loose', no: 'Keep them', danger: true } }).then(() => renderStreets()));
     if (currentTab === 'streets') retroUX?.streets?.(t, me);
     if (bankDraft !== null) {
       const bankAmount = t.querySelector('#bank-amt');
@@ -14706,18 +14722,29 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     }; }
     t.querySelectorAll('[data-gearcraft]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/gear/${b.dataset.gearcraft}/craft`, {}).then(() => renderGarage()));
-    t.querySelectorAll('[data-cardo]').forEach((b) => b.onclick = async () => {
+    t.querySelectorAll('[data-cardo]').forEach((b) => b.onclick = () => {
       const [what, id] = b.dataset.cardo.split(':');
       const car = (me.cars || []).find(c=>c.id===id);
-      if ((what==='melt' || what==='fence' || what==='salvage') && !await ask(`${what==='melt'?'Melt':what==='salvage'?'Salvage':'Fence'} this car?`,
-        `This removes the car from your garage.${car?.run && what==='melt' ? ' Melting permanently reduces the limited run.' : ''} Values are checked again when you act.`, { yes:what==='melt'?'Melt car':what==='salvage'?'Salvage car':'Fence car', no:'Keep car', danger:true })) return;
-      act('POST', `/v1/garage/${id}/${what}`, {}).then(() => renderGarage());
+      const destructive = what === 'melt' || what === 'fence' || what === 'salvage';
+      const confirm = destructive ? {
+        title: `${what==='melt'?'Melt':what==='salvage'?'Salvage':'Fence'} this car?`,
+        body: `This removes the car from your garage.${car?.run && what==='melt' ? ' Melting permanently reduces the limited run.' : ''} Values are checked again when you act.`,
+        yes: what==='melt'?'Melt car':what==='salvage'?'Salvage car':'Fence car',
+        no: 'Keep car',
+        danger: true,
+      } : undefined;
+      act('POST', `/v1/garage/${id}/${what}`, {}, confirm ? { confirm } : undefined).then(() => renderGarage());
     });
     for (const [btnId, batchAct, verbLabel] of [['#cars-batch-fence', 'fence', 'Fence'], ['#cars-batch-melt', 'melt', 'Melt']]) {
       const bb = t.querySelector(btnId);
-      if (bb) bb.onclick = async () => {
-        if (!await ask(`${verbLabel} all common untuned cars?`, `This processes up to ${batchableCars.length} common, untuned, unflagged car(s) in your garage and leaves rare, tuned, limited-run, listed, pledged, and getaway cars untouched.`, { yes: `${verbLabel} common`, no: 'Keep cars', danger: true })) return;
-        act('POST', '/v1/cars/batch', { action: batchAct }).then(() => renderGarage());
+      if (bb) bb.onclick = () => {
+        act('POST', '/v1/cars/batch', { action: batchAct }, { confirm: {
+          title: `${verbLabel} all common untuned cars?`,
+          body: `This processes up to ${batchableCars.length} common, untuned, unflagged car(s) in your garage and leaves rare, tuned, limited-run, listed, pledged, and getaway cars untouched.`,
+          yes: `${verbLabel} common`,
+          no: 'Keep cars',
+          danger: true,
+        } }).then(() => renderGarage());
       };
     }
     t.querySelectorAll('[data-rup]').forEach((b) => b.onclick = () => {
@@ -14919,12 +14946,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/business/${id}/specialize`, { spec }).then(() => renderEmpire()); });
     // WALK AWAY. Irreversible and it frees the UNIQUE(character, kind) slot, so it gets the same
     // confirm the other one-way doors get (FIRE, the shank, the loan collect).
-    t.querySelectorAll('[data-bizshut]').forEach((b) => b.onclick = async () => {
+    t.querySelectorAll('[data-bizshut]').forEach((b) => b.onclick = () => {
       const [id, name, back] = b.dataset.bizshut.split(':');
-      const ok = await ask(`Close up ${art(name)}?`, `It's gone for good — the tier, the specialization and every dollar sunk in.
-        You get $${fmt(Number(back) || 0)} back${Number(back) ? '' : ' — nothing'}, and the pad on it stops. You'd be free to buy that
-        kind of front again later, at t1 prices.`, { yes: 'close it up', no: 'keep it', danger: true });
-      if (ok) act('DELETE', `/v1/business/${id}`, {}).then(() => renderEmpire());
+      act('DELETE', `/v1/business/${id}`, {}, { confirm: {
+        title: `Close up ${art(name)}?`,
+        body: `It's gone for good — the tier, the specialization and every dollar sunk in. You get $${fmt(Number(back) || 0)} back${Number(back) ? '' : ' — nothing'}, and the pad on it stops. You'd be free to buy that kind of front again later, at t1 prices.`,
+        yes: 'close it up', no: 'keep it', danger: true,
+      } }).then(() => renderEmpire());
     });
     { const g = $('#biz-takeover-go'); if (g) g.onclick = () => act('POST', `/v1/business/${$('#biz-takeover-id').value.trim()}/takeover`, {}).then(() => renderEmpire()); }
     { const rg = t.querySelector('#emp-rounds-go'); if (rg) rg.onclick = () => act('POST', '/v1/syndicate/rounds', { safeOnly: true }).then(() => renderEmpire()); }
@@ -14947,7 +14975,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const ws = t.querySelector('#will-save'); if (ws) ws.onclick = () =>
       act('POST', '/v1/syndicate/will', { kind: t.querySelector('#will-kind').value }).then(() => renderEmpire()); }
     { const wc = t.querySelector('#will-clear'); if (wc) wc.onclick = () =>
-      act('DELETE', '/v1/syndicate/will', {}).then(() => renderEmpire()); }
+      act('DELETE', '/v1/syndicate/will', {}, { confirm: { title: 'Clear your will?', body: 'Your heir loses the designated succession front or Bloodline Trust if you fall.', yes: 'Clear will', no: 'Keep will', danger: true } }).then(() => renderEmpire()); }
     t.querySelectorAll('[data-bizreloc]').forEach((b) => b.onclick = () => {
       const district = t.querySelector(`[data-bizreloc-dist="${b.dataset.bizreloc}"]`)?.value;
       if (district) act('POST', `/v1/business/${b.dataset.bizreloc}/relocate`, { district }).then(() => renderEmpire());
@@ -14968,13 +14996,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-rkbuy]').forEach((b) => b.onclick = () => act('POST', `/v1/rackets/${b.dataset.rkbuy}/buy`, {}).then(() => renderEmpire()));
     t.querySelectorAll('[data-rkup]').forEach((b) => b.onclick = () => act('POST', `/v1/rackets/${b.dataset.rkup}/upgrade`, {}).then(() => renderEmpire()));
     // RETIRE — irreversible, frees the seat, returns nothing. Same confirm the other one-way doors get.
-    t.querySelectorAll('[data-rkout]').forEach((b) => b.onclick = async () => {
+    t.querySelectorAll('[data-rkout]').forEach((b) => b.onclick = () => {
       const [id, name] = b.dataset.rkout.split(':');
       const back = Math.floor((rules?.rackets || []).find((r) => r.id === id)?.cost * ((rules?.operations?.retireBps || 0) / 10000)) || 0;
-      const ok = await ask(`Walk away from ${art(name)}?`, `The seat frees up and you can take on something else.
-        You get $${fmt(back)} back${back ? '' : ' — nothing'}, and every level you muscled into it goes with it.`,
-        { yes: 'walk away', no: 'keep it', danger: true });
-      if (ok) act('DELETE', `/v1/rackets/${id}`, {}).then(() => renderEmpire());
+      act('DELETE', `/v1/rackets/${id}`, {}, { confirm: {
+        title: `Walk away from ${art(name)}?`,
+        body: `The seat frees up and you can take on something else. You get $${fmt(back)} back${back ? '' : ' — nothing'}, and every level you muscled into it goes with it.`,
+        yes: 'walk away', no: 'keep it', danger: true,
+      } }).then(() => renderEmpire());
     });
     t.querySelectorAll('[data-asbuy]').forEach((b) => b.onclick = () => act('POST', `/v1/assets/${b.dataset.asbuy}/buy`, {}).then(() => renderEmpire()));
     const tb = t.querySelector('#tycoon-board');
@@ -15383,7 +15412,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>` : (me.level >= ((b.piracy||{}).minLevel||10) ? '<div class="card" style="margin-top:12px"><span class="t">The Seas</span><div class="d">No rival runs out there right now. Keep a fast boat docked and check back — a loaded run is worth chasing.</div></div>' : '')}`;
     if (currentTab === 'port') retroUX?.port?.(t, b);
     t.querySelectorAll('[data-buy]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.buy}`, null).then(() => renderPort()));
-    t.querySelectorAll('[data-sell]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.sell}/sell`, null).then(() => renderPort()));
+    t.querySelectorAll('[data-sell]').forEach((x) => x.onclick = () => act('POST', `/v1/port/boat/${x.dataset.sell}/sell`, null, { confirm: { title: 'Sell this boat?', body: 'The hull leaves your marina permanently along with its route capacity.', yes: 'Sell boat', no: 'Keep boat', danger: true } }).then(() => renderPort()));
     t.querySelectorAll('[data-collect]').forEach((x) => x.onclick = () => {
       const warehouse = (t.querySelector(`.pt-wh[data-for="${x.dataset.collect}"]`) || {}).checked;
       act('POST', `/v1/port/collect/${x.dataset.collect}`, warehouse ? { warehouse: true } : null).then(() => renderPort());
@@ -15499,7 +15528,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <input id="cv-escreward" type="number" min="0" max="250000" placeholder="escort bounty $" style="width:116px">
             <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="cv-insure"> insure (${(cb.insureBps || 0) / 100}%)</label>
             <button class="act" id="cv-depart">DEPART (30 min road)</button>
-            <button class="act" data-do="POST /v1/convoy/cancel">cancel</button>`
+            <button class="act" data-do="POST /v1/convoy/cancel" data-confirm="Cancel this convoy?|The shipment stands down and the departure slot is lost.|Cancel convoy">cancel</button>`
           : cv.status === 'arrived' ? `<button class="act" data-convoy-collect="${cv.id}"${groundOff('The freight')}>collect at the dock (trunk-load at a time)</button>`
           : `<span class="chip cold">on the road — ${mins(cv.arrivesSeconds || 0)}</span>`}</div>` : `
         <div class="d" style="color:var(--dim);font-size:13.5px">open a shipment FROM ${me.loc} with trunk goods or cooked lab stash (bulk beats the trunk cap):</div>
@@ -16536,7 +16565,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${k.nextAt != null ? `<div class="bar" style="margin-top:4px"><div class="fill" style="width:${Math.min(100, Math.round(100 * (k.xp - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0)) / Math.max(1, k.nextAt - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0))))}%"></div></div>` : ''}</div>`).join('')}</div>
 
       <h2 data-retro-dossier-target="life-skills">The Build <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
-        <button class="act" data-do="POST /v1/skills/respec" style="margin-left:6px">respec (${sk.respecOmr || 60} $OMR)</button>
+        <button class="act" data-do="POST /v1/skills/respec" data-confirm="Respec your skill build?|Spends ${sk.respecOmr || 60} $OMR to wipe and refund every allocated skill point.|Respec ($OMR)" style="margin-left:6px">respec (${sk.respecOmr || 60} $OMR)</button>
         <button class="act" id="skills-respec-cash" style="margin-left:4px">respec cash ($${fmt(sk.respecCash || 75000)})</button></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Bloodline (prestige ${sk.prestige ?? 0}):
         ${sk.points?.prestigeBonus ? `+${sk.points.prestigeBonus} bonus point${sk.points.prestigeBonus > 1 ? 's' : ''}` : `no bonus points yet (1 per ${sk.prestigePerPoint || 10} prestige)`}
@@ -16669,8 +16698,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         if (![mus, cun, spd].every((n) => Number.isInteger(n) && n >= min)) { note.textContent = `each stat must be a whole number ≥ ${min}`; return; }
         if (mus + cun + spd !== tot) { note.textContent = `the total has to stay ${tot} — yours adds to ${mus + cun + spd}`; return; }
         note.textContent = '';
-        if (currency === 'cash') await act('POST', '/v1/respec', { muscle: mus, cunning: cun, speed: spd, currency: 'cash' });
-        else await act('POST', '/v1/respec', { muscle: mus, cunning: cun, speed: spd });
+        const respecConfirm = { title: 'Rebuild your stats?', body: 'Reallocates your core Muscle, Cunning, and Speed for a fee and starts the respec cooldown.', yes: 'Rebuild stats', no: 'Keep stats', danger: true };
+        if (currency === 'cash') await act('POST', '/v1/respec', { muscle: mus, cunning: cun, speed: spd, currency: 'cash' }, { confirm: respecConfirm });
+        else await act('POST', '/v1/respec', { muscle: mus, cunning: cun, speed: spd }, { confirm: respecConfirm });
       };
       const rg = t.querySelector('#respec-go'); if (rg) rg.onclick = () => runRespec('omr');
       const rcg = t.querySelector('#respec-cash-go'); if (rcg) rcg.onclick = () => runRespec('cash'); }
@@ -16692,11 +16722,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-learn]').forEach((btn) => btn.onclick = () =>
       act('POST', `/v1/skills/${btn.dataset.learn}`, {}).then(() => renderLife()));
     t.querySelectorAll('[data-respec1]').forEach((btn) => btn.onclick = () =>
-      act('POST', `/v1/skills/respec/${btn.dataset.respec1}`, {}).then(() => renderLife()));
+      act('POST', `/v1/skills/respec/${btn.dataset.respec1}`, {}, { confirm: { title: 'Respec this branch?', body: 'Clears and refunds every point spent in this skill branch for a fee.', yes: 'Respec branch', no: 'Keep branch', danger: true } }).then(() => renderLife()));
     t.querySelectorAll('[data-respec1cash]').forEach((btn) => btn.onclick = () =>
-      act('POST', `/v1/skills/respec/${btn.dataset.respec1cash}`, { currency: 'cash' }).then(() => renderLife()));
+      act('POST', `/v1/skills/respec/${btn.dataset.respec1cash}`, { currency: 'cash' }, { confirm: { title: 'Respec this branch for cash?', body: 'Clears and refunds every point spent in this skill branch for cash.', yes: 'Respec branch', no: 'Keep branch', danger: true } }).then(() => renderLife()));
     { const src2 = t.querySelector('#skills-respec-cash'); if (src2) src2.onclick = () =>
-      act('POST', '/v1/skills/respec', { currency: 'cash' }).then(() => renderLife()); }
+      act('POST', '/v1/skills/respec', { currency: 'cash' }, { confirm: { title: 'Respec your skill build for cash?', body: 'Spends cash to wipe and refund every allocated skill point.', yes: 'Respec', no: 'Keep build', danger: true } }).then(() => renderLife()); }
     t.querySelectorAll('[data-active]').forEach((btn) => btn.onclick = () =>
       act('POST', `/v1/skills/active/${btn.dataset.active}`, {}).then(() => renderLife()));
     for (const [attr, path] of [['uwgift', 'gift'], ['uwpenance', 'penance'], ['uwfavor', 'favor'], ['uwerrand', 'errand']])
@@ -16709,7 +16739,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     {
       const sg = t.querySelector('#uw-sellgun-go'), sel = t.querySelector('#uw-sellgun');
       if (sg && sel) sg.onclick = () =>
-        act('POST', `/v1/underworld/gun/${sel.value}/sell`, {}).then(() => renderLife());
+        act('POST', `/v1/underworld/gun/${sel.value}/sell`, {}, { confirm: { title: 'Sell this firearm?', body: 'The weapon leaves your armory permanently for buyback cash.', yes: 'Sell gun', no: 'Keep gun', danger: true } }).then(() => renderLife());
     }
     // the Alliance (marriage + consigliere) — populate the pickers from the streets roster
     {
@@ -16898,13 +16928,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const [m, p] = d.split(' ');
     let body = m === 'GET' ? undefined : {};
     if (btn.dataset.body) { try { body = JSON.parse(btn.dataset.body); } catch { /* keep {} */ } }
+    let confirm;
     if (btn.dataset.confirm) {
-      const [first, ...rest] = btn.dataset.confirm.split('|');
-      const title = rest.length ? first : 'Confirm action';
-      const detail = rest.length ? rest.join('|') : first;
-      if (!await ask(title, detail, { yes: btn.dataset.confirmYes || 'do it', danger: true })) return;
+      const parts = btn.dataset.confirm.split('|');
+      const title = parts.length >= 2 ? parts[0] : 'Confirm action';
+      const detail = parts.length >= 2 ? parts[1] : parts[0];
+      const yes = parts.length >= 3 && parts[2] ? parts[2] : (btn.dataset.confirmYes || 'do it');
+      confirm = { title, body: detail, yes, danger: true };
     }
-    act(m, p, body);
+    act(m, p, body, confirm ? { confirm } : undefined);
   });
 
   // ── the wire (websocket feed) — HUMAN lines only, color-coded by what happened.
@@ -16991,6 +17023,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       // THE AHA MOMENT — the scripted first rival
       first_blood: () => `🩸 ${d.rival || 'somebody'} put word out that you're nobody — settle it in Wet Work`,
       first_blood_settled: () => `🩸 you settled the score with ${d.rival || 'them'} — you've made your bones${d.cash ? ` (+$${fmt(d.cash)})` : ''}`,
+      callback: () => `📞 ${d.beat || 'An old thread came back around.'}${d.from ? ` — ${d.from} is on the line` : d.districtName ? ` — inside tip on ${d.districtName}` : ''}`,
+      secret_combo: () => `🗝 Secret unlocked: ${d.title || 'City Secret'} — ${d.beat || 'word spread fast.'}`,
       ref: () => d.made
         ? `you got established — your recruiter's cut cleared${d.amt ? `, and $${fmt(d.amt)} landed for you` : ''}${d.bringOne ? ' · you two run the same crew — the Bring One bonus paid out' : ''}`
         : `${d.from} you brought in got established — $${fmt(d.amt)}${d.bringOne ? ' · your crewmate — the Bring One bonus paid out' : ''}${d.recruits ? ` (${d.recruits} recruits)` : ''}`,

@@ -41,6 +41,7 @@ export const CLIENT_ASSETS = [
   'ux-feedback.js',
   'ux-workspace.js',
   'ux-crime-minigame.js',
+  'ux-flavor.js',
 ];
 
 export async function buildClientAssets({ write = true } = {}) {

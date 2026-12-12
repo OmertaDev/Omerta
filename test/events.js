@@ -5,6 +5,7 @@
 // test: the open events surface with a clock (or progress), a settled/absent event does NOT, and the
 // whole aggregator moves no value.
 import assert from 'node:assert';
+process.env.STANDING_CACHE_MS = '0';
 import { buildServer } from './server-fixture.js';
 
 const app = await buildServer();
@@ -67,6 +68,32 @@ assert.ok(pk.subtitle.includes('50,000'), 'a pool is surfaced so a player sees w
   const dk = daily.map((x) => x.kind);
   assert.deepEqual(dk, ['numbers', 'track', 'fight'], 'the numbers, the track, and the weekly fight are always on');
   assert.equal(daily.every((x) => x.tab === 'den'), true, 'every daily draw jumps to the Den');
+}
+
+// ════════════ E4 — "Tonight in the City" Daily Paper ════════════
+{
+  const beforePaper = await txCount();
+  const { body: { token } } = await call('POST', '/v1/auth/guest');
+  await call('POST', '/v1/character', { token, body: { name: 'Silicon Don' } });
+  const me = (await call('GET', '/v1/me', { token })).body.character;
+  const chRow = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [me.id])).rows[0];
+  await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [chRow.account_id]);
+  await pool.query(
+    "INSERT INTO gangs (id, name, tag, npc_flag) VALUES ('gang-ai-1', 'Silicon Syndicate', 'SIL', false) ON CONFLICT DO NOTHING",
+  );
+  await pool.query("INSERT INTO gang_members (gang_id, character_id, role) VALUES ('gang-ai-1', $1, 'boss') ON CONFLICT DO NOTHING", [me.id]);
+  await pool.query("UPDATE districts SET holder_gang='gang-ai-1', seized_at=now() WHERE id='docks'");
+
+  const evBody = (await call('GET', '/v1/events')).body;
+  assert.ok(evBody.paper && typeof evBody.paper === 'object', 'GET /v1/events exposes paper');
+  assert.ok(Array.isArray(evBody.paper.sections), 'paper has sections array');
+  const machines = evBody.paper.sections.find((s) => s.id === 'machines');
+  assert.ok(machines && machines.items.length >= 1, 'paper includes The Machines section for AI family activity');
+  assert.ok(
+    machines.items.some((it) => it.headline.includes('Silicon Syndicate') && it.headline.includes('[AI]')),
+    `paper names the AI family with [AI] tag (got: ${JSON.stringify(machines.items)})`,
+  );
+  assert.equal(await txCount(), beforePaper, 'reading paper writes zero ledger rows');
 }
 
 // ════════════ §10.4 — the aggregator moves no value ════════════

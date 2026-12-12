@@ -3,6 +3,7 @@ import type { DomainValue, PoolClientLike, Queryable } from './types.ts';
 import crypto from 'node:crypto';
 import { HEIST_PLAN_TTL_MS, districtName, heistJobOf, megaMonumentAt } from './rules.ts';
 import { primeTimeSummary } from './primetime.ts';   // events.js → primetime.js → game.js is acyclic (game.js imports neither)
+import { cityPaperBoard } from './arena.ts';
 
 const secsTo = (ts: DomainValue) => Math.max(0, Math.floor((new Date(ts).getTime() - Date.now()) / 1000));
 
@@ -129,5 +130,6 @@ export async function cityEventBoard(client: Queryable) {
     };
   });
 
-  return { events, daily, primetime: pt, marqueeClock };
+  const paper = await cityPaperBoard(client).catch(() => null);
+  return { events, daily, primetime: pt, marqueeClock, paper };
 }

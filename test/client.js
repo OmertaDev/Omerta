@@ -4659,6 +4659,39 @@ function sweepSaidClasses() {
     `describe() stacked an article on a name that already had one for ${url} — the catalog entry ` +
     `already begins with "The": ${JSON.stringify(line)}`);
 }
+// E5 — Destructive action confirms in act() + client call sites.
+{
+  const actStart = html.indexOf('  async function act('), actEnd = html.indexOf('  const wallets = new Map();', actStart);
+  assert(actStart >= 0 && actEnd > actStart);
+  const cancelled = await vm.runInNewContext(`(async () => {
+    let acting = false, crimeMinigamePending = false, activatedControl = null, apiCalled = false;
+    let askArgs = null;
+    const ask = async (title, body, opts) => { askArgs = { title, body, opts }; return false; };
+    const api = async () => { apiCalled = true; return { code: 200, body: { ok: true } }; };
+    const toast = () => {};
+    ${html.slice(actStart, actEnd)}
+    const res = await act('POST', '/v1/gangs/leave', {}, { confirm: { title: 'Leave?', body: 'Seat lost.', yes: 'Leave', danger: true } });
+    return { res, apiCalled, askArgs };
+  })()`);
+  assert.equal(cancelled.apiCalled, false, 'declined confirm must not dispatch API request');
+  assert.equal(cancelled.res.code, 0, 'declined confirm returns code 0');
+  assert.equal(cancelled.res.body.cancelled, true, 'declined confirm returns cancelled: true');
+  assert.equal(cancelled.res.ignored, true, 'declined confirm returns ignored: true');
+  assert.equal(cancelled.askArgs.title, 'Leave?', 'act() forwards confirm title to ask()');
+
+  // Verify destructive client actions carry confirm / data-confirm
+  assert.match(html, /data-do="POST \/v1\/gangs\/leave"[^>]*data-confirm=/, 'leaving a family requires confirm');
+  assert.match(html, /data-do="POST \/v1\/convoy\/cancel"[^>]*data-confirm=/, 'cancelling a convoy requires confirm');
+  assert.match(html, /data-do="POST \/v1\/path"[^>]*data-confirm=/, 'swearing/switching path requires confirm');
+  assert.match(html, /data-do="POST \/v1\/skills\/respec"[^>]*data-confirm=/, 'skill respec requires confirm');
+  assert.match(html, /DELETE', `\/v1\/soldiers\/\$\{b\.dataset\.solddismiss\}`[^;]*confirm:/, 'dismissing a soldier requires confirm');
+  assert.match(html, /#prof-will-clear'\)[^\n]*DELETE', '\/v1\/syndicate\/will'[^\n]*confirm:/, 'clearing will requires confirm');
+  assert.match(html, /\/v1\/garage\/\$\{id\}\/\$\{what\}`[^\n]*confirm/, 'car melt/fence/salvage passes confirm through act()');
+  assert.match(html, /DELETE', `\/v1\/business\/\$\{id\}`[^;]*confirm:/, 'closing a business passes confirm through act()');
+  assert.match(html, /POST', '\/v1\/respec'[^;]*confirm:/, 'stat respec passes confirm through act()');
+  console.log('  ✓ E5: act() honors options.confirm and destructive actions require confirmation');
+}
+
 sweepSaidClasses();
 
 // THE PRICE IS A TERM. Six Wire actions burn $OMR and five of them named nothing, so a player pressed
@@ -9914,4 +9947,37 @@ console.log(`✅ client wiring test passed — across the console AND /admin: of
 // by five thousand lines — the main ACTIONS drive near the top, and the wave blocks that run on their
 // own tokens down here — and only the first half was ever swept for these three classes. A line
 // recorded but never looked at is the vacuity shape in its quietest form: the summary line counts it.
+// E5 — Destructive action confirms in act() + client call sites.
+{
+  const actStart = html.indexOf('  async function act('), actEnd = html.indexOf('  const wallets = new Map();', actStart);
+  assert(actStart >= 0 && actEnd > actStart);
+  const cancelled = await vm.runInNewContext(`(async () => {
+    let acting = false, crimeMinigamePending = false, activatedControl = null, apiCalled = false;
+    let askArgs = null;
+    const ask = async (title, body, opts) => { askArgs = { title, body, opts }; return false; };
+    const api = async () => { apiCalled = true; return { code: 200, body: { ok: true } }; };
+    const toast = () => {};
+    ${html.slice(actStart, actEnd)}
+    const res = await act('POST', '/v1/gangs/leave', {}, { confirm: { title: 'Leave?', body: 'Seat lost.', yes: 'Leave', danger: true } });
+    return { res, apiCalled, askArgs };
+  })()`);
+  assert.equal(cancelled.apiCalled, false, 'declined confirm must not dispatch API request');
+  assert.equal(cancelled.res.code, 0, 'declined confirm returns code 0');
+  assert.equal(cancelled.res.body.cancelled, true, 'declined confirm returns cancelled: true');
+  assert.equal(cancelled.res.ignored, true, 'declined confirm returns ignored: true');
+  assert.equal(cancelled.askArgs.title, 'Leave?', 'act() forwards confirm title to ask()');
+
+  // Verify destructive client actions carry confirm / data-confirm
+  assert.match(html, /data-do="POST \/v1\/gangs\/leave"[^>]*data-confirm=/, 'leaving a family requires confirm');
+  assert.match(html, /data-do="POST \/v1\/convoy\/cancel"[^>]*data-confirm=/, 'cancelling a convoy requires confirm');
+  assert.match(html, /data-do="POST \/v1\/path"[^>]*data-confirm=/, 'swearing/switching path requires confirm');
+  assert.match(html, /data-do="POST \/v1\/skills\/respec"[^>]*data-confirm=/, 'skill respec requires confirm');
+  assert.match(html, /DELETE', `\/v1\/soldiers\/\$\{b\.dataset\.solddismiss\}`[^;]*confirm:/, 'dismissing a soldier requires confirm');
+  assert.match(html, /#prof-will-clear'\)[^\n]*DELETE', '\/v1\/syndicate\/will'[^\n]*confirm:/, 'clearing will requires confirm');
+  assert.match(html, /\/v1\/garage\/\$\{id\}\/\$\{what\}`[^\n]*confirm/, 'car melt/fence/salvage passes confirm through act()');
+  assert.match(html, /DELETE', `\/v1\/business\/\$\{id\}`[^;]*confirm:/, 'closing a business passes confirm through act()');
+  assert.match(html, /POST', '\/v1\/respec'[^;]*confirm:/, 'stat respec passes confirm through act()');
+  console.log('  ✓ E5: act() honors options.confirm and destructive actions require confirmation');
+}
+
 sweepSaidClasses();
