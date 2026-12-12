@@ -186,6 +186,7 @@ assert.equal((await call('POST', `/v1/loans/${offer.body.id}/repay`, { token: bo
 const contractor = await mk('Engage Contractor');
 const mark = await mk('Engage Mark');
 await pool.query('UPDATE characters SET cash=100000 WHERE id=$1', [contractor.id]);
+await pool.query('UPDATE characters SET respect=160 WHERE id=$1', [mark.id]);
 assert.equal((await call('POST', `/v1/streets/${mark.id}/bounty`, { token: contractor.token,
   body: { amount: 1000, kind: 'hospitalize' } })).code, 200, 'a player posts a personal contract');
 

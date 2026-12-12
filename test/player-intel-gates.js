@@ -141,6 +141,7 @@ try {
   assert.equal(await readPlayerIntel(pool, noteRecipient.account_id, noteSender.id), null,
     'the note really failed while the message remained delivered');
 
+  await pool.query('UPDATE characters SET respect=160 WHERE id=$1', [mark.id]);
   await pool.query("UPDATE characters SET gun='orchestra', ammo=500, energy=200, jail_until=NULL, hosp_until=NULL, shoot_cd_until=NULL WHERE id=$1", [watcher.id]);
   assert.equal((await call('POST', `/v1/streets/${mark.id}/search`, watcher)).code, 200);
   await pool.query('UPDATE searches SET started_at=$1 WHERE hunter=$2',

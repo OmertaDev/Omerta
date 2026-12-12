@@ -119,6 +119,7 @@ const addsNoDrift = async (name, action, label) => {
   const escrowDrift = async () => (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'bounty escrow').drift;
   const P = await mk('Contractor P'); const T = await mk('Mark T');
   await seedCh(P.id, 'cash = 50000');
+  await seedCh(T.id, 'respect = 160');
   const d0 = await escrowDrift();
   // post → escrow grows, drift unchanged (a ledgered move into the bucket)
   assert.equal((await call('POST', `/v1/streets/${T.id}/bounty`, { token: P.token, body: { amount: 3000, kind: 'kill' } })).code, 200, 'contract posted');

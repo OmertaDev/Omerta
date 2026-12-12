@@ -224,6 +224,7 @@ assert.equal(r.body.error, 'directed_min', 'a non-rat directed contract still ta
 const capo = await mk('Capo Carl');
 const loyalist = await mk('Loyal Lou');
 await seedCh(capo.id, 'respect=5000, cash=100000, jail_until=NULL');
+await seedCh(loyalist.id, 'respect=160');
 await seedCh(rat.id, 'jail_until=NULL');
 const gid = (await call('POST', '/v1/gangs', { token: capo.token, body: { name: 'The Carls', tag: 'CARL' } })).body.gangId;
 assert.equal((await call('POST', `/v1/gangs/${gid}/join`, { token: rat.token })).code, 200, 'the rat is in the family');

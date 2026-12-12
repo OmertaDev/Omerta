@@ -122,7 +122,7 @@ const ex = await mk('Executioner Eve');
 await seedCh(ex.id, "cash=500000, respect=5760, loc='docks'");
 for (const s of ['bruiser', 'doctors_friend', 'executioner'])
   assert.equal((await call('POST', `/v1/skills/${s}`, { token: ex.token })).code, 200, `${s} learned`);
-await seedCh(rob.id, "loc='docks'");
+await seedCh(rob.id, "respect=160, loc='docks'");
 await recordPlayerIntel(pool,
   (await pool.query('SELECT account_id FROM characters WHERE id=$1', [ex.id])).rows[0].account_id,
   (await pool.query('SELECT id, account_id, name, is_npc FROM characters WHERE id=$1', [rob.id])).rows[0],

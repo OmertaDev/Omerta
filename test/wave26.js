@@ -98,7 +98,11 @@ async function whack(killer, victim, { rounds = 4000 } = {}) {
   await grantAmmo(curKiller.id, rounds + 500);
   await pool.query('DELETE FROM searches WHERE hunter=$1', [curKiller.id]);
   await pool.query("INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,now() - interval '5 hours')", [curKiller.id, curVictim.id]);
+  await pool.query('UPDATE characters SET respect=GREATEST(respect, 160) WHERE id=$1', [curVictim.id]);
+  const prevBleed = process.env.BLEED_OUT_MS;
+  process.env.BLEED_OUT_MS = '0';
   const res = await req('POST', `/v1/streets/${curVictim.id}/fire`, killer.token, { rounds });
+  if (prevBleed === undefined) delete process.env.BLEED_OUT_MS; else process.env.BLEED_OUT_MS = prevBleed;
   assert.equal(res.status, 200, `fire failed: ${JSON.stringify(res.json)}`);
   assert.equal(res.json.kill, true, `expected kill: ${JSON.stringify(res.json)}`);
   return res.json;

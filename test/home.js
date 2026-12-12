@@ -91,6 +91,10 @@ const me = (await call('GET', '/v1/me', { token })).body.character;
       if (Math.abs(a - b) > CLOCK_TOL_S) out.push(`${path}: a clock drifted ${Math.abs(a - b)}s (${a} vs ${b})`);
       return;
     }
+    if (typeof a === 'string' && typeof b === 'string' && leaf === 'generatedAt') {
+      const da = Date.parse(a), db = Date.parse(b);
+      if (Number.isFinite(da) && Number.isFinite(db) && Math.abs(da - db) <= CLOCK_TOL_S * 1000) return;
+    }
     if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
       for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) compare(a[k], b[k], `${path}.${k}`, out);
       return;

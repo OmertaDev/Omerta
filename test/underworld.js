@@ -121,6 +121,7 @@ assert.equal(await ledgerOf(ted.id, 'npchit:hire'), -legCost, 'the discounted fe
 assert.equal((await standingOf(ted.token, 'fixer')).standing, 29, 'arranged work is business (+4)');
 await seedNpc(ted.id, 'fixer', 60);
 const tedCash = (await meOf(ted.token)).cash;
+await seedCh(rob.id, 'respect=160');
 r = await call('POST', `/v1/streets/${rob.id}/bounty`, { token: ted.token, body: { amount: 500, kind: 'kill' } });
 assert.equal(r.code, 200, 'contract posted');
 assert.equal((await meOf(ted.token)).cash, tedCash - 505, 'T2 pays amount + street tax only — the post fee is waived');
@@ -205,6 +206,7 @@ await seedNpc(mia.id, 'madame', 90);
 r = await call('GET', '/v1/underworld', { token: mia.token });
 assert.deepEqual(r.body.whispers, { asking: 0 }, 'T3: pillow talk — quiet streets read zero');
 const hank = await mk('Hunter Hank');
+await seedCh(mia.id, 'respect=160');
 await know(hank, mia);
 assert.equal((await call('POST', `/v1/streets/${mia.id}/search`, { token: hank.token })).code, 200, 'a hunter starts asking around');
 r = await call('GET', '/v1/underworld', { token: mia.token });

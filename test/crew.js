@@ -219,6 +219,7 @@ assert.equal(db.target && db.target.name, 'Fresh Meat', 'the whole crew sees the
 assert.equal(db.target.kind, 'kill', 'and the kind of hit');
 assert.equal(typeof db.target.pot, 'number', 'with the standing pot on their head');
 // the crew CHIPS IN via the EXISTING contract board (postBounty) — the audited escrow, not a new one
+await seed(db.target.characterId, 'respect=160');
 assert.equal((await call('POST', `/v1/streets/${db.target.characterId}/bounty`, { token: tony.token, body: { amount: 6000, kind: 'kill' } })).code, 200,
   'a crewmate funds the standing contract');
 assert(Number((await call('GET', '/v1/crew', { token: tony.token })).body.crew.target.pot) >= 6000, 'the pot on the mark grows');

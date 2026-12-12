@@ -290,8 +290,11 @@ try {
   await req('POST', '/v1/armory/gun/undertaker/equip', rival.token, {});
   await pool.query("INSERT INTO searches (hunter, target, started_at) VALUES ($1,$2,now() - interval '4 hours') ON CONFLICT (hunter) DO UPDATE SET target=$2, started_at=now() - interval '4 hours'",
     [rival.character.id, rookie.character.id]);
-  await pool.query('UPDATE characters SET health=10 WHERE id=$1', [rookie.character.id]);
+  await pool.query('UPDATE characters SET health=10, respect=GREATEST(respect, 160) WHERE id=$1', [rookie.character.id]);
+  const prevBleed = process.env.BLEED_OUT_MS;
+  process.env.BLEED_OUT_MS = '0';
   const killRes = await req('POST', `/v1/streets/${rookie.character.id}/fire`, rival.token, { rounds: 12000 });
+  if (prevBleed === undefined) delete process.env.BLEED_OUT_MS; else process.env.BLEED_OUT_MS = prevBleed;
   assert.equal(killRes.status, 200, JSON.stringify(killRes.json));
   assert.equal(killRes.json.kill, true, `Rookie killed cleanly to trigger estate succession: ${JSON.stringify(killRes.json)}`);
 
