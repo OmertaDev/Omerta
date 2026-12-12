@@ -48,10 +48,10 @@ const APPROACH_SPECS = Object.freeze([
   { approach: 'loud', oddsBonus: -0.10, jailMult: 1.45 },
 ]);
 
-function crimeEstimate(crime: DomainValue, stats: { muscle: number; cunning: number; speed: number }, lvl: number) {
+function crimeEstimate(crime: DomainValue, stats: { muscle: number; cunning: number; speed: number }, lvl: number, favorBonus = 0) {
   const statVal = Number(stats[crime.stat as keyof typeof stats] ?? stats.cunning ?? 5);
   const crimeBase = Number(crime.base ?? 0.48);
-  const baseProb = Math.max(0.15, Math.min(0.95, crimeBase + (statVal - Number(crime.req || crime.lvl || 1)) * 0.015 + Math.max(0, lvl - Number(crime.lvl || 1)) * 0.01));
+  const baseProb = Math.max(0.15, Math.min(0.95, crimeBase + (statVal - Number(crime.req || crime.lvl || 1)) * 0.015 + Math.max(0, lvl - Number(crime.lvl || 1)) * 0.01 + favorBonus));
   const baseJail = Math.max(30, Number(crime.jail || 2) * 60);
   return APPROACH_SPECS.map((a) => ({
     approach: a.approach,
@@ -142,13 +142,20 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
   const jobs = CRIMES
     .filter((c: DomainValue) => Number(c.lvl || 1) <= Math.max(10, lvl + 5))
     .slice(0, 8)
-    .map((c: DomainValue) => ({
-      id: c.id,
-      name: c.name,
-      level: Number(c.lvl || 1),
-      actual: crimeEstimate(c, actualStats, lvl),
-      proposed: crimeEstimate(c, proposedStats, lvl),
-    }));
+    .map((c: DomainValue) => {
+      const fBonus = Number(h?.owned?.tactical?.favorJobsLeft || 0) > 0
+        && (h?.owned?.tactical?.favorMaxLvl == null || Number(c.lvl || 1) <= Number(h.owned.tactical.favorMaxLvl))
+        ? Number(h?.owned?.tactical?.favorBonus || 0) : 0;
+      return {
+        id: c.id,
+        name: c.name,
+        stat: c.stat,
+        level: Number(c.lvl || 1),
+        actual: crimeEstimate(c, actualStats, lvl, fBonus),
+        proposed: crimeEstimate(c, proposedStats, lvl, fBonus),
+        ...(fBonus > 0 ? { fixerFavorBonus: fBonus } : {}),
+      };
+    });
 
   return {
     tactics: {

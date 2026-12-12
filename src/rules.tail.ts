@@ -268,6 +268,47 @@ export const familyTaskOf=(wk=weekOf())=>FAMILY_TASKS[((wk%FAMILY_TASKS.length)+
 export const gunsValue=(ids: DomainValue=[])=>ids.reduce((a: DomainValue,id: DomainValue)=>a+(GUNS.find((g: DomainValue)=>g.id===id)?.cash||0),0);
 export const racketsValue=(ids: DomainValue=[])=>ids.reduce((a: DomainValue,id: DomainValue)=>a+(RACKETS.find((r: DomainValue)=>r.id===id)?.cost||0),0);
 export const dailyJobsOf=(day=dayOf())=>[0,1,2].map((i: DomainValue)=>DAILY_POOL[(day+i*2)%DAILY_POOL.length]);
+export function dailyJobsFor(
+  day = dayOf(),
+  { lvl = 1, gangId = null, hasLab = false, accountId = '' }: DomainValue = {},
+) {
+  const level = Math.max(1, Number(lvl) || 1);
+  const eligible = DAILY_POOL.filter((j: DomainValue) => {
+    if (j.pool === false) return false;
+    if (level < Number(j.minLvl || 1)) return false;
+    if (j.needs === 'gang' && !gangId) return false;
+    if (j.needs === 'lab' && !hasLab) return false;
+    return true;
+  });
+  const picked: DomainValue[] = [];
+  const usedKinds = new Set<string>();
+  const usedIds = new Set<string>();
+  for (const tier of ['easy', 'medium', 'stretch']) {
+    const tierPool = eligible.filter((j: DomainValue) => j.tier === tier && !usedIds.has(j.id));
+    const distinctKind = tierPool.filter((j: DomainValue) => !usedKinds.has(j.k));
+    const candidates = distinctKind.length ? distinctKind : (tierPool.length ? tierPool : eligible.filter((j: DomainValue) => !usedIds.has(j.id)));
+    if (!candidates.length) continue;
+    const h = hash01(`daily:${day}:${tier}:${accountId || ''}:${MARKET_SEED}`);
+    const idx = Math.floor(h * candidates.length) % candidates.length;
+    const job = candidates[idx];
+    picked.push(job);
+    usedIds.add(job.id);
+    usedKinds.add(job.k);
+  }
+  return picked.length === 3 ? picked : dailyJobsOf(day);
+}
+export function resolveDailyBoard(boardRaw: DomainValue, day = dayOf(), ctx: DomainValue = {}) {
+  if (boardRaw) {
+    try {
+      const ids = Array.isArray(boardRaw) ? boardRaw : JSON.parse(String(boardRaw));
+      if (Array.isArray(ids) && ids.length > 0) {
+        const jobs = ids.map((id: DomainValue) => DAILY_POOL.find((j: DomainValue) => j.id === id)).filter(Boolean);
+        if (jobs.length === ids.length) return jobs;
+      }
+    } catch { /* fall through */ }
+  }
+  return dailyJobsFor(day, ctx);
+}
 export const DAILY_GUIDANCE: DomainValue = Object.freeze({
   crime:   { how: 'Pull jobs right here on the Streets — only CLEAN (successful) ones count.', tab: 'streets' },
   gta:     { how: 'Boost a car in The Garage.', tab: 'garage' },
@@ -287,8 +328,14 @@ export const DAILY_GUIDANCE: DomainValue = Object.freeze({
 export const dailyGuidanceFor = (job: DomainValue) => DAILY_GUIDANCE[job?.k] || null;
 export const dailyBlockedFor = (job: DomainValue, { gangId }: DomainValue = {}) =>
   (job?.k === 'tribute' && !gangId) ? 'you need a family to pay tribute' : null;
-export const dailyLiveFor = (claimedIds: DomainValue = [], ctx: DomainValue = {}, day = dayOf()) =>
-  dailyJobsOf(day).filter((j: DomainValue) => !claimedIds.includes(j.id) && !dailyBlockedFor(j, ctx));
+export const dailyLiveFor = (claimedIds: DomainValue = [], ctx: DomainValue = {}, day = dayOf(), boardJobs?: DomainValue[]) => {
+  const jobs = Array.isArray(boardJobs) && boardJobs.length
+    ? boardJobs
+    : (ctx && ('board' in ctx || 'lvl' in ctx || 'hasLab' in ctx || 'accountId' in ctx)
+      ? resolveDailyBoard(ctx.board, day, ctx)
+      : dailyJobsOf(day));
+  return jobs.filter((j: DomainValue) => !claimedIds.includes(j.id) && !dailyBlockedFor(j, ctx));
+};
 export function referralXpBonus(recruitLevels: DomainValue = []) {
   const { STEP_LEVELS, PER_STEP, MAX_BONUS } = M4.REF_XP;
   let bonus = 0;
@@ -3529,6 +3576,7 @@ export const mentorRankOf = (n: DomainValue) => MENTOR.RANKS.reduce((a: DomainVa
 export const STREAK = {
   REWARDS: [500, 800, 1200, 1700, 2300, 3000, 4000],
   MAX_DAY: 7,   // the reward caps at REWARDS[MAX_DAY-1]; the streak COUNT still climbs (for the legend)
+  FREEZE_MAX: 2, // earned at the day-7 milestone; preserves a 1-day miss (lastDay === today - 2)
   RANKS: [ // by streak_best (lifetime longest run) — pure status, survives death
     { at: 0, name: 'Drifter' }, { at: 3, name: 'A Regular' }, { at: 7, name: 'A Face' },
     { at: 14, name: 'A Fixture' }, { at: 30, name: 'The Neighborhood' }, { at: 90, name: 'A Made Institution' },
@@ -4087,4 +4135,47 @@ export function matchSecretCombo(trigger: string, ctx: { district?: string; phas
     return combo;
   }
   return null;
+}
+
+// ── PACING SYSTEMS (Track B: B2–B5) ────────────────────────────────────────────────────────────
+export const CRIME_FAVOR = { JOBS: 2, BONUS: 0.08 };
+
+export const RANK_LAP = { MS: 15 * 60 * 1000, CASH_MULT: 1.5 };
+
+export const HOT_CRIME = { CASH_MULT: 2 };
+export function hotCrimeOf(day = dayOf(), lvl = 1) {
+  const level = Math.max(1, Number(lvl) || 1);
+  const rIdx = rankIdxOf(level);
+  const bandMax = rIdx > 0 ? RANKS[rIdx].lvl - 1 : level;
+  const pool = CRIMES.filter((c: DomainValue) => c.lvl <= bandMax);
+  if (!pool.length) return null;
+  const idx = Math.floor(hash01(`hotcrime:${day}:${rIdx}:${MARKET_SEED}`) * pool.length) % pool.length;
+  return pool[idx];
+}
+
+export const REST = {
+  MIN_IDLE_MS: 2 * 3600 * 1000,
+  RATE_PER_HR: 15,
+  CAP_BASE: 150,
+  CAP_PER_LVL: 10,
+};
+export const restedCapOf = (lvl: DomainValue = 1) =>
+  REST.CAP_BASE + Math.max(1, Number(lvl) || 1) * REST.CAP_PER_LVL;
+export function restedPreviewOf(ch: DomainValue, acct: DomainValue = {}, lvl = levelOf(Number(ch?.respect || 0)), nowMs = Date.now()) {
+  if (acct?.agent_flag) return 0;
+  const cap = restedCapOf(lvl);
+  let pool = Math.min(cap, Math.max(0, Number(ch?.rested_respect || 0)));
+  const restedAtMs = ch?.rested_at ? new Date(ch.rested_at).getTime() : 0;
+  const streetAtMs = ch?.street_action_at ? new Date(ch.street_action_at).getTime() : 0;
+  const lastActiveMs = Math.max(
+    Number.isFinite(restedAtMs) ? restedAtMs : 0,
+    Number.isFinite(streetAtMs) ? streetAtMs : 0,
+  );
+  if (lastActiveMs > 0) {
+    const idleMs = nowMs - lastActiveMs;
+    if (idleMs >= REST.MIN_IDLE_MS) {
+      pool = Math.min(cap, pool + (idleMs / 3600000) * REST.RATE_PER_HR);
+    }
+  }
+  return Math.floor(pool);
 }

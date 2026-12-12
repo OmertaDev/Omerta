@@ -5,7 +5,7 @@ import { soldierFxOf, SOLDIERS, PATH_SWITCH_CD_MS, referralXpBonus, CAPO, capoPe
 import {
   PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, SOCIAL_BOOSTS, PATH_STARTER_KIT,
   FIRST_SESSION_GRACE, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, MARKET, GUNS, socialShareUrl, SOCIAL_LINKS,
-  levelOf, dayOf, dailyJobsOf, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
+  levelOf, dayOf, dailyJobsOf, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
   hash01, hitmanRankOf, honorTierOf, jailed, IDENTITY } from './rules.ts';
 import { verifySocial, verifyPostUp, verifyLegacyPostUp, verifyGrowthTweet, normalizeSocialPostProof,
   normalizeLegacySocialPostProof, requireLinkedXIdentity,
@@ -229,40 +229,63 @@ export async function doMission(ch: CharacterRecord, missionId: DomainValue, cli
     nextMissionSeconds: missionCd > 0 ? Math.ceil(missionCd / 1000) : 0 };
 }
 
-// ── DAILY CONTRACTS (§7.4): 3 drawn by (day + 2i) mod pool — no draw storage ──
+// ── DAILY CONTRACTS (§7.4 + B1): tiered per-player draw (easy/medium/stretch), frozen on first write ──
+async function dailyContextFor(pool: DomainValue, characterId: DomainValue, ch?: CharacterRecord, h?: ActionContext) {
+  let lvl = 1, hasLab = false, accountId: DomainValue = null, gangId: DomainValue = null;
+  if (ch) {
+    lvl = levelOf(Number(ch.respect || 0));
+    hasLab = Boolean(ch.lab);
+    accountId = ch.account_id || h?.accountId || null;
+  } else {
+    const cRow = (await pool.query('SELECT respect, lab, account_id FROM characters WHERE id=$1', [characterId])).rows[0];
+    if (cRow) {
+      lvl = levelOf(Number(cRow.respect || 0));
+      hasLab = Boolean(cRow.lab);
+      accountId = cRow.account_id;
+    }
+  }
+  if (h?.owned && 'gangId' in h.owned) {
+    gangId = h.owned.gangId || null;
+  } else {
+    gangId = (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id || null;
+  }
+  return { lvl, hasLab, accountId, gangId };
+}
+
 export async function getDaily(pool: DomainValue, characterId: DomainValue, day = dayOf()) {
-  const jobs = dailyJobsOf(day);
   const row = (await pool.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2', [characterId, day])).rows[0];
+  const ctx = await dailyContextFor(pool, characterId);
+  const jobs = resolveDailyBoard(row?.board, day, ctx);
   const counters = row ? JSON.parse(row.counters) : {};
   const localClaimed = row ? JSON.parse(row.claimed) : [];
-  const accountId = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [characterId])).rows[0]?.account_id;
-  const accountRows = accountId ? await accountDailyClaimRows(pool, accountId, day, 'daily') : [];
+  const accountRows = ctx.accountId ? await accountDailyClaimRows(pool, ctx.accountId, day, 'daily') : [];
   const claimed = resolvedBoundedClaimIds(jobs.map((job: DomainValue) => job.id), localClaimed, accountRows);
-  const gangId = (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id || null;
-  return { day, jobs: jobs.map((j: DomainValue) => ({ id: j.id, name: j.name, kind: j.k, goal: j.n,
+  return { day, jobs: jobs.map((j: DomainValue) => ({ id: j.id, name: j.name, kind: j.k, goal: j.n, tier: j.tier || 'medium',
     progress: Math.min(counters[j.k] || 0, j.n), claimed: claimed.has(j.id),
-    ...dailyGuidanceFor(j), blocked: dailyBlockedFor(j, { gangId }) })) };
+    ...dailyGuidanceFor(j), blocked: dailyBlockedFor(j, { gangId: ctx.gangId }) })) };
 }
 
 export async function claimDaily(ch: CharacterRecord, jobId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const day = dayOf();
-  const job = dailyJobsOf(day).find((j: DomainValue) => j.id === jobId);
-  if (!job) throw new GameError('bad_job', "That contract isn't on today's board.");
   const row = (await client.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2 FOR UPDATE', [ch.id, day])).rows[0];
+  const ctx = await dailyContextFor(client, ch.id, ch, h);
+  const board = resolveDailyBoard(row?.board, day, ctx);
+  const job = board.find((j: DomainValue) => j.id === jobId);
+  if (!job) throw new GameError('bad_job', "That contract isn't on today's board.");
   const counters = row ? JSON.parse(row.counters) : {};
   const localClaimed = row ? JSON.parse(row.claimed) : [];
-  const boardIds = dailyJobsOf(day).map((daily: DomainValue) => daily.id);
+  const boardIds = board.map((daily: DomainValue) => daily.id);
   for (const paidId of localClaimed)
     await takeBoundedAccountDailyClaim(client, h.accountId, day, 'daily', paidId, boardIds.length);
   const accountRows = await accountDailyClaimRows(client, h.accountId, day, 'daily');
   let claimed = resolvedBoundedClaimIds(boardIds, localClaimed, accountRows);
   if (claimed.has(jobId)) throw new GameError('claimed', 'Already paid out.');
   if ((counters[job.k] || 0) < job.n) throw new GameError('unfinished', "Contract's not finished yet.");
-  if (!await takeBoundedAccountDailyClaim(client, h.accountId, day, 'daily', jobId, dailyJobsOf(day).length))
+  if (!await takeBoundedAccountDailyClaim(client, h.accountId, day, 'daily', jobId, board.length))
     throw new GameError('claimed', 'Already paid out.');
   const rowsAfter = await accountDailyClaimRows(client, h.accountId, day, 'daily');
   claimed = resolvedBoundedClaimIds(boardIds, localClaimed, rowsAfter);
-  const all = rowsAfter.length >= dailyJobsOf(day).length
+  const all = rowsAfter.length >= board.length
     && await takeAccountDailyClaim(client, h.accountId, day, 'daily-envelope', 'all');
   const lvl = levelOf(Number(ch.respect));
   const payout = 200 * lvl + (all ? 500 * lvl : 0);
@@ -281,10 +304,10 @@ export async function claimDaily(ch: CharacterRecord, jobId: DomainValue, client
     }
   }
   const storedClaims = [...new Set([...localClaimed, jobId])];
-  if (row) await client.query('UPDATE daily_progress SET claimed=$3 WHERE character_id=$1 AND day=$2', [ch.id, day, JSON.stringify(storedClaims)]);
-  else await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed) VALUES ($1,$2,$3,$4)', [ch.id, day, '{}', JSON.stringify(storedClaims)]);
+  const boardJson = row?.board || JSON.stringify(boardIds);
+  if (row) await client.query('UPDATE daily_progress SET claimed=$3, board=COALESCE(board, $4) WHERE character_id=$1 AND day=$2', [ch.id, day, JSON.stringify(storedClaims), boardJson]);
+  else await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed, board) VALUES ($1,$2,$3,$4,$5)', [ch.id, day, '{}', JSON.stringify(storedClaims), boardJson]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: `daily:${jobId}` });
-  const board = dailyJobsOf(day);
   const unclaimed = board.filter((j: DomainValue) => !claimed.has(j.id));
   const outOfReach = unclaimed.some((j: DomainValue) => !!dailyBlockedFor(j, { gangId: h.owned.gangId }));
   return { ok: true, payout, rep, all, omrBonus,
@@ -300,14 +323,15 @@ export async function rerollDaily(ch: CharacterRecord, jobId: DomainValue, clien
   const lvl = levelOf(Number(ch.respect));
   if (lvl > 12) throw new GameError('level', 'Rookie daily contract substitution is only available up to level 12.');
   const day = dayOf();
-  const board = dailyJobsOf(day);
+  const row = (await client.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2 FOR UPDATE', [ch.id, day])).rows[0];
+  const ctx = await dailyContextFor(client, ch.id, ch, h);
+  const board = resolveDailyBoard(row?.board, day, ctx);
   const job = board.find((j: DomainValue) => j.id === jobId);
   if (!job) throw new GameError('bad_job', "That contract isn't on today's board.");
   const jobKind = String(job.k || '');
   const jobKey = String(job.id || '');
   if (!HIGH_FRICTION_DAILY_KINDS.has(jobKind) && !/^(cook|deal|jump|tribute)/.test(jobKey))
     throw new GameError('not_swappable', 'Only high-friction contracts (cook, deal, jump, or tribute) can be substituted.');
-  const row = (await client.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2 FOR UPDATE', [ch.id, day])).rows[0];
   const counters = row ? JSON.parse(row.counters) : {};
   const localClaimed = row ? JSON.parse(row.claimed) : [];
   const accountRows = await accountDailyClaimRows(client, ch.account_id, day, 'daily');
@@ -321,10 +345,11 @@ export async function rerollDaily(ch: CharacterRecord, jobId: DomainValue, clien
     throw new GameError('daily_cap', 'You can only substitute one daily contract per day.');
   ch.energy = Number(ch.energy) - 5;
   counters[jobKind] = goal;
+  const boardJson = row?.board || JSON.stringify(board.map((j: DomainValue) => j.id));
   if (row) {
-    await client.query('UPDATE daily_progress SET counters=$3 WHERE character_id=$1 AND day=$2', [ch.id, day, JSON.stringify(counters)]);
+    await client.query('UPDATE daily_progress SET counters=$3, board=COALESCE(board, $4) WHERE character_id=$1 AND day=$2', [ch.id, day, JSON.stringify(counters), boardJson]);
   } else {
-    await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed) VALUES ($1,$2,$3,$4)', [ch.id, day, JSON.stringify(counters), '[]']);
+    await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed, board) VALUES ($1,$2,$3,$4,$5)', [ch.id, day, JSON.stringify(counters), '[]', boardJson]);
   }
   if (h.owned?.work?.dailyCounters) h.owned.work.dailyCounters[jobKind] = goal;
   return { ok: true, op: 'daily_reroll', jobId: job.id, kind: jobKind, goal, progress: goal, energySpent: 5 };

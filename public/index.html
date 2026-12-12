@@ -2011,6 +2011,7 @@
 <script src="/ux-workspace.js?v=20261024-2"></script>
 <script src="/ux-world.js?v=20261112-ui-trim"></script>
 <script src="/ux-feel.js?v=20261025-1"></script>
+<script src="/ux-session.js?v=20261212-1"></script>
 <script src="/ux-tools.js?v=20261112-ui-trim"></script>
 <script src="/ux-identity.js?v=20261025-1"></script>
 <script src="/ux-story.js?v=20261025-1"></script>
@@ -17352,6 +17353,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       target_rescued: () => (d.victim ? `${d.by} pulled ${d.victim} off the pavement before they bled out` : `${d.by} dragged you off the pavement and into the Doc's care`),
       bled_out: () => `${d.victim} bled out — the hit is confirmed`,
       revenge_window: () => `${d.from} punched ${d.gap || 'way'} levels down — you have ${minsTxt(d.windowSeconds || 1800)} of free revenge`,
+      front_cooling: () => `Your ${d.kind || 'front'} goes cold in under 24h — pay upkeep to keep it running`,
+      crew_idle_wages: () => `Your Kitchen crew (${d.crew || 1}) is draining wages with an empty stash`,
       attack: () => `${d.from} jumped you${d.stolen ? ` — took ${$c(d.stolen)}` : ''}${d.cb ? ` and ${d.cb} crates` : ''}`,
       attempt: () => (d.soldier ? `${d.from} came for your life — your guard soldier ${d.soldier} intercepted the shot${d.kia ? ' and fell in the line of duty' : ''}`
         : d.criticalWound ? `${d.from} shot you — CRITICAL WOUND (${d.dmg} dmg, ${minsTxt(d.hospSeconds || 1200)} in hospital)`
@@ -17717,7 +17720,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   if (workspaceUX) uxModules.push(workspaceUX);
   for (const factory of [window.createOmertaFeedback, window.createOmertaProgression, window.createOmertaSocial, window.createOmertaNavigation,
     window.createOmertaInvestigation, window.createOmertaCoordination,
-    window.createOmertaFeel, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {
+    window.createOmertaFeel, window.createOmertaSession, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {
     if (!factory) continue;
     try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; if (factory === window.createOmertaRetroConsole) retroUX = module; }
     catch (error) { console.warn('UI enhancement unavailable', error); }

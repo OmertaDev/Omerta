@@ -702,6 +702,17 @@ const SIGNED = [
   ['MENTOR.WELCOME_RESPECT', 30],
   ['STREAK.REWARDS', [500, 800, 1200, 1700, 2300, 3000, 4000]],
   ['STREAK.MAX_DAY', 7],
+  ['STREAK.FREEZE_MAX', 2],
+  // Track B pacing systems (B2–B5)
+  ['CRIME_FAVOR.JOBS', 2],
+  ['CRIME_FAVOR.BONUS', 0.08],
+  ['RANK_LAP.MS', 900000],
+  ['RANK_LAP.CASH_MULT', 1.5],
+  ['HOT_CRIME.CASH_MULT', 2],
+  ['REST.MIN_IDLE_MS', 7200000],
+  ['REST.RATE_PER_HR', 15],
+  ['REST.CAP_BASE', 150],
+  ['REST.CAP_PER_LVL', 10],
   ['STREAK.RANKS', [{ at: 0, name: 'Drifter' }, { at: 3, name: 'A Regular' }, { at: 7, name: 'A Face' }, { at: 14, name: 'A Fixture' }, { at: 30, name: 'The Neighborhood' }, { at: 90, name: 'A Made Institution' }]],
   // THE MILESTONES — the run-unlock ladder (title + bonus). Whole-array pin (bracket-accessed bonuses
   // are invisible to the reader check, so the PARENT is the pin — the RIVALS whole-map precedent).

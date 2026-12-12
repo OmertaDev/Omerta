@@ -6957,4 +6957,17 @@ Consent-preserving social onboarding and async coordination levers (zero new cas
 - **Level-Gap Penalty & Revenge Window (`M3.LEVEL_GAP_MAX` = 15, `M3.LEVEL_GAP_HEAT` = 15, `M3.REVENGE_WINDOW_MS` = 30m, `M3.REVENGE_WINDOW_MULT` = 1.2):** attacking a non-NPC, non-wanted, non-rat player more than 15 levels below you (outside war, sworn vendetta, or owed revenge) yields `0` respect and `0` hitman rep, adds `+15` heat, logs a `'bully'` rival event, and opens a 30-minute revenge window where the victim bypasses jump cooldown and gets `1.2×` combat strength against the bully.
 - **Free Bleeding-Out Rescue Window (`M3.BLEED_OUT_MS` = 90s):** when a fatal shot bypasses bodyguard, soldier guard, and revive insurance, a target with at least one living ally (family member, crew member, spouse, or active bodyguard, excluding the killer) enters a 90-second bleeding-out state instead of dying instantly. Allies can pull them off the pavement (`POST /v1/streets/:targetId/rescue`) for `HONOR.BODYGUARD_SAVE`; if unrescued at expiry, the kill and estate settle automatically with zero ledger drift. Loners still die immediately.
 
+---
+
+### 2026-12-12 — Track B Pacing Systems (B1–B8)
+
+Retention and session-cadence hooks (all server-authoritative, §10.4 ledger-conserving):
+
+- **B1 Tiered Daily Contracts (`DAILY_POOL` `tier`/`minLvl`/`needs`, `dailyJobsFor`):** draws 1 `easy`, 1 `medium`, and 1 `stretch` contract per player/day passing level, lab, and gang gates (excluding uncompletable solo dice contracts), frozen in `daily_progress.board` on first write. Payouts (`200*lvl`, full envelope `500*lvl`) unchanged.
+- **B2 Fixer's Favor (`CRIME_FAVOR.JOBS` `2`, `CRIME_FAVOR.BONUS` `0.08`):** a crime fail resulting in jail (`jailS > 0`) grants `+8%` success chance (clamped `0.97`) on the next `2` attempts at or below that crime's level, logged in `rng_audit`.
+- **B3 Rank Victory Lap (`RANK_LAP.MS` `900000`, `RANK_LAP.CASH_MULT` `1.5`):** crossing a rank boundary grants a 15-minute victory lap (`characters.rank_lap_until`) giving `1.5×` cash and zero jail on lower-tier crimes (`c.lvl < RANKS[rankIdx].lvl`).
+- **B4 Daily Hot Crime (`HOT_CRIME.CASH_MULT` `2`, `hotCrimeOf`):** one deterministic lower-tier crime per day & rank band pays `2×` cash (reflected in `quoteCrime` and `view`).
+- **B5 Rested Respect Bonus (`REST.MIN_IDLE_MS` `7200000`, `REST.RATE_PER_HR` `15`, `REST.CAP_BASE` `150`, `REST.CAP_PER_LVL` `10`):** human players idle `>= 2h` accrue rested respect at `15/hr` up to `150 + 10*lvl`, spent at `2×` respect (`rep + min(pool, rep)`) on crime wins.
+- **B7 Earned Streak Freeze (`STREAK.FREEZE_MAX` `2`):** crossing the day-7 streak milestone grants `+1` freeze (capped at `2`), preserving a 1-day miss (`lastDay === today - 2`) across both `checkin` and `claimStreak`.
+
 
