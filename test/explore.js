@@ -447,6 +447,7 @@ const expiredFavors = Array.from({ length: 3 }, (_, index) => ({ ...expiredFavor
 const expiredFavorDb = {
   async query(sql) {
     if (/SELECT account_id FROM characters/i.test(sql)) return { rows: [{ account_id: 'acct-me' }] };
+    if (/FROM gang_members/i.test(sql)) return { rows: [] };
     if (/JOIN contacts/i.test(sql)) return { rows: [] };
     if (/FROM favors WHERE poster_character/i.test(sql)) {
       return { rows: /expires_at\s*>\s*now\(\)/i.test(sql) ? [] : expiredFavors };
@@ -469,6 +470,7 @@ const jailedUntil = new Date(Date.now() + 60_000);
 const runnableFavorDb = {
   async query(sql) {
     if (/SELECT account_id FROM characters/i.test(sql)) return { rows: [{ account_id: 'acct-me' }] };
+    if (/FROM gang_members/i.test(sql)) return { rows: [] };
     if (/JOIN contacts/i.test(sql)) return { rows: [{
       id: 'favor-live', poster_character: 'poster', poster_name: 'Poster', poster_loc: 'brick',
       good_id: 'booze', qty: 1, pay: 600, district: 'brick', expires_at: new Date(Date.now() + 60_000),

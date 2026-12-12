@@ -787,7 +787,7 @@ if (artShipped) assert(photoCount >= 100, `the shipped catalog photos are actual
   // A MEETING — any COMPLETED two-party action (a jump, win or lose) — is MUTUAL: both walk away
   // with the other's number (the ONE hook in withTwoCharacters)
   await seedCh(A.id, "energy=200, nerve=60, loc='docks'");
-  await seedCh(B.id, "loc='docks'");
+  await seedCh(B.id, "respect=160, loc='docks'");
   r = await call('POST', `/v1/streets/${B.id}/jump`, { token: A.token, body: {} });
   assert.equal(r.code, 200, 'the jump completes (either outcome is a meeting)');
   r = await call('GET', '/v1/contacts', { token: A.token });
