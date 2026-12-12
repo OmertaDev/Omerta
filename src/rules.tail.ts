@@ -3047,6 +3047,304 @@ export const CAREER = {
   ],
 };
 
+// ═══════════ THE BOOK — nine-chapter progression ledger over existing city facts ═══════════
+const weenieLevel = (kind: string, ref: string) =>
+  Number((kind === 'racket' ? RACKETS.find((r: DomainValue) => r.id === ref) : CRIMES.find((c: DomainValue) => c.id === ref))?.lvl || 0);
+const weenieName = (kind: string, ref: string, fallback: string) =>
+  String((kind === 'racket' ? RACKETS.find((r: DomainValue) => r.id === ref) : CRIMES.find((c: DomainValue) => c.id === ref))?.name || fallback);
+
+export const BOOK: DomainValue = {
+  TAB_GATE_FROM: '2026-12-12T00:00:00Z',
+  WEENIES: [
+    { id: 'floor',       kind: 'racket', ref: 'floor',       name: weenieName('racket', 'floor', 'The Casino Floor'),      lvl: weenieLevel('racket', 'floor'),       tab: 'empire',  tagline: 'Own the house edge.' },
+    { id: 'counting',    kind: 'crime',  ref: 'counting',    name: weenieName('crime', 'counting', "Rival's Counting Room"), lvl: weenieLevel('crime', 'counting'),   tab: 'streets', tagline: 'Hit a syndicate cash room.' },
+    { id: 'commission',  kind: 'racket', ref: 'commission',  name: weenieName('racket', 'commission', 'The Commission Seat'), lvl: weenieLevel('racket', 'commission'), tab: 'family',  tagline: 'Sit at the five-family table.', chair: true },
+    { id: 'grandcasino', kind: 'crime',  ref: 'grandcasino', name: weenieName('crime', 'grandcasino', 'Grand Casino Vault'), lvl: weenieLevel('crime', 'grandcasino'), tab: 'streets', tagline: 'Crack the flagship vault.' },
+    { id: 'depository',  kind: 'crime',  ref: 'depository',  name: weenieName('crime', 'depository', 'Federal Depository'),  lvl: weenieLevel('crime', 'depository'),  tab: 'streets', tagline: 'Empty the city reserve.' },
+  ],
+  CHAPTERS: [
+    {
+      id: 'ch1_street_thug', name: 'Street Thug', lvl: RANKS[0].lvl, nextLvl: RANKS[1].lvl,
+      beat: 'You have a corner, a piece, and a name people remember.',
+      milestones: [
+        { id: 'ch1_first_night', title: 'First Night on the Block', missions: [
+          { id: 'b_first_steps', title: 'Get on the board', tab: 'streets', goals: [
+            { id: 'g_ob_crime', label: 'Pull your first job', kind: 'onboard', ref: 'ob_crime' },
+            { id: 'g_ob_boost', label: 'Boost your first car', kind: 'onboard', ref: 'ob_boost' },
+            { id: 'g_ob_bank', label: 'Open a bank account', kind: 'onboard', ref: 'ob_bank' },
+          ] },
+          { id: 'b_kit_up', title: 'Kit up for the street', tab: 'garage', goals: [
+            { id: 'g_ca_strap', label: 'Buy a gun at the armory', kind: 'career', ref: 'ca_strap' },
+            { id: 'g_ca_wheels', label: 'Keep a car in the garage', kind: 'career', ref: 'ca_wheels' },
+            { id: 'g_ca_regimen', label: 'Train any discipline', kind: 'career', ref: 'ca_regimen' },
+          ] },
+        ] },
+        { id: 'ch1_oath', title: 'The Oath & Early Jobs', missions: [
+          { id: 'b_swear_path', title: 'Swear a Path at level 5', tab: 'streets', goals: [
+            { id: 'g_lvl_5', label: 'Reach Level 5', kind: 'level', at: 5 },
+            { id: 'g_ob_path', label: 'Choose your Path', kind: 'onboard', ref: 'ob_path' },
+            { id: 'g_ca_path', label: 'Declare your Path', kind: 'career', ref: 'ca_path' },
+          ] },
+          { id: 'b_early_jobs', title: 'Run your first contracts', tab: 'streets', goals: [
+            { id: 'g_m1', label: 'Prove Yourself', kind: 'mission', ref: 'm1' },
+            { id: 'g_m10', label: 'The Message', kind: 'mission', ref: 'm10' },
+            { id: 'g_m2', label: 'The Collection Run', kind: 'mission', ref: 'm2' },
+            { id: 'g_m11', label: 'The Witness Problem', kind: 'mission', ref: 'm11' },
+            { id: 'g_m3', label: 'Silence the Rat', kind: 'mission', ref: 'm3' },
+          ] },
+          { id: 'b_first_stack', title: 'Build a street cushion', tab: 'streets', goals: [
+            { id: 'g_ca_bank', label: 'Bank $25,000', kind: 'career', ref: 'ca_bank' },
+            { id: 'g_ca_hustle', label: 'Complete a daily hustle', kind: 'career', ref: 'ca_hustle' },
+            { id: 'g_skill_1', label: 'Learn your first skill', kind: 'owned', check: 'skills', at: 1 },
+            { id: 'g_ob_family', label: 'Join a family', kind: 'onboard', ref: 'ob_family' },
+            { id: 'g_ob_wallet', label: 'Link a wallet', kind: 'onboard', ref: 'ob_wallet' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch2_hustler', name: 'Hustler', lvl: RANKS[1].lvl, nextLvl: RANKS[2].lvl,
+      beat: 'The back rooms and docks know your voice now.',
+      milestones: [
+        { id: 'ch2_earners', title: 'Open Your First Lines', missions: [
+          { id: 'b_hustler_rank', title: 'Break into Hustler rank', tab: 'streets', goals: [
+            { id: 'g_lvl_10', label: 'Reach Level 10', kind: 'level', at: 10 },
+            { id: 'g_so_earner', label: 'Buy your first earner', kind: 'career', ref: 'so_earner' },
+            { id: 'g_so_trade', label: 'Turn a trade profit', kind: 'career', ref: 'so_trade' },
+            { id: 'g_so_product', label: 'Move product from the Kitchen', kind: 'career', ref: 'so_product' },
+          ] },
+          { id: 'b_hustler_action', title: 'Test your crew and fists', tab: 'scores', goals: [
+            { id: 'g_so_crew', label: 'Pull a crew heist', kind: 'career', ref: 'so_crew' },
+            { id: 'g_so_jump', label: 'Win a street jump', kind: 'career', ref: 'so_jump' },
+            { id: 'g_so_fight', label: 'Win a duel or boxing bout', kind: 'career', ref: 'so_fight' },
+          ] },
+          { id: 'b_hustler_fronts', title: 'Step into fronts and freight', tab: 'empire', goals: [
+            { id: 'g_lvl_15', label: 'Reach Level 15', kind: 'level', at: 15 },
+            { id: 'g_md_front', label: 'Open a business front', kind: 'career', ref: 'md_front' },
+            { id: 'g_md_family', label: 'Stand with a family', kind: 'career', ref: 'md_family' },
+            { id: 'g_md_freight', label: 'Land a port or convoy shipment', kind: 'career', ref: 'md_freight' },
+            { id: 'g_mast_5', label: 'School any trade to Level 5', kind: 'mastery', at: 5 },
+          ] },
+        ] },
+        { id: 'ch2_ledger', title: 'Mid-Town Contracts', missions: [
+          { id: 'b_ch2_jobs_a', title: 'Clear the dockside ledger', tab: 'streets', goals: [
+            { id: 'g_m12', label: 'The Warehouse Ledger', kind: 'mission', ref: 'm12' },
+            { id: 'g_m13', label: 'Debt of Honor', kind: 'mission', ref: 'm13' },
+            { id: 'g_m4', label: 'The Dockside Heist', kind: 'mission', ref: 'm4' },
+            { id: 'g_m26', label: 'The Taste Test', kind: 'mission', ref: 'm26' },
+            { id: 'g_m14', label: 'The Long Drive', kind: 'mission', ref: 'm14' },
+          ] },
+          { id: 'b_ch2_jobs_b', title: 'Hold the quiet wards', tab: 'streets', goals: [
+            { id: 'g_m29', label: 'The Quiet Ward', kind: 'mission', ref: 'm29' },
+            { id: 'g_m30', label: 'The Fire Inspector', kind: 'mission', ref: 'm30' },
+            { id: 'g_m15', label: 'Squeeze the Squeeze', kind: 'mission', ref: 'm15' },
+            { id: 'g_m31', label: "The Longshoremen's Vote", kind: 'mission', ref: 'm31' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch3_runner', name: 'Runner', lvl: RANKS[2].lvl, nextLvl: RANKS[3].lvl,
+      beat: 'The whole city map is open — fronts, deeds, stables, and estates.',
+      milestones: [
+        { id: 'ch3_syndicate', title: 'Expand the Operation', missions: [
+          { id: 'b_runner_rank', title: 'Establish your syndicate footprint', tab: 'empire', goals: [
+            { id: 'g_lvl_22', label: 'Reach Level 22', kind: 'level', at: 22 },
+            { id: 'g_md_stable', label: 'Sign a fighter or racer', kind: 'career', ref: 'md_stable' },
+            { id: 'g_md_shield', label: 'Buy safehouse or bodyguard protection', kind: 'career', ref: 'md_shield' },
+            { id: 'g_md_legit', label: 'Stake $OMR on Going Legit', kind: 'career', ref: 'md_legit' },
+            { id: 'g_skill_3', label: 'Learn 3 skills', kind: 'owned', check: 'skills', at: 3 },
+          ] },
+          { id: 'b_runner_estate', title: 'Put down roots', tab: 'estate', goals: [
+            { id: 'g_cp_estate', label: 'Buy your first Estate deed', kind: 'career', ref: 'cp_estate' },
+            { id: 'g_estate_1', label: 'Own a Safe House (Tier 1)', kind: 'owned', check: 'estate', at: 1 },
+            { id: 'g_speakeasy', label: 'Open a Speakeasy', kind: 'owned', check: 'speakeasy' },
+            { id: 'g_cp_vice', label: 'Beat the odds at Vice or Fights', kind: 'career', ref: 'cp_vice' },
+            { id: 'g_mast_10', label: 'School any trade to Level 10', kind: 'mastery', at: 10 },
+          ] },
+        ] },
+        { id: 'ch3_contracts', title: 'City Hall Contracts', missions: [
+          { id: 'b_ch3_jobs_a', title: 'Take a seat at the table', tab: 'streets', goals: [
+            { id: 'g_m32', label: 'The Empty Ambulance', kind: 'mission', ref: 'm32' },
+            { id: 'g_m33', label: "The Widow's Rent", kind: 'mission', ref: 'm33' },
+            { id: 'g_m5', label: 'Sit at the Table', kind: 'mission', ref: 'm5' },
+            { id: 'g_m34', label: 'The Sunday Edition', kind: 'mission', ref: 'm34' },
+          ] },
+          { id: 'b_ch3_jobs_b', title: 'Run the long con', tab: 'streets', goals: [
+            { id: 'g_m16', label: 'The Insurance Job', kind: 'mission', ref: 'm16' },
+            { id: 'g_m35', label: 'The Vacancy', kind: 'mission', ref: 'm35' },
+            { id: 'g_m36', label: "The Comptroller's Books", kind: 'mission', ref: 'm36' },
+            { id: 'g_m6', label: 'The Long Con', kind: 'mission', ref: 'm6' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch4_enforcer', name: 'Enforcer', lvl: RANKS[3].lvl, nextLvl: RANKS[4].lvl,
+      beat: 'You carry weight in every district and the Casino Floor is in reach.',
+      milestones: [
+        { id: 'ch4_muscle', title: 'Command the Territory', missions: [
+          { id: 'b_enforcer_rank', title: 'Step into Enforcer rank', tab: 'empire', goals: [
+            { id: 'g_lvl_35', label: 'Reach Level 35', kind: 'level', at: 35 },
+            { id: 'g_cp_empire', label: 'Own three income streams', kind: 'career', ref: 'cp_empire' },
+            { id: 'g_cp_spy', label: 'Run an intel op on The Wire', kind: 'career', ref: 'cp_spy' },
+            { id: 'g_cp_blood', label: 'Draw blood on Wet Work', kind: 'career', ref: 'cp_blood' },
+            { id: 'g_cp_kingpin', label: 'Move $50,000 lifetime product', kind: 'career', ref: 'cp_kingpin' },
+          ] },
+          { id: 'b_enforcer_assets', title: 'Claim the Casino Floor & Row House', tab: 'empire', goals: [
+            { id: 'g_racket_floor', label: 'Own The Casino Floor racket', kind: 'owned', check: 'racketId', ref: 'floor' },
+            { id: 'g_estate_2', label: 'Upgrade Estate to Row House (Tier 2)', kind: 'owned', check: 'estate', at: 2 },
+            { id: 'g_seal_1', label: 'Forge a Family Wax Seal (Tier 1)', kind: 'owned', check: 'seal', at: 1 },
+            { id: 'g_found_1', label: 'Endow a Community Fund (Tier 1)', kind: 'owned', check: 'foundation', at: 1 },
+            { id: 'g_lvl_40', label: 'Become a Level 40 name', kind: 'career', ref: 'dn_name' },
+          ] },
+        ] },
+        { id: 'ch4_contracts', title: 'Heavy Contracts', missions: [
+          { id: 'b_ch4_jobs_a', title: 'Break the blockade', tab: 'streets', goals: [
+            { id: 'g_m17', label: 'The Motor Pool', kind: 'mission', ref: 'm17' },
+            { id: 'g_m18', label: 'Break the Blockade', kind: 'mission', ref: 'm18' },
+            { id: 'g_m27', label: 'Pure', kind: 'mission', ref: 'm27' },
+            { id: 'g_m37', label: "The Alderman's Zoning", kind: 'mission', ref: 'm37' },
+          ] },
+          { id: 'b_ch4_jobs_b', title: 'Ghost the armored convoy', tab: 'streets', goals: [
+            { id: 'g_m38', label: 'The Armored Transfer', kind: 'mission', ref: 'm38' },
+            { id: 'g_m7', label: 'Ghost the Convoy', kind: 'mission', ref: 'm7' },
+            { id: 'g_m39', label: 'The Harbor Tariff', kind: 'mission', ref: 'm39' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch5_associate', name: 'Associate', lvl: RANKS[4].lvl, nextLvl: RANKS[5].lvl,
+      beat: 'You are known across the city — bloodline, trades, and real capital.',
+      milestones: [
+        { id: 'ch5_legend', title: 'Build a City Legend', missions: [
+          { id: 'b_assoc_rank', title: 'Make your name permanent', tab: 'portfolio', goals: [
+            { id: 'g_lvl_50', label: 'Reach Level 50', kind: 'level', at: 50 },
+            { id: 'g_dn_legend', label: 'Cross $250,000 in any lifetime legend', kind: 'career', ref: 'dn_legend' },
+            { id: 'g_dn_master', label: 'Master any trade to Level 25', kind: 'career', ref: 'dn_master' },
+            { id: 'g_dn_dynasty', label: 'Mint your bloodline identity', kind: 'career', ref: 'dn_dynasty' },
+            { id: 'g_dn_monument', label: 'Contribute to the City Monument', kind: 'career', ref: 'dn_monument' },
+          ] },
+          { id: 'b_assoc_holdings', title: 'Climb the Legit & Estate ladders', tab: 'estate', goals: [
+            { id: 'g_dn_champ', label: 'Take a champion crown', kind: 'career', ref: 'dn_champ' },
+            { id: 'g_estate_3', label: 'Upgrade Estate to Uptown Brownstone (Tier 3)', kind: 'owned', check: 'estate', at: 3 },
+            { id: 'g_seal_2', label: 'Upgrade Family to Brass Seal (Tier 2)', kind: 'owned', check: 'seal', at: 2 },
+            { id: 'g_found_2', label: 'Endow Youth League Foundation (Tier 2)', kind: 'owned', check: 'foundation', at: 2 },
+            { id: 'g_ladder_1', label: 'Reach Rung 1 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 1 },
+            { id: 'g_skill_6', label: 'Learn 6 skills', kind: 'owned', check: 'skills', at: 6 },
+            { id: 'g_bond_active', label: 'Underwrite a City Bond', kind: 'owned', check: 'bonds', when: 'bondsActive' },
+          ] },
+        ] },
+        { id: 'ch5_contracts', title: 'Courthouse Contracts', missions: [
+          { id: 'b_ch5_jobs', title: 'Own the courthouse calendar', tab: 'streets', goals: [
+            { id: 'g_m19', label: "The Judge's Calendar", kind: 'mission', ref: 'm19' },
+            { id: 'g_m20', label: 'The Counterfeit Summer', kind: 'mission', ref: 'm20' },
+            { id: 'g_m8', label: 'The Velvet Coup', kind: 'mission', ref: 'm8' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch6_soldier', name: 'Soldier', lvl: RANKS[5].lvl, nextLvl: RANKS[6].lvl,
+      beat: 'Made in full — five trades schooled and a syndicate war chest.',
+      milestones: [
+        { id: 'ch6_made', title: 'Full-Spectrum Syndicate', missions: [
+          { id: 'b_soldier_rank', title: 'Command a full syndicate', tab: 'family', goals: [
+            { id: 'g_lvl_65', label: 'Reach Level 65', kind: 'level', at: 65 },
+            { id: 'g_cb_chair', label: 'Lead a family as Boss or Underboss', kind: 'career', ref: 'cb_chair' },
+            { id: 'g_cb_cartel', label: 'Cross $500,000 combined cartel ledger', kind: 'career', ref: 'cb_cartel' },
+            { id: 'g_cb_syndicate', label: 'School 5 trades and push one to Level 35', kind: 'career', ref: 'cb_syndicate' },
+            { id: 'g_cb_warchest', label: 'Hold a $250,000 war chest', kind: 'career', ref: 'cb_warchest' },
+          ] },
+          { id: 'b_soldier_anchor', title: 'Anchor the bloodline', tab: 'estate', goals: [
+            { id: 'g_cb_compound', label: 'Anchor Estate, bloodline, and 5+ staked $OMR', kind: 'career', ref: 'cb_compound' },
+            { id: 'g_cb_overlord', label: 'Record a kill, crew score, and wire op', kind: 'career', ref: 'cb_overlord' },
+            { id: 'g_made_status', label: 'Earn Made status on the Stake Ladder', kind: 'owned', check: 'made' },
+            { id: 'g_estate_4', label: 'Upgrade Estate to Country Estate (Tier 4)', kind: 'owned', check: 'estate', at: 4 },
+            { id: 'g_seal_3', label: 'Upgrade Family to Silver Seal (Tier 3)', kind: 'owned', check: 'seal', at: 3 },
+            { id: 'g_found_3', label: 'Endow City Trust Foundation (Tier 3)', kind: 'owned', check: 'foundation', at: 3 },
+          ] },
+        ] },
+        { id: 'ch6_contracts', title: 'Syndicate Contracts', missions: [
+          { id: 'b_ch6_jobs', title: 'Run one perfect season', tab: 'streets', goals: [
+            { id: 'g_m21', label: 'The Silent Partner', kind: 'mission', ref: 'm21' },
+            { id: 'g_m28', label: 'The King of Appetites', kind: 'mission', ref: 'm28' },
+            { id: 'g_m22', label: 'One Perfect Season', kind: 'mission', ref: 'm22' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch7_capo', name: 'Capo', lvl: RANKS[6].lvl, nextLvl: RANKS[7].lvl,
+      beat: 'You have a chair at the Commission and a compound that outlives empires.',
+      milestones: [
+        { id: 'ch7_commission', title: 'The Commission Table', missions: [
+          { id: 'b_capo_rank', title: 'Claim the Commission Seat', tab: 'family', goals: [
+            { id: 'g_lvl_80', label: 'Reach Level 80', kind: 'level', at: 80 },
+            { id: 'g_racket_comm', label: 'Own The Commission Seat racket', kind: 'owned', check: 'racketId', ref: 'commission' },
+            { id: 'g_statecraft_10', label: 'Earn 10 Statecraft in the Commission', kind: 'acct', field: 'statecraft', at: 10 },
+            { id: 'g_seal_4', label: 'Upgrade Family to Gold Seal (Tier 4)', kind: 'owned', check: 'seal', at: 4 },
+            { id: 'g_found_4', label: 'Endow The Institute Foundation (Tier 4)', kind: 'owned', check: 'foundation', at: 4 },
+          ] },
+          { id: 'b_capo_empire', title: 'Build The Compound', tab: 'estate', goals: [
+            { id: 'g_estate_5', label: 'Upgrade Estate to The Compound (Tier 5)', kind: 'owned', check: 'estate', at: 5 },
+            { id: 'g_mast_50', label: 'Push any trade to Level 50', kind: 'mastery', at: 50 },
+            { id: 'g_ladder_3', label: 'Reach Rung 3 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 3 },
+            { id: 'g_skill_10', label: 'Learn 10 skills', kind: 'owned', check: 'skills', at: 10 },
+          ] },
+        ] },
+        { id: 'ch7_contracts', title: 'Capo Contracts', missions: [
+          { id: 'b_ch7_jobs', title: 'Handle foreign delegations', tab: 'streets', goals: [
+            { id: 'g_m9', label: 'Empire of Ash', kind: 'mission', ref: 'm9' },
+            { id: 'g_m23', label: 'The Foreign Delegation', kind: 'mission', ref: 'm23' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch8_underboss', name: 'Underboss', lvl: RANKS[7].lvl, nextLvl: RANKS[8].lvl,
+      beat: 'Only one chair sits above yours. The Palazzo and the Legacy await.',
+      milestones: [
+        { id: 'ch8_dynasty', title: 'Endgame Institutions', missions: [
+          { id: 'b_underboss_rank', title: 'Build the Palazzo & Obsidian Seal', tab: 'estate', goals: [
+            { id: 'g_lvl_95', label: 'Reach Level 95', kind: 'level', at: 95 },
+            { id: 'g_estate_6', label: 'Upgrade Estate to The Palazzo (Tier 6)', kind: 'owned', check: 'estate', at: 6 },
+            { id: 'g_seal_5', label: 'Forge the Obsidian Seal (Tier 5)', kind: 'owned', check: 'seal', at: 5 },
+            { id: 'g_found_5', label: 'Endow The Legacy Foundation (Tier 5)', kind: 'owned', check: 'foundation', at: 5 },
+          ] },
+          { id: 'b_underboss_mastery', title: 'Master the underworld craft', tab: 'life', goals: [
+            { id: 'g_mast_75', label: 'Push any trade to Level 75', kind: 'mastery', at: 75 },
+            { id: 'g_mast_8tracks', label: 'School 8 distinct trades', kind: 'mastery', tracks: 8 },
+            { id: 'g_ladder_5', label: 'Reach Rung 5 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 5 },
+            { id: 'g_m24', label: 'The Hundred-Year Deed', kind: 'mission', ref: 'm24' },
+          ] },
+        ] },
+      ],
+    },
+    {
+      id: 'ch9_don', name: 'Don of the City', lvl: RANKS[8].lvl, nextLvl: RANKS[9].lvl,
+      beat: 'The city moves when you nod. Every ledger leads to your desk.',
+      milestones: [
+        { id: 'ch9_crown', title: 'The Last Word', missions: [
+          { id: 'b_don_crown', title: 'Claim the city crown', tab: 'streets', goals: [
+            { id: 'g_lvl_110', label: 'Reach Level 110 (Mob Boss)', kind: 'level', at: 110 },
+            { id: 'g_m25', label: 'The Last Word', kind: 'mission', ref: 'm25' },
+            { id: 'g_lvl_125', label: 'Reach Level 125 (Don of the City)', kind: 'level', at: 125 },
+          ] },
+          { id: 'b_don_immortal', title: 'Carve an immortal record', tab: 'portfolio', goals: [
+            { id: 'g_mast_99', label: 'Max any trade to Level 99', kind: 'mastery', at: 99 },
+            { id: 'g_skill_15', label: 'Learn 15 skills', kind: 'owned', check: 'skills', at: 15 },
+            { id: 'g_tycoon_1m', label: 'Earn $1,000,000 lifetime tycoon income', kind: 'acct', field: 'tycoon_earned', at: 1000000 },
+            { id: 'g_heists_25', label: 'Pull 25 lifetime heists', kind: 'acct', field: 'heists_pulled', at: 25 },
+            { id: 'g_ladder_7', label: 'Reach the top of the Stake Ladder', kind: 'owned', check: 'ladder', at: 7 },
+          ] },
+        ] },
+      ],
+    },
+  ],
+};
+
 // ══════════ THE STREET WAR + THE RIVALS LEDGER (omerta-street-rivals-design.md) ══════════
 export const RIVALS = {
   ROB_RATE_BPS: 1500, ROB_ENERGY: 8, ROB_HEAT: 6, ROB_JAIL_S: 300,

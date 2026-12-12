@@ -65,4 +65,18 @@ assert.equal(x.source('tap',0),'Expired report. Refresh before use.');
 assert.equal(x.roleLabel('driver',{driver:'speed'}),'driver (speed)');
 assert.equal(x.blockerLabel('jailed'),'in jail');
 assert.equal(x.blockerLabel('unrecognized'),'not ready');
+const sky = x.skylineWeenies({ level: 10 }, [
+  { id: 'floor', name: 'Casino Floor', lvl: 35, tab: 'empire' },
+  { id: 'commission', name: 'The Commission', lvl: 80, tab: 'family', chair: { family: 'Corleone', boss: 'Vito' } },
+  { id: 'docks', name: 'Docks', lvl: 1, tab: 'streets' },
+]);
+assert.equal(sky.length, 3);
+assert.equal(sky[0].unlocked, false);
+assert.equal(sky[0].levelsAway, 25);
+assert.equal(sky[1].chairLabel, 'Vito · Corleone');
+assert.equal(sky[2].unlocked, true);
+assert.equal(x.skylineNext({ level: 10 }, [
+  { id: 'commission', name: 'The Commission', lvl: 80, tab: 'family' },
+  { id: 'floor', name: 'Casino Floor', lvl: 35, tab: 'empire' },
+]).id, 'floor');
 console.log('player experience client behavior tests passed');

@@ -5,7 +5,7 @@ import { GameError } from './game.ts';
 
 // ── the task checks — keyed by id, reading the loadOwned cache + h.acct (two targeted queries).
 const n = (x: DomainValue) => Number(x || 0);
-const CHECKS: DomainValue = {
+export const CHECKS: DomainValue = {
   ca_path:    (ch: CharacterRecord) => !!ch.path,
   ca_strap:   (ch: CharacterRecord, h: ActionContext) => (h.owned.guns || []).length >= 1,
   ca_wheels:  (ch: CharacterRecord, h: ActionContext) => (h.owned.cars || []).length >= 1,
@@ -45,7 +45,7 @@ const CHECKS: DomainValue = {
   cb_overlord:  (ch: CharacterRecord, h: ActionContext) => levelOf(n(ch.respect)) >= 40 && n(h.acct?.kills) >= 1 && n(h.acct?.heists_pulled) >= 1 && n(h.acct?.intel_ops) >= 1,
 };
 
-async function extraSignals(client: Queryable, ch: CharacterRecord) {
+export async function extraSignals(client: Queryable, ch: CharacterRecord) {
   const hustle = await client.query('SELECT 1 FROM hustles WHERE character_id=$1 AND step>=3 LIMIT 1', [ch.id]);
   const racer = await client.query('SELECT 1 FROM racers WHERE character_id=$1 LIMIT 1', [ch.id]);
   const shield = await client.query(`SELECT 1 FROM transactions WHERE character_id=$1 AND reason IN ('safehouse','bodyguard:hire') AND amount < 0 LIMIT 1`, [ch.id]);

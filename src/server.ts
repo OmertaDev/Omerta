@@ -35,6 +35,7 @@ import * as W from './growth.ts';
 import * as RG from './regimen.ts';
 import * as Hustle from './hustle.ts';
 import * as Career from './career.ts';
+import * as Book from './book.ts';
 import * as Corner from './corner.ts';
 import * as Contacts from './contacts.ts';
 import * as PlayerIntel from './playerintel.ts';
@@ -183,7 +184,7 @@ import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          worldNpcOf, liberationCost, RACES, PORT, CASINO, rollStats, feudTierOf, STABLE, NOTORIETY, MAP, DISTRICT_ADJ, districtNeighbours,
          TAX, withdrawTaxBps,
          HONOR, DIPLOMACY, SOV, CAMPAIGNS, CAMPAIGN_MIN_STANDING, MARRIAGE, SOLDIERS, SECRETS, KITCHEN, RACKET_EMPIRE, OPERATIONS, BUSINESS_EMPIRE, PACING, MASTERY,
-         PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, PATH_STARTER_KIT, REGIMEN, HUSTLE, CAREER, RIVALS,
+         PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, PATH_STARTER_KIT, REGIMEN, HUSTLE, CAREER, BOOK, RIVALS,
          FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS,
          CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, jailed, hospitalized, GOODS_MIN_LVL } from './rules.ts';
 import { readFileSync, readdirSync, createReadStream, statSync } from 'node:fs';
@@ -1994,6 +1995,7 @@ export async function buildServer() {
       retentionDays: RIVALS.RETENTION_D },
     career: { need: CAREER.NEED, tiers: CAREER.TIERS.map((t: DomainValue) => ({ id: t.id, name: t.name, capstone: t.capstone,
       tasks: t.tasks.map((k: DomainValue) => ({ id: k.id, name: k.name, cash: k.cash })) })) },
+    book: BOOK,
     jumpIntents: Object.values(M3.JUMP_INTENTS).map((i: DomainValue) => ({ id: i.id, name: i.name,
       stealMult: i.stealMult, repMult: i.repMult, dmgMult: i.dmgMult, hospMult: i.hospMult, heat: i.heat })),
     dealPlays: Object.values(M4.DEAL_PLAYS).map((p: DomainValue) => ({ id: p.id, name: p.name,
@@ -3807,6 +3809,8 @@ export async function buildServer() {
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.onboardBoard(ch, h, client)));
   app.get('/v1/career', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Career.careerBoard(ch, client, h)));
+  app.get('/v1/book', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Book.bookBoard(ch, client, h)));
   app.post('/v1/career/:taskId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Career.claimCareer(ch, req.params.taskId, client, h)));
   app.post('/v1/referral/claim', { preHandler: auth }, async (req: DomainValue) =>

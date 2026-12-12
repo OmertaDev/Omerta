@@ -33,6 +33,7 @@ import { logCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { claimFirst, firstTaken, __setAnnouncer } from './firsts.ts';
 import { businessesOf } from './business.ts';
+import { bookProgress, isBookGated } from './book.ts';
 import { speakeasyOwnedOf } from './speakeasy.ts';
 import { fightersOf } from './boxing.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
@@ -1618,6 +1619,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     hitmanRep: Number(acct.hitman_rep || 0), kills: Number(acct.kills || 0), seasonKills: Number(ch.season_kills || 0),
     hitmanTitle: hitmanRankOf(Number(acct.hitman_rep || 0)).title,
     onboard: typeof acct.onboard === 'string' ? JSON.parse(acct.onboard || '{}') : (acct.onboard || {}),
+    book: bookProgress(ch, acct, owned),
+    bookGated: isBookGated(ch, acct),
     ...(() => { const plan = coachLadder(ch, acct, owned); return { coach: plan[0] || null, coachPlan: plan }; })(),
     netWorth: Math.floor(Number(ch.cash) + Number(ch.bank) + assetsValue(assets)),
     cityEvent: cityEventOf(dayOf()).id,

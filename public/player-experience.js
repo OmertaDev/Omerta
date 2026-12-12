@@ -124,5 +124,32 @@
     },
     roleLabel(role,stats) { return `${role} (${stats[role] || 'role skill'})`; },
     blockerLabel(code) { return ({jailed:'in jail',hospitalized:'in hospital',safehouse:'in hiding',cooldown:'resting',dead:'dead',attempts:'no rescue attempts left',free:'already free'})[code] || 'not ready'; },
+    skylineWeenies(me, weenies) {
+      const lvl = number(me?.level || 1);
+      return (Array.isArray(weenies) ? weenies : []).map((w) => {
+        const reqLvl = number(w?.lvl);
+        const unlocked = typeof w?.unlocked === 'boolean' ? w.unlocked : lvl >= reqLvl;
+        const levelsAway = unlocked ? 0 : Math.max(0, reqLvl - lvl);
+        const chair = w?.chair && w.chair.family ? w.chair : null;
+        const chairLabel = chair ? (chair.boss ? `${chair.boss} · ${chair.family}` : String(chair.family)) : '';
+        return {
+          id: String(w?.id || ''),
+          name: String(w?.name || ''),
+          lvl: reqLvl,
+          tab: String(w?.tab || 'streets'),
+          tagline: String(w?.tagline || ''),
+          unlocked,
+          levelsAway,
+          statusText: unlocked ? 'Unlocked' : `Unlocks at Level ${reqLvl}`,
+          chairLabel,
+        };
+      });
+    },
+    skylineNext(me, weenies) {
+      const locked = window.PlayerExperience.skylineWeenies(me, weenies)
+        .filter((w) => !w.unlocked)
+        .sort((a, b) => a.lvl - b.lvl);
+      return locked[0] || null;
+    },
   });
 })();

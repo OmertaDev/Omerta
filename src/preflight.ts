@@ -110,6 +110,7 @@ export const OPERATIONAL_ENV = [
   'OPS_ERROR_WEBHOOK_URL',
   'CSP_ENFORCE',
   'MEDIA_BASE_URL',
+  'BOOK_TAB_GATE_FROM',
 ];
 
 /**

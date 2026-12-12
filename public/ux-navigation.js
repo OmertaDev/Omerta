@@ -112,7 +112,8 @@
       const markup = `<div class="ux-shortcuts"><span class="ux-kicker">FAVORITES</span>${favorites.map((id) => `<button type="button" class="act ux-shortcut" data-ux-go="${esc(id)}"${id === currentTab ? ' aria-current="page"' : ''}>${esc(title(id))}</button>`).join('')}
         <button type="button" class="act ux-pin" data-ux-pin aria-pressed="${pinned}" title="Keep up to five activities close">${pinned ? 'Unpin' : 'Pin this screen'}</button>
         <button type="button" class="act ux-search" data-ux-search>Find an activity <kbd>Ctrl K</kbd></button>
-        <button type="button" class="act" data-ux-tips aria-pressed="${tipsEnabled}">Tool tips: ${tipsEnabled ? 'on' : 'off'}</button></div>
+        <button type="button" class="act" data-ux-tips aria-pressed="${tipsEnabled}">Tool tips: ${tipsEnabled ? 'on' : 'off'}</button>
+        <button type="button" class="act" data-ux-alltabs aria-pressed="${Boolean(window.isOmertaAllTabs?.())}">All tabs: ${window.isOmertaAllTabs?.() ? 'on' : 'off'}</button></div>
         ${resumeValid ? `<button type="button" class="ux-resume" data-ux-go="${esc(resume.tab)}">Continue ${esc(title(resume.tab))} <span>last visited ${esc(new Date(resume.at).toLocaleDateString())}</span> →</button>` : ''}
         <div id="ux-readiness" class="ux-readiness" aria-label="Activity clocks"></div>`;
       // Avoid replacing a focused shortcut when live state changes.
@@ -131,6 +132,8 @@
         };
         strip.querySelector('[data-ux-search]').onclick = () => $('#btn-jump')?.click();
         strip.querySelector('[data-ux-tips]').onclick = () => { tipsEnabled = !tipsEnabled; save(); renderStrip(); renderDiscovery(); strip.querySelector('[data-ux-tips]')?.focus(); };
+        const allBtn = strip.querySelector('[data-ux-alltabs]');
+        if (allBtn) allBtn.onclick = () => { window.toggleOmertaAllTabs?.(true); renderStrip(); strip.querySelector('[data-ux-alltabs]')?.focus(); };
         if (focused) [...strip.querySelectorAll('button')].find((b) => b.dataset.uxGo === focused || (focused === 'pin' && b.hasAttribute('data-ux-pin')) || (focused === 'search' && b.hasAttribute('data-ux-search')))?.focus({ preventScroll: true });
       }
     }
