@@ -1,6 +1,6 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE MENTOR (omerta-first-contact-and-events-design.md, MOVE 1) — the positive first interaction.
-import { GameError, notify, notifyOnce } from './game.ts';
+import { GameError, gainRespect, notify, notifyOnce } from './game.ts';
 import { MENTOR, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { seekingMentorNewcomers } from './optin-directory.ts';
 
@@ -149,6 +149,25 @@ export async function mentorGift(ch: CharacterRecord, protege: DomainValue, clie
   return { ok: true, gifted: amt, to: protege.name, nerveRestored };
 }
 
+export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
+  if (h?.victimAcct?.agent_flag || protege.is_npc) throw new GameError('not_human', 'You can only welcome a real protégé.');
+  const ms = (await client.query('SELECT * FROM mentorships WHERE mentor_account=$1 AND protege_account=$2 FOR UPDATE',
+    [ch.account_id, protege.account_id])).rows[0];
+  if (!ms) throw new GameError('not_mentor', "They're not your protégé.");
+  if (ms.welcome_at) throw new GameError('already', `You already sent ${protege.name} a welcome envelope.`);
+  const amt = MENTOR.WELCOME_CASH;
+  if (Number(ch.cash) < amt) throw new GameError('cash', `A welcome envelope is ${usd(amt)}.`);
+  ch.cash = Number(ch.cash) - amt;
+  protege.cash = Number(protege.cash) + amt;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'mentor:welcome', counterparty: protege.id });
+  await h.ledger(client, { characterId: protege.id, currency: 'cash', amount: amt, reason: 'mentor:welcome', counterparty: ch.id });
+  const respect = gainRespect(h, ch, MENTOR.WELCOME_RESPECT);
+  await client.query('UPDATE mentorships SET welcome_at=now() WHERE mentor_account=$1 AND protege_account=$2', [ch.account_id, protege.account_id]);
+  await notify(client, protege.id, 'mentor_welcome', { from: ch.name, amount: amt }).catch(() => {});
+  return { ok: true, welcomed: amt, to: protege.name, respect };
+}
+
 export async function alertMentor(client: PoolClientLike, protegeAccount: DomainValue, protegeName: DomainValue, aggressorName: DomainValue, what: DomainValue) {
   try {
     const m = (await client.query(
@@ -176,11 +195,12 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
     rank: mentorRankOf(Number(mine.proteges_raised || 0)).name, graduated: !!mine.graduated, claimable,
   } : null;
   const proteges = (await client.query(
-    `SELECT c.id AS char_id, c.name, c.respect, m.graduated, m.gift_at
+    `SELECT c.id AS char_id, c.name, c.respect, m.graduated, m.gift_at, m.welcome_at
        FROM mentorships m JOIN characters c ON c.account_id=m.protege_account AND c.alive
       WHERE m.mentor_account=$1 ORDER BY m.started_at DESC LIMIT 24`, [acct]))
     .rows.map((r: DomainValue) => ({ charId: r.char_id, name: r.name, level: lvlOf(r.respect), graduated: !!r.graduated,
-      giftReady: !r.gift_at || Date.now() - new Date(r.gift_at).getTime() >= MENTOR.GIFT_CD_MS }));
+      giftReady: !r.gift_at || Date.now() - new Date(r.gift_at).getTime() >= MENTOR.GIFT_CD_MS,
+      welcomeReady: !r.welcome_at }));
   const offers = (await client.query(
     `SELECT o.from_name, o.mentor_account, c.id AS char_id, ap.proteges_raised
        FROM mentor_offers o
@@ -199,7 +219,7 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
       canMentor,
       atCap: activeCount >= MENTOR.ACTIVE_MAX,
       protegeMaxLvl: MENTOR.PROTEGE_MAX_LVL, minLvl: MENTOR.MIN_LVL, activeMax: MENTOR.ACTIVE_MAX,
-      giftCash: MENTOR.GIFT_CASH,
+      giftCash: MENTOR.GIFT_CASH, welcomeCash: MENTOR.WELCOME_CASH,
     },
     mentor, proteges, offers, seekingNewcomers,
     milestones: MENTOR.MILESTONES.map((m: DomainValue) => ({ lvl: m.lvl, cash: m.cash, graduate: !!m.graduate })),

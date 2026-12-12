@@ -5617,3 +5617,13 @@ ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS token_version INT;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS guard_hits_left INT;
 ALTER TABLE secrets ADD COLUMN IF NOT EXISTS dig_currency TEXT NOT NULL DEFAULT 'omr';
 ALTER TABLE digs ADD COLUMN IF NOT EXISTS digger_account TEXT;
+
+-- Track D: Async social & cold start (D1 starter crew opt-out, D2 async heist window, D3 family favors, D5 mentor welcome envelope).
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS crew_autoinvite_opt_out BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE crew_heists ADD COLUMN IF NOT EXISTS async_window BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS family_favors (
+  favor_id TEXT PRIMARY KEY,
+  gang_id TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_family_favors_gang ON family_favors (gang_id);
+ALTER TABLE mentorships ADD COLUMN IF NOT EXISTS welcome_at TIMESTAMPTZ;

@@ -6938,3 +6938,15 @@ Founder-approved follow-up to smooth the post-rebalance early/mid-game curve wit
 - **Prime-Time Siege threshold (`PRIME_TIME.SIEGE_NEED` `8 → 3`):** sizes the 1-hour city siege for launch co-presence (3 strikers to crack 300 HP) while keeping solo strikes short of cracking it alone.
 - **Starter L12 Business Front (`Corner Newsstand`, `$65k / $150k / $350k`, `$2,200 / $5,200 / $12,000` per hr) & L25/L28/L32 crimes:** bridges the `$12.5k` L3 racket to `$250k` L15 Laundromat gap (`29.5h` gross payback) and fills every gap in the L24–L35 street-crime curve.
 
+---
+
+### 2026-12-12 — Track D: Async Social & Cold Start (signed)
+
+Consent-preserving social onboarding and async coordination levers (zero new cash faucets; pure coordination, bounded respect, and mentor-funded transfers):
+
+- **Starter Crew Offer (`CREW.STARTER_LVL` `5`, `CREW.STARTER_BAND` `3`):** solo human newcomers crossing level 5 with no pending invites and `crew_autoinvite_opt_out = false` receive up to 3 invitations (`from_name = 'The City'`) to real recruiting crews with open seats and average member level within `±3`. Opt-out via `POST /v1/crew/autoinvite`; never auto-joins and never invents AI seats.
+- **Async Heist Window (`HEIST_ASYNC_TTL_MS` `48h` / `172,800,000 ms`):** opt-in `asyncWindow: true` on `POST /v1/heists/plan` extends the heist planning and commitment TTL from 6h (`HEIST_PLAN_TTL_MS`) to 48h so crews across timezones can assemble, commit, and auto-execute (`heist_auto_done` notifies all committed members).
+- **Family Favors (`FAVOR.FAMILY_RESPECT` `25`, `FAVOR.FAMILY_RESPECT_DAY_CAP` `3`):** trade-good favors posted with `family: true` are visible to and runnable by members of the poster's family (`family_favors`). Filling a family favor (runner != poster) awards 25 respect to both runner and poster, each capped at 3 awards per account per day via `account_daily_claims`; cash settlement uses the existing `favor:post` / `favor:pay` / `favor:take` escrow with zero ledger drift.
+- **Mentor Welcome Envelope (`MENTOR.WELCOME_CASH` `2500`, `MENTOR.WELCOME_RESPECT` `30`):** once per mentorship (`mentorships.welcome_at IS NULL`), a human mentor may send a mentor-funded $2,500 welcome envelope (`mentor:welcome`, two-sided zero-sum cash transfer) to their active human protégé and earn 30 respect.
+
+

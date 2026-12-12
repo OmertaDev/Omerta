@@ -3698,7 +3698,7 @@ export async function buildServer() {
   app.post('/v1/favors', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Favors.postFavor(ch, {
       goodId: req.body?.goodId, qty: req.body?.qty, pay: req.body?.pay,
-      district: req.body?.district, note: req.body?.note, public: req.body?.public,
+      district: req.body?.district, note: req.body?.note, public: req.body?.public, family: req.body?.family,
     }, client, h)));
   app.post('/v1/favors/:id/run', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Favors.runFavor(ch, req.params.id, client, h), {
@@ -3750,6 +3750,9 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub,
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.setRecruiting(ch, req.body?.on, client, h),
       Crew.CREW_FIRST_CHARACTER_LOCKS));
+  app.post('/v1/crew/autoinvite', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub,
+      (ch: CharacterRecord, client: PoolClientLike) => Crew.setCrewAutoinvite(ch, req.body?.on, client)));
   app.post('/v1/crew/request/:crewId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.requestJoin(ch, req.params.crewId, client, h)));
   app.post('/v1/crew/request/:characterId/accept', { preHandler: auth }, async (req: DomainValue) =>

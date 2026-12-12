@@ -63,7 +63,11 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
     app.get('/v1/leaderboard/heists', { preHandler: auth }, async () => Heists.heistLeaderboard(pool));
     app.get('/v1/leaderboard/hitmen', { preHandler: auth }, async () => S.hitmanLeaderboard(pool));
     app.get('/v1/leaderboard/city', { preHandler: auth }, async (req: DomainValue) => ({
-      board: await Standing.cityStanding(pool), you: await Standing.myStanding(pool, req.user.sub) }));
+      board: await Standing.cityStanding(pool),
+      you: await Standing.myStanding(pool, req.user.sub),
+      around: await Standing.standingAround(pool, req.user.sub),
+      family: await Standing.familyStanding(pool, req.user.sub),
+    }));
     const flagshipBoard = memo(async () => {
       const [city, hitmen, tycoons, agents, recruiters, familiesRes] = await Promise.all([
         Standing.cityStanding(pool, 10),

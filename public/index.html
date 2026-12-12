@@ -12233,6 +12233,8 @@ async function renderStart() {
       Promise.all([api('GET', '/v1/leaderboard/city'), api('GET', '/v1/leaderboard/flagship')]).then(([r, flR]) => {
         const el = $('#city-standing'); if (!el) return;
         const you = r.body?.you || flR.body?.you, board = r.body?.board || [];
+        const around = Array.isArray(r.body?.around) ? r.body.around : [];
+        const family = Array.isArray(r.body?.family) ? r.body.family : [];
         const pillars = Array.isArray(flR.body?.pillars) ? flR.body.pillars : [];
         const pk = ['blood', 'empire', 'power', 'legit', 'hustle', 'honor'];
         const names = you?.pillarNames || { blood: 'Blood', empire: 'Empire', power: 'Power', legit: 'Legit', hustle: 'Hustle', honor: 'Honor' };
@@ -12245,9 +12247,6 @@ async function renderStart() {
           <span class="t" style="color:var(--neon)">YOUR STANDING · ${you.standing} <span class="d" style="font-size:12px">(${esc(you.title)}${you.rank ? ` · #${you.rank} of ${you.of}` : ''})</span></span>
           <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap">${bars}</div>
           <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Every legend you earn — kills, empire, family power, going legit — folds into this one number. Spread across the pillars to climb.</div></div>` : '';
-        const top = board.slice(0, 8).map((b, i) =>
-          `<div class="card"><span class="t">${i + 1}. ${esc(b.name)} <span class="chip">${esc(b.title)}</span></span>
-            <div class="d">standing ${b.standing} · lvl ${b.level}</div></div>`).join('');
         const flagship = pillars.length ? `<div style="margin-top:10px"><div class="d" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)">Flagship 6-Pillar Leaders</div>
           <div class="grid" style="margin-top:6px">${pillars.map((pl) => {
             const lead = (pl.top || [])[0];
@@ -12264,7 +12263,26 @@ async function renderStart() {
             return `<div class="card"><span class="t">${esc(pl.title)}</span>
               <div class="d">${lead ? `<b>#1 ${esc(lead.name || lead.tag || 'Leader')}</b>${statParts.length ? ` · ${statParts.join(' · ')}` : ''}` : 'No leader yet'}</div></div>`;
           }).join('')}</div></div>` : '';
-        el.innerHTML = mine + `<div class="grid" style="margin-top:8px">${top || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>` + flagship;
+        let mode = around.length ? 'around' : family.length ? 'family' : 'top';
+        const renderBoard = () => {
+          const rows = mode === 'around' ? around : mode === 'family' ? family : board.slice(0, 25);
+          const tabs = [
+            ...(around.length ? [{ id: 'around', label: 'Around You' }] : []),
+            ...(family.length ? [{ id: 'family', label: 'Family' }] : []),
+            { id: 'top', label: 'Top 25' },
+          ];
+          const switcher = `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${tabs.map((tb) =>
+            `<button type="button" class="btn${mode === tb.id ? ' pri' : ''}" data-standing-mode="${tb.id}" style="padding:4px 10px;font-size:11.5px">${tb.label}</button>`
+          ).join('')}</div>`;
+          const cards = rows.map((b, i) =>
+            `<div class="card"${b.isMe ? ' style="border-color:var(--neon)"' : ''}><span class="t">${b.rank ?? (i + 1)}. ${esc(b.name)}${b.isMe ? ' <span class="chip" style="border-color:var(--neon);color:var(--neon)">YOU</span>' : ''} <span class="chip">${esc(b.title)}</span></span>
+              <div class="d">standing ${b.standing} · lvl ${b.level}</div></div>`).join('');
+          el.innerHTML = mine + switcher + `<div class="grid" style="margin-top:8px">${cards || '<span class="d" style="color:var(--dim)">the city\'s still young — nobody\'s made a name yet</span>'}</div>` + flagship;
+          el.querySelectorAll('[data-standing-mode]').forEach((btn) => {
+            btn.onclick = () => { mode = btn.dataset.standingMode; renderBoard(); };
+          });
+        };
+        renderBoard();
         el.style.color = ''; el.style.fontSize = '';
       });
     });
@@ -16997,6 +17015,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       mentor_offer: () => `${d.from} offered to take you under their wing`,
       mentor_accepted: () => `${d.protege} took your wing — you're their mentor now`,
       mentor_gift: () => `${d.from} sent you a care package — ${$c(d.amount)}`,
+      mentor_welcome: () => `${d.from} slipped you a welcome envelope — ${$c(d.amount)}`,
       protege_milestone: () => `your protégé ${d.protege} just hit level ${d.lvl}`,
       protege_graduated: () => `your protégé ${d.protege} graduated — they made it`,
       protege_attacked: () => `your protégé ${d.protege} got ${d.what} by ${d.from} — go settle it`,
@@ -17016,6 +17035,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       heist_blown: () => `a ${d.job} job got blown — somebody talked`,
       heist_bust: () => (d.jailS != null ? `the ${d.job} went wrong — the whole crew is in lockup for ${minsTxt(d.jailS)}`
         : `a crew of ${d.crew} went down on a ${d.job} job`),
+      heist_auto_done: () => (d.blown ? `auto-go on ${d.job} got blown — somebody talked`
+        : d.score ? `auto-go on ${d.job} came off${d.hot ? ` HOT — ${$c(d.hot)} with the fence` : d.share ? ` — your cut ${$c(d.share)}` : ''}`
+        : `auto-go on ${d.job} went wrong — lockup${d.jailSeconds ? ` for ${minsTxt(d.jailSeconds)}` : ''}`),
       highroller: () => `${d.who} is betting big at the den${d.amount ? ` — ${$c(d.amount)}` : ''}`,
       market_sale: () => `a ${d.kind === 'car' ? 'car' : d.kind === 'order' ? 'buy order' : 'shipment'} moved on the Black Market`,
       gala: () => `${d.host} threw open the doors${d.estate ? ` at ${d.estate}` : ''} — a gala is ON tonight`,

@@ -212,7 +212,8 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
       counts.set(row.crew_id, Number(row.n));
   }
   const invites = invited.map((r: DomainValue) => ({ crewId: r.crew_id, name: r.crew_name, from: r.from_name, members: counts.get(r.crew_id) || 0 }));
-  if (!crewId) return { crew: null, invites, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
+  const autoinvite = !ch.crew_autoinvite_opt_out;
+  if (!crewId) return { crew: null, invites, autoinvite, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
     ...(bounded ? { truncated } : {}) };
 
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1', [crewId])).rows[0];
@@ -265,7 +266,7 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   return {
     crew: { id: crewId, name: crew.name, leader: crew.leader_account === ch.account_id, members, pending,
       recruiting: !!crew.recruiting, requests, target, objective, objectivesDone, objectivesTotal, crewRank },
-    invites, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
+    invites, autoinvite, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
     ...(bounded ? { truncated } : {}),
   };
 }
@@ -517,6 +518,74 @@ export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValu
     shaved,
     respectGained,
   };
+}
+
+// ── D1: STARTER CREW OFFER (consent-preserving, opt-out, no auto-join, no AI seats) ─────────────
+export async function setCrewAutoinvite(ch: CharacterRecord, on: DomainValue, client: PoolClientLike) {
+  const optOut = !on;
+  await client.query('UPDATE characters SET crew_autoinvite_opt_out=$2 WHERE id=$1', [ch.id, optOut]);
+  ch.crew_autoinvite_opt_out = optOut;
+  return { ok: true, autoinvite: !optOut };
+}
+
+export async function offerStarterCrew(pool: Queryable, accountId: DomainValue) {
+  const ch = (await pool.query(
+    `SELECT c.id, c.account_id, c.respect, c.crew_autoinvite_opt_out, c.is_npc, ap.agent_flag
+       FROM characters c
+       JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.account_id = $1 AND c.alive
+      LIMIT 1`,
+    [accountId],
+  )).rows[0];
+  if (!ch || ch.is_npc || ch.agent_flag || ch.crew_autoinvite_opt_out) return { offered: 0, crews: [] };
+  const myLvl = levelOf(Number(ch.respect || 0));
+  if (myLvl < CREW.STARTER_LVL) return { offered: 0, crews: [] };
+  if (await crewIdOf(pool, accountId)) return { offered: 0, crews: [] };
+  const hasPending = (await pool.query('SELECT 1 FROM crew_invites WHERE account_id=$1 LIMIT 1', [accountId])).rows[0];
+  if (hasPending) return { offered: 0, crews: [] };
+
+  const rows = (await pool.query(
+    `SELECT cr.id, cr.name, cm.account_id, c.respect
+       FROM crews cr
+       JOIN crew_members cm ON cm.crew_id = cr.id
+       LEFT JOIN characters c ON c.account_id = cm.account_id AND c.alive
+      WHERE cr.recruiting = true`,
+  )).rows;
+  if (!rows.length) return { offered: 0, crews: [] };
+
+  const byCrew = new Map<string, { id: string; name: string; levels: number[] }>();
+  for (const r of rows) {
+    const id = String(r.id);
+    let entry = byCrew.get(id);
+    if (!entry) {
+      entry = { id, name: String(r.name), levels: [] };
+      byCrew.set(id, entry);
+    }
+    entry.levels.push(levelOf(Number(r.respect || 0)));
+  }
+
+  const matched = [...byCrew.values()]
+    .filter((c) => c.levels.length > 0 && c.levels.length < CREW.MAX_MEMBERS)
+    .map((c) => {
+      const avgLvl = c.levels.reduce((a, b) => a + b, 0) / c.levels.length;
+      return { id: c.id, name: c.name, members: c.levels.length, diff: Math.abs(avgLvl - myLvl) };
+    })
+    .filter((c) => c.diff <= CREW.STARTER_BAND)
+    .sort((a, b) => a.diff - b.diff || b.members - a.members || a.id.localeCompare(b.id))
+    .slice(0, 3);
+
+  const offeredCrews: string[] = [];
+  for (const c of matched) {
+    const ins = await pool.query(
+      'INSERT INTO crew_invites (crew_id, account_id, from_name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+      [c.id, accountId, 'The City'],
+    );
+    if (ins.rowCount) {
+      offeredCrews.push(c.id);
+      await notifyOnce(pool as PoolClientLike, ch.id, 'crew_invite', { from: 'The City', crewId: c.id, crew: c.name }).catch(() => {});
+    }
+  }
+  return { offered: offeredCrews.length, crews: offeredCrews };
 }
 
 export { crewBoard as myCrew };

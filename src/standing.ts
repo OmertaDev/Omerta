@@ -69,6 +69,57 @@ export async function myStanding(pool: DbPool, accountId: DomainValue) {
     pillarNames: Object.fromEntries(STANDING_PILLARS.map((p: DomainValue) => [p.key, p.name])) };
 }
 
+export async function standingAround(pool: DbPool, accountId: DomainValue, n = 5) {
+  const scored = await scoredPopulation(pool);
+  const idx = scored.findIndex((r: DomainValue) => r.accountId === accountId);
+  if (idx < 0) return [];
+  const span = Math.max(0, Math.floor(Number(n) || 0));
+  const start = Math.max(0, idx - span);
+  const end = Math.min(scored.length, idx + span + 1);
+  return scored.slice(start, end).map((r: DomainValue, offset: number) => ({
+    rank: start + offset + 1,
+    name: r.name,
+    level: r.level,
+    standing: r.standing,
+    title: rankTitle(r.standing),
+    pillars: r.pillars,
+    isMe: r.accountId === accountId,
+  }));
+}
+
+export async function familyStanding(pool: DbPool, accountId: DomainValue) {
+  const myGang = (await pool.query(
+    `SELECT gm.gang_id FROM gang_members gm
+       JOIN characters c ON c.id = gm.character_id AND c.alive
+      WHERE c.account_id = $1 LIMIT 1`,
+    [accountId],
+  )).rows[0]?.gang_id;
+  if (!myGang) return [];
+  const memberRows = (await pool.query(
+    `SELECT c.account_id FROM gang_members gm
+       JOIN characters c ON c.id = gm.character_id AND c.alive
+      WHERE gm.gang_id = $1`,
+    [myGang],
+  )).rows;
+  const memberAccts = new Set(memberRows.map((r: DomainValue) => String(r.account_id)));
+  const scored = await scoredPopulation(pool);
+  const out: DomainValue[] = [];
+  for (let i = 0; i < scored.length; i++) {
+    const r = scored[i];
+    if (!memberAccts.has(String(r.accountId))) continue;
+    out.push({
+      rank: i + 1,
+      name: r.name,
+      level: r.level,
+      standing: r.standing,
+      title: rankTitle(r.standing),
+      pillars: r.pillars,
+      isMe: r.accountId === accountId,
+    });
+  }
+  return out;
+}
+
 export async function captureSeasonSnapshots(pool: Queryable, nextSeason: number) {
   const season = Math.floor(Number(nextSeason));
   const sel = ALL_COLS.map((c: DomainValue) => `COALESCE(${c},0) AS ${c}`).join(', ');
