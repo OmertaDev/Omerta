@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 import { runBoards } from './aggregate.ts';
 import * as W from './growth.ts';
 import * as Career from './career.ts';
+import * as Book from './book.ts';
 import * as Crew from './crew.ts';
 import * as Discovery from './discovery.ts';
 import * as Streak from './streak.ts';
@@ -19,6 +20,7 @@ export const HOME_BOARDS = [
   ['onboard',   '/v1/onboard',   (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.onboardBoard(ch, h, client)],
   ['social',    '/v1/social',    (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.socialBoard(client, h.accountId, ch)],
   ['career',    '/v1/career',    (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Career.careerBoard(ch, client, h)],
+  ['book',      '/v1/book',      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Book.bookBoard(ch, client, h)],
   ['people',    '/v1/people',    (ch: CharacterRecord, client: PoolClientLike) => People.peopleBoard(client, ch)],
   ['paper',     '/v1/paper',     (ch: CharacterRecord, client: PoolClientLike) => People.paperBoard(client, ch)],
   ['crew',      '/v1/crew',      (ch: CharacterRecord, client: PoolClientLike) => Crew.crewBoard(ch, client)],

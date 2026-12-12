@@ -7898,22 +7898,33 @@
       else if (me.wanted) readiness = { tone: 'blocked', label: 'WANTED', detail: 'Family protection is void and hired guns can move on you.' };
       else if (Number(me.health) < 30) readiness = { tone: 'caution', label: 'LOW HEALTH', detail: 'Heal before a risky fight. Routine jobs remain available.' };
       else if (Number(me.nerve) < 2) readiness = { tone: 'caution', label: 'LOW NERVE', detail: 'Crime waits on nerve. Training and collections use other resources.' };
-      // THE ROAD TO LEVEL 5 — presentational only (the same published divisor the sheet's level bar
-      // uses): a literal progress bar toward the Path unlock, so "get to level 5" has a visible dial.
+      // THE BOOK HUD — chapter bar + current mission only (never 1/125).
       if (me.onchainCrafting) readiness = { tone: 'ready', label: 'ONCHAIN', detail: 'City statistics are a frozen snapshot. Open Garage for live onchain state.' };
       let road5 = '';
-      const D5 = rules?.pacing?.levelDivisor;
-      if (D5 && me.level < 5) {
-        const goal = D5 * 16, left = Math.max(0, goal - me.respect);
-        let quizGoal = '';
-        try {
-          const saved = JSON.parse(sessionStorage.getItem('omerta_path_interest') || 'null');
-          const match = saved?.path && (rules?.paths || []).find((p) => p.id === saved.path);
-          if (match) quizGoal = ` · aiming for ${match.name}`;
-        } catch {}
-        road5 = `<div class="c5"><span class="c5t">THE ROAD TO LEVEL 5 — FREE Path Oath + Starter Gear${esc(quizGoal)}</span>
-          ${bar('lvl', Math.min(me.respect, goal), goal)}
-          <span class="d">${fmt(left)} respect to go — every job pays some</span></div>`;
+      if (me.book?.chapter) {
+        const ch = me.book.chapter;
+        const mis = me.book.mission;
+        const pct = Math.max(0, Math.min(100, Number(ch.pct || 0)));
+        const misLine = mis
+          ? `<button type="button" class="cstep" data-ctab="${esc(mis.tab || 'start')}" style="margin-top:4px"><b>${fmt(mis.done)}/${fmt(mis.of)}</b> ${esc(mis.title)}</button>`
+          : `<span class="d">Chapter complete — push to Level ${fmt(ch.nextLvl || ch.lvl)} for the next chapter.</span>`;
+        road5 = `<div class="c5"><span class="c5t">CHAPTER ${fmt(Number(ch.idx || 0) + 1)} · ${esc(ch.name || 'STREET THUG')}</span>
+          ${bar('lvl', pct, 100)}
+          ${misLine}</div>`;
+      } else {
+        const D5 = rules?.pacing?.levelDivisor;
+        if (D5 && me.level < 5) {
+          const goal = D5 * 16, left = Math.max(0, goal - me.respect);
+          let quizGoal = '';
+          try {
+            const saved = JSON.parse(sessionStorage.getItem('omerta_path_interest') || 'null');
+            const match = saved?.path && (rules?.paths || []).find((p) => p.id === saved.path);
+            if (match) quizGoal = ` · aiming for ${match.name}`;
+          } catch {}
+          road5 = `<div class="c5"><span class="c5t">THE ROAD TO LEVEL 5 — FREE Path Oath + Starter Gear${esc(quizGoal)}</span>
+            ${bar('lvl', Math.min(me.respect, goal), goal)}
+            <span class="d">${fmt(left)} respect to go — every job pays some</span></div>`;
+        }
       }
       let cpn = 1;
       const planRows = plan.slice(1, 5).map((s) =>
@@ -8348,23 +8359,49 @@
     ['start', ic('map'), T('t_start')], ['streets', ic('lamp'), T('g_streets')], ['garage', ic('car'), T('t_garage')], ['city', ic('moon'), T('t_city')],
     ['kitchen', ic('cash'), T('g_earners')], ['den', ic('die'), T('g_vice')],
     ['pvp', ic('blade'), T('g_blood')], ['family', ic('fedora'), T('g_family')], ['portfolio', ic('bank'), T('g_legit')] ];
-  // ── PROGRESSIVE DISCLOSURE (founder: onboarding is overwhelming) — a fresh player sees the FIVE
-  // core noir pillars (Streets & Garage, Hustle/Kitchen, The Den, Wet Work, Family & Map) plus Start
-  // and Dossier, not thirty-four corporate/late-game screens. The full syndicate unlocks at level 20
-  // (Made Man tier), or the moment they ask for it (the choice sticks per browser).
-  const SIMPLE_TABS = ['start', 'streets', 'life', 'garage', 'empire', 'kitchen', 'scores', 'city', 'market', 'den', 'family', 'profile'];
-  const simpleMode = () => !localStorage.getItem('omerta_alltabs') && (me?.level || 1) < 20;
-  // THE TWO-TIER NAV (tester feedback): full mode shows the GROUP rail + only the active group's
-  // screens beneath it — never all 24 at once. Simple mode keeps the flat five-tab starter rail
-  // (a fresh player doesn't need groups for five screens) and hides the rail entirely.
+  // ── PROGRESSIVE DISCLOSURE BY BOOK CHAPTER (new characters only; existing keep all tabs) ──
+  const TAB_CHAPTER = {
+    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, fieldwork: 0, family: 0, empire: 0, pvp: 0, pen: 0,
+    kitchen: 1, scores: 1, market: 1, den: 1, boxing: 1, races: 1, port: 1, wire: 1, loans: 1, law: 1, discover: 1, crew: 1, portfolio: 1, store: 1,
+    speakeasy: 2, stable: 2, estate: 2, map: 2, deeds: 2, business: 2, world: 2, desk: 2,
+    deck: 99,
+  };
+  const alltabsPref = () => localStorage.getItem('omerta_alltabs') === '1';
+  const simpleMode = () => Boolean(me?.bookGated && !alltabsPref());
   let activeGroup = 'streets';
   const lastTabIn = {}; // remember where you were in each group, so group-hopping returns you there
+  function tabUnlockedInChapter(id) {
+    if (!simpleMode()) return true;
+    const chIdx = Number(me?.book?.chapter?.idx || 0);
+    if ((TAB_CHAPTER[id] ?? 0) <= chIdx) return true;
+    if (id === currentTab) return true;
+    if (me?.coach?.tab === id) return true;
+    if (Array.isArray(me?.coachPlan) && me.coachPlan.some((s) => s && s.tab === id)) return true;
+    return false;
+  }
+  function checkChapterUnlockBeat() {
+    if (!me?.book?.chapter || !me?.id) return;
+    const chIdx = Number(me.book.chapter.idx || 0);
+    const key = `omerta_seen_chapter_${me.id}`;
+    const prevRaw = localStorage.getItem(key);
+    if (prevRaw === null) {
+      localStorage.setItem(key, String(chIdx));
+      return;
+    }
+    const prev = Number(prevRaw);
+    if (chIdx > prev) {
+      localStorage.setItem(key, String(chIdx));
+      const opened = Object.entries(TAB_CHAPTER).filter(([, c]) => c > prev && c <= chIdx).map(([id]) => TABS[id] || id);
+      toast(`Chapter ${chIdx + 1} (${me.book.chapter.name}) opened${opened.length ? `: ${opened.slice(0, 5).join(', ')} unlocked.` : '.'}`);
+    }
+  }
   function applyTabVisibility() {
     const simple = simpleMode();
+    checkChapterUnlockBeat();
     const grpTabs = TAB_GROUPS.find(([g, ids]) => (g ? g.toLowerCase() : ids[0]) === activeGroup)?.[1] || [];
     for (const b of $('#tabs').children) {
       if (b.dataset.tab) b.classList.toggle('hidden', simple
-        ? (!SIMPLE_TABS.includes(b.dataset.tab) && b.dataset.tab !== currentTab)
+        ? !tabUnlockedInChapter(b.dataset.tab)
         // full mode: only the active group's screens — and a one-screen group needs no sub-row at all
         : !(grpTabs.length > 1 && grpTabs.includes(b.dataset.tab)));
       if (b.classList.contains('tabgrp')) b.classList.add('hidden'); // the old inline labels are retired — the rail replaced them
@@ -8407,6 +8444,16 @@
     applyTabVisibility();
     if (say) toast('All game screens are now available in the menu.');
   }
+  function toggleAllTabs(say = true) {
+    const next = !alltabsPref();
+    if (next) localStorage.setItem('omerta_alltabs', '1');
+    else localStorage.removeItem('omerta_alltabs');
+    applyTabVisibility();
+    if (say) toast(next ? 'All game screens are now visible.' : 'Chapter tab progression restored.');
+    return next;
+  }
+  window.toggleOmertaAllTabs = toggleAllTabs;
+  window.isOmertaAllTabs = alltabsPref;
   function buildTabs() {
     const tabs = $('#tabs'), bodies = $('#tabbodies');
     if (tabs.childElementCount) return;
@@ -11728,6 +11775,17 @@ async function renderStart() {
     const dy = hm.day || {};
     const lv = hm.live || {};
     const qf = hm.qualification || {};
+    const bk = hm.book || {};
+    const weenies = window.PlayerExperience?.skylineWeenies ? window.PlayerExperience.skylineWeenies(me, bk.weenies) : [];
+    const skylineCard = weenies.length ? `
+      <div class="card" style="margin-bottom:12px">
+        <span class="t">🌃 City Skyline</span> <span class="chip">${esc(me?.book?.chapter?.name || 'Street Thug')}</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${weenies.map((w) => `
+          <div role="button" tabindex="0" data-go-tab="${esc(w.tab)}" style="flex:1 1 140px;cursor:pointer;padding:8px;border:1px solid ${w.unlocked ? 'var(--gold)' : '#252530'};opacity:${w.unlocked ? '1' : '0.68'};border-radius:4px">
+            <div style="font-weight:700;font-size:12px">${w.unlocked ? '★ ' : '🔒 '}${esc(w.name)}</div>
+            <div class="d" style="font-size:11px">${esc(w.chairLabel || w.statusText)}</div>
+          </div>`).join('')}</div>
+      </div>` : '';
     const DAY_ICON = { done: '<span style="color:var(--dim)">✓</span>', ready: '<span style="color:var(--neon)">●</span>', todo: '<span style="color:var(--dim)">○</span>' };
     const alertsList = dy.alerts || [];
     const alertsCard = alertsList.length ? `
@@ -12193,7 +12251,7 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${alertsCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}

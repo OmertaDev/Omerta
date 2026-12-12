@@ -201,6 +201,7 @@ export function capacityPosture() {
 // ── THE COACH CENSUS — where the coach has every ACTIVE player standing, live ────────────────────
 export async function opsCoach(pool: DbPool) {
   const { loadOwned, view } = await import('./game.ts');
+  const { BOOK } = await import('./rules.ts');
   const chars = (await pool.query(
     `SELECT * FROM characters
       WHERE alive AND NOT is_npc AND last_accrued_at > now() - interval '7 days'
@@ -222,7 +223,8 @@ export async function opsCoach(pool: DbPool) {
         try {
           const acct = acctMap.get(String(ch.account_id)) || {};
           const owned = await loadOwned(pool, ch);
-          coachSlots[idx] = { ok: true, name: ch.name, coach: view(ch, acct, owned).coach };
+          const v = view(ch, acct, owned);
+          coachSlots[idx] = { ok: true, name: ch.name, coach: v.coach, book: v.book };
         } catch {
           coachSlots[idx] = { ok: false };
         }
@@ -230,10 +232,20 @@ export async function opsCoach(pool: DbPool) {
     }),
   );
   const rungs = new Map<DomainValue, DomainValue>();
-  let surveyed = 0, silent = 0;
+  const chapterCounts = (BOOK.CHAPTERS || []).map((c: DomainValue) => ({
+    id: c.id, name: c.name, current: 0, reached: 0,
+  }));
+  let surveyed = 0, silent = 0, withMission = 0;
   for (const slot of coachSlots) {
     if (!slot || !slot.ok) continue;
     surveyed++;
+    const bk = slot.book;
+    if (bk?.mission) withMission++;
+    const chIdx = Number(bk?.chapter?.idx ?? 0);
+    if (chIdx >= 0 && chIdx < chapterCounts.length) {
+      chapterCounts[chIdx].current++;
+      for (let i = 0; i <= chIdx; i++) chapterCounts[i].reached++;
+    }
     const coach = slot.coach;
     if (!coach) { silent++; continue; }
     let r = rungs.get(coach.label);
@@ -244,5 +256,10 @@ export async function opsCoach(pool: DbPool) {
   return {
     surveyed, silent, activeWindowDays: 7,
     rungs: [...rungs.values()].sort((a: DomainValue, b: DomainValue) => b.count - a.count || String(a.label).localeCompare(String(b.label))),
+    book: {
+      withMission,
+      pctWithMission: surveyed ? Math.round((100 * withMission) / surveyed) : 0,
+      chapters: chapterCounts,
+    },
   };
 }

@@ -577,9 +577,22 @@ async function chamberRecord(pool: DbPool) {
   return out;
 }
 
+export async function commissionChair(db: Queryable, seats?: DomainValue[]) {
+  const seated = seats || await seatedGangs(db);
+  const top = seated[0];
+  if (!top) return null;
+  const bossRow = (await db.query(
+    `SELECT c.name FROM gang_members gm JOIN characters c ON c.id = gm.character_id
+      WHERE gm.gang_id = $1 AND gm.role = 'boss' AND c.alive LIMIT 1`,
+    [top.id],
+  )).rows[0] || null;
+  return { family: top.name, tag: top.tag || null, boss: bossRow?.name || null };
+}
+
 export async function commissionBoard(pool: DbPool) {
   const week = weekOf();
   const seats = await seatedGangs(pool);
+  const chair = await commissionChair(pool, seats);
   const ballots = await rankedBallots(pool, week); // provisional — more casts may still land this week
   const votes = (await pool.query(
     `SELECT v.decree, v.standing, v.gang_id, g.name, g.tag FROM commission_votes v JOIN gangs g ON g.id = v.gang_id WHERE v.week=$1`, [week])).rows;
@@ -598,6 +611,7 @@ export async function commissionBoard(pool: DbPool) {
   const lobby = await lobbyBoard(pool, week);
   const lapsesMs = (week + 1) * 7 * 86400000 - dayOf() * 86400000 - (Date.now() % 86400000);
   return {
+    chair,
     seats: seats.map((s: DomainValue, i: DomainValue) => ({ name: s.name, tag: s.tag, standing: Number(s.standing), weight: COMMISSION.SEATS - i })),
     votes: votes.map((v: DomainValue) => ({ family: v.name, tag: v.tag, decree: v.decree, standing: Number(v.standing),
       weight: provisional[v.gang_id] || 0 })), // public — politics is the content
