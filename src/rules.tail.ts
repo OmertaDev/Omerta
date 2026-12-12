@@ -931,6 +931,7 @@ export const HEIST_JOBS = [
 ];
 export const heistJobOf: DomainValue = (id: DomainValue) => HEIST_JOBS.find((j: DomainValue) => j.id === id) || null;
 export const HEIST_PLAN_TTL_MS = 6 * 3600 * 1000;  // a plan goes stale after 6h (sweep refunds a living leader)
+export const HEIST_ASYNC_TTL_MS = 48 * 3600 * 1000; // opt-in async window: 48h to assemble and commit across timezones
 export const HEIST_RAT_BPS = 5000;                  // the informant's payout: 50% of the stake (self-rat is -EV)
 export const HEIST_LEADER_WEIGHT = 1.2;             // the leader's split weight (fronted the stake)
 export const HEIST_INSIDE_CD_MS = 24 * 3600 * 1000; // per-VENUE inside-job cooldown (win or lose)
@@ -3145,12 +3146,16 @@ export const FAVOR = {
   TTL_MS: 24 * 3600 * 1000,
   TAKE_BPS: 200,           // 2% off the pay — half to the street tax, half burns (the market:take shape)
   NOTE_MAX: 90,
+  FAMILY_RESPECT: 25,      // respect awarded to both poster and runner on a filled family favor (daily capped)
+  FAMILY_RESPECT_DAY_CAP: 3, // max family-favor respect awards per account per day
 };
 
 // ═══ THE CREW (omerta-crew-design.md) ═══
 export const CREW = {
   MAX_MEMBERS: 4,          // the cap — deliberately tiny vs a family's 20; a crew, not an outfit
   MIN_LEVEL: 3,            // low bar: this IS the early-game social on-ramp
+  STARTER_LVL: 5,          // level at which solo human newcomers receive consent-preserving starter crew offers
+  STARTER_BAND: 3,         // ±level band around player level for matching recruiting crews
   NAME_MAX: 24,            // the createGang name bound, so a crew reads like a family
   INVITE_TTL_MS: 72 * 3600 * 1000,   // a pending invite the worker sweeps if never answered
   // ── THE WEEKLY OBJECTIVE — the shared goal the crew cracks together (the synchronous "log in
@@ -3205,6 +3210,8 @@ export const MENTOR = {
   MILESTONES: [{ lvl: 5, cash: 2000 }, { lvl: 10, cash: 4000 }, { lvl: 15, cash: 6000 }, { lvl: 20, cash: 8000, graduate: true }],
   GIFT_CASH: 5000,
   GIFT_CD_MS: 24 * 3600 * 1000,
+  WELCOME_CASH: 2500,       // mentor-funded once-per-mentorship welcome envelope (zero-sum cash transfer)
+  WELCOME_RESPECT: 30,      // respect earned by the mentor on sending the welcome envelope
   RANKS: [ // by proteges_raised — pure status, survives death (the hitman-rep board twin)
     { at: 0, name: 'Unproven' }, { at: 1, name: 'A Made Teacher' }, { at: 3, name: 'The Counselor' },
     { at: 7, name: 'The Godfather' }, { at: 15, name: 'The Old Don' },

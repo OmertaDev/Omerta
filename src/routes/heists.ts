@@ -15,6 +15,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         Heists.planHeist(ch, req.body?.job, {
           role: req.body?.role, businessId: req.body?.businessId, fence: req.body?.fence,
           openToAgents: req.body?.openToAgents, autoGoWhenReady: req.body?.autoGoWhenReady, commit: req.body?.commit,
+          asyncWindow: req.body?.asyncWindow,
         }, client, h));
       if (res?.openToAgents === true) {
         await Syndicate.emitAgentWakeup(pool, {

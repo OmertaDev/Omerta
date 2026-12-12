@@ -43,6 +43,7 @@ import { heirloomSchoolingMult } from './mastery.ts';
 
 const uid = () => crypto.randomUUID();
 import { startFirstBlood } from './firstblood.ts';   // THE AHA MOMENT — assign a fresh player their first rival
+import { offerStarterCrew } from './crew.ts';        // D1 — consent-preserving starter crew offers at L5
 export class GameError extends Error {
   code: string;
   data?: unknown;
@@ -1014,6 +1015,11 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       const fb = await startFirstBlood(pool, accountId);
       if (fb) bus.emit(`me:${fb.characterId}`, { type: 'first_blood', payload: fb.payload });
     } catch (e: DomainValue) { console.error('first blood (post-commit, non-fatal)', e?.code || e); }
+    if (ch?._leveled && Number(ch._leveled.to) >= CREW.STARTER_LVL && Number(ch._leveled.from) < CREW.STARTER_LVL
+        && !acct?.agent_flag && !ch?.is_npc && !ch?.crew_autoinvite_opt_out) {
+      try { await offerStarterCrew(pool, accountId); }
+      catch (e: DomainValue) { console.error('starter crew offer (post-commit, non-fatal)', e?.code || e); }
+    }
     let character: DomainValue = null;
     try { character = view(ch, acct, owned); } catch (e: DomainValue) { console.error('view render (post-commit, non-fatal)', e?.code || e); }
     return { character, ...result };
@@ -1237,6 +1243,11 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       const fb = await startFirstBlood(pool, accountId);
       if (fb) bus.emit(`me:${fb.characterId}`, { type: 'first_blood', payload: fb.payload });
     } catch (e: DomainValue) { console.error('first blood (post-commit, non-fatal)', e?.code || e); }
+    if (ch?._leveled && Number(ch._leveled.to) >= CREW.STARTER_LVL && Number(ch._leveled.from) < CREW.STARTER_LVL
+        && !acct?.agent_flag && !ch?.is_npc && !ch?.crew_autoinvite_opt_out) {
+      try { await offerStarterCrew(pool, accountId); }
+      catch (e: DomainValue) { console.error('starter crew offer (post-commit, non-fatal)', e?.code || e); }
+    }
     let character: DomainValue = null;
     try { character = view(ch, acct, owned); } catch (e: DomainValue) { console.error('view render (post-commit, non-fatal)', e?.code || e); }
     return { character, ...result };

@@ -46,6 +46,8 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
     }));
   app.post('/v1/mentor/gift/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.protegeCharId, (ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) => Mentor.mentorGift(ch, protege, client, h), { requireKnown: true }));
+  app.post('/v1/mentor/welcome/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>
+    G.withTwoCharacters(pool, req.user.sub, req.params.protegeCharId, (ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) => Mentor.mentorWelcome(ch, protege, client, h), { meet: false }));
   app.get('/v1/leaderboard/mentors', { preHandler: auth }, async () => Mentor.mentorLeaderboard(pool));
 
   app.get('/v1/streak', { preHandler: auth }, async (req: DomainValue) =>
