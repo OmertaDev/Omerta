@@ -117,6 +117,8 @@
     }
   }
   function showScopes(data) {
+    $('read-scopes').replaceChildren();
+    $('prepare-scopes').replaceChildren();
     for (const entry of data.scopes || []) {
       const name = typeof entry === 'string' ? entry : entry.name;
       if (typeof name !== 'string' || name === 'omerta.actions.commit') continue;

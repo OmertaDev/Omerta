@@ -32,9 +32,17 @@
 //       DATABASE_URL='postgres://postgres@/wcost?host=/tmp&port=5433' node tools/workercost.js [players]
 import fs from 'node:fs';
 import { buildServer } from '../src/server.ts';
-import { runBuyback, mergeLegacyPools, sweepTelemetry, runSeasonRollover } from '../src/worker.ts';
+import { runBuyback, mergeLegacyPools, refillEventFund, sweepTelemetry, runSeasonRollover } from '../src/worker.ts';
+import { runHouseAgents, runMarqueePromoter } from '../src/house-agents.ts';
 import { runLedgerInvariants } from '../src/invariants.ts';
-import { sweepExpiredBounties, huntWanted, sweepContests } from '../src/social.ts';
+import { runEconomyMonitor } from '../src/economy-monitor.ts';
+import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, sweepBleedOuts, settleWars, huntWanted, sweepContests } from '../src/social.ts';
+import { sweepCapoDirectives, sweepDueConcessions } from '../src/syndicate.ts';
+import { snapshotWeeklyBulletin } from '../src/bulletin.ts';
+import { sweepExpiredDeedOffers } from '../src/deeds.ts';
+import { allocateEpoch } from '../src/brokers.ts';
+import { sweepPaymentReceipts } from '../src/payment-receipts.ts';
+import { sendDailyCashReminders } from '../src/dailyreminder.ts';
 import { sweepUncreditedFees } from '../src/fees.ts';
 import { sweepGrandReferrals } from '../src/game.ts';
 import { sweepSocialClaims, sweepCapoLicense } from '../src/growth.ts';
@@ -174,7 +182,10 @@ const INLINE = [
   ['results retention', 'DELETE FROM event_results WHERE resolved_at < $1', 7 * D],
   ['duel log retention', 'DELETE FROM duels WHERE at < $1', 60 * D],
   ['gala guest retention', 'DELETE FROM gala_guests WHERE at < $1', 7 * D],
+  ['site analytics retention', "DELETE FROM telemetry WHERE event='website_count' AND at < $1", 89 * D],
   ['oauth state sweep', 'DELETE FROM oauth_states WHERE created_at < $1', 30 * 60000],
+  ['notifications retention', "DELETE FROM notifications WHERE (delivered AND created_at < now() - interval '30 days') OR created_at < now() - interval '60 days'", null],
+  ['email auth code retention', "DELETE FROM email_auth_codes WHERE expires_at < now() - interval '1 day'", null],
   ['idempotency prune (completed)', "DELETE FROM idempotency WHERE status <> 0 AND created_at < now() - interval '24 hours'", null],
   ['idempotency prune (orphan reservations)', "DELETE FROM idempotency WHERE status = 0 AND created_at < now() - interval '7 days'", null],
 ];
@@ -193,10 +204,19 @@ const JOBS = [
   ['fair draw stamp', () => stampFairness(pool)],
   ['buyback', () => runBuyback(pool)],
   ['legacy pools', () => mergeLegacyPools(pool)],
+  ['event fund', () => refillEventFund(pool)],
   ['desk auction close', () => closeExpired(pool)],
   ['desk auction', () => openAuction(pool)],
   ['family yield', () => payFamilyYield(pool)],
   ['bounty sweep', () => sweepExpiredBounties(pool)],
+  ['bodyguard escrow sweep', () => sweepExpiredBodyguardEscrow(pool)],
+  ['bleed-out sweep', () => sweepBleedOuts(pool)],
+  ['sabotage sweep', () => sweepExpiredSabotage(pool)],
+  ['deed offer sweep', () => sweepExpiredDeedOffers(pool)],
+  ['family pvp war settle', () => settleWars(pool)],
+  ['capo directives', () => sweepCapoDirectives(pool)],
+  ['concession sweep', () => sweepDueConcessions(pool)],
+  ['weekly bulletin snapshot', () => snapshotWeeklyBulletin(pool)],
   ['fee reconcile', () => sweepUncreditedFees(pool)],
   ['store reconcile', () => sweepUncreditedStore(pool)],
   ['pass stipend sweep', () => sweepPassStipends(pool)],
@@ -205,6 +225,7 @@ const JOBS = [
   ['social claims sweep', () => sweepSocialClaims(pool)],
   ['capo license', () => sweepCapoLicense(pool)],
   ['ticker ballot', () => sweepTickerBallot(pool)],
+  ['broker epoch', () => allocateEpoch(pool)],
   ['diplomacy sweep', () => sweepDiplomacy(pool)],
   ['npc diplomacy', () => sweepNpcDiplomacy(pool)],
   ['secrets sweep', () => sweepSecrets(pool)],
@@ -216,7 +237,9 @@ const JOBS = [
   ['crew invite sweep', () => sweepCrewInvites(pool)],
   ['mentor offer sweep', () => sweepMentorOffers(pool)],
   ['prime time settle', () => settlePrimeTime(pool)],
-  ['web push sweep', () => sweepPush(pool)],
+  ['web push', () => sweepPush(pool)],
+  ['daily cash reminders', () => sendDailyCashReminders(pool)],
+  ['payment receipt sweep', () => sweepPaymentReceipts(pool)],
   ['email digest sweep', () => sweepDispatch(pool)],
   ['heist sweep', () => sweepStaleHeists(pool)],
   ['pen break sweep', () => sweepStaleBreaks(pool)],
@@ -231,6 +254,9 @@ const JOBS = [
   ['convoy hauls sweep', () => sweepConvoyHauls(pool)],
   ['population', () => runPopulation(pool)],
   ['resident behaviour', () => runResidentBehaviour(pool)],
+  ['house agents', () => runHouseAgents(pool)],
+  ['marquee promoter', () => runMarqueePromoter(pool)],
+  ['economy monitor', () => runEconomyMonitor(pool, { alert: async () => {} })],
   ['commission proposals', () => settleProposals(pool)],
   ['auction sweep', () => sweepAuctions(pool)],
   ['consignment sweep', () => sweepConsignments(pool)],
@@ -277,12 +303,13 @@ const JOBS = [
 const DECLARED = new Map([
   ...['desk dark alert', 'archiver alert', 'oracle alert', 'chain parity alert', 'vig alert', 'bond alert',
     'treasury alert', 'desk alert', 'bank alert', 'exchange alert', 'router alert', 'family buyback alert',
-    'dex bot alert'].map((l) => [l,
+    'dex bot alert', 'liquidity automation alert'].map((l) => [l,
       'fires only when its check already failed, and its cost is an outbound webhook POST — timing it would size the network, not the database']),
-  ...['oracle keeper health', 'chain parity', 'fee sync', 'store sync', 'claimed sync', 'bank harvest sync',
-    'bond sync', 'gear re-import sync', 'deed extracted sync', 'deed redeemed sync', 'deed transfer sync',
-    'stock delivered sync', 'dynasty mint sync', 'dynasty transfer sync', 'stock delivery keeper',
-    'lp depth sync', 'dex buyback', 'pol pairing'].map((l) => [l,
+  ...['oracle keeper health', 'chain parity', 'fee sync', 'store sync', 'claimed sync', 'omr deposit sync',
+    'bank harvest sync', 'bond sync', 'v4 oracle keeper', 'gear re-import sync', 'deed extracted sync',
+    'deed redeemed sync', 'deed transfer sync', 'stock delivered sync', 'dynasty mint sync',
+    'dynasty transfer sync', 'stock delivery keeper', 'stock token catalog', 'lp depth sync',
+    'dex buyback', 'pol pairing', 'liquidity automation'].map((l) => [l,
       'needs a live chain reader — dormant without CHAIN_RPC_URL, so what it costs is an RPC round trip rather than a query']),
 ]);
 

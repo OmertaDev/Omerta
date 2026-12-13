@@ -112,9 +112,9 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
         minigameResult = verifyCrimeMinigame(ch, crimeId, approach, {
           token: minigame.token,
           moves: minigame.rounds.flat(),
-        }, { forgiveMistake });
+        }, { forgiveMistake, isAgent: !!h.acct?.agent_flag });
       }
-      return G.doCrime(ch, crimeId, client, h, approach, null, minigameResult);
+      return G.doCrime(ch, crimeId, client, h, approach, undefined, minigameResult);
     }
     case 'onboard_claim':
       return W.claimOnboard(ch, tail('/v1/onboard/').replace(/\/claim$/, ''), client, h);

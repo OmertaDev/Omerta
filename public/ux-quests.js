@@ -163,8 +163,8 @@
       form.onsubmit = async event => {
         event.preventDefault(); const current = roles.find(item => item.id === role.input.value), invitation = (joining ? experience.scopeKind : scope.input.value) === 'invitation';
         const needsConsent = current?.consentRequired || invitation;
-        if (needsConsent && !check.checked) { error = 'This role needs your consent before joining.'; paint(); return; }
-        if (current?.agendaConsentRequired && !agendaCheck.checked) { error = 'This role needs your opt-in to its private agenda.'; paint(); return; }
+        if (needsConsent && !check.checked) { if (form.contains(document.activeElement)) document.activeElement.blur(); error = 'This role needs your consent before joining.'; paint(); return; }
+        if (current?.agendaConsentRequired && !agendaCheck.checked) { if (form.contains(document.activeElement)) document.activeElement.blur(); error = 'This role needs your opt-in to its private agenda.'; paint(); return; }
         const payload = joining ? { expectedRevision: experience.revision, roleId: role.input.value } : { scopeKind: scope.input.value, roleId: role.input.value };
         if (needsConsent) payload.consent = true;
         if (current?.agendaConsentRequired) payload.agendaConsent = true;
@@ -400,6 +400,7 @@
             if (value?.mystery) mystery = value.mystery;
           } finally {
             if (investigate.isConnected) investigate.disabled = false;
+            if (root?.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')) document.activeElement.blur();
             if (sameScope(account, character, generation)) paint();
           }
         });

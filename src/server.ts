@@ -2447,17 +2447,40 @@ export async function buildServer() {
   registerEstate(app, { pool, auth });
   registerDeeds(app, { pool, auth });
 
+  const lockAuctionBidder = (sql: string, id: DomainValue, accountId: DomainValue) => {
+    const prelocked = new Set<string>();
+    return {
+      prelocked,
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        prelocked.clear();
+        const row = (await client.query(sql, [id])).rows[0];
+        const ids = [...new Set([accountId, row?.bidder].filter(Boolean).map(String))].sort();
+        for (const acctId of ids) {
+          await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
+          prelocked.add(acctId);
+        }
+      },
+    };
+  };
   app.get('/v1/auction', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.auctionBoard(ch, client, h)));
-  app.post('/v1/auction/:lotId/bid', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.bidAuction(ch, req.params.lotId, req.body?.amount, client, h)));
+  app.post('/v1/auction/:lotId/bid', { preHandler: auth }, async (req: DomainValue) => {
+    const lock = lockAuctionBidder('SELECT bidder FROM auctions WHERE lot_id=$1', req.params.lotId, req.user.sub);
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Auction.bidAuction(ch, req.params.lotId, req.body?.amount, client, h, lock.prelocked),
+    { beforeCharacterLock: lock.beforeCharacterLock });
+  });
   app.post('/v1/auction/consign', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.consignTrophy(ch, req.body?.lotId, req.body?.reserve, client, h)));
   app.post('/v1/auction/consign-gear', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Auction.consignGear(ch, { gearId: req.body?.gearId, reserve: req.body?.reserve }, client, h)));
-  app.post('/v1/auction/consign/:id/bid', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.bidConsignment(ch, req.params.id, req.body?.amount, client, h)));
+  app.post('/v1/auction/consign/:id/bid', { preHandler: auth }, async (req: DomainValue) => {
+    const lock = lockAuctionBidder('SELECT bidder FROM auction_consignments WHERE id=$1', req.params.id, req.user.sub);
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Auction.bidConsignment(ch, req.params.id, req.body?.amount, client, h, lock.prelocked),
+    { beforeCharacterLock: lock.beforeCharacterLock });
+  });
   app.post('/v1/auction/consign/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.reclaimConsignment(ch, req.params.id, client, h)));
 
@@ -3252,8 +3275,22 @@ export async function buildServer() {
     if (_autoExecuteHeistId) {
       const autoRes = await Heists.maybeAutoExecuteHeist(pool, _autoExecuteHeistId).catch(() => null);
       if (autoRes?.ok) {
+        const refreshed = await G.readCharacter(pool, req.user.sub, () => ({})).catch(() => null);
+        const callerCharacterId = refreshed?.character?.id ?? actionResult?.character?.id;
+        const isLeader = Boolean(
+          callerCharacterId && autoRes.character?.id && String(autoRes.character.id) === String(callerCharacterId),
+        );
+        const safeAutoRes = { ...autoRes };
+        delete safeAutoRes.character;
+        if (!isLeader) {
+          delete safeAutoRes.share;
+          delete safeAutoRes.hot;
+          delete safeAutoRes.stakeRebate;
+        }
         actionResult.autoExecuted = true;
-        actionResult.execution = autoRes;
+        actionResult.execution = safeAutoRes;
+        if (refreshed?.character) actionResult.character = refreshed.character;
+        else delete actionResult.character;
       }
     }
     let turn: DomainValue = null;
