@@ -1023,7 +1023,10 @@ async function prepareCrimeMinigame({ base, fetchImpl, session, action }) {
     || !/^\/v1\/crimes\/[a-z0-9_-]+\/challenge(?:\?approach=(?:quiet|standard|loud))?$/.test(path))
     throw new Error('Agent Alpha received an unsupported crime minigame');
   const { minigame } = await requestJson(fetchImpl, base, path, { token: session.token });
-  if (minigame?.kind !== 'signal-lock' || minigame.maxMistakes !== 3
+  const forgiveMistakes = minigame?.forgiveMistakes == null ? 0 : minigame.forgiveMistakes;
+  if (minigame?.kind !== 'signal-lock'
+    || !Number.isInteger(forgiveMistakes) || forgiveMistakes < 0 || forgiveMistakes > 2
+    || !Number.isInteger(minigame.maxMistakes) || minigame.maxMistakes !== 3 + forgiveMistakes
     || !Array.isArray(minigame.rounds) || minigame.rounds.length !== 3
     || !minigame.rounds.every((round, index) => Array.isArray(round) && round.length === index + 3)
     || !Number.isFinite(Date.parse(minigame.expiresAt)) || Date.parse(minigame.expiresAt) <= Date.now())

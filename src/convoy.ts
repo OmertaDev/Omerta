@@ -786,7 +786,9 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
         units: Number(contract?.drug_qty || 0),
         drugQuality: Number(contract?.drug_quality || 100),
       } : {}),
-      manifest: m.map((x: DomainValue) => ({ good: x.good_id, qty: Number(x.qty) })), ambushed: mine.ambushed,
+      manifest: cargoKind === 'stash' && contract?.drug_id
+        ? [{ good: contract.drug_id, qty: Number(contract.drug_qty || 0) }]
+        : m.map((x: DomainValue) => ({ good: x.good_id, qty: Number(x.qty) })), ambushed: mine.ambushed,
       ambushes: Number(mine.ambushes || 0), insured: mine.insured,
       insuranceDue: mine.insured ? Math.floor(Number(mine.insured_loss || 0) * CONVOY.INSURE_PAYOUT_BPS / 10000) : 0,
       arrivesSeconds: mine.arrives_at ? Math.max(0, Math.ceil((new Date(mine.arrives_at).getTime() - Date.now()) / 1000)) : null };
