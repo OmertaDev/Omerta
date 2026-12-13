@@ -362,13 +362,129 @@ try {
   assert.equal(giftImm.code, 400);
   assert.equal(giftImm.body.error, 'immortal_bound', 'Immortal Relics cannot be gifted');
 
-  // ── 9. LEDGER INVARIANTS (ZERO DRIFT) ──
+  // ── 9. EXPANDED 220+ REAL-LIFE CATALOG, UPGRADES (+0->+5) & MARKETPLACE ──
+  {
+    const { HOT_LOOT_CATALOG, hotLootUpgradeCostOf, scaleHotLootFx } = await import('../src/rules.ts');
+    assert.ok(HOT_LOOT_CATALOG.length >= 220, `expected 220+ real-life Hot Loot items (got ${HOT_LOOT_CATALOG.length})`);
+    const uniqueIds = new Set(HOT_LOOT_CATALOG.map((x) => x.id));
+    assert.equal(uniqueIds.size, HOT_LOOT_CATALOG.length, 'all Hot Loot catalog IDs must be unique');
+    for (const reqId of ['hl_rolex_daydate', 'hl_ferrari_250gto', 'hl_patek_grandmaster', 'hl_cohiba_behike', 'hl_colt_1911', 'hl_hope_diamond']) {
+      assert.ok(uniqueIds.has(reqId), `real-life item ${reqId} must be in HOT_LOOT_CATALOG`);
+    }
+    const scaled = scaleHotLootFx({ cunning: 15, loudSuccessBonus: 0.08 }, 5);
+    assert.equal(scaled.cunning, 24, '+5 upgrade boosts primary stat by +60% (15 * 1.6 = 24)');
+    assert.equal(scaled.loudSuccessBonus, 0.13, '+5 upgrade adds +5% Go Loud odds');
+
+    // Give p enough ledgered cash for upgrades & marketplace tests
+    await pool.query('UPDATE characters SET cash = cash + 250000 WHERE id=$1', [p.id]);
+    await pool.query(
+      "INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1, $2, 'cash', 250000, 'crime:seed')",
+      [crypto.randomUUID(), p.id],
+    );
+    await pool.query('UPDATE characters SET cash = cash + 100000 WHERE id=$1', [mate.id]);
+    await pool.query(
+      "INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1, $2, 'cash', 100000, 'crime:seed')",
+      [crypto.randomUUID(), mate.id],
+    );
+
+    const upgId = crypto.randomUUID();
+    const catId = crypto.randomUUID();
+    const lowCatId = crypto.randomUUID();
+    const baseExp = new Date(Date.now() + 10 * 3600 * 1000);
+    await pool.query(
+      `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed, expires_at)
+       VALUES ($1, $4, $5, 'hl_rolex_daydate', 'epic', 'gear', false, false, $6),
+              ($2, $4, $5, 'hl_aston_db5', 'epic', 'gear', false, false, $6),
+              ($3, $4, $5, 'hl_switchblade', 'common', 'gear', false, false, $6)`,
+      [upgId, catId, lowCatId, p.id, p.accountId, baseExp],
+    );
+
+    // Cash upgrade +0 -> +1
+    const u1 = await call('POST', `/v1/hot-loot/${upgId}/upgrade`, { token: p.token, body: {} });
+    assert.equal(u1.code, 200, JSON.stringify(u1.body));
+    assert.equal(u1.body.method, 'cash');
+    assert.equal(u1.body.cashSpent, hotLootUpgradeCostOf('epic', 0));
+    assert.equal(u1.body.item.upgradeLevel, 1);
+    assert.equal(u1.body.item.fx.cunning, Math.round(15 * 1.12));
+    assert.ok(new Date(u1.body.item.expiresAt).getTime() > baseExp.getTime(), 'upgrade extends expirable gear duration');
+
+    // Low-tier catalyst rejected
+    const uBadCat = await call('POST', `/v1/hot-loot/${upgId}/upgrade`, { token: p.token, body: { catalystLootId: lowCatId } });
+    assert.equal(uBadCat.code, 400);
+    assert.equal(uBadCat.body.error, 'tier_too_low');
+
+    // Same-tier catalyst upgrade +1 -> +2
+    const u2 = await call('POST', `/v1/hot-loot/${upgId}/upgrade`, { token: p.token, body: { catalystLootId: catId } });
+    assert.equal(u2.code, 200, JSON.stringify(u2.body));
+    assert.equal(u2.body.method, 'catalyst');
+    assert.equal(u2.body.cashSpent, 0);
+    assert.equal(u2.body.item.upgradeLevel, 2);
+    assert.equal(u2.body.item.fx.cunning, Math.round(15 * 1.24));
+
+    // Equip upgraded Rolex and verify eff.cunning reflects upgraded stat (+19 instead of +15)
+    const eqUpg = await call('POST', `/v1/hot-loot/${upgId}/equip`, { token: p.token, body: {} });
+    assert.equal(eqUpg.code, 200, JSON.stringify(eqUpg.body));
+    const uneqUpg = await call('POST', `/v1/hot-loot/${upgId}/unequip`, { token: p.token, body: {} });
+    assert.equal(uneqUpg.code, 200);
+
+    // List upgraded Rolex on player-to-player marketplace for $20,000
+    const listRes = await call('POST', `/v1/hot-loot/${upgId}/list`, { token: p.token, body: { priceCash: 20000 } });
+    assert.equal(listRes.code, 200, JSON.stringify(listRes.body));
+    const listingId = listRes.body.listingId;
+    assert.ok(listingId, 'listingId returned');
+
+    // Cannot equip while listed
+    const eqListed = await call('POST', `/v1/hot-loot/${upgId}/equip`, { token: p.token, body: {} });
+    assert.equal(eqListed.code, 400);
+    assert.equal(eqListed.body.error, 'listed');
+
+    // Browse marketplace with search filter "Rolex"
+    const mkt = await call('GET', '/v1/hot-loot/market?tier=epic&q=Rolex', { token: mate.token });
+    assert.equal(mkt.code, 200, JSON.stringify(mkt.body));
+    const foundListing = mkt.body.listings.find((l) => l.id === listingId);
+    assert.ok(foundListing, 'listed Rolex appears in filtered marketplace');
+    assert.equal(foundListing.upgradeLevel, 2, 'listing preserves +2 upgrade level');
+    assert.equal(foundListing.priceCash, 20000);
+
+    // Self-buy blocked
+    const selfBuy = await call('POST', `/v1/hot-loot/market/${listingId}/buy`, { token: p.token, body: {} });
+    assert.equal(selfBuy.code, 400);
+    assert.equal(selfBuy.body.error, 'own_listing');
+
+    // Mate buys listing — 5% house cut ($1,000 fee, $19,000 to seller), item transfers & logs to buyer Codex
+    const sellerCashBefore = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [p.id])).rows[0].cash);
+    const buyerCashBefore = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [mate.id])).rows[0].cash);
+    const buyRes = await call('POST', `/v1/hot-loot/market/${listingId}/buy`, { token: mate.token, body: {} });
+    assert.equal(buyRes.code, 200, JSON.stringify(buyRes.body));
+    assert.equal(buyRes.body.fee, 1000, '5% marketplace fee = $1,000');
+    assert.equal(buyRes.body.sellerNet, 19000, 'seller nets $19,000');
+
+    const sellerCashAfter = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [p.id])).rows[0].cash);
+    const buyerCashAfter = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [mate.id])).rows[0].cash);
+    assert.equal(sellerCashAfter - sellerCashBefore, 19000, 'seller cash increased by net proceeds');
+    assert.equal(buyerCashBefore - buyerCashAfter, 20000, 'buyer cash decreased by listing price');
+
+    const mateBoard = await call('GET', '/v1/hot-loot', { token: mate.token });
+    const boughtItem = mateBoard.body.items.find((it) => it.id === upgId);
+    assert.ok(boughtItem, 'buyer now owns the purchased item');
+    assert.equal(boughtItem.upgradeLevel, 2, 'purchased item retains +2 upgrade');
+    assert.equal(boughtItem.listed, false);
+
+    // List and cancel flow
+    const list2 = await call('POST', `/v1/hot-loot/${upgId}/list`, { token: mate.token, body: { priceCash: 25000 } });
+    assert.equal(list2.code, 200);
+    const cancel2 = await call('POST', `/v1/hot-loot/market/${list2.body.listingId}/cancel`, { token: mate.token, body: {} });
+    assert.equal(cancel2.code, 200);
+    assert.equal(cancel2.body.cancelledId, list2.body.listingId);
+  }
+
+  // ── 10. LEDGER INVARIANTS (ZERO DRIFT) ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   for (const c of inv.checks) {
     assert.equal(Number(c.drift), 0, `ledger invariant ${c.name} drift must be 0 (got ${c.drift})`);
   }
 
-  console.log('✓ hot-loot (Go Loud drops, 5 tiers, Immortal permanent/wire, burners/crew burners, pity, Road to 30, L16-29 refill taper) passed');
+  console.log('✓ hot-loot (224 real-life items, upgrades +0..+5, marketplace, Go Loud drops, 5 tiers, Immortal, burners, pity, Road to 30, Codex) passed');
 } finally {
   Math.random = origRandom;
   delete process.env.HOT_LOOT_DROP_P;

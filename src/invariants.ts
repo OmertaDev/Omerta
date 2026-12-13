@@ -15,7 +15,7 @@ export const KNOWN_REASONS = {
     'underworld:', 'law:', 'world:', 'pen:', 'loan:', 'speakeasy:', 'boxing:', 'race:', 'port:', 'stable:', 'family:',
     'sov:', 'campaign:', 'npc:', 'dynasty:', 'soldier:', 'secret:', 'intel:', 'megaproject:', 'duel:', 'clue:', 'hustle:',
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
-    'feud:', 'concession:', 'b2b:', 'vault:',
+    'feud:', 'concession:', 'b2b:', 'vault:', 'hotloot:',
     'respec:', 'protection:', 'sabotage:', 'lobby:', 'war_book:', 'directive:', 'season:',
     'bond:', 'diner:', 'collection:',
   ],

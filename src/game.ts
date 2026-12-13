@@ -245,12 +245,12 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     UNION ALL SELECT 'col100', category, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_collection_claims WHERE account_id=$2 AND tier=100
     UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1
     UNION ALL SELECT 'mdone', mission_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM missions_done WHERE character_id=$1
-    UNION ALL SELECT 'hl', id, item_id, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, NULL::numeric, expires_at
+    UNION ALL SELECT 'hl', id, item_id, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, COALESCE(upgrade_level, 0)::numeric, expires_at
       FROM character_hot_loot
-      WHERE character_id=$1 AND NOT consumed AND equipped AND (expires_at IS NULL OR expires_at > now())
+      WHERE character_id=$1 AND NOT consumed AND NOT COALESCE(listed, false) AND equipped AND (expires_at IS NULL OR expires_at > now())
     UNION ALL SELECT 'hlinv', kind, NULL::text, COUNT(*)::numeric, NULL::numeric, NULL::timestamptz
       FROM character_hot_loot
-      WHERE character_id=$1 AND NOT consumed AND NOT equipped AND (expires_at IS NULL OR expires_at > now())
+      WHERE character_id=$1 AND NOT consumed AND NOT COALESCE(listed, false) AND NOT equipped AND (expires_at IS NULL OR expires_at > now())
       GROUP BY kind
     UNION ALL SELECT 'rms', NULL::text, NULL::text, level_req::numeric, NULL::numeric, claimed_at
       FROM character_road_milestones WHERE character_id=$1
@@ -306,7 +306,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const rvback = of('rvback', (r: DomainValue) => ({ who: r.k, at: r.ts }));
   const refx = of('refx', (r: DomainValue) => ({ respect: Number(r.n) }));
   const mdone = of('mdone', (r: DomainValue) => ({ mission_id: r.k }));
-  const hotLootEquipped = of('hl', (r: DomainValue) => ({ id: r.k, item_id: r.k2, equipped: Number(r.n) === 1, consumed: false, expires_at: r.ts })).rows;
+  const hotLootEquipped = of('hl', (r: DomainValue) => ({ id: r.k, item_id: r.k2, equipped: Number(r.n) === 1, upgrade_level: Number(r.n2 || 0), consumed: false, expires_at: r.ts })).rows;
   const hotLootUnequipped = Object.fromEntries(of('hlinv', (r: DomainValue) => [r.k, Number(r.n || 0)]).rows);
   const roadMilestonesClaimed = new Set(of('rms', (r: DomainValue) => Number(r.n)).rows);
   const tacRow = grp.get('tac')?.[0] || null;
