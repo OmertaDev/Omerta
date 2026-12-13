@@ -9,6 +9,7 @@ import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
 import { recordPlayerIntel } from '../src/playerintel.ts';
 import { opsCoach } from '../src/ops.ts';
+import { maybeCallback } from '../src/callbacks.ts';
 import { SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost } from '../src/rules.ts';
 
 const app = await buildServer();
@@ -127,6 +128,9 @@ const acctOf = async (id) => (await pool.query('SELECT account_id a FROM charact
   assert(html.includes('id="crew-autoinvite"') && html.includes("'/v1/crew/autoinvite'"), 'Starter crew autoinvite toggle wired');
   const adminHtml = readFileSync(new URL('../public/admin.html', import.meta.url), 'utf8');
   assert(adminHtml.includes('Safety, Async &amp; Sink KPIs'), 'admin ops coach renders Garon KPIs');
+  assert(html.includes('chapter-unlock-modal'), 'chapter-unlock story beat modal wired');
+  assert(html.includes('start-dilemma-card') && html.includes("'/v1/callbacks/dilemma'"), 'Chapter 1 dilemma card wired');
+  assert(html.includes('id="crew-ai-starter"') && html.includes("'/v1/crew/ai-starter'"), 'AI starter crew fallback wired');
 }
 
 // ════════════ 6 · AGENT TURN ALLY RESCUE & OPS KPI READOUT ════════════
@@ -169,6 +173,45 @@ const acctOf = async (id) => (await pool.query('SELECT account_id a FROM charact
   assert(coach.kpis.bleedOuts.rescued >= 1, 'opsCoach counts rescued bleed-outs');
   assert(coach.kpis.sleepWindows7d >= 1, 'opsCoach counts 7d sleep windows');
   assert(coach.kpis.dynastyCrowns.count >= 1 && coach.kpis.dynastyCrowns.cashBurned >= dynastyCrownCost(0), 'opsCoach counts dynasty crown burns');
+}
+
+// ════════════ 7 · CHAPTER 1 DILEMMA -> L25-35 CALLBACK, BOOK ENDGAME SINKS, AI STARTER CREW ════════════
+{
+  // Book Ch 7-9 include Dynasty Crown & Clean Hands Seal milestones
+  const p = await mk('DilemmaVic');
+  const bk = (await call('GET', '/v1/book', { token: p.token })).body;
+  const ch7Goals = bk.chapters[6].milestones.flatMap((m) => m.missions.flatMap((mi) => mi.goals.map((g) => g.id)));
+  const ch8Goals = bk.chapters[7].milestones.flatMap((m) => m.missions.flatMap((mi) => mi.goals.map((g) => g.id)));
+  const ch9Goals = bk.chapters[8].milestones.flatMap((m) => m.missions.flatMap((mi) => mi.goals.map((g) => g.id)));
+  assert(ch7Goals.includes('g_crown_1') && ch7Goals.includes('g_rico_seal_1'), 'Ch 7 includes Dynasty Crown Tier 1 & Clean Hands Seal');
+  assert(ch8Goals.includes('g_crown_3'), 'Ch 8 includes Dynasty Crown Tier 3');
+  assert(ch9Goals.includes('g_crown_5'), 'Ch 9 includes Dynasty Crown Tier 5');
+
+  // Dilemma gated at L3, latches once, pays off at L25-35 via maybeCallback
+  const dLow = await call('POST', '/v1/callbacks/dilemma', { token: p.token, body: { choice: 'spare' } });
+  assert.equal(dLow.body.error, 'level');
+  await seed(p.id, 'respect=100');
+  const dState = (await call('GET', '/v1/callbacks/dilemma', { token: p.token })).body;
+  assert.equal(dState.available, true);
+  const dOk = await call('POST', '/v1/callbacks/dilemma', { token: p.token, body: { choice: 'spare' } });
+  assert.equal(dOk.code, 200);
+  assert.equal(dOk.body.choice, 'spare');
+  const dDup = await call('POST', '/v1/callbacks/dilemma', { token: p.token, body: { choice: 'lean' } });
+  assert.equal(dDup.body.error, 'already');
+  await seed(p.id, 'respect=6500');
+  const cb = await maybeCallback(pool, await acctOf(p.id));
+  assert(cb && cb.payload?.id === 'dilemma_spare_echo', `expected dilemma_spare_echo callback, got ${JSON.stringify(cb)}`);
+
+  // Opt-in labelled [AI CREW] starter pack fallback
+  const solo = await mk('ColdStartSolo');
+  const cbBefore = (await call('GET', '/v1/crew', { token: solo.token })).body;
+  assert.equal(cbBefore.aiStarterAvailable, true);
+  const aiRes = await call('POST', '/v1/crew/ai-starter', { token: solo.token, body: {} });
+  assert.equal(aiRes.code, 200, `ai-starter failed: ${JSON.stringify(aiRes.body)}`);
+  assert(aiRes.body.name.startsWith('[AI CREW]'), 'AI starter crew is clearly labelled');
+  assert.equal(aiRes.body.isAiStarter, true);
+  const cbAfter = (await call('GET', '/v1/crew', { token: solo.token })).body;
+  assert.equal(cbAfter.crew.isAiStarter, true);
 }
 
 // Ledger invariants check (non-seeded checks)

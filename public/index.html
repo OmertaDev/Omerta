@@ -4439,6 +4439,8 @@
     if (body.op === 'dynasty_crown') bits.push(`crowned Dynasty Tier ${body.tier} (${txt(body.title || '')}) for $${fmt(body.cost)} — +${fmt(body.prestigeGained)} prestige`);
     if (typeof body.autoinvite === 'boolean') bits.push(body.autoinvite ? 'starter crew invites turned ON' : 'starter crew invites turned OFF');
     if (body.welcomed != null && body.to) bits.push(`sent $${fmt(body.welcomed)} welcome envelope to ${txt(body.to)}${body.respect ? ` (+${fmt(body.respect)} respect)` : ''}`);
+    if (body.op === 'dilemma') bits.push(txt(body.note || `recorded your Pier 4 decision (${body.choice})`));
+    if (body.op === 'ai_starter_crew') bits.push(`formed ${txt(body.name || '[AI CREW]')} (${body.members}/${body.max} seats · ${body.aiMembers || 0} AI crewmate${body.aiMembers === 1 ? '' : 's'})`);
     // The two SHIELD outcomes: the shot resolved, so it cost the search, the rounds and the trigger
     // exactly like a miss — and both read as a bare event with none of that on it.
     if (body.absorbed) bits.push(`their cover took the hit${body.shootCdSeconds ? ` · your search is burned and the trigger cools ${minsTxt(body.shootCdSeconds)}` : ''}`);
@@ -8407,8 +8409,30 @@
     const prev = Number(prevRaw);
     if (chIdx > prev) {
       localStorage.setItem(key, String(chIdx));
-      const opened = Object.entries(TAB_CHAPTER).filter(([, c]) => c > prev && c <= chIdx).map(([id]) => TABS[id] || id);
-      toast(`Chapter ${chIdx + 1} (${me.book.chapter.name}) opened${opened.length ? `: ${opened.slice(0, 5).join(', ')} unlocked.` : '.'}`);
+      const openedIds = Object.entries(TAB_CHAPTER).filter(([, c]) => c > prev && c <= chIdx).map(([id]) => id);
+      const openedNames = openedIds.map((id) => TABS[id] || id);
+      const beat = me.book.chapter.beat || 'New doors just opened across the city.';
+      const firstTab = openedIds[0] || 'start';
+      const firstTabName = TABS[firstTab] || firstTab;
+      let dlg = $('#chapter-unlock-modal');
+      if (dlg) dlg.remove();
+      dlg = document.createElement('div');
+      dlg.id = 'chapter-unlock-modal';
+      dlg.style.cssText = 'position:fixed;inset:0;z-index:92;background:rgba(8,7,10,.86);display:flex;align-items:center;justify-content:center;padding:16px';
+      dlg.innerHTML = `<div class="card" style="max-width:480px;width:100%;border-color:var(--gold)">
+        <div class="d" style="color:var(--gold);letter-spacing:1.4px;font-size:11px;font-weight:700">📖 THE BOOK — CHAPTER ${chIdx + 1} OPENED</div>
+        <h3 style="margin:6px 0 4px">${esc(me.book.chapter.name || `Chapter ${chIdx + 1}`)}</h3>
+        <div class="d" style="font-style:italic;margin-bottom:10px">"${esc(beat)}"</div>
+        ${openedNames.length ? `<div class="d" style="margin-bottom:10px">Unlocked: ${openedNames.slice(0, 6).map((n) => `<span class="chip good">${esc(n)}</span>`).join(' ')}</div>` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="act prime" id="ch-unlock-go">Explore ${esc(firstTabName)} →</button>
+          <button type="button" class="act" id="ch-unlock-close">Stay here</button>
+        </div>
+      </div>`;
+      document.body.appendChild(dlg);
+      dlg.querySelector('#ch-unlock-close').onclick = () => dlg.remove();
+      dlg.querySelector('#ch-unlock-go').onclick = () => { dlg.remove(); setTab(firstTab); };
+      dlg.onclick = (e) => { if (e.target === dlg) dlg.remove(); };
     }
   }
   function applyTabVisibility() {
@@ -9340,6 +9364,7 @@
       })()}`;
     wireSects(t);
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
+    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
 
     t.querySelectorAll('[data-mkbuy]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/kitchen/makings/${b.dataset.mkbuy}`, { qty: Number(t.querySelector(`[data-mk="${b.dataset.mkbuy}"]`).value) || 1 }).then(() => renderKitchen()));
@@ -9646,6 +9671,7 @@
     retroUX?.family?.(t, 'member');
     wireSects(t);
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
+    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
     t.querySelectorAll('[data-terrop]').forEach((b) => b.onclick = () => act('POST', `/v1/territory/${b.dataset.terrop}/op`, {}).then(() => renderFamily()));
@@ -9825,6 +9851,9 @@
       const ab = root.querySelector('#crew-autoinvite');
       if (ab) ab.onclick = () => act('POST', '/v1/crew/autoinvite', { on: !(b.autoinvite !== false) }).then(() => renderCrew());
     };
+    const aiStarterCard = b.aiStarterAvailable ? `<div class="card" style="margin-top:6px;border-color:var(--line2)"><span class="t">🤖 [AI CREW] Starter Pack</span> <span class="chip">OPT-IN</span>
+      <div class="d" style="margin-top:4px">Quiet night on the streets? Form an opt-in starter crew backed by clearly labelled AI house agents so you aren't running solo. Leave in one click whenever a human crew invites you.</div>
+      <div class="row" style="margin-top:6px"><button class="act" id="crew-ai-starter">form [AI CREW] starter pack</button></div></div>` : '';
     const inviteCards = invites.length ? `<div class="card" style="margin-top:6px"><span class="t" data-retro-crew-target="invites">You're wanted</span>
       ${invites.map((iv) => `<div class="d" style="margin-top:4px"><b>${esc(iv.name)}</b> <span class="chip">${iv.members}/${b.maxMembers}</span> — ${esc(iv.from)} put your name in
         <button class="act" data-do="POST /v1/crew/accept/${iv.crewId}" style="border-color:var(--neon)">join</button>
@@ -9834,6 +9863,7 @@
       t.innerHTML = `${coachCard('Run with a crew', 'A crew has 2 to ' + b.maxMembers + ' players, private chat, and protection from attacks by crewmates. It has no shared treasury or turf. You can leave whenever you choose.')}
         ${inviteCards}
         ${autoInviteCard}
+        ${aiStarterCard}
         <div class="card" style="margin-top:6px"><span class="t">Start your own</span>
           <div class="d" style="margin-top:4px">level ${b.minLevel}+.
             <input id="crew-name" placeholder="crew name" size="18" maxlength="${b.nameMax || 24}">
@@ -9844,6 +9874,8 @@
       retroUX?.crewDispatch?.(t,b);
       const fb = t.querySelector('#crew-form');
       if (fb) fb.onclick = () => act('POST', '/v1/crew', { name: t.querySelector('#crew-name').value }).then(() => renderCrew());
+      const aib = t.querySelector('#crew-ai-starter');
+      if (aib) aib.onclick = () => act('POST', '/v1/crew/ai-starter', {}).then(() => renderCrew());
       wireAutoInvite(t);
       wireBringOne(t);
       return;
@@ -9857,9 +9889,9 @@
         ${launchInvites.eligible ? '<button class="act" id="launch-invite-generate" style="margin-top:8px">generate an invite</button>' : ''}
         ${(launchInvites.codes || []).map((entry) => `<div class="row" style="margin-top:10px;flex-wrap:wrap"><code style="overflow-wrap:anywhere">${esc(entry.code)}</code> <span class="chip">${entry.usesLeft > 0 ? 'unused' : 'claimed'}</span>${entry.usesLeft > 0 ? ` <button class="act" data-launch-copy="${esc(entry.code)}">copy invite link</button>` : ''}</div>`).join('')}
       </div>` : ''}
-      <div class="card"><span class="t" data-retro-crew-target="roster">${esc(crew.name)}</span> <span class="chip">${mem.length}/${b.maxMembers}</span>${crew.crewRank ? ` <span class="chip good">Rank ${crew.crewRank.rank}: ${esc(crew.crewRank.name)}${crew.crewRank.heistBonus ? ` (+${(crew.crewRank.heistBonus * 100).toFixed(1)}% heist)` : ''}</span>` : ''}${crew.leader ? ' <span class="chip good">you run it</span>' : ''} <a href="#" id="crew-lb" style="font-size:11px">the deadliest crews →</a>
+      <div class="card"><span class="t" data-retro-crew-target="roster">${esc(crew.name)}</span>${crew.isAiStarter ? ' <span class="chip">🤖 AI STARTER</span>' : ''} <span class="chip">${mem.length}/${b.maxMembers}</span>${crew.crewRank ? ` <span class="chip good">Rank ${crew.crewRank.rank}: ${esc(crew.crewRank.name)}${crew.crewRank.heistBonus ? ` (+${(crew.crewRank.heistBonus * 100).toFixed(1)}% heist)` : ''}</span>` : ''}${crew.leader ? ' <span class="chip good">you run it</span>' : ''} <a href="#" id="crew-lb" style="font-size:11px">the deadliest crews →</a>
         <div class="grid" style="margin-top:6px">${mem.map((m) => `
-          <div class="card">${av(m.characterId, 30)}<span class="t">${esc(m.name)}${m.leader ? ' <span class="chip good">boss</span>' : ''}${m.isMe ? ' <span class="chip">you</span>' : ''}</span>
+          <div class="card">${av(m.characterId, 30)}<span class="t">${esc(m.name)}${m.leader ? ' <span class="chip good">boss</span>' : ''}${m.isAgent ? ' <span class="chip">🤖 AI</span>' : ''}${m.isMe ? ' <span class="chip">you</span>' : ''}</span>
             <div class="d">${m.level != null ? 'level ' + m.level : ''}${m.districtName ? ' · ' + esc(m.districtName) : ''}${m.family ? ' · ' + esc(m.family) : ''}</div>
             ${crew.leader && !m.isMe && m.characterId ? `<button class="act" data-do="DELETE /v1/crew/member/${m.characterId}" data-confirm="Cut them loose?|${esc(m.name)} is out of the crew.">cut loose</button>` : ''}</div>`).join('')}</div>
         <div style="margin-top:8px" class="d">
@@ -11821,6 +11853,14 @@ async function renderStart() {
           ? `Current mission: <b>${fmt(bkMis.done)}/${fmt(bkMis.of)}</b> ${esc(bkMis.title)}`
           : `Chapter complete — push to Level ${fmt(bkCh.nextLvl || bkCh.lvl)} for the next chapter.`}</div>
       </div>` : '';
+    const dil = hm.dilemma || {};
+    const dilemmaStartCard = dil.available ? `
+      <div class="card" id="start-dilemma-card" style="margin-bottom:12px;border-color:var(--gold)">
+        <span class="t" style="color:var(--gold)">🌑 ${esc(dil.title || 'The Dockhand Witness')}</span> <span class="chip">CHAPTER 1 CALL</span>
+        <div class="d" style="margin:6px 0">${esc(dil.prompt || '')}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${(dil.choices || []).map((c) => `
+          <button type="button" class="act" data-dilemma="${esc(c.id)}" title="${esc(c.desc || '')}">${esc(c.label)}</button>`).join('')}</div>
+      </div>` : '';
     const weenies = window.PlayerExperience?.skylineWeenies ? window.PlayerExperience.skylineWeenies(me, bk.weenies) : [];
     const skylineCard = weenies.length ? `
       <div class="card" style="margin-bottom:12px">
@@ -12308,7 +12348,7 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${bookStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
@@ -12336,6 +12376,7 @@ async function renderStart() {
 `;
     wireSects(t);
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
+    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     const bindLazySect = (sectKey, load) => {
       const det = t.querySelector(`details[data-sect="${sectKey}"]`);
       if (!det) return;
@@ -13165,6 +13206,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${sect('streets-second', 'Your Second', `named muscle who rides along on jobs, takes ${(sq.cutBps ?? 500) / 100}% of the take… and can DIE for good`, soldierBlock, (sq.roster || []).length > 0)}`;
     wireSects(t);
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
+    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.querySelectorAll('[data-soldassign]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, b.dataset.soldduty === 'guard' ? { duty: 'guard' } : {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
@@ -16369,6 +16411,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
     wireSects(t);
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
+    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.setAttribute('aria-busy', 'false');
     if (currentTab === 'portfolio') retroUX?.capital?.(t,me);
     { const panel = t.querySelector('#capital-eth-staking');

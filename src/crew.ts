@@ -213,7 +213,8 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   }
   const invites = invited.map((r: DomainValue) => ({ crewId: r.crew_id, name: r.crew_name, from: r.from_name, members: counts.get(r.crew_id) || 0 }));
   const autoinvite = !ch.crew_autoinvite_opt_out;
-  if (!crewId) return { crew: null, invites, autoinvite, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
+  const aiStarterAvailable = !crewId && !ch.is_npc;
+  if (!crewId) return { crew: null, invites, autoinvite, aiStarterAvailable, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
     ...(bounded ? { truncated } : {}) };
 
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1', [crewId])).rows[0];
@@ -225,9 +226,10 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   const intel = await playerIntelMap(client, ch.account_id);
   let mem = (await client.query(
     `SELECT cm.account_id, cm.name AS snap, cm.joined_at, c.id AS char_id, c.name,
-            gm.gang_id, g.name AS gang_name
+            gm.gang_id, g.name AS gang_name, COALESCE(ap.agent_flag, false) AS agent_flag
        FROM crew_members cm
        LEFT JOIN characters c ON c.account_id=cm.account_id AND c.alive
+       LEFT JOIN account_persistent ap ON ap.account_id=cm.account_id
        LEFT JOIN gang_members gm ON gm.character_id=c.id
        LEFT JOIN gangs g ON g.id=gm.gang_id
       WHERE cm.crew_id=$1 ORDER BY cm.joined_at, cm.account_id`
@@ -247,6 +249,7 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
       sourceName: isMe ? null : seen?.sourceName || null,
       family: isMe ? m.gang_name || null : null,
       leader: m.account_id === crew.leader_account,
+      isAgent: !!m.agent_flag,
       isMe,
     };
   });
@@ -264,9 +267,9 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   const objective = await crewObjective(client, crewId, ch.account_id, limit);   // THE CREW OBJECTIVE — the weekly shared goal
   if (bounded) { truncated.objectiveContributions = objective.truncated; delete objective.truncated; }
   return {
-    crew: { id: crewId, name: crew.name, leader: crew.leader_account === ch.account_id, members, pending,
+    crew: { id: crewId, name: crew.name, isAiStarter: String(crew.name || '').startsWith('[AI CREW]'), leader: crew.leader_account === ch.account_id, members, pending,
       recruiting: !!crew.recruiting, requests, target, objective, objectivesDone, objectivesTotal, crewRank },
-    invites, autoinvite, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
+    invites, autoinvite, aiStarterAvailable: false, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
     ...(bounded ? { truncated } : {}),
   };
 }
@@ -586,6 +589,45 @@ export async function offerStarterCrew(pool: Queryable, accountId: DomainValue) 
     }
   }
   return { offered: offeredCrews.length, crews: offeredCrews };
+}
+
+// ── D1b: OPT-IN LABELLED [AI CREW] STARTER PACK FALLBACK (cold-start safety net) ──────────────
+export async function joinAiStarterCrew(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (ch.is_npc || h?.acct?.agent_flag) throw new GameError('no', 'Starter AI crews are for solo human players.');
+  if (await crewIdOf(client, ch.account_id)) throw new GameError('in_crew', 'You already run with a crew.');
+  const baseTag = `[AI CREW] ${cleanText(ch.name).trim().slice(0, 10) || 'Pack'}`;
+  let name = baseTag.slice(0, CREW.NAME_MAX);
+  const clash = (await client.query('SELECT id FROM crews WHERE name=$1', [name])).rows[0];
+  if (clash) name = `[AI CREW] ${uid().slice(0, 8)}`;
+  const id = uid();
+  await client.query('INSERT INTO crews (id, name, leader_account, recruiting) VALUES ($1,$2,$3,false)', [id, name, ch.account_id]);
+  await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [id, ch.account_id, ch.name]);
+  const agents = (await client.query(
+    `SELECT c.account_id, c.name
+       FROM characters c
+       JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.alive AND ap.agent_flag AND NOT c.is_npc
+        AND NOT EXISTS (SELECT 1 FROM crew_members cm WHERE cm.account_id = c.account_id)
+      ORDER BY c.respect ASC
+      LIMIT 2`,
+  )).rows;
+  for (const ag of agents) {
+    await client.query(
+      'INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+      [id, ag.account_id, ag.name],
+    );
+  }
+  await client.query('DELETE FROM crew_invites WHERE account_id=$1', [ch.account_id]);
+  return {
+    ok: true,
+    op: 'ai_starter_crew',
+    id,
+    name,
+    isAiStarter: true,
+    members: 1 + agents.length,
+    aiMembers: agents.length,
+    max: CREW.MAX_MEMBERS,
+  };
 }
 
 export { crewBoard as myCrew };

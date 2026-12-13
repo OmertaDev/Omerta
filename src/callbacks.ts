@@ -1,8 +1,53 @@
-import type { DbPool, DomainValue } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 import crypto from 'node:crypto';
+import { GameError } from './game.ts';
 import { CALLBACKS, CRIME_SYNERGY, DISTRICTS, districtName, levelOf } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { generateContactCalls, recordContact } from './contacts.ts';
+
+export const CHAPTER1_DILEMMA = Object.freeze({
+  id: 'dockhand_witness',
+  minLvl: 3,
+  title: 'The Dockhand Witness',
+  prompt: 'A night-shift dockhand saw you pull a job on Pier 4. Nobody else was around. How do you handle it?',
+  choices: Object.freeze([
+    Object.freeze({ id: 'spare', label: 'Cut him loose', desc: 'Let him walk and keep your name off the pier.' }),
+    Object.freeze({ id: 'lean', label: 'Lean on him', desc: 'Make sure he remembers your face — and stays quiet.' }),
+  ]),
+});
+
+export async function dilemmaState(db: Queryable, ch: CharacterRecord) {
+  const lvl = levelOf(Number(ch.respect || 0));
+  const claims = await accountDailyClaims(db, ch.account_id, 0, 'dilemma');
+  const chosen = claims.has('spare') ? 'spare' : claims.has('lean') ? 'lean' : null;
+  return {
+    ...CHAPTER1_DILEMMA,
+    available: !ch.is_npc && lvl >= CHAPTER1_DILEMMA.minLvl && !chosen,
+    chosen,
+  };
+}
+
+export async function chooseDilemma(ch: CharacterRecord, choiceRaw: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (ch.is_npc || h?.acct?.agent_flag) throw new GameError('no', 'Only human street characters face this choice.');
+  const lvl = levelOf(Number(ch.respect || 0));
+  if (lvl < CHAPTER1_DILEMMA.minLvl) {
+    throw new GameError('level', `Reach level ${CHAPTER1_DILEMMA.minLvl} before the dockhand crosses your path.`);
+  }
+  const choice = String(choiceRaw || '').trim().toLowerCase();
+  if (choice !== 'spare' && choice !== 'lean') {
+    throw new GameError('bad_choice', "Choose 'spare' or 'lean'.");
+  }
+  const existing = await accountDailyClaims(client, ch.account_id, 0, 'dilemma');
+  if (existing.has('spare') || existing.has('lean')) {
+    throw new GameError('already', 'You already settled that business on Pier 4.');
+  }
+  const latched = await takeAccountDailyClaim(client, ch.account_id, 0, 'dilemma', choice);
+  if (!latched) throw new GameError('already', 'You already settled that business on Pier 4.');
+  const note = choice === 'spare'
+    ? 'You let the dockhand walk into the fog. Word stays quiet — for now.'
+    : 'You made your name clear under the pier lamps. He will not forget your face.';
+  return { ok: true, op: 'dilemma', id: CHAPTER1_DILEMMA.id, choice, note };
+}
 
 const uid = () => crypto.randomUUID();
 const MIN_LVL = CALLBACKS.reduce((m: number, c: DomainValue) => Math.min(m, Number(c.minLvl)), 25);
@@ -81,6 +126,11 @@ async function findSignal(pool: DbPool, pre: DomainValue, source: string): Promi
     )).rows[0];
     if (!row) return null;
     return { npc: null };
+  }
+  if (source === 'dilemma_spare' || source === 'dilemma_lean') {
+    const claims = await accountDailyClaims(pool, pre.account_id, 0, 'dilemma');
+    const want = source === 'dilemma_spare' ? 'spare' : 'lean';
+    return claims.has(want) ? { npc: null } : null;
   }
   return null;
 }

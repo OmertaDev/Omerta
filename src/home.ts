@@ -13,6 +13,7 @@ import * as Prime from './primetime.ts';
 import * as Day from './day.ts';
 import * as Payroll from './payroll.ts';
 import * as Qualification from './qualification.ts';
+import * as Callbacks from './callbacks.ts';
 import * as People from './people.ts';
 import { cityEventBoard, resultsBoard } from './events.ts';
 
@@ -36,6 +37,7 @@ export const HOME_BOARDS = [
   ['live',      '/v1/live',      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext, ctx: DomainValue) => Collision.collisionBoard(client, ch, ctx.online)],
   ['payroll',   '/v1/payroll',   (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Payroll.payrollBoard(ch, client, h)],
   ['qualification', '/v1/qualification', (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Qualification.qualificationBoard(client, ch, h)],
+  ['dilemma', '/v1/callbacks/dilemma', (ch: CharacterRecord, client: PoolClientLike) => Callbacks.dilemmaState(client, ch)],
 ];
 
 export const homeBoard = (ch: CharacterRecord, client: PoolClientLike, h: ActionContext, ctx: DomainValue = {}) => runBoards(HOME_BOARDS, ch, client, h, ctx);

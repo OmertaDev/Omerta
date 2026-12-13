@@ -36,6 +36,7 @@ import * as RG from './regimen.ts';
 import * as Hustle from './hustle.ts';
 import * as Career from './career.ts';
 import * as Book from './book.ts';
+import * as Callbacks from './callbacks.ts';
 import * as Corner from './corner.ts';
 import * as Contacts from './contacts.ts';
 import * as PlayerIntel from './playerintel.ts';
@@ -3782,6 +3783,14 @@ export async function buildServer() {
   app.post('/v1/crew/autoinvite', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub,
       (ch: CharacterRecord, client: PoolClientLike) => Crew.setCrewAutoinvite(ch, req.body?.on, client)));
+  app.post('/v1/crew/ai-starter', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.joinAiStarterCrew(ch, client, h)));
+  app.get('/v1/callbacks/dilemma', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Callbacks.dilemmaState(client, ch)));
+  app.post('/v1/callbacks/dilemma', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Callbacks.chooseDilemma(ch, req.body?.choice, client, h)));
   app.post('/v1/crew/request/:crewId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.requestJoin(ch, req.params.crewId, client, h)));
   app.post('/v1/crew/request/:characterId/accept', { preHandler: auth }, async (req: DomainValue) =>

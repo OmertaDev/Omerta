@@ -3344,6 +3344,8 @@ export const BOOK: DomainValue = {
           ] },
           { id: 'b_capo_empire', title: 'Build The Compound', tab: 'estate', goals: [
             { id: 'g_estate_5', label: 'Upgrade Estate to The Compound (Tier 5)', kind: 'owned', check: 'estate', at: 5 },
+            { id: 'g_crown_1', label: 'Crown your Dynasty (Tier 1)', kind: 'acct', field: 'dynasty_crown', at: 1 },
+            { id: 'g_rico_seal_1', label: 'Earn a Clean Hands Seal', kind: 'acct', field: 'rico_seals', at: 1 },
             { id: 'g_mast_50', label: 'Push any trade to Level 50', kind: 'mastery', at: 50 },
             { id: 'g_ladder_3', label: 'Reach Rung 3 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 3 },
             { id: 'g_skill_10', label: 'Learn 10 skills', kind: 'owned', check: 'skills', at: 10 },
@@ -3365,6 +3367,7 @@ export const BOOK: DomainValue = {
           { id: 'b_underboss_rank', title: 'Build the Palazzo & Obsidian Seal', tab: 'estate', goals: [
             { id: 'g_lvl_95', label: 'Reach Level 95', kind: 'level', at: 95 },
             { id: 'g_estate_6', label: 'Upgrade Estate to The Palazzo (Tier 6)', kind: 'owned', check: 'estate', at: 6 },
+            { id: 'g_crown_3', label: 'Elevate Dynasty Crown to Tier 3', kind: 'acct', field: 'dynasty_crown', at: 3 },
             { id: 'g_seal_5', label: 'Forge the Obsidian Seal (Tier 5)', kind: 'owned', check: 'seal', at: 5 },
             { id: 'g_found_5', label: 'Endow The Legacy Foundation (Tier 5)', kind: 'owned', check: 'foundation', at: 5 },
           ] },
@@ -3385,6 +3388,7 @@ export const BOOK: DomainValue = {
           { id: 'b_don_crown', title: 'Claim the city crown', tab: 'streets', goals: [
             { id: 'g_lvl_110', label: 'Reach Level 110 (Mob Boss)', kind: 'level', at: 110 },
             { id: 'g_m25', label: 'The Last Word', kind: 'mission', ref: 'm25' },
+            { id: 'g_crown_5', label: 'Ascend to Dynasty Crown Tier 5', kind: 'acct', field: 'dynasty_crown', at: 5 },
             { id: 'g_lvl_125', label: 'Reach Level 125 (Don of the City)', kind: 'level', at: 125 },
           ] },
           { id: 'b_don_immortal', title: 'Carve an immortal record', tab: 'portfolio', goals: [

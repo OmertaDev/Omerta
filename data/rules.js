@@ -510,6 +510,22 @@ export const CALLBACKS = [
     beat: "The old beef you settled still buys silence on the corner. Somebody tipped you where the patrol's thin tonight.",
     reward: "tip",
   },
+  {
+    id: "dilemma_spare_echo",
+    source: "dilemma_spare",
+    minLvl: 25,
+    maxLvl: 35,
+    beat: "Remember the dockhand witness you cut loose back when you were nobody? He runs the night manifest now — and just slipped you a clean ward tip.",
+    reward: "tip",
+  },
+  {
+    id: "dilemma_lean_echo",
+    source: "dilemma_lean",
+    minLvl: 25,
+    maxLvl: 35,
+    beat: "Remember the dockhand witness you leaned on in your first week? He never forgot your face — and just sent word of a wide-open district before the badges arrive.",
+    reward: "tip",
+  },
 ]
 
 export const SECRET_COMBOS = [
