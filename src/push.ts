@@ -3,7 +3,7 @@ import type { DbPool, DomainRow, DomainValue } from './types.ts';
 import dns from 'node:dns/promises';
 import webpush from 'web-push';
 import { GameError } from './game.ts';
-import { businessOf, heistJobOf, primeTimeOf } from './rules.ts';
+import { businessOf, heistJobOf, primeTimeOf, weekOf } from './rules.ts';
 import { uid } from './social/shared.ts';
 
 export function isPrivateAddr(ip: DomainValue) {
@@ -55,6 +55,7 @@ export const PUSH_TITLES: DomainValue = {
   prime_time: 'Prime Time just opened in the city',
   front_cooling: 'A business front is about to go cold',
   crew_idle_wages: 'Your Kitchen crew is draining wages with no stash',
+  sunday_wire: 'The Sunday Wire — the city kept moving',
 };
 
 function bodyFor(type: DomainValue, p: DomainValue) {
@@ -80,6 +81,7 @@ function bodyFor(type: DomainValue, p: DomainValue) {
     case 'prime_time': return `${p.label || 'Prime Time'} is live for the next hour — bonus payouts on the street.`;
     case 'front_cooling': return `Your ${p.kind || 'front'} has unpaid upkeep and goes cold in under 24h — pay the pad to keep it running.`;
     case 'crew_idle_wages': return `Your Kitchen crew is burning wages with an empty stash — cook a batch or lay them off.`;
+    case 'sunday_wire': return `Your fronts and city standings moved while you were away${p.fronts ? ` (${p.fronts} front${p.fronts === 1 ? '' : 's'} waiting)` : ''} — check The Book and collect.`;
     default: return 'Something happened in the city.';
   }
 }
@@ -561,6 +563,36 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       [uid(), r.character_id, 'crew_idle_wages', JSON.stringify({ key: idleKey, crew: Number(r.crew) })],
     );
     inserted++;
+  }
+
+  // 10) Weekly Sunday Wire re-engagement digest (Sundays UTC, subscribed humans inactive >48h, once per week)
+  if (new Date().getUTCDay() === 0) {
+    const sunKey = `sunday:${weekOf()}`;
+    const lapsed = (await pool.query(
+      `SELECT c.id AS character_id,
+              (SELECT COUNT(*) FROM businesses b WHERE b.character_id = c.id) AS fronts
+         FROM characters c
+         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.alive AND NOT c.is_npc AND NOT ap.agent_flag
+          AND c.last_accrued_at < now() - interval '48 hours'
+          AND c.last_accrued_at > now() - interval '30 days'
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.character_id = c.id
+               AND n.type = 'sunday_wire'
+               AND n.payload LIKE $1
+          )
+        LIMIT 100`,
+      [`%${sunKey}%`],
+    )).rows;
+    for (const r of lapsed) {
+      await pool.query(
+        'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+        [uid(), r.character_id, 'sunday_wire', JSON.stringify({ key: sunKey, fronts: Number(r.fronts || 0) })],
+      );
+      inserted++;
+    }
   }
 
   return inserted;

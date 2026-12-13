@@ -122,7 +122,8 @@
         <button type="button" class="act ux-pin" data-ux-pin aria-pressed="${pinned}" title="Keep up to five activities close">${pinned ? 'Unpin' : 'Pin this screen'}</button>
         <button type="button" class="act ux-search" data-ux-search>Find an activity <kbd>Ctrl K</kbd></button>
         <button type="button" class="act" data-ux-tips aria-pressed="${tipsEnabled}">Tool tips: ${tipsEnabled ? 'on' : 'off'}</button>
-        <button type="button" class="act" data-ux-alltabs aria-pressed="${Boolean(window.isOmertaAllTabs?.())}">All tabs: ${window.isOmertaAllTabs?.() ? 'on' : 'off'}</button></div>
+        <button type="button" class="act" data-ux-alltabs aria-pressed="${Boolean(window.isOmertaAllTabs?.())}">All tabs: ${window.isOmertaAllTabs?.() ? 'on' : 'off'}</button>
+        <button type="button" class="act" data-ux-sfx aria-pressed="${Boolean(window.__omertaSound?.enabled?.())}">Sound: ${window.__omertaSound?.enabled?.() ? 'on' : 'off'}</button></div>
         ${resumeValid ? `<button type="button" class="ux-resume" data-ux-go="${esc(resume.tab)}">Continue ${esc(title(resume.tab))} <span>last visited ${esc(new Date(resume.at).toLocaleDateString())}</span> →</button>` : ''}
         <div id="ux-readiness" class="ux-readiness" aria-label="Activity clocks"></div>`;
       // Avoid replacing a focused shortcut when live state changes.
@@ -134,7 +135,8 @@
               : active.hasAttribute('data-ux-search') ? 'search'
                 : active.hasAttribute('data-ux-tips') ? 'tips'
                   : active.hasAttribute('data-ux-alltabs') ? 'alltabs'
-                    : active.getAttribute('data-ux-clock-id') ? `clock:${active.getAttribute('data-ux-clock-id')}`
+                    : active.hasAttribute('data-ux-sfx') ? 'sfx'
+                      : active.getAttribute('data-ux-clock-id') ? `clock:${active.getAttribute('data-ux-clock-id')}`
                       : ''))
           : '';
         strip.innerHTML = markup; strip.dataset.markup = markup;
@@ -152,11 +154,14 @@
         strip.querySelector('[data-ux-tips]').onclick = () => { tipsEnabled = !tipsEnabled; save(); renderStrip(); renderDiscovery(); strip.querySelector('[data-ux-tips]')?.focus(); };
         const allBtn = strip.querySelector('[data-ux-alltabs]');
         if (allBtn) allBtn.onclick = () => { window.toggleOmertaAllTabs?.(true); renderStrip(); strip.querySelector('[data-ux-alltabs]')?.focus(); };
+        const sfxBtn = strip.querySelector('[data-ux-sfx]');
+        if (sfxBtn) sfxBtn.onclick = () => { window.__omertaSound?.toggle?.(); renderStrip(); strip.querySelector('[data-ux-sfx]')?.focus(); };
         if (focused) [...strip.querySelectorAll('button')].find((b) => b.dataset.uxGo === focused
           || (focused === 'pin' && b.hasAttribute('data-ux-pin'))
           || (focused === 'search' && b.hasAttribute('data-ux-search'))
           || (focused === 'tips' && b.hasAttribute('data-ux-tips'))
           || (focused === 'alltabs' && b.hasAttribute('data-ux-alltabs'))
+          || (focused === 'sfx' && b.hasAttribute('data-ux-sfx'))
           || (focused.startsWith('clock:') && b.dataset.uxClockId === focused.slice(6)))?.focus({ preventScroll: true });
       }
     }
