@@ -24,7 +24,7 @@ export function landingLoader() {
     button.disabled = on;
     if (on) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
   });
-  function asset(url, stylesheet = false) {
+  function asset(url, stylesheet = false, beforeNode = null) {
     if (pendingAssets.has(url)) return pendingAssets.get(url);
     const promise = new Promise((resolve, reject) => {
       const node = document.createElement(stylesheet ? 'link' : 'script');
@@ -39,7 +39,8 @@ export function landingLoader() {
       else { node.async = false; node.src = url; }
       node.onload = () => finish();
       node.onerror = () => finish(new Error('An optional interface asset could not load.'));
-      document.head.append(node);
+      if (stylesheet && beforeNode && beforeNode.parentNode) beforeNode.before(node);
+      else document.head.append(node);
     });
     pendingAssets.set(url, promise);
     return promise;
@@ -489,8 +490,13 @@ export function landingLoader() {
     lastTarget = target;
     $('#city-load-retry')?.remove(); setBusy(true); announce('Loading the city…');
     loading = (async () => {
+      const landingLink = document.querySelector('link[rel="stylesheet"][href^="/noir-landing.css"]');
+      const preCount = Number(CONFIG.preStyleCount || 0);
       const [, response] = await Promise.all([
-        Promise.allSettled([...CONFIG.styles.map(url => asset(url, true)), ...CONFIG.scripts.map(url => asset(url))]),
+        Promise.allSettled([
+          ...CONFIG.styles.map((url, idx) => asset(url, true, idx < preCount ? landingLink : null)),
+          ...CONFIG.scripts.map(url => asset(url)),
+        ]),
         fetch(CONFIG.runtime, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) }),
       ]);
       if (!response.ok) {
