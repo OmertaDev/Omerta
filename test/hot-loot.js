@@ -10,7 +10,7 @@ process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
 process.env.MOD_KEY = 'hot-loot-mod-key';
 
 const { buildServer } = await import('./server-fixture.js');
-const { HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, collectionCatalog, hotLootDropChanceOf, rollHotLootTier } = await import('../src/rules.ts');
+const { HOT_LOOT_CATALOG, HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, collectionCatalog, hotLootDropChanceOf, pickHotLootItem, rollHotLootTier } = await import('../src/rules.ts');
 const { awardCrewHeistLoot } = await import('../src/hotloot.ts');
 const { runLedgerInvariants } = await import('../src/invariants.ts');
 const { __setDeliver } = await import('../src/citywire.ts');
@@ -67,6 +67,17 @@ try {
   assert.equal(rollHotLootTier(20, 0.999, { isHuman: true }), 'immortal', 'L20 human unlocks immortal');
   assert.equal(rollHotLootTier(25, 0.999, { isHuman: false }), 'epic', 'Agents can never roll immortal');
 
+  // Expansive catalog breadth across all levels (76 distinct items, all unique IDs, level-gated unlocks)
+  assert(HOT_LOOT_CATALOG.length >= 75, `Expansive catalog has >=75 items (got ${HOT_LOOT_CATALOG.length})`);
+  assert.equal(new Set(HOT_LOOT_CATALOG.map((i) => i.id)).size, HOT_LOOT_CATALOG.length, 'All Hot Loot IDs are unique');
+  assert(HOT_LOOT_CATALOG.filter((i) => i.tier === 'immortal').length >= 12, 'At least 12 Immortal Relics across L20-L75+');
+  const l1Common = pickHotLootItem('common', 0.99, { level: 1 });
+  assert((l1Common.minLvl || 1) <= 1, 'L1 never rolls higher-level Common items');
+  const l75Imm = pickHotLootItem('immortal', 0.99, { level: 75 });
+  assert.equal(l75Imm.tier, 'immortal');
+  assert(HOT_LOOT_CATALOG.filter((i) => Number(i.minLvl || 1) <= 75).length > HOT_LOOT_CATALOG.filter((i) => Number(i.minLvl || 1) <= 20).length,
+    'High levels (L21-L75+) unlock substantially more discoverable loot');
+
   // ── 2. GO LOUD DROP + TIP-OFF PITY + EQUIP/STAT BOOST + EXPIRY + SALVAGE ──
   const p = await mk('Loud Louie');
   await seedCh(p.id, 'nerve=80, energy=100, cunning=150, speed=150, muscle=150, street_action_at=NULL');
@@ -99,11 +110,14 @@ try {
   assert.equal(rPity.body.hotLootPity?.triggered, true);
   assert.equal(rPity.body.hotLootPity?.pity, 0, 'Pity resets to 0 on drop');
 
-  // Verify GET /v1/hot-loot board and equip/salvage
+  // Verify GET /v1/hot-loot board, Codex discovery, and equip/salvage
   const board1 = await call('GET', '/v1/hot-loot', { token: p.token });
   assert.equal(board1.code, 200);
   assert(board1.body.items.length >= 1, 'Dropped item appears on Hot Loot board');
   assert.equal(board1.body.slots.max, 1, 'L1-L14 has 1 Hot Gear slot');
+  assert(board1.body.discovery && board1.body.discovery.total === HOT_LOOT_CATALOG.length, 'Board exposes Hot Loot Codex totals');
+  assert(board1.body.discovery.discovered >= 1, 'Dropped item logged to Hot Loot Codex');
+  assert(board1.body.discovery.nextUnlockLevel > 1, 'Low-level player sees next loot unlock level');
 
   // Seed a specific gear item to test equip -> stat boost -> unequip -> salvage
   const baseMe = await meOf(p.token);
