@@ -359,16 +359,46 @@
         if (hash && [...existingDrawer.querySelectorAll('[id]')].some((n) => '#' + n.id === hash)) existingDrawer.open = true;
       }
       const practice = document.createElement('details'); practice.id = 'ux-practice'; practice.className = 'ux-practice';
-      practice.innerHTML = `<summary>Try a practice job · no account needed</summary><div class="ux-practice-body"><span class="ux-kicker">LOCAL PRACTICE · SCRIPTED EXAMPLE</span><h3>A note under the door</h3><p>Choose an approach to see how an action becomes a receipt. This example changes no game state and awards nothing.</p><div class="ux-practice-choices" role="group" aria-label="Choose a practice approach"><button type="button" class="act" data-practice="quiet">Case it</button><button type="button" class="act prime" data-practice="standard">Do it</button><button type="button" class="act" data-practice="loud">Go loud</button></div><div class="ux-practice-receipt" aria-live="polite" aria-atomic="true"></div></div>`;
+      const jobs = [
+        { id: 'pick', title: 'Pickpocket on the Quay', nerve: 1, baseOdds: 82, basePay: '$45–$90', baseRep: 2, summary: 'Low nerve, forgiving odds — a quick first take on the docks.' },
+        { id: 'till', title: 'Skim a Backroom Till', nerve: 2, baseOdds: 68, basePay: '$140–$260', baseRep: 5, summary: 'Heavier cut, tighter margin — watch the heat if you push it.' },
+        { id: 'coupe', title: 'Boost a Parked Coupe', nerve: 3, baseOdds: 54, basePay: '$320–$560', baseRep: 10, summary: 'Real money, longer lockup if the night patrol catches you.' },
+      ];
+      let activeJob = jobs[0];
+      practice.innerHTML = `<summary>Try a practice job · no account needed</summary><div class="ux-practice-body"><span class="ux-kicker">LOCAL PRACTICE · SCRIPTED EXAMPLE</span><h3 id="ux-practice-job-title">${activeJob.title}</h3><p id="ux-practice-job-desc">${activeJob.summary} Choose an approach to preview real server modifiers. This local sandbox changes no game state and awards nothing.</p><div class="ux-practice-jobs" role="group" aria-label="Choose a practice job">${jobs.map((j, i) => `<button type="button" class="ux-job-chip${i === 0 ? ' is-selected' : ''}" data-practice-job="${j.id}" aria-pressed="${i === 0 ? 'true' : 'false'}">${j.title} <span>${j.nerve} nerve</span></button>`).join('')}</div><div class="ux-practice-choices" role="group" aria-label="Choose a practice approach"><button type="button" class="act" data-practice="quiet">Case it <span>1.12× odds</span></button><button type="button" class="act prime" data-practice="standard">Do it <span>1.00× base</span></button><button type="button" class="act" data-practice="loud">Go loud <span>1.22× pay · +6 heat</span></button></div><div class="ux-practice-receipt" aria-live="polite" aria-atomic="true"></div></div>`;
       ($('#operation-practice-slot') || $('#enter-city')?.parentElement || main).append(practice);
       const outcomes = {
-        quiet: ['QUIET APPROACH', 'You read the room before moving. A live receipt would show the outcome, nerve spent, heat, and funded reward.'],
-        standard: ['STANDARD APPROACH', 'The job is complete in this scripted example. A live result can succeed or fail and always uses the current server rules.'],
-        loud: ['LOUD APPROACH', 'The room turns toward you. Compare the live job’s heat and jail terms before choosing this approach in the city.'],
+        quiet: { label: 'QUIET APPROACH', oddsMult: 1.12, payNote: '0.89× cash · 1.00× respect', heatNote: '+0 extra heat', jailNote: '0.8× jail time', detail: 'You read the room before moving. Safer odds and shorter lockup, for a smaller cash cut.' },
+        standard: { label: 'STANDARD APPROACH', oddsMult: 1.0, payNote: '1.00× cash · 1.00× respect', heatNote: 'Base heat', jailNote: '1.0× base jail time', detail: 'The job runs at its posted numbers. A live roll can succeed or fail under current server rules.' },
+        loud: { label: 'LOUD APPROACH', oddsMult: 0.82, payNote: '1.22× cash · 1.15× respect', heatNote: '+6 extra heat', jailNote: '1.4× jail time', detail: 'The whole block hears it. Bigger payout and respect, but lower odds, extra heat, and longer lockup.' },
       };
+      let activeApproach = '';
+      const renderReceipt = (approachKey) => {
+        const mod = outcomes[approachKey];
+        if (!mod) return;
+        activeApproach = approachKey;
+        const pct = Math.min(95, Math.max(20, Math.round(activeJob.baseOdds * mod.oddsMult)));
+        const rolled = Math.floor(Math.random() * 100) + 1;
+        const clean = rolled <= pct;
+        practice.querySelector('.ux-practice-receipt').innerHTML = `<div class="ux-receipt-head"><strong>PRACTICE RECEIPT · ${mod.label}</strong><span class="ux-receipt-roll ${clean ? 'is-clean' : 'is-caught'}">${clean ? 'SIMULATED CLEAN TAKE' : 'SIMULATED BUST'} (${pct}% ODDS)</span></div><p>${mod.detail}</p><div class="ux-odds-bar" aria-hidden="true"><span style="width:${pct}%"></span></div><dl><div><dt>Scenario</dt><dd>${activeJob.title} (${activeJob.nerve} nerve · est. ${activeJob.basePay})</dd></div><div><dt>Modifiers</dt><dd>${mod.payNote} · ${mod.heatNote} · ${mod.jailNote}</dd></div><div><dt>Reward</dt><dd>None · practice only</dd></div><div><dt>Cost</dt><dd>None · no game resources used</dd></div></dl><div class="ux-receipt-foot"><span>Ready for a live roll?</span><button type="button" class="act prime ux-practice-launch">Now pull a real job →</button></div>`;
+        const launch = practice.querySelector('.ux-practice-launch');
+        if (launch) launch.onclick = () => { const g = $('#btn-guest'); if (g) { g.scrollIntoView({ behavior: 'smooth', block: 'center' }); g.click(); } };
+      };
+      practice.querySelectorAll('[data-practice-job]').forEach((chip) => chip.onclick = () => {
+        activeJob = jobs.find((j) => j.id === chip.dataset.practiceJob) || jobs[0];
+        practice.querySelectorAll('[data-practice-job]').forEach((c) => {
+          const on = c === chip;
+          c.classList.toggle('is-selected', on);
+          c.setAttribute('aria-pressed', String(on));
+        });
+        const t = practice.querySelector('#ux-practice-job-title');
+        const d = practice.querySelector('#ux-practice-job-desc');
+        if (t) t.textContent = activeJob.title;
+        if (d) d.textContent = `${activeJob.summary} Choose an approach to preview real server modifiers. This local sandbox changes no game state and awards nothing.`;
+        if (activeApproach) renderReceipt(activeApproach);
+      });
       practice.querySelectorAll('[data-practice]').forEach((button) => button.onclick = () => {
-        const [label, detail] = outcomes[button.dataset.practice];
-        practice.querySelector('.ux-practice-receipt').innerHTML = `<strong>PRACTICE RECEIPT · ${label}</strong><p>${detail}</p><dl><div><dt>Reward</dt><dd>None · practice only</dd></div><div><dt>Cost</dt><dd>None · no game resources used</dd></div><div><dt>Next move</dt><dd>Compare another approach or enter the city.</dd></div></dl>`;
+        renderReceipt(button.dataset.practice);
         practice.querySelectorAll('[data-practice]').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
       });
     }

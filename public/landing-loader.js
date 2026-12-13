@@ -20,7 +20,7 @@ export function landingLoader() {
   const pendingAssets = new Map();
   let loading = null, ready = false, partial = false, lastTarget = null, unmount = () => {};
   const announce = text => { if (!status) return; status.hidden = !text; status.textContent = text; };
-  const setBusy = on => document.querySelectorAll(entries).forEach(button => {
+  const setBusy = on => document.querySelectorAll(`${entries}, #btn-guest-sticky`).forEach(button => {
     button.disabled = on;
     if (on) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
   });
@@ -226,6 +226,200 @@ export function landingLoader() {
         copyTimer = setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2200);
       });
       cleanup.push(() => clearTimeout(copyTimer));
+    }
+
+    // Custom cinema cover overlay for #films (zero eager video bytes)
+    document.querySelectorAll('#screen-auth [data-film-player]').forEach(frame => {
+      const video = frame.querySelector('video');
+      const cover = frame.querySelector('.film-cover');
+      if (!video || !cover) return;
+      frame.dataset.filmReady = 'true';
+      listen(cover, 'click', () => {
+        reveal(video);
+        video.load();
+        cover.hidden = true;
+        frame.classList.add('is-playing');
+        video.focus();
+        video.play().catch(() => {});
+      });
+    });
+
+    // Live non-blocking "Tonight in the City" server pulse
+    const pulseHost = $('#city-pulse');
+    const pulseMetrics = $('#city-pulse-metrics');
+    const pulseDispatch = $('#city-pulse-dispatch');
+    const pulseHeadline = $('#city-pulse-headline');
+    if (pulseHost && pulseMetrics && typeof fetch === 'function') {
+      const readJson = url => fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: events.signal })
+        .then(r => r.ok ? r.json() : null).catch(() => null);
+      Promise.all([readJson('/v1/city'), readJson('/v1/blotter?limit=3')]).then(([city, blotter]) => {
+        if (events.signal.aborted) return;
+        const chips = [];
+        const p = blotter?.pulse;
+        if (p?.season && p?.day && p?.of) chips.push(`Season ${p.season} · Day ${p.day}/${p.of}`);
+        else if (city?.day) chips.push(`City Day ${city.day}`);
+        if (city?.event?.name) {
+          const phase = city?.clock?.phase ? ` · ${city.clock.phase[0].toUpperCase()}${city.clock.phase.slice(1)}` : '';
+          chips.push(`${city.event.name}${phase}`);
+        }
+        if (p?.livingPlayers > 0) {
+          const agents = p.livingAgents > 0 ? ` · ${p.livingAgents} AI` : '';
+          chips.push(`${p.livingPlayers} living ${p.livingPlayers === 1 ? 'street' : 'streets'}${agents}`);
+        }
+        if (p?.heldTurf > 0) chips.push(`${p.heldTurf}/6 turf held`);
+        const latest = Array.isArray(blotter?.blotter) ? blotter.blotter.find(item => item?.headline) : null;
+        if (!chips.length && !latest) return;
+        pulseMetrics.textContent = '';
+        chips.forEach(text => {
+          const span = document.createElement('span');
+          span.className = 'city-pulse__chip';
+          span.textContent = text;
+          pulseMetrics.append(span);
+        });
+        if (latest && pulseDispatch && pulseHeadline) {
+          pulseHeadline.textContent = latest.headline;
+          pulseDispatch.hidden = false;
+        }
+        pulseHost.hidden = false;
+      }).catch(() => {});
+    }
+
+    // 6-District mobile carousel jump sync + lazy live turf badges
+    const atlas = $('#district-atlas');
+    const atlasGrid = $('#atlas-grid');
+    const atlasPills = [...document.querySelectorAll('#district-atlas [data-district-jump]')];
+    if (atlasGrid && atlasPills.length) {
+      const atlasCards = [...atlasGrid.querySelectorAll('article')];
+      const setAtlasPill = idx => atlasPills.forEach((pill, i) => {
+        const on = i === idx;
+        pill.classList.toggle('is-active', on);
+        pill.setAttribute('aria-pressed', String(on));
+      });
+      atlasPills.forEach((pill, idx) => {
+        listen(pill, 'click', () => {
+          const card = atlasCards[idx];
+          if (!card) return;
+          setAtlasPill(idx);
+          card.querySelectorAll('[data-lazy-src]').forEach(reveal);
+          atlasGrid.scrollTo({ left: card.offsetLeft - atlasGrid.offsetLeft, behavior: reduced.matches ? 'auto' : 'smooth' });
+        });
+      });
+      let atlasScrollTimer = null;
+      listen(atlasGrid, 'scroll', () => {
+        clearTimeout(atlasScrollTimer);
+        atlasScrollTimer = setTimeout(() => {
+          const mid = atlasGrid.scrollLeft + atlasGrid.clientWidth / 2;
+          let best = 0, dist = Infinity;
+          atlasCards.forEach((card, i) => {
+            const d = Math.abs((card.offsetLeft - atlasGrid.offsetLeft + card.offsetWidth / 2) - mid);
+            if (d < dist) { dist = d; best = i; }
+          });
+          setAtlasPill(best);
+        }, 80);
+      }, { passive: true });
+      cleanup.push(() => clearTimeout(atlasScrollTimer));
+    }
+    if (atlas && typeof fetch === 'function') {
+      let turfLoaded = false;
+      const loadTurf = () => {
+        if (turfLoaded) return;
+        turfLoaded = true;
+        fetch('/v1/districts', { credentials: 'omit', referrerPolicy: 'no-referrer', signal: events.signal })
+          .then(r => r.ok ? r.json() : null)
+          .then(data => {
+            if (events.signal.aborted || !Array.isArray(data?.districts)) return;
+            for (const d of data.districts) {
+              const badge = atlas.querySelector(`[data-district-holder="${d.id}"]`);
+              if (!badge) continue;
+              if (d.holder?.name) {
+                badge.textContent = `HELD BY ${d.holder.name}`;
+                badge.className = 'atlas-holder is-family';
+                badge.hidden = false;
+              } else if (d.occupiedBy?.name) {
+                badge.textContent = `CARTEL · ${d.occupiedBy.name}`;
+                badge.className = 'atlas-holder is-npc';
+                badge.hidden = false;
+              }
+            }
+          }).catch(() => {});
+      };
+      if ('IntersectionObserver' in window) {
+        const turfObs = new IntersectionObserver(items => {
+          if (items.some(i => i.isIntersecting)) { loadTurf(); turfObs.disconnect(); }
+        }, { rootMargin: '200px 0px' });
+        turfObs.observe(atlas);
+        cleanup.push(() => turfObs.disconnect());
+      } else loadTurf();
+    }
+
+    // Lazy live Arena snapshot inside #agent-players
+    const agentSection = $('#agent-players');
+    const arenaLive = $('#agent-arena-live');
+    if (agentSection && arenaLive && typeof fetch === 'function') {
+      let arenaLoaded = false;
+      const loadArena = () => {
+        if (arenaLoaded) return;
+        arenaLoaded = true;
+        fetch('/v1/arena', { credentials: 'omit', referrerPolicy: 'no-referrer', signal: events.signal })
+          .then(r => r.ok ? r.json() : null)
+          .then(data => {
+            if (events.signal.aborted || !data) return;
+            const cup = Array.isArray(data.seasonCups?.cups) ? data.seasonCups.cups.find(c => c?.leader) : null;
+            const count = Number(data.economy?.agents || 0);
+            if (!cup && count <= 0) return;
+            arenaLive.textContent = '';
+            const tag = document.createElement('span');
+            tag.className = 'agent-arena-live__tag';
+            tag.textContent = count > 0 ? `LIVE ARENA · ${count} ACTIVE AI` : 'LIVE ARENA';
+            const body = document.createElement('span');
+            body.className = 'agent-arena-live__copy';
+            body.textContent = cup
+              ? `${cup.title}: ${cup.leader}${cup.metricLabel ? ` (${cup.metricLabel})` : ''}`
+              : `Collective wealth band: ${data.economy?.collectiveWealthBand || 'Live board'}`;
+            arenaLive.append(tag, body);
+            arenaLive.hidden = false;
+          }).catch(() => {});
+      };
+      if ('IntersectionObserver' in window) {
+        const arenaObs = new IntersectionObserver(items => {
+          if (items.some(i => i.isIntersecting)) { loadArena(); arenaObs.disconnect(); }
+        }, { rootMargin: '200px 0px' });
+        arenaObs.observe(agentSection);
+        cleanup.push(() => arenaObs.disconnect());
+      } else loadArena();
+    }
+
+    // Mobile sticky entry bar (<= 760px, only between hero exit and closing section)
+    const stickyBar = $('#mobile-sticky-cta');
+    const stickyBtn = $('#btn-guest-sticky');
+    const stickyDismiss = $('#btn-sticky-dismiss');
+    const heroActions = $('#enter-city');
+    const closingBand = $('#screen-auth .closing-entry');
+    const footerEl = $('#screen-auth .lfoot');
+    if (stickyBar && stickyBtn && heroActions) {
+      let dismissed = false, heroPast = false, bottomVisible = false;
+      const mobileMq = matchMedia('(max-width: 760px)');
+      const syncSticky = () => {
+        const show = !dismissed && mobileMq.matches && heroPast && !bottomVisible;
+        stickyBar.hidden = !show;
+      };
+      listen(stickyBtn, 'click', () => { $('#btn-guest')?.click(); });
+      listen(stickyDismiss, 'click', () => { dismissed = true; syncSticky(); });
+      listen(mobileMq, 'change', syncSticky);
+      if ('IntersectionObserver' in window) {
+        const heroObs = new IntersectionObserver(([entry]) => {
+          heroPast = !entry.isIntersecting && entry.boundingClientRect.bottom < 0;
+          syncSticky();
+        });
+        heroObs.observe(heroActions);
+        const bottomObs = new IntersectionObserver(items => {
+          bottomVisible = items.some(i => i.isIntersecting);
+          syncSticky();
+        }, { rootMargin: '80px 0px' });
+        if (closingBand) bottomObs.observe(closingBand);
+        if (footerEl) bottomObs.observe(footerEl);
+        cleanup.push(() => { heroObs.disconnect(); bottomObs.disconnect(); stickyBar.hidden = true; });
+      }
     }
 
     const line = $('#wire-line'), toggle = $('#wire-toggle');
