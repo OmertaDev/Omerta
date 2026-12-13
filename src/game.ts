@@ -1430,8 +1430,6 @@ const COACH_RULES = [
   (s: DomainValue) => s.lvl < 5 && Number(s.ch.nerve) < 2 && ['Out of nerve', 'Jobs cost nerve, which refills by a few points each minute. While you wait, collect rewards marked READY on Start Here, train at the gym, or share a growth post for an instant nerve refill.', 'start'],
   (s: DomainValue) => s.lvl < 5 && ['Get to level 5', `You need ${Math.max(0, PACING.LEVEL_DIVISOR * 16 - Number(s.ch.respect))} more respect to reach level 5 and swear into your Path for free. Chain clean jobs for Hot Hand streaks, grab Corner envelopes (+15 rep), or pull Daily Work.`, 'streets'],
   (s: DomainValue) => s.lvl >= 5 && !s.ch.path && ['You\'ve made rank', 'Choose one of six Paths for free on the Streets — includes starter gear and a 30-minute debut overdrive.', 'streets'],
-  (s: DomainValue) => s.roadMilestoneReady && [`Claim Road to 30 reward (L${s.roadMilestoneReady.level})`, `${s.roadMilestoneReady.title} is unlocked — ${s.roadMilestoneReady.rewardLabel}. Open Hot Loot & Milestones on Streets to claim it.`, 'streets'],
-  (s: DomainValue) => s.pityNearFull && ['Tip-Off Gauge is almost full', `You are at ${s.hotLootPity}/${HOT_LOOT_CONFIG.PITY_MAX} on your Tip-Off Gauge — your next Go Loud win guarantees a Hot Loot drop.`, 'streets'],
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && s.lvl <= M3.COACH_FAMILY_BAND_LVL && ['Find a family', 'Join a family or start your own for shared turf, tribute, wars, and backup.', 'family'],
   (s: DomainValue) => s.obGameplayPending && [`Finish your First Week (${s.obGameplayDone}/${s.obGameplayTotal})`, 'Complete the First Week checklist and claim your cash rewards on Start Here.', 'start'],
   (s: DomainValue) => !s.hasEarner && s.lvl >= 3 && ['Money while you sleep', 'Buy a low-cost racket in The Empire to earn income while you are offline. Kitchens and fronts unlock later.', 'empire'],
@@ -1467,8 +1465,6 @@ const COACH_RULES = [
   (s: DomainValue) => (s.work.drillsTaken || 0) < 2 && s.lvl >= 3 && ['The trainers have work for you', 'Each fixture sets a daily job. Complete one to earn free discipline XP and raise your caps.', 'life'],
   (s: DomainValue) => s.nearMastery && [`One level off a ${s.nearMastery.t.name} perk`, `Keep working ${s.nearMastery.t.name} to reach L${s.nearMastery.at} and gain ${MASTERY.PERKS[s.nearMastery.t.id]?.what || 'a lasting bonus'}. The Trades board on The Life tab shows your progress in each track.`, 'life'],
   (s: DomainValue) => s.flashpointReady && ['Collect your Flashpoint surge cut', 'You worked the active District Flashpoint block. Claim your surge cash and Inside Tip on Streets before the window rotates.', 'streets'],
-  (s: DomainValue) => s.unequippedHotGear && ['Equip your Hot Gear', 'You have an open Hot Slot and Hot Gear cooling in your stash. Equip it on Streets before the clock runs down.', 'streets'],
-  (s: DomainValue) => s.unusedHotBurner && ['Activate a Hot Burner', 'You are carrying an unused timed or Crew Burner from Go Loud. Pop it on Streets before a run to boost odds or buff your crew.', 'streets'],
   (s: DomainValue) => Number(s.ch.cash) > CONSTANTS.COACH_BANK_NUDGE && Number(s.ch.cash) > Number(s.ch.bank) && ['You\'re carrying too much', 'Deposit your pocket cash at the bank to protect it from a jump.', 'streets'],
   (s: DomainValue) => Number(s.ch.energy) >= s.maxEnergy * 0.75 && ['Full tank', 'You have plenty of energy to spend at the gym, boosting cars, or on heist crews, cartel raids, convoy ambushes, and shakedowns. Crimes spend nerve instead.', 'streets'],
   (s: DomainValue) => s.lvl > 9 + M3.COACH_SOCIAL_BAND_LVLS && !Number(s.acct.heists_pulled || 0) && ['Find a crew', 'Open Big Scores ▸ Crew Heists to plan or join your first crew score. It needs at least two players and pays more than a solo job.', 'scores'],
@@ -1476,6 +1472,10 @@ const COACH_RULES = [
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && ['Still running solo', 'A family gives you access to shared turf, tribute, wars, and backup. You can also keep playing solo.', 'family'],
   (s: DomainValue) => !s.ch.will_business_kind && (s.lvl >= 6 || Number(s.ch.cash) + Number(s.ch.bank) >= 25000 || (s.owned.businesses || []).length > 0) && ['Seal your Underworld Will', 'Seal a Bloodline Trust (30% bank shielded up to $250k) or name an owned front in your Will on My Profile or Streets so your heir starts ahead.', 'profile'],
   (s: DomainValue) => !s.ch.getaway_car_id && s.lvl >= 8 && (s.owned.cars || []).some((c: DomainValue) => !c.listed && !c.pledged && Number(c.dmg || 0) < 90) && ['Stage a getaway car', 'Assign a clean garage car as your staged getaway car in The Garage to boost street crime odds and cut bust time.', 'garage'],
+  (s: DomainValue) => s.roadMilestoneReady && [`Claim Road to 30 reward (L${s.roadMilestoneReady.level})`, `${s.roadMilestoneReady.title} is unlocked — ${s.roadMilestoneReady.rewardLabel}. Open Hot Loot & Milestones on Streets to claim it.`, 'streets'],
+  (s: DomainValue) => s.pityNearFull && ['Tip-Off Gauge is almost full', `You are at ${s.hotLootPity}/${HOT_LOOT_CONFIG.PITY_MAX} on your Tip-Off Gauge — your next Go Loud win guarantees a Hot Loot drop.`, 'streets'],
+  (s: DomainValue) => s.unequippedHotGear && ['Equip your Hot Gear', 'You have an open Hot Slot and Hot Gear cooling in your stash. Equip it on Streets before the clock runs down.', 'streets'],
+  (s: DomainValue) => s.unusedHotBurner && ['Activate a Hot Burner', 'You are carrying an unused timed or Crew Burner from Go Loud. Pop it on Streets before a run to boost odds or buff your crew.', 'streets'],
 ];
 
 function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState) {

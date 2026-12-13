@@ -236,11 +236,20 @@ try {
   assert(dayAlertIds.includes('hot_gear_expiring'), `hot_gear_expiring alert fires <4h (got ${dayAlertIds})`);
   assert(dayAlertIds.includes('road_milestone_ready'), `road_milestone_ready alert fires for unclaimed L10+ (got ${dayAlertIds})`);
 
-  // Coach surfaces Tip-Off near full when at PITY_MAX - 1
-  await pool.query('UPDATE character_tactical_state SET hot_loot_pity=$2 WHERE actor_id=$1', [p.id, HOT_LOOT_CONFIG.PITY_MAX - 1]);
-  const coachMe = await meOf(p.token);
+  // Coach surfaces Road to 30 & Tip-Off near full in the Work Board once starter milestones are cleared
+  const coachPlayer = await mk('Coach Carla');
+  await seedCh(coachPlayer.id, `respect=${PACING.LEVEL_DIVISOR * 16}, path='gun', lab='street', lc_crime=5, mission_at=now() + interval '1 hour'`);
+  await pool.query("UPDATE account_persistent SET onboard='{\"ob_crime\":true,\"ob_boost\":true,\"ob_bank\":true,\"ob_path\":true}' WHERE account_id=$1", [coachPlayer.accountId]);
+  await pool.query("INSERT INTO character_skills (character_id, skill_id) VALUES ($1, 'bruiser')", [coachPlayer.id]);
+  await pool.query("INSERT INTO gang_members (gang_id, character_id, role) VALUES ($1, $2, 'soldier')", [gangId, coachPlayer.id]);
+  await pool.query(
+    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity) VALUES ($1, $2)
+     ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
+    [coachPlayer.id, HOT_LOOT_CONFIG.PITY_MAX - 1],
+  );
+  const coachMe = await meOf(coachPlayer.token);
   const coachLabels = (coachMe.coachPlan || []).map((r) => r.label);
-  assert(coachLabels.some((l) => l.includes('Claim Road to 30') || l.includes('Tip-Off') || l.includes('Hot')),
+  assert(coachLabels.some((l) => l.includes('Claim Road to 30') || l.includes('Tip-Off')),
     `Coach surfaces Hot Loot / Road to 30 guidance (got ${JSON.stringify(coachLabels)})`);
 
   // Crew Heist loot synergy: +2 Tip-Off pity + 1x/day Crew Round of Rye burner

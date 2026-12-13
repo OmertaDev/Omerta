@@ -7,7 +7,7 @@ const dayKey = (d: DomainValue) => new Date(d).toISOString().slice(0, 10);
 
 // ── the system catalog ───────────────────────────────────────────────────────────────────────────
 export const SYSTEMS: DomainValue = {
-  'streets / crime': ['crime_attempt', 'flashpoint_claim'],
+  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'road_milestone_claim'],
   'the kitchen': ['deal', 'raid'],
   'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'sleep_window', 'bodyguard_hire', 'bodyguard_absorb', 'vendetta_unmask'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
