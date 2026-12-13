@@ -75,16 +75,16 @@ const kill = async (id) => {
   assert.equal(result.code, 200, JSON.stringify(result.body));
   return result.body.heirId;
 };
+const jobs = dailyJobsOf(today);
 const setCounters = async (characterId, counters) => pool.query(
-  `INSERT INTO daily_progress (character_id, day, counters) VALUES ($1,$2,$3)
-   ON CONFLICT (character_id,day) DO UPDATE SET counters=$3`,
-  [characterId, today, JSON.stringify(counters)]);
+  `INSERT INTO daily_progress (character_id, day, counters, board) VALUES ($1,$2,$3,$4)
+   ON CONFLICT (character_id,day) DO UPDATE SET counters=$3, board=COALESCE(daily_progress.board, $4)`,
+  [characterId, today, JSON.stringify(counters), JSON.stringify(jobs.map((job) => job.id))]);
 const claimsOf = async (accountId) => (await pool.query(
   `SELECT scope, claim_id FROM account_daily_claims WHERE account_id=$1 AND day=$2
     ORDER BY scope, claim_id`, [accountId, today])).rows.map((row) => `${row.scope}:${row.claim_id}`).sort();
 
 try {
-  const jobs = dailyJobsOf(today);
   const completedCounters = Object.fromEntries(jobs.map((job) => [job.k, job.n]));
 
   // Upgrade state: the old build already paid and killed this character before account/day latches

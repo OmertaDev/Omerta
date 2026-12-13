@@ -464,21 +464,6 @@ async function cancelBout(client: PoolClientLike, bout: DomainValue, killerCh?: 
 export async function cancelMainEventsAtDeath(client: PoolClientLike, characterId: DomainValue, killerCh: DomainValue) {
   const bouts = (await client.query(
     "SELECT * FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1) ORDER BY id", [characterId])).rows;
-  if (!bouts.length) return;
-  const alreadyLocked = new Set([characterId, ...(killerCh?.id ? [killerCh.id] : [])]);
-  const bettorIds = new Set<string>();
-  for (const bout of bouts) {
-    const rows = (await client.query(
-      'SELECT b.bettor_char FROM boxing_bets b JOIN characters c ON c.id=b.bettor_char WHERE b.bout_id=$1 AND c.alive',
-      [bout.id],
-    )).rows;
-    for (const r of rows) {
-      if (r.bettor_char && !alreadyLocked.has(r.bettor_char)) bettorIds.add(String(r.bettor_char));
-    }
-  }
-  for (const cid of [...bettorIds].sort()) {
-    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-  }
   for (const bout of bouts) await cancelBout(client, bout, killerCh);
 }
 

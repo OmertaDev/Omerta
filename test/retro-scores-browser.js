@@ -84,7 +84,8 @@ try{
    const openConvoy=await action(page.locator('#cv-open'),'/v1/convoy');
    assert(openConvoy && (openConvoy.id || openConvoy.convoy || openConvoy.ok));
    await panel.getByText('Loading cargo',{exact:true}).waitFor();
-   await action(page.locator('[data-do="POST /v1/convoy/cancel"]'),'/v1/convoy/cancel');
+   await page.locator('[data-do="POST /v1/convoy/cancel"]').click();
+   await action(page.getByRole('button',{name:'Cancel convoy',exact:true}),'/v1/convoy/cancel');
    await panel.getByText('No active shipment',{exact:true}).waitFor();
    assert.equal((await leader.view()).cargo.gin,2);
    assert.deepEqual(posts,['/v1/heists/plan',path,'/v1/convoy','/v1/convoy/cancel']);assert.deepEqual(errors,[]);
