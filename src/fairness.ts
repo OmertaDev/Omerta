@@ -14,10 +14,11 @@ const storedRow = async (q: Queryable, day: DomainValue) =>
 
 export async function stampFairness(pool: DbPool) {
   const day = dayOf();
-  const have = await storedRow(pool, day);
-  if (have) return { day, stamped: false };
-  await pool.query('INSERT INTO fair_commitments (day, commitment) VALUES ($1, $2)', [day, fairCommitment(day)]);
-  return { day, stamped: true };
+  const res = await pool.query(
+    'INSERT INTO fair_commitments (day, commitment) VALUES ($1, $2) ON CONFLICT (day) DO NOTHING RETURNING day',
+    [day, fairCommitment(day)],
+  );
+  return { day, stamped: Boolean(res.rowCount) };
 }
 
 export async function fairnessBoard(q: Queryable) {

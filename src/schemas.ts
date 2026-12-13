@@ -6,7 +6,7 @@ export const emailAuthStartBodySchema = {
   additionalProperties: true,
   properties: {
     email: { type: 'string', maxLength: 320 },
-    inviteCode: { anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }] },
+    inviteCode: { anyOf: [{ type: 'null' }, { type: 'string', maxLength: 128 }] },
   },
 } as const;
 
@@ -24,10 +24,10 @@ export const alertChannelBodySchema = {
   additionalProperties: true,
   properties: {
     kind: { type: 'string', maxLength: 24 },
-    webhookUrl: { type: 'string', maxLength: 512 },
-    url: { type: 'string', maxLength: 512 },
-    botToken: { type: 'string', maxLength: 128 },
-    chatId: { anyOf: [{ type: 'string', maxLength: 32 }, { type: 'number' }] },
+    webhookUrl: { type: 'string', maxLength: 400 },
+    url: { type: 'string', maxLength: 400 },
+    botToken: { type: 'string', maxLength: 120 },
+    chatId: { type: 'string', maxLength: 64 },
   },
 } as const;
 

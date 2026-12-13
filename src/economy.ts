@@ -9,7 +9,7 @@ import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial } from './items.ts';
-import { GameError, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
+import { GameError, assertStreetActor, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
 import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -32,19 +32,21 @@ export async function mintLimitedRun(client: PoolClientLike, modelId: DomainValu
   if (!open.length || !(roll < limitedRunP())) return null;
   const r = open[Math.floor((roll / Math.max(limitedRunP(), Number.EPSILON)) * open.length) % open.length];
   const up = await client.query(
-    'UPDATE limited_runs SET minted = minted + 1 WHERE run_id=$1 AND minted < $2 RETURNING minted',
-    [r.id, r.cap]);
-  if (!up.rowCount) {
-    const has = (await client.query('SELECT minted FROM limited_runs WHERE run_id=$1', [r.id])).rows[0];
-    if (has) return null;   // the run is EXHAUSTED — it never fires again, for anybody
-    await client.query('INSERT INTO limited_runs (run_id, minted) VALUES ($1, 1)', [r.id]);
-    return { runId: r.id, name: r.name, serial: 1, cap: r.cap };
-  }
+    `INSERT INTO limited_runs (run_id, minted) VALUES ($1, 1)
+     ON CONFLICT (run_id) DO UPDATE SET minted = limited_runs.minted + 1
+     WHERE limited_runs.minted < $2
+     RETURNING minted`,
+    [r.id, r.cap],
+  );
+  if (!up.rowCount) return null;
   return { runId: r.id, name: r.name, serial: Number(up.rows[0].minted), cap: r.cap };
 }
 
 export async function boostCar(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No boosting from lockup.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No boosting from lockup.',
+    safe: 'No boosting from a safehouse — come out first.',
+  } });
   const cd = CONSTANTS.GTA_CD_MS;
   const boostCool = coolLeft(new Date(ch.gta_at).getTime() + cd);
   if (boostCool)
@@ -181,7 +183,7 @@ export async function consumeOwnedCarForItemMutation(
   const cached = h?.owned?.cars?.find((car: DomainValue) => car.id === row.id) || null;
   const removed = await client.query(
     `DELETE FROM cars
-      WHERE id=$1 AND character_id=$2 AND model_id=$3 AND trim_id=$4 AND rarity=$5
+      WHERE id=$1 AND character_id=$2 AND model_id=$3 AND trim_id=$4 AND rarity IS NOT DISTINCT FROM $5
         AND NOT listed AND NOT pledged AND NOT minted_onchain
         AND race_limit IS NULL AND NOT pink_slip`,
     [row.id, characterId, row.model_id, row.trim_id, row.rarity],
@@ -189,6 +191,7 @@ export async function consumeOwnedCarForItemMutation(
   if (removed.rowCount !== 1) {
     throw new GameError('contention', 'That car changed while the salvage crew was moving it.');
   }
+  await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [characterId, row.id]);
   if (h?.owned?.cars) h.owned.cars = h.owned.cars.filter((car: DomainValue) => car.id !== row.id);
   return {
     id: row.id,
@@ -207,6 +210,7 @@ async function assertNotHeirloomCar(client: PoolClientLike, accountId: DomainVal
 }
 
 export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   const quote = carChoiceQuote(car, { yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT),
@@ -235,6 +239,7 @@ export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: P
 }
 
 export async function repairCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   const car = findCar(h, carId);
   if ((car.dmg || 0) <= 0) throw new GameError('clean', 'Not a scratch on it.');
   const repairQuote = carChoiceQuote(car).repair;
@@ -254,6 +259,7 @@ export async function repairCar(ch: CharacterRecord, carId: DomainValue, client:
 }
 
 export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   const hasCarCurator = Boolean(h.owned?.curator100?.has?.('cars'));
@@ -304,6 +310,7 @@ export async function batchCars(ch: CharacterRecord, body: DomainValue, client: 
 }
 
 export async function stageGetawayCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   const car = findCar(h, carId);
   if (Number(car.dmg || 0) >= 80) {
     throw new GameError('damaged', 'That ride is too beat up for a hot getaway — repair it below 80% damage first.');
@@ -617,10 +624,12 @@ export async function swap(..._rest: DomainValue[]) {
 
 // ═══════════════════ STAKING (§7.1 / §5.4) ═══════════════════
 export function stake(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const a = Math.min(Math.floor(Number(amount) * 1e6) / 1e6, Number(h.acct.omr));
+  const raw = Number(amount);
+  if (!Number.isFinite(raw) || raw <= 0) throw new GameError('omr', 'Positive amount required.');
+  const a = Math.min(Math.floor(raw * 1e6) / 1e6, Number(h.acct.omr));
   if (!(a > 0)) throw new GameError('omr', 'Nothing to stake.');
-  h.acct.omr = Number(h.acct.omr) - a;
-  h.acct.staked = Number(h.acct.staked) + a;
+  h.acct.omr = Math.round((Number(h.acct.omr) - a) * 1e6) / 1e6;
+  h.acct.staked = Math.round((Number(h.acct.staked) + a) * 1e6) / 1e6;
   return { ok: true, staked: a }; // internal move, no faucet/sink
 }
 // ═══ THE COMMITMENT (NetNet rec A, 2026-08-21) — lock the staked balance for a published window.

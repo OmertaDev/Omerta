@@ -28,7 +28,8 @@ export async function runBoards(boards: DomainValue, ch: CharacterRecord, client
     const list = boards as Array<[string, string, (...args: DomainValue[]) => Promise<DomainValue>]>;
     const slots = new Array<{ ok: boolean; value: DomainValue }>(list.length);
     let nextIdx = 0;
-    const workerCount = Math.min(READ_BOARD_CONCURRENCY, list.length);
+    const isSingleClient = typeof (client as DomainValue)?.release === 'function';
+    const workerCount = isSingleClient ? 1 : Math.min(READ_BOARD_CONCURRENCY, list.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
         while (nextIdx < list.length) {
@@ -62,7 +63,7 @@ export async function runBoards(boards: DomainValue, ch: CharacterRecord, client
       out[key] = await call(ch, client, h, ctx);
       if (sp) await client.query('RELEASE SAVEPOINT board_agg');
     } catch (e: DomainValue) {
-      if (sp) { try { await client.query('ROLLBACK TO SAVEPOINT board_agg'); } catch { /* the txn is already gone */ } }
+      if (sp) { try { await client.query('ROLLBACK TO SAVEPOINT board_agg'); await client.query('RELEASE SAVEPOINT board_agg'); } catch { /* the txn is already gone */ } }
       out[key] = null;
       out.failed.push(key);
       console.error(`board ${key} (${route}) failed (non-fatal)`, e?.code || e);

@@ -502,7 +502,10 @@
   let projection = null;
   let lastSuccessfulAt = null;
   let loading = false;
+  let loadPromise = null;
+  let loadPromiseAddress = null;
   let snapshotMissing = false;
+  const preparingActions = new Set();
   let activeProvider = null;
   let activeAddress = null;
   let pendingTx = null;
@@ -716,13 +719,23 @@
   }
 
   function renderActions() {
-    $('wallet-actions').innerHTML = ACTIONS.map((spec) => {
+    const host = $('wallet-actions');
+    const savedValues = new Map();
+    host.querySelectorAll('input[id^="field-"]').forEach((input) => { savedValues.set(input.id, input.value); });
+    const activeEl = host.contains(document.activeElement) && document.activeElement?.id ? document.activeElement : null;
+    const savedFocus = activeEl ? {
+      id: activeEl.id,
+      start: typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null,
+      end: typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null,
+    } : null;
+    host.innerHTML = ACTIONS.map((spec) => {
       const action = actionDescriptor(spec.id);
       const walletAction = isWalletDescriptor(action);
       const blockers = nonInputBlockers(action);
       const onlyNeedsInput = walletAction && blockers.length === 0;
       const snapshotUsable = projection?.configured === true && projection?.snapshot?.stale !== true;
       const enabled = !!activeAddress && snapshotUsable && onlyNeedsInput && (action.enabled !== false || array(action.blockedBy).every((code) => INPUT_BLOCKERS.has(String(code))));
+      const busy = preparingActions.has(spec.id);
       const reason = !activeAddress ? 'Connect a wallet to continue.'
         : projection?.configured !== true ? 'No active deployment is published.'
         : projection?.snapshot?.stale === true ? 'The action snapshot is stale. Refresh before continuing.'
@@ -732,8 +745,21 @@
         : action.tx ? 'A transaction is ready for review.'
         : 'Enter the details, then prepare the transaction for review.';
       const field = spec.field && !action?.tx ? '<div class="field"><label for="field-' + esc(spec.id) + '">' + esc(spec.label) + '</label><input id="field-' + esc(spec.id) + '" data-field="' + esc(spec.field) + '" inputmode="' + (spec.field === 'bondId' ? 'numeric' : 'decimal') + '" autocomplete="off" placeholder="' + esc(spec.placeholder) + '"' + (enabled ? '' : ' disabled') + '></div>' : '<div></div>';
-      return '<article class="wallet-action" data-action-row="' + esc(spec.id) + '"><div class="wallet-action__copy"><h3>' + esc(action?.label || spec.title) + '</h3><p>' + esc(spec.copy) + '</p></div>' + field + '<button class="control' + (enabled ? ' primary' : '') + ' wallet-action-button" type="button" data-action="' + esc(spec.id) + '" aria-describedby="state-' + esc(spec.id) + '" aria-label="' + esc((action?.tx ? 'Review ' : 'Prepare ') + (action?.label || spec.title) + ' transaction') + '"' + (enabled ? '' : ' disabled') + '>' + (action?.tx ? 'Review transaction' : 'Prepare transaction') + '</button><div class="action-state' + (blockers.length ? ' bad' : '') + '" id="state-' + esc(spec.id) + '">' + esc(reason) + '</div></article>';
+      return '<article class="wallet-action" data-action-row="' + esc(spec.id) + '"><div class="wallet-action__copy"><h3>' + esc(action?.label || spec.title) + '</h3><p>' + esc(spec.copy) + '</p></div>' + field + '<button class="control' + (enabled ? ' primary' : '') + ' wallet-action-button" type="button" data-action="' + esc(spec.id) + '" data-enabled="' + (enabled ? 'true' : 'false') + '" aria-describedby="state-' + esc(spec.id) + '" aria-label="' + esc((action?.tx ? 'Review ' : 'Prepare ') + (action?.label || spec.title) + ' transaction') + '"' + (busy ? ' aria-busy="true"' : '') + (!enabled || busy ? ' disabled' : '') + '>' + (action?.tx ? 'Review transaction' : 'Prepare transaction') + '</button><div class="action-state' + (blockers.length ? ' bad' : '') + '" id="state-' + esc(spec.id) + '">' + esc(reason) + '</div></article>';
     }).join('');
+    savedValues.forEach((value, id) => {
+      const input = $(id);
+      if (input) input.value = value;
+    });
+    if (savedFocus) {
+      const target = $(savedFocus.id);
+      if (target && !target.disabled) {
+        target.focus({ preventScroll: true });
+        if (savedFocus.start != null && typeof target.setSelectionRange === 'function') {
+          try { target.setSelectionRange(savedFocus.start, savedFocus.end); } catch {}
+        }
+      }
+    }
     document.querySelectorAll('.wallet-action-button').forEach((button) => button.addEventListener('click', () => prepareAction(button.dataset.action, button)));
   }
 
@@ -803,9 +829,16 @@
   }
 
   async function loadDefi(options = {}) {
-    if (loading) return;
+    if (loadPromise) {
+      const activeLoad = loadPromise;
+      await activeLoad;
+      if (loadPromise) return loadPromise;
+      if (loadPromiseAddress === activeAddress) return;
+      return loadDefi(options);
+    }
     loading = true;
     const requestedAddress = activeAddress;
+    loadPromiseAddress = requestedAddress;
     $('refresh').disabled = true;
     $('refresh').setAttribute('aria-busy', 'true');
     $('load-error').classList.remove('show');
@@ -816,53 +849,59 @@
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    try {
-      const query = requestedAddress ? '?address=' + encodeURIComponent(requestedAddress) : '';
-      const headers = { accept: 'application/json' };
-      const token = authToken();
-      if (token) headers.authorization = 'Bearer ' + token;
-      const response = await fetch('/v1/defi' + query, { headers, signal: controller.signal, credentials: 'same-origin' });
-      let body = null;
-      try { body = await response.json(); } catch {}
-      if (!response.ok) {
-        const failure = new Error(body?.message || body?.error || 'HTTP ' + response.status);
-        failure.status = response.status;
-        throw failure;
+    const run = (async () => {
+      try {
+        const query = requestedAddress ? '?address=' + encodeURIComponent(requestedAddress) : '';
+        const headers = { accept: 'application/json' };
+        const token = authToken();
+        if (token) headers.authorization = 'Bearer ' + token;
+        const response = await fetch('/v1/defi' + query, { headers, signal: controller.signal, credentials: 'same-origin' });
+        let body = null;
+        try { body = await response.json(); } catch {}
+        if (!response.ok) {
+          const failure = new Error(body?.message || body?.error || 'HTTP ' + response.status);
+          failure.status = response.status;
+          throw failure;
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('The server returned an invalid DeFi projection.');
+        if (requestedAddress !== activeAddress) return;
+        projection = body;
+        snapshotMissing = false;
+        lastSuccessfulAt = new Date();
+        render(body);
+        if (!activeAddress) {
+          const canConnect = body.configured === true && body.snapshot?.stale !== true;
+          $('connect-wallet').disabled = !canConnect;
+          $('wallet-copy').textContent = canConnect ? 'Connect to check which actions are available for your account.' : 'Wallet controls stay off without a usable deployment snapshot.';
+        }
+      } catch (error) {
+        const message = error?.name === 'AbortError' ? 'The public ledger timed out.' : (error?.message || 'The public ledger could not load.');
+        $('snapshot-signal').className = 'signal bad';
+        snapshotMissing = error?.status === 404;
+        if (!activeAddress) {
+          const canConnect = canConnectWallet();
+          $('connect-wallet').disabled = !canConnect;
+          $('wallet-copy').textContent = canConnect
+            ? 'Connect to check which actions are available for your account.'
+            : 'Wallet controls stay off until a usable deployment snapshot is available.';
+        }
+        $('snapshot-title').textContent = projection ? 'Refresh failed' : snapshotMissing ? 'Live snapshot not published' : 'Public ledger unavailable';
+        $('snapshot-detail').textContent = projection && lastSuccessfulAt ? 'Keeping the snapshot loaded at ' + lastSuccessfulAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.' : 'No protocol figures are available yet.';
+        $('load-error').innerHTML = '<p>' + esc(snapshotMissing ? 'The live endpoint is not available in this build.' : message) + (projection ? ' The last successful snapshot remains visible.' : ' Try again, or return later when the endpoint is available.') + '</p><button class="control" type="button" id="retry">Try again</button>';
+        $('load-error').classList.add('show');
+        $('retry').addEventListener('click', () => loadDefi());
+        if (!projection) renderUnavailable();
+      } finally {
+        clearTimeout(timeout);
+        loading = false;
+        loadPromise = null;
+        $('refresh').disabled = false;
+        $('refresh').removeAttribute('aria-busy');
       }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('The server returned an invalid DeFi projection.');
-      if (requestedAddress !== activeAddress) return;
-      projection = body;
-      snapshotMissing = false;
-      lastSuccessfulAt = new Date();
-      render(body);
-      if (!activeAddress) {
-        const canConnect = body.configured === true && body.snapshot?.stale !== true;
-        $('connect-wallet').disabled = !canConnect;
-        $('wallet-copy').textContent = canConnect ? 'Connect to check which actions are available for your account.' : 'Wallet controls stay off without a usable deployment snapshot.';
-      }
-    } catch (error) {
-      const message = error?.name === 'AbortError' ? 'The public ledger timed out.' : (error?.message || 'The public ledger could not load.');
-      $('snapshot-signal').className = 'signal bad';
-      snapshotMissing = error?.status === 404;
-      if (!activeAddress) {
-        $('connect-wallet').disabled = snapshotMissing;
-        $('wallet-copy').textContent = snapshotMissing
-          ? 'Wallet controls stay off until a usable deployment snapshot is available.'
-          : 'Connect to check which actions are available for your account.';
-      }
-      $('snapshot-title').textContent = projection ? 'Refresh failed' : snapshotMissing ? 'Live snapshot not published' : 'Public ledger unavailable';
-      $('snapshot-detail').textContent = projection && lastSuccessfulAt ? 'Keeping the snapshot loaded at ' + lastSuccessfulAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.' : 'No protocol figures are available yet.';
-      $('load-error').innerHTML = '<p>' + esc(snapshotMissing ? 'The live endpoint is not available in this build.' : message) + (projection ? ' The last successful snapshot remains visible.' : ' Try again, or return later when the endpoint is available.') + '</p><button class="control" type="button" id="retry">Try again</button>';
-      $('load-error').classList.add('show');
-      $('retry').addEventListener('click', () => loadDefi());
-      if (!projection) renderUnavailable();
-    } finally {
-      clearTimeout(timeout);
-      loading = false;
-      $('refresh').disabled = false;
-      $('refresh').removeAttribute('aria-busy');
-      if (requestedAddress !== activeAddress) loadDefi({ quiet: true });
-    }
+    })();
+    loadPromise = run;
+    await run;
+    if (requestedAddress !== activeAddress) return loadDefi({ quiet: true });
   }
 
   function renderUnavailable() {
@@ -1162,14 +1201,15 @@
   }
 
   async function prepareAction(id, button) {
+    if (preparingActions.has(id)) return;
     const spec = ACTIONS.find((entry) => entry.id === id);
     const action = actionDescriptor(id);
     if (!spec || !isWalletDescriptor(action) || !activeProvider || !activeAddress) return;
     const provider = activeProvider;
     const address = activeAddress;
+    preparingActions.add(id);
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
-    const state = $('state-' + id);
     try {
       let descriptor = action;
       let submittedValue = null;
@@ -1195,15 +1235,30 @@
       pendingTx = tx;
       pendingActionId = id;
       showTransactionReview(spec, descriptor, tx);
-      state.className = 'action-state';
-      state.textContent = 'The server prepared your transaction. Review it before signing.';
+      const state = $('state-' + id);
+      if (state) {
+        state.className = 'action-state';
+        state.textContent = 'The server prepared your transaction. Review it before signing.';
+      }
     } catch (error) {
-      state.className = 'action-state bad';
-      state.textContent = error?.message || 'The transaction could not be prepared.';
-      toast(state.textContent, true);
+      const message = error?.message || 'The transaction could not be prepared.';
+      const state = $('state-' + id);
+      if (state) {
+        state.className = 'action-state bad';
+        state.textContent = message;
+      }
+      toast(message, true);
     } finally {
-      button.disabled = false;
-      button.removeAttribute('aria-busy');
+      preparingActions.delete(id);
+      const liveButton = [...document.querySelectorAll('.wallet-action-button')].find((b) => b.dataset.action === id);
+      if (liveButton) {
+        liveButton.removeAttribute('aria-busy');
+        if (liveButton.dataset.enabled === 'true') liveButton.disabled = false;
+      }
+      if (button && button !== liveButton) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }
     }
   }
 

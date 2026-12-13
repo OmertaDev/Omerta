@@ -43,7 +43,8 @@ function config(env: DomainValue,readFile=fs.readFileSync){
   const endpoint=new URL(env.CHAIN_RPC_URL);
   if(endpoint.protocol!=='https:'&&!(env.NODE_ENV!=='production'&&endpoint.protocol==='http:'
     &&['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname)))unavailable();
-  const confirmations=Number(env.CHAIN_CONFIRMATIONS??5);
+  const rawConf=env.CHAIN_CONFIRMATIONS;
+  const confirmations=Number(rawConf==null||String(rawConf).trim()===''?5:rawConf);
   if(!Number.isSafeInteger(confirmations)||confirmations<1||confirmations>100)unavailable();
   const fingerprint=JSON.stringify([filename,digest,token,tokenHash,endpoint.href,confirmations,m.governanceSafe]);
   return {manifest:m,token,tokenHash,endpoint:endpoint.href,confirmations,fingerprint};

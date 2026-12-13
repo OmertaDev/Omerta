@@ -25,18 +25,40 @@ import {
 
 const uid = () => crypto.randomUUID();
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
-const CHAIN_HTTP_TIMEOUT_MS = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
+const rawRpcTimeout = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
+const CHAIN_HTTP_TIMEOUT_MS = Number.isFinite(rawRpcTimeout) && rawRpcTimeout > 0 ? rawRpcTimeout : 15_000;
 
 function fixedDecimalString(value: DomainValue, maxDecimals = 18): string {
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return trimmed;
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const [whole, frac = ''] = trimmed.split('.');
+      const cut = frac.slice(0, maxDecimals).replace(/0+$/, '');
+      return cut ? `${whole}.${cut}` : whole;
+    }
   }
   const n = Number(value);
   if (!Number.isFinite(n)) throw new GameError('amount', 'Amount must be finite.');
-  const s = n.toFixed(maxDecimals);
-  return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
+  if (n === 0) return '0';
+  const sign = n < 0 ? '-' : '';
+  const absStr = Math.abs(n).toString();
+  let expanded: string;
+  if (!/[eE]/.test(absStr)) {
+    expanded = absStr;
+  } else {
+    const [coeff, expStr] = absStr.split(/[eE]/);
+    const exp = Number(expStr);
+    const [wholePart, fracPart = ''] = coeff.split('.');
+    const digits = wholePart + fracPart;
+    const decPos = wholePart.length + exp;
+    if (decPos <= 0) expanded = `0.${'0'.repeat(-decPos)}${digits}`;
+    else if (decPos >= digits.length) expanded = digits + '0'.repeat(decPos - digits.length);
+    else expanded = `${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
+  }
+  const [w, f = ''] = expanded.split('.');
+  const cut = f.slice(0, maxDecimals).replace(/0+$/, '');
+  return `${sign}${cut ? `${w}.${cut}` : w}`;
 }
 
 function micros(value: DomainValue): bigint {
@@ -340,7 +362,7 @@ export async function requestWithdraw(pool: DbPool, accountId: DomainValue, amou
     return { withdraw: status === 'signed' ? 'signed' : 'queued',
       id, nonce, status, amount: net, gross: amt, tax, earlyTax: early.surcharge, freshSold: early.freshSold, net, ...(payload ? JSON.parse(payload) : {}),
       queuedReason: fits ? undefined : 'reserve_insufficient' };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -367,7 +389,7 @@ export async function cancelQueuedWithdraw(pool: DbPool, accountId: DomainValue,
     await client.query("UPDATE vouchers SET status='cancelled' WHERE id=$1", [voucherId]);
     await client.query('COMMIT');
     return { cancelled: true, refunded: Number(v.amount) };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -398,7 +420,7 @@ export async function requestGearWithdraw(pool: DbPool, accountId: DomainValue, 
       [id, accountId, 'gear', 1, gearId, nonce, getAddress(to), deadline, 'signed', payload]);
     await client.query('COMMIT');
     return { id, nonce, status: 'signed', gearId, ...JSON.parse(payload) };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -454,7 +476,7 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
     await client.query('COMMIT');
     return { id, nonce, status: 'signed', kind, itemId: row.id, name: k.label(row),
       rarity: String(row.rarity || 'common'), tokenId: itemTokenId(tokenKey), ...JSON.parse(payload) };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -502,7 +524,7 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
     }
     await client.query('COMMIT');
     return { signed };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -547,7 +569,7 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
   const real = !!txHash;
   const addr = getAddress(String(sender));
   const client = await pool.connect();
-  let booked = 0, accountId: DomainValue = null, parked = false;
+  let booked = 0, accountId: DomainValue = null, parked = false, duplicate = false;
   try {
     await client.query('BEGIN');
     const seen = (await client.query('SELECT id, account_id, amount, real FROM omr_deposits WHERE ref=$1', [key])).rows[0];
@@ -576,22 +598,51 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
       );
       parked = true;
       await client.query('COMMIT');
-      return { recorded: true, parked: true, accountId: null, amount: booked, real };
+    } else {
+      accountId = acct.account_id;
+      await client.query(
+        'INSERT INTO omr_deposits (id, ref, account_id, sender_address, amount, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [uid(), key, accountId, addr, booked, txHash || null, real],
+      );
+      if (booked > 0) {
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, booked]);
+        await ledger(client, { accountId, currency: 'omr', amount: booked, reason: 'omr:deposit', counterparty: key });
+        await fundReserveInTx(client, booked);
+      }
+      await client.query('COMMIT');
     }
-    accountId = acct.account_id;
-    await client.query(
-      'INSERT INTO omr_deposits (id, ref, account_id, sender_address, amount, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-      [uid(), key, accountId, addr, booked, txHash || null, real],
-    );
-    if (booked > 0) {
-      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, booked]);
-      await ledger(client, { accountId, currency: 'omr', amount: booked, reason: 'omr:deposit', counterparty: key });
-      await fundReserveInTx(client, booked);
+  } catch (e: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') {
+      duplicate = true;
+    } else {
+      throw e;
     }
-    await client.query('COMMIT');
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  }
   finally { client.release(); }
-  if (booked > 0 && !parked) await drainQueue(pool);
+  if (duplicate) {
+    const existing = (await pool.query('SELECT id, account_id, amount, real FROM omr_deposits WHERE ref=$1', [key])).rows[0];
+    return {
+      recorded: false,
+      duplicate: true,
+      parked: existing ? existing.account_id == null : false,
+      accountId: existing?.account_id ?? null,
+      amount: existing ? Number(existing.amount) : 0,
+      real: existing ? !!existing.real : real,
+    };
+  }
+  if (parked) {
+    const linked = (await pool.query(
+      'SELECT account_id FROM account_persistent WHERE LOWER(wallet_address)=LOWER($1)',
+      [addr],
+    )).rows[0];
+    if (linked) {
+      await reconcileOmrDeposits(pool, linked.account_id, addr);
+      return { recorded: true, parked: false, accountId: linked.account_id, amount: booked, real };
+    }
+    return { recorded: true, parked: true, accountId: null, amount: booked, real };
+  }
+  if (booked > 0) await drainQueue(pool);
   return { recorded: true, parked: false, accountId, amount: booked, real };
 }
 
@@ -620,10 +671,25 @@ export async function reconcileOmrDeposits(pool: DbPool, accountId: DomainValue,
       }
     }
     await client.query('COMMIT');
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
   if (totalOmr > 0) await drainQueue(pool);
   return { credited, omr: totalOmr };
+}
+
+export async function sweepUncreditedOmrDeposits(pool: DbPool) {
+  const rows = (await pool.query(
+    `SELECT DISTINCT d.sender_address, a.account_id FROM omr_deposits d
+       JOIN account_persistent a ON LOWER(a.wallet_address) = LOWER(d.sender_address)
+      WHERE d.account_id IS NULL`,
+  )).rows;
+  let credited = 0, omr = 0;
+  for (const r of rows) {
+    const res = await reconcileOmrDeposits(pool, r.account_id, r.sender_address);
+    credited += res.credited;
+    omr = round6(omr + res.omr);
+  }
+  return { credited, omr };
 }
 
 export async function reserveStatus(pool: DbPool) {
@@ -765,7 +831,7 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
         await client.query('COMMIT');
       // AUDIT (reserve lens F3): isolate per voucher — a single poison row must NOT abort the whole
       // batch (matches the worker's safe() philosophy). Log + skip; each refund is already its own txn.
-      } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('reclaim voucher failed', v.id, e?.code || e?.message || e); continue; }
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('reclaim voucher failed', v.id, e?.code || e?.message || e); continue; }
     } finally { client.release(); }
   }
   return { omrReclaimed, gearRestored, reconciled, skipped };
@@ -875,7 +941,7 @@ export async function reimportItem(pool: DbPool, { ref, from, tokenId, amount }:
     const character = await applyReimport(client, ref, wallet, dec.kind, dec.catalogId, dec.rarity, amt);
     await client.query('COMMIT');
     return character ? { applied: true, character } : { pending: true };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -893,7 +959,7 @@ export async function sweepReimports(pool: DbPool) {
       const ch = await applyReimport(client, p.id, p.wallet_address, p.kind, p.catalog_id, p.rarity, Number(p.amount));
       await client.query('COMMIT');
       if (ch) applied++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('reimport sweep failed', p.id, e?.code || e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('reimport sweep failed', p.id, e?.code || e?.message || e); }
     finally { client.release(); }
   }
   return { applied, pending: pend.length };
@@ -1191,7 +1257,7 @@ export async function requestDeedWithdraw(pool: DbPool, accountId: DomainValue, 
     return { id, nonce, status: 'signed', street: deed.name, district: deed.district, tokenId: token,
       contract: domain.verifyingContract, chainId: domain.chainId, voucher, signature,
       note: 'Submit claim(voucher, signature) to the StreetDeed contract to mint your deed NFT. It is INERT in-game until you re-import it.' };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1222,7 +1288,7 @@ export async function markDeedExtracted(pool: DbPool, { nonce, tokenId }: Domain
     await client.query("UPDATE deed_reimports SET status='recovered' WHERE token_id=$1 AND status='superseded'", [String(tokenId)]);
     await client.query('COMMIT');
     return { extracted: !!deed };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1270,7 +1336,7 @@ export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from }: Do
     }
     await client.query('COMMIT');
     return { changed: !!row };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1327,7 +1393,7 @@ export async function recordDynastyMint(pool: DbPool, { nonce, tokenId, minter }
       [String(tokenId), nonce == null ? null : Number(nonce), addr, acct?.account_id || null]);
     await client.query('COMMIT');
     return { recorded: true, tokenId: String(tokenId), accountId: acct?.account_id || null };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1388,7 +1454,7 @@ export async function recordDynastyTransfer(pool: DbPool, { tokenId, from, to, b
       [String(tokenId), String(blockNumber), String(logIndex)]);
     await client.query('COMMIT');
     return { changed, frozen: !isMint && !row.frozen && changed };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1455,7 +1521,7 @@ export async function reimportDeed(pool: DbPool, { ref, from, tokenId }: DomainV
     const account = await applyDeedReimport(client, ref, wallet, String(tokenId));
     await client.query('COMMIT');
     return account ? { applied: true, account } : { pending: true };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1471,7 +1537,7 @@ export async function sweepDeedReimports(pool: DbPool) {
       const a = await applyDeedReimport(client, p.ref, p.wallet_address, p.token_id);
       await client.query('COMMIT');
       if (a) applied++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('deed reimport sweep failed', p.ref, e?.code || e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('deed reimport sweep failed', p.ref, e?.code || e?.message || e); }
     finally { client.release(); }
   }
   return { applied, pending: pend.length };
@@ -1578,7 +1644,7 @@ export async function recoverStrandedDeed(pool: DbPool, { street, tokenId }: Dom
       to: getAddress(to), strandedForHours: Math.floor(waited / 3600000),
       contract: domain.verifyingContract, chainId: domain.chainId, voucher, signature,
       note: 'Submit claim(voucher, signature) from the treasury holding wallet. It re-mints the SAME tokenId, which unfreezes the deed\'s ERC-6551 vault with its contents intact.' };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1636,6 +1702,10 @@ export async function sweepDeedVouchers(pool: DbPool, reader = undefined) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(
+        "SELECT account_id FROM street_deeds WHERE onchain_token_id=$1 AND account_id NOT LIKE 'onchain:%' FOR UPDATE",
+        [String(v.gear_id)],
+      );
       const cur = (await client.query("SELECT status FROM vouchers WHERE id=$1 FOR UPDATE", [v.id])).rows[0];
       if (cur && cur.status === 'signed') {
         await client.query(`UPDATE city_home_activities SET status='closed',close_reason='ownership_changed',closed_at=now()
@@ -1651,7 +1721,7 @@ export async function sweepDeedVouchers(pool: DbPool, reader = undefined) {
         cleared++;
       }
       await client.query('COMMIT');
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('deed voucher clear failed', v.id, e?.code || e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('deed voucher clear failed', v.id, e?.code || e?.message || e); }
     finally { client.release(); }
   }
   return { cleared, extracted, skipped };
@@ -1683,6 +1753,11 @@ export async function walletVerify(pool: DbPool, accountId: DomainValue, address
   const addr = getAddress(address);
   const taken = (await pool.query('SELECT account_id FROM account_persistent WHERE wallet_address=$1 AND account_id<>$2', [addr, accountId])).rows[0];
   if (taken) throw new GameError('wallet_taken', 'That wallet is already linked to another account.');
+  const consumed = await pool.query(
+    'DELETE FROM wallet_challenges WHERE account_id=$1 AND nonce=$2 RETURNING nonce',
+    [accountId, ch.nonce],
+  );
+  if (!consumed.rowCount) throw new GameError('no_challenge', 'Request a challenge first.');
   // the SELECT above is a TOCTOU — two concurrent verifies of the same wallet both pass it, then
   // race the UPDATE; the ux_wallet_address unique index rejects the loser. Catch that as a clean
   // wallet_taken (audit LOW-1) instead of a raw 500. Data integrity was never at risk.
@@ -1692,7 +1767,6 @@ export async function walletVerify(pool: DbPool, accountId: DomainValue, address
     if (e?.code === '23505') throw new GameError('wallet_taken', 'That wallet is already linked to another account.');
     throw e;
   }
-  await pool.query('DELETE FROM wallet_challenges WHERE account_id=$1', [accountId]);
   // pay-before-link ordering: grant any fees + Store purchases + parked $OMR deposits this wallet made before it was attributable
   const { credited } = await reconcileFees(pool, accountId, addr);
   const { granted } = await reconcileStore(pool, accountId, addr);
@@ -1823,8 +1897,8 @@ export async function quoteBond(pool: DbPool, accountId: DomainValue, principalE
         throw new GameError('liquidity_unavailable', 'The approved bond deployment or issuance policy changed.');
     }
     const budget = await bondQuoteBudgetUsage(client);
-    if (parseUnits(String(res.committed_omr), 6) + budget.outstanding + budget.settledAdjustment
-      + bondQuoteBudgetAmount(eth, price, disc) > parseUnits(String(res.capacity_omr), 6))
+    if (parseUnits(fixedDecimalString(res.committed_omr, 6), 6) + budget.outstanding + budget.settledAdjustment
+      + bondQuoteBudgetAmount(eth, price, disc) > parseUnits(fixedDecimalString(res.capacity_omr, 6), 6))
       throw new GameError('over_capacity', 'The lifetime bond issuance budget is allocated to bonds and pending quotes.');
     const nonce = Number(res.next_nonce);
     await client.query('UPDATE bond_reserve SET next_nonce = next_nonce + 1 WHERE id=1');
@@ -1871,7 +1945,7 @@ export async function quoteBond(pool: DbPool, accountId: DomainValue, principalE
       contract: domain.verifyingContract, chainId: domain.chainId,
       note: 'Submit bond(quote, signature) to the OmertaBond contract (mainnet, dormant). The Bonded event books it to your reserve automatically.',
     };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -1965,7 +2039,9 @@ export async function onchainParams() {
     const client = createPublicClient({ transport: http(rpc, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
     // the wrong-chain guard (the bondOracleHealth posture): a reading off a colliding deploy on
     // another chain is worse than none, because it looks authoritative
-    if (process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== Number(await client.getChainId())) return { state: 'dormant' };
+    if (process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== Number(await client.getChainId())) {
+      return { state: 'unreachable', note: 'CHAIN_ID mismatch' };
+    }
     const u = (name: DomainValue) => ({ type: 'function', name, stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] });
     const out: DomainValue = { state: 'ok' };
     // read a getter that MAY not exist on an older deploy without failing the whole sweep: a missing
@@ -1976,7 +2052,8 @@ export async function onchainParams() {
       catch { return undefined; }
     };
     if (fees && isAddress(fees)) {
-      out.feeVigBps = Number(await client.readContract({ address: getAddress(fees), abi: [u('vigBps')], functionName: 'vigBps' }));
+      const vig = await opt(fees, 'vigBps');
+      if (vig !== undefined) out.feeVigBps = Number(vig);
       // Missing on older contracts: keep an explicit null so parity reports the incompatible
       // allocation while preserving the other readable fields.
       const mintDev = await opt(fees, 'mintDevBps');
@@ -2010,13 +2087,12 @@ export async function onchainParams() {
       if (community !== undefined) out[`${prefix}TaxCommunityBps`] = Number(community);
     }
     if (bond && isAddress(bond)) {
-      const abi = [u('polBps'), u('devBps'), u('rwaBps')];
       const [pol, dev, rwa] = await Promise.all([
-        client.readContract({ address: getAddress(bond), abi, functionName: 'polBps' }),
-        client.readContract({ address: getAddress(bond), abi, functionName: 'devBps' }),
-        client.readContract({ address: getAddress(bond), abi, functionName: 'rwaBps' }),
+        opt(bond, 'polBps'), opt(bond, 'devBps'), opt(bond, 'rwaBps'),
       ]);
-      out.bondPolBps = Number(pol); out.bondDevBps = Number(dev); out.bondRwaBps = Number(rwa);
+      if (pol !== undefined) out.bondPolBps = Number(pol);
+      if (dev !== undefined) out.bondDevBps = Number(dev);
+      if (rwa !== undefined) out.bondRwaBps = Number(rwa);
     }
     return out;
   } catch (e: DomainValue) { return { state: 'unreachable', note: e.message }; }

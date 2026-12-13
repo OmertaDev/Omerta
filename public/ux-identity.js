@@ -36,7 +36,7 @@
       if (next !== account || id !== character) {
         account = next; character = id; boards = {}; pending = false; serial++; signature = ''; drafts.clear();
         for (const key of Object.keys(opened)) delete opened[key];
-        document.querySelectorAll('.ux-identity').forEach(node => node.remove());
+        document.querySelectorAll('.ux-identity,[data-identity-code]').forEach(node => node.remove());
       }
       return !!account && !!id;
     }
@@ -64,7 +64,7 @@
     }
     function lineageMarkup() {
       const bloodline = boards.bloodline;
-      if (!bloodline) return '<p>Load your personal records to open the ancestral hall.</p>';
+      if (!bloodline?.steward) return '<p>Load your personal records to open the ancestral hall.</p>';
       return `<p>${esc(bloodline.dynasty || 'Your bloodline')} · recorded generations</p><ol class="ux-ancestral-hall">${list(bloodline.ancestors).map(ancestor => `<li><details><summary>${esc(ancestor.title)} · ${esc(ancestor.epithet)}</summary><p>${esc(ancestor.honorTier)} · level ${Number(ancestor.level)}</p><p>Cause: ${esc(ancestor.cause)}</p><time>${esc(new Date(ancestor.diedAt).toLocaleString())}</time><p>The death date is recorded; an unrecorded lifetime is not reconstructed.</p></details></li>`).join('')}<li aria-current="step"><img src="/v1/avatar/${encodeURIComponent(character)}" alt=""><strong>${esc(bloodline.steward.title)}</strong><p>Current steward · ${esc(bloodline.steward.honorTier)}</p></li></ol>`;
     }
     function lettersMarkup(data) {
@@ -86,7 +86,11 @@
         for (const path of ['/v1/bloodline', '/v1/people', '/v1/collection', '/v1/season/recap', '/v1/port']) {
           const response = await read(path);
           if (owner !== state().session?.accountId || life !== state().me?.id || version !== serial) return;
-          if (response.code >= 400) notify('A personal record could not be read. Try again when you choose.', true);
+          if (!response || response.code >= 400) notify('A personal record could not be read. Try again when you choose.', true);
+        }
+      } catch {
+        if (owner === state().session?.accountId && life === state().me?.id && version === serial) {
+          notify('A personal record could not be read. Try again when you choose.', true);
         }
       } finally { if (version === serial) { pending = false; signature = ''; render(); } }
     }
@@ -136,8 +140,9 @@
       });
     }
     function codeBesideChoices() {
-      const code = value().chapters?.[character];
       document.querySelectorAll('[data-identity-code]').forEach(node => node.remove());
+      if (!scope()) return;
+      const code = value().chapters?.[character];
       if (!code?.showCode || !code.code || state().currentTab !== 'fieldwork') return;
       const root = document.querySelector('#tab-fieldwork .world-fieldwork'); if (!root) return;
       const note = document.createElement('aside'); note.dataset.identityCode = ''; note.className = 'ux-personal-code';

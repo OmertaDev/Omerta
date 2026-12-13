@@ -64,20 +64,21 @@
       document.dispatchEvent(new CustomEvent('omerta:ux-panels-changed'));
     }
     function constellation(cast) {
+      const people = list(cast);
       const root = detail('The residents in your story'); root.dataset.storySection = 'cast';
       root.append(node('p', 'story-note', 'These are authored city residents known from your revealed case dialogue. Lines mean they appear in the same case file; they do not measure affection, online presence or another player’s activity.'));
       const graph = node('div', 'story-constellation');
       graph.append(node('strong', 'story-constellation-center', state().me.name));
-      for (const person of cast) {
+      for (const person of people) {
         const card = button(person.name, () => residentScene(person)); card.className = 'story-cast-node';
         const portrait = node('img'); portrait.src = `/v1/avatar/${encodeURIComponent('story:' + person.name)}`; portrait.alt = ''; portrait.loading = 'lazy';
         card.prepend(portrait); card.append(node('small', '', person.role), node('span', 'story-resident-label', 'RESIDENT · NPC'));
         graph.append(card);
       }
       root.append(graph);
-      if (!cast.length) root.append(node('p', '', 'Open a case and read a resident’s revealed dialogue to begin this constellation.'));
+      if (!people.length) root.append(node('p', '', 'Open a case and read a resident’s revealed dialogue to begin this constellation.'));
       const connections = node('ul', 'story-relationship-list');
-      for (const person of cast) connections.append(node('li', '', `${person.name}: ${person.references?.some(reference => reference.status === 'completed') ? 'you completed a conversation or step in their file' : 'mentioned in dialogue revealed to you'} · ${person.place}`));
+      for (const person of people) connections.append(node('li', '', `${person.name}: ${person.references?.some(reference => reference.status === 'completed') ? 'you completed a conversation or step in their file' : 'mentioned in dialogue revealed to you'} · ${person.place}`));
       root.append(connections); return root;
     }
     function newDialog(title) {
@@ -104,11 +105,12 @@
       root.append(node('span', 'story-eyebrow', 'ACTUAL COMPLETED CASE · AUTHORED EPILOGUE'), node('h3', '', story.epilogue.title), node('p', '', story.epilogue.text)); return root;
     }
     function letters(entries) {
+      const items = list(entries);
       const root = detail('Letters from completed stories'); root.dataset.storySection = 'letters';
-      if (!entries.length) root.append(node('p', '', 'Letters open only when their case milestone has actually been completed.'));
-      for (const letter of entries) {
+      if (!items.length) root.append(node('p', '', 'Letters open only when their case milestone has actually been completed.'));
+      for (const letter of items) {
         const read = list(preferences().readLetters).includes(letter.id), article = detail(`${read ? 'Read · ' : 'Unread · '}${letter.subject}`); article.className += ' story-letter'; article.dataset.storySection = letter.id;
-        article.append(node('span', 'story-eyebrow', `FROM ${letter.from.toUpperCase()} · AUTHORED NPC LETTER`), node('p', '', letter.text),
+        article.append(node('span', 'story-eyebrow', `FROM ${String(letter.from || 'UNKNOWN').toUpperCase()} · AUTHORED NPC LETTER`), node('p', '', letter.text),
           node('small', 'story-note', 'Unlocked by your confirmed completed case. This is story prose, not a player message or an additional reward.'),
           button(read ? 'Mark letter unread' : 'Mark letter read', () => { const ids = list(preferences().readLetters); update({ readLetters: read ? ids.filter(id => id !== letter.id) : [...new Set([...ids, letter.id])] }); render(); })); root.append(article);
       }

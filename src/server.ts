@@ -925,8 +925,9 @@ export async function buildServer() {
     let b = minuteBuckets.get(min);
     if (!b) { minuteBuckets.set(min, b = { n: 0, e4: 0, e5: 0 }); for (const k of minuteBuckets.keys()) if (k < min - 6) minuteBuckets.delete(k); }
     b.n++; if (reply.statusCode >= 500) b.e5++; else if (reply.statusCode >= 400) b.e4++;
-    const rKey = `${req.method} ${req.routeOptions?.url || req.url.split('?')[0]}`;
-    if (rKey.includes(' /v1/')) {
+    const routePath = req.routeOptions?.url;
+    if (routePath && routePath.startsWith('/v1/')) {
+      const rKey = `${req.method} ${routePath}`;
       let arr = routeLatencies.get(rKey);
       if (!arr) {
         if (routeLatencies.size >= 128) routeLatencies.delete(routeLatencies.keys().next().value!);
@@ -1241,8 +1242,9 @@ export async function buildServer() {
       if (existing) {
         if (existing.body_hash !== idemBodyHash)
           return reply.code(422).send({ error: 'idempotency_key_reuse', message: 'This Idempotency-Key was used with a different request.' });
-        if (existing.status !== 0)
-          return reply.code(existing.status).header('x-idempotent-replay', 'true').type('application/json').send(existing.response);
+        if (existing.status === 0)
+          return reply.code(409).header('retry-after', 1).send({ error: 'in_progress', message: 'A request with this key is still processing.' });
+        return reply.code(existing.status).header('x-idempotent-replay', 'true').type('application/json').send(existing.response);
       }
     }
     if (rateLimitsEnabled()) {
@@ -2752,7 +2754,7 @@ export async function buildServer() {
         members: members.map((m: DomainValue) => ({ id: m.character_id, name: m.name, role: m.role })), held, territory,
         empire: { earned: Math.floor(Number(g.territory_earned || 0)), rank: territoryRankOf(g.territory_earned || 0).name }, // THE EMPIRE (territory step two)
         syndicate: syndicateOf(territory) } };
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
     finally { client.release(); }
   });
   app.get('/v1/districts', async () => {
@@ -3460,12 +3462,17 @@ export async function buildServer() {
   });
 
   // ── M3: notifications (§3.3) — reading marks delivered ──
+  const safeJsonParse = (raw: DomainValue, fallback: DomainValue) => {
+    if (raw == null || raw === '') return fallback;
+    if (typeof raw !== 'string') return raw;
+    try { return JSON.parse(raw); } catch { return fallback; }
+  };
   app.get('/v1/notifications', { preHandler: auth }, async (req: DomainValue) => {
     const me = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0];
     if (!me) return { notifications: [] };
     const r = await pool.query('UPDATE notifications SET delivered=true WHERE character_id=$1 AND NOT delivered RETURNING *', [me.id]);
     const rows = r.rows.sort((a: DomainValue, b: DomainValue) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-    return { notifications: rows.map((n: DomainValue) => ({ id: n.id, type: n.type, payload: JSON.parse(n.payload), at: n.created_at })) };
+    return { notifications: rows.map((n: DomainValue) => ({ id: n.id, type: n.type, payload: safeJsonParse(n.payload, {}), at: n.created_at })) };
   });
 
   // ── THE CITY WIRE — post a curated, public-safe subset of the streets feed to a Discord channel
@@ -3794,7 +3801,8 @@ export async function buildServer() {
   app.post('/v1/crew', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.createCrew(ch, req.body?.name, client, h)));
   app.post('/v1/crew/invite', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.inviteToCrew(ch, req.body?.name, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.inviteToCrew(ch, req.body?.name, client, h),
+      Crew.CREW_FIRST_CHARACTER_LOCKS));
   app.post('/v1/crew/accept/:crewId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.acceptInvite(ch, req.params.crewId, client, h), {
       beforeCharacterLock: async (client: PoolClientLike) => {
@@ -3830,7 +3838,11 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Callbacks.chooseDilemma(ch, req.body?.choice, client, h)));
   app.post('/v1/crew/request/:crewId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.requestJoin(ch, req.params.crewId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.requestJoin(ch, req.params.crewId, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [req.params.crewId]);
+      },
+    }));
   app.post('/v1/crew/request/:characterId/accept', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub,
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.acceptRequest(ch, req.params.characterId, client, h),
@@ -4060,7 +4072,7 @@ export async function buildServer() {
     return { reserve: await Chain.reserveStatus(pool),
       vouchers: mine.map((v: DomainValue) => ({ id: v.id, kind: v.kind, amount: Number(v.amount), gearId: v.gear_id,
         nonce: Number(v.nonce), status: v.status, claimed: v.claimed_onchain,
-        payload: v.signed_payload ? JSON.parse(v.signed_payload) : null })) };
+        payload: safeJsonParse(v.signed_payload, null) })) };
   });
 
   // ── §11 entry/revive fees (paid on-chain to OmertaFees → dev wallet) ──

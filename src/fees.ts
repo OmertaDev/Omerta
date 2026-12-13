@@ -64,7 +64,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
         'INSERT INTO fee_payments (nonce, kind, payer_address, amount_wei, tx_hash, mint_dev_only) VALUES ($1,$2,$3,$4,$5,$6)',
         [n, kind, addr, String(amountWei ?? '0'), txHash || null, kind === 'mint']);
     } catch (e: DomainValue) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       if (e?.code === '23505') return { recorded: false, duplicate: true };
       throw e;
     }
@@ -111,7 +111,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
       if (commEth > 0)
         await recordCommunityRevenue(client, { source: 'fee', ref: String(n), currency: 'eth', gross: grossEth, amount: commEth });
     }
-    const acct = (await client.query('SELECT account_id FROM account_persistent WHERE wallet_address=$1', [addr])).rows[0];
+    const acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1)', [addr])).rows[0];
     let credited = false;
     if (acct) {
       // attribute now; only GRANT the entitlement when the payment carried value
@@ -122,7 +122,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     }
     await client.query('COMMIT');
     return { recorded: true, credited, attributed: !!acct };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -167,7 +167,7 @@ export async function reconcileFees(pool: DbPool, accountId: DomainValue, addres
     }
     await client.query('COMMIT');
     return { credited };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -199,7 +199,7 @@ export async function mintCharacter(pool: DbPool, accountId: DomainValue) {
     await notify(client, ch.id, 'made', {}); // a made man — the street is permanent now
     await client.query('COMMIT');
     return { minted: true };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw deadlockToRetry(e); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw deadlockToRetry(e); }
   finally { client.release(); }
 }
 
@@ -236,7 +236,7 @@ export async function rerollCharacter(pool: DbPool, accountId: DomainValue) {
     // refusal one call earlier names — and neither the reply nor the line mentioned it. Its own
     // sibling on the SAME credit (walletforge.js `spentCredit`) has said so since it shipped.
     return { rerolled: true, stats: st, spentCredit: true, creditsLeft: Number(acct.reroll_credits) - 1 };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw deadlockToRetry(e); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw deadlockToRetry(e); }
   finally { client.release(); }
 }
 

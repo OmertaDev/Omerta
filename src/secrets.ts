@@ -45,7 +45,9 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
       throw new GameError('cash', `Paying off the night janitor runs ${usd(DIG_CASH_COST)} in pocket cash.`);
   }
   const held = (await client.query(
-    'SELECT target_account FROM secrets WHERE holder_character=$1 AND expires_at > now()', [ch.id])).rows;
+    `SELECT s.target_account FROM secrets s
+       JOIN characters mark ON mark.account_id=s.target_account AND mark.alive
+      WHERE s.holder_character=$1 AND s.expires_at > now()`, [ch.id])).rows;
   if (held.length >= SECRETS.MAX_HELD)
     throw new GameError('full', `You're sitting on ${SECRETS.MAX_HELD} secrets — spend one first.`);
   if (held.some((s: DomainValue) => s.target_account === target.account_id))

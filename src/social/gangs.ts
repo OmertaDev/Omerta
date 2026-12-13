@@ -141,7 +141,14 @@ export async function inviteGangMember(ch: CharacterRecord, target: DomainValue,
 }
 
 export async function removeMember(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue) {
-  await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
+  const peek = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [gangId])).rows[0];
+  if (peek?.war_with) {
+    for (const id of [gangId, peek.war_with].sort()) {
+      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
+    }
+  } else {
+    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
+  }
   await client.query('DELETE FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, characterId]);
   await client.query('UPDATE territory_rackets SET specialist=NULL, spec_power=0 WHERE specialist=$1', [characterId]);
   const left = (await client.query(
@@ -629,6 +636,9 @@ export const watchMult = (d: DomainValue, now = Date.now()) => (onWatch(d, now) 
 
 export async function setWatch(ch: CharacterRecord, districtId: DomainValue, hour: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canFieldCommand(h)) throw new GameError('rank', 'Only the boss, underboss or capo sets the watch.');
+  if (hour === null || typeof hour === 'boolean' || (typeof hour === 'string' && !hour.trim())) {
+    throw new GameError('bad_hour', 'Pick the hour your family stands ready (0–23 UTC).');
+  }
   const hr = Number(hour);
   if (!Number.isInteger(hr) || hr < 0 || hr > 23) throw new GameError('bad_hour', 'Pick the hour your family stands ready (0–23 UTC).');
   const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];

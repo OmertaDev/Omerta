@@ -59,9 +59,11 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
   assert(factoryCode && factoryCode !== '0x' && equal(keccak256(factoryCode), input.create2.runtimeHash)
     && equal(keccak256(factoryCode), '0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989'), 'CREATE2 salt-prefix factory differs from reviewed runtime');
   runtimeChecks.push({ name: 'factory', address: input.create2.factory, keccak256: keccak256(factoryCode), sha256: sha(factoryCode) });
-  const [nonce, deployerCode, safeCode, balance, supply, decimals, minter, tax, managerTaxed, pmManager, pmPermit,
+  const [nonce, latestNonce, pendingNonce, deployerCode, safeCode, balance, supply, decimals, minter, tax, managerTaxed, pmManager, pmPermit,
     owners, threshold, native, arbCode] = await Promise.all([
     client.getTransactionCount({ address: input.roles.deployer, blockNumber: head.number }),
+    client.getTransactionCount({ address: input.roles.deployer, blockTag: 'latest' }),
+    client.getTransactionCount({ address: input.roles.deployer, blockTag: 'pending' }),
     client.getCode({ address: input.roles.deployer, blockNumber: head.number }),
     client.getCode({ address: input.roles.safe, blockNumber: head.number }),
     read(input.external.omr.address, 'balanceOf', [input.roles.safe]), read(input.external.omr.address, 'totalSupply'),
@@ -71,7 +73,10 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
     read('0x0000000000000000000000000000000000000064', 'arbBlockNumber'),
     client.getCode({ address: '0x0000000000000000000000000000000000000064', blockNumber: head.number }),
   ]);
-  assert(String(nonce) === input.startingNonce && (!deployerCode || deployerCode === '0x'), 'Deployment EOA or frozen nonce changed');
+  assert(BigInt(nonce) === BigInt(input.startingNonce)
+    && BigInt(latestNonce) === BigInt(input.startingNonce)
+    && BigInt(pendingNonce) === BigInt(input.startingNonce)
+    && (!deployerCode || deployerCode === '0x'), 'Deployment EOA or frozen nonce changed');
   assert(safeCode && equal(keccak256(safeCode), evidence.codes.safe.keccak256), 'Safe proxy runtime changed');
   assert(BigInt(threshold) === 2n && owners.length >= 2 && JSON.stringify(owners.map(x => x.toLowerCase()).sort())
     === JSON.stringify(evidence.reads.safeOwners.map(x => x.toLowerCase()).sort()), 'Safe owner/threshold record changed');

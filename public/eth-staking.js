@@ -108,7 +108,7 @@
         if(BigInt(await provider.request({method:'eth_chainId'}))!==4663n)fail('Switch your wallet to Robinhood Chain.');
         // Prepare after any approval confirmation; never reuse a pre-approval stake call.
         const prepared=await api('POST','/v1/eth-staking/transaction',intent);
-        if(prepared.code!==200)fail(prepared.body?.error||'The transaction cannot be verified.');
+        if(prepared.code!==200)fail(prepared.body?.message||prepared.body?.error||'The transaction cannot be verified.');
         const tx=prepared.body,expected=intent.action==='approve'||intent.action==='register'?board.token:board.vault;
         if(tx.action!==intent.action||tx.chainId!==4663||lower(tx.from)!==lower(from)||lower(tx.to)!==lower(expected)
           ||tx.value!=='0x0'||!/^0x[0-9a-f]+$/i.test(tx.data||'')||!/^[0-9]+$/.test(tx.expiresAt||'')
@@ -127,8 +127,10 @@
         if(!/^0x[0-9a-f]{64}$/i.test(hash||''))fail('The wallet did not return a transaction hash. Check its activity before trying again.');
         message('Submitted. Waiting for confirmation; network gas applies.');
         let receipt=null;
-        for(let i=0;i<30&&connected();i++){receipt=await provider.request({method:'eth_getTransactionReceipt',params:[hash]});
-          if(receipt)break;await new Promise(resolve=>setTimeout(resolve,1500));}
+        for(let i=0;i<30&&connected();i++){
+          try{receipt=await provider.request({method:'eth_getTransactionReceipt',params:[hash]});}catch{receipt=null;}
+          if(receipt)break;await new Promise(resolve=>setTimeout(resolve,1500));
+        }
         if(!connected())return;
         if(receipt&&receipt.status!=null&&(!/^(0x[0-9a-f]+|0|[1-9]\d*)$/i.test(String(receipt.status))||BigInt(receipt.status)!==1n))fail('The transaction reverted. Check the wallet receipt; network gas may have been charged.');
         toast(receipt?'Transaction confirmed. Refreshing verified balances.':'Still pending. Refresh after confirmation; do not resubmit it.');

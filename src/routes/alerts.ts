@@ -30,20 +30,34 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     Push.saveSubscription(pool, req.user.sub, validatePushSubscription(req.body?.subscription ?? req.body)));
   app.post('/v1/push/unsubscribe', { preHandler: auth }, async (req: DomainValue) => {
     const endpoint = req.body?.endpoint;
-    if (endpoint !== undefined && endpoint !== null && (typeof endpoint !== 'string' || endpoint.length > 2048)) {
+    if (endpoint !== undefined && endpoint !== null && (typeof endpoint !== 'string' || !endpoint.trim() || endpoint.length > 2048)) {
       throw new GameError('bad_sub', 'Invalid push subscription endpoint.');
     }
-    return Push.removeSubscription(pool, req.user.sub, endpoint);
+    return Push.removeSubscription(pool, req.user.sub, endpoint?.trim() ?? null);
   });
   app.get('/v1/alerts/channels', { preHandler: auth }, async (req: DomainValue) =>
     Push.listAlertChannels(pool, req.user.sub));
   app.post('/v1/alerts/channels', { preHandler: auth, schema: { body: alertChannelBodySchema } }, async (req: DomainValue) =>
     Push.saveAlertChannel(pool, req.user.sub, req.body));
-  app.delete('/v1/alerts/channels/:kind', { preHandler: auth }, async (req: DomainValue) =>
-    Push.removeAlertChannel(pool, req.user.sub, req.params.kind));
+  app.delete('/v1/alerts/channels/:kind', { preHandler: auth }, async (req: DomainValue) => {
+    const kind = String(req.params.kind || '').trim().toLowerCase();
+    if (!['discord', 'telegram'].includes(kind)) {
+      throw new GameError('bad_channel', 'Supported alert channels: discord, telegram.');
+    }
+    return Push.removeAlertChannel(pool, req.user.sub, kind);
+  });
   app.get('/v1/digest', { preHandler: auth }, async (req: DomainValue) => Dispatch.getDigestPrefs(pool, req.user.sub));
-  app.post('/v1/digest', { preHandler: auth }, async (req: DomainValue) =>
-    Dispatch.setDigestPrefs(pool, req.user.sub, { email: req.body?.email, optin: req.body?.optin }));
+  app.post('/v1/digest', { preHandler: auth }, async (req: DomainValue) => {
+    const email = req.body?.email;
+    const optin = req.body?.optin;
+    if (optin !== undefined && typeof optin !== 'boolean') {
+      throw new GameError('bad_optin', 'optin must be a boolean.');
+    }
+    if (email !== undefined && email !== null && typeof email !== 'string') {
+      throw new GameError('bad_email', 'email must be a string.');
+    }
+    return Dispatch.setDigestPrefs(pool, req.user.sub, { email, optin });
+  });
   app.get('/v1/digest/confirm', async (req: DomainValue, reply: DomainValue) => {
     const ok = (await Dispatch.confirmEmail(pool, req.query?.a, req.query?.e, req.query?.t)).ok;
     return reply

@@ -58,7 +58,14 @@ async function runnableFavorRows(ch: CharacterRecord, client: Queryable, h: Acti
         skills: skillsByPoster.get(row.poster_character) || new Set(),
       },
     });
+    const posterState = {
+      jail_until: row.poster_jail_until,
+      hosp_until: row.poster_hosp_until,
+      safe_until: row.poster_safe_until,
+      witpro_until: row.poster_witpro_until,
+    };
     if (row.district === ch.loc && row.poster_loc === row.district
+        && !jailed(posterState) && !hospitalized(posterState) && !safeHoused(posterState) && !witproActive(posterState)
         && Number(h.owned?.cargo?.[row.good_id] || 0) >= Number(row.qty)
         && Number(loadByPoster.get(row.poster_character) || 0) + Number(row.qty) <= cap)
       runnable.add(row);
@@ -152,6 +159,8 @@ export async function favorBoard(ch: CharacterRecord, client: Queryable, h: Doma
     ?? '';
   const open = (await client.query(
     `SELECT f.*, c.name AS poster_name, c.loc AS poster_loc,
+            c.jail_until AS poster_jail_until, c.hosp_until AS poster_hosp_until,
+            c.safe_until AS poster_safe_until, c.witpro_until AS poster_witpro_until,
             pf.favor_id AS public_id, ff.favor_id AS family_id
        FROM favors f
        JOIN characters c ON c.id = f.poster_character AND c.alive
@@ -192,7 +201,9 @@ export async function favorExactAvailability(ch: CharacterRecord, client: Querya
     ?? (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0]?.gang_id
     ?? '';
   const rows = (await client.query(
-    `SELECT f.poster_character, f.good_id, f.qty, f.district, c.loc AS poster_loc
+    `SELECT f.poster_character, f.good_id, f.qty, f.district, c.loc AS poster_loc,
+            c.jail_until AS poster_jail_until, c.hosp_until AS poster_hosp_until,
+            c.safe_until AS poster_safe_until, c.witpro_until AS poster_witpro_until
        FROM favors f
        JOIN characters c ON c.id=f.poster_character AND c.alive
        LEFT JOIN contacts ct ON ct.contact_account=c.account_id AND ct.owner_account=$1
@@ -216,7 +227,7 @@ export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client
   if (!pre) throw new GameError('no_favor', 'No such favor.');
   if (pre.poster_character === ch.id) throw new GameError('own', "It's your own favor.");
   const poster = (await client.query(
-    'SELECT id, account_id, name, loc, alive FROM characters WHERE id=$1 FOR UPDATE', [pre.poster_character])).rows[0];
+    'SELECT id, account_id, name, loc, alive, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id=$1 FOR UPDATE', [pre.poster_character])).rows[0];
   if (!poster || !poster.alive) throw new GameError('gone', 'Whoever put that word out is no longer on the street.');
   const f = (await client.query('SELECT * FROM favors WHERE id=$1 FOR UPDATE', [favorId])).rows[0];
   if (!f) throw new GameError('no_favor', 'No such favor.');
@@ -244,6 +255,8 @@ export async function runFavor(ch: CharacterRecord, favorId: DomainValue, client
 
   if (poster.loc !== f.district)
     throw new GameError('poster_away', `${poster.name} isn't at ${districtName(f.district)} to take it — the handoff is face to face.`);
+  if (jailed(poster) || hospitalized(poster) || safeHoused(poster) || witproActive(poster))
+    throw new GameError('poster_away', `${poster.name} isn't reachable on the street right now — the handoff is face to face.`);
   const theirCap = await posterTrunkCap(client, poster.id, poster.account_id);
   const theirLoad = Number((await client.query(
     'SELECT COALESCE(SUM(qty),0) n FROM character_cargo WHERE character_id=$1', [poster.id])).rows[0].n);

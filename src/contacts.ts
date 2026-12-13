@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK BOOK + THE CALL (STREET LIFE, task #318 — founder-directed).
 import crypto from 'node:crypto';
 import { GameError, notify } from './game.ts';
-import { CONTACTS, GOODS, DISTRICTS, goodPriceOf, goodMinLevelOf, levelOf, contactRankOf, contactNextRank, contactStandingOf, jailed, districtName } from './rules.ts';
+import { CONTACTS, GOODS, DISTRICTS, goodPriceOf, goodMinLevelOf, levelOf, contactRankOf, contactNextRank, contactStandingOf, jailed, hospitalized, safeHoused, witproActive, districtName } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 const uid = () => crypto.randomUUID();
@@ -91,16 +91,19 @@ export async function contactsLeaderboard(pool: DbPool, limit = 25) {
 // ── THE CALL — worker generation. Bounded: at most GEN_PER_TICK placed per tick, ONE open call
 export async function generateContactCalls(pool: DbPool, opts: DomainValue = {}) {
   const out = { placed: 0 };
-  const busy = new Set((await pool.query(
-    'SELECT character_id FROM contact_calls WHERE expires_at > now()')).rows.map((r: DomainValue) => r.character_id));
-  const candidates = (opts.characterId
-    ? (await pool.query('SELECT id, account_id, respect FROM characters WHERE id=$1 AND alive', [opts.characterId])).rows
+  const candidates = opts.characterId
+    ? (await pool.query(
+        `SELECT c.id, c.account_id, c.respect FROM characters c
+          WHERE c.id=$1 AND c.alive
+            AND NOT EXISTS (SELECT 1 FROM contact_calls cc WHERE cc.character_id = c.id AND cc.expires_at > now())`,
+        [opts.characterId])).rows
     : (await pool.query(
         `SELECT DISTINCT c.id, c.account_id, c.respect FROM characters c
            JOIN contacts ct ON ct.owner_account = c.account_id
            JOIN characters n ON n.account_id = ct.contact_account AND n.alive AND n.is_npc
-          WHERE c.alive AND NOT c.is_npc LIMIT 50`)).rows
-  ).filter((r: DomainValue) => !busy.has(r.id));
+          WHERE c.alive AND NOT c.is_npc
+            AND NOT EXISTS (SELECT 1 FROM contact_calls cc WHERE cc.character_id = c.id AND cc.expires_at > now())
+          LIMIT 50`)).rows;
   const picked = candidates.map((r: DomainValue) => ({ r, k: Math.random() })).sort((a: DomainValue, b: DomainValue) => a.k - b.k)
     .slice(0, CONTACTS.GEN_PER_TICK).map((x: DomainValue) => x.r);
   for (const ch of picked) {
@@ -135,7 +138,16 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
       if (pay <= 0) continue; // a broke contact asks for nothing
       const ins = await pool.query(
         `INSERT INTO contact_calls (character_id, npc_character, kind, good_id, qty, district, pay, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (character_id) DO UPDATE SET
+           npc_character = EXCLUDED.npc_character,
+           kind = EXCLUDED.kind,
+           good_id = EXCLUDED.good_id,
+           qty = EXCLUDED.qty,
+           district = EXCLUDED.district,
+           pay = EXCLUDED.pay,
+           expires_at = EXCLUDED.expires_at
+         WHERE contact_calls.expires_at <= now()`,
         [ch.id, npc.id, kind, good?.id || null, qty, npc.loc, pay, new Date(Date.now() + CONTACTS.CALL_TTL_MS)]);
       if (!ins.rowCount) continue;
       await notify(pool, ch.id, 'contact_call', {
@@ -150,6 +162,9 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
 // ── fulfil the open call — a TWO-PARTY action (withTwoCharacters on the NPC, so both rows are
 export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No errands from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "Can't run handoffs from a safehouse — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No street handoffs under witness protection.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition — see the Doc first.");
   const call = (await client.query(
     'SELECT * FROM contact_calls WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!call || new Date(call.expires_at) < new Date()) throw new GameError('no_call', 'Nobody is waiting on you.');

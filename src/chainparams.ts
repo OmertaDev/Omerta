@@ -289,8 +289,16 @@ export async function readChainParams() {
   const rawTimeout = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
   const timeout = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 15_000;
   const client = createPublicClient({ transport: http(rpc, { timeout }) });
-  const expectedChainId = process.env.CHAIN_ID ? Number(process.env.CHAIN_ID) : null;
-  if (expectedChainId != null && Number.isFinite(expectedChainId)) {
+  const rawChainId = process.env.CHAIN_ID?.trim();
+  const expectedChainId = rawChainId ? Number(rawChainId) : null;
+  if (rawChainId && (!/^\d+$/.test(rawChainId) || !Number.isSafeInteger(expectedChainId) || (expectedChainId as number) <= 0)) {
+    return {
+      configured: false,
+      why: `Invalid CHAIN_ID configuration (${rawChainId.slice(0, 40)}). Expected a positive integer chain ID.`,
+      rows,
+    };
+  }
+  if (expectedChainId != null) {
     try {
       const actualChainId = Number(await client.getChainId());
       if (actualChainId !== expectedChainId) {
@@ -339,7 +347,7 @@ export async function buildParamTx(key: DomainValue, values: DomainValue) {
   const args = p.write.args.map((name: DomainValue, i: number) => {
     const raw = values?.[name];
     const ty = argTypes[i];
-    if (raw === undefined || raw === null || raw === '') throw new Error(`missing argument: ${name}`);
+    if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) throw new Error(`missing argument: ${name}`);
     if (ty === 'address') {
       const normalized = (raw === 0 || String(raw).trim() === '0') ? ZERO_ADDR : String(raw).trim();
       if (!isAddress(normalized)) throw new Error(`${name} is not a valid address`);
@@ -350,10 +358,13 @@ export async function buildParamTx(key: DomainValue, values: DomainValue) {
       if (raw === false || raw === 'false') return false;
       throw new Error(`${name} must be true or false`);
     }
-    let n: DomainValue;
-    try { n = BigInt(String(raw)); } catch { throw new Error(`${name} must be a whole number (base units, no decimals)`); }
-    if (n < 0n) throw new Error(`${name} cannot be negative`);
+    const s = String(raw).trim();
+    if (!s) throw new Error(`missing argument: ${name}`);
+    if (/^-\d+$/.test(s)) throw new Error(`${name} cannot be negative`);
+    if (!/^\d+$/.test(s)) throw new Error(`${name} must be a whole number (base units, no decimals)`);
+    const n = BigInt(s);
     if (ty === 'uint16' && n > 65535n) throw new Error(`${name} exceeds uint16 maximum (65535)`);
+    if (ty === 'uint256' && n >= (1n << 256n)) throw new Error(`${name} exceeds uint256 maximum`);
     return ty === 'uint16' ? Number(n) : n;
   });
 

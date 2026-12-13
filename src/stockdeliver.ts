@@ -16,8 +16,38 @@ const STOCK_KEEPER_LOCK_CLASS = 0x53544b01; // 'STK'+1 — cross-replica seriali
 // never rounds half-up and over-delivers tokens with < 6 decimals.
 export function floorDecimalForToken(units: DomainValue, decimals: number): string {
   const dec = Math.max(0, Math.min(6, Math.floor(Number(decimals) || 0)));
-  const fixed = Number(units).toFixed(6);
-  const [whole, frac = ''] = fixed.split('.');
+  let whole: string;
+  let frac: string;
+  if (typeof units === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(units)) {
+    const [w, f = ''] = units.trim().split('.');
+    whole = w.replace(/^0+(?=\d)/, '') || '0';
+    frac = f;
+  } else {
+    const n = Number(units);
+    if (!Number.isFinite(n) || n <= 0) return '0';
+    const s = n.toString();
+    const expIdx = s.search(/[eE]/);
+    if (expIdx === -1) {
+      [whole, frac = ''] = s.split('.');
+    } else {
+      const mantissa = s.slice(0, expIdx);
+      const exp = Number(s.slice(expIdx + 1));
+      const [mw, mf = ''] = mantissa.split('.');
+      const digits = mw + mf;
+      const dotPos = mw.length + exp;
+      if (dotPos <= 0) {
+        whole = '0';
+        frac = '0'.repeat(-dotPos) + digits;
+      } else if (dotPos >= digits.length) {
+        whole = digits + '0'.repeat(dotPos - digits.length);
+        frac = '';
+      } else {
+        whole = digits.slice(0, dotPos);
+        frac = digits.slice(dotPos);
+      }
+    }
+    whole = whole.replace(/^0+(?=\d)/, '') || '0';
+  }
   if (dec === 0) return whole;
   const sliced = frac.slice(0, dec).replace(/0+$/, '');
   return sliced ? `${whole}.${sliced}` : whole;
@@ -195,9 +225,15 @@ export async function stageStockDelivery(pool: DbPool, { epochId, accountId, tic
   if (!tgt) throw new GameError('no_target',
     'No delivery target: the account has no extracted Street Deed on-chain (or the chain is unconfigured). The allocation waits until a deed is extracted.');
   const alloc = (await pool.query(
-    'SELECT delivered_units FROM stock_allocations WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3',
+    'SELECT units, delivered_units FROM stock_allocations WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3',
     [epochId, accountId, tk])).rows[0];
-  const offset = round6(num(alloc?.delivered_units || 0));
+  if (!alloc) throw new GameError('no_allocation', 'No matching stock allocation exists for this epoch, account, and ticker.');
+  const offset = round6(num(alloc.delivered_units));
+  const remaining = round6(num(alloc.units) - offset);
+  const reqUnits = round6(u);
+  if (!(reqUnits > 0) || reqUnits > remaining) {
+    throw new GameError('units', `Requested units (${reqUnits}) exceed remaining undelivered allocation (${remaining}).`);
+  }
   const deliveryId = await deliveryIdFor(epochId, accountId, tk, offset);
   const client = await pool.connect();
   try {
@@ -219,12 +255,21 @@ export async function stageStockDelivery(pool: DbPool, { epochId, accountId, tic
         deedTokenId: existing.sent_at ? existing.deed_token_id : tgt.deedTokenId,
       };
     }
+    const lockedAlloc = (await client.query(
+      'SELECT units, delivered_units FROM stock_allocations WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3 FOR UPDATE',
+      [epochId, accountId, tk])).rows[0];
+    if (!lockedAlloc) throw new GameError('no_allocation', 'No matching stock allocation exists for this epoch, account, and ticker.');
+    const lockedOffset = round6(num(lockedAlloc.delivered_units));
+    const lockedRemaining = round6(num(lockedAlloc.units) - lockedOffset);
+    if (lockedOffset !== offset || reqUnits > lockedRemaining) {
+      throw new GameError('units', `Requested units (${reqUnits}) exceed remaining undelivered allocation (${lockedRemaining}).`);
+    }
     await client.query(
       `INSERT INTO stock_deliveries (delivery_id, epoch_id, account_id, ticker, units, deed_token_id, tba, tx_hash, status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8)`,
-      [deliveryId, epochId, accountId, tk, round6(u), tgt.deedTokenId, tgt.tba, simulate ? 'simulated' : 'pending']);
+      [deliveryId, epochId, accountId, tk, reqUnits, tgt.deedTokenId, tgt.tba, simulate ? 'simulated' : 'pending']);
     await client.query('COMMIT');
-    return { staged: true, deliveryId, tba: tgt.tba, deedTokenId: tgt.deedTokenId, units: round6(u),
+    return { staged: true, deliveryId, tba: tgt.tba, deedTokenId: tgt.deedTokenId, units: reqUnits,
       ticker: tk, status: simulate ? 'simulated' : 'pending' };
   } catch (e: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});

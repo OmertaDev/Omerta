@@ -166,6 +166,9 @@ export async function sharePlayerIntel(ch: CharacterRecord, recipientId: DomainV
     throw new GameError('contact', 'Meet them or get their number before passing along gossip.');
   const intel: DomainValue = await readPlayerIntel(q, ch.account_id, targetId);
   if (!intel) throw new GameError('unknown_player', 'You have no information about them to share.');
+  const target = (await q.query('SELECT account_id FROM characters WHERE id=$1', [targetId])).rows[0];
+  if (target?.account_id === recipient.account_id)
+    throw new GameError('self', 'They already know their own business.');
   const facts: DomainValue = { id: intel.id, name: intel.name, npc: intel.npc };
   if (intel.level !== undefined) facts.level = intel.level;
   if (intel.loc !== undefined) facts.loc = intel.loc;

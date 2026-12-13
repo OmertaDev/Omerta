@@ -147,16 +147,28 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     "SELECT lender_character FROM loans WHERE borrower_character=$1 AND status='active' AND lender_character IS NOT NULL AND lender_character <> 'HOUSE'",
     [charId],
   )).rows.map((r: DomainValue) => String(r.lender_character));
-  const lockIds = [...new Set([String(charId), ...preLenders])].sort();
+  const preBorrowers = (await client.query(
+    "SELECT borrower_character FROM loans WHERE lender_character=$1 AND status='active' AND borrower_character IS NOT NULL AND collateral_omr > 0",
+    [charId],
+  )).rows.map((r: DomainValue) => String(r.borrower_character));
+  const preSabPosters = (await client.query(
+    `SELECT sc.poster_character
+       FROM sabotage_contracts sc
+       JOIN businesses b ON b.id = sc.target_id
+      WHERE b.character_id=$1 AND sc.target_kind='front' AND sc.status='open'
+        AND sc.poster_gang IS NULL AND sc.poster_character IS NOT NULL`,
+    [charId],
+  )).rows.map((r: DomainValue) => String(r.poster_character));
+  const lockIds = [...new Set([String(charId), ...preLenders, ...preBorrowers, ...preSabPosters])].sort();
   let c: DomainValue = null;
-  const lockedLenders = new Map<string, DomainValue>();
+  const lockedChars = new Map<string, DomainValue>();
   for (const id of lockIds) {
     if (id === String(charId)) {
       c = (await client.query(
         'SELECT id, account_id, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
     } else {
-      const lr = (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
-      lockedLenders.set(id, lr || null);
+      const cr = (await client.query('SELECT id, account_id, cash, alive, is_npc FROM characters WHERE id=$1 FOR UPDATE', [id])).rows[0];
+      lockedChars.set(id, cr || null);
     }
   }
   if (!c) return null;
@@ -212,12 +224,22 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
           continue;
         }
       }
-      const posterRow = ts.poster_character
-        ? (await client.query('SELECT alive, is_npc FROM characters WHERE id=$1', [ts.poster_character])).rows[0]
+      const posterKey = ts.poster_character ? String(ts.poster_character) : '';
+      const posterRow = posterKey
+        ? (lockedChars.has(posterKey)
+          ? lockedChars.get(posterKey)
+          : (await client.query('SELECT id, alive, is_npc FROM characters WHERE id=$1 FOR UPDATE', [ts.poster_character])).rows[0])
         : null;
-      if (posterRow && posterRow.alive && !posterRow.is_npc) continue;
       const rew = Math.max(0, Math.floor(Number(ts.reward || 0)));
       await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [ts.id]);
+      if (posterRow && posterRow.alive && !posterRow.is_npc) {
+        if (rew > 0) {
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [ts.poster_character, rew]);
+          await ledger(client, { characterId: ts.poster_character, currency: 'cash', amount: rew, reason: 'sabotage:refund', counterparty: ts.id });
+        }
+        await notify(client, ts.poster_character, 'sabotage_refunded', { contractId: ts.id, reward: rew, reason: 'target_gone' }).catch(() => {});
+        continue;
+      }
       if (rew > 0) {
         await ledger(client, { characterId: null, currency: 'cash', amount: -rew, reason: 'sabotage:death', counterparty: ts.id });
       }
@@ -248,8 +270,12 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
     const pomr = Math.floor(Number(l.collateral_omr) || 0);
     if (pomr > 0 && l.borrower_character) {
-      const bAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.borrower_character])).rows[0];
-      if (bAcct) {
+      const bKey = String(l.borrower_character);
+      const bAcct = lockedChars.has(bKey)
+        ? lockedChars.get(bKey)
+        : (await client.query('SELECT id, account_id FROM characters WHERE id=$1 FOR UPDATE', [l.borrower_character])).rows[0];
+      if (bAcct?.account_id) {
+        await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [bAcct.account_id]);
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
         await ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: charId });
       }
@@ -264,8 +290,9 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
     if (l.lender_character && l.lender_character !== 'HOUSE') {
       const lenderKey = String(l.lender_character);
-      const lender = lockedLenders.has(lenderKey)
-        ? lockedLenders.get(lenderKey)
+      const cachedLender = lockedChars.get(lenderKey);
+      const lender = lockedChars.has(lenderKey)
+        ? (cachedLender?.alive ? cachedLender : null)
         : (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [l.lender_character])).rows[0];
       if (lender && held > 0) {
         const owed = loanOwed(Math.floor(Number(l.principal || 0)), Number(l.rate || 0));
@@ -454,6 +481,7 @@ async function ensureResidentMarketLiquidity(pool: DbPool) {
         WHERE c.alive AND c.is_npc
           AND NOT cr.listed AND NOT cr.pledged AND NOT cr.minted_onchain
           AND c.cash >= $1
+          AND (cr.race_limit IS NULL OR c.cash >= cr.race_limit)
         ORDER BY (CASE WHEN cr.race_limit IS NOT NULL THEN 0 ELSE 1 END), c.cash DESC, cr.id ASC
         LIMIT 1`,
       [RACES.WAGER_MIN],
@@ -1032,6 +1060,9 @@ export async function settleResidentSpeakeasyRounds(pool: DbPool) {
        LEFT JOIN speakeasy_patrons sp ON sp.district_id = s.district_id AND sp.character_id = r.id
       WHERE (s.shut_until IS NULL OR s.shut_until <= now())
         AND r.cash >= $1
+        AND (r.jail_until IS NULL OR r.jail_until <= now())
+        AND (r.hosp_until IS NULL OR r.hosp_until <= now())
+        AND (r.safe_until IS NULL OR r.safe_until <= now())
         AND (sp.last_at IS NULL OR sp.last_at < now() - interval '1 hour')
       ORDER BY r.cash DESC
       LIMIT 2`,

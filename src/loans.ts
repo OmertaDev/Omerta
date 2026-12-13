@@ -263,7 +263,7 @@ export async function fundLoanHouse(db: DomainValue, amount: DomainValue) {
     await ledger(client, { currency: 'cash', amount: amt, reason: 'loan:house:fund' });
     await client.query('COMMIT');
     return { ok: true, funded: amt };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -386,7 +386,7 @@ export async function fundLoanRequest(lender: CharacterRecord, borrower: Charact
   if (!reqRow || reqRow.status !== 'open' || new Date(reqRow.expires_at) <= new Date())
     throw new GameError('gone', 'That loan request is no longer open.');
   if (reqRow.borrower_id !== borrower.id) throw new GameError('gone', 'Borrower no longer matches request.');
-  if (borrower.welsher) throw new GameError('welsher', 'Borrower was marked a welsher.');
+  if (borrower.welsher || Number(borrower.welsher_debt || 0) > 0) throw new GameError('welsher', 'Borrower owes a welsher debt — square it first.');
   const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [borrower.id])).rows[0].n);
   if (active >= LOAN.MAX_ACTIVE) throw new GameError('maxed', 'Borrower already holds an active debt.');
   const principal = Math.floor(Number(reqRow.principal));
@@ -833,7 +833,7 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
   }
   await client.query("DELETE FROM loans WHERE lender_character=$1 AND status='open'", [victimId]);
   const active = (await client.query(
-    "SELECT id, lender_character, borrower_character, collateral_car, collateral_omr FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active'", [victimId])).rows;
+    "SELECT id, lender_character, borrower_character, collateral_car, collateral_omr FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active' ORDER BY id FOR UPDATE", [victimId])).rows;
   let inherited = 0;
   let repossessedCars = 0;
   for (const l of active) {
@@ -969,7 +969,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       }
       await client.query("UPDATE loans SET status='cancelled' WHERE id=$1", [id]);
       await client.query('COMMIT'); if (lender) refunded++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLoans offer', id, e.message); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans offer', id, e.message); }
     finally { client.release(); }
   }
   // expired collateralized loan requests
@@ -1012,7 +1012,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       await client.query(`UPDATE characters SET welsher=true, wanted_until=$2, honor = ${sqlHonorDelta(HONOR.WELSH)} WHERE id=$1`, [borrower_character, new Date(now.getTime() + LOAN.WANTED_MS)]);
       await postWantedBounty(client, borrower_character, { ledger });
       await client.query('COMMIT'); welshed++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLoans welsher', borrower_character, e.message); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans welsher', borrower_character, e.message); }
     finally { client.release(); }
   }
   let houseCollected = 0;
@@ -1047,7 +1047,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       await client.query("UPDATE loans SET status='collected' WHERE id=$1", [id]);
       await notify(client, b.id, 'loan_collected', { by: 'the house', seized: collected, wanted: true });
       await client.query('COMMIT'); houseCollected++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLoans house', id, e.message); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans house', id, e.message); }
     finally { client.release(); }
   }
   let forfeited = 0;
@@ -1060,8 +1060,14 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       await client.query('BEGIN');
       const pre = (await client.query("SELECT lender_character, borrower_character FROM loans WHERE id=$1 AND status='active'", [id])).rows[0];
       if (!pre) { await client.query('ROLLBACK'); continue; }
-      for (const cid of [pre.lender_character, pre.borrower_character].filter(Boolean).sort())
-        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      const locked = new Map<string, { alive: boolean; account_id: string }>();
+      for (const cid of [...new Set([pre.lender_character, pre.borrower_character].filter((x) => x && x !== 'HOUSE'))].sort()) {
+        const r = (await client.query('SELECT id, alive, account_id FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
+        if (r) locked.set(String(r.id), { alive: Boolean(r.alive), account_id: String(r.account_id) });
+      }
+      const lenderInfo = pre.lender_character && pre.lender_character !== 'HOUSE' ? locked.get(String(pre.lender_character)) : null;
+      if (!lenderInfo?.alive) { await client.query('ROLLBACK'); continue; }
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [lenderInfo.account_id]);
       const loan = (await client.query("SELECT * FROM loans WHERE id=$1 AND status='active' FOR UPDATE", [id])).rows[0];
       if (!loan || (!loan.collateral_car && !(Number(loan.collateral_omr) > 0)) || new Date(loan.due_at) >= graceCut) { await client.query('ROLLBACK'); continue; }
       if (loan.lender_character !== pre.lender_character || loan.borrower_character !== pre.borrower_character) { await client.query('ROLLBACK'); continue; }
@@ -1070,17 +1076,14 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       if (car) await logCarCollect(client, loan.lender_character, loan.collateral_car); // THE COLLECTION
       const pomr = Math.floor(Number(loan.collateral_omr) || 0);
       if (pomr > 0) {
-        const lAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [loan.lender_character])).rows[0];
-        if (lAcct) {
-          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lAcct.account_id, pomr]);
-          await ledger(client, { accountId: lAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.borrower_character });
-        }
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lenderInfo.account_id, pomr]);
+        await ledger(client, { accountId: lenderInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.borrower_character });
       }
       await client.query("UPDATE loans SET status='collected' WHERE id=$1", [id]);
       await notify(client, loan.lender_character, 'loan_forfeited', { car: !!car, omr: pomr });
       await notify(client, loan.borrower_character, 'loan_forfeited', { car: !!car, omr: pomr, lost: true });
       await client.query('COMMIT'); forfeited++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLoans forfeit', id, e.message); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans forfeit', id, e.message); }
     finally { client.release(); }
   }
   return { refunded, welshed, forfeited, houseCollected, offers: stale.length };

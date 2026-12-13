@@ -190,8 +190,17 @@
       character = actorKey(getState().me);
       characterViews = [];
       scope = next; boards = {}; loaded = {}; pending = {}; failed = {}; lastTab = ''; openPanels.clear(); revision++;
-      try { data = JSON.parse(window.localStorage.getItem(`omerta_progression_v1:${scope}`) || '{}') || {}; } catch { data = {}; }
-      if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+      let stored = null;
+      try {
+        const raw = window.localStorage.getItem(`omerta_progression_v1:${scope}`);
+        if (raw) stored = JSON.parse(raw);
+      } catch { stored = null; }
+      const synced = workspace?.get?.('progression', {});
+      data = stored && typeof stored === 'object' && !Array.isArray(stored)
+        ? stored
+        : synced && typeof synced === 'object' && !Array.isArray(synced)
+          ? { ...synced }
+          : {};
       data.visits = data.visits && typeof data.visits === 'object' && !Array.isArray(data.visits) ? data.visits : {};
       data.scrapbook = list(data.scrapbook).filter(x => x && typeof x.id === 'string').slice(-100);
       data.records = data.records && typeof data.records === 'object' ? data.records : {};

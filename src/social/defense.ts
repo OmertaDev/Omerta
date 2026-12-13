@@ -166,6 +166,11 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
   if (curHitsLeft <= 0) {
     victim.guarded_by = null;
     victim.guarded_until = null;
+    victim.guard_hits_left = 0;
+    await client.query(
+      'UPDATE characters SET guarded_by=NULL, guarded_until=NULL, guard_hits_left=0 WHERE id=$1',
+      [victim.id],
+    );
     return null;
   }
   const nextHitsLeft = curHitsLeft - 1;

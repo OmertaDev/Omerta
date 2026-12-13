@@ -633,7 +633,7 @@ export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClient
     territoryCollected = Number(terrRes.collected || 0);
   }
 
-  const runnerFee = Math.floor(businessCollected * 0.05);
+  const runnerFee = Math.min(Math.floor(businessCollected * 0.05), Math.max(0, Math.floor(Number(ch.cash))));
   if (runnerFee > 0) {
     ch.cash = Number(ch.cash) - runnerFee;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -runnerFee, reason: 'syndicate:rounds:fee' });
@@ -1651,7 +1651,8 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
   const cursor = decodeAgentCursor(after);
   const paddedTopics = Array.from({ length: 5 }, (_: unknown, idx: number) => topics[idx] ?? topics[0]);
   const rows = (await pool.query(
-    `SELECT id, account_id, topic, payload_json, created_at
+    `SELECT id, account_id, topic, payload_json, created_at,
+            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
        FROM agent_wakeup_events
       WHERE (account_id IS NULL OR account_id = $1)
         AND topic IN ($5, $6, $7, $8, $9)
@@ -1705,7 +1706,7 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
 
   for (const r of rows) {
     if (events.length >= lim) break;
-    nextAt = new Date(r.created_at).toISOString();
+    nextAt = typeof r.created_at_iso === 'string' && r.created_at_iso ? r.created_at_iso : new Date(r.created_at).toISOString();
     nextId = r.id;
     if (r.topic === 'manhunt.tail_detected') {
       if (canSeeTail === null) {

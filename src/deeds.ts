@@ -9,7 +9,7 @@ import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt } from './deedbenefit
 import { discoveryAvailability, prepareDiscoveredDeedClaim, consumeDiscoveredDeedClaim } from './deeddiscovery.ts';
 import { DEEDS, DISTRICTS, deedRankOf, deedRenown, deedCornerOwed, deedController,
   deedNeighborhoodsOpen, deedNeighborhoodOf, dayOf,
-  effStat, levelOf, jailed, hospitalized, safeHoused, witproActive, SAFE_STORED, usd, districtName , coolLeft, coolWait } from './rules.ts';
+  effStat, activeGearOf, levelOf, jailed, hospitalized, safeHoused, witproActive, SAFE_STORED, usd, districtName , coolLeft, coolWait } from './rules.ts';
 
 export const MAX_DEED_IDENTITIES = 2500;
 
@@ -241,6 +241,7 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
 
 export async function collectCorner(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (safeHoused(ch)) throw new GameError('safe', "Can't work the corner from a safehouse — it's a shield, not a bunker.");
+  if (witproActive(ch)) throw new GameError('witpro', "Can't work the corner from witness protection — surface first.");
   const holds = Number((await client.query(
     `SELECT COUNT(*) c FROM street_deeds WHERE account_id=$1 OR (controller_account=$1 AND control_until > now())`,
     [ch.account_id])).rows[0].c);
@@ -283,6 +284,7 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
   if (jailed(ch)) throw new GameError('jailed', 'No street work from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', "Can't lean on a corner while you're to ground — a safehouse is a shield, not a bunker.");
   if (hospitalized(ch)) throw new GameError('hosp_self', 'No leaning on anyone from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', "Can't lean on a corner from witness protection.");
   const minimumLevel = Math.max(DEEDS.SHAKEDOWN_MIN_LVL, DEED_BENEFITS_MIN_LEVEL);
   if (levelOf(Number(ch.respect)) < minimumLevel)
     throw new GameError('rookie', `Muscling a corner takes level ${minimumLevel}.`);
@@ -306,8 +308,9 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
     'SELECT id, muscle, cunning FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [controller])).rows[0];
   const defender = defenderRow || { muscle: 10, cunning: 10 };
   const notifyTargetId = deed.account_id === ch.account_id ? defenderRow?.id : targetCharacterId;
-  const atk = effStat(Number(ch.muscle), 'muscle', h.owned.assets, h.owned.gear)
-    + effStat(Number(ch.cunning), 'cunning', h.owned.assets, h.owned.gear) * 0.5 + Math.random() * 25;
+  const equippedGear = Array.isArray(h.owned?.equippedGear) ? h.owned.equippedGear : activeGearOf(h.owned?.gear || [], ch.gear_loadout, 3);
+  const atk = effStat(Number(ch.muscle), 'muscle', h.owned.assets, equippedGear)
+    + effStat(Number(ch.cunning), 'cunning', h.owned.assets, equippedGear) * 0.5 + Math.random() * 25;
   const def = Number(defender.muscle) + Number(defender.cunning) * 0.5 + Math.random() * 25;
   const p = Math.max(DEEDS.SHAKE_MIN_P, Math.min(DEEDS.SHAKE_MAX_P,
     DEEDS.SHAKE_BASE_P + (atk - def) / DEEDS.SHAKE_STAT_SCALE));

@@ -162,6 +162,11 @@ export async function pinkSlipList(ch: CharacterRecord, carId: DomainValue, on: 
   return { ok: true, carId: car.id, car: car.model_id, name: carOf(car.model_id)?.name || car.model_id, pinkSlip: flag };
 }
 
+function requireCarId(v: DomainValue, code: string, msg: string): string {
+  if (typeof v !== 'string' || !v.trim() || v.length > 128) throw new GameError(code, msg);
+  return v;
+}
+
 export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to drive.");
@@ -177,11 +182,13 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   const opponentRideCool = coolLeft(opponent.race_at, now.getTime());
   if (opponentRideCool) throw new GameError('cooldown', `Their ride needs ${coolWait(opponentRideCool)} to cool down before another run.`,
     { cooldownSeconds: opponentRideCool });
-  const [first, second] = [String(body?.myCar || ''), String(body?.theirCar || '')].sort();
+  const myCarId = requireCarId(body?.myCar, 'no_car', 'Pick one of your own cars.');
+  const theirCarId = requireCarId(body?.theirCar, 'no_opponent_car', "That car isn't in their garage.");
+  const [first, second] = [myCarId, theirCarId].sort();
   await client.query('SELECT 1 FROM cars WHERE id=$1 FOR UPDATE', [first]);
   await client.query('SELECT 1 FROM cars WHERE id=$1 FOR UPDATE', [second]);
-  const my = (await client.query('SELECT * FROM cars WHERE id=$1', [body?.myCar])).rows[0];
-  const their = (await client.query('SELECT * FROM cars WHERE id=$1', [body?.theirCar])).rows[0];
+  const my = (await client.query('SELECT * FROM cars WHERE id=$1', [myCarId])).rows[0];
+  const their = (await client.query('SELECT * FROM cars WHERE id=$1', [theirCarId])).rows[0];
   if (!my || my.character_id !== ch.id) throw new GameError('no_car', 'Pick one of your own cars.');
   if (!their || their.character_id !== opponent.id) throw new GameError('no_opponent_car', "That car isn't in their garage.");
   if (my.listed || my.pledged) throw new GameError('unavailable', "Your car is on the block or pledged.");
@@ -242,11 +249,13 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   const opponentRideCool = coolLeft(opponent.race_at, now.getTime());
   if (opponentRideCool) throw new GameError('cooldown', `Their ride needs ${coolWait(opponentRideCool)} to cool down before another run.`,
     { cooldownSeconds: opponentRideCool });
-  const [first, second] = [String(body?.myCar || ''), String(body?.theirCar || '')].sort();
+  const myCarId = requireCarId(body?.myCar, 'no_car', 'Pink-slip one of your own cars.');
+  const theirCarId = requireCarId(body?.theirCar, 'no_opponent_car', "That car isn't in their garage.");
+  const [first, second] = [myCarId, theirCarId].sort();
   await client.query('SELECT 1 FROM cars WHERE id=$1 FOR UPDATE', [first]);
   await client.query('SELECT 1 FROM cars WHERE id=$1 FOR UPDATE', [second]);
-  const my = (await client.query('SELECT * FROM cars WHERE id=$1', [body?.myCar])).rows[0];
-  const their = (await client.query('SELECT * FROM cars WHERE id=$1', [body?.theirCar])).rows[0];
+  const my = (await client.query('SELECT * FROM cars WHERE id=$1', [myCarId])).rows[0];
+  const their = (await client.query('SELECT * FROM cars WHERE id=$1', [theirCarId])).rows[0];
   if (!my || my.character_id !== ch.id) throw new GameError('no_car', 'Pink-slip one of your own cars.');
   if (!their || their.character_id !== opponent.id) throw new GameError('no_opponent_car', "That car isn't in their garage.");
   if (my.listed || my.pledged) throw new GameError('unavailable', "Your car is on the block or pledged — can't put it up for pinks.");

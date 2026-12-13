@@ -64,11 +64,23 @@ export async function enforceBeltDefense(pool: DbPool) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const t0 = (await client.query('SELECT * FROM boxing_title WHERE id=1 AND holder_fighter IS NOT NULL')).rows[0];
+    if (!t0) { await client.query('ROLLBACK'); return {}; }
+    const preCallout = (t0.callout_fighter && t0.callout_deadline && Date.now() >= new Date(t0.callout_deadline).getTime())
+      ? t0.callout_fighter
+      : null;
+    if (preCallout) {
+      await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [preCallout]);
+    }
     const t = (await client.query('SELECT * FROM boxing_title WHERE id=1 AND holder_fighter IS NOT NULL FOR UPDATE')).rows[0];
     if (!t) { await client.query('ROLLBACK'); return {}; }
     if (t.callout_fighter && t.callout_deadline && Date.now() >= new Date(t.callout_deadline).getTime()) {
+      if (t.callout_fighter !== preCallout) { await client.query('ROLLBACK'); return {}; }
       const chal = (await client.query('SELECT f.*, c.alive FROM fighters f LEFT JOIN characters c ON c.id=f.character_id WHERE f.id=$1', [t.callout_fighter])).rows[0];
-      const unavailable = unavailableCalloutReason(chal);
+      const openBout = chal
+        ? (await client.query("SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_fighter=$1 OR b_fighter=$1) LIMIT 1", [chal.id])).rows[0]
+        : null;
+      const unavailable = unavailableCalloutReason(chal) || (openBout ? 'booked' : null);
       if (!unavailable) { // crown an available challenger — you can't duck the #1 contender
         await client.query('UPDATE boxing_title SET holder_fighter=$1, holder_char=$2, holder_name=$3, since=now(), defenses=0, last_defense=now(), callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1',
           [chal.id, chal.character_id, chal.name]);
@@ -99,6 +111,7 @@ export async function enforceBeltDefense(pool: DbPool) {
 // ── THE CALLOUT (step five) — the #1 contender forces a mandatory title fight ──
 export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No callouts from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work a corner.");
   const t0 = (await client.query('SELECT * FROM boxing_title WHERE id=1')).rows[0];
   if (!t0 || !t0.holder_fighter) throw new GameError('no_champ', 'There is no champion to call out.');
   if (t0.holder_char === ch.id) throw new GameError('self', "You hold the belt — you can't call yourself out.");
@@ -125,6 +138,17 @@ export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, 
   requireRested(f);
   if (injured(champF)) throw new GameError('champ_unavailable', 'The champion is laid up and cannot accept a callout.');
   if (booked(champF)) throw new GameError('champ_unavailable', 'The champion is already committed to another card.');
+  const openBout = (await client.query(
+    "SELECT a_fighter, b_fighter FROM boxing_bouts WHERE status='booked' AND (a_fighter IN ($1,$2) OR b_fighter IN ($1,$2)) LIMIT 1",
+    [f.id, champF.id],
+  )).rows[0];
+  if (openBout) {
+    const mineOpen = openBout.a_fighter === f.id || openBout.b_fighter === f.id;
+    throw new GameError(
+      mineOpen ? 'booked' : 'champ_unavailable',
+      mineOpen ? 'Your fighter is already on an unsettled card.' : 'The champion is already committed to an unsettled card.',
+    );
+  }
   const champRest = onCooldown(champF);
   if (champRest) throw new GameError('champ_unavailable', `The champion needs ${coolWait(champRest)} to rest before a callout.`,
     { cooldownSeconds: champRest });
@@ -413,9 +437,9 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
 
 export async function placeBoutBet(ch: CharacterRecord, boutId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No action from a cell.');
-  const bout = (await client.query("SELECT * FROM boxing_bouts WHERE id=$1 FOR UPDATE", [boutId])).rows[0];
+  const bout = (await client.query("SELECT *, (resolves_at <= now()) AS closed FROM boxing_bouts WHERE id=$1 FOR UPDATE", [boutId])).rows[0];
   if (!bout || bout.status !== 'booked') throw new GameError('no_bout', 'No such open card.');
-  if (new Date(bout.resolves_at) <= new Date()) throw new GameError('closed', 'Betting on that card is closed.');
+  if (bout.closed || new Date(bout.resolves_at) <= new Date()) throw new GameError('closed', 'Betting on that card is closed.');
   if (ch.id === bout.a_char || ch.id === bout.b_char) throw new GameError('own_event', "You can't bet on your own card.");
   const fighter = String(body?.fighter || '');
   if (fighter !== bout.a_fighter && fighter !== bout.b_fighter) throw new GameError('bad_fighter', 'Bet on one of the two fighters.');
@@ -476,6 +500,11 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   for (const cid of chars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   const bout = (await client.query("SELECT * FROM boxing_bouts WHERE id=$1 AND status='booked' FOR UPDATE", [boutId])).rows[0];
   if (!bout) return null;
+  const lockedChars = new Set(chars);
+  const currentBettors = (await client.query('SELECT bettor_char FROM boxing_bets WHERE bout_id=$1', [boutId])).rows;
+  if (currentBettors.some((r: DomainValue) => !lockedChars.has(r.bettor_char))) {
+    throw new GameError('contention', 'Bet roster shifted before bout lock — retry.');
+  }
   const fa = (await client.query('SELECT * FROM fighters WHERE id=$1 FOR UPDATE', [bout.a_fighter])).rows[0];
   const fb = (await client.query('SELECT * FROM fighters WHERE id=$1 FOR UPDATE', [bout.b_fighter])).rows[0];
   if (!fa || !fb) { await cancelBout(client, bout); return { bout: boutId, cancelled: true }; } // a fighter went missing (dead manager)

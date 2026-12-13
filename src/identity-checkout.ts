@@ -1,4 +1,4 @@
-import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { DbPool, DomainValue } from './types.ts';
 import { createPublicClient, http, isAddress, getAddress, encodeFunctionData, recoverTypedDataAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { GameError } from './game.ts';
@@ -6,11 +6,34 @@ import { mintCharacter } from './fees.ts';
 import { hasPaidPortraitFee } from './portrait-access.ts';
 import { dynastyChainConfig, MINT_VOUCHER_TYPES, requestDynastyMint } from './chain.ts';
 
+const CHAIN_HTTP_TIMEOUT_MS = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
 const readAbi = (name: DomainValue, type: DomainValue) => [{ type: 'function', name, stateMutability: 'view', inputs: [], outputs: [{ type }] }];
 const feeAbi = [{ type: 'function', name: 'payMintFee', stateMutability: 'payable', inputs: [], outputs: [] }];
+const usedNonceAbi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'bool' }] }];
 const claimAbi = [{ type: 'function', name: 'claim', stateMutability: 'nonpayable', inputs: [
   { name: 'v', type: 'tuple', components: MINT_VOUCHER_TYPES.MintVoucher }, { name: 'sig', type: 'bytes' }
 ], outputs: [{ type: 'uint256' }] }];
+
+function makeDynastyClientReader(ctx: DomainValue) {
+  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
+  if (!Number.isSafeInteger(depth) || depth < 0) return null;
+  return {
+    nonceState: async (nonce: DomainValue, deadline: DomainValue) => {
+      const head = typeof ctx.client.getBlockNumber === 'function'
+        ? await ctx.client.getBlockNumber()
+        : (await ctx.client.getBlock()).number;
+      if (head < BigInt(depth)) return { used: false, expired: false };
+      const blockNumber = head - BigInt(depth);
+      const block = await ctx.client.getBlock({ blockNumber });
+      if (!block || block.timestamp == null) return { used: false, expired: false };
+      const used = await ctx.client.readContract({
+        address: ctx.domain.verifyingContract, abi: usedNonceAbi,
+        functionName: 'usedNonce', args: [BigInt(nonce)], blockNumber,
+      });
+      return { used, expired: block.timestamp > BigInt(deadline) };
+    },
+  };
+}
 
 async function context(pool: DbPool, accountId: DomainValue, client: DomainValue, requireWallet = true) {
   const domain = dynastyChainConfig(), fees: DomainValue = process.env.OMERTA_FEES_ADDRESS;
@@ -21,7 +44,7 @@ async function context(pool: DbPool, accountId: DomainValue, client: DomainValue
   try { signer = privateKeyToAccount((process.env.VOUCHER_SIGNER_PK.startsWith('0x')
     ? process.env.VOUCHER_SIGNER_PK : `0x${process.env.VOUCHER_SIGNER_PK}`) as `0x${string}`); }
   catch { throw new GameError('chain_unconfigured', 'Character checkout signer is unavailable.'); }
-  client ||= createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  client ||= createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   const account = (await pool.query('SELECT minted, mint_credits, wallet_address FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
   if (requireWallet && !isAddress(account?.wallet_address || '')) throw new GameError('wallet', 'Link your wallet before checkout.');
   if (Number(await client.getChainId()) !== domain.chainId) throw new GameError('chain_unconfigured', 'Character checkout chain mismatch.');
@@ -50,10 +73,18 @@ async function context(pool: DbPool, accountId: DomainValue, client: DomainValue
   if (!Number.isSafeInteger(confirmationDepth) || confirmationDepth < 0 || !Number.isFinite(maxLagSeconds))
     throw new GameError('chain_unconfigured', 'Character confirmation configuration is invalid.');
   for (const cursor of cursors) {
-    const blockNumber = BigInt(cursor.last_block);
+    let blockNumber: bigint;
+    try {
+      if (cursor?.last_block == null || !/^[0-9]+$/.test(String(cursor.last_block))) throw new Error('bad_block');
+      blockNumber = BigInt(cursor.last_block);
+    } catch {
+      throw new GameError('unavailable', 'Character confirmation tracking is not ready.');
+    }
     if (blockNumber <= 0n || blockNumber > head.number - BigInt(confirmationDepth))
       throw new GameError('unavailable', 'Character confirmation tracking is not ready.');
     const block = await client.getBlock({ blockNumber });
+    if (!block || block.timestamp == null)
+      throw new GameError('unavailable', 'Character confirmation tracking is not ready.');
     if (head.timestamp < block.timestamp || head.timestamp - block.timestamp > BigInt(Math.floor(maxLagSeconds)))
       throw new GameError('unavailable', 'Character confirmation tracking is behind. No payment is offered.');
   }
@@ -82,7 +113,7 @@ export async function characterCheckout(pool: DbPool, accountId: DomainValue, cl
       : 'Wait for the confirmed payment to appear on your account before claiming the trophy.' };
 }
 
-export async function characterReadiness(pool: DbPool, accountId: DomainValue, client?: PoolClientLike) {
+export async function characterReadiness(pool: DbPool, accountId: DomainValue, client?: DomainValue) {
   const ctx: DomainValue = await context(pool, accountId, client, false);
   const feeWei = await ctx.client.readContract({ address: ctx.fees, abi: readAbi('mintFee', 'uint256'), functionName: 'mintFee' });
   if (feeWei <= 0n) throw new GameError('unavailable', 'Character creation fee is unavailable.');
@@ -99,7 +130,7 @@ export async function characterReadiness(pool: DbPool, accountId: DomainValue, c
     walletLinked: !!ctx.from, characterMinted: !!ctx.account?.minted, creditReady: Number(ctx.account?.mint_credits) > 0 };
 }
 
-export async function characterClaim(pool: DbPool, accountId: DomainValue, client?: PoolClientLike, replaced = false) {
+export async function characterClaim(pool: DbPool, accountId: DomainValue, client?: DomainValue, replaced = false) {
   const ctx: DomainValue = await context(pool, accountId, client);
   const confirmed = (await pool.query('SELECT token_id FROM dynasty_tokens WHERE account_id=$1 LIMIT 1', [accountId])).rows[0];
   if (confirmed?.token_id) throw new GameError('already', 'Your character NFT is confirmed. No further claim is needed.');
@@ -107,30 +138,47 @@ export async function characterClaim(pool: DbPool, accountId: DomainValue, clien
     if (!(Number(ctx.account.mint_credits) > 0)) throw new GameError('not_minted', 'Wait for your character fee to be confirmed.');
     await mintCharacter(pool, accountId);
   }
+  const reader: DomainValue = makeDynastyClientReader(ctx);
   let row = (await pool.query("SELECT signed_payload FROM vouchers WHERE account_id=$1 AND kind='dynasty' AND status='signed' AND NOT claimed_onchain ORDER BY created_at DESC LIMIT 1", [accountId])).rows[0];
   if (!row) {
-    await requestDynastyMint(pool, accountId);
+    await requestDynastyMint(pool, accountId, undefined, reader);
     row = (await pool.query("SELECT signed_payload FROM vouchers WHERE account_id=$1 AND kind='dynasty' AND status='signed' AND NOT claimed_onchain ORDER BY created_at DESC LIMIT 1", [accountId])).rows[0];
   }
-  const saved = JSON.parse(row?.signed_payload || '{}'), v = saved.voucher;
+  let saved: DomainValue;
+  try {
+    saved = JSON.parse(row?.signed_payload || '{}');
+  } catch {
+    throw new GameError('unavailable', 'This trophy voucher needs reconciliation.');
+  }
+  const v = saved?.voucher;
   if (!v || saved.domain?.name !== ctx.domain.name || saved.domain?.version !== ctx.domain.version
     || Number(saved.domain?.chainId) !== ctx.domain.chainId
     || String(saved.domain?.verifyingContract).toLowerCase() !== ctx.domain.verifyingContract.toLowerCase())
     throw new GameError('unavailable', 'This trophy voucher needs reconciliation.');
-  const message = { to: getAddress(v.to), nonce: BigInt(v.nonce), deadline: BigInt(v.deadline) };
+  let message: { to: `0x${string}`; nonce: bigint; deadline: bigint };
+  try {
+    message = { to: getAddress(v.to), nonce: BigInt(v.nonce), deadline: BigInt(v.deadline) };
+  } catch {
+    throw new GameError('unavailable', 'This trophy voucher needs reconciliation.');
+  }
+  if (await ctx.client.readContract({ address: ctx.domain.verifyingContract, abi: usedNonceAbi, functionName: 'usedNonce', args: [message.nonce] }))
+    throw new GameError('already', 'Your trophy claim is already on-chain; wait for confirmation.');
   if ((await ctx.client.getBlock()).timestamp > message.deadline) {
     // Existing authority requires confirmed expiry AND an unused nonce before
     // replacing. Never retire a voucher solely from wall-clock evidence here.
     if (replaced) throw new GameError('pending', 'Wait for confirmed expiry reconciliation before replacing this trophy voucher.');
-    await requestDynastyMint(pool, accountId);
+    await requestDynastyMint(pool, accountId, undefined, reader);
     return characterClaim(pool, accountId, client, true);
   }
   if (message.to !== ctx.from) throw new GameError('unavailable', 'This trophy voucher wallet needs reconciliation.');
-  if (getAddress(await recoverTypedDataAddress({ domain: ctx.domain, types: MINT_VOUCHER_TYPES,
-    primaryType: 'MintVoucher', message, signature: saved.signature })) !== ctx.signer.address)
+  let recoveredSigner: `0x${string}`;
+  try {
+    recoveredSigner = getAddress(await recoverTypedDataAddress({ domain: ctx.domain, types: MINT_VOUCHER_TYPES,
+      primaryType: 'MintVoucher', message, signature: saved.signature }));
+  } catch {
+    throw new GameError('unavailable', 'This trophy voucher needs reconciliation.');
+  }
+  if (recoveredSigner !== ctx.signer.address)
     throw new GameError('unavailable', 'This trophy voucher signer needs reconciliation.');
-  const usedAbi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'bool' }] }];
-  if (await ctx.client.readContract({ address: ctx.domain.verifyingContract, abi: usedAbi, functionName: 'usedNonce', args: [message.nonce] }))
-    throw new GameError('already', 'Your trophy claim is already on-chain; wait for confirmation.');
   return { ...transaction(ctx, ctx.domain.verifyingContract, 0n, encodeFunctionData({ abi: claimAbi, functionName: 'claim', args: [message, saved.signature] })), action: 'character_trophy', deadline: v.deadline };
 }

@@ -145,7 +145,10 @@ export function portraitSvg(state: DomainValue, size = 300) {
   // ── the plate — ENGRAVED TEXT. Every string here is untrusted and escaped. ──
   const roman = s.generation <= 10
     ? ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][s.generation] : String(s.generation);
-  const clamp = (str: DomainValue, n: DomainValue) => (str.length > n ? str.slice(0, n - 1) + '…' : str);
+  const clamp = (str: DomainValue, n: DomainValue) => {
+    const chars = Array.from(String(str ?? ''));
+    return chars.length > n ? chars.slice(0, n - 1).join('') + '…' : chars.join('');
+  };
   const sub = clamp([s.rank, s.dynasty || null, s.tag ? `[${s.tag}]` : null, `GEN ${roman}`]
     .filter(Boolean).join(' · '), 38);
   const plate = [
@@ -231,7 +234,10 @@ export async function identityRowFor(pool: DbPool, param: DomainValue) {
   const t = (await pool.query('SELECT * FROM dynasty_tokens WHERE token_id=$1', [p])).rows[0];
   if (!t) return { row: null, frozen: false, token: null };
   if (t.frozen) {
-    const snap = typeof t.snapshot === 'string' ? JSON.parse(t.snapshot) : t.snapshot;
+    let snap: DomainValue = t.snapshot;
+    if (typeof t.snapshot === 'string') {
+      try { snap = JSON.parse(t.snapshot); } catch { snap = null; }
+    }
     return { row: snap || null, frozen: true, token: t };
   }
   if (!t.account_id) return { row: null, frozen: false, token: t }; // unlinked minter — nothing to render yet

@@ -27,8 +27,14 @@ export function legalPage(kind: DomainValue) {
   const ready = kind === 'privacy' || kind === 'resources' || (c.name && c.address && contact &&
     (kind !== 'dmca' || (c.agent && c.agentEmail && c.agentAddress && c.agentPhone && c.agentRegistered)) &&
     (kind !== 'terms' || c.refunds));
-  const title = ({ privacy: 'Privacy policy', terms: 'Payment terms', dmca: 'Copyright notices', resources: 'Scripts, fonts and service providers' } as DomainValue)[kind];
-  if (!title) throw new Error('Unknown legal page');
+  const titles: Record<string, string> = {
+    privacy: 'Privacy policy',
+    terms: 'Payment terms',
+    dmca: 'Copyright notices',
+    resources: 'Scripts, fonts and service providers',
+  };
+  if (typeof kind !== 'string' || !Object.hasOwn(titles, kind)) throw new Error('Unknown legal page');
+  const title = titles[kind];
   const bodies: DomainValue = {
     privacy: `<p><strong>Last updated: November 9, 2026.</strong> This policy explains what information OMERTÀ collects, how we use it, and the choices available to you when you use the game, website, API or connected-agent features.</p>
 ${c.name ? `<p>Operator: ${esc(c.name)}.${c.address ? ` Postal address: ${esc(c.address)}.` : ''}</p>` : ''}

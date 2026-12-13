@@ -153,6 +153,10 @@
       render(); status.textContent = 'Study the signal. Select “Enter sequence” when you are ready.'; begin.focus();
       return await result;
     } catch {
+      if (!dialog.open) {
+        close(null);
+        return null;
+      }
       if (!settled) {
         board.setAttribute('aria-busy', 'false');
         status.textContent = 'The lock could not be loaded. Back out and try again.';
@@ -161,7 +165,8 @@
       }
       return null;
     } finally {
-      dialog.close(); dialog.remove(); active = false;
+      if (dialog.open) dialog.close();
+      dialog.remove(); active = false;
       if (previousFocus?.isConnected) previousFocus.focus();
       else {
         const replacement = [...document.querySelectorAll('[data-do]')].find(button => {

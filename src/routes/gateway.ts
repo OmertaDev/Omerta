@@ -25,7 +25,7 @@ const TOOL_ALIASES: DomainValue = Object.freeze({
   get_crafting_recipes: 'find_crafting_options',
 });
 
-function createConsigliereAdapter({ gateway, capabilities }: DomainValue) {
+function createConsigliereAdapter({ gateway, security, capabilities }: DomainValue) {
   const listTools = (scopes: DomainValue = null) => {
     const granted = scopes === null ? null : new Set(scopes);
     return capabilities
@@ -47,10 +47,12 @@ function createConsigliereAdapter({ gateway, capabilities }: DomainValue) {
         || Object.keys(req).some((k: DomainValue) => !['name', 'arguments', 'requestId'].includes(k))
         || typeof req.name !== 'string' || typeof req.requestId !== 'string'
         || !req.arguments || typeof req.arguments !== 'object' || Array.isArray(req.arguments)) {
+      await security.rateLimit(principal);
       fail('invalid_tool_request', 400);
     }
     const tool: DomainValue = byName.get(req.name);
     if (!tool) {
+      await security.rateLimit(principal);
       const err: DomainValue = new Error('This tool is unavailable.');
       err.code = 'unknown_tool';
       err.statusCode = 404;
@@ -121,7 +123,7 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     },
   });
   const events = createEventGateway({ pool, bus, authorize: security.revalidate });
-  const muse = createConsigliereAdapter({ gateway, capabilities: CAPABILITIES });
+  const muse = createConsigliereAdapter({ gateway, security, capabilities: CAPABILITIES });
   const streams = new Set<DomainValue>();
   app.addHook('preClose', async () => { for (const stream of streams) stream.close('server_shutdown'); });
   const respond = (handler: DomainValue) => async (req: DomainValue, reply: DomainValue) => {
@@ -129,14 +131,16 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     try { return await handler(req, reply); }
     catch (error: DomainValue) {
       if (error instanceof GameError) {
-        const geStatus = Number((error as DomainValue).statusCode);
-        const outStatus = geStatus >= 400 && geStatus <= 499 ? geStatus : 400;
+        const geStatus = Number((error as DomainValue)?.statusCode);
+        const outStatus = Number.isInteger(geStatus) && geStatus >= 400 && geStatus <= 499 ? geStatus : 400;
         return reply.code(outStatus).send({ error: error.code || 'bad_request' });
       }
-      const status = Number(error.statusCode);
-      const known = error instanceof GatewayError || (status >= 400 && status <= 499 && /^[a-z][a-z0-9_]{1,79}$/.test(error.code || ''));
-      const code = known ? error.code : 'gateway_unavailable';
-      if (status === 429) reply.header('retry-after', '60');
+      const status = Number(error?.statusCode);
+      const validStatus = Number.isInteger(status) && status >= 400 && status <= 599;
+      const errCode = typeof error?.code === 'string' ? error.code : '';
+      const known = validStatus && (error instanceof GatewayError || (status <= 499 && /^[a-z][a-z0-9_]{1,79}$/.test(errCode)));
+      const code = known && errCode ? errCode : 'gateway_unavailable';
+      if (known && status === 429) reply.header('retry-after', '60');
       return reply.code(known ? status : 503).send({ error: code });
     }
   };
@@ -192,7 +196,12 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     return { schemaVersion: 1, capabilities: gateway.capabilities(req.gatewayPrincipal) };
   }));
   app.post('/v1/gateway/call', delegated, respond(async (req: DomainValue) => {
-    callInput(req.body);
+    try {
+      callInput(req.body);
+    } catch (error: DomainValue) {
+      await security.rateLimit(req.gatewayPrincipal);
+      throw error;
+    }
     return gateway.execute(req.gatewayPrincipal, req.body.capability, req.body.arguments, { requestId: req.body.requestId });
   }));
   app.get('/v1/gateway/events/catalog', delegated, observed('events.catalog', (req: DomainValue) => events.catalog(req.gatewayPrincipal)));
@@ -212,14 +221,27 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       if (input.after && input.after !== lastEventId) fail('invalid_event_cursor');
       input.after = lastEventId;
     }
+    let stream: DomainValue = null;
+    let clientDisconnected = false;
+    const onDisconnect = () => {
+      clientDisconnected = true;
+      if (stream) {
+        stream.close('disconnect');
+        streams.delete(stream);
+      }
+    };
+    reply.raw.on('close', onDisconnect);
     await gateway.observe(req.gatewayPrincipal, 'events.stream', () => events.read(req.gatewayPrincipal, { ...input, limit: 1 }));
-    let stream: DomainValue;
+    if (clientDisconnected || reply.raw.destroyed || reply.raw.writableEnded) {
+      reply.hijack();
+      return;
+    }
     let headersSent = false;
     let closedBeforeHeaders = false;
     let backpressureClosed = false;
     const pendingChunks: string[] = [];
     const writeSse = (chunk: string) => {
-      if (backpressureClosed || reply.raw.destroyed || reply.raw.writableEnded) return;
+      if (backpressureClosed || clientDisconnected || reply.raw.destroyed || reply.raw.writableEnded) return;
       if (!headersSent) {
         pendingChunks.push(chunk);
         return;
@@ -249,6 +271,16 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
         if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
       },
     });
+    if (clientDisconnected || reply.raw.destroyed || reply.raw.writableEnded) {
+      stream.close('disconnect');
+      streams.delete(stream);
+      reply.hijack();
+      return;
+    }
+    if (stream.closed || closedBeforeHeaders) {
+      streams.delete(stream);
+      fail('event_stream_failed', 503);
+    }
     reply.hijack();
     try {
       reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'private, no-store',
@@ -259,13 +291,15 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       if (closedBeforeHeaders && !reply.raw.writableEnded) {
         try { reply.raw.end(); } catch { /* gone */ }
       }
-      if (backpressureClosed || reply.raw.destroyed) {
+      if (backpressureClosed || clientDisconnected || reply.raw.destroyed) {
         stream.close(backpressureClosed ? 'backpressure' : 'disconnect');
         return;
       }
       if (!stream.closed) streams.add(stream);
-      reply.raw.on('close', () => { stream.close(); streams.delete(stream); });
-      if (reply.raw.destroyed) stream.close();
+      if (clientDisconnected || reply.raw.destroyed) {
+        stream.close('disconnect');
+        streams.delete(stream);
+      }
     } catch {
       stream?.close('disconnect');
       if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }

@@ -70,7 +70,7 @@ function parseListParam(raw: DomainValue): string[] | null {
 export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: ActionContext, query: DomainValue = {}) {
   const ownedAssets: string[] = Array.isArray(h?.owned?.assets) ? h.owned.assets.map(String) : [];
   const ownedGear: string[] = Array.isArray(h?.owned?.gear) ? h.owned.gear.map(String) : [];
-  const knownSkills: string[] = Array.isArray(h?.owned?.skills) ? h.owned.skills.map(String) : [];
+  const knownSkills: string[] = h?.owned?.skills ? [...h.owned.skills].map(String) : [];
   const lvl = levelOf(Number(ch.respect || 0));
 
   const extractedRows = (await client.query(
@@ -501,8 +501,12 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord) {
       message: 'Join a crew to share its community record.',
     };
   }
+  const docRows = (await db.query(
+    `SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind IN ('manual','crest') AND status <> 'removed' ORDER BY revision DESC`,
+    [ctx.crew.id],
+  )).rows;
   const rows = (await db.query(
-    `SELECT * FROM ux_crew_community WHERE crew_id=$1 AND status <> 'removed' ORDER BY created_at DESC LIMIT 120`,
+    `SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind NOT IN ('manual','crest') AND status <> 'removed' ORDER BY created_at DESC LIMIT 120`,
     [ctx.crew.id],
   )).rows;
   const planRows = (await db.query(
@@ -512,21 +516,21 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord) {
 
   let manual: DomainValue = null;
   let crest: DomainValue = null;
-  const entries: DomainValue[] = [];
-  for (const r of rows) {
+  for (const r of docRows) {
     const data = safeJson<DomainValue>(r.data_json, {});
     if (r.kind === 'manual') {
       if (!manual || Number(r.revision) > Number(manual.revision)) {
         manual = { id: r.id, revision: Number(r.revision), author: r.author_name, data, updatedAt: new Date(r.updated_at).toISOString() };
       }
-      continue;
-    }
-    if (r.kind === 'crest') {
+    } else if (r.kind === 'crest') {
       if (!crest || Number(r.revision) > Number(crest.revision)) {
         crest = { id: r.id, revision: Number(r.revision), author: r.author_name, data, updatedAt: new Date(r.updated_at).toISOString() };
       }
-      continue;
     }
+  }
+  const entries: DomainValue[] = [];
+  for (const r of rows) {
+    const data = safeJson<DomainValue>(r.data_json, {});
     const base: DomainValue = {
       id: r.id,
       kind: r.kind,

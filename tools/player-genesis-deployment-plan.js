@@ -260,6 +260,14 @@ export function buildPlayerGenesisDeploymentPlan(input, { contractsRoot = ROOT, 
     policies: m.policies, season: m.season, bootstrap: null, funding: null };
   const market = buildMarketV2DeploymentPlan(marketInput, { contractsRoot, artifactLoader, deferBootstrap: true });
   Object.assign(addresses, market.addresses);
+  const contractAddresses = new Set([
+    ...Object.values(addresses),
+    ...Object.values(external).map(x => x.address),
+  ].map(x => x.toLowerCase()));
+  for (const [label, value] of [['roles.dev', roles.dev], ['roles.rwa', roles.rwa], ['roles.community', roles.community], ['ethRewards.keeper', ethKeeper]]) {
+    if (contractAddresses.has(value.toLowerCase()))
+      throw Error(`${label}: must not collide with predicted deployment or external contract addresses`);
+  }
   keys('auction', m.auction, ['inventory', 'unsoldRecipient', 'startBlock', 'endBlock', 'claimBlock', 'tickSpacing',
     'floorPrice', 'requiredCurrencyRaised', 'steps', ...(m.chainId === 4663 || 'cadence' in m.auction ? ['cadence'] : [])]);
   const auction = m.auction;
@@ -295,9 +303,22 @@ export function buildPlayerGenesisDeploymentPlan(input, { contractsRoot = ROOT, 
   const approved = new Set([roles.safe, ...finalRegistry.registeredWallets.map(x => x.address),
     ...finalRegistry.operators.map(x => x.operatorAt), ...finalRegistry.contractHolders.map(x => x.contractHolderAt)]
     .map(x => x.toLowerCase()));
+  const forbiddenRecipients = new Set([
+    addresses.coordinator,
+    addresses.auction,
+    addresses.omr,
+    addresses.poolManager,
+    addresses.positionManager,
+    addresses.ethStaking,
+    addresses.ethRewards,
+    ...finalRegistry.operators.map(x => x.operatorAt),
+    ...Object.values(external).map(x => x.address),
+  ].map(x => x.toLowerCase()));
   for (const [label, value] of Object.entries({ publicUnsold: auction.unsoldRecipient, ...m.coordinator })) {
     if (label === 'tokenReserve') continue;
     const a = addr(label, value);
+    if (forbiddenRecipients.has(a.toLowerCase()))
+      throw Error(`${label}: cannot target coordinator, auction, or non-receiving operator contract`);
     // The immutable launch must never depend on an unenrolled receiving address.
     if (['publicUnsold', 'liquidityOwner', 'treasury'].includes(label) && !approved.has(a.toLowerCase()))
       throw Error(`${label}: require genesis Safe or explicitly reviewed/registered holder`);

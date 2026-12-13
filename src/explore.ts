@@ -190,7 +190,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
   const online = onlineRows(ctx);
   switch (entry.eligibility) {
     case 'always': {
-      if (jailed(ctx.ch) || coolLeft(ctx.ch.street_action_at) > 0) return stop('status');
+      if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true }) || coolLeft(ctx.ch.street_action_at) > 0) return stop('status');
       const crime = CRIMES.find((candidate: DomainValue) => candidate.lvl <= ctx.level && num(ctx.ch.nerve) >= candidate.nerve);
       return crime ? op(`crime:${crime.id}`) : stop('resource');
     }

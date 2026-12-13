@@ -151,16 +151,12 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   }
   const standing = Number(seats[seatIdx].standing);
   const week = weekOf();
-  const upd = await client.query(
-    'UPDATE commission_ordinance_votes SET ordinance=$3, standing=$4, updated_at=now() WHERE week=$1 AND gang_id=$2',
+  await client.query(
+    `INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing, updated_at)
+     VALUES ($1,$2,$3,$4,now())
+     ON CONFLICT (week, gang_id) DO UPDATE SET ordinance=$3, standing=$4, updated_at=now()`,
     [week, h.owned.gangId, ord.id, standing],
   );
-  if (!upd.rowCount) {
-    await client.query(
-      'INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing) VALUES ($1,$2,$3,$4)',
-      [week, h.owned.gangId, ord.id, standing],
-    );
-  }
   bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
   await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing });
   return {

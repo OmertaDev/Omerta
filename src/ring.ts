@@ -290,7 +290,6 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
   const seats = await seatsOf(client, tableId);
   if (!seats.some((s: DomainValue) => s.character_id === ch.id)) throw new GameError('not_seated', "You're not at that table.");
   const deadlineApplied = enforceDeadline(t, seats);
-  await settleFinish(client, t);
   if (t.street) {
     await persist(client, t, seats);
     await settleFinish(client, t);
@@ -298,6 +297,11 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
       return { ok: true, handInProgress: true, timeoutApplied: true, ...(await viewOf(client, t.id, ch.id)) };
     }
     throw new GameError('hand', 'A hand is live — play it out.');
+  }
+  if (deadlineApplied) {
+    await persist(client, t, seats);
+    await settleFinish(client, t);
+    return { ok: true, handClosed: true, timeoutApplied: true, ...(await viewOf(client, t.id, ch.id)) };
   }
   const players = seats.filter((s: DomainValue) => Number(s.stack) >= Number(t.bb));
   if (players.length < 2) throw new GameError('short', 'It takes two with the ante to deal.');
@@ -443,7 +447,7 @@ export async function sweepRingTables(pool: DbPool) {
       await persist(client, t, seats);
       await settleFinish(client, t);
       await client.query('COMMIT'); resolvedStalls++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepRing stall]', id, e?.code || e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepRing stall]', id, e?.code || e?.message || e); }
     finally { client.release(); }
   }
   const idle = (await pool.query(
@@ -478,7 +482,7 @@ export async function sweepRingTables(pool: DbPool) {
       }
       await client.query('DELETE FROM poker_tables WHERE id=$1', [id]);
       await client.query('COMMIT'); foldedTables++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepRing idle]', id, e?.code || e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepRing idle]', id, e?.code || e?.message || e); }
     finally { client.release(); }
   }
   return { resolvedStalls, foldedTables };

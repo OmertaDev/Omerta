@@ -210,7 +210,7 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
     );
     await client.query('COMMIT');
   } catch (e: DomainValue) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw e;
   } finally {
     client.release();

@@ -97,7 +97,7 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     if (d.holder_gang) {
       tile.watch = { hour: d.watch_hour == null ? null : Number(d.watch_hour),
         windowH: M3.WATCH_WINDOW_H, open: S.onWatch(d) };
-      tile.state = tile.holder.mine ? 'mine' : 'held';
+      tile.state = tile.holder?.mine ? 'mine' : 'held';
       try {
         tile.claimFloor = (await S.turfQuote(client, { respect: 0 }, d, null)).cost;
       } catch { tile.claimFloor = null; }   // a level-gated quote is not a price this viewer can be shown

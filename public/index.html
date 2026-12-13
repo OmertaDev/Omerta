@@ -2946,8 +2946,11 @@
       return `Moved ${body.withdrawn} cargo units from your depot into your trunk; ${body.stock} remain stocked.`;
     if (!body?.error && body?.depotAction === 'cancel_order')
       return `Procurement cancelled: $${fmt(body.refunded)} returned to the depot treasury; ${body.awaiting} paid units await receipt.`;
-    if (!body?.error && body?.deedName && body.level != null && body.costOmr != null && body.bonusBps != null)
-      return `${body.deedName} upgraded to level ${body.level} — ${fmt(body.costOmr)} $OMR spent; +${body.bonusBps / 100}% weight for future full reward windows from ${new Date(Number(body.effectiveFromDay) * 86400000).toISOString().slice(0,10)} UTC. Already earned allocations are unchanged.`;
+    if (!body?.error && body?.deedName && body.level != null && body.costOmr != null && body.bonusBps != null) {
+      const effMs = Number(body.effectiveFromDay) * 86400000;
+      const effDate = body.effectiveFromDay != null && Number.isFinite(effMs) ? `${new Date(effMs).toISOString().slice(0, 10)} UTC` : 'the next reward window';
+      return `${body.deedName} upgraded to level ${body.level} — ${fmt(body.costOmr)} $OMR spent; +${body.bonusBps / 100}% weight for future full reward windows from ${effDate}. Already earned allocations are unchanged.`;
+    }
     if (body?.inviteIssued) return `Invitation ready. ${Number(body.remaining)} launch invites left — copy the link from your crew.`;
     if (!body?.error && body?.ok === true && body?.intel && body?.encounteredActor)
       return `Intel recorded from ${txt(body.encounteredActor.name || 'your district contact')}: ${txt(body.intel.title || body.intel.text || 'a clue in your private journal')}.`;
@@ -5492,7 +5495,7 @@
   let worldStoredRetry = null;
   try { worldStoredRetry = JSON.parse(sessionStorage.getItem('omerta_world_pending') || 'null'); } catch { /* storage unavailable */ }
   let worldStatus = 'Open your Command Center to see the next move.';
-  let worldObservationSession = crypto.randomUUID(), worldObservationQueue = Promise.resolve(), worldObservationPending = 0;
+  let worldObservationSession = uuid(), worldObservationQueue = Promise.resolve(), worldObservationPending = 0;
   const worldObserved = new Set();
   function observeWorld(phase, reference = '', count = 1) {
     if (!token || worldObservationPending >= 32) return;
@@ -5539,10 +5542,13 @@
           try { sessionStorage.removeItem('omerta_world_pending'); } catch { /* storage unavailable */ }
         }
         _authQueue = Promise.resolve(); me = null; session = null;
+        renderSheet._cash = renderSheet._lvl = renderSheet._jailed = undefined;
+        _backfilledNoteIds.clear();
         if (ws) { const previousSocket = ws; ws = null; previousSocket.close(); }
         worldSelection = null; worldMysterySelection = null; worldRetry = null; worldBusy = false; worldAccountId = null;
       }
       if (kind === 'character') {
+        renderSheet._cash = renderSheet._lvl = renderSheet._jailed = undefined;
         worldSelection = null; worldMysterySelection = null; worldRetry = null; worldBusy = false; worldStoredRetry = null; worldAccountId = null;
         try { sessionStorage.removeItem('omerta_world_pending'); } catch { /* storage unavailable */ }
       }
@@ -5599,9 +5605,11 @@
     unauthorized: () => {
       token = null; localStorage.removeItem('omerta_token');
       session = null; me = null; pushLuckOffer = null;
+      renderSheet._cash = renderSheet._lvl = renderSheet._jailed = undefined;
+      _backfilledNoteIds.clear();
       if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
       if (ws) { try { ws.close(); } catch {} ws = null; }
-      for (const sel of ['#feed', '#chat-city', '#chat-gang', '#sheet-body', '#claim-card', '#resp']) {
+      for (const sel of ['#feed', '#chat-city', '#chat-district', '#chat-crew', '#chat-family', '#sheet-body', '#claim-card', '#resp']) {
         const el = $(sel); if (el) el.innerHTML = '';
       }
       for (const key of Object.keys(TABS)) {
@@ -6209,10 +6217,16 @@
   let crimeMinigamePending = false;
   const crimeMinigameAttempts = new Map();
   async function act(method, path, body, options = {}) {
-    if (acting || crimeMinigamePending) { toast('easy — one move at a time', false); return { code: 429, body: {} }; }
-    if (options.confirm && !(await ask(options.confirm.title, options.confirm.body, options.confirm))) return { code: 0, body: { cancelled: true }, ignored: true };
+    if (acting || crimeMinigamePending || act._confirmPending) { toast('easy — one move at a time', false); return { code: 429, body: {} }; }
     const trigger = activatedControl?.isConnected ? activatedControl : null;
     activatedControl = null;
+    if (options.confirm) {
+      act._confirmPending = true;
+      let ok = false;
+      try { ok = await ask(options.confirm.title, options.confirm.body, options.confirm); }
+      finally { act._confirmPending = false; }
+      if (!ok) return { code: 0, body: { cancelled: true }, ignored: true };
+    }
     const label = operationName(method, path, trigger, options.label);
     const idempotencyKey = method === 'GET' ? null : (options.idempotencyKey || uuid());
     const actor = `${me?.id}:${me?.generation}`, tab = currentTab;
@@ -6523,7 +6537,7 @@
       connectedProvider = provider; // remember it for on-chain actions (bond submit, …)
       const ch = await api('POST', '/v1/wallet/challenge', {});
       const message = ch.body?.message;
-      if (!message) { toast(describe(ch.body, ch.code), true); return; }
+      if (ch.code >= 400 || !message) { toast(describe(ch.body, ch.code), true); return; }
       const signature = await provider.request({ method: 'personal_sign', params: [message, address] });
       await act('POST', '/v1/wallet/verify', { address, signature });
       renderActive({ afterAction: true });
@@ -6546,6 +6560,7 @@
 
   const characterTransactionsInFlight = new Set();
   const genesisTransactionsInFlight = new Set();
+  const NON_BROADCAST_WALLET_ERRORS = new Set([4001, 4100, -32002, -32602]);
   function playerGenesisHtml() {
     return `<h2>Genesis auction</h2><div class="card" id="player-genesis-card">
       <p>Own a minted character NFT to participate. Both paid and free-credit mints qualify.</p>
@@ -6589,7 +6604,17 @@
         const stored = localStorage.getItem(key);
         if (!stored) { playerGenesisStatus('No pending genesis transaction is recorded in this browser.'); return; }
         const pending = JSON.parse(stored);
-        if (!pending.hash) throw Error('Your earlier wallet request has an unknown outcome. Check MetaMask activity before trying another transaction.');
+        if (!pending.hash) {
+          const clear = await ask('Unconfirmed wallet request',
+            'Your earlier wallet request has an unknown outcome (no transaction hash was recorded). Check MetaMask activity first — if no transaction was broadcast, you can clear this stuck state to retry.',
+            { yes: 'I checked — clear stuck request', no: 'keep waiting', danger: true });
+          if (clear && localStorage.getItem(key) === stored) {
+            localStorage.removeItem(key);
+            playerGenesisStatus('Cleared the unconfirmed request. You can try again.');
+            return;
+          }
+          throw Error('Your earlier wallet request has an unknown outcome. Check MetaMask activity before trying another transaction.');
+        }
         const hashValid = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value);
         const blockValid = value => typeof value === 'string' && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value);
         if (!hashValid(pending.hash)) throw Error('Recorded transaction hash is invalid. Check MetaMask activity before proceeding.');
@@ -6611,7 +6636,8 @@
         if (!sent || !hashValid(sent.hash) || sent.hash.toLowerCase() !== pending.hash.toLowerCase()
           || !hashValid(sent.blockHash) || sent.blockHash.toLowerCase() !== receipt.blockHash.toLowerCase()
           || !blockValid(sent.blockNumber) || BigInt(sent.blockNumber) !== BigInt(receipt.blockNumber)
-          || ['from', 'to', 'value'].some(k => String(sent[k]).toLowerCase() !== String(pending[k]).toLowerCase())
+          || ['from', 'to'].some(k => String(sent[k]).toLowerCase() !== String(pending[k]).toLowerCase())
+          || !/^0x[0-9a-f]+$/i.test(String(sent.value || '')) || BigInt(sent.value) !== BigInt(pending.value)
           || String(sent.input || sent.data).toLowerCase() !== pending.data.toLowerCase()) throw Error('Recorded transaction details differ. Check wallet activity before proceeding.');
         let confirmedBidId;
         if (BigInt(receipt.status) === 1n && pending.action === 'bid') {
@@ -6775,10 +6801,17 @@
       if (paying) {
         const pendingHash = localStorage.getItem(pendingKey);
         if (pendingHash) {
-          if (pendingHash.startsWith('intent:')) throw Error('A character payment submission has an unknown outcome. Check your wallet transaction history or contact support; do not pay again.');
-          const receipt = await characterCheckoutStep(() => provider.request({ method: 'eth_getTransactionReceipt', params: [pendingHash] }), 'Checking your previous payment. Do not pay again.');
-          if (receipt?.status === '0x0') localStorage.removeItem(pendingKey);
-          else throw Error(`Your character payment ${pendingHash} is ${receipt ? 'on-chain and awaiting account confirmation' : 'pending'}. Do not pay again; use check confirmed payment & claim.`);
+          if (pendingHash.startsWith('intent:')) {
+            const clear = await ask('Unconfirmed character payment',
+              'A previous character payment request has an unknown outcome (no transaction hash was recorded). Check your wallet transaction history first — if no payment was sent, you can clear this stuck state to retry.',
+              { yes: 'I checked — clear stuck request', no: 'keep waiting', danger: true });
+            if (clear && localStorage.getItem(pendingKey) === pendingHash) localStorage.removeItem(pendingKey);
+            else throw Error('A character payment submission has an unknown outcome. Check your wallet transaction history or contact support; do not pay again.');
+          } else {
+            const receipt = await characterCheckoutStep(() => provider.request({ method: 'eth_getTransactionReceipt', params: [pendingHash] }), 'Checking your previous payment. Do not pay again.');
+            if (receipt?.status === '0x0') localStorage.removeItem(pendingKey);
+            else throw Error(`Your character payment ${pendingHash} is ${receipt ? 'on-chain and awaiting account confirmation' : 'pending'}. Do not pay again; use check confirmed payment & claim.`);
+          }
         }
       }
       const wei = BigInt(tx.value), decimals = (wei % 1000000000000000000n).toString().padStart(18, '0').replace(/0+$/, '');
@@ -6843,7 +6876,17 @@
       const provider = await pickProvider(); if (!provider) return;
       await switchCharacterChain(provider, button.dataset.chain);
       const hash = localStorage.getItem(button.dataset.characterPending);
-      if (hash?.startsWith('intent:')) throw Error('Submission outcome is unknown. Check wallet history or contact support before any further payment.');
+      if (hash?.startsWith('intent:')) {
+        const clear = await ask('Unconfirmed character payment',
+          'This payment request has an unknown outcome (no transaction hash was recorded). Check your wallet transaction history first — if no payment was sent, you can clear this stuck state.',
+          { yes: 'I checked — clear stuck request', no: 'keep waiting', danger: true });
+        if (clear && localStorage.getItem(button.dataset.characterPending) === hash) {
+          localStorage.removeItem(button.dataset.characterPending);
+          await renderPortfolio();
+          return;
+        }
+        throw Error('Submission outcome is unknown. Check wallet history or contact support before any further payment.');
+      }
       const receipt = await provider.request({ method: 'eth_getTransactionReceipt', params: [hash] });
       if (receipt?.status === '0x0') { localStorage.removeItem(button.dataset.characterPending); await renderPortfolio(); }
       else toast(receipt ? 'Payment is on-chain. Wait for confirmed account credit, then claim; do not pay again.' : 'Payment is pending. Do not pay again.');
@@ -6863,6 +6906,7 @@
     landingMenu.querySelector('summary').focus();
   });
   function show(id) {
+    if (id !== 'screen-down') downStop();
     if (id !== 'screen-main') { destroyFieldwork(); destroyBusinessDesk(); clearScopedOperations(); }
     for (const s of ['screen-auth', 'screen-create', 'screen-main', 'screen-down']) $('#' + s).classList.add('hidden');
     $('#' + id).classList.remove('hidden');
@@ -7002,7 +7046,10 @@
     const sessionResult = await api('GET', '/v1/session', undefined, { isCurrent: () => projections.current(r.stamp) });
     if (!projections.current(r.stamp)) return;
     session = sessionResult.body || null;
-    if (!rules) rules = (await api('GET', '/v1/rules')).body;
+    if (!rules) {
+      const rr = await api('GET', '/v1/rules');
+      if (rr.code < 400 && rr.body && !rr.body.error) rules = rr.body;
+    }
     if (!projections.current(r.stamp)) return;
     show('screen-main');
     // the sheet must never be able to take NAVIGATION down with it — a player with a stale field
@@ -7073,7 +7120,8 @@
   { const g2 = $('#btn-guest2'); if (g2) g2.onclick = enterAsGhost; } // the secondary CTA at the foot of the pitch
   $('#btn-xoauth').onclick = startXOAuth;
   // show the one-click / email auth controls only when the server advertises them
-  fetch('/v1/rules').then((x) => x.json()).then((ru) => {
+  fetch('/v1/rules').then((x) => (x.ok ? x.json() : null)).then((ru) => {
+    if (!ru || ru.error) return;
     rules = rules || ru;
     if (ru?.auth?.xOAuth) $('#xoauth-row').classList.remove('hidden');
     if (ru?.auth?.emailAuth) $('#email-signin')?.classList.remove('hidden');
@@ -7156,21 +7204,33 @@
       toggle.setAttribute('aria-label', paused ? 'Resume city scenes' : 'Pause city scenes');
     };
   })();
-  $('#btn-provider').onclick = async () => {
+  { const bp = $('#btn-provider'); if (bp) bp.onclick = async () => {
+    if (bp.disabled) return;
     const provider = $('#auth-provider').value, tok = $('#auth-token').value.trim();
     if (!tok) return toast('paste a provider token first', true);
     const inviteCode = undefined;
-    landToken(await api(`POST`, `/v1/auth/${provider}`, { token: tok, ...(inviteCode ? { inviteCode } : {}) }));
-  };
+    bp.disabled = true;
+    try {
+      await landToken(await api(`POST`, `/v1/auth/${provider}`, { token: tok, ...(inviteCode ? { inviteCode } : {}) }));
+    } finally { bp.disabled = false; }
+  }; }
   { const br = $('#btn-recover'); if (br) br.onclick = async () => {
+    if (br.disabled) return;
     const codeVal = ($('#recovery-code-input')?.value || '').trim();
     if (!codeVal) return toast('enter your OMR- recovery code first', true);
-    const r = await api('POST', '/v1/auth/recover', { code: codeVal });
-    if (r.code < 400 && r.body?.token) {
-      const nextCode = r.body.nextRecoveryCode;
-      landToken(r);
-      if (nextCode) toast(`Account restored. Save your rotated recovery code: ${nextCode}`);
-    } else toast(r.body?.message || r.body?.error || 'recovery failed', true);
+    br.disabled = true;
+    try {
+      const r = await api('POST', '/v1/auth/recover', { code: codeVal });
+      if (r.code < 400 && r.body?.token) {
+        const nextCode = r.body.nextRecoveryCode;
+        await landToken(r);
+        if (nextCode) {
+          await ask('Save your new recovery code',
+            `Account restored. Your previous recovery code is no longer valid.\n\nNew recovery code:\n${nextCode}\n\nCopy and store this somewhere safe before closing.`,
+            { yes: 'I saved it', no: 'close' });
+        }
+      } else toast(r.body?.message || r.body?.error || 'recovery failed', true);
+    } finally { br.disabled = false; }
   }; }
   const characterForm = $('#character-form');
   characterForm?.addEventListener('submit', async (event) => {
@@ -7433,6 +7493,8 @@
   // ── THE CELLPHONE (the 📱 up top) — inbox + player-to-player DMs ──
   let phoneOpenThread = null; // counterpart character id while a thread view is open
   let phoneUnread = 0;
+  let phoneSending = false;
+  let _phoneRenderSeq = 0;
   function phoneBadge(n) {
     phoneUnread = Math.max(0, Number(n) || 0);
     const total = phoneUnread + (me?.activeCall ? 1 : 0);
@@ -7452,16 +7514,28 @@
     }
   }
   async function sendPhoneDm(cid, text, threadCid) {
+    if (phoneSending) return;
     if (!cid) return toast('pick who to message first', true);
     if (!text || !text.trim()) return toast('say something', true);
-    const r = await api('POST', '/v1/phone/dm/' + cid, { text });
-    if (r.code >= 400) return toast(r.body?.message || r.body?.error || 'the call dropped', true);
-    if (threadCid) openPhoneThread(threadCid); else renderPhone();
+    phoneSending = true;
+    const btn = threadCid ? $('#ph-reply-go') : $('#ph-send');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api('POST', '/v1/phone/dm/' + cid, { text });
+      if (r.code >= 400) return toast(r.body?.message || r.body?.error || 'the call dropped', true);
+      if (threadCid) openPhoneThread(threadCid); else renderPhone();
+    } finally {
+      phoneSending = false;
+      if (btn?.isConnected) btn.disabled = false;
+    }
   }
   async function renderPhone() {
+    const seq = ++_phoneRenderSeq;
     phoneOpenThread = null;
+    const phoneStillOpen = () => seq === _phoneRenderSeq && !$('#phone')?.classList.contains('hidden');
     const m = $('#phone-main'); m.innerHTML = '<div class="d">dialing…</div>';
     const r = await api('GET', '/v1/phone');
+    if (!phoneStillOpen()) return;
     if (r.code >= 400) { m.innerHTML = '<div class="d">the line is dead — no living street, no phone.</div>'; return; }
     const b = r.body;
     phoneBadge(b.unreadDm);
@@ -7469,11 +7543,14 @@
     // your book (met / tapped / they called), never the whole roster.
     let book = { contacts: [], call: null };
     try { book = (await api('GET', '/v1/contacts')).body || book; } catch { /* compose still renders */ }
+    if (!phoneStillOpen()) return;
     // THE FAVOR (step two) — the work your contacts have put out. Bound on its own, in the same
     // shape as the book above, so the mirror guard can see every field this card reads.
     const favorBoard = (await api('GET', '/v1/favors')).body || {};
+    if (!phoneStillOpen()) return;
     const lines = (book.contacts || []).filter((c) => c.street);
     const intelRows = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.name && s.observedAt && s.source !== 'phone');
+    if (!phoneStillOpen()) return;
     const HOW_CHIP = { met: 'met', intel: 'tapped', called: 'they called' };
     const opts = lines.map((c) => `<option value="${c.street.id}">${esc(c.street.name)}${c.street.npc ? ' (resident)' : ''}</option>`).join('');
     const call = book.call;
@@ -7582,9 +7659,11 @@
     }; });
   }
   async function openPhoneThread(cid) {
+    const seq = ++_phoneRenderSeq;
     phoneOpenThread = cid;
     const m = $('#phone-main');
     const r = await api('GET', '/v1/phone/thread/' + cid);
+    if (seq !== _phoneRenderSeq || phoneOpenThread !== cid || $('#phone')?.classList.contains('hidden')) return;
     if (r.code >= 400) { toast(r.body?.message || r.body?.error, true); return renderPhone(); }
     const t = r.body;
     m.innerHTML = `
@@ -7682,7 +7761,8 @@
       await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
-      await api('POST', '/v1/push/subscribe', { subscription: sub.toJSON ? sub.toJSON() : sub });
+      const subRes = await api('POST', '/v1/push/subscribe', { subscription: sub.toJSON ? sub.toJSON() : sub });
+      if (subRes.code >= 400) throw new Error(describe(subRes.body, subRes.code));
       localStorage.setItem('omerta_push', '1');
       updateAlertsBtn();
       toast('alerts on — we\'ll buzz your phone when it matters');
@@ -7715,7 +7795,7 @@
     localStorage.removeItem('omerta_push'); updateAlertsBtn(); toast('alerts off');
   }
   function isPushActive() {
-    return localStorage.getItem('omerta_push') === '1' && Notification?.permission === 'granted';
+    return localStorage.getItem('omerta_push') === '1' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   }
   function updateAlertsBtn() {
     const btn = $('#btn-alerts'); if (!btn) return;
@@ -7727,8 +7807,8 @@
     btn.title = on ? 'phone alerts are ON — tap to turn off' : 'get a phone alert when something happens to you while you\'re away';
   }
   $('#btn-alerts').onclick = () => (isPushActive() ? disablePush() : enablePush());
-  $('#phone-close').onclick = () => { $('#phone').classList.add('hidden'); phoneOpenThread = null; };
-  $('#phone').onclick = (e) => { if (e.target.id === 'phone') { $('#phone').classList.add('hidden'); phoneOpenThread = null; } };
+  $('#phone-close').onclick = () => { ++_phoneRenderSeq; $('#phone').classList.add('hidden'); phoneOpenThread = null; };
+  $('#phone').onclick = (e) => { if (e.target.id === 'phone') { ++_phoneRenderSeq; $('#phone').classList.add('hidden'); phoneOpenThread = null; } };
   $('#death-go').onclick = () => { $('#deathmodal').classList.add('hidden'); setTab('streets'); };
 
   // The sheet stays honest on its own: countdowns and accrual don't wait for a click.
@@ -7763,14 +7843,19 @@
   window.addEventListener('online', () => { if (token && me) refresh(); });
 
   // recent history into the wire so a fresh page isn't blind to what happened while away
+  const _backfilledNoteIds = new Set();
   async function backfillFeed() {
     const stamp = projections.snapshot();
     if (!projections.current(stamp)) return;
     const r = await api('GET', '/v1/notifications', undefined, { isCurrent: () => projections.current(stamp) });
     if (!projections.current(stamp)) return;
     const notes = r.body?.notifications || [];
-    for (const n of notes.slice(-20))
-      feedLine('me', { type: n.type, ...(typeof n.payload === 'object' ? n.payload : {}) });
+    for (const n of notes.slice(-20)) {
+      const noteKey = n.id != null ? String(n.id) : `${n.type}:${n.at || ''}:${JSON.stringify(n.payload || null)}`;
+      if (_backfilledNoteIds.has(noteKey)) continue;
+      _backfilledNoteIds.add(noteKey);
+      feedLine('me', { type: n.type, payload: n.payload, ...(n.payload && typeof n.payload === 'object' ? n.payload : {}) });
+    }
     // (C13) a brand-new street has an empty wire — say something instead of a blank panel.
     if (!notes.length && $('#feed') && $('#feed').childElementCount === 0)
       statusLine("the wire's quiet — pull a job and the city starts talking.");
@@ -7786,8 +7871,9 @@
   // flows through feedLine (delivery is one-shot — never re-fetched); deduped per generation so a
   // reload or a second refresh can't re-pop it.
   function showDeath(rep = {}) {
-    if (!me || Number(localStorage.getItem('omerta_death_seen') || 0) >= Number(me.generation || 0)) return;
-    localStorage.setItem('omerta_death_seen', String(me.generation || 0));
+    const deathKey = `omerta_death_seen:${session?.accountId || me?.id || ''}`;
+    if (!me || Number(localStorage.getItem(deathKey) || 0) >= Number(me.generation || 0)) return;
+    localStorage.setItem(deathKey, String(me.generation || 0));
     const k = rep.kept || {}, l = rep.lost || {};
     const line = (v, s) => (v ? `${s}<br>` : '');
     const body = $('#death-body'); if (!body) return;
@@ -8494,52 +8580,53 @@
   window.isOmertaAllTabs = alltabsPref;
   function buildTabs() {
     const tabs = $('#tabs'), bodies = $('#tabbodies');
-    if (tabs.childElementCount) return;
-    const rail = $('#grouprail');
-    for (const [group, ids] of TAB_GROUPS) {
-      const key = group ? group.toLowerCase() : ids[0];
-      // the group rail: one bold button per cluster (an ungrouped single screen is its own stop)
-      if (rail) {
-        const label = group ? T('g_' + group.toLowerCase()) : TABS[ids[0]];
-        const gb = el(`<button type="button" data-group="${key}" aria-pressed="false">${label}</button>`);
-        gb.onclick = () => setTab(lastTabIn[key] || ids[0]);
-        rail.appendChild(gb);
+    if (!tabs.childElementCount) {
+      const rail = $('#grouprail');
+      for (const [group, ids] of TAB_GROUPS) {
+        const key = group ? group.toLowerCase() : ids[0];
+        // the group rail: one bold button per cluster (an ungrouped single screen is its own stop)
+        if (rail) {
+          const label = group ? T('g_' + group.toLowerCase()) : TABS[ids[0]];
+          const gb = el(`<button type="button" data-group="${key}" aria-pressed="false">${label}</button>`);
+          gb.onclick = () => setTab(lastTabIn[key] || ids[0]);
+          rail.appendChild(gb);
+        }
+        if (group) tabs.appendChild(el(`<span class="tabgrp hidden">${T('g_' + group.toLowerCase())}</span>`)); // retired by the rail; kept for simple-mode DOM stability
+        for (const id of ids) {
+          const b = el(`<button type="button" role="tab" id="tab-control-${id}" aria-selected="false" aria-controls="tab-${id}" tabindex="-1" data-tab="${id}">${TABS[id]}</button>`);
+          b.onclick = () => { setTab(id); };
+          tabs.appendChild(b);
+          bodies.appendChild(el(`<div class="tab" id="tab-${id}" role="tabpanel" aria-labelledby="tab-control-${id}" tabindex="-1"></div>`));
+        }
       }
-      if (group) tabs.appendChild(el(`<span class="tabgrp hidden">${T('g_' + group.toLowerCase())}</span>`)); // retired by the rail; kept for simple-mode DOM stability
-      for (const id of ids) {
-        const b = el(`<button type="button" role="tab" id="tab-control-${id}" aria-selected="false" aria-controls="tab-${id}" tabindex="-1" data-tab="${id}">${TABS[id]}</button>`);
-        b.onclick = () => { setTab(id); };
-        tabs.appendChild(b);
-        bodies.appendChild(el(`<div class="tab" id="tab-${id}" role="tabpanel" aria-labelledby="tab-control-${id}" tabindex="-1"></div>`));
+      { // the expander a simple-mode player uses to open the whole city early
+        const more = el(`<button type="button" id="tabs-more" class="hidden" style="color:var(--neon)">${T('b_wholecity')}</button>`);
+        more.onclick = () => unlockAllTabs(true);
+        tabs.appendChild(more);
       }
-    }
-    { // the expander a simple-mode player uses to open the whole city early
-      const more = el(`<button type="button" id="tabs-more" class="hidden" style="color:var(--neon)">${T('b_wholecity')}</button>`);
-      more.onclick = () => unlockAllTabs(true);
-      tabs.appendChild(more);
-    }
-    const bnav = $('#bnav');
-    if (bnav && !bnav.childElementCount) {
-      for (const [id, icon, label] of BNAV) {
-        const b = el(`<button type="button" data-go="${id}"><span class="bi" aria-hidden="true">${icon}</span><span>${label}</span></button>`);
-        b.onclick = () => setTab(id);
-        bnav.appendChild(b);
+      const bnav = $('#bnav');
+      if (bnav && !bnav.childElementCount) {
+        for (const [id, icon, label] of BNAV) {
+          const b = el(`<button type="button" data-go="${id}"><span class="bi" aria-hidden="true">${icon}</span><span>${label}</span></button>`);
+          b.onclick = () => setTab(id);
+          bnav.appendChild(b);
+        }
+        // Mobile gets five dependable destinations. Every less-frequent operation remains one tap
+        // away through More/search, instead of competing in an eight-item thumb bar.
+        const more = el(`<button type="button" data-more><span class="bi" aria-hidden="true">•••</span><span>more</span></button>`);
+        more.onclick = openJump;
+        bnav.appendChild(more);
       }
-      // Mobile gets five dependable destinations. Every less-frequent operation remains one tap
-      // away through More/search, instead of competing in an eight-item thumb bar.
-      const more = el(`<button type="button" data-more><span class="bi" aria-hidden="true">•••</span><span>more</span></button>`);
-      more.onclick = openJump;
-      bnav.appendChild(more);
+      tabs.addEventListener('keydown', (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+        const items = [...tabs.querySelectorAll('[role="tab"]')].filter((node) => !node.classList.contains('hidden'));
+        if (!items.length) return;
+        const at = Math.max(0, items.indexOf(document.activeElement));
+        const next = e.key === 'Home' ? items[0] : e.key === 'End' ? items[items.length - 1]
+          : items[(at + (['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : -1) + items.length) % items.length];
+        e.preventDefault(); setTab(next.dataset.tab); next.focus({ preventScroll: true });
+      });
     }
-    tabs.addEventListener('keydown', (e) => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
-      const items = [...tabs.querySelectorAll('[role="tab"]')].filter((node) => !node.classList.contains('hidden'));
-      if (!items.length) return;
-      const at = Math.max(0, items.indexOf(document.activeElement));
-      const next = e.key === 'Home' ? items[0] : e.key === 'End' ? items[items.length - 1]
-        : items[(at + (['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : -1) + items.length) % items.length];
-      e.preventDefault(); setTab(next.dataset.tab); next.focus({ preventScroll: true });
-    });
     applyTabVisibility();
     const jailed = Number(me?.jailSeconds) > 0;
     const rawHash = (location.hash || '').replace(/^#/, '');
@@ -8551,7 +8638,7 @@
     const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : '';
     const rookieFirstWeek = Number(me?.level || 1) < 5 && !me?.gang && !me?.wallet && !me?.minted;
     const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : (deepTab || (rookieFirstWeek ? 'start' : 'streets'));
-    if (landingTab !== 'deck') renderDeck();
+    renderDeck();
     // LOADING WHILE JAILED lands in the Pen, and nothing after this may argue with it. The latch in
     // renderSheet() claims to cover "a page that LOADS jailed" and could not: renderSheet() runs
     // BEFORE this function, so its setTab('pen') fired at a moment when #tab-pen did not exist yet —
@@ -9419,7 +9506,7 @@
       return;
     }
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
-    const rost = (await api('GET', '/v1/roster')).body;
+    const rost = (await api('GET', '/v1/roster')).body || {};
     if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; retroUX?.family?.(t, 'unavailable'); return; }
     const com = (await api('GET', '/v1/commission')).body || {};
     const tkb = (await api('GET', '/v1/commission/ticker')).body || {};
@@ -9527,7 +9614,7 @@
               ? "they're at the mattresses right now — plain price"
               : `off-watch: catching them cold costs \u00d7${d.watch.surpriseMult}`}`}</div>` : ''}
           ${d.holder && d.holder.tag === g.tag && boss ? `<div style="margin-top:4px"><input id="wh-${d.id}" type="number" min="0" max="23" placeholder="hr UTC" size="4" style="width:78px" ${d.contest ? 'disabled' : ''}> <button class="act" data-watch="${d.id}" ${d.contest ? 'disabled' : ''}>set the watch</button>${d.contest ? ' <span class="chip bad">frozen — you are held to the hour you committed to while a contest runs</span>' : ''}</div>
-            <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><input id="pol-prot-${d.id}" type="number" min="0" max="1000" step="50" placeholder="pad bps (0-1000)" style="width:112px">${d.id === 'docks' ? `<input id="pol-toll-${d.id}" type="number" min="500" max="1500" step="50" placeholder="port toll bps" style="width:105px"><label class="d"><input type="checkbox" id="pol-blk-${d.id}"> blockade ($50k)</label>` : ''}<button class="act" data-policydist="${d.id}">set district policy</button></div>` : ''}
+            <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><input id="pol-prot-${d.id}" type="number" min="0" max="1000" step="50" placeholder="pad bps (0-1000)" style="width:112px">${d.id === 'docks' ? `<input id="pol-toll-${d.id}" type="number" min="200" max="900" step="50" placeholder="port toll bps" style="width:105px"><label class="d"><input type="checkbox" id="pol-blk-${d.id}"> blockade ($50k)</label>` : ''}<button class="act" data-policydist="${d.id}">set district policy</button></div>` : ''}
           ${(d.neighbours || []).length ? `<div class="d" style="font-size:11.5px;color:var(--dim)">borders ${(d.neighbours || []).map((n) => {
             const nb = distr.find((x) => x.id === n);
             const mine = nb && nb.holder && nb.holder.tag === g.tag;
@@ -9704,7 +9791,7 @@
     { const te = $('#terr-establish'); if (te) te.onclick = () =>
       act('POST', `/v1/territory/${me.loc}/establish`, { kind: $('#terr-kind').value }).then(() => renderFamily()); }
     { const tr = $('#terr-raid-go'); if (tr) tr.onclick = () => {
-      const d = $('#terr-raid-dist').value.trim(); if (d) act('POST', `/v1/territory/${d}/raid`, {}).then(() => renderFamily()); }; }
+      const d = $('#terr-raid-dist').value.trim(); if (d) act('POST', `/v1/territory/${encodeURIComponent(d)}/raid`, {}).then(() => renderFamily()); }; }
     t.querySelector('#trib-go').onclick = () =>
       act('POST', '/v1/gangs/tribute', { amount: Number(t.querySelector('#trib-amt').value) }).then(() => renderFamily());
     t.querySelector('#tribo-go').onclick = () =>
@@ -9774,7 +9861,7 @@
       const tv = t.querySelector(`#pol-toll-${id}`)?.value;
       if (tv !== undefined && tv !== '') body.customsTollBps = Number(tv);
       const bv = t.querySelector(`#pol-blk-${id}`);
-      if (bv && bv.checked) body.blockade = true;
+      if (bv) body.blockade = Boolean(bv.checked);
       act('POST', `/v1/territory/${id}/policy`, body).then(() => renderFamily());
     });
   }
@@ -10389,8 +10476,16 @@
         }
         if (top && (!bestCargoPlay || top.gross > bestCargoPlay.gross)) bestCargoPlay = top;
       }
-      for (const [did, rawQty] of Object.entries(me?.stash || {})) {
-        const qty = Number(rawQty || 0);
+      const stashTotals = {};
+      if (Array.isArray(me?.stash)) {
+        for (const item of me.stash) {
+          if (!item?.drug) continue;
+          stashTotals[item.drug] = (stashTotals[item.drug] || 0) + Number(item.qty || 0);
+        }
+      } else if (me?.stash && typeof me.stash === 'object') {
+        for (const [did, rawQty] of Object.entries(me.stash)) stashTotals[did] = Number(rawQty || 0);
+      }
+      for (const [did, qty] of Object.entries(stashTotals)) {
         if (qty <= 0) continue;
         const drObj = drugsList.find((x) => x.id === did);
         let top = null;
@@ -11409,7 +11504,9 @@
     t.querySelectorAll('[data-deedoffer-cancel]').forEach((btn) => btn.onclick = () =>
       act('POST', `/v1/deeds/offers/${btn.dataset.deedofferCancel}/cancel`, {}).then(() => renderDeeds()));
     { const el = $('#deed-extract'); if (el) el.onclick = () =>
-      ask('Take your street on-chain as a tradeable NFT? It goes inert in-game (no corner, no in-game sale) until you re-import it — but you keep the deed and its whole legend, and it sells on any marketplace.\n\nBy continuing you also ATTEST that you may lawfully hold the instruments this deed’s vault can receive — treasury-bought stock is delivered into it with no further check.', 'I attest — take it on-chain')
+      ask('Take your street on-chain?',
+        'Take your street on-chain as a tradeable NFT? It goes inert in-game (no corner, no in-game sale) until you re-import it — but you keep the deed and its whole legend, and it sells on any marketplace.\n\nBy continuing you also ATTEST that you may lawfully hold the instruments this deed’s vault can receive — treasury-bought stock is delivered into it with no further check.',
+        { yes: 'I attest — take it on-chain', danger: true })
         .then((ok) => { if (ok) act('POST', '/v1/deeds/extract', { attest: true }).then(() => renderDeeds()); }); }
     // BUY = a CONFIRM STEP, not a one-tap. A street carries an on-chain vault keyed on its name, so
     // before the money moves we read what that vault RECEIVED (the record) and — when the chain is
@@ -11428,7 +11525,9 @@
         else if (rec.length)
           vaultLine = `\n\nITS VAULT HAS RECEIVED: ${rec.map((h) => h.units + ' ' + h.ticker).join(', ')}. We can't read the live balance right now, and the owner can move it out — check the account yourself before you pay${r.body.vault && r.body.vault.tba ? ': ' + r.body.vault.tba : '.'}`;
       }
-      const ok = await ask(`Buy this street for $${price}? You get the name and its legend — the corner you'll have to fight for.${vaultLine}`, 'Buy it');
+      const ok = await ask(`Buy this street for $${price}?`,
+        `You get the name and its legend — the corner you'll have to fight for.${vaultLine}`,
+        { yes: 'Buy it', danger: true });
       if (ok && valid()) acquireCityDeed('POST', '/v1/deeds/buy/' + btn.dataset.buydeed);
     });
     { const el = $('#streets-lb-link'); if (el) el.onclick = async (ev) => { ev.preventDefault();
@@ -13605,9 +13704,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   // The Den
   // ── RING POKER (casino step five): the lobby / the live table, painted into #ring-area ──
   const cardTxt = (c) => '23456789TJQKA'[c.rank - 2] + ['\u2660', '\u2665', '\u2666', '\u2663'][c.suit];
+  let _ringRenderSeq = 0;
   async function renderRing() {
+    const seq = ++_ringRenderSeq;
     const area = $('#ring-area'); if (!area) return;
     const lob = (await api('GET', '/v1/casino/ring')).body || {};
+    if (seq !== _ringRenderSeq || !area.isConnected) return;
     const rr = () => renderRing();
     if (!lob.yourTable) {
       area.innerHTML = `
@@ -13625,6 +13727,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       return;
     }
     const v = (await api('GET', `/v1/casino/ring/${lob.yourTable}`)).body || {};
+    if (seq !== _ringRenderSeq || !area.isConnected) return;
     const tb = v.table || {}, ys = v.yourSeat;
     area.innerHTML = `
       <div class="card"><span class="t">$${fmt(tb.bb)} table · ${tb.street ? `${tb.street.toUpperCase()} · pot $${fmt(tb.pot)}` : 'between hands'}</span>
@@ -14453,7 +14556,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">a conviction seizes ${Math.round(L.forfeitRate * 100)}% of pocket + bank (staked $OMR + minted gear are SAFE) and jails you — the street SURVIVES</div>
         <div style="margin-top:8px">
           <button class="act" data-do="POST /v1/law/plea"
-            data-confirm="Cop a plea?|You hand them ${Math.round((L.plea?.forfeitRate || 0) * 100)}% of pocket and bank and do ${mins(L.plea?.jailSeconds || 0)} inside — certain, no roll. The case is closed." data-confirm-yes="take the deal">cop a plea (${Math.round((L.plea?.forfeitRate || 0) * 100)}% + ${mins(L.plea?.jailSeconds || 0)} inside)</button>
+            data-confirm="Cop a plea?|You hand them ${Math.round((L.plea?.forfeitRate || 0) * 100)}% of pocket and bank and do ${esc(minsTxt(L.plea?.jailSeconds || 0))} inside — certain, no roll. The case is closed." data-confirm-yes="take the deal">cop a plea (${Math.round((L.plea?.forfeitRate || 0) * 100)}% + ${mins(L.plea?.jailSeconds || 0)} inside)</button>
           <button class="act" data-do="POST /v1/law/jury" ${L.jury.bought ? 'disabled' : ''}>${L.jury.bought ? 'jury bought' : `buy the jury (${L.jury.cost} $OMR)`}</button>
           <button class="act" data-do="POST /v1/law/jury" data-body='{"currency":"cash"}' ${L.jury.bought || (L.jury.fixerTier || 0) < (L.jury.fixerStandingGoal || 3) ? 'disabled' : ''}>${L.jury.bought ? 'jury bought' : (L.jury.fixerTier || 0) >= (L.jury.fixerStandingGoal || 3) ? `tamper juror ($${fmt(L.jury.cashCost || 75000)} · Fixer T3)` : `tamper juror ($${fmt(L.jury.cashCost || 75000)} · Fixer T${L.jury.fixerTier || 0}/${L.jury.fixerStandingGoal || 3})`}</button>
           <button class="act risk" data-do="POST /v1/law/trial"
@@ -14491,25 +14594,34 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${L.witpro.available ? '<button class="act" data-do="POST /v1/law/witpro">enter witness protection</button>' : ''}
         ${L.witpro.active ? `<span class="chip cold">WITPRO — untargetable ${mins(L.witpro.seconds)}</span> <button class="act" data-do="POST /v1/law/witpro/break">break witpro early (resume combat)</button>` : ''}
       </div>`;
-    const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
-    if (currentTab === 'law') retroUX?.law?.(t,L);
-    $('#flip-target').innerHTML = streets.filter((s) => s.name).map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('');
-    $('#flip-go').onclick = async () => {
+    const streetsRes = await api('GET', '/v1/streets');
+    if (seq !== _lawRenderSeq || !me) return;
+    const streets = (streetsRes.body?.streets || []).filter((s) => s.id !== me.id);
+    if (currentTab === 'law') retroUX?.law?.(t, L);
+    const flipTarget = t.querySelector('#flip-target');
+    if (flipTarget) flipTarget.innerHTML = streets.filter((s) => s.name).map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('');
+    const flipGo = t.querySelector('#flip-go');
+    if (flipGo) flipGo.onclick = async () => {
       if (!await ask('Give them a name?', 'Your case goes away and theirs begins. You are branded a RAT for good — omertà no longer protects you, and your own family can hunt you. It follows your bloodline.',
         { yes: 'name him', no: 'keep your mouth shut', danger: true })) return;
-      act('POST', `/v1/law/flip/${$('#flip-target').value}`, {}).then(() => renderLaw()); };
+      act('POST', `/v1/law/flip/${t.querySelector('#flip-target')?.value}`, {}).then(() => renderLaw()); };
     t.querySelectorAll('[data-ricomode]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/syndicate/rico/clear', { mode: b.dataset.ricomode }).then(() => renderLaw()));
   }
 
   // ── THE WIRE: the intelligence terminal — wiretaps on rivals + the Street Wire premium feed ──
+  let _wireRenderSeq = 0;
   async function renderWire() {
+    const seq = ++_wireRenderSeq;
     const t = $('#tab-wire');
     await refresh();
+    if (seq !== _wireRenderSeq || !me) return;
     const r = await api('GET', '/v1/wire');
+    if (seq !== _wireRenderSeq || !me) return;
     if (r.code >= 400) { t.innerHTML = '<span class="d">the line is dead.</span>'; return; }
     const W = r.body;
     const SEC = (await api('GET', '/v1/secrets')).body || {};
+    if (seq !== _wireRenderSeq || !me) return;
     const bandColor = (s) => ({ 'red hot': 'var(--bad)', hot: 'var(--blood)', warm: 'var(--neon)', cold: 'var(--dim)' })[s] || 'var(--dim)';
     const stageColor = { clean: 'var(--ok)', watched: 'var(--neon)', investigation: 'var(--neon)', indicted: 'var(--bad)' };
     // (D11 2026-08-05: the ticker tape retired with the Portfolio)
@@ -14635,7 +14747,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">Law Forecast</h2>
       <div class="grid">${(() => { const today = (W.premium.forecast || [])[0]?.day || 0; return (W.premium.forecast || []).map((f) => `<div class="card"><span class="t">${f.day === today ? 'today' : '+' + (f.day - today) + 'd'}</span><div class="d">${f.city || ''} · law: ${f.law || ''}</div></div>`).join(''); })()}</div>
       ` : ''}`;
-    const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
+    const streetsRes = await api('GET', '/v1/streets');
+    if (seq !== _wireRenderSeq || !me) return;
+    const streets = (streetsRes.body?.streets || []).filter((s) => s.id !== me.id);
     const opts = streets.filter((s) => s.name).map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('');
     $('#wire-target').innerHTML = opts;
     $('#wire-dossier-target').innerHTML = opts;
@@ -15683,7 +15797,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const hb = (await api('GET', '/v1/heists')).body || {};
     const cb = (await api('GET', '/v1/convoys')).body || {};
     const my = hb.mine, cv = cb.mine;
-    const stashQty = (drugId) => Number((Array.isArray(me?.stash) ? me.stash.find((s) => s.drug === drugId)?.qty : me?.stash?.[drugId]) || 0);
+    const stashQty = (drugId) => Array.isArray(me?.stash)
+      ? me.stash.filter((s) => s.drug === drugId).reduce((a, s) => a + Number(s.qty || 0), 0)
+      : Number(me?.stash?.[drugId] || 0);
+    const drugName = (id) => (rules?.drugs || []).find((d) => d.id === id)?.name || id;
     t.innerHTML = `
       <h2 data-retro-scores-target="solo">The Solo Score</h2>
       <div class="card"><div class="d">a one-man job — quick cash, shared cooldown with crew work</div>
@@ -15761,9 +15878,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div style="display:flex;gap:4px;flex-wrap:wrap">${(cb.rigs || []).map((r) => { const ok = (me.level || 0) >= r.minLvl; return `<button class="act" data-rigbuy="${r.id}"${ok ? '' : ' disabled'}>${ok ? '' : `🔒 lvl ${r.minLvl}+ — `}${esc(r.name)} ($${fmt(r.cost)})</button>`; }).join('')}</div></div>`}
       ${cv ? `
         <div class="card" style="border-color:var(--neon)"><span class="t">your shipment · ${cv.from} → ${cv.to || '?'}</span> <span class="chip">${cv.status.toUpperCase()}</span>${cv.notoriety > 0 ? ` <span class="chip ${cv.notoriety >= ((cb.notoriety||{}).max||40) * 0.5 ? 'bad' : ''}">lane heat ${cv.notoriety}${cv.guardCut ? ` · −${cv.guardCut} guards` : ''}${cv.notoriety >= ((cb.notoriety||{}).max||40) * 0.5 ? ' 🔥' : ''}</span>` : ''}
-          <div class="d">manifest: ${cv.manifest.map((x) => `${esc(goodName(x.good))} ×${x.qty}`).join(', ') || 'empty'}${cv.insured ? ' · INSURED' : ''}${cv.ambushes ? ` · hit ${cv.ambushes}×` : ''}${cv.insuranceDue ? ` · claim due $${fmt(cv.insuranceDue)}` : ''}</div>
+          <div class="d">manifest: ${cv.manifest.map((x) => `${esc(cv.cargoKind === 'stash' ? drugName(x.good) : goodName(x.good))} ×${x.qty}`).join(', ') || 'empty'}${cv.insured ? ' · INSURED' : ''}${cv.ambushes ? ` · hit ${cv.ambushes}×` : ''}${cv.insuranceDue ? ` · claim due $${fmt(cv.insuranceDue)}` : ''}</div>
           ${cv.status === 'loading' ? `
-            <select id="cv-good">${Object.entries(me.cargo || {}).filter(([, q]) => q > 0).map(([id, q]) => `<option value="${id}">${esc(goodName(id))} (${q})</option>`).join('')}</select>
+            ${cv.cargoKind === 'stash'
+              ? `<span class="d">${esc(drugName(cv.manifest?.[0]?.good))} in stash (${stashQty(cv.manifest?.[0]?.good)})</span>`
+              : `<select id="cv-good">${Object.entries(me.cargo || {}).filter(([, q]) => q > 0).map(([id, q]) => `<option value="${id}">${esc(goodName(id))} (${q})</option>`).join('')}</select>`}
             <input id="cv-qty" placeholder="qty" size="5"> <button type="button" class="act" id="cv-max">max</button> <button class="act" id="cv-load">load</button>
             <select id="cv-guards">${(cb.guardTiers || []).map((gt) => `<option value="${gt.id}">${gt.id} guards ($${fmt(gt.fee)})</option>`).join('')}</select>
             <select id="cv-leadcar"><option value="">no lead car</option>${(me.cars || []).filter((c) => !c.listed && !c.pledged && c.dmg < 80).map((c) => `<option value="${c.id}">lead car: ${esc(c.model)}</option>`).join('')}</select>
@@ -15835,15 +15954,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', '/v1/convoy', body).then(() => renderScores());
     };
     const cvLoad = t.querySelector('#cv-load');
-    if (cvLoad) cvLoad.onclick = () =>
-      act('POST', '/v1/convoy/load', { goodId: t.querySelector('#cv-good').value, qty: Number(t.querySelector('#cv-qty').value) || 1 }).then(() => renderScores());
+    if (cvLoad) cvLoad.onclick = () => {
+      const qty = Number(t.querySelector('#cv-qty').value) || 1;
+      const body = cv?.cargoKind === 'stash' ? { qty } : { goodId: t.querySelector('#cv-good')?.value, qty };
+      act('POST', '/v1/convoy/load', body).then(() => renderScores());
+    };
     { const cm0 = t.querySelector('#cv-max0'); if (cm0) cm0.onclick = () => {
       const ck = t.querySelector('#cv-cargokind')?.value || 'goods';
       const maxQ = ck === 'stash' ? stashQty(t.querySelector('#cv-drug0')?.value) : Number((me.cargo || {})[t.querySelector('#cv-good0')?.value] || 0);
       t.querySelector('#cv-qty0').value = String(Math.max(1, maxQ));
     }; }
     { const cm = t.querySelector('#cv-max'); if (cm) cm.onclick = () => {
-      const maxQ = Number((me.cargo || {})[t.querySelector('#cv-good')?.value] || 0);
+      const maxQ = cv?.cargoKind === 'stash' ? stashQty(cv.manifest?.[0]?.good) : Number((me.cargo || {})[t.querySelector('#cv-good')?.value] || 0);
       t.querySelector('#cv-qty').value = String(Math.max(1, maxQ));
     }; }
     const cvDep = t.querySelector('#cv-depart');
@@ -17292,7 +17414,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       first_blood_settled: () => `🩸 you settled the score with ${d.rival || 'them'} — you've made your bones${d.cash ? ` (+$${fmt(d.cash)})` : ''}`,
       callback: () => `📞 ${d.beat || 'An old thread came back around.'}${d.from ? ` — ${d.from} is on the line` : d.districtName ? ` — inside tip on ${d.districtName}` : ''}`,
       secret_combo: () => `🗝 Secret unlocked: ${d.title || 'City Secret'} — ${d.beat || 'word spread fast.'}`,
-      ref: () => d.made
+      ref: () => d.tier2
+        ? `a grand-recruit came up through your tree — $${fmt(d.amt)}`
+        : d.made
         ? `you got established — your recruiter's cut cleared${d.amt ? `, and $${fmt(d.amt)} landed for you` : ''}${d.bringOne ? ' · you two run the same crew — the Bring One bonus paid out' : ''}`
         : `${d.from} you brought in got established — $${fmt(d.amt)}${d.bringOne ? ' · your crewmate — the Bring One bonus paid out' : ''}${d.recruits ? ` (${d.recruits} recruits)` : ''}`,
       mentor_offer: () => `${d.from} offered to take you under their wing`,
@@ -17477,7 +17601,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       jackpot_hit: () => d.name !== undefined
         ? `${d.name} CRACKED THE VIG POT — the Numbers paid ${$c(d.payout)} on top of the hit`
         : `THE VIG POT CRACKED — your number came up and the pot paid ${$c(d.payout)} on top`,
-      tourney_result: () => `${d.place} of ${d.of} at the ${d.bracket ? 'bracket' : 'tournament'} — ${d.hand}${d.payout ? ` · ${$c(d.payout)}` : ' · nothing'}`,
+      tourney_result: () => d.place != null
+        ? `${d.place} of ${d.of} at the ${d.bracket ? 'bracket' : 'tournament'} — ${d.hand}${d.payout ? ` · ${$c(d.payout)}` : ' · nothing'}`
+        : `${d.winner} won the ${d.bracket ? 'bracket' : 'tournament'} with ${d.hand} (${$c(d.pool)} pool, ${d.runners} ran)`,
       tourney_refund: () => `the tournament was short a field — ${$c(d.buyin)} back`,
       bracket_advance: () => `you're through to round ${d.round} — ${d.hand}`,
       bracket_out: () => `knocked out before round ${d.round} — ${d.hand}`,
@@ -17497,7 +17623,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       race_pink: () => `${d.from} raced you for pinks — ${d.theyWon ? `your ${d.name || d.car} is theirs` : `their ${d.name || d.car} is yours`}`,
       gp_refund: () => `the Grand Prix was short a grid — ${$c(d.buyin)} back`,
       stable_race: () => `${d.from} matched ${d.yours} against your ${d.mine} — ${d.theyWon ? 'they took' : 'you took'} ${$c(d.amount)}`,
-      stakes_result: () => `${d.racer} ran ${d.place} of ${d.of} in the Stakes${d.payout ? ` — ${$c(d.payout)}` : ' — nothing'}`,
+      stakes_result: () => d.place != null
+        ? `${d.racer} ran ${d.place} of ${d.of} in the Stakes${d.payout ? ` — ${$c(d.payout)}` : ' — nothing'}`
+        : `${d.winner} won the Stakes (${$c(d.pool)} pool, ${d.runners} ran)`,
       stakes_refund: () => `the Stakes was short a field — ${$c(d.buyin)} back`,
       // ── the family & the bloodline
       family_retaliation: () => `${d.family} sent guns back at you`,
@@ -17536,7 +17664,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       // a sentence in THE MORNING PAPER's own map, which is how one surface could describe an event
       // the other could not.)
       whacked: () => `${d.from} PUT YOU IN THE GROUND — your line goes on without you`,
-      bleeding_out: () => `${d.from} put you down — BLEEDING OUT (${d.bleedSeconds || 90}s for an ally to pull you out)`,
+      bleeding_out: () => (d.victim && d.by)
+        ? `${d.by} put ${d.victim} down — BLEEDING OUT (${d.bleedSeconds || 90}s)`
+        : `${d.from} put you down — BLEEDING OUT (${d.bleedSeconds || 90}s for an ally to pull you out)`,
       ally_bleeding: () => `${d.victim} is BLEEDING OUT after ${d.from}'s hit — ${d.bleedSeconds || 90}s to rescue them`,
       target_rescued: () => (d.victim ? `${d.by} pulled ${d.victim} off the pavement before they bled out` : `${d.by} dragged you off the pavement and into the Doc's care`),
       bled_out: () => `${d.victim} bled out — the hit is confirmed`,
@@ -17767,7 +17897,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   const chatDrafts = { city: '', district: '', crew: '', family: '' };
   let chatSending = false;
   const chatPaneSelector = (room) => room === 'family' ? '#chat-family' : room === 'crew' ? '#chat-crew' : room === 'district' ? '#chat-district' : '#chat-city';
-  function chatLine(room, ev) {
+  const _chatLoadSeq = {}, _chatLiveBuffer = {};
+  function chatLine(room, ev, fromLoad = false) {
+    if (!fromLoad && _chatLiveBuffer[room]) _chatLiveBuffer[room].push(ev);
     const pane = $(chatPaneSelector(room));
     if (!pane) return;
     // Stay with the reader when they scroll back; only follow new lines from the bottom.
@@ -17781,12 +17913,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   async function loadChat(room) {
     const pane = $(chatPaneSelector(room));
     if (!pane) return;
+    const seq = (_chatLoadSeq[room] = (_chatLoadSeq[room] || 0) + 1);
+    const liveArr = [];
+    _chatLiveBuffer[room] = liveArr;
     pane.setAttribute('aria-busy', 'true');
     if (!pane.childElementCount) pane.innerHTML = '<p class="dim" data-chat-state>Opening the line…</p>';
     const r = room === 'family' ? await api('GET', '/v1/gangs/chat')
       : room === 'crew' ? await api('GET', '/v1/crew/chat')
       : room === 'district' ? await api('GET', '/v1/chat/district')
       : await api('GET', '/v1/chat');
+    if (_chatLoadSeq[room] !== seq) return;
+    if (_chatLiveBuffer[room] === liveArr) delete _chatLiveBuffer[room];
     pane.setAttribute('aria-busy', 'false');
     if (r.code >= 400 || !Array.isArray(r.body?.messages)) {
       if (!pane.querySelector('.ev')) {
@@ -17800,8 +17937,19 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       return;
     }
     pane.innerHTML = '';
-    for (const m of r.body.messages) chatLine(room, m);
-    if (!r.body.messages.length) pane.innerHTML = '<p class="dim" data-chat-state>No messages yet. The line is open.</p>';
+    const seen = new Set();
+    for (const m of r.body.messages) {
+      chatLine(room, m, true);
+      if (m.id != null) seen.add(`id:${m.id}`);
+      seen.add(`txt:${m.who || ''}\0${m.text || ''}`);
+    }
+    let appendedLive = 0;
+    for (const m of liveArr) {
+      if ((m.id != null && seen.has(`id:${m.id}`)) || seen.has(`txt:${m.who || ''}\0${m.text || ''}`)) continue;
+      chatLine(room, m, true);
+      appendedLive++;
+    }
+    if (!r.body.messages.length && !appendedLive) pane.innerHTML = '<p class="dim" data-chat-state>No messages yet. The line is open.</p>';
     pane.scrollTop = pane.scrollHeight;
   }
   document.addEventListener('keydown', (e) => {

@@ -80,7 +80,7 @@ async function context(m: DomainValue, clients: DomainValue, now: DomainValue) {
   const pub = clients.publicClient; const target: DomainValue = targetOf(m); const abi = marketV2Abi('OmertaArbitrageV2');
   if (Number(await pub.getChainId()) !== m.upkeep.chainId) throw fail('wrong_chain');
   const block = await pub.getBlock({ blockTag: 'latest' });
-  if (!block.hash || block.timestamp > BigInt(now) + 5n || BigInt(now) - block.timestamp > BigInt(m.upkeep.gas.maxSnapshotAgeSeconds)) throw fail('stale_block');
+  if (!block || block.number == null || typeof block.timestamp !== 'bigint' || !block.hash || block.timestamp > BigInt(now) + 5n || BigInt(now) - block.timestamp > BigInt(m.upkeep.gas.maxSnapshotAgeSeconds)) throw fail('stale_block');
   await Promise.all([...Object.values(m.upkeep.contracts), m.quoter, m.poolManager, m.omr].map(async (c: DomainValue) => {
     const code = await pub.getCode({ address: c.address, blockNumber: block.number });
     if (!code || code === '0x' || keccak256(code).toLowerCase() !== c.runtimeHash) throw fail('runtime_mismatch');
@@ -108,7 +108,8 @@ async function quoteCycle(m: DomainValue, c: DomainValue, alternative: DomainVal
   return { output: BigInt(output), grossProfit: BigInt(output) - BigInt(amount), gasEstimate: BigInt(gasEstimate) };
 }
 async function canonicalBlock(c: DomainValue) {
-  if ((await c.pub.getBlock({ blockNumber: c.block.number })).hash !== c.block.hash) throw fail('snapshot_reorg');
+  const b = await c.pub.getBlock({ blockNumber: c.block.number });
+  if (!b || b.hash !== c.block.hash) throw fail('snapshot_reorg');
 }
 
 export async function quoteMarketV2Solver(input: DomainValue, clients: DomainValue, { now = Math.floor(Date.now() / 1000) }: DomainValue = {}) {
@@ -136,14 +137,15 @@ export function validateMarketV2SolverPlan(input: DomainValue, record: DomainVal
   exact(record, ['schemaVersion', 'manifestHash', 'chainId', 'target', 'solver', 'quoteBlockNumber', 'quoteBlockHash', 'plan', 'planHash', 'quotedOutput', 'quotedGrossProfit']);
   if (record.schemaVersion !== 1 || record.manifestHash !== manifestHash(m) || record.chainId !== m.upkeep.chainId
       || record.target !== targetOf(m).address || record.solver !== m.upkeep.keeper) throw fail('plan_domain_mismatch');
-  uint(record.quoteBlockNumber, 64); hash(record.quoteBlockHash); uint(record.quotedOutput); uint(record.quotedGrossProfit);
+  uint(record.quoteBlockNumber, 64); const quoteBlockHash = hash(record.quoteBlockHash); uint(record.quotedOutput); uint(record.quotedGrossProfit);
   const p: DomainValue = record.plan; exact(p, ['alternative', 'canonicalFirst', 'amount', 'minimumProfit', 'deadline', 'salt']);
   const alternative = key(p.alternative);
   if (typeof p.canonicalFirst !== 'boolean' || !m.sizes.includes(p.amount)
       || !m.alternatives.some((a: DomainValue) => json(stable(a)) === json(stable(alternative)))) throw fail('plan_policy_mismatch');
   uint(p.amount, 128); uint(p.minimumProfit, 128); uint(p.deadline, 64); hash(p.salt);
-  if (hash(record.planHash) !== marketV2PlanHash(m.upkeep.chainId, record.target, record.solver, p)) throw fail('plan_hash_mismatch');
-  return JSON.parse(json(record));
+  const planHash = hash(record.planHash);
+  if (planHash !== marketV2PlanHash(m.upkeep.chainId, record.target, record.solver, p)) throw fail('plan_hash_mismatch');
+  return JSON.parse(json({ ...record, quoteBlockHash, planHash }));
 }
 
 export function persistMarketV2SolverPlan(file: DomainValue, input: DomainValue, record: DomainValue) {
@@ -163,7 +165,7 @@ export async function prepareMarketV2SolverAction(input: DomainValue, saved: Dom
   const m = validateMarketV2SolverManifest(input); const record = validateMarketV2SolverPlan(m, saved); const c: DomainValue = await context(m, clients, now);
   const p = record.plan;
   const quotedBlock = await c.pub.getBlock({ blockNumber: BigInt(record.quoteBlockNumber) });
-  if (quotedBlock.hash !== record.quoteBlockHash) throw fail('quote_reorg');
+  if (!quotedBlock || !quotedBlock.hash || typeof quotedBlock.timestamp !== 'bigint' || quotedBlock.hash !== record.quoteBlockHash) throw fail('quote_reorg');
   if (BigInt(p.deadline) !== quotedBlock.timestamp + BigInt(m.deadlineSeconds)) throw fail('plan_deadline_mismatch');
   if (BigInt(p.minimumProfit) < c.minimumProfit || BigInt(p.deadline) <= c.block.timestamp
       || BigInt(p.deadline) > c.block.timestamp + 300n) throw fail('expired_or_underfunded_plan');

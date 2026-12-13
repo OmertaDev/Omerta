@@ -26,14 +26,20 @@ export async function claimFirst(client: PoolClientLike, accountId: DomainValue,
     const taken = (await client.query('SELECT 1 FROM firsts WHERE first_id=$1', [firstId])).rows[0];
     if (taken) return null;
     const ins = () => client.query(
-      'INSERT INTO firsts (first_id, account_id, holder_name) VALUES ($1,$2,$3)',
+      'INSERT INTO firsts (first_id, account_id, holder_name) VALUES ($1,$2,$3) ON CONFLICT (first_id) DO NOTHING RETURNING first_id',
       [firstId, accountId, meta.name || null]);
-    if (!sp) { await ins(); }
+    let inserted: DomainValue;
+    if (!sp) { inserted = await ins(); }
     else {
       await client.query('SAVEPOINT firsts_claim');
-      try { await ins(); await client.query('RELEASE SAVEPOINT firsts_claim'); }
-      catch { await client.query('ROLLBACK TO SAVEPOINT firsts_claim').catch(() => {}); return null; }
+      try { inserted = await ins(); await client.query('RELEASE SAVEPOINT firsts_claim'); }
+      catch {
+        await client.query('ROLLBACK TO SAVEPOINT firsts_claim').catch(() => {});
+        await client.query('RELEASE SAVEPOINT firsts_claim').catch(() => {});
+        return null;
+      }
     }
+    if (!inserted?.rows?.length) return null;
     const won = { id: firstId, ...entry };
     await announce(client, won, accountId);
     return won;

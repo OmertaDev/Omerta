@@ -50,11 +50,14 @@ export async function readGenesisKeeperState(m: DomainValue,pub: DomainValue,blo
   const registeredCleared=lower(registered)===zeroAddress;
   const provenMigrated=matured && initialized && registeredCleared && !failed;
   const failedRecoverable=matured && !initialized && (failed || registeredCleared);
-  const [controllerOmr,splitterOmr,splitterNative]=await Promise.all([
+  const [controllerOmr,splitterOmr,splitterBalance,splitterPendingCredit]=await Promise.all([
     read('omr','balanceOf(address) view returns (uint256)',[getAddress(m.contracts.genesisController.address)]),
     read('omr','balanceOf(address) view returns (uint256)',[getAddress(m.contracts.splitter.address)]),
     pub.getBalance({address:getAddress(m.contracts.splitter.address),blockNumber:block.number}),
+    read('splitter','totalPendingCredit() view returns (uint256)').catch(()=>0n),
   ]);
+  const balance=BigInt(splitterBalance),pendingCredit=BigInt(splitterPendingCredit);
+  const splitterNative=balance>pendingCredit?balance-pendingCredit:0n;
   return {phase:Number(phase),bound,stopped:!!stopped,failed:!!failed,emergencyLatched:!!emergency,currentBlock:String(current),
     startBlock:String(start),endBlock:String(end),migrationBlock:String(migration),provenMigrated,failedRecoverable,
     registered:lower(registered),canonicalPoolInitialized:!!initialized,positionId:String(position),unsoldSwept:String(unsold),

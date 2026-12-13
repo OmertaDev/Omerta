@@ -162,6 +162,15 @@ export async function cancelBounty(ch: CharacterRecord, targetCharacterId: Domai
   return { ok: true, refunded: refund, potRemaining: Math.max(0, remaining) };
 }
 
+async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
+  if (!gangId) return null;
+  const row = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, characterId],
+  )).rows[0];
+  return row ? String(row.role) : null;
+}
+
 export async function postFamilyContract(ch: CharacterRecord, targetCharacterId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss spends family money.');
   const gangId = h.owned.gangId;
@@ -214,6 +223,10 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   }
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  const liveRole = await liveGangRole(client, gangId, ch.id);
+  if (liveRole !== 'boss' && liveRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss spends family money.');
+  }
   const existing = (await client.query('SELECT amount, expires_at, anon FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE', [targetCharacterId, kind])).rows[0];
   const live = existing && !(existing.expires_at && new Date(existing.expires_at) <= new Date());
   if (existing && !live) {
@@ -261,6 +274,10 @@ export async function cancelFamilyContract(ch: CharacterRecord, targetCharacterI
     throw new GameError('bleeding', "Target is bleeding out — the family can't pull the contract now.");
   }
   await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
+  const liveRole = await liveGangRole(client, gangId, ch.id);
+  if (liveRole !== 'boss' && liveRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss calls off family business.');
+  }
   const pot = (await client.query('SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
   if (!pot) throw new GameError('no_contract', 'No open family contract there (a lapsed one refunds itself).');
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 FOR UPDATE', [targetCharacterId, k, gangId])).rows[0];
@@ -413,7 +430,7 @@ export async function sweepExpiredBounties(pool: DbPool) {
           pots++;
           await client.query('COMMIT');
           break;
-        } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('bounty sweep: pot failed', b.target_character, b.kind, e?.code || e); break; }
+        } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('bounty sweep: pot failed', b.target_character, b.kind, e?.code || e); break; }
       }
     }
     return { pots, refunded };
@@ -663,6 +680,10 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
       throw new GameError('rank', 'Only the boss or underboss posts family treasury sabotage contracts.');
     }
     const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+    const liveRole = await liveGangRole(client, h.owned.gangId, ch.id);
+    if (liveRole !== 'boss' && liveRole !== 'underboss') {
+      throw new GameError('rank', 'Only the boss or underboss posts family treasury sabotage contracts.');
+    }
     if (!g || Number(g.treasury) < reward) {
       throw new GameError('treasury', `The family treasury needs ${usd(reward)}.`);
     }
@@ -714,6 +735,10 @@ export async function cancelSabotageContract(ch: CharacterRecord, id: DomainValu
     }
     const g = ownGang;
     if (!g) throw new GameError('no_gang', 'Posting family no longer exists.');
+    const liveRole = await liveGangRole(client, row.poster_gang, ch.id);
+    if (liveRole !== 'boss' && liveRole !== 'underboss') {
+      throw new GameError('rank', 'Only the boss or underboss of the posting family cancels that contract.');
+    }
     await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [row.id]);
     await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [row.poster_gang, reward]);
     if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + reward;

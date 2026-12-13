@@ -286,7 +286,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           let character: DomainValue = null;
           if (args.name && !session.body?.hasCharacter) {
             const c = await injectApi('POST', '/v1/character', { name: args.name, referralCode: args.referralCode }, { bearer: activeBearer, ...ipCtx });
-            if (c.status !== 200) return textResult({ authed: true, agent, resumed: true, step: 'character', ...c }, true);
+            if (c.status !== 200) return textResult({ authed: true, agent, resumed: true, ...(issuedToken ? { token: issuedToken } : {}), step: 'character', ...c }, true);
             character = c.body;
           }
           return textResult({
@@ -350,7 +350,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         if (!bearer) return textResult({ error: 'auth', message: 'Pass Authorization: Bearer <token> to execute a turn action.' }, true);
         const bearerKey = tokenCacheKey(bearer);
         let cached = mcpTurns.get(bearerKey);
-        const turnId = args.turnId || cached?.turnId;
+        let turnId = args.turnId || cached?.turnId;
         const actionId = args.actionId || cached?.recommendedId;
         let action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
         if (!turnId || !actionId) {
@@ -363,7 +363,8 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           if (refreshed.status === 200) {
             cacheTurnForBearer(bearer, refreshed.body);
             cached = mcpTurns.get(bearerKey);
-            action = cached?.actions?.get(actionId) || null;
+            if (!args.turnId && cached?.turnId) turnId = cached.turnId;
+            action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
           }
         }
         const challengeCacheKey = `${bearerKey}:${turnId}:${opId}`;

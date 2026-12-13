@@ -127,7 +127,7 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
   const raidHeat = Math.min(100, Number(ch.heat));
   if (!ctx.preview && raidHeat > 60 && stash.reduce((a: DomainValue, s: DomainValue) => a + Number(s.qty), 0) > 0) {
     const p = ((raidHeat - 60) / 2000) * Math.max(0, 1 - Number(ch.lab_stealth || 0) * KITCHEN.MODULES.stealth.step);
-    const pWindow = 1 - Math.pow(1 - p, Math.max(1, cappedMin));
+    const pWindow = 1 - Math.pow(1 - p, cappedMin);
     const roll = Math.random();
     if (roll < pWindow) {
       const keep = 0.30 + Math.random() * 0.30;           // stash ×= uniform(0.30, 0.60)

@@ -104,6 +104,7 @@
       const mote = document.createElement('span'); mote.className = 'ux-feel-connection'; mote.setAttribute('aria-hidden', 'true'); mote.style.left = `${start.x}px`; mote.style.top = `${start.y}px`;
       if (start.label) { mote.classList.add('ux-feel-connection-object'); mote.dataset.feelConnectionObject = start.label; if (start.image) { const image = document.createElement('img'); image.src = start.image; image.alt = ''; mote.append(image); } const label = document.createElement('b'); label.textContent = start.label; mote.append(label); }
       (inspect?.open ? inspect : document.body).append(mote);
+      if (typeof mote.animate !== 'function') { mote.remove(); return; }
       const animation = mote.animate([{ transform: 'translate(0,0) scale(1)', opacity: .8 }, { transform: `translate(${destination.left - start.x + 12}px,${destination.top - start.y + 12}px) scale(.4)`, opacity: 0 }], { duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)' }); animation.onfinish = animation.oncancel = () => mote.remove();
     }
     function recordOperation(receipt, before, after, result) {
@@ -119,7 +120,7 @@
       const card = control.closest('[data-fieldwork-case],[data-fieldwork-node],.fieldwork-item,.ux-npc-memory'), rect = control.getBoundingClientRect();
       source = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, label: card?.querySelector('h3,h4')?.textContent.trim().slice(0, 85) || '', image: card?.querySelector('img')?.getAttribute('src') || '', object: card?.dataset.fieldworkCase || card?.dataset.fieldworkNode || '' }; sourceAt = Date.now();
     }, true);
-    document.addEventListener('keydown', event => { if (event.key === 'Escape') { stopSpeech(); arrival?.remove(); arrival = null; } if (['Enter', ' '].includes(event.key) && event.target.matches('button') && preferences.tactile && !reduce() && !quiet()) { event.target.classList.add('ux-feel-pressed'); setTimeout(() => event.target.classList.remove('ux-feel-pressed'), 120); } });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') { stopSpeech(); arrival?.remove(); arrival = null; } if (['Enter', ' '].includes(event.key) && event.target?.matches?.('button') && scope() && preferences.tactile && !reduce() && !quiet()) { event.target.classList.add('ux-feel-pressed'); setTimeout(() => event.target.classList.remove('ux-feel-pressed'), 120); } });
     document.addEventListener('visibilitychange', () => { if (document.hidden) stopSpeech(); });
     document.addEventListener('omerta:fieldwork-before-render', stopSpeech);
     document.addEventListener('omerta:fieldwork-rendered', event => {

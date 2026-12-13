@@ -15,8 +15,9 @@ function safeError(error: DomainValue, _req: DomainValue, reply: DomainValue) {
   if (error instanceof G.GameError) {
     return reply.code(400).send({ error: error.code || 'bad_request', message: error.message || 'Invalid command request.' });
   }
-  if (Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500) {
-    return reply.code(Number(error.statusCode)).send({
+  const status = Number(error?.statusCode);
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    return reply.code(status).send({
       error: typeof error?.code === 'string' && /^[A-Za-z0-9_]+$/.test(error.code) ? error.code : 'bad_request',
       message: error?.message || 'Invalid request.',
     });
@@ -28,6 +29,9 @@ async function buildWorldBoard(pool: DbPool, accountId: DomainValue, readPlayer:
   const sheet = readPlayer
     ? await readPlayer(accountId)
     : await G.readCharacter(pool, accountId, async () => ({}));
+  if (!sheet || typeof sheet !== 'object') {
+    throw new G.GameError('no_character', 'Create a character first.');
+  }
   const character = sheet.character || sheet;
   const gang = character.gang;
   const family = gang && typeof gang === 'object'
@@ -35,7 +39,16 @@ async function buildWorldBoard(pool: DbPool, accountId: DomainValue, readPlayer:
     : gang
       ? { id: character.gangId, name: gang, role: character.gangRole, relations: [] }
       : null;
-  const crew = character.crew && typeof character.crew === 'object' ? character.crew : null;
+  let crew = character.crew && typeof character.crew === 'object' ? character.crew : null;
+  if (!crew && typeof pool?.query === 'function') {
+    const crewRow = (await pool.query(
+      'SELECT c.id, c.name, c.leader_account FROM crew_members m JOIN crews c ON c.id = m.crew_id WHERE m.account_id = $1 LIMIT 1',
+      [accountId],
+    )).rows[0];
+    if (crewRow) {
+      crew = { id: crewRow.id, name: crewRow.name, role: crewRow.leader_account === accountId ? 'leader' : 'member' };
+    }
+  }
   return {
     schemaVersion: 1,
     commandSchemaVersion: 1,
@@ -54,9 +67,24 @@ async function buildWorldBoard(pool: DbPool, accountId: DomainValue, readPlayer:
   };
 }
 
+const FORBIDDEN_WORKSPACE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function hasForbiddenWorkspaceKey(obj: DomainRow): boolean {
+  return Object.hasOwn(obj, '__proto__') || Object.hasOwn(obj, 'constructor') || Object.hasOwn(obj, 'prototype');
+}
+
 function decodeWorkspace(row: DomainValue) {
   let values: DomainRow = {};
-  try { values = JSON.parse(row?.payload || '{}'); } catch { /* ignore corrupt JSON */ }
+  try {
+    const parsed = JSON.parse(row?.payload || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const clean: DomainRow = Object.create(null);
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!FORBIDDEN_WORKSPACE_KEYS.has(k)) clean[k] = v;
+      }
+      values = clean;
+    }
+  } catch { /* ignore corrupt JSON */ }
   return { ok: true, version: 1, revision: Number(row?.revision || 0), values, updatedAt: row?.updated_at || null };
 }
 
@@ -102,13 +130,15 @@ export function register(app: DomainValue, { pool, auth, readPlayer }: DomainVal
   app.put('/v1/ux/workspace', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) || !Number.isSafeInteger(body.revision) || body.revision < 0
-      || !body.changes || typeof body.changes !== 'object' || Array.isArray(body.changes)) {
+      || !body.changes || typeof body.changes !== 'object' || Array.isArray(body.changes)
+      || hasForbiddenWorkspaceKey(body.changes)) {
       return reply.code(400).send({ error: 'workspace_invalid' });
     }
     const row = (await pool.query('SELECT revision, payload, updated_at FROM ux_workspaces WHERE account_id=$1', [req.user.sub])).rows[0];
     const current = decodeWorkspace(row);
     if (current.revision !== body.revision) return reply.code(409).send({ error: 'workspace_conflict', ...current });
-    const payload = JSON.stringify({ ...current.values, ...body.changes });
+    const merged = Object.assign(Object.create(null), current.values, body.changes);
+    const payload = JSON.stringify(merged);
     if (Buffer.byteLength(payload) > 240000) return reply.code(400).send({ error: 'workspace_too_large' });
     const updated = row
       ? await pool.query('UPDATE ux_workspaces SET payload=$2, revision=revision+1, updated_at=now() WHERE account_id=$1 AND revision=$3 RETURNING revision, payload, updated_at', [req.user.sub, payload, body.revision])
