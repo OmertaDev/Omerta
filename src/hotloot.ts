@@ -5,11 +5,15 @@ import { postCityWire } from './citywire.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import {
+  CODEX_MILESTONES,
   HOT_LOOT_CATALOG,
   HOT_LOOT_CONFIG,
+  HOT_LOOT_SETS,
   HOT_LOOT_TIERS,
   ROAD_TO_30_MILESTONES,
   dayOf,
+  hotDropDistrictOf,
+  hotLootArchetypeOf,
   hotLootDropChanceOf,
   hotLootItemOf,
   hotLootSlotsOf,
@@ -46,6 +50,7 @@ export function serializeHotLootRow(row: DomainValue, nowMs = Date.now()) {
     tierName: tier.name,
     color: tier.color,
     kind: row.kind || def?.kind || 'gear',
+    archetype: def ? hotLootArchetypeOf(def) : null,
     crew: Boolean(def?.crew),
     fx: def?.fx || {},
     equipped: Boolean(row.equipped),
@@ -73,6 +78,9 @@ export function aggregateHotLootFx(
     jailMult: 1,
     repMult: 1,
     crateMult: 1,
+    makingsMult: 1,
+    cdBonusMs: 0,
+    activeSet: null as { id: string; name: string; desc: string } | null,
   };
 
   const apply = (fx: Record<string, number>) => {
@@ -86,14 +94,28 @@ export function aggregateHotLootFx(
     if (fx.jailMult && fx.jailMult > 0) out.jailMult *= Number(fx.jailMult);
     if (fx.repMult && fx.repMult > 0) out.repMult *= Number(fx.repMult);
     if (fx.crateMult && fx.crateMult > 0) out.crateMult *= Number(fx.crateMult);
+    if (fx.makingsMult && fx.makingsMult > 0) out.makingsMult *= Number(fx.makingsMult);
+    if (fx.cdBonusMs) out.cdBonusMs += Number(fx.cdBonusMs) || 0;
   };
 
+  const archCounts: Record<string, number> = {};
   for (const row of equippedRows) {
     if (!row?.equipped || row?.consumed) continue;
     const expMs = row.expires_at ? new Date(row.expires_at).getTime() : null;
     if (expMs != null && expMs <= nowMs) continue;
     const def = hotLootItemOf(row.item_id || row.itemId);
     if (def?.fx) apply(def.fx);
+    const arch = def ? hotLootArchetypeOf(def) : null;
+    if (arch) archCounts[arch] = (archCounts[arch] || 0) + 1;
+  }
+
+  for (const [arch, count] of Object.entries(archCounts)) {
+    if (count >= 2 && HOT_LOOT_SETS[arch]) {
+      const setDef = HOT_LOOT_SETS[arch];
+      apply(setDef.fx);
+      out.activeSet = { id: setDef.id, name: setDef.name, desc: setDef.desc };
+      break;
+    }
   }
 
   const burnerUntilMs = tactical?.hotBurnerUntil ? new Date(tactical.hotBurnerUntil).getTime() : 0;
@@ -113,7 +135,9 @@ export function aggregateHotLootFx(
   out.heatMult = Math.max(0.45, Math.min(1.5, out.heatMult));
   out.jailMult = Math.max(0.50, Math.min(1.5, out.jailMult));
   out.repMult = Math.min(1.40, out.repMult);
-  out.crateMult = Math.min(1.75, out.crateMult);
+  out.crateMult = Math.min(1.85, out.crateMult);
+  out.makingsMult = Math.min(1.50, out.makingsMult);
+  out.cdBonusMs = Math.max(-5000, Math.min(0, out.cdBonusMs));
   return out;
 }
 
@@ -192,11 +216,13 @@ export async function rollLoudHotLoot(
     return { drop: null, pity: nextPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: false };
   }
 
+  const hotDrop = hotDropDistrictOf(nowMs);
+  const inHotDropDistrict = ch.loc === hotDrop.districtId;
   const pityReady = prevPity + 1 >= HOT_LOOT_CONFIG.PITY_MAX;
   const overrideP = process.env.HOT_LOOT_DROP_P != null ? Number(process.env.HOT_LOOT_DROP_P) : null;
   const dropP = overrideP != null
     ? Math.max(0, Math.min(1, overrideP))
-    : hotLootDropChanceOf({ heat, crimeStreak, isHuman });
+    : hotLootDropChanceOf({ heat, crimeStreak, isHuman, inHotDropDistrict });
   const roll = Math.random();
   const dropped = pityReady || (dropP > 0 && roll < dropP);
 
@@ -215,19 +241,30 @@ export async function rollLoudHotLoot(
   const minTier = pityReady ? (Number(level) >= 10 ? 'rare' : 'uncommon') : null;
   const tierRoll = process.env.HOT_LOOT_TIER_ROLL != null ? Number(process.env.HOT_LOOT_TIER_ROLL) : Math.random();
   const tierId = rollHotLootTier(level, tierRoll, { isHuman, minTier });
-  const itemDef = pickHotLootItem(tierId, Math.random(), { level });
+  const itemDef = pickHotLootItem(tierId, Math.random(), {
+    level,
+    favoredArchetype: inHotDropDistrict ? hotDrop.archetype : null,
+  });
   const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? 'loud_pity' : 'loud', nowMs });
 
+  let resetPity = 0;
+  try {
+    const headStart = (await client.query(
+      'SELECT 1 FROM account_codex_milestones WHERE account_id=$1 AND count_req=10 LIMIT 1',
+      [ch.account_id],
+    )).rows[0];
+    if (headStart) resetPity = 1;
+  } catch { /* pre-schema fallback */ }
   await client.query(
     `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
-     VALUES ($1, 0)
-     ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=0`,
-    [String(ch.id)],
+     VALUES ($1, $2)
+     ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
+    [String(ch.id), resetPity],
   );
-  if (h.owned?.tactical) h.owned.tactical.hotLootPity = 0;
+  if (h.owned?.tactical) h.owned.tactical.hotLootPity = resetPity;
 
   await h.rngLog(client, ch.id, 'crime:hot_loot', roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
-  await h.track(client, ch.account_id, 'hot_loot_drop', { tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady });
+  await h.track(client, ch.account_id, 'hot_loot_drop', { tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady, inHotDropDistrict });
   if (drop.tier === 'immortal') {
     await logCollect(client, ch.account_id, 'immortals', drop.itemId);
     await notify(client, ch.id, 'hot_loot_immortal', {
@@ -242,14 +279,15 @@ export async function rollLoudHotLoot(
     });
   }
 
-  return { drop, pity: 0, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady };
+  return { drop, pity: resetPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady, inHotDropDistrict };
 }
 
 export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h: ActionContext) {
   const nowMs = Date.now();
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
-  const [itemsRes, tacRes, msRes, colRes] = await Promise.all([
+  const today = dayOf();
+  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes] = await Promise.all([
     client.query(
       `SELECT * FROM character_hot_loot
         WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
@@ -270,7 +308,42 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
       "SELECT item_id FROM collection_log WHERE account_id=$1 AND category='hotloot'",
       [ch.account_id],
     ),
+    client.query(
+      'SELECT count_req FROM account_codex_milestones WHERE account_id=$1',
+      [ch.account_id],
+    ),
+    client.query(
+      "SELECT COUNT(*)::int AS n FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='hot_loot_gift'",
+      [ch.account_id, today],
+    ),
   ]);
+  const gangId = h.owned?.gang?.id || h.owned?.gangId || null;
+  const crewId = h.owned?.crewId || null;
+  let crewMates: { id: string; name: string; level: number }[] = [];
+  if (gangId) {
+    const mRes = await client.query(
+      `SELECT c.id, c.name, c.respect FROM gang_members gm
+         JOIN characters c ON c.id = gm.character_id AND c.alive
+        WHERE gm.gang_id=$1 AND c.id <> $2
+        ORDER BY c.respect DESC LIMIT 25`,
+      [gangId, ch.id],
+    );
+    crewMates = mRes.rows.map((r: DomainValue) => ({ id: r.id, name: r.name, level: levelOf(Number(r.respect || 0)) }));
+  } else if (crewId) {
+    const mRes = await client.query(
+      `SELECT c.id, c.name, c.respect FROM crew_members cm
+         JOIN characters c ON c.account_id = cm.account_id AND c.alive
+        WHERE cm.crew_id=$1 AND c.id <> $2
+        ORDER BY c.respect DESC LIMIT 25`,
+      [crewId, ch.id],
+    );
+    crewMates = mRes.rows.map((r: DomainValue) => ({ id: r.id, name: r.name, level: levelOf(Number(r.respect || 0)) }));
+  }
+  const giftsUsedToday = Number(giftRes.rows[0]?.n || 0);
+  const giftsLeftToday = Math.max(0, HOT_LOOT_CONFIG.GIFT_MAX_DAY - giftsUsedToday);
+  const claimedCodexSet = new Set(codexMsRes.rows.map((r: DomainValue) => Number(r.count_req)));
+  const hotDrop = hotDropDistrictOf(nowMs);
+  const inHotDropDistrict = ch.loc === hotDrop.districtId;
   const tacRow = tacRes.rows[0] || {};
   const claimedSet = new Set(msRes.rows.map((r: DomainValue) => Number(r.level_req)));
   const items = itemsRes.rows.map((r: DomainValue) => serializeHotLootRow(r, nowMs));
@@ -348,6 +421,33 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     return [t.id, { discovered: tierFound.length, unlocked: tierUnlocked.length, total: tierAll.length }];
   }));
 
+  const codexMilestones = CODEX_MILESTONES.map((m) => ({
+    count: m.count,
+    title: m.title,
+    rewardLabel: m.rewardLabel,
+    tier: m.tier,
+    claimed: claimedCodexSet.has(m.count),
+    claimable: discoveredSet.size >= m.count && !claimedCodexSet.has(m.count),
+  }));
+  const codexItems = HOT_LOOT_CATALOG.map((item) => {
+    const tier = hotLootTierOf(item.tier);
+    const discovered = discoveredSet.has(item.id);
+    const minLvl = Number(item.minLvl || 1);
+    return {
+      id: item.id,
+      name: discovered ? item.name : '???',
+      tier: tier.id,
+      tierName: tier.name,
+      color: tier.color,
+      kind: item.kind,
+      archetype: hotLootArchetypeOf(item),
+      minLvl,
+      discovered,
+      unlocked: lvl >= minLvl,
+      desc: discovered ? item.desc : `Undiscovered — Go Loud at Level ${minLvl}+`,
+    };
+  });
+
   return {
     level: lvl,
     slots: { used: equipped.length, max: maxSlots, nextSlotLevel: maxSlots < 2 ? HOT_LOOT_CONFIG.SLOT2_MIN_LVL : null },
@@ -357,8 +457,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
       heat: Number(ch.heat || 0),
       crimeStreak: Number(h.owned?.tactical?.crimeStreak || 0),
       isHuman: !h.acct?.agent_flag,
+      inHotDropDistrict,
     }) * 100),
     activeFx,
+    activeSet: activeFx.activeSet,
+    hotDropDistrict: { ...hotDrop, here: inHotDropDistrict },
     activeBurner: burnerActive ? {
       itemId: tacRow.hot_burner_id,
       name: hotLootItemOf(tacRow.hot_burner_id)?.name || tacRow.hot_burner_id,
@@ -374,6 +477,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     equipped,
     items,
     milestones,
+    codexMilestones,
+    codexItems,
+    crewMates,
+    giftsLeftToday,
+    giftsMaxDay: HOT_LOOT_CONFIG.GIFT_MAX_DAY,
     discovery: {
       discovered: discoveredSet.size,
       unlockedAtLevel: unlockedItems.length,
@@ -621,4 +729,128 @@ export async function awardCrewHeistLoot(client: PoolClientLike, member: DomainV
     }
   }
   return { pityGain, pity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, burner };
+}
+
+export async function claimCodexMilestone(ch: CharacterRecord, countReq: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const targetCount = Number(countReq);
+  const milestone = CODEX_MILESTONES.find((m) => m.count === targetCount);
+  if (!milestone) throw new GameError('bad_milestone', 'Unknown Codex milestone.');
+  const colRes = await client.query(
+    "SELECT COUNT(*)::int AS n FROM collection_log WHERE account_id=$1 AND category='hotloot'",
+    [ch.account_id],
+  );
+  const discovered = Number(colRes.rows[0]?.n || 0);
+  if (discovered < milestone.count) {
+    throw new GameError('codex_locked', `Discover ${milestone.count} Hot Loot items to claim ${milestone.title} (${discovered}/${milestone.count}).`);
+  }
+  const ins = await client.query(
+    `INSERT INTO account_codex_milestones (account_id, count_req)
+     VALUES ($1, $2)
+     ON CONFLICT (account_id, count_req) DO NOTHING
+     RETURNING count_req`,
+    [ch.account_id, milestone.count],
+  );
+  if (!ins.rows.length) throw new GameError('already_claimed', 'You already claimed that Codex milestone.');
+
+  const curLvl = levelOf(Number(ch.respect || 0));
+  const isHuman = !h.acct?.agent_flag;
+  const grantTier = milestone.tier === 'immortal' && !isHuman ? 'epic' : milestone.tier;
+  const granted: DomainValue[] = [];
+  if (milestone.count !== 10) {
+    const mainDef = pickHotLootItem(grantTier, Math.random(), { kind: milestone.kind, level: Math.max(curLvl, 20) });
+    granted.push(await grantHotLootItem(client, ch, mainDef, { source: `codex_${milestone.count}` }));
+    if (grantTier === 'immortal') await logCollect(client, ch.account_id, 'immortals', mainDef.id);
+  }
+  if (milestone.bonusItemId) {
+    const bonusDef = hotLootItemOf(milestone.bonusItemId);
+    if (bonusDef) granted.push(await grantHotLootItem(client, ch, bonusDef, { source: `codex_${milestone.count}` }));
+  }
+  await h.track(client, ch.account_id, 'codex_milestone_claim', { count: milestone.count });
+  return {
+    ok: true,
+    milestone: { count: milestone.count, title: milestone.title, rewardLabel: milestone.rewardLabel },
+    granted,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function giftHotLoot(
+  ch: CharacterRecord,
+  lootId: DomainValue,
+  targetCharacterId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const targetId = String(targetCharacterId || '').trim();
+  if (!targetId || targetId === String(ch.id)) {
+    throw new GameError('bad_target', 'Choose a living family or crew member to pass this piece to.');
+  }
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.equipped) throw new GameError('equipped', 'Unequip Hot Gear before passing it to a crewmate.');
+  if (row.tier === 'immortal') throw new GameError('immortal_bound', 'Immortal Relics are permanently bound to their finder.');
+
+  const gangId = h.owned?.gang?.id || h.owned?.gangId || null;
+  const crewId = h.owned?.crewId || null;
+  if (!gangId && !crewId) {
+    throw new GameError('no_crew', 'Join a Family or Crew to pass Hot Loot to crewmates.');
+  }
+  let targetRow: DomainValue = null;
+  if (gangId) {
+    targetRow = (await client.query(
+      `SELECT c.id, c.account_id, c.name FROM gang_members gm
+         JOIN characters c ON c.id = gm.character_id AND c.alive
+        WHERE gm.gang_id=$1 AND c.id=$2 LIMIT 1`,
+      [gangId, targetId],
+    )).rows[0];
+  }
+  if (!targetRow && crewId) {
+    targetRow = (await client.query(
+      `SELECT c.id, c.account_id, c.name FROM crew_members cm
+         JOIN characters c ON c.account_id = cm.account_id AND c.alive
+        WHERE cm.crew_id=$1 AND c.id=$2 LIMIT 1`,
+      [crewId, targetId],
+    )).rows[0];
+  }
+  if (!targetRow) {
+    throw new GameError('not_crewmate', 'That player is not a living member of your Family or Crew.');
+  }
+
+  const today = dayOf();
+  let slotClaimed = false;
+  for (let slot = 1; slot <= HOT_LOOT_CONFIG.GIFT_MAX_DAY; slot++) {
+    if (await takeAccountDailyClaim(client, ch.account_id, today, 'hot_loot_gift', `slot_${slot}`)) {
+      slotClaimed = true;
+      break;
+    }
+  }
+  if (!slotClaimed) {
+    throw new GameError('gift_limit', `You can pass at most ${HOT_LOOT_CONFIG.GIFT_MAX_DAY} Hot Loot pieces per day.`);
+  }
+
+  await client.query(
+    `UPDATE character_hot_loot SET character_id=$2, account_id=$3, equipped=false, source='crew_gift' WHERE id=$1`,
+    [row.id, targetRow.id, targetRow.account_id],
+  );
+  const def = hotLootItemOf(row.item_id);
+  try { await logCollect(client, targetRow.account_id, 'hotloot', row.item_id); } catch { /* non-blocking */ }
+  await notify(client, targetRow.id, 'hot_loot_gift', {
+    from: ch.name,
+    itemId: row.item_id,
+    name: def?.name || row.item_id,
+    tier: row.tier,
+  });
+  await h.track(client, ch.account_id, 'hot_loot_gift', { tier: row.tier, itemId: row.item_id, to: targetRow.id });
+  return {
+    ok: true,
+    giftedId: row.id,
+    to: { id: targetRow.id, name: targetRow.name },
+    item: def?.name || row.item_id,
+    board: await getHotLootBoard(ch, client, h),
+  };
 }

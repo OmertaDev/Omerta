@@ -5686,6 +5686,13 @@ CREATE TABLE IF NOT EXISTS character_road_milestones (
   PRIMARY KEY (character_id, level_req)
 );
 
+CREATE TABLE IF NOT EXISTS account_codex_milestones (
+  account_id TEXT NOT NULL,
+  count_req INT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, count_req)
+);
+
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_loot_pity INT NOT NULL DEFAULT 0;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_id TEXT;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_until TIMESTAMPTZ;

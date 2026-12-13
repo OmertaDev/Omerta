@@ -26,7 +26,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
-         HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, hotLootSlotsOf } from './rules.ts';
+         HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, hotDropDistrictOf, hotLootSlotsOf } from './rules.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { accrue } from './accrual.ts';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.ts';
@@ -1825,6 +1825,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
           pityMax: HOT_LOOT_CONFIG.PITY_MAX,
           equipped: (owned.hotLootEquipped || []).map((r: DomainValue) => serializeHotLootRow(r, now)),
           activeFx: owned.hotLootFx || null,
+          activeSet: owned.hotLootFx?.activeSet || null,
+          hotDropDistrict: (() => { const hd = hotDropDistrictOf(now); return { ...hd, here: ch.loc === hd.districtId }; })(),
           claimableMilestones: ROAD_TO_30_MILESTONES
             .filter((m) => lvl >= m.level && !(owned.roadMilestonesClaimed instanceof Set && owned.roadMilestonesClaimed.has(m.level)))
             .map((m) => ({ level: m.level, title: m.title, rewardLabel: m.rewardLabel })),
@@ -1958,7 +1960,11 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   }, nowMs);
   const isHuman = !h?.acct?.agent_flag;
   const prevStreetActionAt = ch.street_action_at;
-  const effectiveCdMs = effectiveStreetCooldownMs(lvl, !isHuman, boostState?.cdMult || 1);
+  const hotLootCdBonusMs = Number(h.owned?.hotLootFx?.cdBonusMs || 0);
+  const effectiveCdMs = Math.max(
+    FIRST_SESSION_GRACE.STREET_CD_FLOOR_MS,
+    effectiveStreetCooldownMs(lvl, !isHuman, boostState?.cdMult || 1) + hotLootCdBonusMs,
+  );
   await consumeStreetActionCooldown(ch, client, effectiveCdMs);
   await client.query('UPDATE characters SET crime_puzzle_revision=crime_puzzle_revision+1 WHERE id=$1', [ch.id]);
   const ap = (typeof approach === 'string' && Object.hasOwn(M3.CRIME_APPROACHES, approach))
@@ -2158,7 +2164,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         starterDrop = { item: FIRST_SESSION_GRACE.FIRST_CRIME_GUARANTEE_ITEM, name: 'Hip Flask', crates };
       }
       let makingsDrop: DomainValue = null;
-      if (Math.random() < 0.15 * ap.makingsMult) {
+      if (Math.random() < 0.15 * ap.makingsMult * Number(hotLootFx.makingsMult || 1)) {
         const unlocked = DRUGS.filter((d: DomainValue) => tradeRankIdx(Number(ch.trade_rep || 0)) >= d.unlock);
         if (unlocked.length) {
           const d = unlocked[Math.floor(Math.random() * unlocked.length)];
