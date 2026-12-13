@@ -1,7 +1,7 @@
 import type { DbPool, DomainRow, DomainValue } from './types.ts';
 // ── src/cards.js — THE BROADCAST: the organic-growth surface on top of §7.13 referrals ──
 import { readFileSync } from 'node:fs';
-import { levelOf, hitmanRankOf, SOCIAL_X_HANDLE , PROVENANCE } from './rules.ts';
+import { levelOf, hitmanRankOf, SOCIAL_X_HANDLE, PROVENANCE, hotLootItemOf } from './rules.ts';
 
 const GOLD = '#c9a24b', DIM = '#8f7433', TEAL = '#4fd6c2', BLOOD = '#9b2f2f', INK = '#e8e2d4', BG = '#0c0d11';
 export const esc = (s: DomainValue) => String(s == null ? '' : s).replace(/[<>&"']/g, (c: DomainValue) => (({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' } as DomainValue)[c]));
@@ -25,6 +25,20 @@ export async function publicDossier(pool: DbPool, name: DomainValue) {
   let bounty = 0;
   try { bounty = Number((await pool.query(
     `SELECT COALESCE(SUM(amount),0) AS s FROM bounty_contributors WHERE target_character=$1 AND kind='kill'`, [row.id])).rows[0].s) || 0; } catch { /* pre-schema */ }
+  let immortals: { itemId: string; name: string; equipped: boolean }[] = [];
+  try {
+    const immRows = (await pool.query(
+      `SELECT item_id, equipped FROM character_hot_loot
+        WHERE character_id=$1 AND tier='immortal' AND NOT consumed
+        ORDER BY equipped DESC, obtained_at ASC`,
+      [row.id],
+    )).rows;
+    immortals = immRows.map((r: DomainValue) => ({
+      itemId: r.item_id,
+      name: hotLootItemOf(r.item_id)?.name || r.item_id,
+      equipped: Boolean(r.equipped),
+    }));
+  } catch { /* pre-schema */ }
   const wanted = row.wanted_until && new Date(row.wanted_until) > new Date();
   return {
     found: true, id: row.id, name: row.name, level: levelOf(Number(row.respect) || 0), alive: !!row.alive,
@@ -37,6 +51,7 @@ export async function publicDossier(pool: DbPool, name: DomainValue) {
     bio: row.bio || null,   // IDENTITY — the free "about me" blurb (status text; the profile funnel)
     generation: (Number(row.deaths) || 0) + 1,
     provenance: row.provenance_pick != null ? (PROVENANCE.WARDS[Number(row.provenance_pick)]?.name || null) : null,
+    immortals,
   };
 }
 
@@ -233,6 +248,7 @@ ${d.found ? `<div class="dossier">
   ${d.crew ? `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">${esc(d.crew)}</div><div class="share-stat__label">Crew</div></div>` : ''}
   ${d.dynasty ? `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">${esc(d.dynasty)}</div><div class="share-stat__label">Dynasty · Gen ${d.generation}</div></div>` : (d.generation > 1 ? `<div class="share-stat"><div class="share-stat__value">Gen ${d.generation}</div><div class="share-stat__label">Bloodline</div></div>` : '')}
   ${d.wanted ? '<div class="share-stat share-stat--warning"><div class="share-stat__value share-stat__value--compact">WANTED</div><div class="share-stat__label">Standing</div></div>' : (d.welsher ? '<div class="share-stat share-stat--warning"><div class="share-stat__value share-stat__value--compact">WELSHER</div><div class="share-stat__label">Standing</div></div>' : '')}
+  ${Array.isArray(d.immortals) && d.immortals.length ? `<div class="share-stat"><div class="share-stat__value share-stat__value--compact" style="color:#f59e0b">★ ${d.immortals.map((i: DomainValue) => esc(i.name)).join(' · ')}</div><div class="share-stat__label">Immortal Relics</div></div>` : ''}
 </div>` : ''}
 ${d.found && d.bio ? `<p class="share-copy share-copy--bio">“${esc(d.bio)}”</p>` : ''}
 <a class="share-cta" href="${esc(enter)}">ENTER THE CITY →</a>

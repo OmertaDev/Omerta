@@ -13,7 +13,7 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, dailyLiveFor, flashpointOf, levelOf, pathFx, usd } from './rules.ts';
+import { CONSTANTS, ROAD_TO_30_MILESTONES, dailyLiveFor, flashpointOf, hotLootItemOf, levelOf, pathFx, usd } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 
@@ -255,6 +255,33 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       cta: ch.loc === fp.districtId ? 'Work Flashpoint' : `Travel to ${fp.districtName}`,
       tab: 'streets',
       ...(ch.loc !== fp.districtId ? { actionMethod: 'POST', actionPath: `/v1/travel/${fp.districtId}`, actionBody: {} } : {}),
+    });
+  }
+  const equippedHot = Array.isArray(h?.owned?.hotLootEquipped) ? h.owned.hotLootEquipped : [];
+  const expiringHot = equippedHot.find((g: DomainValue) => {
+    if (!g?.expires_at) return false;
+    const def = hotLootItemOf(g.item_id);
+    if (!def || !['rare', 'epic'].includes(def.tier)) return false;
+    const leftMs = new Date(g.expires_at).getTime() - nowMs;
+    return leftMs > 0 && leftMs <= 4 * 3600 * 1000;
+  });
+  if (expiringHot) {
+    const def = hotLootItemOf(expiringHot.item_id);
+    const leftMin = Math.max(1, Math.ceil((new Date(expiringHot.expires_at).getTime() - nowMs) / 60000));
+    alerts.push({
+      id: 'hot_gear_expiring', severity: 'warn', icon: '⏳',
+      label: `${def?.name || 'Hot Gear'} cools off in ${leftMin >= 60 ? `${Math.ceil(leftMin / 60)}h` : `${leftMin}m`} — burn your nerve while it's hot`,
+      cta: 'Hit the Streets', tab: 'streets',
+    });
+  }
+  const claimedRoad = h?.owned?.roadMilestonesClaimed instanceof Set ? h.owned.roadMilestonesClaimed : new Set();
+  const readyRoad = ROAD_TO_30_MILESTONES.find((m) => lvl >= m.level && !claimedRoad.has(m.level));
+  if (readyRoad) {
+    alerts.push({
+      id: 'road_milestone_ready', severity: 'ready', icon: '🎁',
+      label: `Road to 30: L${readyRoad.level} ${readyRoad.title} ready (${readyRoad.rewardLabel})`,
+      cta: `Claim L${readyRoad.level}`, tab: 'streets',
+      actionMethod: 'POST', actionPath: `/v1/hot-loot/milestones/${readyRoad.level}/claim`, actionBody: {},
     });
   }
 

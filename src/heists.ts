@@ -11,6 +11,7 @@ import { hasActivePrecisionLockTool } from './syndicate.ts';
 import { wearItemDurability } from './items.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.ts';
+import { awardCrewHeistLoot } from './hotloot.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -663,6 +664,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     const reason = biz ? 'heist:inside' : 'heist:crew';
     const rep = biz && pot === 0 ? 0 : job.rep;
     const hot = row.fenced && !biz;
+    let crewLootAward: DomainValue = null;
     for (const m of crewRows) {
       if (hiredIds.has(m.id)) continue;
       const [nextHeist, keepSolo] = stampCrewClock(m);
@@ -691,6 +693,14 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       await ensureWeeklyBulletinSnapshot(client, m.account_id, 'heists_pulled');
       await client.query('UPDATE account_persistent SET heists_pulled = heists_pulled + 1 WHERE account_id=$1', [m.account_id]);
       await bumpMastery(client, m.id === ch.id ? h : null, m, 'scores', 'heist');
+      try {
+        const hlAward = await awardCrewHeistLoot(client, m);
+        if (m.id === ch.id) {
+          crewLootAward = hlAward;
+        } else if (hlAward.burner) {
+          await h.notify(client, m.id, 'heist_crew_burner', { job: job.name, burner: hlAward.burner.name, pityGain: hlAward.pityGain });
+        }
+      } catch { /* crew heist hot loot bonus is non-blocking */ }
     }
     let stakeRebate = 0;
     if (crewPactSynergy && job.stake > 0) {
@@ -706,7 +716,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     }
     await h.track(client, ch.account_id, 'heist_score', { job: job.id, pot, crew: crewRows.length, hot, deputyTrigger });
     bus.emit('streets', { type: 'heist_score', job: job.name, pot, crew: crewRows.length });
-    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep, breakdown, ...(deputyTrigger ? { deputyTriggered: true } : {}), ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}) };
+    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep: job.rep, breakdown, ...(deputyTrigger ? { deputyTriggered: true } : {}), ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}), ...(crewLootAward ? { hotLootBonus: crewLootAward } : {}) };
   }
 
   const jailTo = new Date(Date.now() + job.jailS * 1000);

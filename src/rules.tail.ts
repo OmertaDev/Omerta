@@ -2373,6 +2373,7 @@ export const collectionCatalog: DomainValue = () => ({
   runs:      { name: 'The Limited Runs',   items: LIMITED_RUNS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // scarcity §2 — N of each, ever
   bespoke:   { name: 'The Bespoke',        items: SHIPMENT.COMMISSIONS.map((c: DomainValue) => ({ id: c.id, name: c.name })) }, // scarcity §3 — commissioned from the shipment
   secrets:   { name: 'City Secrets',       items: SECRET_COMBOS.map((s: DomainValue) => ({ id: s.id, name: s.title })) }, // E2 — planted hidden combos (status only, zero cash)
+  immortals: { name: 'Immortal Relics',    items: HOT_LOOT_CATALOG.filter((i: DomainValue) => i.tier === 'immortal').map((i: DomainValue) => ({ id: i.id, name: i.name })) },
 })
 
 // ═══ THE FIRSTS (omerta-scarcity-design.md §1) — the one trophy that can only ever be won once.

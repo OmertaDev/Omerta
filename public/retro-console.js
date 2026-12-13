@@ -480,7 +480,7 @@
         panel.className = 'retro-street-wire';
         panel.setAttribute('aria-labelledby', 'retro-street-wire-title');
         panel.innerHTML = '<div class="retro-street-live"><div><p>THE STREETS / JOB DESK</p><h2 id="retro-street-wire-title">Street Wire</h2></div>'
-          + '<dl><div><dt>Nerve</dt><dd data-retro-street-nerve></dd></div><div><dt>Heat</dt><dd data-retro-street-heat></dd></div></dl></div>';
+          + '<dl><div><dt>Nerve</dt><dd data-retro-street-nerve></dd></div><div><dt>Heat</dt><dd data-retro-street-heat></dd></div><div><dt>Tip-Off</dt><dd data-retro-street-pity></dd></div></dl></div>';
         const controls = document.createElement('nav');
         controls.setAttribute('aria-label', 'Street boards');
         for (const [label, id] of [['Street Jobs', null], ['Daily Work', 'streets-daily'], ['Training', 'streets-train'], ['Freight', 'streets-goods']]) {
@@ -505,6 +505,19 @@
           });
           controls.append(key);
         }
+        if (tab.querySelector('#st-hotloot-toggle')) {
+          const hlBtn = document.createElement('button');
+          hlBtn.type = 'button';
+          hlBtn.textContent = 'Hot Loot';
+          hlBtn.addEventListener('click', () => {
+            const btn = tab.querySelector('#st-hotloot-toggle');
+            if (!btn) return;
+            rememberFocus(tab, btn);
+            btn.focus({ preventScroll: true });
+            btn.closest('#hot-loot-strip')?.scrollIntoView({ block: 'center' });
+          });
+          controls.append(hlBtn);
+        }
         if (tab.querySelector('#bank-amt')) {
           const bank = document.createElement('button');
           bank.type = 'button';
@@ -523,6 +536,11 @@
       }
       const value = number => Number.isFinite(number) ? String(number) : '—';
       panel.querySelector('[data-retro-street-nerve]').textContent = value(me.nerve) + ' / ' + value(me.maxNerve);
+      const pityEl = panel.querySelector('[data-retro-street-pity]');
+      if (pityEl) {
+        const hl = me.hotLoot;
+        pityEl.textContent = hl ? `${value(hl.pity)}/${value(hl.pityMax)} · ${value(hl.slotsUsed)}/${value(hl.slotsMax)} hot` : '—';
+      }
       panel.querySelector('[data-retro-street-heat]').textContent = value(me.heat);
     }
 

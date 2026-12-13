@@ -7,9 +7,11 @@ process.env.RATE_LIMIT = 'off';
 process.env.CLUE_DROP_P = '0';
 process.env.FAT_ENVELOPE_P = '0';
 process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
+process.env.MOD_KEY = 'hot-loot-mod-key';
 
 const { buildServer } = await import('./server-fixture.js');
-const { HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, hotLootDropChanceOf, rollHotLootTier } = await import('../src/rules.ts');
+const { HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, collectionCatalog, hotLootDropChanceOf, rollHotLootTier } = await import('../src/rules.ts');
+const { awardCrewHeistLoot } = await import('../src/hotloot.ts');
 const { runLedgerInvariants } = await import('../src/invariants.ts');
 const { __setDeliver } = await import('../src/citywire.ts');
 
@@ -214,7 +216,64 @@ try {
   assert(afterTaper.nerve >= Math.floor(afterTaper.maxNerve * 0.75) - 1,
     `L16-20 taper refills nerve to >=75% (got ${afterTaper.nerve}/${afterTaper.maxNerve})`);
 
-  // ── 7. LEDGER INVARIANTS (ZERO DRIFT) ──
+  // ── 7. IMMORTAL COLLECTION + PUBLIC PROFILE (/v1/u/:name) + COACH + DAY ALERTS + FUNNEL + CREW HEIST SYNERGY ──
+  assert(collectionCatalog().immortals?.items?.length >= 3, 'collectionCatalog exposes Immortal Relics category');
+  const pubDossier = await call('GET', `/v1/u/${encodeURIComponent(p.name)}`);
+  assert.equal(pubDossier.code, 200);
+  assert(Array.isArray(pubDossier.body.immortals) && pubDossier.body.immortals.length >= 1,
+    'Public dossier (/v1/u/:name) exposes owned Immortal Relics');
+
+  // Expiring Rare Hot Gear (<4h) + claimable Road to 30 milestone trigger GET /v1/day alerts
+  const expRareId = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed, expires_at)
+     VALUES ($1, $2, $3, 'hl_nickel38', 'rare', 'gear', true, false, now() + interval '2 hours')`,
+    [expRareId, p.id, p.accountId],
+  );
+  const dayRes = await call('GET', '/v1/day', { token: p.token });
+  assert.equal(dayRes.code, 200);
+  const dayAlertIds = (dayRes.body.alerts || []).map((a) => a.id);
+  assert(dayAlertIds.includes('hot_gear_expiring'), `hot_gear_expiring alert fires <4h (got ${dayAlertIds})`);
+  assert(dayAlertIds.includes('road_milestone_ready'), `road_milestone_ready alert fires for unclaimed L10+ (got ${dayAlertIds})`);
+
+  // Coach surfaces Tip-Off near full when at PITY_MAX - 1
+  await pool.query('UPDATE character_tactical_state SET hot_loot_pity=$2 WHERE actor_id=$1', [p.id, HOT_LOOT_CONFIG.PITY_MAX - 1]);
+  const coachMe = await meOf(p.token);
+  const coachLabels = (coachMe.coachPlan || []).map((r) => r.label);
+  assert(coachLabels.some((l) => l.includes('Claim Road to 30') || l.includes('Tip-Off') || l.includes('Hot')),
+    `Coach surfaces Hot Loot / Road to 30 guidance (got ${JSON.stringify(coachLabels)})`);
+
+  // Crew Heist loot synergy: +2 Tip-Off pity + 1x/day Crew Round of Rye burner
+  const client = await pool.connect();
+  try {
+    await pool.query('UPDATE character_tactical_state SET hot_loot_pity=1 WHERE actor_id=$1', [mate.id]);
+    const h1 = await awardCrewHeistLoot(client, { id: mate.id, account_id: mate.accountId });
+    assert.equal(h1.pityGain, 2);
+    assert.equal(h1.pity, 3, 'Crew heist adds +2 Tip-Off pity');
+    assert.equal(h1.burner?.itemId, 'hl_crewrye', 'First crew heist of day grants Crew Round of Rye');
+    const h2 = await awardCrewHeistLoot(client, { id: mate.id, account_id: mate.accountId });
+    assert.equal(h2.pity, 5, 'Second crew heist still adds +2 Tip-Off pity');
+    assert.equal(h2.burner, null, 'Crew burner bonus is once per account per day');
+  } finally {
+    client.release();
+  }
+
+  // Mod retention funnel exposes L10-L30 bands + Hot Loot telemetry + approach split
+  const funnelRes = await app.inject({
+    method: 'GET',
+    url: '/v1/mod/funnel',
+    headers: { 'x-mod-key': process.env.MOD_KEY },
+  });
+  assert.equal(funnelRes.statusCode, 200);
+  const funnel = funnelRes.json();
+  assert(funnel.levels.lvl_10_14 !== undefined && funnel.levels.lvl_30_plus !== undefined, 'Funnel exposes granular L10-L30 bands');
+  assert(funnel.hotLoot.drops >= 2, `Funnel tracks hot_loot_drop telemetry (got ${funnel.hotLoot.drops})`);
+  assert(funnel.hotLoot.equips >= 1, `Funnel tracks hot_loot_equip telemetry (got ${funnel.hotLoot.equips})`);
+  assert(funnel.hotLoot.crewBurnerActivations >= 1, 'Funnel tracks crew burner activations');
+  assert(funnel.hotLoot.milestoneClaims >= 1, 'Funnel tracks Road to 30 milestone claims');
+  assert(funnel.hotLoot.approachSplit.loud >= 3, 'Funnel tracks crime approach split');
+
+  // ── 8. LEDGER INVARIANTS (ZERO DRIFT) ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   for (const c of inv.checks) {
     assert.equal(Number(c.drift), 0, `ledger invariant ${c.name} drift must be 0 (got ${c.drift})`);
