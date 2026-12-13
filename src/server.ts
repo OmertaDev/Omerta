@@ -385,20 +385,21 @@ export async function buildServer() {
     try { return readFileSync(join(clientPublicDir, asset.slice(1))); } catch { return null; } // optional interface assets may be absent
   });
   const gamePage = servePage(clientShell.html, privateHeaders, '/');
-  const serveClientScript = (source: DomainValue, revision: DomainValue) => {
+  const serveClientAsset = (source: DomainValue, revision: DomainValue, contentType = 'application/javascript; charset=utf-8') => {
     const raw = Buffer.from(source), gz = zlib.gzipSync(raw, { level: 9 });
     const etag = '"' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) + '"';
     return async (req: DomainValue, reply: DomainValue) => {
       reply.header('Cache-Control', 'no-store').header('Vary', 'Accept-Encoding');
       if (req.query.v !== revision) return reply.code(409).header('Cache-Control', 'no-store').send({ error: 'client_version_changed' });
-      reply.type('application/javascript; charset=utf-8').header('etag', etag);
+      reply.type(contentType).header('etag', etag);
       if (req.headers['if-none-match'] === etag) return reply.code(304).send();
       return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
         ? reply.header('content-encoding', 'gzip').send(gz) : reply.send(raw);
     };
   };
-  app.get('/game-runtime.js', serveClientScript(clientShell.runtime, clientShell.revision));
-  app.get('/landing-loader.js', serveClientScript(clientShell.loader, clientShell.loaderRevision));
+  app.get('/game-runtime.js', serveClientAsset(clientShell.runtime, clientShell.revision));
+  app.get('/game-styles.css', serveClientAsset(clientShell.gameStyles, clientShell.revision, 'text/css; charset=utf-8'));
+  app.get('/landing-loader.js', serveClientAsset(clientShell.loader, clientShell.loaderRevision));
   app.get('/site-entry.json', async (_req: DomainValue, reply: DomainValue) => reply.header('Cache-Control', 'no-store').send({ xOAuth: A.xOAuthConfigured() }));
   const notFoundHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', '404.html'), 'utf8');
   app.setNotFoundHandler(async (req: DomainValue, reply: DomainValue) => {
@@ -3303,7 +3304,10 @@ export async function buildServer() {
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });
   app.get('/v1/arena', async () => arenaBoard(pool, { baseUrl }));
-  app.get('/v1/blotter', async (req: DomainValue) => cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit }));
+  app.get('/v1/blotter', async (req: DomainValue, reply: DomainValue) => {
+    reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    return cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit });
+  });
   let activeBlotterSse = 0;
   const BLOTTER_SSE_MAX = 150;
   const BLOTTER_SSE_MAX_PER_IP = 3;
@@ -4163,7 +4167,8 @@ export async function buildServer() {
   app.get('/v1/seasons', async () => Season.seasonBoard(pool));
   app.get('/v1/season/recap', { preHandler: auth }, async (req: DomainValue) => Season.seasonRecaps(pool, req.user.sub));
 
-  app.get('/v1/city', async () => {
+  app.get('/v1/city', async (_req: DomainValue, reply: DomainValue) => {
+    reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     const day = dayOf(), block = priceBlock(), hr = cityHourOf();
     return {
       day, event: cityEventOf(day), lawEvent: cityLawEventOf(day),
