@@ -8,8 +8,10 @@ import {
   CODEX_MILESTONES,
   HOT_LOOT_CATALOG,
   HOT_LOOT_CONFIG,
+  HOT_LOOT_MARKET,
   HOT_LOOT_SETS,
   HOT_LOOT_TIERS,
+  HOT_LOOT_UPGRADE,
   ROAD_TO_30_MILESTONES,
   dayOf,
   hotDropDistrictOf,
@@ -18,11 +20,13 @@ import {
   hotLootItemOf,
   hotLootSlotsOf,
   hotLootTierOf,
+  hotLootUpgradeCostOf,
   ladderFx,
   levelOf,
   nerveCapOf,
   pickHotLootItem,
   rollHotLootTier,
+  scaleHotLootFx,
 } from './rules.ts';
 
 function parseFx(raw: DomainValue): Record<string, number> {
@@ -41,6 +45,10 @@ export function serializeHotLootRow(row: DomainValue, nowMs = Date.now()) {
   const tier = hotLootTierOf(row.tier || def?.tier || 'common');
   const expMs = row.expires_at ? new Date(row.expires_at).getTime() : null;
   const remainingSeconds = expMs != null ? Math.max(0, Math.ceil((expMs - nowMs) / 1000)) : null;
+  const kind = row.kind || def?.kind || 'gear';
+  const upgradeLevel = Math.max(0, Math.min(HOT_LOOT_UPGRADE.MAX_LEVEL, Number(row.upgrade_level || 0)));
+  const baseFx = def?.fx || {};
+  const fx = kind === 'gear' ? scaleHotLootFx(baseFx, upgradeLevel) : baseFx;
   return {
     id: row.id,
     itemId: row.item_id,
@@ -49,12 +57,20 @@ export function serializeHotLootRow(row: DomainValue, nowMs = Date.now()) {
     tier: tier.id,
     tierName: tier.name,
     color: tier.color,
-    kind: row.kind || def?.kind || 'gear',
+    kind,
+    category: def?.category || 'heirloom',
     archetype: def ? hotLootArchetypeOf(def) : null,
     crew: Boolean(def?.crew),
-    fx: def?.fx || {},
+    fx,
+    baseFx,
+    upgradeLevel,
+    maxUpgradeLevel: HOT_LOOT_UPGRADE.MAX_LEVEL,
+    upgradeCost: kind === 'gear' && upgradeLevel < HOT_LOOT_UPGRADE.MAX_LEVEL
+      ? hotLootUpgradeCostOf(tier.id, upgradeLevel)
+      : null,
     equipped: Boolean(row.equipped),
-    permanent: expMs == null && (row.kind || def?.kind) === 'gear',
+    listed: Boolean(row.listed),
+    permanent: expMs == null && kind === 'gear',
     obtainedAt: row.obtained_at ? new Date(row.obtained_at).toISOString() : null,
     expiresAt: expMs != null ? new Date(expMs).toISOString() : null,
     remainingSeconds,
@@ -100,11 +116,12 @@ export function aggregateHotLootFx(
 
   const archCounts: Record<string, number> = {};
   for (const row of equippedRows) {
-    if (!row?.equipped || row?.consumed) continue;
+    if (!row?.equipped || row?.consumed || row?.listed) continue;
     const expMs = row.expires_at ? new Date(row.expires_at).getTime() : null;
     if (expMs != null && expMs <= nowMs) continue;
     const def = hotLootItemOf(row.item_id || row.itemId);
-    if (def?.fx) apply(def.fx);
+    const upgLvl = Math.max(0, Number(row.upgrade_level ?? row.upgradeLevel ?? 0));
+    if (def?.fx) apply(scaleHotLootFx(def.fx, upgLvl));
     const arch = def ? hotLootArchetypeOf(def) : null;
     if (arch) archCounts[arch] = (archCounts[arch] || 0) + 1;
   }
@@ -174,7 +191,7 @@ export async function grantHotLootItem(
       `DELETE FROM character_hot_loot
         WHERE id IN (
           SELECT id FROM character_hot_loot
-           WHERE character_id=$1 AND id <> $3 AND NOT consumed AND NOT equipped AND tier <> 'immortal'
+           WHERE character_id=$1 AND id <> $3 AND NOT consumed AND NOT equipped AND NOT COALESCE(listed, false) AND tier <> 'immortal'
              AND (expires_at IS NULL OR expires_at > now())
            ORDER BY obtained_at ASC
            LIMIT $2
@@ -287,7 +304,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
   const today = dayOf();
-  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes] = await Promise.all([
+  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes] = await Promise.all([
     client.query(
       `SELECT * FROM character_hot_loot
         WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
@@ -316,7 +333,14 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
       "SELECT COUNT(*)::int AS n FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='hot_loot_gift'",
       [ch.account_id, today],
     ),
+    client.query(
+      "SELECT id, loot_id, price_cash FROM hot_loot_listings WHERE seller_character_id=$1 AND status='open'",
+      [ch.id],
+    ),
   ]);
+  const myListingByLootId = new Map<string, { id: string; priceCash: number }>(
+    myListRes.rows.map((r: DomainValue) => [String(r.loot_id), { id: String(r.id), priceCash: Number(r.price_cash) }]),
+  );
   const gangId = h.owned?.gang?.id || h.owned?.gangId || null;
   const crewId = h.owned?.crewId || null;
   let crewMates: { id: string; name: string; level: number }[] = [];
@@ -346,7 +370,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const inHotDropDistrict = ch.loc === hotDrop.districtId;
   const tacRow = tacRes.rows[0] || {};
   const claimedSet = new Set(msRes.rows.map((r: DomainValue) => Number(r.level_req)));
-  const items = itemsRes.rows.map((r: DomainValue) => serializeHotLootRow(r, nowMs));
+  const items = itemsRes.rows.map((r: DomainValue) => {
+    const ser = serializeHotLootRow(r, nowMs);
+    const l = myListingByLootId.get(String(r.id));
+    return l ? { ...ser, listingId: l.id, listedPriceCash: l.priceCash } : { ...ser, listingId: null, listedPriceCash: null };
+  });
   const equipped = items.filter((i: DomainValue) => i.equipped);
   const tacticalView = {
     hotBurnerId: tacRow.hot_burner_id || null,
@@ -360,17 +388,18 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const activeFx = aggregateHotLootFx(itemsRes.rows, tacticalView, nowMs);
   if (h?.owned) {
     h.owned.hotLootEquipped = itemsRes.rows
-      .filter((r: DomainValue) => Boolean(r.equipped))
+      .filter((r: DomainValue) => Boolean(r.equipped) && !r.listed)
       .map((r: DomainValue) => ({
         id: r.id,
         item_id: r.item_id,
         equipped: true,
+        upgrade_level: Number(r.upgrade_level || 0),
         consumed: false,
         expires_at: r.expires_at,
       }));
     const unequippedCounts: Record<string, number> = {};
     for (const r of itemsRes.rows) {
-      if (!r.equipped && r.kind) {
+      if (!r.equipped && !r.listed && r.kind) {
         unequippedCounts[r.kind] = (unequippedCounts[r.kind] || 0) + 1;
       }
     }
@@ -440,6 +469,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
       tierName: tier.name,
       color: tier.color,
       kind: item.kind,
+      category: item.category || 'heirloom',
       archetype: hotLootArchetypeOf(item),
       minLvl,
       discovered,
@@ -511,6 +541,7 @@ export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, cli
     [String(lootId || ''), ch.id],
   )).rows[0];
   if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.listed) throw new GameError('listed', 'Cancel your marketplace listing before equipping this piece.');
   if (row.kind !== 'gear') throw new GameError('not_gear', 'Burners cannot be equipped — activate them instead.');
   if (row.equipped) return { ok: true, already: true, board: await getHotLootBoard(ch, client, h) };
 
@@ -557,6 +588,7 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
     [String(lootId || ''), ch.id],
   )).rows[0];
   if (!row) throw new GameError('not_found', 'That burner is missing or already spent.');
+  if (row.listed) throw new GameError('listed', 'Cancel your marketplace listing before activating this burner.');
   if (row.kind !== 'burner') throw new GameError('not_burner', 'Equip Hot Gear instead of activating it.');
   const def = hotLootItemOf(row.item_id);
   if (!def) throw new GameError('not_found', 'Unknown burner item.');
@@ -650,6 +682,7 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
     [String(lootId || ''), ch.id],
   )).rows[0];
   if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or already gone.');
+  if (row.listed) throw new GameError('listed', 'Cancel your marketplace listing before salvaging this piece.');
   if (row.tier === 'immortal') throw new GameError('immortal_permanent', 'Immortal pieces cannot be salvaged.');
 
   const tier = hotLootTierOf(row.tier);
@@ -792,6 +825,7 @@ export async function giftHotLoot(
     [String(lootId || ''), ch.id],
   )).rows[0];
   if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.listed) throw new GameError('listed', 'Cancel your marketplace listing before passing this piece.');
   if (row.equipped) throw new GameError('equipped', 'Unequip Hot Gear before passing it to a crewmate.');
   if (row.tier === 'immortal') throw new GameError('immortal_bound', 'Immortal Relics are permanently bound to their finder.');
 
@@ -851,6 +885,404 @@ export async function giftHotLoot(
     giftedId: row.id,
     to: { id: targetRow.id, name: targetRow.name },
     item: def?.name || row.item_id,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+const TIER_RANK: Record<string, number> = { common: 1, uncommon: 2, rare: 3, epic: 4, immortal: 5 };
+
+export async function upgradeHotLoot(
+  ch: CharacterRecord,
+  lootId: DomainValue,
+  { catalystLootId = null }: DomainValue = {},
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const nowMs = Date.now();
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.listed) throw new GameError('listed', 'Cancel your marketplace listing before upgrading this piece.');
+  if (row.kind !== 'gear') throw new GameError('not_gear', 'Only Hot Gear can be upgraded — burners are single-use.');
+
+  const curLevel = Math.max(0, Number(row.upgrade_level || 0));
+  if (curLevel >= HOT_LOOT_UPGRADE.MAX_LEVEL) {
+    throw new GameError('max_upgrade', `This piece is already maxed at +${HOT_LOOT_UPGRADE.MAX_LEVEL}.`);
+  }
+
+  let method: 'cash' | 'catalyst' = 'cash';
+  let cashSpent = 0;
+  let catalystUsedId: string | null = null;
+
+  const catId = catalystLootId ? String(catalystLootId).trim() : '';
+  if (catId) {
+    if (catId === String(row.id)) {
+      throw new GameError('bad_catalyst', 'Cannot sacrifice a piece to upgrade itself.');
+    }
+    const catRow = (await client.query(
+      `SELECT * FROM character_hot_loot
+        WHERE id=$1 AND character_id=$2 AND NOT consumed AND NOT equipped AND NOT COALESCE(listed, false)
+          AND (expires_at IS NULL OR expires_at > now())
+        FOR UPDATE`,
+      [catId, ch.id],
+    )).rows[0];
+    if (!catRow) {
+      throw new GameError('bad_catalyst', 'Catalyst item must be an unequipped, unlisted piece you own.');
+    }
+    if ((TIER_RANK[catRow.tier] || 0) < (TIER_RANK[row.tier] || 0)) {
+      throw new GameError('tier_too_low', `Catalyst must be ${row.tier} tier or higher.`);
+    }
+    await client.query('UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id=$1', [catRow.id]);
+    method = 'catalyst';
+    catalystUsedId = catRow.id;
+  } else {
+    const cost = hotLootUpgradeCostOf(row.tier, curLevel);
+    if (Number(ch.cash || 0) < cost) {
+      throw new GameError('no_cash', `Need $${cost.toLocaleString()} cash to upgrade to +${curLevel + 1}.`);
+    }
+    ch.cash = Number(ch.cash) - cost;
+    cashSpent = cost;
+    await h.ledger(client, {
+      characterId: ch.id,
+      currency: 'cash',
+      amount: -cost,
+      reason: 'hotloot:upgrade',
+    });
+  }
+
+  const nextLevel = curLevel + 1;
+  let nextExpiresAt: Date | null = row.expires_at ? new Date(row.expires_at) : null;
+  if (nextExpiresAt) {
+    const remMs = Math.max(0, nextExpiresAt.getTime() - nowMs);
+    const bonusMs = Math.max(HOT_LOOT_UPGRADE.EXTEND_MS, Math.round(remMs * HOT_LOOT_UPGRADE.EXTEND_PCT));
+    const maxCapMs = nowMs + 7 * 24 * 3600 * 1000;
+    nextExpiresAt = new Date(Math.min(maxCapMs, nextExpiresAt.getTime() + bonusMs));
+  }
+
+  const upd = (await client.query(
+    `UPDATE character_hot_loot
+        SET upgrade_level = $2,
+            expires_at = $3
+      WHERE id = $1
+      RETURNING *`,
+    [row.id, nextLevel, nextExpiresAt],
+  )).rows[0];
+
+  await h.track(client, ch.account_id, 'hot_loot_upgrade', {
+    itemId: row.item_id,
+    tier: row.tier,
+    fromLevel: curLevel,
+    toLevel: nextLevel,
+    method,
+    cashSpent,
+  });
+
+  return {
+    ok: true,
+    method,
+    cashSpent,
+    catalystUsedId,
+    item: serializeHotLootRow(upd, nowMs),
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function getHotLootMarket(
+  ch: CharacterRecord,
+  { tier = null, category = null, q = null }: DomainValue = {},
+  client: Queryable,
+) {
+  const nowMs = Date.now();
+  const params: DomainValue[] = [];
+  const where: string[] = [
+    "l.status = 'open'",
+    'NOT hl.consumed',
+    'hl.listed',
+    '(hl.expires_at IS NULL OR hl.expires_at > now())',
+  ];
+  const tierStr = tier ? String(tier).trim().toLowerCase() : '';
+  if (tierStr && tierStr !== 'all' && TIER_RANK[tierStr]) {
+    params.push(tierStr);
+    where.push(`l.tier = $${params.length}`);
+  }
+  const rows = (await client.query(
+    `SELECT l.*, hl.expires_at, hl.obtained_at, hl.source
+       FROM hot_loot_listings l
+       JOIN character_hot_loot hl ON hl.id = l.loot_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY l.created_at DESC
+      LIMIT ${HOT_LOOT_MARKET.LISTING_LIMIT}`,
+    params,
+  )).rows;
+
+  const qStr = q ? String(q).trim().toLowerCase() : '';
+  const catStr = category ? String(category).trim().toLowerCase() : '';
+  const listings = rows
+    .map((r: DomainValue) => {
+      const def = hotLootItemOf(r.item_id);
+      const tierMeta = hotLootTierOf(r.tier || def?.tier || 'common');
+      const expMs = r.expires_at ? new Date(r.expires_at).getTime() : null;
+      const upgradeLevel = Math.max(0, Number(r.upgrade_level || 0));
+      const kind = r.kind || def?.kind || 'gear';
+      return {
+        id: r.id,
+        lootId: r.loot_id,
+        itemId: r.item_id,
+        name: def?.name || r.item_id,
+        desc: def?.desc || '',
+        tier: tierMeta.id,
+        tierName: tierMeta.name,
+        color: tierMeta.color,
+        kind,
+        category: def?.category || 'heirloom',
+        archetype: def ? hotLootArchetypeOf(def) : null,
+        upgradeLevel,
+        fx: kind === 'gear' ? scaleHotLootFx(def?.fx || {}, upgradeLevel) : (def?.fx || {}),
+        permanent: expMs == null && kind === 'gear',
+        remainingSeconds: expMs != null ? Math.max(0, Math.ceil((expMs - nowMs) / 1000)) : null,
+        priceCash: Number(r.price_cash),
+        sellerId: r.seller_character_id,
+        sellerName: r.seller_name,
+        isMine: String(r.seller_character_id) === String(ch.id),
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+      };
+    })
+    .filter((entry: DomainValue) => {
+      if (catStr && catStr !== 'all' && entry.category !== catStr) return false;
+      if (qStr && !entry.name.toLowerCase().includes(qStr) && !entry.desc.toLowerCase().includes(qStr) && !entry.category.toLowerCase().includes(qStr)) {
+        return false;
+      }
+      return true;
+    });
+
+  return {
+    listings,
+    feeBps: HOT_LOOT_MARKET.FEE_BPS,
+    minPrice: HOT_LOOT_MARKET.MIN_PRICE,
+    maxPrice: HOT_LOOT_MARKET.MAX_PRICE,
+    maxListingsPerChar: HOT_LOOT_MARKET.MAX_LISTINGS_PER_CHAR,
+  };
+}
+
+export async function listHotLootOnMarket(
+  ch: CharacterRecord,
+  lootId: DomainValue,
+  priceCashRaw: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const priceCash = Math.floor(Number(priceCashRaw));
+  if (!Number.isFinite(priceCash) || priceCash < HOT_LOOT_MARKET.MIN_PRICE || priceCash > HOT_LOOT_MARKET.MAX_PRICE) {
+    throw new GameError(
+      'bad_price',
+      `Listing price must be between $${HOT_LOOT_MARKET.MIN_PRICE.toLocaleString()} and $${HOT_LOOT_MARKET.MAX_PRICE.toLocaleString()}.`,
+    );
+  }
+
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.equipped) throw new GameError('equipped', 'Unequip Hot Gear before listing it on the market.');
+  if (row.listed) throw new GameError('already_listed', 'That piece is already listed on the marketplace.');
+
+  const openCountRes = await client.query(
+    `SELECT COUNT(*)::int AS n FROM hot_loot_listings l
+       JOIN character_hot_loot hl ON hl.id = l.loot_id
+      WHERE l.seller_character_id=$1 AND l.status='open' AND NOT hl.consumed
+        AND (hl.expires_at IS NULL OR hl.expires_at > now())`,
+    [ch.id],
+  );
+  if (Number(openCountRes.rows[0]?.n || 0) >= HOT_LOOT_MARKET.MAX_LISTINGS_PER_CHAR) {
+    throw new GameError('listing_limit', `You can have at most ${HOT_LOOT_MARKET.MAX_LISTINGS_PER_CHAR} active marketplace listings.`);
+  }
+
+  const listingId = crypto.randomUUID();
+  await client.query('UPDATE character_hot_loot SET listed=true, equipped=false WHERE id=$1', [row.id]);
+  await client.query(
+    `INSERT INTO hot_loot_listings
+       (id, loot_id, seller_character_id, seller_account_id, seller_name, item_id, tier, kind, upgrade_level, price_cash, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'open')`,
+    [
+      listingId,
+      row.id,
+      ch.id,
+      ch.account_id,
+      ch.name,
+      row.item_id,
+      row.tier,
+      row.kind,
+      Number(row.upgrade_level || 0),
+      priceCash,
+    ],
+  );
+
+  await h.track(client, ch.account_id, 'hot_loot_list', {
+    listingId,
+    itemId: row.item_id,
+    tier: row.tier,
+    upgradeLevel: Number(row.upgrade_level || 0),
+    priceCash,
+  });
+
+  return {
+    ok: true,
+    listingId,
+    lootId: row.id,
+    priceCash,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function buyHotLootListing(
+  ch: CharacterRecord,
+  listingId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const listing = (await client.query(
+    `SELECT * FROM hot_loot_listings WHERE id=$1 AND status='open' FOR UPDATE`,
+    [String(listingId || '')],
+  )).rows[0];
+  if (!listing) throw new GameError('not_found', 'That marketplace listing is no longer available.');
+  if (String(listing.seller_character_id) === String(ch.id) || String(listing.seller_account_id) === String(ch.account_id)) {
+    throw new GameError('own_listing', 'You cannot buy your own marketplace listing.');
+  }
+
+  const lootRow = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND listed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [listing.loot_id, listing.seller_character_id],
+  )).rows[0];
+  if (!lootRow) {
+    await client.query(
+      "UPDATE hot_loot_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+      [listing.id],
+    );
+    throw new GameError('expired', 'That item cooled off before the sale closed.');
+  }
+
+  const priceCash = Number(listing.price_cash);
+  if (Number(ch.cash || 0) < priceCash) {
+    throw new GameError('no_cash', `Need $${priceCash.toLocaleString()} cash to buy this piece.`);
+  }
+
+  const fee = Math.floor(priceCash * HOT_LOOT_MARKET.FEE_BPS / 10000);
+  const sellerNet = Math.max(0, priceCash - fee);
+
+  // Debit buyer (persisted by withCharacter) + ledger
+  ch.cash = Number(ch.cash) - priceCash;
+  await h.ledger(client, {
+    characterId: ch.id,
+    currency: 'cash',
+    amount: -priceCash,
+    reason: 'hotloot:market:buy',
+    counterparty: listing.seller_character_id,
+  });
+
+  // Credit seller + ledger
+  await client.query('UPDATE characters SET cash = cash + $1 WHERE id=$2', [sellerNet, listing.seller_character_id]);
+  if (sellerNet > 0) {
+    await h.ledger(client, {
+      characterId: listing.seller_character_id,
+      currency: 'cash',
+      amount: sellerNet,
+      reason: 'hotloot:market:sell',
+      counterparty: ch.id,
+    });
+  }
+
+  // Transfer item ownership & mark listing sold
+  await client.query(
+    `UPDATE character_hot_loot
+        SET character_id=$2, account_id=$3, equipped=false, listed=false, source='market'
+      WHERE id=$1`,
+    [lootRow.id, ch.id, ch.account_id],
+  );
+  await client.query(
+    `UPDATE hot_loot_listings
+        SET status='sold', buyer_character_id=$2, sold_at=now()
+      WHERE id=$1`,
+    [listing.id, ch.id],
+  );
+
+  const def = hotLootItemOf(lootRow.item_id);
+  try {
+    await logCollect(client, ch.account_id, 'hotloot', lootRow.item_id);
+    if (lootRow.tier === 'immortal') await logCollect(client, ch.account_id, 'immortals', lootRow.item_id);
+  } catch { /* codex log is non-blocking */ }
+
+  await notify(client, listing.seller_character_id, 'hot_loot_sold', {
+    buyer: ch.name,
+    itemId: lootRow.item_id,
+    name: def?.name || lootRow.item_id,
+    upgradeLevel: Number(lootRow.upgrade_level || 0),
+    priceCash,
+    sellerNet,
+    fee,
+  });
+
+  await h.track(client, ch.account_id, 'hot_loot_buy', {
+    listingId: listing.id,
+    itemId: lootRow.item_id,
+    tier: lootRow.tier,
+    upgradeLevel: Number(lootRow.upgrade_level || 0),
+    priceCash,
+    fee,
+  });
+
+  return {
+    ok: true,
+    listingId: listing.id,
+    lootId: lootRow.id,
+    item: def?.name || lootRow.item_id,
+    priceCash,
+    fee,
+    sellerNet,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function cancelHotLootListing(
+  ch: CharacterRecord,
+  listingId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const listing = (await client.query(
+    `SELECT * FROM hot_loot_listings
+      WHERE id=$1 AND seller_character_id=$2 AND status='open'
+      FOR UPDATE`,
+    [String(listingId || ''), ch.id],
+  )).rows[0];
+  if (!listing) throw new GameError('not_found', 'Open listing not found.');
+
+  await client.query(
+    "UPDATE hot_loot_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+    [listing.id],
+  );
+  await client.query(
+    'UPDATE character_hot_loot SET listed=false WHERE id=$1 AND character_id=$2',
+    [listing.loot_id, ch.id],
+  );
+
+  await h.track(client, ch.account_id, 'hot_loot_cancel', {
+    listingId: listing.id,
+    itemId: listing.item_id,
+  });
+
+  return {
+    ok: true,
+    cancelledId: listing.id,
+    lootId: listing.loot_id,
     board: await getHotLootBoard(ch, client, h),
   };
 }

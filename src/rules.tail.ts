@@ -1,4 +1,6 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainRow, DomainValue, OwnedState } from './types.ts';
+import { HOT_LOOT_CATALOG } from './hotloot-catalog.ts';
+export { HOT_LOOT_CATALOG };
 // The HAND-WRITTEN half of the rules: every constant, catalog, ladder, helper and founder-signed
 import {
   ASSETS, CARS, CITY_EVENTS, CRIMES, DAILY_POOL, DISTRICTS, DRUGS, FAMILY_TASKS, GOODS, GUNS, KITCHENS, MARKET, RACKETS, RANKS, RECRUIT_MILESTONES, SECRET_COMBOS, TRADE_RANKS, TRIMS, VESTS,
@@ -4309,99 +4311,55 @@ export function hotDropDistrictOf(nowMs = Date.now()) {
 }
 
 export const CODEX_MILESTONES: readonly DomainValue[] = Object.freeze([
-  Object.freeze({ count: 10, title: 'Street Spotter',   rewardLabel: "Fixer's Tip Sheet + Permanent Tip-Off Head Start (pity resets to 1/8)", tier: 'uncommon', kind: 'burner', bonusItemId: 'hl_tipsheet', pityFloor: 1 }),
-  Object.freeze({ count: 25, title: 'Contraband Fence', rewardLabel: 'Guaranteed Rare Hot Gear + Syndicate War Chest Pass',                  tier: 'rare',     kind: 'gear',   bonusItemId: 'hl_warchest', pityFloor: 1 }),
-  Object.freeze({ count: 50, title: 'Vault Archivist',  rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate Banquet Toast',                   tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_syndicaterally', pityFloor: 1 }),
-  Object.freeze({ count: 76, title: 'The Collector',    rewardLabel: 'Guaranteed Permanent Immortal Relic + Master Collector Status',        tier: 'immortal', kind: 'gear',   bonusItemId: null, pityFloor: 1 }),
+  Object.freeze({ count: 10,  title: 'Street Spotter',    rewardLabel: "Fixer's Tip Sheet + Permanent Tip-Off Head Start (pity resets to 1/8)", tier: 'uncommon', kind: 'burner', bonusItemId: 'hl_tipsheet', pityFloor: 1 }),
+  Object.freeze({ count: 25,  title: 'Contraband Fence',  rewardLabel: 'Guaranteed Rare Hot Gear + Syndicate War Chest Pass',                  tier: 'rare',     kind: 'gear',   bonusItemId: 'hl_warchest', pityFloor: 1 }),
+  Object.freeze({ count: 50,  title: 'Vault Archivist',   rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate Banquet Toast',                   tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_syndicaterally', pityFloor: 1 }),
+  Object.freeze({ count: 76,  title: 'The Collector',     rewardLabel: 'Guaranteed Permanent Immortal Relic + Master Collector Status',        tier: 'immortal', kind: 'gear',   bonusItemId: null, pityFloor: 1 }),
+  Object.freeze({ count: 150, title: 'Curator of Vice',   rewardLabel: 'Guaranteed Permanent Immortal Relic + Rémy Martin Louis XIII',         tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_louis_xiii', pityFloor: 1 }),
+  Object.freeze({ count: 200, title: 'Syndicate Museum',  rewardLabel: 'Guaranteed Permanent Immortal Relic + Krug Clos du Mesnil Magnum',     tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_krug_magnum', pityFloor: 1 }),
 ]);
 
-export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
-  // ── COMMON (16 items — L1+, L6+, L12+ | 6h Hot Gear + Burners) ──
-  Object.freeze({ id: 'hl_switchblade', name: 'Stolen Switchblade', tier: 'common', kind: 'gear', minLvl: 1, fx: { muscle: 3 }, desc: '+3 Muscle for 6h while hot.' }),
-  Object.freeze({ id: 'hl_cufflinks', name: 'Marked Cufflinks', tier: 'common', kind: 'gear', minLvl: 1, fx: { cunning: 3 }, desc: '+3 Cunning for 6h while hot.' }),
-  Object.freeze({ id: 'hl_hotkeys', name: 'Hotwired Keys', tier: 'common', kind: 'gear', minLvl: 1, fx: { speed: 3 }, desc: '+3 Speed for 6h while hot.' }),
-  Object.freeze({ id: 'hl_crowbar', name: 'Greased Crowbar', tier: 'common', kind: 'gear', minLvl: 1, fx: { muscle: 2, loudSuccessBonus: 0.03 }, desc: '+2 Muscle & +3% Go Loud odds for 6h.' }),
-  Object.freeze({ id: 'hl_alleyboots', name: 'Alley Runner Boots', tier: 'common', kind: 'gear', minLvl: 1, fx: { speed: 2, jailMult: 0.90 }, desc: '+2 Speed & -10% jail time for 6h.' }),
-  Object.freeze({ id: 'hl_picklock', name: 'Pocket Shim Set', tier: 'common', kind: 'gear', minLvl: 1, fx: { cunning: 2, crateMult: 1.10 }, desc: '+2 Cunning & +10% crate odds for 6h.' }),
-  Object.freeze({ id: 'hl_ironchain', name: 'Wrapped Iron Chain', tier: 'common', kind: 'gear', minLvl: 1, fx: { muscle: 3, loudSuccessBonus: 0.02 }, desc: '+3 Muscle & +2% Go Loud odds for 6h.' }),
-  Object.freeze({ id: 'hl_ampoule', name: 'Benzedrine Ampoule', tier: 'common', kind: 'burner', minLvl: 1, durationMs: 15 * 60 * 1000, jobs: null, crew: false, fx: { speed: 4, loudSuccessBonus: 0.03 }, desc: '15m burner: +4 Speed & +3% Go Loud odds.' }),
-  Object.freeze({ id: 'hl_alibistub', name: 'Alibi Stub', tier: 'common', kind: 'burner', minLvl: 1, durationMs: 0, jobs: null, crew: false, fx: { cool: 12, nerve: 2 }, desc: 'Instant burner: -12 heat & +2 nerve.' }),
-  Object.freeze({ id: 'hl_smokebomb', name: 'Dockside Smoke Bomb', tier: 'common', kind: 'burner', minLvl: 1, durationMs: 30 * 60 * 1000, jobs: 3, crew: false, fx: { heatMult: 0.70 }, desc: 'Next 3 jobs (30m): -30% heat gain.' }),
-  Object.freeze({ id: 'hl_streetmap', name: 'Annotated Alley Map', tier: 'common', kind: 'gear', minLvl: 6, fx: { speed: 4, heatMult: 0.90 }, desc: '+4 Speed & -10% heat gain for 6h.' }),
-  Object.freeze({ id: 'hl_pawnring', name: "Pawnbroker's Brass Ring", tier: 'common', kind: 'gear', minLvl: 6, fx: { cunning: 4, loudSuccessBonus: 0.03 }, desc: '+4 Cunning & +3% Go Loud odds for 6h.' }),
-  Object.freeze({ id: 'hl_bootlegflask', name: 'Bootleg Rye Flask', tier: 'common', kind: 'burner', minLvl: 6, durationMs: 0, jobs: null, crew: false, fx: { cool: 8, nerve: 3 }, desc: 'Instant burner: -8 heat & +3 nerve.' }),
-  Object.freeze({ id: 'hl_dockhook', name: 'Rusted Baling Hook', tier: 'common', kind: 'gear', minLvl: 12, fx: { muscle: 5, crateMult: 1.10 }, desc: '+5 Muscle & +10% crate odds for 6h.' }),
-  Object.freeze({ id: 'hl_cabvoucher', name: 'Midnight Cab Voucher', tier: 'common', kind: 'burner', minLvl: 12, durationMs: 20 * 60 * 1000, jobs: null, crew: false, fx: { speed: 5, jailMult: 0.80 }, desc: '20m burner: +5 Speed & -20% jail time.' }),
-  Object.freeze({ id: 'hl_burnerphone', name: 'Payphone Slug Roll', tier: 'common', kind: 'burner', minLvl: 12, durationMs: 30 * 60 * 1000, jobs: 4, crew: false, fx: { heatMult: 0.75, loudSuccessBonus: 0.03 }, desc: 'Next 4 jobs (30m): -25% heat & +3% Go Loud odds.' }),
+export const HOT_LOOT_UPGRADE = Object.freeze({
+  MAX_LEVEL: 5,
+  STAT_PCT_PER_LVL: 0.12,
+  LOUD_BONUS_PER_LVL: 0.01,
+  EXTEND_MS: 4 * 3600 * 1000,
+  EXTEND_PCT: 0.25,
+  BASE_CASH: Object.freeze({
+    common: 2500,
+    uncommon: 6000,
+    rare: 15000,
+    epic: 35000,
+    immortal: 100000,
+  } as Record<string, number>),
+});
 
-  // ── UNCOMMON (16 items — L1+, L8+, L16+, L25+ | 12h Hot Gear + Burners + Crew Burners) ──
-  Object.freeze({ id: 'hl_knuckles', name: 'Dockside Knuckledusters', tier: 'uncommon', kind: 'gear', minLvl: 1, fx: { muscle: 5, loudSuccessBonus: 0.04 }, desc: '+5 Muscle & +4% Go Loud odds for 12h.' }),
-  Object.freeze({ id: 'hl_presspass', name: 'Counterfeit Press Pass', tier: 'uncommon', kind: 'gear', minLvl: 1, fx: { cunning: 5, heatMult: 0.85 }, desc: '+5 Cunning & -15% heat gain for 12h.' }),
-  Object.freeze({ id: 'hl_trenchcoat', name: 'Cut-Down Trenchcoat', tier: 'uncommon', kind: 'gear', minLvl: 1, fx: { speed: 5, jailMult: 0.85 }, desc: '+5 Speed & -15% jail time for 12h.' }),
-  Object.freeze({ id: 'hl_safekit', name: "Borrowed Safe-Cracker's Kit", tier: 'uncommon', kind: 'gear', minLvl: 1, fx: { cunning: 6, crateMult: 1.15 }, desc: '+6 Cunning & +15% crate odds for 12h.' }),
-  Object.freeze({ id: 'hl_brassroll', name: 'Loaded Brass Roll', tier: 'uncommon', kind: 'burner', minLvl: 1, durationMs: 45 * 60 * 1000, jobs: 6, crew: false, fx: { muscle: 6, loudSuccessBonus: 0.06 }, desc: 'Next 6 jobs (45m): +6 Muscle & +6% Go Loud odds.' }),
-  Object.freeze({ id: 'hl_tipsheet', name: "Fixer's Tip Sheet", tier: 'uncommon', kind: 'burner', minLvl: 1, durationMs: 30 * 60 * 1000, jobs: null, crew: false, fx: { cunning: 5, crateMult: 1.20 }, desc: '30m burner: +5 Cunning & +20% crate odds.' }),
-  Object.freeze({ id: 'hl_crewrye', name: 'Crew Round of Rye', tier: 'uncommon', kind: 'burner', minLvl: 1, durationMs: 30 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.08, repMult: 1.10 }, desc: 'Crew burner (30m): +8% crime odds & +10% respect for you and your family/crew.' }),
-  Object.freeze({ id: 'hl_blackjack', name: 'Weighted Leather Sap', tier: 'uncommon', kind: 'gear', minLvl: 8, fx: { muscle: 6, jailMult: 0.90 }, desc: '+6 Muscle & -10% jail time for 12h.' }),
-  Object.freeze({ id: 'hl_ledgerstub', name: 'Numbers Runner Stub', tier: 'uncommon', kind: 'gear', minLvl: 8, fx: { cunning: 6, repMult: 1.10 }, desc: '+6 Cunning & +10% respect for 12h.' }),
-  Object.freeze({ id: 'hl_getawaygloves', name: 'Chamois Wheelman Gloves', tier: 'uncommon', kind: 'gear', minLvl: 8, fx: { speed: 6, loudSuccessBonus: 0.04 }, desc: '+6 Speed & +4% Go Loud odds for 12h.' }),
-  Object.freeze({ id: 'hl_backroomkey', name: 'Back-Room Skeleton Key', tier: 'uncommon', kind: 'burner', minLvl: 8, durationMs: 30 * 60 * 1000, jobs: null, crew: false, fx: { cunning: 6, crateMult: 1.15 }, desc: '30m burner: +6 Cunning & +15% crate odds.' }),
-  Object.freeze({ id: 'hl_smugglercoat', name: 'Lined Smuggler Overcoat', tier: 'uncommon', kind: 'gear', minLvl: 16, fx: { speed: 7, heatMult: 0.82 }, desc: '+7 Speed & -18% heat gain for 12h.' }),
-  Object.freeze({ id: 'hl_platedvest', name: 'Boiler-Plate Liner', tier: 'uncommon', kind: 'gear', minLvl: 16, fx: { muscle: 7, jailMult: 0.82 }, desc: '+7 Muscle & -18% jail time for 12h.' }),
-  Object.freeze({ id: 'hl_dockerhorn', name: 'Dockyard Rally Horn', tier: 'uncommon', kind: 'burner', minLvl: 16, durationMs: 30 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.06, crateMult: 1.15 }, desc: 'Crew burner (30m): +6% crime odds & +15% crate odds for your family/crew.' }),
-  Object.freeze({ id: 'hl_fixerbadge', name: 'Borrowed Inspector Badge', tier: 'uncommon', kind: 'gear', minLvl: 25, fx: { cunning: 8, loudSuccessBonus: 0.05, heatMult: 0.85 }, desc: '+8 Cunning, +5% Go Loud odds & -15% heat for 12h.' }),
-  Object.freeze({ id: 'hl_nightshiftshot', name: 'Night-Shift Espresso', tier: 'uncommon', kind: 'burner', minLvl: 25, durationMs: 45 * 60 * 1000, jobs: 5, crew: false, fx: { speed: 8, loudSuccessBonus: 0.08 }, desc: 'Next 5 jobs (45m): +8 Speed & +8% Go Loud odds.' }),
+export function hotLootUpgradeCostOf(tierId: DomainValue, currentLevel: DomainValue = 0): number {
+  const base = HOT_LOOT_UPGRADE.BASE_CASH[String(tierId || 'common')] || HOT_LOOT_UPGRADE.BASE_CASH.common;
+  const lvl = Math.max(0, Math.min(HOT_LOOT_UPGRADE.MAX_LEVEL, Math.floor(Number(currentLevel) || 0)));
+  return Math.round(base * (lvl + 1));
+}
 
-  // ── RARE (16 items — L10+, L18+, L28+, L40+ | 24h Hot Gear + Burners + Crew Burners) ──
-  Object.freeze({ id: 'hl_nickel38', name: 'Custom Nickel .38', tier: 'rare', kind: 'gear', minLvl: 10, fx: { muscle: 9, loudSuccessBonus: 0.06 }, desc: '+9 Muscle & +6% Go Loud odds for 24h.' }),
-  Object.freeze({ id: 'hl_wirecase', name: "Wiretapper's Briefcase", tier: 'rare', kind: 'gear', minLvl: 10, fx: { cunning: 9, heatMult: 0.80 }, desc: '+9 Cunning & -20% heat gain for 24h.' }),
-  Object.freeze({ id: 'hl_coupekeys', name: 'Getaway Coupe Keys', tier: 'rare', kind: 'gear', minLvl: 10, fx: { speed: 9, jailMult: 0.80 }, desc: '+9 Speed & -20% jail time for 24h.' }),
-  Object.freeze({ id: 'hl_blackledger', name: "Bookie's Black Ledger", tier: 'rare', kind: 'gear', minLvl: 10, fx: { cunning: 8, loudSuccessBonus: 0.08 }, desc: '+8 Cunning & +8% Go Loud odds for 24h.' }),
-  Object.freeze({ id: 'hl_scanner', name: 'Police Scanner Rig', tier: 'rare', kind: 'burner', minLvl: 10, durationMs: 45 * 60 * 1000, jobs: null, crew: false, fx: { heatMult: 0.65, jailMult: 0.75, loudSuccessBonus: 0.06 }, desc: '45m burner: -35% heat, -25% jail time & +6% Go Loud odds.' }),
-  Object.freeze({ id: 'hl_warchest', name: 'Syndicate War Chest Pass', tier: 'rare', kind: 'burner', minLvl: 10, durationMs: 45 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.10, repMult: 1.15 }, desc: 'Crew burner (45m): +10% crime odds & +15% respect for you and your family/crew.' }),
-  Object.freeze({ id: 'hl_silenced22', name: 'Suppressed .22 Target', tier: 'rare', kind: 'gear', minLvl: 18, fx: { cunning: 10, heatMult: 0.75 }, desc: '+10 Cunning & -25% heat gain for 24h.' }),
-  Object.freeze({ id: 'hl_heavybar', name: 'Foundry Prybar', tier: 'rare', kind: 'gear', minLvl: 18, fx: { muscle: 10, loudSuccessBonus: 0.07 }, desc: '+10 Muscle & +7% Go Loud odds for 24h.' }),
-  Object.freeze({ id: 'hl_railschedule', name: 'Night Freight Timetable', tier: 'rare', kind: 'gear', minLvl: 18, fx: { speed: 10, crateMult: 1.15 }, desc: '+10 Speed & +15% crate odds for 24h.' }),
-  Object.freeze({ id: 'hl_bribeenvelope', name: "Sergeant's Bribe Envelope", tier: 'rare', kind: 'burner', minLvl: 18, durationMs: 0, jobs: null, crew: false, fx: { cool: 28, nerve: 4 }, desc: 'Instant burner: -28 heat & +4 nerve.' }),
-  Object.freeze({ id: 'hl_safecrackerdrill', name: 'Diamond-Tipped Vault Drill', tier: 'rare', kind: 'gear', minLvl: 28, fx: { cunning: 11, crateMult: 1.20, loudSuccessBonus: 0.05 }, desc: '+11 Cunning, +20% crate odds & +5% Go Loud odds for 24h.' }),
-  Object.freeze({ id: 'hl_armoredcoupe', name: 'Reinforced Touring Sedan', tier: 'rare', kind: 'gear', minLvl: 28, fx: { speed: 11, jailMult: 0.75 }, desc: '+11 Speed & -25% jail time for 24h.' }),
-  Object.freeze({ id: 'hl_enforcerbaton', name: 'Lead-Filled Enforcer Baton', tier: 'rare', kind: 'gear', minLvl: 28, fx: { muscle: 12, jailMult: 0.85, loudSuccessBonus: 0.05 }, desc: '+12 Muscle, -15% jail & +5% Go Loud odds for 24h.' }),
-  Object.freeze({ id: 'hl_unioncharter', name: 'Longshoremen Charter', tier: 'rare', kind: 'gear', minLvl: 40, fx: { cunning: 13, repMult: 1.12, heatMult: 0.80 }, desc: '+13 Cunning, +12% respect & -20% heat for 24h.' }),
-  Object.freeze({ id: 'hl_rumrunnerengine', name: 'V12 Rum-Runner Block', tier: 'rare', kind: 'gear', minLvl: 40, fx: { speed: 13, loudSuccessBonus: 0.08, jailMult: 0.80 }, desc: '+13 Speed, +8% Go Loud odds & -20% jail for 24h.' }),
-  Object.freeze({ id: 'hl_commissionchit', name: 'Commission Favor Chit', tier: 'rare', kind: 'burner', minLvl: 40, durationMs: 45 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.12, repMult: 1.15, heatMult: 0.80 }, desc: 'Crew burner (45m): +12% crime odds, +15% respect & -20% heat for your family/crew.' }),
+export function scaleHotLootFx(baseFx: DomainValue, upgradeLevel: DomainValue = 0): Record<string, number> {
+  if (!baseFx || typeof baseFx !== 'object') return {};
+  const lvl = Math.max(0, Math.min(HOT_LOOT_UPGRADE.MAX_LEVEL, Math.floor(Number(upgradeLevel) || 0)));
+  const out: Record<string, number> = { ...(baseFx as Record<string, number>) };
+  if (lvl <= 0) return out;
+  const mult = 1 + lvl * HOT_LOOT_UPGRADE.STAT_PCT_PER_LVL;
+  for (const stat of ['muscle', 'cunning', 'speed']) {
+    if (out[stat]) out[stat] = Math.round(Number(out[stat]) * mult);
+  }
+  out.loudSuccessBonus = Math.round(((Number(out.loudSuccessBonus) || 0) + lvl * HOT_LOOT_UPGRADE.LOUD_BONUS_PER_LVL) * 1000) / 1000;
+  return out;
+}
 
-  // ── EPIC (16 items — L15+, L22+, L32+, L45+, L60+ | 48h Hot Gear + Elite Crew Burner) ──
-  Object.freeze({ id: 'hl_tommydrum', name: 'Tommy Drum Mag', tier: 'epic', kind: 'gear', minLvl: 15, fx: { muscle: 15, loudSuccessBonus: 0.08, jailMult: 0.85 }, desc: '+15 Muscle, +8% Go Loud odds & -15% jail time for 48h.' }),
-  Object.freeze({ id: 'hl_dossier', name: "Mayor's Blackmail Dossier", tier: 'epic', kind: 'gear', minLvl: 15, fx: { cunning: 15, heatMult: 0.70 }, desc: '+15 Cunning & -30% heat gain for 48h.' }),
-  Object.freeze({ id: 'hl_ghostcoupe', name: 'Supercharged Ghost Coupe', tier: 'epic', kind: 'gear', minLvl: 15, fx: { speed: 15, jailMult: 0.70, loudSuccessBonus: 0.05 }, desc: '+15 Speed, -30% jail time & +5% Go Loud odds for 48h.' }),
-  Object.freeze({ id: 'hl_goldrevolver', name: 'Engraved Gold .44', tier: 'epic', kind: 'gear', minLvl: 22, fx: { muscle: 16, loudSuccessBonus: 0.09, repMult: 1.12 }, desc: '+16 Muscle, +9% Go Loud odds & +12% respect for 48h.' }),
-  Object.freeze({ id: 'hl_precincttap', name: 'Precinct Switchboard Tap', tier: 'epic', kind: 'gear', minLvl: 22, fx: { cunning: 16, heatMult: 0.65, crateMult: 1.15 }, desc: '+16 Cunning, -35% heat & +15% crate odds for 48h.' }),
-  Object.freeze({ id: 'hl_nitrouskit', name: 'Bootleg Nitrous Rig', tier: 'epic', kind: 'gear', minLvl: 22, fx: { speed: 16, jailMult: 0.65, loudSuccessBonus: 0.06 }, desc: '+16 Speed, -35% jail & +6% Go Loud odds for 48h.' }),
-  Object.freeze({ id: 'hl_syndicaterally', name: 'Syndicate Banquet Toast', tier: 'epic', kind: 'burner', minLvl: 22, durationMs: 60 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.12, repMult: 1.20, crateMult: 1.20 }, desc: 'Elite Crew burner (60m): +12% crime odds, +20% respect & +20% crate odds for your family/crew.' }),
-  Object.freeze({ id: 'hl_vaulttorch', name: 'Thermal Vault Lance', tier: 'epic', kind: 'gear', minLvl: 32, fx: { cunning: 18, crateMult: 1.25, loudSuccessBonus: 0.08 }, desc: '+18 Cunning, +25% crate odds & +8% Go Loud odds for 48h.' }),
-  Object.freeze({ id: 'hl_ironknucklecast', name: 'Cast-Iron War Gauntlets', tier: 'epic', kind: 'gear', minLvl: 32, fx: { muscle: 18, loudSuccessBonus: 0.10, jailMult: 0.80 }, desc: '+18 Muscle, +10% Go Loud odds & -20% jail for 48h.' }),
-  Object.freeze({ id: 'hl_blackcarfleet', name: 'Unmarked Black-Car Pass', tier: 'epic', kind: 'gear', minLvl: 32, fx: { speed: 18, heatMult: 0.70, jailMult: 0.75 }, desc: '+18 Speed, -30% heat & -25% jail for 48h.' }),
-  Object.freeze({ id: 'hl_judgeledger', name: "Federal Judge's Ledger", tier: 'epic', kind: 'gear', minLvl: 45, fx: { cunning: 20, heatMult: 0.65, jailMult: 0.75 }, desc: '+20 Cunning, -35% heat & -25% jail for 48h.' }),
-  Object.freeze({ id: 'hl_sawedpersuader', name: 'Twin-Barrel Persuader', tier: 'epic', kind: 'gear', minLvl: 45, fx: { muscle: 20, loudSuccessBonus: 0.12, repMult: 1.15 }, desc: '+20 Muscle, +12% Go Loud odds & +15% respect for 48h.' }),
-  Object.freeze({ id: 'hl_expresspass', name: 'Railroad Baron Express Pass', tier: 'epic', kind: 'gear', minLvl: 45, fx: { speed: 20, loudSuccessBonus: 0.10, crateMult: 1.20 }, desc: '+20 Speed, +10% Go Loud odds & +20% crate odds for 48h.' }),
-  Object.freeze({ id: 'hl_caposignet', name: "Capo's Obsidian Signet", tier: 'epic', kind: 'gear', minLvl: 60, fx: { cunning: 22, loudSuccessBonus: 0.12, heatMult: 0.65, repMult: 1.15 }, desc: '+22 Cunning, +12% Go Loud odds, -35% heat & +15% respect for 48h.' }),
-  Object.freeze({ id: 'hl_warlorddrum', name: "Warlord's Extended Drum", tier: 'epic', kind: 'gear', minLvl: 60, fx: { muscle: 22, loudSuccessBonus: 0.12, jailMult: 0.70, repMult: 1.15 }, desc: '+22 Muscle, +12% Go Loud odds, -30% jail & +15% respect for 48h.' }),
-  Object.freeze({ id: 'hl_ghostlocomotive', name: 'Ghost Armored Locomotive', tier: 'epic', kind: 'gear', minLvl: 60, fx: { speed: 22, loudSuccessBonus: 0.12, jailMult: 0.65, crateMult: 1.20 }, desc: '+22 Speed, +12% Go Loud odds, -35% jail & +20% crate odds for 48h.' }),
-
-  // ── IMMORTAL (12 permanent relics — L20+, L35+, L50+, L75+ human chase) ──
-  Object.freeze({ id: 'hl_untouchable', name: "The Untouchable's Signet", tier: 'immortal', kind: 'gear', minLvl: 20, fx: { cunning: 18, loudSuccessBonus: 0.08, heatMult: 0.75 }, desc: 'PERMANENT Immortal Relic: +18 Cunning, +8% Go Loud odds & -25% heat.' }),
-  Object.freeze({ id: 'hl_valentine', name: "Saint Valentine's Drum", tier: 'immortal', kind: 'gear', minLvl: 20, fx: { muscle: 18, loudSuccessBonus: 0.10, jailMult: 0.80 }, desc: 'PERMANENT Immortal Relic: +18 Muscle, +10% Go Loud odds & -20% jail time.' }),
-  Object.freeze({ id: 'hl_phantomsedan', name: 'Phantom Sedan Keys', tier: 'immortal', kind: 'gear', minLvl: 20, fx: { speed: 18, loudSuccessBonus: 0.08, jailMult: 0.75 }, desc: 'PERMANENT Immortal Relic: +18 Speed, +8% Go Loud odds & -25% jail time.' }),
-  Object.freeze({ id: 'hl_dockmaster', name: "The Dockmaster's Ledger", tier: 'immortal', kind: 'gear', minLvl: 35, fx: { cunning: 20, crateMult: 1.25, heatMult: 0.75 }, desc: 'PERMANENT Immortal Relic (L35+): +20 Cunning, +25% crate odds & -25% heat.' }),
-  Object.freeze({ id: 'hl_blackhand', name: 'Black Hand Stiletto', tier: 'immortal', kind: 'gear', minLvl: 35, fx: { muscle: 20, loudSuccessBonus: 0.12, jailMult: 0.80 }, desc: 'PERMANENT Immortal Relic (L35+): +20 Muscle, +12% Go Loud odds & -20% jail.' }),
-  Object.freeze({ id: 'hl_pierghost', name: 'Ghost of the Pier', tier: 'immortal', kind: 'gear', minLvl: 35, fx: { speed: 20, jailMult: 0.70, loudSuccessBonus: 0.10 }, desc: 'PERMANENT Immortal Relic (L35+): +20 Speed, -30% jail & +10% Go Loud odds.' }),
-  Object.freeze({ id: 'hl_commseal', name: "The Commission's Seal", tier: 'immortal', kind: 'gear', minLvl: 50, fx: { cunning: 23, loudSuccessBonus: 0.10, heatMult: 0.70, repMult: 1.15 }, desc: 'PERMANENT Immortal Relic (L50+): +23 Cunning, +10% Go Loud, -30% heat & +15% respect.' }),
-  Object.freeze({ id: 'hl_alcatrazkey', name: 'Alcatraz Master Key', tier: 'immortal', kind: 'gear', minLvl: 50, fx: { speed: 23, jailMult: 0.65, loudSuccessBonus: 0.10 }, desc: 'PERMANENT Immortal Relic (L50+): +23 Speed, -35% jail & +10% Go Loud odds.' }),
-  Object.freeze({ id: 'hl_foundryhammer', name: "Foundry Boss's Hammer", tier: 'immortal', kind: 'gear', minLvl: 50, fx: { muscle: 23, loudSuccessBonus: 0.12, repMult: 1.15 }, desc: 'PERMANENT Immortal Relic (L50+): +23 Muscle, +12% Go Loud odds & +15% respect.' }),
-  Object.freeze({ id: 'hl_fivefamilies', name: 'Crown of the Five Families', tier: 'immortal', kind: 'gear', minLvl: 75, fx: { cunning: 26, loudSuccessBonus: 0.12, heatMult: 0.65, repMult: 1.20 }, desc: 'PERMANENT Immortal Relic (L75+): +26 Cunning, +12% Go Loud, -35% heat & +20% respect.' }),
-  Object.freeze({ id: 'hl_donswhisper', name: "The Don's Whisper", tier: 'immortal', kind: 'gear', minLvl: 75, fx: { muscle: 26, loudSuccessBonus: 0.14, jailMult: 0.70, repMult: 1.20 }, desc: 'PERMANENT Immortal Relic (L75+): +26 Muscle, +14% Go Loud, -30% jail & +20% respect.' }),
-  Object.freeze({ id: 'hl_meridiankey', name: 'Meridian Vault Skeleton Key', tier: 'immortal', kind: 'gear', minLvl: 75, fx: { speed: 26, loudSuccessBonus: 0.12, jailMult: 0.65, crateMult: 1.25 }, desc: 'PERMANENT Immortal Relic (L75+): +26 Speed, +12% Go Loud, -35% jail & +25% crate odds.' }),
-]);
+export const HOT_LOOT_MARKET = Object.freeze({
+  MIN_PRICE: 500,
+  MAX_PRICE: 50_000_000,
+  FEE_BPS: 500,
+  MAX_LISTINGS_PER_CHAR: 8,
+  LISTING_LIMIT: 60,
+});
 
 export const hotLootItemOf = (itemId: DomainValue) =>
   HOT_LOOT_CATALOG.find((item) => item.id === itemId) || null;

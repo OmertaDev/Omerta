@@ -5701,3 +5701,27 @@ ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_fx TEXT
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crew_burner_until TIMESTAMPTZ;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crew_burner_by TEXT;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crew_burner_fx TEXT;
+
+ALTER TABLE character_hot_loot ADD COLUMN IF NOT EXISTS upgrade_level INT NOT NULL DEFAULT 0;
+ALTER TABLE character_hot_loot ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS hot_loot_listings (
+  id TEXT PRIMARY KEY,
+  loot_id TEXT NOT NULL,
+  seller_character_id TEXT NOT NULL,
+  seller_account_id TEXT NOT NULL,
+  seller_name TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  upgrade_level INT NOT NULL DEFAULT 0,
+  price_cash BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  buyer_character_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sold_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_hot_loot_listings_open_loot ON hot_loot_listings (loot_id) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_hot_loot_listings_open ON hot_loot_listings (status, tier, price_cash, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hot_loot_listings_seller ON hot_loot_listings (seller_character_id, status);

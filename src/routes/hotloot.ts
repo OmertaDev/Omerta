@@ -34,4 +34,24 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/hot-loot/:id/gift', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.giftHotLoot(ch, req.params.id, req.body?.targetCharacterId, client, h)));
+
+  app.post('/v1/hot-loot/:id/upgrade', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.upgradeHotLoot(ch, req.params.id, { catalystLootId: req.body?.catalystLootId || null }, client, h)));
+
+  app.get('/v1/hot-loot/market', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      HL.getHotLootMarket(ch, { tier: req.query?.tier, category: req.query?.category, q: req.query?.q }, client)));
+
+  app.post('/v1/hot-loot/:id/list', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.listHotLootOnMarket(ch, req.params.id, req.body?.priceCash, client, h)));
+
+  app.post('/v1/hot-loot/market/:listingId/buy', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.buyHotLootListing(ch, req.params.listingId, client, h)));
+
+  app.post('/v1/hot-loot/market/:listingId/cancel', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.cancelHotLootListing(ch, req.params.listingId, client, h)));
 }
