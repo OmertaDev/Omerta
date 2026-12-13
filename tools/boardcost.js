@@ -56,14 +56,21 @@ const pool = app.pool;
 // ── a real player, through the real routes, so every board has a live character to read ──
 const call = async (method, url, { token, body } = {}) => {
   const res = await app.inject({ method, url, headers: token ? { authorization: `Bearer ${token}` } : {}, payload: body });
-  return { code: res.statusCode, body: res.json() };
+  let parsed = null;
+  try { parsed = res.json(); } catch { parsed = res.body; }
+  return { code: res.statusCode, body: parsed };
+};
+const callOk = async (method, url, opts) => {
+  const res = await call(method, url, opts);
+  if (res.code >= 400) throw new Error(`HTTP ${res.code}: ${typeof res.body === 'object' ? (res.body?.error || res.body?.message || '') : String(res.body || '').slice(0, 60)}`);
+  return res.body;
 };
 const { body: { token } } = await call('POST', '/v1/auth/guest');
 await call('POST', '/v1/character', { token, body: { name: 'Cost Probe' } });
 const me = (await call('GET', '/v1/me', { token })).body.character;
 // Name loudly rather than TypeError'ing three lines down: the one way this fails is a DIRTY database
 // (living-name uniqueness refuses the second 'Cost Probe'), and a fresh throwaway per run is the rule.
-if (!me?.id) { console.error('no probe character — is the database dirty? create a fresh one per run.'); process.exit(1); }
+if (!me?.id) { console.error('no probe character — is the database dirty? create a fresh one per run.'); await app.close(); process.exit(1); }
 const acctId = (await pool.query('SELECT account_id a FROM characters WHERE id=$1', [me.id])).rows[0].a;
 
 // ── the population: synthetic, bulk, and only as deep as the boards being measured actually read ──
@@ -102,12 +109,12 @@ const inner = [
   ...CITYWIDE_BOARDS.map(([k, route, fn]) => [`citywide.${k}`, route, fn]),
 ];
 const standalone = [
-  ['me (the readCharacter wrapper)', '/v1/me', async () => (await call('GET', '/v1/me', { token })).body],
-  ['bulletin', '/v1/bulletin', async () => (await call('GET', '/v1/bulletin', { token })).body],
+  ['me (the readCharacter wrapper)', '/v1/me', async () => callOk('GET', '/v1/me', { token })],
+  ['bulletin', '/v1/bulletin', async () => callOk('GET', '/v1/bulletin', { token })],
   // these two are inline handlers rather than exported functions, so they are driven through the real
   // route — which also carries routing overhead, a constant few hundred microseconds either way.
-  ['gangs', '/v1/gangs', async () => (await call('GET', '/v1/gangs')).body],
-  ['city', '/v1/city', async () => (await call('GET', '/v1/city')).body],
+  ['gangs', '/v1/gangs', async () => callOk('GET', '/v1/gangs')],
+  ['city', '/v1/city', async () => callOk('GET', '/v1/city')],
   ['leaderboard.city', '/v1/leaderboard/city', async () => ({
     board: await Standing.cityStanding(pool), you: await Standing.myStanding(pool, acctId) })],
   ['leaderboard.recruiters', '/v1/leaderboard/recruiters', async () => ({

@@ -9,7 +9,7 @@ const key = () => crypto.createHmac('sha256', process.env.JWT_SECRET || 'dev-sec
 const signature = (payload: DomainValue) => crypto.createHmac('sha256', key()).update(payload).digest('base64url');
 
 export function cookieValue(req: DomainValue, name: DomainValue) {
-  return String(req.headers.cookie || '').split(';').map((v: DomainValue) => v.trim())
+  return String(req?.headers?.cookie || '').split(';').map((v: DomainValue) => v.trim())
     .find((v: DomainValue) => v.startsWith(name + '='))?.slice(name.length + 1);
 }
 
@@ -33,14 +33,16 @@ export function clearAccessCookie() {
 export function readAccessCookie(req: DomainValue) {
   const value = cookieValue(req, ACCESS_COOKIE);
   if (!value || value.length > 1024) return null;
-  const [payload, sig, extra] = value.split('.');
-  if (!payload || !sig || extra) return null;
+  const parts = value.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const [payload, sig] = parts;
   const expected = Buffer.from(signature(payload));
   const received = Buffer.from(sig);
   if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) return null;
   try {
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    if (typeof claims.sub !== 'string' || !Number.isInteger(claims.tv)
+    if (!claims || typeof claims !== 'object' || typeof claims.sub !== 'string' || claims.sub.length === 0
+      || !Number.isInteger(claims.tv) || claims.tv < 0
       || !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000) return null;
     return claims;
   } catch { return null; }

@@ -114,7 +114,7 @@ const mug = (cx: DomainValue, cy: DomainValue) => `<g transform="translate(${cx}
 
 // ── the cards ──
 export function card(type: DomainValue, d: DomainValue, ref: DomainValue) {
-  const cta = ref ? `${esc(ref)} sent you  ·  claim your street at omertà` : 'claim your street  ·  omertà';
+  const cta = ref ? `${ref} sent you  ·  claim your street at omertà` : 'claim your street  ·  omertà';
   const fam = d.gang ? `${esc(d.gang)}${d.tag ? ` [${esc(d.tag)}]` : ''}` : 'no family';
   if (type === 'wanted') {
     const price = d.bounty > 0 ? `$${Number(d.bounty).toLocaleString('en-US')} ON THEIR HEAD`
@@ -165,7 +165,7 @@ export function card(type: DomainValue, d: DomainValue, ref: DomainValue) {
 
 // ── THE BEEF CARD — a rivalry poster. Two mugs, the body count between them, and who's ahead.
 export function beefCard(d: DomainValue, ref: DomainValue) {
-  const cta = ref ? `${esc(ref)} sent you  ·  pick a side at omertà` : 'pick a side  ·  omertà';
+  const cta = ref ? `${ref} sent you  ·  pick a side at omertà` : 'pick a side  ·  omertà';
   if (!d.found) {
     return frame(`
       <text x="${W / 2}" y="240" text-anchor="middle" fill="${BLOOD}" font-size="64" letter-spacing="8">NO BLOOD SPILLED</text>
@@ -301,7 +301,7 @@ export async function rivalryDossier(pool: DbPool, nameA: DomainValue, nameB: Do
   const da = await publicDossier(pool, nameA);
   const db = await publicDossier(pool, nameB);
   const beef = await beefDossier(pool, nameA, nameB);
-  if (!da.found || !db.found || da.name === db.name) {
+  if (!da.found || !db.found || !beef.found || da.name === db.name) {
     return {
       found: false,
       a: { name: String(nameA || '?') },
@@ -326,7 +326,7 @@ export async function rivalryDossier(pool: DbPool, nameA: DomainValue, nameB: Do
 }
 
 export function rivalryCard(d: DomainValue, ref: DomainValue) {
-  const cta = ref ? `${esc(ref)} sent you  ·  enter the arena at omertà` : 'human vs machine  ·  omertà';
+  const cta = ref ? `${ref} sent you  ·  enter the arena at omertà` : 'human vs machine  ·  omertà';
   if (!d.found) {
     return frame(`
       <text x="${W / 2}" y="240" text-anchor="middle" fill="${TEAL}" font-size="60" letter-spacing="8">TALE OF THE TAPE</text>

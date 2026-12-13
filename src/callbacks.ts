@@ -20,9 +20,10 @@ export async function dilemmaState(db: Queryable, ch: CharacterRecord) {
   const lvl = levelOf(Number(ch.respect || 0));
   const claims = await accountDailyClaims(db, ch.account_id, 0, 'dilemma');
   const chosen = claims.has('spare') ? 'spare' : claims.has('lean') ? 'lean' : null;
+  const acct = (await db.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0];
   return {
     ...CHAPTER1_DILEMMA,
-    available: !ch.is_npc && lvl >= CHAPTER1_DILEMMA.minLvl && !chosen,
+    available: !ch.is_npc && !acct?.agent_flag && lvl >= CHAPTER1_DILEMMA.minLvl && !chosen,
     chosen,
   };
 }
@@ -227,6 +228,7 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
         [pre.id, tipDist.id, tipUntil],
       ).catch(() => {});
       payload.reward = 'tip';
+      delete payload.from;
       payload.district = tipDist.id;
       payload.districtName = districtName(tipDist.id);
       await pool.query(

@@ -121,10 +121,14 @@ function crimePlan(ch: CharacterRecord, owned: OwnedState) {
   const lvl = levelOf(Number(ch.respect));
   const unlocked = CRIMES.filter((c: DomainValue) => c.lvl <= lvl);
   if (!unlocked.length) return null;
-  if (jailed(ch)) {
+  if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) {
     const earliest = unlocked.sort((a: DomainValue, b: DomainValue) => a.nerve - b.nerve)[0];
-    return crimeDescriptor(earliest, { executable: false,
-      blockedBy: [{ code: 'jailed', availableAt: new Date(ch.jail_until).toISOString() }] });
+    const blockedBy: DomainValue[] = [];
+    if (jailed(ch)) blockedBy.push({ code: 'jailed', availableAt: new Date(ch.jail_until).toISOString() });
+    if (hospitalized(ch)) blockedBy.push({ code: 'hosp', availableAt: new Date(ch.hosp_until).toISOString() });
+    if (safeHoused(ch)) blockedBy.push({ code: 'safe', availableAt: new Date(ch.safe_until).toISOString() });
+    if (witproActive(ch)) blockedBy.push({ code: 'witpro', availableAt: new Date(ch.witpro_until).toISOString() });
+    return crimeDescriptor(earliest, { executable: false, blockedBy });
   }
   const eligible = unlocked.filter((c: DomainValue) => c.nerve <= Number(ch.nerve));
   const best = eligible.sort((a: DomainValue, b: DomainValue) =>
@@ -351,7 +355,7 @@ function kitchenPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState
       }
     }
   }
-  if (!jailed(ch) && !safeHoused(ch) && Number(ch.nerve) >= 1 && Number(ch.energy) >= (M4.DEAL_ENERGY || 4) && coolLeft(ch.street_action_at) <= 0) {
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && Number(ch.nerve) >= 1 && Number(ch.energy) >= (M4.DEAL_ENERGY || 4) && coolLeft(ch.street_action_at) <= 0) {
     const stashItem = (owned?.stash || []).find((s: DomainValue) => Number(s.qty) > 0);
     if (stashItem) {
       const drug = drugOf(stashItem.drug_id);
@@ -409,11 +413,19 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
   const usedCargo = Object.values(owned.cargo || {}).reduce((sum: DomainValue, qty: DomainValue) => sum + Number(qty || 0), 0);
   let room = Math.max(0, Number(sheet.cargoCap) - usedCargo);
   let inventoryValue = 0, recoverable = 0;
-  for (const item of convoy.manifest || []) {
-    const quantity = Math.min(Number(item.qty), room);
-    room -= quantity;
-    recoverable += quantity;
-    inventoryValue += quantity * goodPriceOf(item.good, convoy.to);
+  if (convoy.cargoKind === 'stash') {
+    const units = Math.max(0, Number(convoy.units || 0));
+    const drug = convoy.drug ? drugOf(convoy.drug) : null;
+    const quality = Math.max(0.5, Number(convoy.drugQuality || 100) / 100);
+    recoverable = units;
+    inventoryValue = units * Number(drug?.base || 0) * quality;
+  } else {
+    for (const item of convoy.manifest || []) {
+      const quantity = Math.min(Number(item.qty), room);
+      room -= quantity;
+      recoverable += quantity;
+      inventoryValue += quantity * goodPriceOf(item.good, convoy.to);
+    }
   }
   const destinationTravel = ch.loc === convoy.to ? 0 : CONSTANTS.TRAVEL_COST;
   if (convoy.status === 'transit') {
@@ -436,7 +448,9 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
     }], actions: [], blockedActions: [blocked] };
   }
   if (convoy.status === 'loading') {
-    const totalUnits = (convoy.manifest || []).reduce((sum: DomainValue, item: DomainValue) => sum + Number(item.qty || 0), 0);
+    const totalUnits = convoy.cargoKind === 'stash'
+      ? Math.max(0, Number(convoy.units || 0))
+      : (convoy.manifest || []).reduce((sum: DomainValue, item: DomainValue) => sum + Number(item.qty || 0), 0);
     const minUnits = Number(board.minUnits || 20);
     if (totalUnits >= minUnits) {
       const id = `convoy:${convoy.id}`;
@@ -455,7 +469,7 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
         actions: [action], blockedActions: [],
       };
     }
-    if (ch.loc === convoy.origin) {
+    if (convoy.cargoKind !== 'stash' && ch.loc === (convoy.from ?? convoy.origin)) {
       const trunkEntry = Object.entries(owned.cargo || {}).find(([, q]: DomainValue) => Math.floor(Number(q || 0)) > 0);
       if (trunkEntry) {
         const [goodId, haveRaw] = trunkEntry;
@@ -644,7 +658,8 @@ function loanPlans(ch: CharacterRecord, board: DomainValue) {
 
 function organizationPlans(board: DomainValue, ch: CharacterRecord, policy: DomainValue) {
   const crew = board.crew;
-  if (!crew && policy?.archetype === 'capo_recruiter' && !jailed(ch) && !safeHoused(ch)) {
+  if (!crew && policy?.archetype === 'capo_recruiter' && !jailed(ch) && !safeHoused(ch)
+    && levelOf(Number(ch.respect)) >= Number(board.minLevel || 3)) {
     const cleanName = `${String(ch.name || 'Syndicate').slice(0, 14)} Crew`;
     const id = 'organization:crew:create';
     const actionId = `${id}:now`;
@@ -819,7 +834,7 @@ async function progressionActions(
   const garageCap = CONSTANTS.GARAGE_CAP + ladderFx(acct, 'garage');
   const cars = owned?.cars || [];
   const boostCool = ch.gta_at ? coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS) : 0;
-  if ((cash >= reserve || brokeZeroNerve) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
+  if ((cash >= reserve || brokeZeroNerve) && !witproActive(ch) && Number(ch.energy) >= 10 && boostCool <= 0 && cars.length < garageCap) {
     out.push(valued({
       id: 'garage:boost', kind: 'garage_manage', label: 'Boost a car for the garage',
       method: 'POST', path: '/v1/garage/boost', body: {}, executable: true,
@@ -1244,7 +1259,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         break;
       }
     }
-    if (Number(ch.energy) >= 10) {
+    if (!witproActive(ch) && Number(ch.energy) >= 10) {
       const esc = (await db.query(
         `SELECT cc.convoy_id, cc.escort_reward, cv.destination
            FROM convoy_contracts cc
@@ -1376,7 +1391,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
     const crewHeistCd = ch.crew_heist_at ? coolLeft(ch.crew_heist_at) : ch.solo_heist_at ? 0 : coolLeft(ch.heist_at);
-    if (crewHeistCd <= 0) {
+    if (!witproActive(ch) && crewHeistCd <= 0) {
       const activeHeist = (await db.query(
         `SELECT h.id, h.job, h.created_at, m.role, m.committed_until
            FROM crew_heist_members m

@@ -267,6 +267,8 @@ async function loadArena() {
         $('stats').innerHTML = '';
         $('board').innerHTML = '<div class="empty">No rankings are available until the snapshot loads.</div>';
         $('activity').innerHTML = '<div class="empty">No machine dispatches are available until the snapshot loads.</div>';
+        $('leagues').innerHTML = '<div class="empty">No model benchmarks are available until the snapshot loads.</div>';
+        $('blotter').innerHTML = '<div class="empty">No city blotter entries are available until the snapshot loads.</div>';
       }
       $('snapshot-error').innerHTML = '<p>' + (snapshotTime ? 'The board could not refresh. The last successful snapshot is still shown below.' : 'The public snapshot could not load. Try again to read the current rankings.') + '</p><button class="refresh" type="button" id="retry-board">Try again</button>';
       $('retry-board').onclick = loadArena;

@@ -56,7 +56,7 @@ function exact(name, actual, expected) {
 }
 function closed(name, value, keys) {
   obj(name, value);
-  for (const k of keys) if (!(k in value)) throw Error(`${name}.${k}: missing required manifest field`);
+  for (const k of keys) if (!Object.hasOwn(value, k)) throw Error(`${name}.${k}: missing required manifest field`);
   for (const k of Object.keys(value)) if (!keys.includes(k)) throw Error(`${name}.${k}: unknown manifest field`);
 }
 function range(name, value, low, high) {
@@ -292,13 +292,24 @@ export function buildMarketV2DeploymentPlan(input, { contractsRoot = ROOT, artif
   if (startsAt <= now || endsAt <= startsAt || endsAt - startsAt > 365n * 86400n) throw Error('A future season of at most 365 days is required');
   integer('season.lowerTick', s.lowerTick, -887272, 887272); integer('season.upperTick', s.upperTick, -887272, 887272);
   if (s.lowerTick >= s.upperTick || s.lowerTick % spacing || s.upperTick % spacing) throw Error('Season range must align to canonical tick spacing');
+  const forbiddenRecipientTargets = new Set([external.omr.address, external.poolManager.address, factory].map(x => x.toLowerCase()));
+  for (const role of ['dev', 'rwa', 'community']) {
+    if (forbiddenRecipientTargets.has(r[role].toLowerCase())) {
+      throw Error(`roles.${role}: cannot collide with external.omr, external.poolManager, or create2.factory`);
+    }
+  }
   const familyMap = new Map();
   if (!Array.isArray(s.families) || s.families.length === 0 || s.families.length > 4) throw Error('1..4 explicit initial family treasuries required');
   for (const family of s.families) {
     closed('family', family, ['id', 'treasury']);
     const id = uint('family.id', family.id, 64).toString();
     if (familyMap.has(id)) throw Error('Duplicate family treasury');
-    familyMap.set(id, address(`family.${id}.treasury`, family.treasury));
+    const treasury = address(`family.${id}.treasury`, family.treasury);
+    const treasuryLower = treasury.toLowerCase();
+    if (treasuryLower === deployed.turf.toLowerCase() || forbiddenRecipientTargets.has(treasuryLower)) {
+      throw Error(`family.${id}.treasury: cannot collide with deployed.turf, external.omr, external.poolManager, or create2.factory`);
+    }
+    familyMap.set(id, treasury);
   }
   const owners = obj('season.owners', s.owners);
   closed('season.owners', owners, ['families', 'shares', 'count']);
@@ -340,11 +351,12 @@ export function buildMarketV2DeploymentPlan(input, { contractsRoot = ROOT, artif
   range('stability.recoveryX', p.stability.recoveryX, 1, y);
   if (!Array.isArray(p.stability.limits) || p.stability.limits.length !== 7) throw Error('Seven explicit tranche limits required');
   for (const [i, limits] of p.stability.limits.entries()) {
+    obj(`policies.stability.limits[${i}]`, limits);
     for (const currency of ['native', 'omr']) {
       // Missing keys are diagnosed as constructor fields below; present values must also obey
       // cross-field budget inequalities, not merely fit the ABI's integer widths.
       const keys = ['PerAction', 'PerEpisode', 'Lifetime', 'Regeneration'].map(k => currency + k);
-      if (keys.some(k => !(k in limits))) continue;
+      if (keys.some(k => !Object.hasOwn(limits, k))) continue;
       const values = keys.map(k => range(`stability.limits[${i}].${k}`, limits[k], 0, u128));
       if (values[0] > values[1] || values[1] > values[2] || values[3] > values[1]) throw Error('Tranche budget ordering is inconsistent');
     }
@@ -369,10 +381,10 @@ export function buildMarketV2DeploymentPlan(input, { contractsRoot = ROOT, artif
   const fixedStability = { safe: r.safe, manager: external.poolManager.address, key: pool, marketState: deployed.marketState,
     feeRecipients: Array.from({ length: 7 }, (_, i) => i === 6 ? deployed.turfFeeBridge : deployed.reserveFunding),
     turfLower: s.lowerTick, turfUpper: s.upperTick, turfSeasonStart: startsAt, turfSeasonEnd: endsAt };
-  for (const k of Object.keys(fixedStability)) if (k in p.stability) throw Error(`policies.stability.${k}: binding is derived, not a policy input`);
+  for (const k of Object.keys(fixedStability)) if (Object.hasOwn(p.stability, k)) throw Error(`policies.stability.${k}: binding is derived, not a policy input`);
   args.controller = [{ ...p.stability, ...fixedStability }];
   const fixedBond = { safe: r.safe, proceedsRecipient: deployed.reserveFunding, manager: external.poolManager.address, key: pool, marketState: deployed.marketState };
-  for (const k of Object.keys(fixedBond)) if (k in p.bond) throw Error(`policies.bond.${k}: binding is derived, not a policy input`);
+  for (const k of Object.keys(fixedBond)) if (Object.hasOwn(p.bond, k)) throw Error(`policies.bond.${k}: binding is derived, not a policy input`);
   args.bond = [{ ...p.bond, ...fixedBond }];
   args.arbitrage = [external.poolManager.address, pool, deployed.reserveFunding, p.arbitrage.reserveProfitBps, p.arbitrage.maxInput];
   args.commitment = [r.safe, external.positionManager.address, deployed.marketState, pool, p.commitment.maxAge, p.commitment.minLiquidity];
@@ -498,7 +510,7 @@ export function buildMarketV2DeploymentPlan(input, { contractsRoot = ROOT, artif
   const minimums = [p.market.requiredLiquidity, p.stability.minLiquidity, p.bond.minLiquidity, p.commitment.minLiquidity];
   if (minimums.some(x => liquidity < BigInt(x))) throw Error('Bootstrap liquidity does not meet observation/strategy prerequisites');
   const ceil = (n, d) => (n + d - 1n) / d;
-  const required0 = ceil(liquidity * (1n << 96n) * (upper - price), price * upper);
+  const required0 = ceil(ceil(liquidity * (1n << 96n) * (upper - price), upper), price);
   const required1 = ceil(liquidity * (price - lower), 1n << 96n);
   if (required0 > max0 || required1 > max1) throw Error('Bootstrap asset caps cannot fund requested liquidity');
   const poolAbi = [{ type: 'function', name: 'initialize', stateMutability: 'nonpayable', inputs: [{ ...POOL_PARAM, name: 'key' }, { name: 'sqrtPriceX96', type: 'uint160' }], outputs: [{ type: 'int24' }] }];

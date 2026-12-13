@@ -33,16 +33,64 @@ export function firstStringArg(src, from) {
   const parts = [];
   for (i++; i < src.length; i++) {
     const c = src[i];
-    if (c === '\\') { out += src[i + 1]; i++; continue; }
+    if (c === '\\') { if (i + 1 < src.length) out += src[i + 1]; i++; continue; }
     if (q === '`' && c === '$' && src[i + 1] === '{') {
       interpolated = true; depth = 1; i++;
-      // Capture the expression text with brace matching, so a nested object literal or a nested
-      // template inside the interpolation does not end it early.
+      // Capture the expression text with brace matching, ignoring braces inside strings/comments
+      // so a nested object literal, quoted brace, or nested template does not end it early.
       let expr = '';
+      let strQ = null;
+      let inLineComment = false;
+      let inBlockComment = false;
+      const tmplDepths = [];
       for (let j = i + 1; j < src.length; j++) {
         const d = src[j];
+        const next = src[j + 1];
+        if (inLineComment) {
+          if (d === '\n') inLineComment = false;
+          expr += d;
+          continue;
+        }
+        if (inBlockComment) {
+          if (d === '*' && next === '/') {
+            expr += '*/';
+            j++;
+            inBlockComment = false;
+            continue;
+          }
+          expr += d;
+          continue;
+        }
+        if (strQ) {
+          if (d === '\\') {
+            expr += d;
+            if (j + 1 < src.length) { expr += next; j++; }
+            continue;
+          }
+          if (strQ === '`' && d === '$' && next === '{') {
+            expr += '${';
+            j++;
+            tmplDepths.push(depth);
+            depth++;
+            strQ = null;
+            continue;
+          }
+          if (d === strQ) strQ = null;
+          expr += d;
+          continue;
+        }
+        if (d === '/' && next === '/') { inLineComment = true; expr += '//'; j++; continue; }
+        if (d === '/' && next === '*') { inBlockComment = true; expr += '/*'; j++; continue; }
+        if (d === "'" || d === '"' || d === '`') { strQ = d; expr += d; continue; }
         if (d === '{') depth++;
-        else if (d === '}') { depth--; if (depth === 0) { parts.push(expr); i = j; break; } }
+        else if (d === '}') {
+          depth--;
+          if (depth === 0) { parts.push(expr); i = j; break; }
+          if (tmplDepths.length && depth === tmplDepths[tmplDepths.length - 1]) {
+            tmplDepths.pop();
+            strQ = '`';
+          }
+        }
         expr += d;
       }
       continue;

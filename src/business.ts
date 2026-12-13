@@ -13,7 +13,8 @@ import { setCargo } from './economy.ts';
 import { activeGuardSoldier } from './soldiers.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { activeDynastyConsigliereOf, marriedPartnerAccount } from './dynasty.ts';
-import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
+import { hasDistrictLandmark } from './landmarks.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds } from './social/gangs.ts';
 import { garnishWelsherDebt } from './loans.ts';
@@ -184,6 +185,7 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
       [ch.account_id, curWeek, curWeek - 1],
     )).rows[0];
     if (policeConc) favorMult *= 0.80;
+    if (frontDist && await hasDistrictLandmark(client, ch.account_id, frontDist)) favorMult *= 0.90;
   }
   if (ch?.id && frontDist) {
     const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0];
@@ -981,7 +983,7 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
     throw new GameError('cooldown', `That front just fought off a move — let it settle for ${coolWait(takeCool)}.`, { cooldownSeconds: takeCool });
   const holderEnforcing = await holderEnforcementActive(client, r, h.owned.gangId);
   const distressed = isCold(r) || isTorched(r) || decayedScrutiny(r) >= 70;
-  const atWar = !!(h.owned.gangId && h.victimOwned.gangId && h.owned.gang?.war_with === h.victimOwned.gangId);
+  const atWar = !!(h.owned.gangId && h.victimOwned.gangId && warActive(h.owned.gang) && h.owned.gang?.war_with === h.victimOwned.gangId);
   const discounted = distressed || atWar;
   const ledgerForensic = ch.path === 'ledger' && levelOf(Number(ch.respect)) >= 25 && (isCold(r) || !!owner.indicted_at);
   const buyoutMult = (distressed ? 0.65 : atWar ? 0.80 : 1) * (ledgerForensic ? 0.85 : 1) * (holderEnforcing ? 0.50 : 1);
@@ -1049,11 +1051,11 @@ export async function businessDirectory(pool: Queryable, viewerId: DomainValue =
     const vCh = (await pool.query('SELECT path, respect FROM characters WHERE id=$1', [viewerId])).rows[0];
     if (vCh && vCh.path === 'ledger' && levelOf(Number(vCh.respect || 0)) >= 25) viewerLedger25 = true;
     const gRow = (await pool.query(
-      'SELECT g.id, g.war_with FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id WHERE gm.character_id=$1',
+      'SELECT g.id, g.war_with, g.war_until FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id WHERE gm.character_id=$1',
       [viewerId],
     )).rows[0];
     viewerGang = gRow?.id || null;
-    viewerWarWith = gRow?.war_with || null;
+    viewerWarWith = warActive(gRow) ? gRow.war_with : null;
   }
   return {
     ledgerForensicActive: viewerLedger25,

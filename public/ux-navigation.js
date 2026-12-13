@@ -127,7 +127,16 @@
         <div id="ux-readiness" class="ux-readiness" aria-label="Activity clocks"></div>`;
       // Avoid replacing a focused shortcut when live state changes.
       if (strip.dataset.markup !== markup) {
-        const focused = strip.contains(document.activeElement) ? document.activeElement?.getAttribute('data-ux-go') || (document.activeElement?.hasAttribute('data-ux-pin') ? 'pin' : 'search') : '';
+        const active = strip.contains(document.activeElement) ? document.activeElement : null;
+        const focused = active
+          ? (active.getAttribute('data-ux-go')
+            || (active.hasAttribute('data-ux-pin') ? 'pin'
+              : active.hasAttribute('data-ux-search') ? 'search'
+                : active.hasAttribute('data-ux-tips') ? 'tips'
+                  : active.hasAttribute('data-ux-alltabs') ? 'alltabs'
+                    : active.getAttribute('data-ux-clock-id') ? `clock:${active.getAttribute('data-ux-clock-id')}`
+                      : ''))
+          : '';
         strip.innerHTML = markup; strip.dataset.markup = markup;
         strip.querySelectorAll('[data-ux-go]').forEach((b) => b.onclick = () => go(b.dataset.uxGo));
         strip.querySelector('[data-ux-pin]').onclick = () => {
@@ -143,7 +152,12 @@
         strip.querySelector('[data-ux-tips]').onclick = () => { tipsEnabled = !tipsEnabled; save(); renderStrip(); renderDiscovery(); strip.querySelector('[data-ux-tips]')?.focus(); };
         const allBtn = strip.querySelector('[data-ux-alltabs]');
         if (allBtn) allBtn.onclick = () => { window.toggleOmertaAllTabs?.(true); renderStrip(); strip.querySelector('[data-ux-alltabs]')?.focus(); };
-        if (focused) [...strip.querySelectorAll('button')].find((b) => b.dataset.uxGo === focused || (focused === 'pin' && b.hasAttribute('data-ux-pin')) || (focused === 'search' && b.hasAttribute('data-ux-search')))?.focus({ preventScroll: true });
+        if (focused) [...strip.querySelectorAll('button')].find((b) => b.dataset.uxGo === focused
+          || (focused === 'pin' && b.hasAttribute('data-ux-pin'))
+          || (focused === 'search' && b.hasAttribute('data-ux-search'))
+          || (focused === 'tips' && b.hasAttribute('data-ux-tips'))
+          || (focused === 'alltabs' && b.hasAttribute('data-ux-alltabs'))
+          || (focused.startsWith('clock:') && b.dataset.uxClockId === focused.slice(6)))?.focus({ preventScroll: true });
       }
     }
     function renderDiscovery() {
@@ -418,7 +432,7 @@
     const sig = ac ? { signal: ac.signal } : undefined;
     const onFieldDirty = (event) => { if (event.target.closest?.('#tabbodies') && safeField(event.target)) dirty.add(event.target); };
     const onShortcut = (event) => {
-      if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k' || !state().me || document.querySelector('.modal-bg:not(.hidden),dialog[open],.fieldwork-confirm,[role="alertdialog"]')) return;
+      if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || typeof event.key !== 'string' || event.key.toLowerCase() !== 'k' || !state().me || document.querySelector('.modal-bg:not(.hidden),dialog[open],.fieldwork-confirm,[role="alertdialog"]')) return;
       event.preventDefault(); $('#btn-jump')?.click();
     };
     const onMediaChange = () => reachAction(activePanel());

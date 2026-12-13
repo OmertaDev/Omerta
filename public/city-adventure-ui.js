@@ -41,7 +41,7 @@
       for (const act of list(enc.actions)) {
         bar.append(btn(act.label, opts.onBind, () => opts.onAction?.(act), {
           cls: act.body?.move === 'strike' ? 'prime' : '',
-          disabled: opts.pending || act.available === false,
+          disabled: opts.pending || !act.available,
         }));
       }
       card.append(bar);

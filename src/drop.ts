@@ -229,10 +229,18 @@ export async function loadAllocations(pool: DbPool, rows: DomainValue) {
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
+const parseTimestamp = (v: DomainValue) => {
+  if ((typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v)) || v instanceof Date) {
+    const d = new Date(v);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return null;
+};
+
 // ── MOD: set the claim window. Both timestamps required and ordered; closing early is setting
 export async function setDropWindow(pool: DbPool, opensAt: DomainValue, closesAt: DomainValue) {
-  const opens = new Date(opensAt), closes = new Date(closesAt);
-  if (Number.isNaN(opens.getTime()) || Number.isNaN(closes.getTime()))
+  const opens = parseTimestamp(opensAt), closes = parseTimestamp(closesAt);
+  if (!opens || !closes)
     throw new GameError('window', 'opensAt and closesAt must be timestamps.');
   if (closes <= opens) throw new GameError('window', 'The window must close after it opens.');
   await pool.query('UPDATE drop_state SET opens_at=$1, closes_at=$2 WHERE id=1', [opens, closes]);

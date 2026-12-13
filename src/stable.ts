@@ -144,11 +144,15 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   const amt = Math.floor(Number(body?.stake));
   if (!(Number.isFinite(amt) && amt >= STABLE.MIN_STAKE)) throw new GameError('min', `The minimum wager is ${usd(STABLE.MIN_STAKE)}.`);
   if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "Their owner can't make a match right now.");
-  const [first, second] = [String(body?.myRacer || ''), String(body?.theirRacer || '')].sort();
+  const myRacerId = typeof body?.myRacer === 'string' ? body.myRacer.trim() : '';
+  const theirRacerId = typeof body?.theirRacer === 'string' ? body.theirRacer.trim() : '';
+  if (!myRacerId) throw new GameError('no_racer', 'Pick one of your own racers.');
+  if (!theirRacerId) throw new GameError('no_opponent', "That racer isn't in their stable.");
+  const [first, second] = [myRacerId, theirRacerId].sort();
   await client.query('SELECT 1 FROM racers WHERE id=$1 FOR UPDATE', [first]);
   await client.query('SELECT 1 FROM racers WHERE id=$1 FOR UPDATE', [second]);
-  const r = (await client.query('SELECT * FROM racers WHERE id=$1', [body?.myRacer])).rows[0];
-  const or = (await client.query('SELECT * FROM racers WHERE id=$1', [body?.theirRacer])).rows[0];
+  const r = (await client.query('SELECT * FROM racers WHERE id=$1', [myRacerId])).rows[0];
+  const or = (await client.query('SELECT * FROM racers WHERE id=$1', [theirRacerId])).rows[0];
   if (!r || r.character_id !== ch.id) throw new GameError('no_racer', 'Pick one of your own racers.');
   if (!or || or.character_id !== opponent.id) throw new GameError('no_opponent', "That racer isn't in their stable.");
   if (r.kind !== or.kind) throw new GameError('kind', `A ${r.kind} races ${r.kind}s — match the kind.`);
@@ -199,15 +203,18 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
 
 export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damId: DomainValue, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
-  if (String(sireId) === String(damId)) throw new GameError('same', 'Breeding takes two different racers.');
+  const sId = typeof sireId === 'string' ? sireId.trim() : '';
+  const dId = typeof damId === 'string' ? damId.trim() : '';
+  if (!sId || !dId) throw new GameError('no_racer', 'Both parents must be your own racers.');
+  if (sId === dId) throw new GameError('same', 'Breeding takes two different racers.');
   const n = String(name || '').trim();
   if (n.length < 3 || n.length > 24) throw new GameError('name', "A foal's name runs 3–24 characters.");
   if (!/^[\w .,'&-]+$/.test(n)) throw new GameError('name', 'Letters, numbers and simple punctuation only.');
-  const [first, second] = [String(sireId), String(damId)].sort();
+  const [first, second] = [sId, dId].sort();
   await client.query('SELECT 1 FROM racers WHERE id=$1 FOR UPDATE', [first]);
   await client.query('SELECT 1 FROM racers WHERE id=$1 FOR UPDATE', [second]);
-  const sire = (await client.query('SELECT * FROM racers WHERE id=$1', [sireId])).rows[0];
-  const dam = (await client.query('SELECT * FROM racers WHERE id=$1', [damId])).rows[0];
+  const sire = (await client.query('SELECT * FROM racers WHERE id=$1', [sId])).rows[0];
+  const dam = (await client.query('SELECT * FROM racers WHERE id=$1', [dId])).rows[0];
   if (!sire || sire.character_id !== ch.id || !dam || dam.character_id !== ch.id)
     throw new GameError('no_racer', 'Both parents must be your own racers.');
   if (sire.kind !== dam.kind) throw new GameError('kind', 'A dog and a horse cannot be bred — match the kind.');
@@ -219,7 +226,7 @@ export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damI
   const stamina = rollPedigreeStat(k, sire.stamina, dam.stamina, parentGen);
   const heart = rollPedigreeStat(k, sire.heart, dam.heart, parentGen);
   ch.cash = Number(ch.cash) - STABLE.BREED_COST;
-  await client.query('DELETE FROM racers WHERE id IN ($1,$2)', [sireId, damId]); // the parents retire to stud
+  await client.query('DELETE FROM racers WHERE id IN ($1,$2)', [sId, dId]); // the parents retire to stud
   const id = crypto.randomUUID();
   await client.query('INSERT INTO racers (id, character_id, kind, name, speed, stamina, heart, generation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
     [id, ch.id, sire.kind, n, speed, stamina, heart, foalGen]);

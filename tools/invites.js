@@ -21,10 +21,23 @@ export function validateBatch(batch) {
     throw new Error('Invalid invite batch; no database writes made.');
   return batch;
 }
+function resolveReal(target) {
+  let cur = path.resolve(target);
+  const tail = [];
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    tail.unshift(path.basename(cur));
+    cur = parent;
+  }
+  const base = fs.existsSync(cur) ? fs.realpathSync(cur) : cur;
+  return tail.length ? path.join(base, ...tail) : base;
+}
 export function exportBatch(batch, outputDir) {
   validateBatch(batch);
   if (!outputDir) throw new Error('An explicit --output-dir outside the repository is required.');
-  const dir = path.resolve(outputDir), relative = path.relative(repo, dir);
+  const dir = path.resolve(outputDir);
+  const relative = path.relative(fs.realpathSync(repo), resolveReal(dir));
   if (!relative || (!relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)))
     throw new Error('Invite batches must be stored outside the repository.');
   if (fs.existsSync(dir)) throw new Error('Output directory already exists; refusing to overwrite an invite batch.');
@@ -63,7 +76,7 @@ export async function importBatch(pool, input) {
     }
     await client.query('COMMIT');
     return { count: batch.count, inserted, alreadyPresent: batch.count - inserted, batchId: batch.batchId };
-  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
   finally { client.release(); }
 }
 async function main() {

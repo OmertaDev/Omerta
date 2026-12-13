@@ -265,10 +265,13 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
     const { total: bounty } = await claimBounty(client, h, ch, victim.id, ['hospitalize']); // a jump only fulfils hospitalize contracts
     if (war) {
       await lockGangPair(client, h.owned.gangId, h.victimOwned.gangId);
-      await client.query(
-        `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN 1 ELSE 0 END,
-                          war_score_them = war_score_them + CASE WHEN id=$2 THEN 1 ELSE 0 END
-          WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId]);
+      const lockedGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+      if (warActive(lockedGang) && lockedGang.war_with === h.victimOwned.gangId) {
+        await client.query(
+          `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN 1 ELSE 0 END,
+                            war_score_them = war_score_them + CASE WHEN id=$2 THEN 1 ELSE 0 END
+            WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId]);
+      }
     }
     let rattledSeconds = 0;
     if (ch.path === 'ring' && atkLvl >= 25) {
@@ -683,11 +686,14 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
       const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
       if (warActive(myGang) && myGang.war_with === h.victimOwned.gangId) {
         await lockGangPair(client, h.owned.gangId, h.victimOwned.gangId);
-        await client.query(
-          `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN 2 ELSE 0 END,
-                            war_score_them = war_score_them + CASE WHEN id=$2 THEN 2 ELSE 0 END
-            WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId]);
-        warWound = true;
+        const lockedGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+        if (warActive(lockedGang) && lockedGang.war_with === h.victimOwned.gangId) {
+          await client.query(
+            `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN 2 ELSE 0 END,
+                              war_score_them = war_score_them + CASE WHEN id=$2 THEN 2 ELSE 0 END
+              WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId]);
+          warWound = true;
+        }
       }
     }
     await h.notify(client, victim.id, 'attempt', {
@@ -1295,11 +1301,14 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
     if (warActive(myGang) && myGang.war_with === h.victimOwned.gangId) {
       await lockGangPair(client, h.owned.gangId, h.victimOwned.gangId);
-      await client.query(
-        `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN $3 ELSE 0 END,
-                          war_score_them = war_score_them + CASE WHEN id=$2 THEN $3 ELSE 0 END
-          WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId, M3.WAR_KILL_POINTS]);
-      warKill = true;
+      const lockedGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+      if (warActive(lockedGang) && lockedGang.war_with === h.victimOwned.gangId) {
+        await client.query(
+          `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN $3 ELSE 0 END,
+                            war_score_them = war_score_them + CASE WHEN id=$2 THEN $3 ELSE 0 END
+            WHERE id IN ($1,$2)`, [h.owned.gangId, h.victimOwned.gangId, M3.WAR_KILL_POINTS]);
+        warKill = true;
+      }
     }
   }
   await h.notify(client, victim.id, 'whacked', { from: ch.name });

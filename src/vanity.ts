@@ -31,6 +31,7 @@ export async function changeName(ch: CharacterRecord, name: DomainValue, client:
 export async function setTitle(ch: CharacterRecord, title: DomainValue, client: PoolClientLike, h: ActionContext) {
   const t = cleanText(title).replace(/\s+/g, ' ').trim().slice(0, VANITY.TITLE_MAX); // stored-XSS fix (R6)
   if (!t) { ch.title = null; return { ok: true, title: null }; }
+  if (t === ch.title) throw new GameError('same', 'You already carry that title.');
   await spendOmr(client, h, VANITY.TITLE_OMR, 'vanity:title');
   ch.title = t;
   return { ok: true, title: t, omr: VANITY.TITLE_OMR };
@@ -42,6 +43,7 @@ export async function setPlate(ch: CharacterRecord, carId: DomainValue, plate: D
   const p = String(plate || '').toUpperCase().replace(/\s+/g, ' ').trim();
   if (!/^[A-Z0-9 -]{2,8}$/.test(p) || p.length > VANITY.PLATE_MAX)
     throw new GameError('plate', `A plate is 2–${VANITY.PLATE_MAX} characters: letters, digits, space, dash.`);
+  if (String(car.plate || '').toUpperCase() === p) throw new GameError('same', 'That iron already wears that plate.');
   await spendOmr(client, h, VANITY.PLATE_OMR, 'vanity:plate');
   await client.query('UPDATE cars SET plate=$2 WHERE id=$1', [carId, p]);
   car.plate = p; // keep this transaction's view fresh
@@ -52,6 +54,8 @@ export async function recolorGang(ch: CharacterRecord, color: DomainValue, clien
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss picks the family colors.');
   const c = String(color || '').trim().toLowerCase();
   if (!/^#[0-9a-f]{6}$/.test(c)) throw new GameError('color', "A crest color is '#rrggbb'.");
+  if (h.owned.gang && String(h.owned.gang.color || '').toLowerCase() === c)
+    throw new GameError('same', 'The family already flies those colors.');
   await spendOmr(client, h, VANITY.GANG_COLOR_OMR, 'vanity:gang:color');
   await client.query('UPDATE gangs SET color=$2 WHERE id=$1', [h.owned.gangId, c]);
   if (h.owned.gang) h.owned.gang.color = c;
@@ -108,6 +112,8 @@ export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: Do
   if (newTag != null && !/^[A-Z0-9]{2,4}$/.test(newTag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   const finalName = newName ?? g.name, finalTag = newTag ?? g.tag;
+  if (finalName === g.name && finalTag === g.tag)
+    throw new GameError('same', 'The family already goes by that name and tag.');
   const clash = await client.query('SELECT id FROM gangs WHERE (LOWER(name)=LOWER($1) OR LOWER(tag)=LOWER($2)) AND id<>$3', [finalName, finalTag, h.owned.gangId]);
   if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
   await spendOmr(client, h, VANITY.GANG_RENAME_OMR, 'vanity:gang:name');

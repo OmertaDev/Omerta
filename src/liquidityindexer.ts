@@ -38,6 +38,13 @@ function canonicalLog(log: DomainValue, receipt?: DomainValue) {
 }
 const rawLogIdentity = (log: DomainValue) => JSON.stringify([lower(log.address), lower(log.transactionHash), lower(log.blockHash),
   String(log.blockNumber), Number(log.transactionIndex), Number(log.logIndex), log.topics.map(lower), lower(log.data)]);
+function isNonManifestAlchemistHarvest(m: DomainValue, target: DomainValue, event: DomainValue) {
+  if (event?.eventName !== 'Harvested') return false;
+  const bankJobs = m.jobs.filter((j: DomainValue) => m.contracts[j.target].address === target && (j.kind === 'bank_harvest' || j.kind === 'bank_sweep'));
+  if (!bankJobs.length) return false;
+  const user = lower(event.args?.user);
+  return !bankJobs.some((j: DomainValue) => j.kind === 'bank_harvest' && j.user === user);
+}
 function chooseJob(m: DomainValue, target: DomainValue, event: DomainValue) {
   let candidates = m.jobs.filter((j: DomainValue) => m.contracts[j.target].address === target && EVENT_KINDS[event.eventName]?.includes(j.kind));
   if (event.eventName === 'Swept') candidates = candidates.filter((j: DomainValue) => lower(event.args.currency) === (j.asset === 'native' ? zeroAddress : m.contracts.omr.address));
@@ -202,7 +209,9 @@ export async function syncLiquidityFlows(pool: DbPool, { manifest, clients, star
     const logs = new Map<DomainValue, DomainValue>();
     for (const log of discovered) {
       const id = canonicalLog(log);
-      if (!targets.includes(lower(log.address)) || BigInt(log.blockNumber) < from || BigInt(log.blockNumber) > to || !eventOf(log)) fail('unexpected_liquidity_log');
+      const ev = eventOf(log);
+      if (!targets.includes(lower(log.address)) || BigInt(log.blockNumber) < from || BigInt(log.blockNumber) > to || !ev) fail('unexpected_liquidity_log');
+      if (isNonManifestAlchemistHarvest(m, lower(log.address), ev)) continue;
       if (logs.has(id) && rawLogIdentity(log) !== rawLogIdentity(logs.get(id))) fail('conflicting_duplicate_liquidity_log');
       logs.set(id, log);
     }
@@ -225,7 +234,7 @@ export async function syncLiquidityFlows(pool: DbPool, { manifest, clients, star
           if (Number(entry.logIndex) <= previous) fail('unordered_receipt_logs');
           previous = Number(entry.logIndex);
           const e = eventOf(entry);
-          if (targets.includes(lower(entry.address)) && e && !logs.has(canonicalLog(entry))) fail('incomplete_liquidity_log_page');
+          if (targets.includes(lower(entry.address)) && e && !isNonManifestAlchemistHarvest(m, lower(entry.address), e) && !logs.has(canonicalLog(entry))) fail('incomplete_liquidity_log_page');
         }
         receipts.set(tx, receipt);
       }

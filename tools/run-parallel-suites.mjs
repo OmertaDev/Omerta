@@ -51,6 +51,7 @@ function parseArgs(argv) {
     else if (arg.startsWith('--shard=')) shardSpec = arg.slice('--shard='.length);
     else if (arg === '--standalone') standalone = true;
     else if (arg === '--list') listOnly = true;
+    else throw new Error(`Unknown argument: ${arg}`);
   }
   const match = /^(\d+)\/(\d+)$/.exec(shardSpec.trim());
   if (!match) throw new Error(`Invalid shard specification "${shardSpec}" (expected K/N, e.g. 1/6)`);
@@ -151,7 +152,6 @@ async function runLeafCommand(cmd, env) {
       windowsHide: true,
     });
   }
-  const closed = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   const chunks = [];
   let capturedBytes = 0;
   const MAX_CAPTURE = 512 * 1024;
@@ -161,6 +161,19 @@ async function runLeafCommand(cmd, env) {
       capturedBytes += chunk.length;
     }
   };
+  const closed = new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+    child.once('error', (err) => {
+      onData(Buffer.from(`spawn error: ${err?.message || String(err)}\n`));
+      finish({ code: 1, signal: null });
+    });
+    child.once('close', (code, signal) => finish({ code, signal }));
+  });
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
   let timedOut = false;

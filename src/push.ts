@@ -232,9 +232,11 @@ export async function removeAlertChannel(pool: DbPool, accountId: DomainValue, k
 let deliver = async (pool: DbPool, sub: DomainValue, payload: DomainValue) => {
   try {
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { timeout: 8_000 });
+    return true;
   } catch (e: DomainValue) {
     const code = e && e.statusCode;
     if (code === 404 || code === 410) await pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [sub.endpoint]).catch(() => {});
+    return false;
   }
 };
 export function __setDeliver(fn: DomainValue) { deliver = fn; }   // test seam only
@@ -255,7 +257,8 @@ let deliverChannel = async (pool: DbPool, channel: DomainValue, title: string, b
       || (channel.kind === 'telegram' && res.status === 400)) {
       await pool.query('UPDATE alert_channels SET enabled=false WHERE id=$1', [channel.id]).catch(() => {});
     }
-  } catch { /* best-effort: never stall the worker */ }
+    return Boolean(res.ok);
+  } catch { /* best-effort: never stall the worker */ return false; }
 };
 export function __setChannelDeliver(fn: DomainValue) { deliverChannel = fn; }   // test seam only
 
@@ -270,8 +273,7 @@ async function pushToAccount(pool: DbPool, accountId: DomainValue, title: Domain
       const payload = JSON.stringify({ title, body, url: url || '/' });
       const results = await Promise.allSettled(subs.map(async (s: DomainValue) => {
         if (!(await endpointAllowed(s.endpoint))) return 0;
-        await deliver(pool, s, payload);
-        return 1;
+        return (await deliver(pool, s, payload)) === false ? 0 : 1;
       }));
       for (const r of results) if (r.status === 'fulfilled') sent += r.value;
     }
@@ -283,8 +285,7 @@ async function pushToAccount(pool: DbPool, accountId: DomainValue, title: Domain
   const chResults = await Promise.allSettled(channels.map(async (ch: DomainValue) => {
     if (ch.kind === 'discord' && (!DISCORD_WEBHOOK_RE.test(String(ch.endpoint)) || !(await endpointAllowed(ch.endpoint)))) return 0;
     if (ch.kind === 'telegram' && !String(ch.endpoint || '').startsWith('https://api.telegram.org/bot')) return 0;
-    await deliverChannel(pool, ch, String(title || 'OMERTÀ'), String(body || ''));
-    return 1;
+    return (await deliverChannel(pool, ch, String(title || 'OMERTÀ'), String(body || ''))) === false ? 0 : 1;
   }));
   for (const r of chResults) if (r.status === 'fulfilled') sent += r.value;
   return sent;

@@ -82,7 +82,7 @@ export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
     await client.query('COMMIT');
     await drainQueue(pool); // drain queued withdrawals once funded_omr commits
     return { paid: pay, owed: round6(owed - pay) };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 

@@ -41,6 +41,10 @@ const argOf = (name, dflt) => {
 const DAYS = argOf('days', 7);
 const SESSIONS_PER_DAY = argOf('sessions', 2);
 const SESSION_MIN = argOf('session', 45);     // minutes of continuous play per sitting
+if (!Number.isFinite(DAYS) || DAYS < 1 || !Number.isFinite(SESSIONS_PER_DAY) || SESSIONS_PER_DAY < 1 || !Number.isFinite(SESSION_MIN) || SESSION_MIN < 1) {
+  console.error('invalid schedule flags: --days, --sessions, and --session must each be >= 1');
+  process.exit(1);
+}
 // --no-calendar / --no-newloops exist to SEPARATE the effects when comparing against an older run:
 // a number that moved could be the game, the calendar fix, or the wider ladder, and a single figure
 // cannot tell you which. Defaults are the honest current picture; the flags are for the A/B.
@@ -167,8 +171,9 @@ const advance = async (id, minutes) => {
 };
 
 // ── THE PLAYER ──────────────────────────────────────────────────────────────────────────────────
-const { body: auth } = await call('POST', '/v1/auth/guest', { body: { birthDate: SYNTHETIC_ADULT_BIRTH_DATE } });
-const token = auth.token;
+const authRes = await call('POST', '/v1/auth/guest', { body: { birthDate: SYNTHETIC_ADULT_BIRTH_DATE } });
+if (authRes.code !== 200 || !authRes.body?.token) { console.error('guest auth failed', authRes.code, authRes.body); process.exit(1); }
+const token = authRes.body.token;
 const created = await call('POST', '/v1/character', { token, body: { name: 'Sal Fontana' } });
 if (created.code !== 200) { console.error('character create failed', created.body); process.exit(1); }
 const charId = created.body.id;
@@ -1150,17 +1155,20 @@ for (const s of sessions) {
 }
 
 console.log('\nWHERE THE TIME WENT');
+const safePlayedMin = Math.max(1, playedMin);
+const safeTicks = Math.max(1, pool_.ticks);
+const safeNerveCapSum = Math.max(1, pool_.nerveCapSum);
 console.log(`  played                ${hhmm(playedMin)} across ${sessions.length} sittings`);
-console.log(`  idle (nothing to do)  ${Math.round(stallMin / playedMin * 100)}% of played minutes`);
-console.log(`  in lockup             ${Math.round(jailMin / playedMin * 100)}% of played minutes`);
+console.log(`  idle (nothing to do)  ${Math.round(stallMin / safePlayedMin * 100)}% of played minutes`);
+console.log(`  in lockup             ${Math.round(jailMin / safePlayedMin * 100)}% of played minutes`);
 
 console.log('\nWHAT ACTUALLY THROTTLES A SITTING');
 const crimes = (acted['crime:win'] || 0) + (acted['crime:bust'] || 0);
-console.log(`  crimes                ${(crimes / (playedMin / 60)).toFixed(1)}/hour played`
+console.log(`  crimes                ${(crimes / (safePlayedMin / 60)).toFixed(1)}/hour played`
   + `   (nerve regen ${PACING.NERVE_REGEN_PER_MIN}/min funds the drip)`);
-console.log(`  nerve pool            sat at ${Math.round(pool_.nerveSum / pool_.nerveCapSum * 100)}% of cap on average,`
-  + ` full at ${Math.round(pool_.nerveAtCap / pool_.ticks * 100)}% of minutes`);
-console.log(`  energy pool           full at ${Math.round(pool_.enAtCap / pool_.ticks * 100)}% of minutes`
+console.log(`  nerve pool            sat at ${Math.round(pool_.nerveSum / safeNerveCapSum * 100)}% of cap on average,`
+  + ` full at ${Math.round(pool_.nerveAtCap / safeTicks * 100)}% of minutes`);
+console.log(`  energy pool           full at ${Math.round(pool_.enAtCap / safeTicks * 100)}% of minutes`
   + `   (energy is spent by the gym + the garage only)`);
 console.log(`  the gym               ${acted.train || 0} sessions — hard-capped at ${Math.floor(SESSION_MIN / (PACING.TRAIN_CD_MS / 60000))}/sitting by the ${PACING.TRAIN_CD_MS / 60000}m cooldown`);
 console.log(`  the mission ladder    ${acted.mission || 0} jobs — the ${PACING.MISSION_CD_MS / 3600000}h cooldown is LONGER than a sitting,`

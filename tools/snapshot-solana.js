@@ -22,6 +22,8 @@
 // §10.4: none — this reads a foreign chain and writes a JSON file.
 import { writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { base58Encode } from '../src/sol.ts';
 
 // the classic SPL Token program (token-2022 communities pass --program)
@@ -30,6 +32,7 @@ export const SPL_TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 // ── the pure parse, exported for tests: an SPL token ACCOUNT is a fixed 165-byte layout —
 // mint [0..32), owner [32..64), amount u64 LE [64..72). Anything else is not a token account. ──
 export function parseTokenAccount(dataB64) {
+  if (typeof dataB64 !== 'string') return null;
   const buf = Buffer.from(dataB64, 'base64');
   if (buf.length !== 165) return null;
   const owner = base58Encode(buf.subarray(32, 64));
@@ -66,9 +69,16 @@ const rpcCall = async (rpc, method, params) => {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
-  const j = await res.json();
-  if (j.error) throw new Error(`${method}: ${JSON.stringify(j.error)}`);
-  return j.result;
+  const text = await res.text();
+  let j;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new Error(`${method}: HTTP ${res.status} non-JSON response: ${text.slice(0, 200)}`);
+  }
+  if (!res.ok) throw new Error(`${method}: HTTP ${res.status} ${JSON.stringify(j?.error ?? j)}`);
+  if (j?.error) throw new Error(`${method}: ${JSON.stringify(j.error)}`);
+  return j?.result;
 };
 
 async function main() {
@@ -83,15 +93,17 @@ async function main() {
   const slot = await rpcCall(rpc, 'getSlot', [{ commitment: 'finalized' }]);
   // decimals off the mint account (mint layout: decimals is the u8 at offset 44)
   const mintInfo = await rpcCall(rpc, 'getAccountInfo', [mint, { encoding: 'base64', commitment: 'finalized' }]);
-  const decimals = mintInfo?.value?.data?.[0]
-    ? Buffer.from(mintInfo.value.data[0], 'base64').readUInt8(44) : null;
+  const mintDataB64 = mintInfo?.value?.data?.[0];
+  const mintBuf = typeof mintDataB64 === 'string' ? Buffer.from(mintDataB64, 'base64') : null;
+  const decimals = mintBuf && mintBuf.length >= 45 ? mintBuf.readUInt8(44) : null;
   // every token account for this mint (dataSize 165 + memcmp mint at offset 0)
   const accounts = await rpcCall(rpc, 'getProgramAccounts', [program, {
     commitment: 'finalized', encoding: 'base64',
     filters: [{ dataSize: 165 }, { memcmp: { offset: 0, bytes: mint } }],
   }]);
+  if (!Array.isArray(accounts)) throw new Error('getProgramAccounts: expected array result');
   process.stderr.write(`[snapshot-solana] ${accounts.length} token accounts for ${mint}\n`);
-  const { holders } = foldTokenAccounts(accounts.map((a) => parseTokenAccount(a.account.data[0])));
+  const { holders } = foldTokenAccounts(accounts.map((a) => parseTokenAccount(a?.account?.data?.[0])));
   const dataset = {
     meta: {
       chain: 'solana', mint, program, slot, decimals, community,
@@ -108,4 +120,4 @@ async function main() {
 }
 
 // run only as a CLI (the pure halves are imported by the test suite)
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exit(1); });

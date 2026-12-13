@@ -14,8 +14,13 @@ const claimAbi = [{ type: 'function', name: 'claim', stateMutability: 'nonpayabl
   { name: 'v', type: 'tuple', components: MINT_VOUCHER_TYPES.MintVoucher }, { name: 'sig', type: 'bytes' }
 ], outputs: [{ type: 'uint256' }] }];
 
+const confirmationDepthOf = () => {
+  const raw = (process.env.CHAIN_CONFIRMATIONS ?? '').trim();
+  return Number(raw || '5');
+};
+
 function makeDynastyClientReader(ctx: DomainValue) {
-  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
+  const depth = confirmationDepthOf();
   if (!Number.isSafeInteger(depth) || depth < 0) return null;
   return {
     nonceState: async (nonce: DomainValue, deadline: DomainValue) => {
@@ -69,7 +74,7 @@ async function context(pool: DbPool, accountId: DomainValue, client: DomainValue
   if (!Number.isFinite(headAge) || headAge < -30 || headAge > maxLagSeconds)
     throw new GameError('unavailable', 'Character chain observation is stale. No payment is offered.');
   if (cursors.length !== 3) throw new GameError('unavailable', 'Character confirmation tracking is not ready.');
-  const confirmationDepth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
+  const confirmationDepth = confirmationDepthOf();
   if (!Number.isSafeInteger(confirmationDepth) || confirmationDepth < 0 || !Number.isFinite(maxLagSeconds))
     throw new GameError('chain_unconfigured', 'Character confirmation configuration is invalid.');
   for (const cursor of cursors) {

@@ -29,9 +29,12 @@ try { solc = req('solc'); } catch {
 if (!String(solc.version()).startsWith('0.8.38+commit.1835d247'))
   console.warn(`warning: solc ${solc.version()} != 0.8.38+commit.1835d247 (foundry.toml pin)`);
 
+const suite = ['OMR', 'VoucherClaim', 'GearVault', 'OMRStaking', 'OmertaFees', 'OmertaBond'];
 const sources = {};
-for (const f of fs.readdirSync(SRC).filter((x) => x.endsWith('.sol')))
+for (const name of suite) {
+  const f = `${name}.sol`;
   sources[f] = { content: fs.readFileSync(path.join(SRC, f), 'utf8') };
+}
 
 const findImports = (p) => {
   try {
@@ -62,7 +65,6 @@ for (const contracts of Object.values(out.contracts))
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'artifacts.json'), JSON.stringify(artifacts, null, 1));
-const suite = ['OMR', 'VoucherClaim', 'GearVault', 'OMRStaking', 'OmertaFees', 'OmertaBond'];
 const missing = suite.filter((n) => !artifacts[n]);
 if (missing.length) { console.error('missing contracts:', missing.join(', ')); process.exit(1); }
 console.log(`compiled ${suite.join(', ')} → omerta-contracts/out-js/artifacts.json (${warnings.length} warnings)`);

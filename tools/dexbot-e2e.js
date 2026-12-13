@@ -89,8 +89,9 @@ function anvilBin() {
   if (process.env.ANVIL_BIN) return process.env.ANVIL_BIN;
   const npmBin = path.join(DEPS, '@foundry-rs/anvil-linux-amd64/bin/anvil');
   if (fs.existsSync(npmBin)) return npmBin;
-  for (const dir of (process.env.PATH || '').split(':')) {
-    const c = path.join(dir, 'anvil');
+  const binName = process.platform === 'win32' ? 'anvil.exe' : 'anvil';
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    const c = path.join(dir, binName);
     if (dir && fs.existsSync(c)) return c;
   }
   assert(false, 'anvil not found — set ANVIL_BIN, install Foundry, or see the install line in this file\'s header');

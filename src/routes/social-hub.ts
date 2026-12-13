@@ -11,14 +11,22 @@ import * as Vouch from '../vouch.ts';
 import { cityEventBoard, resultsBoard } from '../events.ts';
 import { fairnessBoard } from '../fairness.ts';
 
+const parseToggle = (raw: DomainValue) => {
+  if (raw === undefined) return false;
+  if (typeof raw !== 'boolean') throw new G.GameError('bad_request', 'Flag on must be a boolean.');
+  return raw;
+};
+
 export function register(app: DomainValue, { pool, auth, cluster }: DomainValue) {
   app.get('/v1/discovery', { preHandler: auth }, async (req: DomainValue) => {
     const q = req.query || {};
     const filters = { district: q.district || null, nofam: q.nofam === '1' || q.nofam === 'true', online: q.online === '1' || q.online === 'true' };
     return G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Discovery.discoveryBoard(ch, client, cluster.onlineIds(), filters));
   });
-  app.post('/v1/discovery/lfg', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Discovery.setLfg(ch, req.body?.on, client, h)));
+  app.post('/v1/discovery/lfg', { preHandler: auth }, async (req: DomainValue) => {
+    const on = parseToggle(req.body?.on);
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Discovery.setLfg(ch, on, client, h));
+  });
 
   app.get('/v1/events', async () => cityEventBoard(pool));
   app.get('/v1/results', async () => ({ results: await resultsBoard(pool) }));
@@ -26,8 +34,10 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
 
   app.get('/v1/mentor', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Mentor.mentorBoard(ch, client)));
-  app.post('/v1/mentor/seeking', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.seekMentor(ch, req.body?.on, client, h)));
+  app.post('/v1/mentor/seeking', { preHandler: auth }, async (req: DomainValue) => {
+    const on = parseToggle(req.body?.on);
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.seekMentor(ch, on, client, h));
+  });
   app.post('/v1/mentor/offer/:characterId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mentor.offerMentor(ch, req.params.characterId, client, h)));
   app.post('/v1/mentor/accept/:mentorCharId', { preHandler: auth }, async (req: DomainValue) =>
@@ -42,8 +52,38 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
           : null;
         const ids = [...new Set([meRow?.id, mentorRow?.id].filter(Boolean))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-        const acctIds = [...new Set([req.user.sub, msRow?.mentor_account].filter(Boolean))].sort();
+        const curMe = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const curMs = (await client.query('SELECT mentor_account FROM mentorships WHERE protege_account=$1', [req.user.sub])).rows[0];
+        const curMentor = curMs?.mentor_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [curMs.mentor_account])).rows[0]
+          : null;
+        if ((curMe?.id || null) !== (meRow?.id || null)
+          || (curMs?.mentor_account || null) !== (msRow?.mentor_account || null)
+          || (curMentor?.id || null) !== (mentorRow?.id || null)) {
+          throw new G.GameError('contention', 'The streets got crowded for a second — try that again.');
+        }
+        const acctIds = [...new Set([req.user.sub, curMs?.mentor_account].filter(Boolean))].sort();
         for (const aid of acctIds) await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+        return {
+          meCharId: curMe?.id || null,
+          mentorAccount: curMs?.mentor_account || null,
+          mentorCharId: curMentor?.id || null,
+        };
+      },
+      afterAccountLock: async (client: PoolClientLike, _accountId: DomainValue, ch: CharacterRecord, prelockState: DomainValue) => {
+        if (!prelockState || ch.id !== prelockState.meCharId) {
+          throw new G.GameError('contention', 'The streets got crowded for a second — try that again.');
+        }
+        const ms = (await client.query('SELECT mentor_account FROM mentorships WHERE protege_account=$1 FOR UPDATE', [ch.account_id])).rows[0];
+        if ((ms?.mentor_account || null) !== prelockState.mentorAccount) {
+          throw new G.GameError('contention', 'The streets got crowded for a second — try that again.');
+        }
+        if (prelockState.mentorAccount) {
+          const curMentor = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [prelockState.mentorAccount])).rows[0];
+          if ((curMentor?.id || null) !== prelockState.mentorCharId) {
+            throw new G.GameError('contention', 'The streets got crowded for a second — try that again.');
+          }
+        }
       },
     }));
   app.post('/v1/mentor/gift/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>

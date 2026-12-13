@@ -34,7 +34,10 @@ function sourceRuntimeMatches(artifact, code) {
 }
 
 /** Always signingReady=false: a successful technical check is not human authorization or CI approval. */
-export async function verifyGenesisAuctionPreflight({ candidate, evidence, evidenceSha256, client, forkClient = null, nowMs = Date.now() }) {
+export async function verifyGenesisAuctionPreflight({ candidate, evidence, evidenceSha256, client, forkClient = null, nowMs }) {
+  const useWallClock = nowMs === undefined;
+  const startNowMs = useWallClock ? Date.now() : nowMs;
+  assert(Number.isSafeInteger(startNowMs) && startNowMs >= 0, 'Invalid wall-clock timestamp');
   const input = candidate?.input;
   assert(input && input.chainId === 4663 && input.localRehearsal === false, 'Explicit production candidate required');
   assert(candidate.activationReady === false && candidate.status === 'CANDIDATE_NOT_APPROVED_NOT_READY', 'Candidate must remain unapproved');
@@ -46,7 +49,7 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
   assert(await client.getChainId() === 4663, 'Wrong primary chain');
   const head = await client.getBlock();
   assert(typeof head.number === 'bigint' && /^0x[0-9a-f]{64}$/i.test(head.hash), 'Incomplete primary head');
-  const age = nowMs / 1000 - Number(head.timestamp);
+  const age = startNowMs / 1000 - Number(head.timestamp);
   assert(Number.isFinite(age) && age >= -30 && age <= 120, 'Stale primary head');
   const read = (address, functionName, args = []) => client.readContract({ address, abi: LIVE_ABI, functionName, args, blockNumber: head.number });
   const runtimeChecks = [];
@@ -115,7 +118,9 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
   for (const s of input.nativeClock.samples) {
     const b = await client.getBlock({ blockNumber: BigInt(s.rpcBlock) });
     const original = evidence.nativeClock.samples.find(x => x.rpcBlock === s.rpcBlock);
-    assert(original && equal(b.hash, original.blockHash) && String(b.timestamp) === s.timestamp && original.nativeBlock === s.nativeBlock, 'Native calibration header/evidence mismatch');
+    assert(b && original && b.number === BigInt(s.rpcBlock) && equal(b.hash, original.blockHash)
+      && String(b.timestamp) === s.timestamp && String(b.timestamp) === original.timestamp
+      && original.nativeBlock === s.nativeBlock, 'Native calibration header/evidence mismatch');
   }
   const newlyCreated = [...Object.values(plan.addresses), plan.internalValidatorAddress, plan.internalScheduleStoreAddress];
   for (const address of newlyCreated) {
@@ -195,7 +200,20 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
     const end = await forkClient.getBlock({ blockNumber: forkHead.number }); assert(equal(end.hash, forkHead.hash), 'Local fork changed during verification');
   }
   const finalHead = await client.getBlock({ blockNumber: head.number });
-  assert(equal(finalHead.hash, head.hash) && await client.getChainId() === 4663, 'Primary head reorganized during preflight');
+  assert(finalHead && equal(finalHead.hash, head.hash) && await client.getChainId() === 4663, 'Primary head reorganized during preflight');
+  const endNowMs = useWallClock ? Date.now() : startNowMs;
+  const endAge = endNowMs / 1000 - Number(head.timestamp);
+  assert(Number.isFinite(endAge) && endAge >= -30 && endAge <= 120, 'Stale primary head');
+  const latestHead = await client.getBlock();
+  assert(latestHead && typeof latestHead.number === 'bigint', 'Incomplete primary head');
+  const latestNative = await client.readContract({
+    address: '0x0000000000000000000000000000000000000064',
+    abi: LIVE_ABI,
+    functionName: 'arbBlockNumber',
+    args: [],
+    blockNumber: latestHead.number,
+  });
+  assert(BigInt(latestNative) < BigInt(input.auction.startBlock), 'Auction start is no longer safely in the future');
   return { status: 'TECHNICAL_PREFLIGHT_NOT_AUTHORIZATION', signingReady: false, chainId: 4663, sourceRevision: input.sourceRevision,
     sourceCommitted: plan.workingTreeMatchesRevision, snapshot: { blockNumber: String(head.number), blockHash: head.hash, timestamp: String(head.timestamp) },
     liveChecks: { nonce: String(nonce), supplyWei: String(supply), safeBalanceWei: String(balance), owners, threshold: String(threshold), nativeClock: String(native), runtimeChecks },

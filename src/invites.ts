@@ -33,10 +33,17 @@ export async function inviteBoard(client: Queryable, accountId: DomainValue) {
     codes: rows.map((r: DomainValue) => ({ code: r.code, usesLeft: Number(r.uses_left), createdAt: r.created_at })) };
 }
 
+const INVITE_BLOCK_MESSAGES: Record<string, string> = {
+  invites_disabled: 'Launch invites are closed — the doors are open to everyone.',
+  no_character: 'Create a living character before issuing launch invites.',
+  no_crew: 'Join a crew to issue launch invites while the doors are invite-only.',
+  invite_limit: 'You have issued all three of your launch invites.',
+};
+
 export async function issueCrewInvite(ch: CharacterRecord, client: PoolClientLike) {
   const board: DomainValue = await inviteBoard(client, ch.account_id);
   if (!board.eligible) throw new GameError(board.blockedBy,
-    board.blockedBy === 'invite_limit' ? 'You have issued all three of your launch invites.' : 'Join a crew to issue launch invites while the doors are invite-only.');
+    INVITE_BLOCK_MESSAGES[String(board.blockedBy)] || 'Launch invites are currently unavailable.');
   const code = generateInviteCode();
   await client.query('INSERT INTO invite_codes (code, uses_left, created_by) VALUES ($1,1,$2)', [code, ch.account_id]);
   return { inviteIssued: true, code, ...await inviteBoard(client, ch.account_id) };

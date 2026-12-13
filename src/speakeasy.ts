@@ -41,12 +41,14 @@ async function resolveRaid(ch: CharacterRecord, row: DomainValue, client: PoolCl
     if (roll < pWindow) {
       const seized = accruedIncome(row);
       const tier = speakeasyTierOf(row.tier);
+      const maxCash = Math.max(0, Math.floor(Number(ch.cash)));
+      const maxBank = Math.max(0, Math.floor(Number(ch.bank)));
       const fine = Math.min(Math.floor((SPEAKEASY.OPEN_COST + (tier?.cost || 0)) * SPEAKEASY.RAID_FINE_RATE),
-        Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
-      const fromPocket = Math.min(fine, Math.max(0, Math.floor(Number(ch.cash))));
+        maxCash + maxBank);
+      const fromPocket = Math.min(fine, maxCash);
       ch.cash = Number(ch.cash) - fromPocket;
       ch.bank = Number(ch.bank) - (fine - fromPocket);
-      ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank));
+      ch.bank_intransit = Math.max(0, Math.min(Number(ch.bank_intransit || 0), Number(ch.bank)));
       const shut = new Date(now + SPEAKEASY.RAID_SHUT_MS);
       row.notoriety = 0; row.notoriety_at = new Date(now); row.income_at = shut; row.shut_until = shut;
       await client.query('UPDATE speakeasies SET notoriety=0, notoriety_at=now(), income_at=$2, shut_until=$2 WHERE district_id=$1', [row.district_id, shut]);
@@ -138,14 +140,25 @@ export async function nameSpeakeasy(ch: CharacterRecord, name: DomainValue, clie
 }
 
 async function bumpPatron(client: PoolClientLike, districtId: DomainValue, charId: DomainValue, { cash = 0, omr = 0 }: DomainValue) {
+  const isCashRound = Number(cash) > 0;
   const cur = (await client.query('SELECT visits, spent_cash, spent_omr, last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2 FOR UPDATE', [districtId, charId])).rows[0];
   if (cur) {
-    await client.query('UPDATE speakeasy_patrons SET visits=$3, spent_cash=$4, spent_omr=$5, last_at=now() WHERE district_id=$1 AND character_id=$2',
-      [districtId, charId, Number(cur.visits) + 1, Number(cur.spent_cash) + cash, Number(cur.spent_omr) + omr]);
+    if (isCashRound) {
+      await client.query('UPDATE speakeasy_patrons SET visits=$3, spent_cash=$4, spent_omr=$5, last_at=now() WHERE district_id=$1 AND character_id=$2',
+        [districtId, charId, Number(cur.visits) + 1, Number(cur.spent_cash) + cash, Number(cur.spent_omr) + omr]);
+    } else {
+      await client.query('UPDATE speakeasy_patrons SET visits=$3, spent_cash=$4, spent_omr=$5 WHERE district_id=$1 AND character_id=$2',
+        [districtId, charId, Number(cur.visits) + 1, Number(cur.spent_cash) + cash, Number(cur.spent_omr) + omr]);
+    }
     return { visits: Number(cur.visits) + 1, prior: cur.last_at };
   }
-  await client.query('INSERT INTO speakeasy_patrons (district_id, character_id, visits, spent_cash, spent_omr) VALUES ($1,$2,1,$3,$4)',
-    [districtId, charId, cash, omr]);
+  if (isCashRound) {
+    await client.query('INSERT INTO speakeasy_patrons (district_id, character_id, visits, spent_cash, spent_omr) VALUES ($1,$2,1,$3,$4)',
+      [districtId, charId, cash, omr]);
+  } else {
+    await client.query('INSERT INTO speakeasy_patrons (district_id, character_id, visits, spent_cash, spent_omr, last_at) VALUES ($1,$2,1,$3,$4,to_timestamp(0))',
+      [districtId, charId, cash, omr]);
+  }
   return { visits: 1, prior: null };
 }
 
@@ -174,8 +187,8 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   if (!row || row.owner_character !== owner.id) throw new GameError('gone', 'The club changed hands — try again.');
   if (isShut(row)) throw new GameError('shut', 'The place is dark — the Prohibition boys shut it down. Come back later.');
   if (Number(ch.cash) < round.cost) throw new GameError('cash', `That round runs ${usd(round.cost)}.`);
-  const prior = (await client.query('SELECT visits, last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2', [districtId, ch.id])).rows[0];
-  const roundCool = prior && Number(prior.visits) > 0 ? coolLeft(new Date(prior.last_at).getTime() + SPEAKEASY.VISIT_CD_MS) : 0;
+  const prior = (await client.query('SELECT visits, spent_cash, last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2', [districtId, ch.id])).rows[0];
+  const roundCool = prior && Number(prior.visits) > 0 && Number(prior.spent_cash) > 0 ? coolLeft(new Date(prior.last_at).getTime() + SPEAKEASY.VISIT_CD_MS) : 0;
   if (roundCool)
     throw new GameError('cooldown', `You were just here — give the room ${coolWait(roundCool)}.`, { cooldownSeconds: roundCool });
   const fee = Math.ceil(round.cost * 0.01), tax = Math.ceil(round.cost * 0.01);

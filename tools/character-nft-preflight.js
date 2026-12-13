@@ -83,6 +83,33 @@ function withoutMetadata(hex) {
   return hex.slice(0, -(bytes * 2 + 4));
 }
 
+function extractConstructorData(inputHex, localCreationHex, constructorInputs, label) {
+  const localBody = withoutMetadata(localCreationHex).toLowerCase();
+  const normalizedInput = inputHex.toLowerCase();
+  assert(normalizedInput.startsWith(localBody), `${label}: deployment creation code differs from local artifact`);
+  const tail = normalizedInput.slice(localBody.length);
+  const localMetaBytes = (localCreationHex.length - localBody.length - 4) / 2;
+  const maxMetaBytes = Math.min(512, Math.floor(tail.length / 2) - 2);
+  const candidates = [];
+  if (localMetaBytes > 0 && localMetaBytes <= maxMetaBytes) candidates.push(localMetaBytes);
+  for (let m = 1; m <= maxMetaBytes; m++) {
+    if (m !== localMetaBytes) candidates.push(m);
+  }
+  for (const metaBytes of candidates) {
+    const end = metaBytes * 2 + 4;
+    if (tail.length < end || (tail.length - end) % 64 !== 0) continue;
+    if (Number.parseInt(tail.slice(metaBytes * 2, end), 16) !== metaBytes) continue;
+    const creationSlice = normalizedInput.slice(0, localBody.length + end);
+    if (withoutMetadata(creationSlice) !== localBody) continue;
+    try {
+      return decodeAbiParameters(constructorInputs, `0x${tail.slice(end)}`);
+    } catch {
+      // keep scanning candidate metadata boundaries
+    }
+  }
+  assert.fail(`${label}: could not match deployed creation metadata boundary and constructor arguments`);
+}
+
 function normaliseRuntime(hex, immutableReferences) {
   let result = hex;
   for (const entries of Object.values(immutableReferences || {})) {
@@ -142,11 +169,8 @@ async function main() {
       normaliseRuntime(artifact.deployedBytecode.object, artifact.deployedBytecode.immutableReferences),
       `${name}: executable runtime differs from local artifact`,
     );
-    const creationLength = artifact.bytecode.object.length;
-    assert.equal(withoutMetadata(transaction.input.slice(0, creationLength)), withoutMetadata(artifact.bytecode.object),
-      `${name}: deployment creation code differs from local artifact`);
     const constructorInputs = artifact.abi.find((entry) => entry.type === 'constructor').inputs;
-    const constructorValues = decodeAbiParameters(constructorInputs, `0x${transaction.input.slice(creationLength)}`);
+    const constructorValues = extractConstructorData(transaction.input, artifact.bytecode.object, constructorInputs, name);
     const read = (functionName, callArgs = []) => client.readContract({
       address, abi: artifact.abi, functionName, args: callArgs, blockNumber: block.number,
     });
@@ -258,17 +282,28 @@ async function main() {
 }
 
 if (isMain) {
-  main().then(emitReport).catch((error) => {
-    // Retain failed current-policy checks separately from historical passing evidence. Never
-    // include RPC payloads or environment contents in operator errors.
-    emitReport({ schemaVersion: 2, checkedAt: new Date().toISOString(), status: 'unready',
-      network: { name: 'Robinhood Chain Testnet', chainId: 46630 },
-      referenceManifest: path.relative(root, manifestPath).replaceAll('\\', '/'),
-      ...(observedTarget ? { feeContract: observedTarget.address, snapshot: observedTarget.snapshot } : {}),
-      requiredCharacterMintPolicy: { mintDevBps: 10000, mintVigBps: 0, recipientGetter: 'feeRecipient' },
-      failure: { code: error.code || 'preflight_failed', message: error.shortMessage || error.message },
-      verification: { mainnetLaunchApproval: false, transactionsSubmitted: 0 },
-    });
-    process.exitCode = 1;
-  });
+  (async () => {
+    let report;
+    try {
+      report = await main();
+    } catch (error) {
+      process.exitCode = 1;
+      // Retain failed current-policy checks separately from historical passing evidence. Never
+      // include RPC payloads or environment contents in operator errors.
+      report = { schemaVersion: 2, checkedAt: new Date().toISOString(), status: 'unready',
+        network: { name: 'Robinhood Chain Testnet', chainId: 46630 },
+        referenceManifest: path.relative(root, manifestPath).replaceAll('\\', '/'),
+        ...(observedTarget ? { feeContract: observedTarget.address, snapshot: observedTarget.snapshot } : {}),
+        requiredCharacterMintPolicy: { mintDevBps: 10000, mintVigBps: 0, recipientGetter: 'feeRecipient' },
+        failure: { code: error.code || 'preflight_failed', message: error.shortMessage || error.message },
+        verification: { mainnetLaunchApproval: false, transactionsSubmitted: 0 },
+      };
+    }
+    try {
+      emitReport(report);
+    } catch (emitError) {
+      process.exitCode = 1;
+      console.error(emitError?.message || emitError);
+    }
+  })();
 }

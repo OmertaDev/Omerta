@@ -96,7 +96,7 @@ const rows = [];
 for (const screen of SCREENS) {
   // navigate the way a player does, through the real nav
   const ok = await page.evaluate((s) => {
-    const b = document.querySelector(`#tabs button[data-tab="${s}"], #grouprail button[data-go="${s}"]`);
+    const b = document.querySelector(`#tabs button[data-tab="${s}"], #grouprail button[data-group="${s}"]`);
     if (b) { b.click(); return true; }
     return false;
   }, screen);
@@ -131,7 +131,7 @@ for (const screen of SCREENS) {
 if (rows.length && !process.argv[2]) {
   const worstRow = rows.reduce((a, b) => (b.perSec > a.perSec ? b : a));
   await page.evaluate((s) => {
-    const b = document.querySelector(`#tabs button[data-tab="${s}"], #grouprail button[data-go="${s}"]`);
+    const b = document.querySelector(`#tabs button[data-tab="${s}"], #grouprail button[data-group="${s}"]`);
     if (b) b.click();
   }, worstRow.screen);
   await page.waitForTimeout(SETTLE_MS);

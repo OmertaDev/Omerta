@@ -87,7 +87,7 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
   const house = {
     rate: LOAN.HOUSE_RATE, termHours: LOAN.HOUSE_TERM_H, min: LOAN.HOUSE_MIN, minLevel: LOAN.HOUSE_MIN_LVL,
     cap: houseCap, available: Math.min(houseCap, Math.floor(Number(houseRow?.pool || 0))),
-    eligible: lvl >= LOAN.HOUSE_MIN_LVL && !ch.welsher,
+    eligible: lvl >= LOAN.HOUSE_MIN_LVL && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0),
     yourMarker: marker ? { id: marker.id, owed: loanOwed(marker.principal, marker.rate),
       dueSeconds: Math.ceil((new Date(marker.due_at).getTime() - Date.now()) / 1000),
       overdue: new Date(marker.due_at) <= new Date() } : null,
@@ -141,7 +141,7 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
 export async function loanExactAvailability(pool: DomainValue, ch: CharacterRecord, acct: DomainValue = {}, owned: DomainValue = {}) {
   const maxCar = (owned.cars || []).filter((car: DomainValue) => !car.listed && !car.pledged)
     .reduce((best: DomainValue, car: DomainValue) => Math.max(best, carCollateralValue(car.model_id, car.trim_id, car.dmg)), 0);
-  const canTakeOffer = !jailed(ch) && !ch.welsher && !!(await pool.query(
+  const canTakeOffer = !jailed(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !!(await pool.query(
     `SELECT 1 FROM loans l
       WHERE l.status='open' AND l.lender_character <> $1
         AND (l.offered_to IS NULL OR l.offered_to=$1)
@@ -170,11 +170,11 @@ export function loanAvailability(ch: CharacterRecord, acct: DomainValue = {}, ow
     return (owned.cars || []).some((car: DomainValue) => !car.listed && !car.pledged
       && carCollateralValue(car.model_id, car.trim_id, car.dmg) >= minimum);
   };
-  const canTakeOffer = !jailed(ch) && !ch.welsher && !hasBorrowerDebt
+  const canTakeOffer = !jailed(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !hasBorrowerDebt
     && (exact && Object.hasOwn(exact, 'canTakeOffer') ? !!exact.canTakeOffer
       : (board.offers || []).some((offer: DomainValue) => !offer.mine && (!offer.directed || offer.forMe) && collateralFits(offer)));
   const house = board.house || {};
-  const canTakeHouse = !jailed(ch) && !ch.welsher && !hasBorrowerDebt && !!house.eligible
+  const canTakeHouse = !jailed(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !hasBorrowerDebt && !!house.eligible
     && Number(house.available || 0) >= Number(house.min || LOAN.HOUSE_MIN);
   const canBuyPaper = !jailed(ch) && !safeHoused(ch)
     && (exact && Object.hasOwn(exact, 'canBuyPaper') ? !!exact.canBuyPaper

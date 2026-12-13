@@ -3,7 +3,7 @@
 // or verifies syntax + bundle savings in memory when invoked with --check.
 import { transform } from 'esbuild';
 import crypto from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -23,30 +23,53 @@ export const CLIENT_ASSETS = [
   'player-experience.js',
   'strategy-command.js',
   'strategy-command.css',
+  'strategy-atmosphere.js',
+  'strategy-atmosphere.css',
+  'site-analytics.js',
   'world-fieldwork.js',
   'world-fieldwork.css',
+  'city-adventure-ui.js',
+  'city-home-ui.js',
   'ux-progression.js',
+  'ux-progression.css',
   'ux-quests.js',
+  'ux-quests.css',
   'ux-navigation.js',
+  'ux-navigation.css',
   'ux-investigation.js',
+  'ux-investigation.css',
   'ux-community.js',
+  'ux-community.css',
   'ux-coordination.js',
+  'ux-coordination.css',
   'ux-tools.js',
+  'ux-tools.css',
   'ux-feel.js',
+  'ux-feel.css',
   'ux-session.js',
   'ux-story.js',
+  'ux-story.css',
   'ux-world.js',
+  'ux-world.css',
   'ux-identity.js',
+  'ux-identity.css',
+  'ux-clues.js',
+  'ux-clues.css',
   'ux-task-puzzles.js',
+  'ux-task-puzzles.css',
   'ux-social.js',
+  'ux-social.css',
   'ux-feedback.js',
+  'ux-feedback.css',
   'ux-workspace.js',
   'ux-crime-minigame.js',
+  'ux-crime-minigame.css',
   'ux-flavor.js',
 ];
 
 export async function buildClientAssets({ write = true } = {}) {
   const manifest = {};
+  const writtenFiles = new Set(['manifest.json']);
   let rawBytes = 0;
   let minBytes = 0;
 
@@ -81,6 +104,7 @@ export async function buildClientAssets({ write = true } = {}) {
     };
 
     if (write) {
+      writtenFiles.add(outFile);
       await writeFile(path.join(distDir, outFile), outCode, 'utf8');
     }
   }
@@ -91,6 +115,12 @@ export async function buildClientAssets({ write = true } = {}) {
       JSON.stringify({ generatedAt: new Date().toISOString(), assets: manifest }, null, 2) + '\n',
       'utf8',
     );
+    const existing = await readdir(distDir);
+    for (const entry of existing) {
+      if (!writtenFiles.has(entry) && (entry.endsWith('.js') || entry.endsWith('.css'))) {
+        await unlink(path.join(distDir, entry));
+      }
+    }
   }
 
   const savedBytes = rawBytes - minBytes;
@@ -99,6 +129,11 @@ export async function buildClientAssets({ write = true } = {}) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const unknownArgs = process.argv.slice(2).filter(arg => arg !== '--check');
+  if (unknownArgs.length) {
+    console.error(`Unknown argument(s): ${unknownArgs.join(', ')}. Supported flags: --check`);
+    process.exit(1);
+  }
   const summary = await buildClientAssets({ write: !checkOnly });
   const mode = checkOnly ? 'Checked' : 'Built';
   console.log(

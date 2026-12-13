@@ -122,7 +122,9 @@ async function windowFor(pool: DbPool, source: DomainValue, stream: DomainValue,
   const cursor = await getCursor(pool, stream, seed);
   const from = cursor + 1;
   if (safeHead < from) return null;
-  const chunk = Math.max(1, Math.floor(Number(maxChunk || MAX_LOG_CHUNK)));
+  const rawChunk: unknown = maxChunk ?? MAX_LOG_CHUNK;
+  const chunk = typeof rawChunk === 'string' && rawChunk.trim() === '' ? NaN : Math.floor(Number(rawChunk));
+  if (!Number.isSafeInteger(chunk) || chunk < 1) throw new Error('watcher: invalid maxChunk');
   const to = Math.min(safeHead, from + chunk - 1);
   return { from, to, head };
 }
@@ -395,7 +397,10 @@ export async function syncBondEvents(pool: DbPool, source: DomainValue, opts: Do
 export async function makeViemSource({ publicClient }: DomainValue = {}) {
   if (!publicClient && !process.env.CHAIN_RPC_URL) return null;
   const { createPublicClient, http, parseAbiItem, parseEventLogs, formatUnits } = await import('viem');
-  const client = publicClient || createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+  const rpcTimeoutMs = Number.isFinite(Number(process.env.CHAIN_RPC_TIMEOUT_MS)) && Number(process.env.CHAIN_RPC_TIMEOUT_MS) > 0
+    ? Number(process.env.CHAIN_RPC_TIMEOUT_MS)
+    : 15_000;
+  const client = publicClient || createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: rpcTimeoutMs }) });
   const feesAddr = process.env.OMERTA_FEES_ADDRESS;
   const claimAddr = process.env.VOUCHER_CLAIM_ADDRESS;
   const custodyAddr = process.env.OMR_CUSTODY_ADDRESS || claimAddr;

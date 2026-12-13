@@ -470,14 +470,17 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
   const targetChar = opts?.targetCharacter || opts?.target_character
     ? String(opts.targetCharacter || opts.target_character).trim()
     : null;
-  if (open && opts?.fee != null && Number(opts.fee) > 0) {
-    fee = Math.floor(Number(opts.fee));
-    if (!Number.isSafeInteger(fee) || fee < 5000 || fee > 500000) {
+  if (open && opts?.fee != null && opts.fee !== '') {
+    const rawFee = typeof opts.fee === 'boolean' ? NaN : Number(opts.fee);
+    if (!Number.isSafeInteger(rawFee) || rawFee < 0 || (rawFee > 0 && (rawFee < 5000 || rawFee > 500000))) {
       throw new GameError('amount', `Rendezvous handoff bounty must run ${usd(5000)} to ${usd(500000)} (or 0 for free handoff).`);
     }
-    if (Number(ch.cash) < fee) throw new GameError('cash', `Escrowing a ${usd(fee)} rendezvous handoff fee requires cash on hand.`);
-    ch.cash = Number(ch.cash) - fee;
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'port:rendezvous:escrow', counterparty: boatId });
+    fee = rawFee;
+    if (fee > 0) {
+      if (Number(ch.cash) < fee) throw new GameError('cash', `Escrowing a ${usd(fee)} rendezvous handoff fee requires cash on hand.`);
+      ch.cash = Number(ch.cash) - fee;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'port:rendezvous:escrow', counterparty: boatId });
+    }
   }
   if (open && (fee > 0 || minHold > 0 || routeFilter || targetChar)) {
     await client.query(

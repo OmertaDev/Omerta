@@ -815,6 +815,7 @@ export async function craftSalvageGear(ch: CharacterRecord, gearId: DomainValue,
   await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, id]);
   h.owned.gear.push(id);
   h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
+  await logCollect(client, h.accountId, 'gear', id);
   await h.bumpDaily(client, ch.id, 'craft');
   return {
     ok: true,

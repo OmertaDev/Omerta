@@ -162,7 +162,7 @@ export async function fundExchange(pool: DbPool) {
     if (funded <= 0 && burned <= 0) { await client.query('ROLLBACK'); return { funded: 0, burned: 0 }; }
     await client.query('COMMIT');
     return { funded, burned };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
 // ── the window ───────────────────────────────────────────────────────────────────────────────────
@@ -478,7 +478,7 @@ export async function payFamilyYield(pool: DbPool) {
     }
     await client.query('COMMIT');
     return { paid, families: out };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
 // The public board — who is drawing the yield, and what the pot holds.
@@ -510,7 +510,8 @@ export async function yieldBoard(db: Queryable) {
 // runVigInvariants — checked on demand and by the worker, separate from the §10.4 sweep.
 export async function runExchangeInvariants(pool: DbPool) {
   const ex = await exchangePool(pool);
-  const rawFamily = (await pool.query('SELECT balance, lifetime_funded, lifetime_paid FROM family_yield_pool WHERE id=1')).rows[0];
+  const rawFamily = (await pool.query('SELECT balance, lifetime_funded, lifetime_paid FROM family_yield_pool WHERE id=1')).rows[0]
+    || { balance: '0', lifetime_funded: '0', lifetime_paid: '0' };
   const fy = { balance: num(rawFamily.balance), funded: num(rawFamily.lifetime_funded), paid: num(rawFamily.lifetime_paid) };
   // The Family pot is NUMERIC. Compare its actual stored precision: tolerating a
   // cent in backing and 0.001 in negativity hid the reproduced 0.0005 overpay.

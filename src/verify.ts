@@ -46,24 +46,43 @@ export const socialTaskAvailable = (taskId: DomainValue, acct: DomainValue = nul
 };
 
 // ── THE X CALL BUDGET ───────────────────────────────────────────────────────────────────────────
-export const xCheckCdMs = () => Number(process.env.X_CHECK_CD_MS ?? 30 * 60_000);
-export const xFollowPages = () => Number(process.env.X_FOLLOW_PAGES ?? 5);
+export const xCheckCdMs = () => {
+  const raw = process.env.X_CHECK_CD_MS;
+  return raw != null && raw !== '' ? Number(raw) : 30 * 60_000;
+};
+export const xFollowPages = () => {
+  const raw = process.env.X_FOLLOW_PAGES;
+  return raw != null && raw !== '' ? Number(raw) : 5;
+};
 
 export async function throttleXCheck(client: PoolClientLike, accountId: DomainValue, kind: DomainValue, oob: DomainValue = null) {
   const cd = xCheckCdMs();
   if (!(cd > 0) || !client || !accountId) return;
-  const prev = (await client.query(
-    'SELECT checked_at FROM x_checks WHERE account_id=$1 AND kind=$2', [accountId, kind])).rows[0];
-  const age = prev ? Date.now() - new Date(prev.checked_at).getTime() : Infinity;
-  if (age < cd) {
-    const mins = Math.ceil((cd - age) / 60000);
+  const cutoff = new Date(Date.now() - cd);
+  const upsertSql = `INSERT INTO x_checks (account_id, kind, checked_at) VALUES ($1,$2,now())
+     ON CONFLICT (account_id, kind) DO UPDATE SET checked_at=now()
+     WHERE x_checks.checked_at <= $3
+     RETURNING checked_at`;
+  const runAtomic = async (db: DomainValue) => {
+    const claimed = (await db.query(upsertSql, [accountId, kind, cutoff])).rows[0];
+    if (claimed) return;
+    const prev = (await db.query(
+      'SELECT checked_at FROM x_checks WHERE account_id=$1 AND kind=$2', [accountId, kind])).rows[0];
+    const age = prev ? Date.now() - new Date(prev.checked_at).getTime() : 0;
+    const mins = Math.max(1, Math.ceil((cd - age) / 60000));
     throw new GameError('verify_cooldown',
       `We just checked with X. Give it ${mins} minute${mins === 1 ? '' : 's'} and try again — do the thing first, then come back.`);
+  };
+  if (oob) {
+    try {
+      await runAtomic(oob);
+      return;
+    } catch (e: DomainValue) {
+      if (e instanceof GameError) throw e;
+      /* fall through */
+    }
   }
-  const sql = `INSERT INTO x_checks (account_id, kind, checked_at) VALUES ($1,$2,now())
-     ON CONFLICT (account_id, kind) DO UPDATE SET checked_at=now()`;
-  if (oob) { try { await oob.query(sql, [accountId, kind]); return; } catch { /* fall through */ } }
-  await client.query(sql, [accountId, kind]);
+  await runAtomic(client);
 }
 
 export async function verifySocial(taskId: DomainValue, acct: AccountPersistentRecord) {
@@ -78,10 +97,10 @@ export async function verifySocial(taskId: DomainValue, acct: AccountPersistentR
 
   if (taskId === 'ob_x') {
     if (!process.env.X_BEARER_TOKEN || !process.env.X_TARGET_USER_ID) throw new GameError('verify_unavailable', 'X verification not configured.');
-    if (acct.auth_provider !== 'x') throw new GameError('verify_provider', 'Sign in with X to verify the follow.');
+    if (!acct || acct.auth_provider !== 'x' || !acct.auth_subject) throw new GameError('verify_provider', 'Sign in with X to verify the follow.');
     let next: DomainValue = null;
     for (let page = 0; page < xFollowPages(); page++) {
-      const u = new URL(`https://api.x.com/2/users/${acct.auth_subject}/following`);
+      const u = new URL(`https://api.x.com/2/users/${encodeURIComponent(String(acct.auth_subject))}/following`);
       u.searchParams.set('max_results', '1000');
       if (next) u.searchParams.set('pagination_token', next);
       const res = await xfetch(u, { headers: { authorization: `Bearer ${process.env.X_BEARER_TOKEN}` } });

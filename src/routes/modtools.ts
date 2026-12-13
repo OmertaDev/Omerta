@@ -116,6 +116,14 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         for (const id of lockIds) {
           await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
         }
+        const lockedSet = new Set(lockIds);
+        const liveBgPrincipals = (await client.query(
+          'SELECT principal_id FROM bodyguard_escrow WHERE guard_id=$1 FOR UPDATE',
+          [characterId],
+        )).rows.map((r: DomainValue) => String(r.principal_id)).filter(Boolean);
+        if (liveBgPrincipals.some((id: string) => !lockedSet.has(id))) {
+          throw new G.GameError('contention', 'Bodyguard escrow changed while locking target; retry.');
+        }
         const victim = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [characterId])).rows[0];
         if (!victim) throw new G.GameError('no_target', 'No living character by that id.');
         const victimAcct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [victim.account_id])).rows[0];

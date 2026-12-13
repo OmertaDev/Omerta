@@ -310,9 +310,9 @@ export async function postOrder(ch: CharacterRecord, opts: DomainValue, client: 
   const price = Math.floor(Number(opts.price) || 0);
   if (qty < 1) throw new GameError('qty', 'Order at least one unit.');
   if (qty > MARKET.ORDER_MAX_QTY) throw new GameError('qty', `An order tops out at ${MARKET.ORDER_MAX_QTY} units.`);
-  if (price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+  if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
   const escrow = qty * price;
-  if (escrow < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
+  if (!Number.isSafeInteger(escrow) || escrow < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
   const { fee } = orderCashQuote(qty, price, h);
   if (Number(ch.cash) < escrow + fee) throw new GameError('cash', `The order escrows ${usd(escrow)} plus a ${usd(fee)} fee.`);
   const hours = Math.min(maxTtlH(h), Math.max(1, Math.floor(Number(opts.hours) || MARKET.MAX_TTL_H)));
@@ -721,8 +721,9 @@ export function marketAvailability(ch: CharacterRecord, h: DomainValue = {}, boa
   const canCancel = exact?.canCancel ?? (!jailed(ch) && ownRows.some((row: DomainValue) => {
     if (row.depot_id) return false;
     if (!['live', 'expired'].includes(row.status)) return false;
-    if (row.kind === 'order' || row.kind === 'precursor' || row.kind === 'contraband' || row.kind === 'boat' || row.kind === 'gun') return true;
-    if (row.kind === 'good') return load + Number(row.qty || 0) <= trunkCap(h);
+    if (row.kind === 'order' || row.kind === 'precursor' || row.kind === 'contraband' || row.kind === 'boat') return true;
+    if (row.kind === 'gun') return !(owned.guns || []).includes(row.gun_id ?? row.gunId);
+    if (row.kind === 'good') return (!row.district || row.district === ch.loc) && load + Number(row.qty || 0) <= trunkCap(h);
     if (row.kind !== 'car') return false;
     const bidder = row.bidder != null;
     return !bidder || (row.reserve != null && Number(row.bid || 0) < Number(row.reserve));

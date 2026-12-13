@@ -23,6 +23,23 @@ const BOARDS = [
 ];
 const ALLOWED_POSTS = new Set(['/v1/auth/agent', '/v1/auth/guest/bootstrap/ack', '/v1/auth/agent-key', '/v1/character', '/v1/agent/act']);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+async function safeJson(response) {
+  try {
+    const parsed = await response.json();
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function safeParseJson(text) {
+  if (typeof text !== 'string') return null;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 async function exists(path) { try { await stat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } }
 async function load(path, fallback) { try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return fallback; throw error; } }
 async function save(path, value) {
@@ -69,7 +86,8 @@ async function prepareState(root) {
 }
 
 export async function acquireCohortLease(root) {
-  const physical = (await realpath(root)).toLowerCase();
+  const raw = await realpath(root);
+  const physical = process.platform === 'win32' ? raw.toLowerCase() : raw;
   const hash = createHash('sha256').update(physical).digest('hex').slice(0, 40);
   const endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\omerta-cohort-${hash}` : `\0omerta-cohort-${hash}`;
   const server = createServer((socket) => socket.end());
@@ -118,19 +136,23 @@ export async function runCohort(options, { runAgent = runAgentAlpha, fetchImpl =
           if (!agentMarked || posts >= budget) throw new Error('Cohort agent marking or action budget violated');
           posts++;
         }
-        const response = await fetchImpl(url, { ...request, signal: AbortSignal.timeout(30000) }), body = await response.clone().json();
+        const response = await fetchImpl(url, { ...request, signal: AbortSignal.timeout(30000) });
+        const ok = response.ok ?? (response.status >= 200 && response.status < 300);
+        const body = await safeJson(response.clone());
         if (path === '/v1/agent/act') lastActionResponseAt = Date.now();
         if (request.headers?.authorization) headers = request.headers;
-        if (path === '/v1/session' && body.agent) agentMarked = true;
-        if (path === '/v1/session' && !body.hasCharacter && checkpoint.identity) checkpoint.status = 'dead';
-        const next = snapshot(body.turn || body);
-        if (next) {
-          if (checkpoint.identity && checkpoint.identity !== next.state.identity.id) { checkpoint.status = 'identity_changed'; throw new Error('Cohort character identity changed'); }
-          turn = next; checkpoint.identity = next.state.identity.id; checkpoint.last = next;
+        if (body) {
+          if (path === '/v1/session' && body.agent) agentMarked = true;
+          if (path === '/v1/session' && ok && !body.hasCharacter && checkpoint.identity) checkpoint.status = 'dead';
+          const next = snapshot(body.turn || body);
+          if (next) {
+            if (checkpoint.identity && checkpoint.identity !== next.state.identity.id) { checkpoint.status = 'identity_changed'; throw new Error('Cohort character identity changed'); }
+            turn = next; checkpoint.identity = next.state.identity.id; checkpoint.last = next;
+          }
         }
         events.push({ at: new Date().toISOString(), path, status: response.status,
-          error: typeof body.error === 'string' ? body.error : undefined,
-          actionId: path === '/v1/agent/act' ? JSON.parse(request.body).actionId : undefined });
+          error: typeof body?.error === 'string' ? body.error : (!ok ? `http_${response.status}` : undefined),
+          actionId: path === '/v1/agent/act' ? safeParseJson(request.body)?.actionId : undefined });
         return response;
       };
       try {
@@ -150,10 +172,12 @@ export async function runCohort(options, { runAgent = runAgentAlpha, fetchImpl =
               checkpoint.milestones.push(...crossed);
               await sleepImpl(Math.max(0, 3100 - (Date.now() - (lastActionResponseAt || Date.now()))));
               const response = await fetchImpl(`${base.origin}/v1/me`, { headers, redirect: 'manual', signal: AbortSignal.timeout(30000) });
-              const body = await response.json(), me = body.character;
+              const ok = response.ok ?? (response.status >= 200 && response.status < 300);
+              const body = await safeJson(response);
+              const me = ok ? body?.character : null;
               checkpoint.milestoneSnapshots ||= [];
               checkpoint.milestoneSnapshots.push({ crossed, at: new Date().toISOString(), turn,
-                own: me ? Object.fromEntries(['level', 'respect', 'maxEnergy', 'maxNerve', 'stats', 'eff', 'heat', 'jailSeconds'].map((key) => [key, me[key]])) : { status: response.status, error: body.error } });
+                own: me ? Object.fromEntries(['level', 'respect', 'maxEnergy', 'maxNerve', 'stats', 'eff', 'heat', 'jailSeconds'].map((key) => [key, me[key]])) : { status: response.status, error: body?.error ?? (!ok ? `http_${response.status}` : 'invalid_json') } });
             }
           }
           await save(checkpointFile, checkpoint);
@@ -172,10 +196,11 @@ export async function runCohort(options, { runAgent = runAgentAlpha, fetchImpl =
             if (level > turn.state.identity.level || checkpoint.boards[path] || Date.now() >= deadline) continue;
             await sleepImpl(3100);
             const response = await fetchImpl(`${base.origin}${path}`, { headers, redirect: 'manual', signal: AbortSignal.timeout(30000) });
-            const body = await response.json();
+            const ok = response.ok ?? (response.status >= 200 && response.status < 300);
+            const body = await safeJson(response);
             checkpoint.boards[path] = { at: new Date().toISOString(), status: response.status,
-              error: typeof body.error === 'string' ? body.error : undefined,
-              keys: Object.keys(body), collections: Object.fromEntries(Object.entries(body).filter(([, value]) => Array.isArray(value)).map(([key, value]) => [key, value.length])) };
+              error: typeof body?.error === 'string' ? body.error : (!ok ? `http_${response.status}` : (!body ? 'invalid_json' : undefined)),
+              keys: body ? Object.keys(body) : [], collections: body ? Object.fromEntries(Object.entries(body).filter(([, value]) => Array.isArray(value)).map(([key, value]) => [key, value.length])) : {} };
           }
         }
       } catch (error) {
@@ -203,7 +228,7 @@ async function main() {
     if (['--live', '--create', '--prepare'].includes(flag)) options[flag.slice(2)] = true;
     else {
       const names = { '--state-root': 'stateRoot', '--out': 'out', '--base': 'baseUrl', '--max-actions': 'maxActions', '--max-minutes': 'maxMinutes' };
-      if (!names[flag] || !process.argv[i + 1]) throw new Error('Unknown or incomplete cohort option');
+      if (!Object.hasOwn(names, flag) || !process.argv[i + 1]) throw new Error('Unknown or incomplete cohort option');
       options[names[flag]] = flag.startsWith('--max-') ? Number(process.argv[++i]) : process.argv[++i];
     }
   }

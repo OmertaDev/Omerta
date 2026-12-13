@@ -104,7 +104,7 @@ export async function enforceBeltDefense(pool: DbPool) {
     }
     await client.query('ROLLBACK');
     return {};
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); return {}; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); return {}; }
   finally { client.release(); }
 }
 
@@ -620,7 +620,7 @@ export async function sweepMainEvents(pool: DbPool) {
       await resolveMainEvent(client, id);
       await client.query('COMMIT');
       resolved++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepMainEvents]', id, e?.code || e?.message || e); } // 40P01 / transient → the next tick retries; a PERSISTENT throw freezes this bout's bet escrow → log it (the sweepAuctions poison-row precedent)
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepMainEvents]', id, e?.code || e?.message || e); } // 40P01 / transient → the next tick retries; a PERSISTENT throw freezes this bout's bet escrow → log it (the sweepAuctions poison-row precedent)
     finally { client.release(); }
   }
   return { resolved };

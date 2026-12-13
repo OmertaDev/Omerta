@@ -120,14 +120,19 @@ export function marketV2Abi(name: DomainValue) {
 }
 
 export function makeMarketV2Clients(manifest: DomainValue, { rpcUrl, signing = false, privateKey }: DomainValue = {}) {
-  if (!rpcUrl || !/^https?:\/\//.test(rpcUrl)) throw fail('rpc_required');
-  const chain = defineChain({ id: manifest.chainId, name: 'Omerta market deployment', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
-  const publicClient = createPublicClient({ chain, transport: http(rpcUrl, { timeout: 15000, retryCount: 1 }) });
+  let parsedRpc: URL;
+  try { parsedRpc = new URL(String(rpcUrl || '')); } catch { throw fail('rpc_required'); }
+  if (parsedRpc.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && parsedRpc.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsedRpc.hostname))) {
+    throw fail('rpc_required');
+  }
+  const safeRpcUrl = parsedRpc.href;
+  const chain = defineChain({ id: manifest.chainId, name: 'Omerta market deployment', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: { default: { http: [safeRpcUrl] } } });
+  const publicClient = createPublicClient({ chain, transport: http(safeRpcUrl, { timeout: 15000, retryCount: 1 }) });
   if (!signing) return { publicClient };
   if (!/^0x[0-9a-f]{64}$/i.test(privateKey || '')) throw fail('keeper_key_required');
   const account = privateKeyToAccount(privateKey);
   if (account.address.toLowerCase() !== manifest.keeper) throw fail('signer_mismatch');
-  return { publicClient, account, walletClient: createWalletClient({ chain, account, transport: http(rpcUrl, { timeout: 15000, retryCount: 1 }) }) };
+  return { publicClient, account, walletClient: createWalletClient({ chain, account, transport: http(safeRpcUrl, { timeout: 15000, retryCount: 1 }) }) };
 }
 
 // Exact Uniswap v4 TickMath.getSqrtPriceAtTick(int24) in BigInt (no 53-bit float truncation).
@@ -293,6 +298,7 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
       const a = await read('account', [j.tranche]); return a.nativeFees >= min || a.omrFees >= min ? [j.tranche] : null;
     }
     case 'lp_finalize': {
+      if (await read('paused')) return null;
       const p = await read('position', [j.tranche]);
       let nowBlock = block.number;
       try {
@@ -322,7 +328,12 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
       const source = await read('marketState'); const s = await read('snapshot', [], source, marketV2Abi('OmertaMarketStateV2'));
       if (!s.valid || s.epoch === 0n || s.observedAt === 0n || s.observedAt > block.timestamp) return null;
       const a = await read('account', [j.tranche]);
-      if (j.kind === 'lp_deploy' && ((await read('position', [j.tranche])).liquidity !== 0n || s.epoch <= a.lastDeploymentEpoch)) return null;
+      if (j.kind === 'lp_deploy') {
+        let deployCooldown = 0n;
+        try { deployCooldown = BigInt(await read('cooldown')); } catch { deployCooldown = 0n; }
+        if ((await read('position', [j.tranche])).liquidity !== 0n || s.epoch <= a.lastDeploymentEpoch
+            || (a.lastDeploymentAt != null && block.timestamp < BigInt(a.lastDeploymentAt) + deployCooldown)) return null;
+      }
       if (j.kind === 'lp_recover') {
         let recoveryInterval = 0n;
         try { recoveryInterval = BigInt(await read('recoveryInterval')); } catch { recoveryInterval = 0n; }

@@ -2,18 +2,21 @@ import type { DomainValue } from './types.ts';
 import { createHash } from 'node:crypto';
 // ── src/cardpng.js — rasterize a BROADCAST card SVG → PNG for social unfurls ──
 
-let _render: DomainValue = null;       // an async SVG→PNG renderer (svg, opts) → Promise<Buffer>, once loaded
-let _tried = false;       // load attempted (don't re-import on every miss)
-async function loadResvg() {
-  if (_tried) return _render;
-  _tried = true;
-  try {
-    const m = await import('@resvg/resvg-js');
-    if (typeof m.renderAsync === 'function') _render = async (svg: DomainValue, opts: DomainValue) => (await m.renderAsync(svg, opts)).asPng();
-    else if (m.Resvg) _render = async (svg: DomainValue, opts: DomainValue) => new m.Resvg(svg, opts).render().asPng();
-    else _render = null;
-  } catch { _render = null; /* optional dep absent — degrade to SVG */ }
-  return _render;
+let _loadPromise: Promise<DomainValue> | null = null; // cached load promise (shared across concurrent cold-start calls)
+function loadResvg() {
+  if (!_loadPromise) {
+    _loadPromise = (async () => {
+      try {
+        const m = await import('@resvg/resvg-js');
+        if (typeof m.renderAsync === 'function') return async (svg: DomainValue, opts: DomainValue) => (await m.renderAsync(svg, opts)).asPng();
+        if (m.Resvg) return async (svg: DomainValue, opts: DomainValue) => new m.Resvg(svg, opts).render().asPng();
+        return null;
+      } catch {
+        return null; /* optional dep absent — degrade to SVG */
+      }
+    })();
+  }
+  return _loadPromise;
 }
 
 function keyOf(svg: string) {

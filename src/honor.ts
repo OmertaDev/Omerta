@@ -5,8 +5,10 @@ import { HONOR, honorTierOf } from './rules.ts';
 const clamp = (v: DomainValue) => Math.max(HONOR.MIN, Math.min(HONOR.MAX, v));
 
 export async function bumpHonor(client: PoolClientLike, ch: CharacterRecord, delta: DomainValue) {
+  const d = Number(delta);
+  if (!Number.isFinite(d)) throw new Error('Invalid honor delta');
   const was = Number(ch.honor || 0);
-  const next = clamp(was + delta);
+  const next = clamp(was + d);
   await client.query('UPDATE characters SET honor=$2 WHERE id=$1', [ch.id, next]);
   ch.honor = next;
   await client.query(

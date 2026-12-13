@@ -155,6 +155,7 @@ export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, c
   const ms = (await client.query('SELECT * FROM mentorships WHERE mentor_account=$1 AND protege_account=$2 FOR UPDATE',
     [ch.account_id, protege.account_id])).rows[0];
   if (!ms) throw new GameError('not_mentor', "They're not your protégé.");
+  if (ms.graduated) throw new GameError('graduated', `${protege.name} has graduated — they're on their own now.`);
   if (ms.welcome_at) throw new GameError('already', `You already sent ${protege.name} a welcome envelope.`);
   const amt = MENTOR.WELCOME_CASH;
   if (Number(ch.cash) < amt) throw new GameError('cash', `A welcome envelope is ${usd(amt)}.`);

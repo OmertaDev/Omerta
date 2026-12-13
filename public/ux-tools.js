@@ -29,7 +29,7 @@
     return [...needs.values()].map(need => { if (need.external) return { ...need, held: null, committed: null, short: null }; const matching = rows.filter(row => row.templateId === need.templateId && row.quality === need.quality); const held = matching.filter(row => row.available && row.scope === 'Account').reduce((sum, row) => sum + row.qty, 0); return { ...need, held, committed: matching.filter(row => !row.available || row.scope !== 'Account').reduce((sum, row) => sum + row.qty, 0), short: Math.max(0, need.needed - held) }; });
   }
   function create({ getState, read, navigate, notify = () => {}, workspace }) {
-    let owner = '', character = '', data = {}, inventory = {}, inventoryRead = false, custody = [], recipes = [], tactics = null, cases = new Map(), loading = false, sequence = 0;
+    let owner = '', character = '', data = {}, inventory = {}, inventoryRead = false, custody = [], recipes = [], tactics = null, cases = new Map(), loading = false, loadSequence = 0, compareSequence = 0;
     let dialog = null, view = 'inventory', query = '', nameDrafts = {}, selection = {}, compare = [], comparison = null, message = '', currentContext = null, pendingBookmark = null, pendingFieldworkNav = null, formDrafts = new Map();
     const state = () => getState() || {};
     const account = () => String(state().session?.accountId || state().me?.accountId || '');
@@ -38,7 +38,7 @@
     function scope() {
       const next = account(), nextCharacter = String(state().me?.id || '');
       if (owner === next && character === nextCharacter) return !!owner;
-      owner = next; character = nextCharacter; sequence++; inventory = {}; inventoryRead = false; custody = []; recipes = []; tactics = null; cases = new Map(); currentContext = null; comparison = null; loading = false; selection = {}; nameDrafts = {}; pendingBookmark = null; pendingFieldworkNav = null; formDrafts.clear(); dialog?.close();
+      owner = next; character = nextCharacter; loadSequence++; compareSequence++; inventory = {}; inventoryRead = false; custody = []; recipes = []; tactics = null; cases = new Map(); currentContext = null; comparison = null; loading = false; selection = {}; nameDrafts = {}; pendingBookmark = null; pendingFieldworkNav = null; formDrafts.clear(); dialog?.close();
       data = storage() || {}; return !!owner;
     }
     const save = label => workspace?.set?.('tools', data, { label });
@@ -49,14 +49,14 @@
       return dialog;
     }
     async function load() {
-      scope(); const requested = owner, actor = character, seq = ++sequence; loading = true; paint();
+      scope(); const requested = owner, actor = character, seq = ++loadSequence; loading = true; paint();
       const failures = [];
       try {
         const responses = await Promise.allSettled(['/v1/worldgraph/inventory', '/v1/worldgraph/recipes', '/v1/ux/investigation-items', '/v1/ux/tactics'].map(path => read(path).then(reply => ({ path, reply }))));
-        if (requested !== account() || actor !== String(state().me?.id || '') || seq !== sequence) return;
+        if (requested !== account() || actor !== String(state().me?.id || '') || seq !== loadSequence) return;
         for (const response of responses) { if (response.status !== 'fulfilled') { failures.push('A current record could not be read.'); continue; } const { path, reply } = response.value; if (!reply || reply.code >= 400) failures.push(reply?.body?.message || `Could not read ${path.split('/').at(-1)}.`); else observe(path, reply.body); }
       } finally {
-        if (requested === account() && actor === String(state().me?.id || '') && seq === sequence) {
+        if (requested === account() && actor === String(state().me?.id || '') && seq === loadSequence) {
           loading = false; message = failures.join(' '); paint();
         }
       }
@@ -107,9 +107,9 @@
     }
     async function compareBuilds() {
       const selected = list(data.builds).filter(build => compare.includes(build.id) && build.characterId === character); if (selected.length !== 2) return;
-      const requested = owner, actor = character, seq = ++sequence; message = 'Calculating both builds from the current server rules…'; paint();
+      const requested = owner, actor = character, seq = ++compareSequence; message = 'Calculating both builds from the current server rules…'; paint();
       const replies = await Promise.allSettled(selected.map(async build => { const query = new URLSearchParams({ gear: build.gear.join(',') || 'none', skills: build.skills.join(',') || 'none' }); const reply = await read(`/v1/ux/tactics?${query}`); const ok = reply && reply.code >= 200 && reply.code < 400 && !!reply.body?.tactics?.loadout; return { ...build, board: ok ? reply.body.tactics : null, error: ok ? '' : (reply?.body?.message || 'This saved setup is unavailable.') }; }));
-      if (requested !== account() || actor !== String(state().me?.id || '') || seq !== sequence) return;
+      if (requested !== account() || actor !== String(state().me?.id || '') || seq !== compareSequence) return;
       comparison = replies.map((reply, i) => reply.status === 'fulfilled' ? reply.value : { ...selected[i], error: 'The comparison could not be read.' }); message = ''; paint();
     }
     function onClick(event) {
@@ -186,13 +186,13 @@
     function fieldKey(input, form) { const key = fieldSignature(input); return safeFields(form).filter(candidate => fieldSignature(candidate) === key).length === 1 ? key : null; }
     function rememberForm(form) { if (!form || !root()?.contains(form)) return; const key = formKey(form); if (!key) return; formDrafts.set(key, safeFields(form).map(input => ({ key: fieldKey(input, form), value: input.value, checked: input.checked, invalid: !input.validity.valid })).filter(field => field.key)); }
     function restoreForms() {
-      root()?.querySelectorAll('form').forEach(form => { const key = formKey(form), draft = key && formDrafts.get(key); if (!draft) return; let invalid = null; safeFields(form).forEach(input => { const field = fieldKey(input, form), saved = field && draft.find(saved => saved.key === field); if (!saved) return; input.value = saved.value; if (['checkbox', 'radio'].includes(input.type)) input.checked = saved.checked; if (saved.invalid && !input.validity.valid) { input.setAttribute('aria-invalid', 'true'); invalid ||= input; } }); if (invalid) { invalid.focus({ preventScroll: true }); if (!form.querySelector('[data-tools-form-error]')) { const note = document.createElement('p'); note.dataset.toolsFormError = ''; note.setAttribute('role', 'alert'); note.textContent = `Your draft is preserved. ${invalid.validationMessage}`; form.prepend(note); } } });
+      root()?.querySelectorAll('form').forEach(form => { const key = formKey(form), draft = key && formDrafts.get(key); if (!draft) return; let invalid = null; safeFields(form).forEach(input => { const field = fieldKey(input, form), saved = field && draft.find(saved => saved.key === field); if (!saved) return; if (input.tagName !== 'SELECT' || [...input.options].some(o => o.value === saved.value)) input.value = saved.value; if (['checkbox', 'radio'].includes(input.type)) input.checked = saved.checked; if (saved.invalid && !input.validity.valid) { input.setAttribute('aria-invalid', 'true'); invalid ||= input; } }); if (invalid) { invalid.focus({ preventScroll: true }); if (!form.querySelector('[data-tools-form-error]')) { const note = document.createElement('p'); note.dataset.toolsFormError = ''; note.setAttribute('role', 'alert'); note.textContent = `Your draft is preserved. ${invalid.validationMessage}`; form.prepend(note); } } });
     }
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
     const sig = ac ? { signal: ac.signal } : {};
     document.addEventListener('input', event => { if (scope() && event.target.closest('form') && !event.target.closest('dialog')) rememberForm(event.target.closest('form')); }, sig);
     document.addEventListener('invalid', event => { if (!scope() || !root()?.contains(event.target)) return; rememberForm(event.target.form); event.target.setAttribute('aria-invalid', 'true'); queueMicrotask(() => event.target.form?.querySelector(':invalid')?.focus()); }, ac ? { capture: true, signal: ac.signal } : true);
-    document.addEventListener('keydown', event => { if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); palette(); } }, sig);
+    document.addEventListener('keydown', event => { if (event.ctrlKey && event.shiftKey && typeof event.key === 'string' && event.key.toLowerCase() === 'k') { event.preventDefault(); palette(); } }, sig);
     document.addEventListener('omerta:fieldwork-rendered', event => { scope(); currentContext = event.detail; if (event.detail.boards?.inventory) { inventory = event.detail.boards.inventory; inventoryRead = true; } if (event.detail.boards?.recipes) recipes = list(event.detail.boards.recipes.recipes); if (pendingFieldworkNav) { const nav = pendingFieldworkNav; pendingFieldworkNav = null; document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: nav })); } bookmarkControls(event.detail); renderTray(); }, sig);
     document.addEventListener('omerta:story-rendered', event => bookmarkControls(event.detail), sig);
     document.addEventListener('omerta:workspace-undo', () => { scope(); data = storage() || {}; renderTray(); if (dialog?.open) paint(); }, sig);

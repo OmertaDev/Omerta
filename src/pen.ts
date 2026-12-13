@@ -519,7 +519,7 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
     ch.jail_until = new Date(new Date(ch.jail_until).getTime() + PEN.CAUGHT_ADD_S * 1000);
     ch.hole_until = new Date(Math.min(Date.now() + PEN.HOLE_MS, new Date(ch.jail_until).getTime()));
     await h.notify(client, victim.id, 'shank_survived', { from: ch.name });
-    return { ok: true, op: 'shank', kill: false, caught: true, dmg, holeSeconds: Math.round(PEN.HOLE_MS / 1000), sentenceSeconds: jailSecondsLeft(ch) };
+    return { ok: true, op: 'shank', kill: false, caught: true, dmg, holeSeconds: Math.max(0, Math.ceil((new Date(ch.hole_until).getTime() - Date.now()) / 1000)), sentenceSeconds: jailSecondsLeft(ch) };
   }
 
   // ── the blade lands ── real-ETH revive insurance still pulls them from the brink (capped per season)

@@ -170,7 +170,7 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
       await client.query("INSERT INTO rwa_revenue (source, ref, rwa_eth) VALUES ('bond',$1,$2)", [String(n), rwaEth]);
     await client.query('COMMIT');
     return { recorded: true, payoutOmr: payout, polEth, devEth, vigEth, rwaEth, real, attributed: !!acct };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
 // vested OMR for a bond row at `now` (linear over vest_ms)
@@ -200,7 +200,7 @@ export async function claimBond(pool: DbPool, accountId: DomainValue, bondId: Do
     return { bond: 'claimed', ok: true, claimed: claimable, unvested: unvested > 0 ? unvested : 0,
       onchain: !!b.tx_hash,
       note: 'Off-chain accounting — the on-chain OmertaBond contract releases the real OMR (mainnet, dormant).' };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
 // ── reconcile-at-link (the reconcileStore twin) — attribute any PARKED bonds this wallet made BEFORE it was
@@ -387,7 +387,7 @@ export async function underwriterLeaderboard(pool: DbPool, limit = 25) {
   const lpByWallet = new Map(lpRows.map((r: DomainValue) => [String(r.wallet_address).toLowerCase(),
     round6(Number(r.eth_days || 0) + Number(r.liquidity_eth || 0) * Math.max(0, (now - new Date(r.updated_at).getTime()) / (24 * 3600 * 1000)))]));
   const scored: DomainValue[] = [];
-  const gangTally: DomainRow = {};
+  const gangTally = new Map<string, DomainRow>();
   for (const r of rows) {
     const bondedEth = round6(Number(ethByAcct[r.account_id] || 0));
     const pledgedOmr = round6(Number(r.pledged_omr || 0));
@@ -397,12 +397,20 @@ export async function underwriterLeaderboard(pool: DbPool, limit = 25) {
     scored.push({ name: r.name, gang: r.gang || null, tag: r.tag || null, bondedEth, pledgedOmr, lpEthDays, score,
       tier: backerTierOf(score).name, charter: Number(r.bond_charter || 0),
       charterName: r.bond_charter ? (charterOf(Number(r.bond_charter)) || {}).name || null : null });
-    if (r.gang) { const gk = r.gang; (gangTally[gk] = gangTally[gk] || { name: r.gang, tag: r.tag || null, score: 0, backers: 0 });
-      gangTally[gk].score += score; gangTally[gk].backers += 1; }
+    if (r.gang) {
+      const gk = String(r.gang);
+      let entry = gangTally.get(gk);
+      if (!entry) {
+        entry = { name: r.gang, tag: r.tag || null, score: 0, backers: 0 };
+        gangTally.set(gk, entry);
+      }
+      entry.score += score;
+      entry.backers += 1;
+    }
   }
   scored.sort((a: DomainValue, b: DomainValue) => b.score - a.score);
   const league = scored.slice(0, limit).map((e: DomainValue, i: DomainValue) => ({ ...e, rank: i + 1, financier: i === 0 }));
-  const syndicate = Object.values(gangTally).map((g: DomainValue) => ({ ...g, score: round6(g.score) }))
+  const syndicate = Array.from(gangTally.values()).map((g: DomainValue) => ({ ...g, score: round6(g.score) }))
     .sort((a: DomainValue, b: DomainValue) => b.score - a.score).slice(0, 15).map((g: DomainValue, i: DomainValue) => ({ ...g, rank: i + 1 }));
   return { league, syndicate };
 }
@@ -446,7 +454,7 @@ export async function setBondOffering(pool: DbPool, omr: DomainValue, day: Domai
     await client.query('INSERT INTO bond_offerings (day, offered_omr) VALUES ($1,$2)', [d, amt]);
     await client.query('COMMIT');
     return { ok: true, day: d, offeredOmr: amt, quotedOmr: 0, flooredAtQuoted: false };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 

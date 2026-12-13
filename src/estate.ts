@@ -134,7 +134,7 @@ export async function patronOfSeason(pool: DomainValue) {
   const r = (await pool.query(
     `SELECT ap.season_sunk, c.name AS steward FROM account_persistent ap
        JOIN characters c ON c.account_id = ap.account_id AND c.alive
-      WHERE NOT ap.agent_flag AND ap.season_sunk > 0 ORDER BY ap.season_sunk DESC LIMIT 1`)).rows[0];
+      WHERE NOT ap.agent_flag AND NOT c.is_npc AND ap.season_sunk > 0 ORDER BY ap.season_sunk DESC LIMIT 1`)).rows[0];
   return r ? { name: r.steward, sunk: Math.floor(Number(r.season_sunk)) } : null;
 }
 

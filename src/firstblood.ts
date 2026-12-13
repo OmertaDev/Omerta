@@ -37,7 +37,7 @@ export async function startFirstBlood(pool: DbPool, accountId: DomainValue) {
       [me.id, rival.id, rival.name]);
     await client.query('COMMIT');
     return { characterId: me.id, payload: { rival: rival.name } };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 

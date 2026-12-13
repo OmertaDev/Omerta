@@ -225,7 +225,16 @@ export async function pullDossier(ch: CharacterRecord, targetId: DomainValue, cl
 }
 
 export async function subscribeWire(ch: CharacterRecord, tier: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const t = wireSubTier(tier == null ? 1 : tier);
+  let t: DomainValue;
+  if (tier == null) {
+    t = wireSubTier(1);
+  } else {
+    const tierNum = (typeof tier === 'number' || (typeof tier === 'string' && tier.trim() !== '')) ? Number(tier) : NaN;
+    t = Number.isSafeInteger(tierNum)
+      ? WIRE.SUB_TIERS.find((spec: DomainValue) => spec.tier === tierNum)
+      : null;
+    if (!t) throw new GameError('bad_tier', 'No such Wire subscription tier.');
+  }
   const nowMs = Date.now();
   const active = wireActive(ch);
   const curTier = active ? wireTierOf(ch) : 0;
@@ -388,7 +397,7 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const acct = (await client.query('SELECT omr, intel_ops FROM account_persistent WHERE account_id=$1 FOR UPDATE', [w.account_id])).rows[0];
+        const acct = (await client.query('SELECT omr, intel_ops, capo_recruits, capo_recruits_at FROM account_persistent WHERE account_id=$1 FOR UPDATE', [w.account_id])).rows[0];
         const watch = (await client.query(
           `SELECT wa.watcher_character
              FROM wire_watches wa
@@ -399,14 +408,21 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
           [w.id, r.target],
         )).rows[0];
         if (!watch) { await client.query('ROLLBACK'); continue; }
-        const cost = intelCost(WIRE.TAP_OMR, Number(acct?.intel_ops || 0));
+        const ops = Number(acct?.intel_ops || 0);
+        const capo = effectiveCapoRecruits(acct?.capo_recruits, acct?.capo_recruits_at);
+        const cap = WIRE.TAP_MAX + spyPerksOf(ops).tapBonus + capoPerksOf(capo).tapBonus;
+        const activeTargets = (await client.query(
+          'SELECT target_character FROM wiretaps WHERE watcher_character=$1 AND expires_at > now()', [w.id],
+        )).rows.map((row: DomainValue) => row.target_character);
+        if (!activeTargets.includes(r.target) && activeTargets.length >= cap) { await client.query('ROLLBACK'); paused++; continue; }
+        const cost = intelCost(WIRE.TAP_OMR, ops);
         const tap = (await client.query('SELECT expires_at FROM wiretaps WHERE watcher_character=$1 AND target_character=$2', [w.id, r.target])).rows[0];
         if (tap && new Date(tap.expires_at).getTime() - Date.now() > renewWithinMs) { await client.query('ROLLBACK'); continue; }
         if (!acct || Number(acct.omr) < cost) { await client.query('ROLLBACK'); paused++; continue; } // broke → the watch pauses
         await client.query('UPDATE account_persistent SET omr = omr - $2 WHERE account_id=$1', [w.account_id, cost]);
         await ledger(client, { accountId: w.account_id, currency: 'omr', amount: -cost, reason: 'intel:watch' });
         const exp = new Date(Date.now() + WIRE.TAP_MS);
-        const upd = await client.query('UPDATE wiretaps SET expires_at=$3 WHERE watcher_character=$1 AND target_character=$2', [w.id, r.target, exp]);
+        const upd = await client.query('UPDATE wiretaps SET expires_at=$3, created_at=now(), alerted_hunt=false, alerted_wanted=false, alerted_indicted=false WHERE watcher_character=$1 AND target_character=$2', [w.id, r.target, exp]);
         if (!upd.rowCount) await client.query('INSERT INTO wiretaps (watcher_character, target_character, expires_at) VALUES ($1,$2,$3)', [w.id, r.target, exp]);
         await client.query('UPDATE account_persistent SET intel_ops = intel_ops + 1 WHERE account_id=$1', [w.account_id]);
         await client.query('COMMIT');
@@ -420,7 +436,7 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
 
 export async function sweepWireAlerts(pool: DbPool) {
   const taps = (await pool.query(
-    `SELECT w.watcher_character, w.target_character, t.name, t.wanted_until, t.indicted_at
+    `SELECT w.watcher_character, w.target_character, t.name, t.wanted_until, t.indicted_at, t.disinfo_until
        FROM wiretaps w
        JOIN characters t  ON t.id  = w.target_character  AND t.alive
        JOIN characters wc ON wc.id = w.watcher_character AND wc.alive
@@ -430,12 +446,13 @@ export async function sweepWireAlerts(pool: DbPool) {
     (await pool.query(`UPDATE wiretaps SET ${col}=true WHERE watcher_character=$1 AND target_character=$2 AND ${col}=false`,
       [w.watcher_character, w.target_character])).rowCount > 0;
   for (const w of taps) {
+    const disinfo = disinfoActive(w);
     const wanted = !!(w.wanted_until && new Date(w.wanted_until) > new Date());
-    const indicted = !!w.indicted_at;
-    const hunting = !!(await pool.query('SELECT 1 FROM searches WHERE hunter=$1 AND target=$2', [w.target_character, w.watcher_character])).rows[0];
-    if (hunting && await claim(w, 'alerted_hunt')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'hunting_you' }); fired++; }
-    if (wanted && await claim(w, 'alerted_wanted')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'wanted' }); fired++; }
-    if (indicted && await claim(w, 'alerted_indicted')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'indicted' }); fired++; }
+    const indicted = !disinfo && !!w.indicted_at;
+    const hunting = !disinfo && !!(await pool.query('SELECT 1 FROM searches WHERE hunter=$1 AND target=$2', [w.target_character, w.watcher_character])).rows[0];
+    if (hunting && await claim(w, 'alerted_hunt')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'hunting_you' }).catch(() => {}); fired++; }
+    if (wanted && await claim(w, 'alerted_wanted')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'wanted' }).catch(() => {}); fired++; }
+    if (indicted && await claim(w, 'alerted_indicted')) { await notify(pool, w.watcher_character, 'wire_alert', { target: w.target_character, name: w.name, event: 'indicted' }).catch(() => {}); fired++; }
   }
   return { fired };
 }

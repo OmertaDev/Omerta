@@ -19,8 +19,10 @@
 //        [--from-block 0] [--chunk 5000] [--community <numeric id>] --out punks.json
 //
 // §10.4: none — this reads a foreign chain and writes a JSON file.
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 
@@ -67,19 +69,25 @@ export function commitmentOf(holders) {
 
 const flag = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
-  return i > -1 ? process.argv[i + 1] : dflt;
+  if (i === -1) return dflt;
+  if (i + 1 >= process.argv.length || process.argv[i + 1].startsWith('--')) {
+    throw new Error(`missing value for --${name}`);
+  }
+  return process.argv[i + 1];
 };
 
 async function main() {
   const rpc = flag('rpc'), contract = flag('contract'), type = flag('type');
   const block = Number(flag('block')), fromBlock = Number(flag('from-block', '0'));
   const chunk = Number(flag('chunk', '5000'));
-  const community = flag('community') ? Number(flag('community')) : null;
+  const communityRaw = flag('community');
+  const community = communityRaw !== undefined ? Number(communityRaw) : null;
   const out = flag('out');
   if (!rpc || !contract || !['erc20', 'erc721'].includes(type)
       || !Number.isSafeInteger(block) || block < 0
       || !Number.isSafeInteger(fromBlock) || fromBlock < 0 || fromBlock > block
       || !Number.isSafeInteger(chunk) || chunk < 1
+      || (community !== null && (!Number.isSafeInteger(community) || community < 0))
       || !out) {
     console.error('usage: node tools/snapshot.js --rpc <url> --contract 0x… --type erc20|erc721 --block <N> [--from-block 0] [--chunk 5000] [--community <id>] --out file.json');
     process.exit(1);
@@ -115,4 +123,11 @@ async function main() {
 }
 
 // run only as a CLI (the file is also imported for its pure folds by the test suite)
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e); process.exit(1); });
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  const entryPath = resolve(process.argv[1]);
+  if (entryPath === selfPath) return true;
+  try { return realpathSync(entryPath) === realpathSync(selfPath); } catch { return false; }
+})();
+if (isMain) main().catch((e) => { console.error(e); process.exit(1); });

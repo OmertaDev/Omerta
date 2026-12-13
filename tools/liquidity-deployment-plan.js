@@ -118,7 +118,8 @@ function validateInput(input) {
   const allowed = new Set(['schemaVersion', 'chainId', 'localRehearsal', 'snapshot', 'roles', 'startingNonce', 'core', 'pool', 'bindings', 'policies', 'genesis', 'bank']);
   for (const key of Object.keys(i)) if (!allowed.has(key)) throw new Error(`Unknown input field ${key}; only public deployment inputs are accepted`);
   if (i.schemaVersion !== 1) throw new Error('schemaVersion must be 1');
-  if (![4663, 46630].includes(i.chainId) && !(i.chainId === 31337 && i.localRehearsal === true))
+  const localRehearsal = bool('localRehearsal', i.localRehearsal);
+  if (!([4663, 46630].includes(i.chainId) && !localRehearsal) && !(i.chainId === 31337 && localRehearsal))
     throw new Error('Unsupported chain: only Robinhood 4663/46630 or explicitly local 31337');
   const snapshot = object('snapshot', i.snapshot);
   equal('snapshot.chainId', snapshot.chainId, i.chainId);

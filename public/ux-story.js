@@ -18,8 +18,8 @@
   const caseState = board => JSON.stringify([board.status, list(board.nodes).map(node => [node.id, node.status, node.available, node.blockedBy || [], node.uiActions || node.actions || []]), board.choices || []]);
   window.OmertaStoryModel = { clockLighting, validAnnotation };
   window.createOmertaStory = function ({ getState, read, navigate, notify, workspace }) {
-    let owner = '', character = '', epoch = 0, context = null, overview = null, clock = null, dialog = null, lastTab = '', error = '';
-    const cases = new Map(), pending = new Map(), memory = {}, openPanels = new Map();
+    let owner = '', character = '', epoch = 0, context = null, overview = null, clock = null, dialog = null, lastTab = '', overviewError = '';
+    const cases = new Map(), caseErrors = new Map(), pending = new Map(), memory = {}, openPanels = new Map();
     const state = () => getState() || {};
     const preferences = () => workspace?.get('story', {}) || memory[owner] || {};
     const update = patch => { const value = { ...preferences(), ...patch }; memory[owner] = value; workspace?.set('story', value); };
@@ -28,7 +28,7 @@
     function scope() {
       const next = activeOwner(), actor = activeCharacter();
       if (next !== owner || actor !== character) {
-        owner = next; character = actor; epoch++; context = null; overview = clock = null; lastTab = ''; error = ''; cases.clear(); pending.clear(); openPanels.clear();
+        owner = next; character = actor; epoch++; context = null; overview = clock = null; lastTab = ''; overviewError = ''; cases.clear(); caseErrors.clear(); pending.clear(); openPanels.clear();
         dialog?.close(); dialog?.remove(); dialog = null;
         document.querySelectorAll('[data-ux-story]').forEach(element => element.remove()); delete document.body.dataset.storyLighting;
       }
@@ -37,11 +37,17 @@
     async function request(path) {
       if (pending.has(path)) return pending.get(path);
       const who = owner, actor = character, version = epoch;
+      const isOverview = path === '/v1/ux/story';
+      const setErr = msg => {
+        if (isOverview) overviewError = msg;
+        else if (msg) caseErrors.set(path, msg);
+        else caseErrors.delete(path);
+      };
       const result = Promise.resolve(read(path)).then(reply => {
         if (activeOwner() !== who || activeCharacter() !== actor || epoch !== version) return null;
-        if (reply?.code !== 200) { error = 'The optional story file could not be read. You can continue using the issued case controls.'; return null; }
-        error = ''; if (reply.body?.clock) clock = reply.body.clock; return reply.body;
-      }).catch(() => { if (epoch === version) error = 'The optional story file is unavailable. Try again when you choose.'; return null; }).finally(() => { if (epoch === version) pending.delete(path); });
+        if (reply?.code !== 200) { setErr('The optional story file could not be read. You can continue using the issued case controls.'); return null; }
+        setErr(''); if (reply.body?.clock) clock = reply.body.clock; return reply.body;
+      }).catch(() => { if (epoch === version) setErr('The optional story file is unavailable. Try again when you choose.'); return null; }).finally(() => { if (epoch === version) pending.delete(path); });
       pending.set(path, result); return result;
     }
     function lighting() {
@@ -226,9 +232,12 @@
     async function render() {
       if (!scope()) return; lighting(); const tab = state().currentTab;
       if (tab === 'fieldwork' && context?.root?.isConnected && context.view === 'mysteries' && !context.loading && !context.busy) {
-        const graphId = context.mysteryDetail?.graph?.id, story = cases.get(graphId);
-        if (story) mount(context.root, 'case', () => casePanel(story), JSON.stringify([story, preferences()]));
-        else if (error) mount(context.root, 'case', () => { const root = node('div'); root.append(node('p', '', error), button('Retry optional story file', () => onFieldwork({ detail: context }))); return root; }, error);
+        const graphId = context.mysteryDetail?.graph?.id;
+        if (graphId) {
+          const story = cases.get(graphId), caseError = caseErrors.get('/v1/ux/story/' + encodeURIComponent(graphId)) || '';
+          if (story) mount(context.root, 'case', () => casePanel(story), JSON.stringify([story, preferences()]));
+          else if (caseError) mount(context.root, 'case', () => { const root = node('div'); root.append(node('p', '', caseError), button('Retry optional story file', () => onFieldwork({ detail: context }))); return root; }, caseError);
+        }
       }
       if (!['profile', 'map', 'city'].includes(tab)) { lastTab = tab; return; }
       const entered = tab !== lastTab; lastTab = tab;
@@ -237,7 +246,7 @@
       if (version !== epoch || state().currentTab !== tab || !scope()) return; lighting();
       const parent = document.getElementById(`tab-${tab}`);
       if (!overview) {
-        if (error) mount(parent, 'overview', () => { const root = node('div'); root.append(node('p', '', error), button('Retry optional story records', async () => { const version = epoch, result = await request('/v1/ux/story'); if (version === epoch && result) overview = result; render(); })); return root; }, error);
+        if (overviewError) mount(parent, 'overview', () => { const root = node('div'); root.append(node('p', '', overviewError), button('Retry optional story records', async () => { const version = epoch, result = await request('/v1/ux/story'); if (version === epoch && result) overview = result; render(); })); return root; }, overviewError);
         return;
       }
       mount(parent, 'overview', () => {

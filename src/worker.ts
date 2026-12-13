@@ -80,14 +80,13 @@ export async function runBuyback(pool: DbPool, opts: DomainValue = {}) {
   try {
     await client.query('BEGIN');
     const peek = (await client.query('SELECT pool, last_buyback FROM street_tax WHERE id=1')).rows[0];
-    const dueMs = now.getTime() - new Date(peek.last_buyback).getTime();
-    if (Number(peek.pool) <= 0 || (!opts.force && dueMs < BUYBACK_PERIOD_MS)) {
+    if (!peek || Number(peek.pool) <= 0 || (!opts.force && (now.getTime() - new Date(peek.last_buyback).getTime()) < BUYBACK_PERIOD_MS)) {
       await client.query('COMMIT');
       return null;
     }
     const tax = (await client.query(
       'SELECT pool, last_buyback FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
-    if (!opts.force && now.getTime() - new Date(tax.last_buyback).getTime() < BUYBACK_PERIOD_MS) {
+    if (!tax || Number(tax.pool) <= 0 || (!opts.force && (now.getTime() - new Date(tax.last_buyback).getTime()) < BUYBACK_PERIOD_MS)) {
       await client.query('COMMIT');
       return null;
     }
@@ -96,7 +95,7 @@ export async function runBuyback(pool: DbPool, opts: DomainValue = {}) {
     await client.query('UPDATE street_tax SET last_buyback=$1 WHERE id=1', [now]);
     await client.query('COMMIT');
     return { toWindow, burned };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -108,7 +107,7 @@ export async function mergeLegacyPools(pool: DbPool) {
     if (moved <= 0) { await client.query('COMMIT'); return null; }
     await client.query('COMMIT');
     return { merged: moved };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -129,7 +128,7 @@ export async function refillEventFund(pool: DbPool) {
       await ledger(client, { currency: 'omr', amount: fromDev, reason: 'tax:dev:claim', counterparty: 'event_fund' });
     }
     await client.query('COMMIT');
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
   const prize = await fundEventPoolFromPrizes(pool, target);
   const total = Math.round((fromDev + Number(prize?.moved || 0)) * 1e6) / 1e6;
@@ -294,14 +293,14 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const pool = await makeDb();
   console.log('OMERTÀ worker up — hourly: buyback + season check; daily: §10.4 invariant sweep.');
   let lastInvariantDay = -1;
-  const activeJobs = new Set<string>();
+  const activeJobs = new Map<string, number>();
   const lockSkipCounts = new Map<string, number>();
   const safe = async (label: DomainValue, fnRaw: DomainValue, opts?: DomainValue) => {
     const jobKey = String(label);
     const timeoutMs = Number(opts?.timeoutMs ?? process.env.WORKER_JOB_TIMEOUT_MS ?? 180_000);
     const slowWarnMs = Number(opts?.slowWarnMs ?? process.env.WORKER_JOB_SLOW_MS ?? 10_000);
     const lockedSentinel = Symbol('worker_job_locked');
-    activeJobs.add(jobKey);
+    activeJobs.set(jobKey, (activeJobs.get(jobKey) || 0) + 1);
     const started = Date.now();
     try {
       const out = await withWorkerJobLease(pool, jobKey, fnRaw, {
@@ -328,7 +327,9 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       void reportUnhandledError(e, { service: 'omerta-worker', surface: 'worker', job: jobKey });
       return null;
     } finally {
-      activeJobs.delete(jobKey);
+      const nextCount = (activeJobs.get(jobKey) || 0) - 1;
+      if (nextCount <= 0) activeJobs.delete(jobKey);
+      else activeJobs.set(jobKey, nextCount);
     }
   };
   let dbDownTicks = 0;
@@ -366,7 +367,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         name: `desk anchor ${da.reason}`, reason: da.reason,
         note: 'The daily auction cannot open and the band buyback refuses: no fresh price print to anchor on. Revenue is stopped until it returns.',
       }], 'desk'));
-    } else if (da?.opened && deskDarkAlerted) {
+    } else if (da && (da.opened || da.reason === 'no_lot' || da.reason === 'already') && deskDarkAlerted) {
       deskDarkAlerted = false;
       console.log('✅ the desk is trading again — the anchor is fresh');
     }
@@ -566,8 +567,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       chainParityAlerted = false;
       console.log('✅ chain parity restored — the chain and the levers agree');
     }
-    if (dayOf() !== lastInvariantDay) {
-      lastInvariantDay = dayOf();
+    const today = dayOf();
+    if (today !== lastInvariantDay) {
       await safe('idempotency prune (completed)', () => pool.query("DELETE FROM idempotency WHERE status <> 0 AND created_at < now() - interval '24 hours'"));
       await safe('idempotency prune (orphan reservations)', () => pool.query("DELETE FROM idempotency WHERE status = 0 AND created_at < now() - interval '7 days'"));
       const inv = await safe('§10.4 invariants', () => runLedgerInvariants(pool));
@@ -581,7 +582,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const dinv = await safe('desk invariants', () => runDeskInvariants(pool));
       if (dinv && !dinv.ok) await safe('desk alert', () => alertDrift(pool, dinv.checks.filter((c: DomainValue) => !c.ok), 'desk'));
       // ── THE CITY LEG — the Bank's profit, distributed to the players who played.
-      await safe('city leg', () => runCityLeg(pool));
+      const cityLeg = await safe('city leg', () => runCityLeg(pool));
       const kinv = await safe('bank invariants', () => runBankInvariants(pool));
       if (kinv && !kinv.ok) await safe('bank alert', () => alertDrift(pool, kinv.checks.filter((c: DomainValue) => !c.ok), 'bank'));
       const einv = await safe('exchange invariants', () => runExchangeInvariants(pool));
@@ -593,6 +594,9 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const xinv = await safe('dex bot invariants', () => runDexBotInvariants(pool));
       if (xinv && !xinv.ok) await safe('dex bot alert', () => alertDrift(pool, xinv.checks.filter((c: DomainValue) => !c.ok), 'dexbot'));
       if (vinv && binv) console.log((vinv.ok && binv.ok) ? '✅ vig + bond (real-value) invariants hold' : '🚨 VIG/BOND DRIFT — see alert above');
+      if (inv && cityLeg && cityLeg.skipped !== 'locked') {
+        lastInvariantDay = today;
+      }
     }
   };
   let ticking = false;
@@ -606,7 +610,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     const watchdog = setInterval(() => {
       hangWarnings++;
       console.error(`🚨 worker: this tick has been running ${Math.round((Date.now() - started) / 60000)}m`
-        + (activeJobs.size ? `, active jobs: [${[...activeJobs].join(', ')}]` : '')
+        + (activeJobs.size ? `, active jobs: [${[...activeJobs.keys()].join(', ')}]` : '')
         + ' — every timed settlement and every alarm is blocked behind it, and /health reports the '
         + 'heartbeat stale. Restart the worker service.');
       if (hangWarnings >= HANG_EXIT_WARNINGS) {

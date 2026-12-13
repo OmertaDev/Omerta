@@ -91,6 +91,7 @@ export async function acceptInvite(ch: CharacterRecord, crewId: DomainValue, cli
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
   if (n >= CREW.MAX_MEMBERS) throw new GameError('full', 'That crew filled up.');
   await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [crewId, ch.account_id, ch.name]);
+  await client.query('DELETE FROM crew_targets WHERE crew_id=$1 AND target_account=$2', [crewId, ch.account_id]);
   await clearPendingCrewOffers(client, ch.account_id);   // one crew — drop all my offers and requests
   bus.emit(`crew:${crewId}`, { type: 'crew_joined', who: ch.name });
   return { ok: true, crew: 'joined', name: crew.name, members: n + 1, max: CREW.MAX_MEMBERS };
@@ -171,6 +172,7 @@ export async function acceptRequest(ch: CharacterRecord, targetCharacterId: Doma
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
   if (n >= CREW.MAX_MEMBERS) throw new GameError('full', 'Your crew is full.');
   await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [crewId, t.account_id, t.name]);
+  await client.query('DELETE FROM crew_targets WHERE crew_id=$1 AND target_account=$2', [crewId, t.account_id]);
   await clearPendingCrewOffers(client, t.account_id);   // one crew — drop all their asks and invites
   await notify(client, t.id, 'crew_accepted', { crew: crew.name }).catch(() => {});
   bus.emit(`crew:${crewId}`, { type: 'crew_joined', who: t.name });
@@ -253,7 +255,7 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
   const fallbackCharIds = new Map<DomainValue, DomainValue>();
   for (const m of mem) {
     if (!m.char_id) {
-      const dead = (await client.query('SELECT id FROM characters WHERE account_id=$1 ORDER BY id DESC LIMIT 1', [m.account_id])).rows[0];
+      const dead = (await client.query('SELECT id FROM characters WHERE account_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1', [m.account_id])).rows[0];
       if (dead) fallbackCharIds.set(m.account_id, dead.id);
     }
   }

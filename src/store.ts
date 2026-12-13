@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // Store packages grant account entitlements. On-chain payments also book the ETH distributed
 // in their receipts. Comps grant the entitlement without funding any revenue ledger.
 import crypto from 'node:crypto';
@@ -141,8 +141,9 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
   // throw rolls the transaction back and the watcher cursor does NOT advance — which is what we want
   // if real money ever arrives for a package we no longer sell: a human looks, rather than the game
   // silently keeping the ETH or silently granting a bound-bypassing credit.
-  if (!packageOf(sku)) throw new GameError(RETIRED_PACKAGES[sku] ? 'retired' : 'bad_sku',
-    RETIRED_PACKAGES[sku]?.why || `Unknown package: ${sku}`);
+  const retired = typeof sku === 'string' && Object.hasOwn(RETIRED_PACKAGES, sku) ? RETIRED_PACKAGES[sku] : null;
+  if (!packageOf(sku)) throw new GameError(retired ? 'retired' : 'bad_sku',
+    retired?.why || `Unknown package: ${sku}`);
   const addr = norm(payer);
   if (!addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
   const n = Number(nonce);
@@ -159,7 +160,7 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
         'INSERT INTO store_payments (nonce, sku, payer_address, amount_wei, tx_hash, revenue_split) VALUES ($1,$2,$3,$4,$5,$6)',
         [n, sku, addr, String(amountWei ?? '0'), txHash || null, split && JSON.stringify(split)]);
     } catch (e: DomainValue) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       if (e?.code === '23505') return { recorded: false, duplicate: true };
       throw e;
     }
@@ -174,7 +175,7 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
     }
     await client.query('COMMIT');
     return { recorded: true, granted, attributed: !!acct };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -203,7 +204,7 @@ export async function reconcileStore(pool: DbPool, accountId: DomainValue, addre
     }
     await client.query('COMMIT');
     return { granted };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -264,8 +265,10 @@ export async function plexPackageQuote(db: Queryable, sku: DomainValue) {
 
 export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, client: PoolClientLike, h: ActionContext) {
   const pkg = packageOf(sku);
-  if (!pkg) throw new GameError(RETIRED_PACKAGES[sku] ? 'retired' : 'bad_sku',
-    RETIRED_PACKAGES[sku]?.why || `Unknown package: ${sku}`);
+  if (!pkg) {
+    const retired = typeof sku === 'string' && Object.hasOwn(RETIRED_PACKAGES, sku) ? RETIRED_PACKAGES[sku] : null;
+    throw new GameError(retired ? 'retired' : 'bad_sku', retired?.why || `Unknown package: ${sku}`);
+  }
   const g = pkg.grant || {}, now = Date.now();
   // GATE BEFORE THE BURN (walkthrough MED-1, the vig.js:116 precedent): a mint credit bought while
   // already made is DEAD (mintCharacter short-circuits on acct.minted, never spending it), and a pure
@@ -383,19 +386,23 @@ export async function benefactorLeaderboard(pool: DbPool, limit = 25) {
        LEFT JOIN gang_members gm ON gm.character_id = c.id
        LEFT JOIN gangs g ON g.id = gm.gang_id
       WHERE a.patron_spent > 0 AND NOT a.agent_flag AND NOT c.is_npc`)).rows;
-  const patrons: DomainValue[] = []; const gangTally: DomainRow = {};
+  const patrons: DomainValue[] = []; const gangTally = new Map<string, DomainValue>();
   for (const r of rows) {
     const spentEth = round6(Number(r.patron_spent || 0));
     const seasons = Number(r.pass_seasons || 0);
     patrons.push({ steward: r.name, gang: r.gang || null, tag: r.tag || null, spentEth,
       tier: patronTierOf(spentEth), tierName: patronTierName(spentEth),
       seasons, prestige: passPrestigeOf(seasons), prestigeName: PASS.PRESTIGE_RANKS[passPrestigeOf(seasons)].name });
-    if (r.gang) { const k = r.gang; (gangTally[k] = gangTally[k] || { name: r.gang, tag: r.tag || null, spentEth: 0, patrons: 0 });
-      gangTally[k].spentEth += spentEth; gangTally[k].patrons += 1; }
+    if (r.gang) {
+      const k = String(r.gang);
+      let entry = gangTally.get(k);
+      if (!entry) { entry = { name: r.gang, tag: r.tag || null, spentEth: 0, patrons: 0 }; gangTally.set(k, entry); }
+      entry.spentEth += spentEth; entry.patrons += 1;
+    }
   }
   patrons.sort((a: DomainValue, b: DomainValue) => b.spentEth - a.spentEth);
   const ranked = patrons.slice(0, limit).map((p: DomainValue, i: DomainValue) => ({ ...p, rank: i + 1, spentEth: round6(p.spentEth) }));
-  const families = Object.values(gangTally).map((g: DomainValue) => ({ ...g, spentEth: round6(g.spentEth) }))
+  const families = Array.from(gangTally.values()).map((g: DomainValue) => ({ ...g, spentEth: round6(g.spentEth) }))
     .sort((a: DomainValue, b: DomainValue) => b.spentEth - a.spentEth).slice(0, 15).map((g: DomainValue, i: DomainValue) => ({ ...g, rank: i + 1 }));
   return { patrons: ranked, families, favor: ranked[0] || null }; // favor = THE HOUSE'S FAVOR (the read-derived crown)
 }

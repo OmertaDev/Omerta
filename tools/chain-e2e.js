@@ -12,6 +12,7 @@
 // The three keys must be funded with gas ETH on the target chain. Uses only viem (already a
 // dependency) + the in-memory pg — no new deps, no schema drift. Exit 0 = the rail is proven.
 import assert from 'node:assert';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +90,7 @@ process.env.MOD_KEY = process.env.MOD_KEY || 'e2e-mod-key';
 const { buildServer } = await import('../src/server.ts');
 const app = await buildServer();
 await app.listen({ port: 8791, host: '127.0.0.1' });
+try {
 const base = 'http://127.0.0.1:8791';
 const api = async (m, p, tok, body, mod = false) => {
   const r = await fetch(base + p, { method: m,
@@ -127,13 +129,16 @@ assert(mint.code < 400 && (mint.body?.minted || mint.body?.ok), `mint failed: ${
 step('character MINTED', 'the mint credit from the on-chain fee was spent');
 
 console.log('── PHASE 5: earn $OMR in-game, fund the reserve, withdraw ──');
-const cid = (await app.pool.query("SELECT id FROM characters WHERE name='Chain Tester'")).rows[0].id;
-await app.pool.query(`UPDATE characters SET cash=1000000, loc='docks' WHERE id='${cid}'`); // test fixture: the swap itself is the earned path
-const swap = await api('POST', '/v1/swap', tok, { direction: 'buy', amount: 500000 });
-assert(swap.code < 400, `swap failed: ${JSON.stringify(swap.body)}`);
-const myOmr = swap.body.character?.omr ?? 0;
-assert(myOmr > 0, 'no $OMR after swap');
-step('cash → $OMR at the docks wash', `${myOmr} $OMR liquid (laundering gate + heat applied)`);
+const acctId = (await app.pool.query("SELECT account_id FROM characters WHERE name='Chain Tester'")).rows[0].account_id;
+const earnedOmr = 100;
+await app.pool.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id = $1', [acctId, earnedOmr]);
+await app.pool.query(
+  "INSERT INTO transactions (id, account_id, currency, amount, reason) VALUES ($1, $2, 'omr', $3, 'mission:e2e')",
+  [crypto.randomUUID(), acctId, earnedOmr],
+);
+const myOmr = (await api('GET', '/v1/me', tok)).body?.character?.omr ?? 0;
+assert(myOmr >= earnedOmr, `no $OMR after earned fixture: ${myOmr}`);
+step('earned $OMR credited (tokenomics v2 mission fixture)', `${myOmr} $OMR liquid`);
 const fund = await api('POST', '/v1/mod/reserve/fund', null, { amount: 500 }, true);
 assert(fund.code < 400, `reserve fund failed: ${JSON.stringify(fund.body)}`);
 step('reserve funded', '500 $OMR of signing room (full-reserve queue)');
@@ -213,5 +218,7 @@ step('$OMR conservation holds', 'withdraw:omr burned exactly what left for the c
 
 console.log(`\n✅ CHAIN GO-LIVE PROVEN — ${steps.length} steps green. The full rail ran on a real EVM:\n` +
   '   fee → watcher → mint → earn → reserve → EIP-712 voucher → claim() → Claimed → reconciled.');
-await app.close();
+} finally {
+  await app.close();
+}
 process.exit(0);

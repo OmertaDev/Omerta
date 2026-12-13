@@ -25,9 +25,10 @@ export function loadEthReadinessCandidate(resultPath,expectedSha256){
   requireThat(typeof resultPath==='string'&&/^[\da-f]{64}$/i.test(expectedSha256),'explicit_reviewed_candidate_required');
   const file=path.resolve(ROOT,resultPath),bytes=fs.readFileSync(file),r=JSON.parse(bytes);
   requireThat(sha(bytes)===low(expectedSha256),'candidate_sha_mismatch');
-  requireThat(r.status==='PASS'&&r.chainId===4663&&r.deployments.length===36,'candidate_scope_invalid');
+  requireThat(r&&typeof r==='object'&&r.status==='PASS'&&r.chainId===4663&&Array.isArray(r.deployments)&&r.deployments.length===36,'candidate_scope_invalid');
   const input=JSON.parse(fs.readFileSync(path.join(path.dirname(file),'prepared-input.json'))),p=buildPlayerGenesisDeploymentPlan(input);
-  requireThat(p.manifestSha256===r.prepared.manifestSha256,'candidate_manifest_mismatch');
+  requireThat(typeof r.prepared?.manifestSha256==='string'&&p.manifestSha256===r.prepared.manifestSha256,'candidate_manifest_mismatch');
+  requireThat(r.addresses&&typeof r.addresses==='object'&&equal(r.addresses,p.addresses),'candidate_addresses_mismatch');
   requireThat(p.ethRewards?.rewardAsset==='native ETH','candidate_not_native_eth');
   return{chainId:4663,resultSha256:sha(bytes),deployments:r.deployments.map(({role,address,runtimeHash})=>({role,address,runtimeHash})),
     addresses:r.addresses,roles:p.roles,governance:p.governance,runtimeHashes:p.runtimeHashes,canonicalPool:p.canonicalPool,eth:p.ethRewards};
@@ -54,7 +55,7 @@ export async function checkEthRewardsReadiness(c,client,{amountWei,maxHeadAgeSec
   const code=async(label,address,expected)=>{const value=await client.getCode({address,blockNumber:block.number})||'0x';
     const row={label,address,codeBytes:(value.length-2)/2,runtimeHash:keccak256(value),expected};(out.observations.code??=[]).push(row);
     return{present:value!=='0x',matches:value!=='0x'&&low(row.runtimeHash)===low(expected)};};
-  const fresh=b=>H.test(b?.hash)&&b.number!==null&&b.timestamp<=BigInt(Math.floor(nowMs()/1000))+5n&&BigInt(Math.floor(nowMs()/1000))-b.timestamp<=BigInt(maxHeadAgeSeconds);
+  const fresh=b=>{const now=nowMs();if(!(typeof now==='number'&&Number.isFinite(now)&&now>=0&&Number.isSafeInteger(Math.floor(now/1000))))return false;const sec=BigInt(Math.floor(now/1000));return Boolean(b&&typeof b.hash==='string'&&H.test(b.hash)&&typeof b.number==='bigint'&&typeof b.timestamp==='bigint'&&b.timestamp<=sec+5n&&sec-b.timestamp<=BigInt(maxHeadAgeSeconds));};
   try{
     requireThat(c.chainId===4663&&await client.getChainId()===4663,'wrong_chain');
     requireThat(Number.isInteger(maxHeadAgeSeconds)&&maxHeadAgeSeconds>=5&&maxHeadAgeSeconds<=300,'invalid_freshness_limit');
@@ -132,7 +133,7 @@ export async function checkEthRewardsReadiness(c,client,{amountWei,maxHeadAgeSec
     else if(d.paused){await propose('unpause',[]);out.status='CONVERSION_UNPAUSE_PROPOSAL';}
     else{out.status='CONVERSION_READY';out.conversionReady=true;out.conversionReadinessScope='Observed activation, pause, health and market state; each actual amount, minimum output, remaining cap and deadline still requires keeper simulation.';}
   }catch(e){if(!out.blockers.length)out.blockers.push(e.readinessCode||'read_or_proof_rejected');out.error=e.message;out.safeCalls=[];if(out.fundingReady)out.status='FUNDING_ONLY';}
-  if(block)try{requireThat((await client.getBlock({blockNumber:block.number})).hash===block.hash,'snapshot_reorg');requireThat(fresh(block),'snapshot_expired');
+  if(block)try{const rechecked=await client.getBlock({blockNumber:block.number});requireThat(typeof rechecked?.hash==='string'&&low(rechecked.hash)===low(block.hash),'snapshot_reorg');requireThat(fresh(block),'snapshot_expired');
     if(out.observations.safe)requireThat(BigInt(await client.readContract({address:c.roles.safe,abi:safeAbi,functionName:'nonce'}))===BigInt(out.observations.safe.nonce),'safe_nonce_changed');}
     catch(e){out.status='BLOCKED';out.fundingReady=false;out.conversionReady=false;out.fundingCall=null;out.safeCalls=[];out.blockers.push(e.readinessCode||'snapshot_recheck_failed');}
   out.readEvidenceSha256=sha(json(out.observations));for(const call of [...out.safeCalls,...(out.fundingCall?[out.fundingCall]:[])])call.readEvidenceSha256=out.readEvidenceSha256;

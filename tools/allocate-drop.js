@@ -23,6 +23,8 @@
 // §10.4: none — pure arithmetic over published snapshots, writing a JSON file.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 // The SAME normalizer the loader (`src/drop.ts`) matches a claim against — EVM lowercases, base58
 // stays VERBATIM. Shared rather than restated: the red team of 2026-08-16 found this builder
 // lowercasing every wallet, which silently orphaned an entire Solana community's envelopes (no
@@ -31,7 +33,7 @@ import { createHash } from 'node:crypto';
 import { normalizeWallet } from '../src/sol.ts';
 
 const floor6 = (v) => Math.floor(v * 1e6) / 1e6;
-const byWallet = (a, b) => (a.wallet < b.wallet ? -1 : 1);
+const byWallet = (a, b) => (a.wallet < b.wallet ? -1 : a.wallet > b.wallet ? 1 : 0);
 
 // ── COIN: proportional + dust floor + cap (the RULED shape). Shares are computed against the
 // ELIGIBLE total (post-floor), at 6dp precision via BigInt ppm — deterministic on any machine. ──
@@ -86,6 +88,10 @@ function main() {
   for (const c of config.communities || []) {
     const snap = JSON.parse(readFileSync(c.snapshot, 'utf8'));
     if (snap.meta?.partialReplay) console.error(`[allocate] WARNING: ${c.snapshot} is a PARTIAL replay — the holder set is a weaker claim`);
+    if (c.kind !== 'coin' && c.kind !== 'nft') {
+      console.error(`[allocate] community ${c.id}: "kind" must be "coin" or "nft", got ${JSON.stringify(c.kind)}`);
+      process.exit(1);
+    }
     const rows = c.kind === 'coin'
       ? allocateCoin({ holders: snap.holders, pool: c.pool, dustFloor: c.dustFloor, cap: c.cap })
       : allocateNft({ holders: snap.holders, perNft: c.perNft });
@@ -118,4 +124,4 @@ function main() {
   console.log(`[allocate] commitment ${dataset.meta.commitment} — publish the dataset (a commitment is only verifiable if outsiders can reproduce the set)`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

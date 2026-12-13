@@ -46,7 +46,10 @@ export function register(app: DomainValue, { auth, env = process.env, client = n
   app.post('/v1/genesis-auction/tx', options, async (req: DomainValue, reply: DomainValue) => {
     reply.header('cache-control', 'no-store');
     if (!pinned) return unavailable(reply);
-    const body = req.body || {};
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return reply.code(400).send({ error: 'invalid_genesis_input' });
+    }
+    const body = req.body;
     if (Object.keys(body).some((k: DomainValue) => !['account', 'action', 'amountEth', 'maxPriceX96', 'bidId', 'lastFullyFilledCheckpointBlock', 'outbidBlock'].includes(k))) {
       return reply.code(400).send({ error: 'invalid_genesis_input' });
     }

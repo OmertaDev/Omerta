@@ -17,8 +17,8 @@ const KINDS: DomainValue = {
     table: 'boats',
     label: (row: DomainValue) => boatOf(row.kind)?.name || row.kind,
     catalog: (row: DomainValue) => row.kind,
-    esc: (row: DomainValue) => (row.run_until && new Date(row.run_until) > new Date()
-      ? "She's out on a run — bring her in first." : null),
+    esc: (row: DomainValue) => (row.listed ? "She's on the block — cancel the listing first."
+      : row.run_until ? "She's out on a run or awaiting collection — clear the deck first." : null),
     clear: 'rendezvous=false',
   },
 };

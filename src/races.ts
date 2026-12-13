@@ -56,7 +56,7 @@ async function logHeirloomWin(client: PoolClientLike, accountId: DomainValue, is
   await client.query('UPDATE dynasty_heirlooms SET wins_logged = wins_logged + 1 WHERE account_id=$1', [accountId]);
 }
 async function spendNos(client: PoolClientLike, car: DomainValue, use: DomainValue) {
-  if (!use || Number(car.nos || 0) <= 0) return 0;
+  if (use !== true || Number(car.nos || 0) <= 0) return 0;
   const nn = Number(car.nos) - 1;
   await client.query('UPDATE cars SET nos=$2 WHERE id=$1', [car.id, nn]);
   car.nos = nn;
@@ -150,6 +150,7 @@ export async function unlistRace(ch: CharacterRecord, carId: DomainValue, client
 
 export async function pinkSlipList(ch: CharacterRecord, carId: DomainValue, on: DomainValue, client: PoolClientLike, h: ActionContext) {
   const car = raceable(h, carId);
+  if (on !== undefined && typeof on !== 'boolean') throw new GameError('invalid_input', 'pinkSlip must be a boolean.');
   const flag = on !== false; // default on; explicit false pulls it
   if (flag) {
     const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
@@ -402,6 +403,7 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
   const g0 = (await client.query('SELECT * FROM grand_prix WHERE id=$1', [gpId])).rows[0];
   if (!g0 || g0.status !== 'open') return null;
   const entChars = (await client.query('SELECT character_id FROM grand_prix_entries WHERE gp_id=$1', [gpId])).rows.map((r: DomainValue) => r.character_id).sort();
+  const locked = new Set(entChars.map(String));
   for (const cid of entChars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   await client.query('SELECT current FROM grand_prix_state WHERE id=1 FOR UPDATE');
   const g = (await client.query("SELECT * FROM grand_prix WHERE id=$1 AND status='open' FOR UPDATE", [gpId])).rows[0];
@@ -409,6 +411,9 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
   const pool = Number(g.pool);
   const entries = (await client.query(
     'SELECT e.character_id, e.buyin, e.power, c.alive, c.name, c.account_id FROM grand_prix_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.gp_id=$1', [gpId])).rows;
+  if (entries.some((e: DomainValue) => !locked.has(String(e.character_id)))) {
+    throw new GameError('contention', 'Grand Prix roster shifted before lock — retry.');
+  }
   let deadBurn = 0;
   const live: DomainValue[] = [];
   for (const e of entries) {
@@ -483,7 +488,7 @@ export async function sweepGrandPrix(pool: DbPool) {
   for (const { id } of due) {
     const client = await pool.connect();
     try { await client.query('BEGIN'); await resolveGrandPrix(client, id); await client.query('COMMIT'); resolved++; }
-    catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepGrandPrix]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this pot's escrow → log it (the sweepAuctions poison-row precedent) so it surfaces, not silent
+    catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepGrandPrix]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this pot's escrow → log it (the sweepAuctions poison-row precedent) so it surfaces, not silent
     finally { client.release(); }
   }
   return { resolved };
@@ -492,7 +497,7 @@ export async function sweepGrandPrix(pool: DbPool) {
 async function grandPrixInfo(client: PoolClientLike, ch: CharacterRecord) {
   const st = (await client.query('SELECT current FROM grand_prix_state WHERE id=1')).rows[0];
   const g = st?.current ? (await client.query("SELECT * FROM grand_prix WHERE id=$1 AND status='open'", [st.current])).rows[0] : null;
-  if (!g) return { open: false, id: null, buyin: RACES.GP.BUYIN, minLevel: RACES.GP.MIN_LEVEL, minEntrants: RACES.GP.MIN_ENTRANTS,
+  if (!g || new Date(g.resolves_at) <= new Date()) return { open: false, id: null, buyin: RACES.GP.BUYIN, minLevel: RACES.GP.MIN_LEVEL, minEntrants: RACES.GP.MIN_ENTRANTS,
     pool: 0, entrants: 0, entered: false, closesSeconds: 0 };
   const entrants = Number((await client.query('SELECT COUNT(*) n FROM grand_prix_entries WHERE gp_id=$1', [g.id])).rows[0].n);
   const mine = !!(await client.query('SELECT 1 FROM grand_prix_entries WHERE gp_id=$1 AND character_id=$2', [g.id, ch.id])).rows[0];

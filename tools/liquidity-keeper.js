@@ -40,4 +40,4 @@ try {
   // Never print arbitrary RPC, environment, key or driver error text.
   console.error(JSON.stringify({state:'blocked',reason:error.keeperCode||'liquidity_keeper_unavailable'}));
   process.exitCode=2;
-} finally { await pool?.end(); }
+} finally { await pool?.end().catch(() => {}); }

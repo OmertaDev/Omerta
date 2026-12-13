@@ -29,11 +29,16 @@ async function takeHouse(client: PoolClientLike, tax: DomainValue) {
 export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
-  const n = Math.max(1, Math.floor(Number(qty) || 0));
+  const parsed = Number(qty);
+  if (typeof qty === 'boolean' || qty === null || qty === '' || !Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new GameError('amount', 'Quantity must be a positive whole number.');
+  }
+  const n = parsed;
   if (tradeRankIdx(Number(ch.trade_rep || 0)) < d.unlock)
     throw new GameError('rank', `The Supplier doesn't show ${d.name} to ${art(TRADE_RANKS[tradeRankIdx(Number(ch.trade_rep || 0))].name, 'a')}. Move more product first.`);
   const unit = Math.round(makingsPriceOf(drugId) * (cityEventOf(dayOf()).mkMult || 1));
   const cost = unit * n;
+  if (!Number.isSafeInteger(cost)) throw new GameError('amount', 'Quantity is too large.');
   if (Number(ch.cash) < cost) throw new GameError('cash', `${n} units of makings run ${usd(cost)} right now.`);
   ch.cash = Number(ch.cash) - cost;
   h.owned.makings[drugId] = (h.owned.makings[drugId] || 0) + n;

@@ -150,11 +150,12 @@ export async function grantHotLootItem(
       `DELETE FROM character_hot_loot
         WHERE id IN (
           SELECT id FROM character_hot_loot
-           WHERE character_id=$1 AND NOT consumed AND NOT equipped AND tier <> 'immortal'
+           WHERE character_id=$1 AND id <> $3 AND NOT consumed AND NOT equipped AND tier <> 'immortal'
+             AND (expires_at IS NULL OR expires_at > now())
            ORDER BY obtained_at ASC
            LIMIT $2
         )`,
-      [ch.id, countRes.rows.length - HOT_LOOT_CONFIG.MAX_INVENTORY],
+      [ch.id, countRes.rows.length - HOT_LOOT_CONFIG.MAX_INVENTORY, id],
     );
   }
   return serializeHotLootRow(res.rows[0], nowMs);
@@ -284,6 +285,36 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     crewBurnerFx: tacRow.crew_burner_fx || null,
   };
   const activeFx = aggregateHotLootFx(itemsRes.rows, tacticalView, nowMs);
+  if (h?.owned) {
+    h.owned.hotLootEquipped = itemsRes.rows
+      .filter((r: DomainValue) => Boolean(r.equipped))
+      .map((r: DomainValue) => ({
+        id: r.id,
+        item_id: r.item_id,
+        equipped: true,
+        consumed: false,
+        expires_at: r.expires_at,
+      }));
+    const unequippedCounts: Record<string, number> = {};
+    for (const r of itemsRes.rows) {
+      if (!r.equipped && r.kind) {
+        unequippedCounts[r.kind] = (unequippedCounts[r.kind] || 0) + 1;
+      }
+    }
+    h.owned.hotLootUnequipped = unequippedCounts;
+    h.owned.roadMilestonesClaimed = claimedSet;
+    if (h.owned.tactical) {
+      h.owned.tactical.hotLootPity = Math.max(0, Number(tacRow.hot_loot_pity || 0));
+      h.owned.tactical.hotBurnerId = tacticalView.hotBurnerId;
+      h.owned.tactical.hotBurnerUntil = tacticalView.hotBurnerUntil;
+      h.owned.tactical.hotBurnerJobsLeft = tacticalView.hotBurnerJobsLeft;
+      h.owned.tactical.hotBurnerFx = tacticalView.hotBurnerFx;
+      h.owned.tactical.crewBurnerUntil = tacticalView.crewBurnerUntil;
+      h.owned.tactical.crewBurnerBy = tacticalView.crewBurnerBy;
+      h.owned.tactical.crewBurnerFx = tacticalView.crewBurnerFx;
+    }
+    h.owned.hotLootFx = activeFx;
+  }
   const burnerUntilMs = tacRow.hot_burner_until ? new Date(tacRow.hot_burner_until).getTime() : 0;
   const burnerActive = Boolean(
     tacRow.hot_burner_id && burnerUntilMs > nowMs
@@ -439,7 +470,7 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
     const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve'))
       + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
     const prevN = Number(ch.nerve || 0);
-    ch.nerve = Math.min(maxN, prevN + Number(fx.nerve));
+    ch.nerve = Math.max(prevN, Math.min(maxN, prevN + Number(fx.nerve)));
     instant.nerveGained = Math.max(0, ch.nerve - prevN);
   }
 

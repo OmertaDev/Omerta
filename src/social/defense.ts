@@ -183,10 +183,16 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
             hosp_until = COALESCE($3, hosp_until),
             honor = LEAST($4, honor + $5)
       WHERE id=$1 AND alive
-     RETURNING id, name, is_npc, respect, path, hosp_until`,
+     RETURNING id, account_id, name, is_npc, respect, path, hosp_until, honor`,
     [gRow.id, nextHealth, nextHosp, HONOR.MAX, HONOR.BODYGUARD_SAVE],
   )).rows[0];
   if (!g) return null;
+  if (g.account_id) {
+    await client.query(
+      'UPDATE account_persistent SET honor_peak = GREATEST(honor_peak, $2) WHERE account_id=$1',
+      [g.account_id, Number(g.honor)],
+    );
+  }
   victim.guard_hits_left = stillStanding ? nextHitsLeft : 0;
   await client.query('UPDATE characters SET guard_hits_left=$2 WHERE id=$1', [victim.id, victim.guard_hits_left]);
   if (!stillStanding) {
