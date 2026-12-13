@@ -188,7 +188,7 @@ export async function circleHighlights(
             text: pot > 0 ? `pulled ${jobLabel} ($${pot.toLocaleString()} score)` : `pulled ${jobLabel} with a crew`,
           });
         } else if (m.event === 'boxing_bout' && p?.win !== false) {
-          const purse = Math.floor(Number(p?.stake || p?.purse || 0));
+          const purse = Math.floor(Number(p?.amt ?? p?.stake ?? p?.purse ?? 0));
           highlights.push({
             id: `tel:${m.id}`,
             at: m.at,

@@ -824,7 +824,7 @@
         + '<div><dt>Pending invites to you</dt><dd data-retro-crew-invites></dd></div>'
         + '<div><dt>Weekly job</dt><dd data-retro-crew-job></dd></div>'
         + '</dl><nav aria-label="Crew sections"></nav>';
-      const known=Object.hasOwn(board,'crew');
+      const known=Boolean(board && typeof board==='object' && Object.hasOwn(board,'crew'));
       panel.querySelector('.retro-crew-status').textContent=!known?'Crew records unavailable'
         :crew?crew.leader?'Crew leader':'Crew member':'No crew yet';
       panel.querySelector('[data-retro-crew-roster]').textContent=members && Number.isInteger(board.maxMembers)
@@ -901,10 +901,10 @@
       panel.querySelector('[data-score-crew]').textContent=job
         ?job.expired?'Plan expired':job.crewReady?'Crew ready':job.crewNeeded>0
           ?job.crewNeeded+' crew seat'+(job.crewNeeded===1?'':'s')+' open':'Crew not ready'
-        :Object.hasOwn(heists,'mine')?'No crew heist':'Unavailable';
+        :(heists && typeof heists==='object' && Object.hasOwn(heists,'mine'))?'No crew heist':'Unavailable';
       const statuses={loading:'Loading cargo',in_transit:'On the road',transit:'On the road',arrived:'Ready to collect'};
       panel.querySelector('[data-score-convoy]').textContent=cargo
-        ?statuses[cargo.status]||'Check shipment':Object.hasOwn(convoys,'mine')?'No active shipment':'Unavailable';
+        ?statuses[cargo.status]||'Check shipment':(convoys && typeof convoys==='object' && Object.hasOwn(convoys,'mine'))?'No active shipment':'Unavailable';
       for(const [key,label] of [['solo','View solo score'],['heists','View crew heists'],['convoys','View convoys']]){
         const target=tab.querySelector('[data-retro-scores-target="'+key+'"]');
         if(!target)continue;
@@ -974,7 +974,7 @@
       const inside=record?.inside;
       body.querySelector('[data-retro-pen-custody]').textContent=inside===true?'In custody':inside===false?'Outside custody':'Custody unknown';
       const duration=body.querySelector('[data-retro-pen-sentence]');
-      const seconds=record.sentenceSeconds;
+      const seconds=record?.sentenceSeconds;
       if(inside && Number.isFinite(seconds)){
         const time=document.createElement('time');
         time.dateTime='PT'+seconds+'S';time.dataset.sentenceSeconds=String(seconds);

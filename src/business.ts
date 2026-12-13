@@ -154,19 +154,20 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
   const t = businessTierOf(row.kind, row.tier);
   if (!t || banked <= 0) return;
   const specMult = (row.spec && BUSINESS_EMPIRE.SPECS[row.spec]?.scrutinyMult) || 1;
+  const frontDist = row?.district || ch?.loc || 'docks';
   let favorMult = 1;
-  if (ch?.id && ch?.loc) {
+  if (ch?.id && frontDist) {
     const inner = (await client.query(
       `SELECT 1 FROM city_npc_favors f
          JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
         WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor >= 3 AND c.loc=$3 LIMIT 1`,
-      [ch.id, Math.max(1, Number(ch.generation || 1)), ch.loc],
+      [ch.id, Math.max(1, Number(ch.generation || 1)), frontDist],
     )).rows[0];
     if (inner) favorMult = 0.85;
     const arcDone = (await client.query(
       `SELECT 1 FROM mystery_instances
         WHERE owner_scope='character' AND owner_id=$1 AND graph_id=$2 AND status='completed' LIMIT 1`,
-      [ch.id, `district-${ch.loc}-story`],
+      [ch.id, `district-${frontDist}-story`],
     )).rows[0];
     if (arcDone) favorMult *= 0.90;
   }
@@ -182,10 +183,10 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
     )).rows[0];
     if (policeConc) favorMult *= 0.80;
   }
-  if (ch?.id && ch?.loc) {
+  if (ch?.id && frontDist) {
     const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0];
     if (gm?.gang_id) {
-      const aura = await activeDistrictRacketAura(client, gm.gang_id, ch.loc);
+      const aura = await activeDistrictRacketAura(client, gm.gang_id, frontDist);
       favorMult *= aura.scrutinyMult;
     }
   }
@@ -405,8 +406,9 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
   };
 }
 
-async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
+async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord, h: ActionContext, district: DomainValue = null) {
   let mult = 1;
+  const frontDist = district || ch?.loc || null;
   if (ch?.account_id) {
     const curWeek = weekOf();
     const wardConc = (await client.query(
@@ -416,20 +418,20 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
       [ch.account_id, curWeek, curWeek - 1],
     )).rows[0];
     if (wardConc) mult *= 0.85;
-    if (ch.loc) {
+    if (frontDist) {
       const ks = (await client.query(
         `SELECT 1 FROM item_instances
           WHERE state='active' AND definition_hash IS NULL AND template_id=$3
             AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
           LIMIT 1`,
-        [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
+        [ch.account_id, ch.id, `item:district_${frontDist}_keepsake`],
       )).rows[0];
       if (ks) mult *= 0.90;
     }
   }
   const gangId = h?.owned?.gangId;
-  if (gangId && ch?.loc) {
-    const aura = await activeDistrictRacketAura(client, gangId, ch.loc);
+  if (gangId && frontDist) {
+    const aura = await activeDistrictRacketAura(client, gangId, frontDist);
     mult *= aura.upkeepMult;
   }
   const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
@@ -438,9 +440,10 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
   return mult;
 }
 
-async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, ownerGangId: DomainValue) {
+async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, ownerGangId: DomainValue, district: DomainValue = null) {
   let delta = 0;
   if (!ownerCh?.id) return 0;
+  const frontDist = district || ownerCh.loc || null;
   const guard: DomainValue = await activeGuardSoldier(client, ownerCh.id);
   if (guard) delta += 12 + Math.floor(Number(guard.quality || 0) / 5);
   const tact = (await client.query('SELECT rattled_until FROM character_tactical_state WHERE actor_id=$1', [String(ownerCh.id)])).rows[0];
@@ -455,8 +458,8 @@ async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, o
     )).rows[0];
     if (wardConc) delta += 15;
   }
-  if (ownerGangId && ownerCh.loc) {
-    const aura = await activeDistrictRacketAura(client, ownerGangId, ownerCh.loc);
+  if (ownerGangId && frontDist) {
+    const aura = await activeDistrictRacketAura(client, ownerGangId, frontDist);
     delta += aura.frontDefBonus;
   }
   return delta;
@@ -466,11 +469,17 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
   let paid = 0; const settled: DomainValue[] = []; let stillOwed = 0;
   const now = Date.now();
   const ownerLvl = ch?.respect != null && Number.isFinite(Number(ch.respect)) ? levelOf(Number(ch.respect)) : null;
-  const discountMult = await padUpkeepDiscountMult(client, ch, h);
+  const discountByDist = new Map<string, number>();
+  const discountFor = async (r: DomainValue) => {
+    const d = String(r?.district || ch?.loc || 'docks');
+    if (!discountByDist.has(d)) discountByDist.set(d, await padUpkeepDiscountMult(client, ch, h, d));
+    return discountByDist.get(d)!;
+  };
   for (const r of rows) {
     const count = rowPadCount(r, padCountRows);
     const rawOwed = upkeepOwed(r, count, now, ownerLvl); // starter fronts (< L15) never inflate premier empire pad
     if (rawOwed <= 0) continue;
+    const discountMult = await discountFor(r);
     const owed = discountMult !== 1 ? Math.max(1, Math.floor(rawOwed * discountMult)) : rawOwed;
     if (Number(ch.cash) >= owed) {
       if (limits && (paid + owed > limits.maxCash || Number(ch.cash) - owed < limits.minimumReserve))
@@ -534,7 +543,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   const raid = await resolveScrutiny(ch, r, client, h); // a raid seizes the pending before it banks
   const rawPending = raid.raided ? 0 : accrued(r, ownerLvl);
   const pending = Math.floor(rawPending * pathFx(ch, 'frontIncome'));
-  const discountMult = await padUpkeepDiscountMult(client, ch, h);
+  const discountMult = await padUpkeepDiscountMult(client, ch, h, r.district || ch.loc || 'docks');
   const rawPad = upkeepOwed(r, rowPadCount(r, allRows), Date.now(), ownerLvl);
   const padDue = rawPad > 0 ? (discountMult !== 1 ? Math.max(1, Math.floor(rawPad * discountMult)) : rawPad) : 0;
   if (Number(ch.cash) + pending < next.cost + padDue) {
@@ -621,7 +630,7 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     ? eff('cunning') + eff('speed') * 0.5 + Math.random() * 25
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
       * masteryFx(h, 'muscle') + Math.random() * 25) * revM * tipM; // TRADES perk (the shakedown half of the muscle axis)
-  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId);
+  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
   const def = (rob
     ? vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25
     : vEff('muscle') + vEff('cunning') * 0.5 + Math.random() * 25) + vDefDelta;
@@ -703,7 +712,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -torchCash, reason: 'business:torch' });
   const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
   const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
-  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId);
+  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
   const atk = eff('cunning') * 0.8 + eff('muscle') * 0.6 + Math.random() * 25;
   const def = vEff('muscle') * 0.7 + vEff('cunning') * 0.6 + Math.random() * 25 + vDefDelta;
   const shieldUntil = new Date(Date.now() + TORCH_SHIELD_MS);
@@ -776,22 +785,25 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   if (!r) throw new GameError('not_yours', "That's not your business.");
   if (isCold(r)) throw new GameError('cold', 'Pay the pad before stocking a cold front.');
   let goodUsed: string | null = null;
-  const requested = body?.goodId ? String(body.goodId) : null;
-  const candidates = requested ? [requested] : STOCKABLE_GOODS;
-  for (const gid of candidates) {
-    if (!STOCKABLE_GOODS.includes(gid)) continue;
-    if ((h.owned.cargo?.[gid] || 0) >= STOCK_LOT_UNITS) {
-      goodUsed = gid;
-      break;
+  const requestedGood = body?.goodId ? String(body.goodId) : null;
+  const requestedDrug = body?.drugId ? String(body.drugId) : null;
+  if (!requestedDrug) {
+    const candidates = requestedGood ? [requestedGood] : STOCKABLE_GOODS;
+    for (const gid of candidates) {
+      if (!STOCKABLE_GOODS.includes(gid)) continue;
+      if ((h.owned.cargo?.[gid] || 0) >= STOCK_LOT_UNITS) {
+        goodUsed = gid;
+        break;
+      }
     }
   }
   let drugEntry: DomainValue = null;
-  if (!goodUsed && !requested && Array.isArray(h.owned.stash)) {
-    drugEntry = h.owned.stash.find((s: DomainValue) => Number(s.qty) >= STOCK_LOT_UNITS) || null;
+  if (!goodUsed && !requestedGood && Array.isArray(h.owned.stash)) {
+    drugEntry = h.owned.stash.find((s: DomainValue) => (!requestedDrug || s.drug_id === requestedDrug) && Number(s.qty) >= STOCK_LOT_UNITS) || null;
   }
   const CONTRABAND_STOCK_BOOK = 2500;
   let usedContraband = false;
-  if (!goodUsed && !drugEntry && !requested && Number(ch.contraband || 0) >= CONTRABAND_STOCK_BOOK) {
+  if (!goodUsed && !drugEntry && !requestedGood && !requestedDrug && Number(ch.contraband || 0) >= CONTRABAND_STOCK_BOOK) {
     usedContraband = true;
   }
   if (!goodUsed && !drugEntry && !usedContraband) {
@@ -821,8 +833,12 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   }
   const chefBonus = Boolean(drugEntry && ch.path === 'kitchen' && levelOf(Number(ch.respect)) >= 25);
   const stockDurationMs = chefBonus ? 18 * 3600 * 1000 : STOCK_DURATION_MS;
-  const stockedUntil = new Date(Date.now() + stockDurationMs);
-  await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2, stocked_from_at=now() WHERE id=$1', [businessId, stockedUntil]);
+  const nowMs = Date.now();
+  const alreadyStocked = isStocked(r, nowMs);
+  const baseMs = Math.max(nowMs, r.launder_at ? new Date(r.launder_at).getTime() : 0);
+  const stockedUntil = new Date(Math.min(nowMs + CONSTANTS.BUSINESS_CAP_MS, baseMs + stockDurationMs));
+  const stockedFrom = alreadyStocked && r.stocked_from_at ? new Date(r.stocked_from_at) : new Date(nowMs);
+  await client.query('UPDATE businesses SET last_collect_at=now(), launder_at=$2, stocked_from_at=$3 WHERE id=$1', [businessId, stockedUntil, stockedFrom]);
   h.owned.businesses = await businessesOf(client, ch.id);
   return {
     ok: true,
@@ -857,18 +873,21 @@ export async function stockAlliedBusiness(ch: CharacterRecord, ally: CharacterRe
   if (!r) throw new GameError('bad_business', 'No such front on your ally.');
   if (isCold(r)) throw new GameError('cold', "That front's pad is cold — its owner must square upkeep first.");
   let goodUsed: string | null = null;
-  const requested = body?.goodId ? String(body.goodId) : null;
-  const candidates = requested ? [requested] : STOCKABLE_GOODS;
-  for (const gid of candidates) {
-    if (!STOCKABLE_GOODS.includes(gid)) continue;
-    if ((h.owned.cargo?.[gid] || 0) >= STOCK_LOT_UNITS) {
-      goodUsed = gid;
-      break;
+  const requestedGood = body?.goodId ? String(body.goodId) : null;
+  const requestedDrug = body?.drugId ? String(body.drugId) : null;
+  if (!requestedDrug) {
+    const candidates = requestedGood ? [requestedGood] : STOCKABLE_GOODS;
+    for (const gid of candidates) {
+      if (!STOCKABLE_GOODS.includes(gid)) continue;
+      if ((h.owned.cargo?.[gid] || 0) >= STOCK_LOT_UNITS) {
+        goodUsed = gid;
+        break;
+      }
     }
   }
   let drugEntry: DomainValue = null;
-  if (!goodUsed && !requested && Array.isArray(h.owned.stash)) {
-    drugEntry = h.owned.stash.find((s: DomainValue) => Number(s.qty) >= STOCK_LOT_UNITS) || null;
+  if (!goodUsed && !requestedGood && Array.isArray(h.owned.stash)) {
+    drugEntry = h.owned.stash.find((s: DomainValue) => (!requestedDrug || s.drug_id === requestedDrug) && Number(s.qty) >= STOCK_LOT_UNITS) || null;
   }
   if (!goodUsed && !drugEntry) {
     throw new GameError('no_stock', `Stocking an allied venue requires ${STOCK_LOT_UNITS} units of hospitality cargo or cooked stash.`);
@@ -956,7 +975,7 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
   const vEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, h.victimOwned.gear);
   const atk = (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT);
-  const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId)); // THE FORTRESS + Wave 7 guards/turf
+  const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId, r.district || owner.loc || 'docks')); // THE FORTRESS + Wave 7 guards/turf
   const def = vEff('muscle') + vEff('cunning') * 0.5 + defBonus;
   const T = BUSINESS_EMPIRE.TAKEOVER;
   let p = Math.max(T.MIN_P, Math.min(T.MAX_P, T.BASE_P + (atk - def) / T.STAT_SCALE));

@@ -1,7 +1,11 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const token = localStorage.getItem('omerta_token');
+  function readStoredToken() {
+    try { return localStorage.getItem('omerta_token'); }
+    catch { return null; }
+  }
+  const token = readStoredToken();
   let preparation = null;
   let loading = false;
   const friendlyScope = name => name.replace(/^omerta\./, '').split('.').join(' · ');
@@ -21,13 +25,20 @@
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    const data = await response.json();
+    const text = await response.text();
+    let data = {};
+    if (text) {
+      try { data = JSON.parse(text); }
+      catch { data = {}; }
+    }
     if (!response.ok) {
       if (response.status === 401) {
         $('workspace').hidden = true;
         $('signed-out').hidden = false;
       }
-      throw new Error(data.message || data.error || 'The request failed. Try again.');
+      const error = new Error(data?.message || data?.error || 'The request failed. Try again.');
+      if (data?.error) error.code = data.error;
+      throw error;
     }
     return data;
   }
@@ -255,8 +266,19 @@
     } catch (error) {
       $('approval-result').textContent = error.message;
       // Fetch the current proposal before another attempt; never reuse an uncertain confirmation blindly.
-      await loadPreparation(preparation.id).catch(() => {});
-      if (error?.code === 'preparation_unavailable') $('approve').disabled = true;
+      let reloaded = false;
+      try {
+        await loadPreparation(preparation.id);
+        reloaded = true;
+      } catch { /* keep error visible below */ }
+      if (!$('approval-result').textContent) {
+        $('approval-result').textContent = error.message;
+      }
+      if (error?.code === 'preparation_unavailable') {
+        $('approve').disabled = true;
+      } else if (!reloaded) {
+        $('approve').disabled = false;
+      }
     }
   });
   addEventListener('pagehide', clearToken);

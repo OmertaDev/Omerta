@@ -30,6 +30,7 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
     app.post('/v1/pen/break/:id/go', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.executeBreak(ch, req.params.id, client, h), {
         beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+          await client.query('SELECT id FROM pen_breaks WHERE id=$1 FOR UPDATE', [req.params.id]);
           const me = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
           const mems = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [req.params.id])).rows.map((r: DomainValue) => String(r.character_id));
           const ids = [...new Set([...(me ? [String(me.id)] : []), ...mems])].sort();

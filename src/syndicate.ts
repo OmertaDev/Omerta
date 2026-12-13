@@ -752,7 +752,8 @@ export async function evadeManhunt(ch: CharacterRecord, client: PoolClientLike, 
   const row = candidates[0];
   if (!row) throw new GameError('no_tail', 'No un-evaded tail is currently locked onto your trail.');
   const shiftMs = Math.floor(baseSearchMs * 0.45);
-  const nextStart = new Date(new Date(row.started_at).getTime() + shiftMs);
+  const baseTime = Math.max(new Date(row.started_at).getTime(), Date.now() - baseSearchMs);
+  const nextStart = new Date(baseTime + shiftMs);
   await client.query('UPDATE searches SET started_at=$2, evaded=true WHERE hunter=$1', [row.hunter, nextStart]);
   ch.energy = Number(ch.energy) - EVADE_ENERGY;
   ch.cash = Number(ch.cash) - EVADE_CASH;
@@ -1052,18 +1053,21 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:pay' });
   let employerEffect: string | null = null;
+  const updatesEmployerChar = dutyId !== 'patrol_turf' && dutyId !== 'run_rounds';
   const empCh = (await client.query(
-    'SELECT id, inside_tip_district, inside_tip_until FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+    updatesEmployerChar
+      ? 'SELECT id, inside_tip_district, inside_tip_until FROM characters WHERE account_id=$1 AND alive LIMIT 1 FOR UPDATE'
+      : 'SELECT id, inside_tip_district, inside_tip_until FROM characters WHERE account_id=$1 AND alive LIMIT 1',
     [row.employer_account],
   )).rows[0];
   if (empCh) {
     const distLabel = districtName(row.district);
-    const empBiz = (await client.query(
-      'SELECT id, scrutiny, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 FOR UPDATE',
-      [empCh.id],
-    )).rows;
     const nowMs = Date.now();
     if (dutyId === 'patrol_turf') {
+      const empBiz = (await client.query(
+        'SELECT id, scrutiny, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
+        [empCh.id],
+      )).rows;
       const capMs = nowMs + 48 * 3600_000;
       for (const b of empBiz) {
         const base = Math.max(nowMs, b.torch_shield_until ? +new Date(b.torch_shield_until) : 0);
@@ -1076,9 +1080,13 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
       }
       employerEffect = '6h anti-arson front shield + −15 Bureau heat';
     } else if (dutyId === 'run_rounds') {
+      const empBiz = (await client.query(
+        'SELECT id, scrutiny, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
+        [empCh.id],
+      )).rows;
       const capMs = nowMs + 24 * 3600_000;
       for (const b of empBiz) {
-        const baseUp = Math.max(nowMs - 12 * 3600_000, b.upkeep_at ? +new Date(b.upkeep_at) : nowMs);
+        const baseUp = b.upkeep_at ? +new Date(b.upkeep_at) : nowMs;
         const nextUp = new Date(Math.min(capMs, baseUp + 4 * 3600_000));
         const nextScr = Math.max(0, Number(b.scrutiny || 0) - 20);
         await client.query(
@@ -1613,16 +1621,20 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
 }
 
 function decodeAgentCursor(after: DomainValue) {
-  if (!after) return { at: '1970-01-01T00:00:00.000Z', id: '', fpSlot: 0 };
+  if (!after) return { at: '1970-01-01T00:00:00.000Z', id: '', fpSlot: 0, indictedAt: '1970-01-01T00:00:00.000Z' };
   try {
     const parsed = JSON.parse(Buffer.from(String(after), 'base64url').toString('utf8'));
     if (!parsed || typeof parsed.at !== 'string' || !Number.isFinite(Date.parse(parsed.at))) {
       throw new Error('bad');
     }
+    const indictedAt = typeof parsed.indictedAt === 'string' && Number.isFinite(Date.parse(parsed.indictedAt))
+      ? parsed.indictedAt
+      : parsed.at;
     return {
       at: parsed.at,
       id: typeof parsed.id === 'string' ? parsed.id.slice(0, 80) : '',
       fpSlot: Number(parsed.fpSlot || 0),
+      indictedAt,
     };
   } catch {
     throw new GameError('invalid_event_cursor', 'Invalid wakeup event cursor.');
@@ -1654,6 +1666,7 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
   let nextAt = cursor.at;
   let nextId = cursor.id;
   let nextFpSlot = cursor.fpSlot;
+  let nextIndictedAt = cursor.indictedAt;
 
   const fp = flashpointOf();
   if (topics.includes('flashpoint.rotated') && fp.slot > cursor.fpSlot) {
@@ -1673,12 +1686,12 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
     });
   }
 
-  if (topics.includes('law.indicted')) {
+  if (topics.includes('law.indicted') && events.length < lim) {
     const chRow = (await pool.query(
       'SELECT id, indicted_at FROM characters WHERE account_id=$1 AND alive LIMIT 1',
       [accountId],
     )).rows[0];
-    if (chRow?.indicted_at && new Date(chRow.indicted_at).getTime() > Date.parse(cursor.at)) {
+    if (chRow?.indicted_at && new Date(chRow.indicted_at).getTime() > Date.parse(cursor.indictedAt)) {
       const indIso = new Date(chRow.indicted_at).toISOString();
       events.push({
         id: `indict:${chRow.id}:${Date.parse(indIso)}`,
@@ -1686,14 +1699,12 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
         data: { indictedAt: indIso },
         occurredAt: indIso,
       });
-      if (Date.parse(indIso) > Date.parse(nextAt)) {
-        nextAt = indIso;
-        nextId = '';
-      }
+      nextIndictedAt = indIso;
     }
   }
 
   for (const r of rows) {
+    if (events.length >= lim) break;
     nextAt = new Date(r.created_at).toISOString();
     nextId = r.id;
     if (r.topic === 'manhunt.tail_detected') {
@@ -1713,11 +1724,11 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
     });
   }
 
-  const nextCursor = encodeAgentCursor({ at: nextAt, id: nextId, fpSlot: nextFpSlot });
+  const nextCursor = encodeAgentCursor({ at: nextAt, id: nextId, fpSlot: nextFpSlot, indictedAt: nextIndictedAt });
   return {
     ok: true,
     topics,
-    events: events.slice(0, lim),
+    events,
     nextCursor,
   };
 }

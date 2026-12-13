@@ -68,7 +68,7 @@ function fixture(o = {}, shared = {}) {
     throw Error(method);
   } };
   const context = vm.createContext({
-    pickWalletProvider: async () => o.stalledPicker ? new Promise(() => {}) : provider,
+    pickProvider: async () => o.stalledPicker ? new Promise(() => {}) : provider,
     $: selector => nodes[selector.replace(/^#/, '')], genesisTransactionsInFlight: new Set(),
     navigator: { locks: lockManager },
     localStorage: { getItem: k => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },

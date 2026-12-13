@@ -33,7 +33,33 @@ export async function resultsBoard(client: Queryable, limit = 12) {
 
 export async function cityEventBoard(client: Queryable) {
   const events: DomainValue[] = [];
-  const q = (sql: DomainValue) => client.query(sql).then((r: DomainValue) => r.rows).catch(() => []);
+  const isPoolClient = typeof (client as DomainValue)?.release === 'function';
+  let savepointSeq = 0;
+  const runOptional = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+    if (!isPoolClient) {
+      try { return await fn(); } catch { return fallback; }
+    }
+    const sp = `sp_city_evt_${++savepointSeq}`;
+    let hasSp = false;
+    try {
+      await client.query(`SAVEPOINT ${sp}`);
+      hasSp = true;
+    } catch {
+      // Not inside a transaction block (25P01) or savepoints unsupported; fall back to direct query.
+    }
+    try {
+      const res = await fn();
+      if (hasSp) await client.query(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+      return res;
+    } catch {
+      if (hasSp) {
+        await client.query(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {});
+        await client.query(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+      }
+      return fallback;
+    }
+  };
+  const q = (sql: DomainValue) => runOptional(() => client.query(sql).then((r: DomainValue) => r.rows), []);
 
   for (const b of await q("SELECT id, a_name, b_name, resolves_at FROM boxing_bouts WHERE status='booked' AND resolves_at > now() ORDER BY resolves_at LIMIT 4")) {
     events.push({ kind: 'boxing', icon: '🥊', title: 'Main Event',
@@ -130,6 +156,6 @@ export async function cityEventBoard(client: Queryable) {
     };
   });
 
-  const paper = await cityPaperBoard(client).catch(() => null);
+  const paper = await runOptional(() => cityPaperBoard(client), null);
   return { events, daily, primetime: pt, marqueeClock, paper };
 }

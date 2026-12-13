@@ -544,6 +544,7 @@
   }
 
   function renderIntegrity(inv) {
+    if (!inv) return;
     const checks = inv?.checks || [];
     const ok = !!inv?.ok;
     $('#banner').className = 'banner ' + (ok ? 'ok' : 'bad');
@@ -555,6 +556,7 @@
   }
 
   function renderEconomy(ov, em) {
+    if (!ov) return;
     const e = ov?.economy || {};
     $('#p-economy').querySelector('.body').innerHTML =
       `<div class="big">$${fmt(e.ammPrice)} <span class="note">per $OMR (frozen AMM reserve ratio; this is not a live quote)</span></div>`
@@ -569,6 +571,7 @@
   }
 
   function renderPlayers(ov) {
+    if (!ov) return;
     const p = ov?.players || {};
     $('#p-players').querySelector('.body').innerHTML =
       `<div class="big">${fmt(p.active24h)} <span class="note">active (24h)</span></div>`
@@ -735,6 +738,7 @@
   }
 
   function renderTop(ov) {
+    if (!ov) return;
     const t = ov?.top || {};
     $('#p-top').querySelector('.body').innerHTML =
       `<div class="note">top streets by respect</div>`

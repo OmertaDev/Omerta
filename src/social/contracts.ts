@@ -62,13 +62,20 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   ch.cash = Number(ch.cash) - amt - fee - tax;
 
   const prePot = (await client.query('SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind])).rows[0];
-  if (prePot && prePot.expires_at && new Date(prePot.expires_at) <= new Date()) {
+  if (prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000) {
     const preFunders = (await client.query(
       "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
       [targetCharacterId, kind],
     )).rows.map((r: DomainValue) => r.contributor).filter((id: DomainValue) => id !== ch.id).sort();
     for (const id of preFunders) {
       await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
+    }
+    const preGangFunders = (await client.query(
+      'SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND funder_gang',
+      [targetCharacterId, kind],
+    )).rows.map((r: DomainValue) => r.contributor).sort();
+    for (const id of preGangFunders) {
+      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
     }
   }
   const existing = (await client.query('SELECT amount, expires_at FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE', [targetCharacterId, kind])).rows[0];
@@ -187,7 +194,8 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   const fee = Math.ceil(amt * 0.01), tax = Math.ceil(amt * 0.01);
   const ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, Math.max(1, Math.floor(Number(opts.hours) || M3.BOUNTY_DEFAULT_TTL_H)));
   const prePot = (await client.query('SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind])).rows[0];
-  if (prePot && prePot.expires_at && new Date(prePot.expires_at) <= new Date()) {
+  let preGangFunders: DomainValue[] = [];
+  if (prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000) {
     const preFunders = (await client.query(
       "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
       [targetCharacterId, kind],
@@ -195,6 +203,14 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
     for (const id of preFunders) {
       await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
     }
+    preGangFunders = (await client.query(
+      'SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND funder_gang',
+      [targetCharacterId, kind],
+    )).rows.map((r: DomainValue) => r.contributor);
+  }
+  const gangIdsToLock = [...new Set([gangId, ...preGangFunders])].sort();
+  for (const id of gangIdsToLock) {
+    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
   }
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
@@ -203,6 +219,7 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   if (existing && !live) {
     const { selfRefund } = await refundPot(client, targetCharacterId, kind, ch.id);
     ch.cash = Number(ch.cash) + selfRefund;
+    g.treasury = (await client.query('SELECT treasury FROM gangs WHERE id=$1', [gangId])).rows[0]?.treasury ?? g.treasury;
   }
   const potAnon = live ? !!existing.anon : !!opts.anon;
   if (Number(g.treasury) < amt + fee + tax) throw new GameError('treasury', `That contract takes ${usd(amt + fee + tax)} from the treasury (2% take included).`);
@@ -376,15 +393,22 @@ export async function sweepExpiredBounties(pool: DbPool) {
           const readFunders = async () => (await client.query(
             'SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang',
             [b.target_character, b.kind])).rows.map((r: DomainValue) => r.contributor).sort();
+          const readGangFunders = async () => (await client.query(
+            'SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND funder_gang',
+            [b.target_character, b.kind])).rows.map((r: DomainValue) => r.contributor).sort();
           const funderIds = await readFunders();
           for (const id of funderIds)
             await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
+          const gangFunderIds = await readGangFunders();
+          for (const id of gangFunderIds)
+            await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
           const pot = (await client.query(
             'SELECT 1 FROM bounties WHERE target_character=$1 AND kind=$2 AND expires_at IS NOT NULL AND expires_at <= now() FOR UPDATE',
             [b.target_character, b.kind])).rows[0];
           if (!pot) { await client.query('COMMIT'); break; }
           const now2 = await readFunders();
-          if (JSON.stringify(now2) !== JSON.stringify(funderIds)) { await client.query('ROLLBACK'); continue; }
+          const nowGangs2 = await readGangFunders();
+          if (JSON.stringify(now2) !== JSON.stringify(funderIds) || JSON.stringify(nowGangs2) !== JSON.stringify(gangFunderIds)) { await client.query('ROLLBACK'); continue; }
           refunded += (await refundPot(client, b.target_character, b.kind)).refunded;
           pots++;
           await client.query('COMMIT');
@@ -466,6 +490,13 @@ export async function buyoutContract(ch: CharacterRecord, kind: DomainValue, cli
   )).rows.map((r: DomainValue) => r.contributor).filter((id: DomainValue) => id !== ch.id).sort();
   for (const id of preFunders) {
     await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
+  }
+  const preGangFunders = (await client.query(
+    'SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND funder_gang',
+    [ch.id, k],
+  )).rows.map((r: DomainValue) => r.contributor).sort();
+  for (const id of preGangFunders) {
+    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
   }
   const pot = (await client.query(
     'SELECT * FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE',
@@ -671,6 +702,9 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
 }
 
 export async function cancelSabotageContract(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const ownGang = h.owned?.gangId
+    ? (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
+    : null;
   const row = (await client.query('SELECT * FROM sabotage_contracts WHERE id=$1 FOR UPDATE', [String(id || '')])).rows[0];
   if (!row || row.status !== 'open') throw new GameError('no_contract', 'That sabotage contract is no longer open.');
   const reward = Math.floor(Number(row.reward));
@@ -678,7 +712,7 @@ export async function cancelSabotageContract(ch: CharacterRecord, id: DomainValu
     if (!canCommand(h) || h.owned.gangId !== row.poster_gang) {
       throw new GameError('rank', 'Only the boss or underboss of the posting family cancels that contract.');
     }
-    const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [row.poster_gang])).rows[0];
+    const g = ownGang;
     if (!g) throw new GameError('no_gang', 'Posting family no longer exists.');
     await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [row.id]);
     await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [row.poster_gang, reward]);

@@ -156,6 +156,13 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
   if (call.npc_character !== npc.id) throw new GameError('wrong_contact', 'That is not who called you.');
   if (ch.loc !== call.district)
     throw new GameError('district', `They're waiting at ${districtName(call.district)} — travel there first.`, { district: call.district });
+  if (npc.loc !== call.district || jailed(npc)) {
+    await client.query('DELETE FROM contact_calls WHERE character_id=$1', [ch.id]);
+    return { ok: true, call: true, voided: true, from: npc.name,
+      message: jailed(npc)
+        ? "They got pinched since they called — the job's off."
+        : "They moved on since they called — the job's off." };
+  }
   const live = call.kind === 'freight'
     ? Math.floor(Number(call.qty) * goodPriceOf(call.good_id, call.district) * CONTACTS.CALL_FREIGHT_PREMIUM_BPS / 10000)
     : Infinity;

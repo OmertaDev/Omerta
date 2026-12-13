@@ -81,7 +81,7 @@ export const dexBuybackReady = () =>
      && process.env.UNIVERSAL_ROUTER_ADDRESS && process.env.OMR_ADDRESS && process.env.OMERTA_HOOK_ADDRESS);
 export const polPairingReady = () =>
   process.env.LIQUIDITY_AUTOMATION_ENABLED !== 'on' && !!(process.env.CHAIN_RPC_URL && process.env.OMERTA_BOND_ADDRESS && (process.env.POL_BOT_PK || process.env.DEX_BOT_PK)
-     && process.env.POSITION_MANAGER_ADDRESS && process.env.OMR_ADDRESS && process.env.OMERTA_HOOK_ADDRESS);
+     && process.env.POSITION_MANAGER_ADDRESS && process.env.STATE_VIEW_ADDRESS && process.env.OMR_ADDRESS && process.env.OMERTA_HOOK_ADDRESS);
 
 // ── the seams (the __setTbaResolver discipline: the real RPC legs are swappable so the
 //    orchestration + walls are provable without a chain) ──
@@ -145,16 +145,17 @@ const DEXBOT_LOCK_CLASS = 0x44455801;  // 'DEX'+1 — the swap side
 const POL_LOCK_CLASS = 0x44455802;     // 'DEX'+2 — the pairing side (independent: one bot must not block the other)
 async function singleWriter(pool: DbPool, lockClass: DomainValue, run: DomainValue, locked: DomainValue) {
   let lockConn: DomainValue = null;
-  if (process.env.DATABASE_URL) {
-    lockConn = await pool.connect();
-    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [lockClass, 0])).rows[0].ok;
-    if (!got) { lockConn.release(); return locked; }
-  }
+  let gotLock = false;
   try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      gotLock = Boolean((await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [lockClass, 0])).rows[0]?.ok);
+      if (!gotLock) return locked;
+    }
     return await run();
   } finally {
     if (lockConn) {
-      await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [lockClass, 0]).catch(() => {});
+      if (gotLock) await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [lockClass, 0]).catch(() => {});
       lockConn.release();
     }
   }
@@ -178,11 +179,13 @@ async function runDexBuybackInner(pool: DbPool, opts: DomainValue = {}) {
   // under its own lock; this read only SIZES the swap — the booking's root cap is authoritative).
   const revenueIn = num((await pool.query('SELECT COALESCE(SUM(vig_eth),0) s FROM vig_revenue')).rows[0].s);
   const alreadySpent = num((await pool.query('SELECT COALESCE(SUM(eth_spent),0) s FROM vig_buyback WHERE real')).rows[0].s);
-  let eth = round6(revenueIn - alreadySpent);
+  const unbookedSpent = num((await pool.query('SELECT COALESCE(SUM(eth_spent),0) s FROM dex_swaps WHERE real AND NOT booked')).rows[0].s);
+  const unspent = round6(Math.max(0, revenueIn - alreadySpent - unbookedSpent));
+  let eth = unspent;
   eth = Math.min(eth, maxRunEth());
   if (opts.maxEth != null) eth = Math.min(eth, Number(opts.maxEth));
   eth = round6(eth);
-  if (!(eth >= MIN_ETH)) { out.skipped.push({ why: 'no_revenue', unspent: round6(revenueIn - alreadySpent) }); return out; }
+  if (!(eth >= MIN_ETH)) { out.skipped.push({ why: 'no_revenue', unspent }); return out; }
 
   let price: DomainValue;
   try { price = await freshPrice(); }
@@ -191,7 +194,16 @@ async function runDexBuybackInner(pool: DbPool, opts: DomainValue = {}) {
   // The slippage floor: the swap must return at least TWAP − slippage or revert on-chain. This is
   // the wall only reality can supply — a sandwiched/manipulated fill fails the minOut rather than
   // booking a bad price into the game's canonical print.
-  const minOmrOut = round6(eth * price * (1 - maxSlippageBps() / 10000));
+  const slippageBps = maxSlippageBps();
+  if (!Number.isFinite(slippageBps) || slippageBps < 0 || slippageBps >= 10000) {
+    out.skipped.push({ why: 'bad_slippage', maxSlippageBps: slippageBps });
+    return out;
+  }
+  const minOmrOut = round6(eth * price * (1 - slippageBps / 10000));
+  if (!(minOmrOut > 0)) {
+    out.skipped.push({ why: 'bad_slippage', minOmrOut });
+    return out;
+  }
   let fill: DomainValue;
   try { fill = await _swap({ ethIn: eth, minOmrOut, twapOmrPerEth: price }); }
   catch (e: DomainValue) { out.skipped.push({ why: 'swap_failed', error: e.message }); return out; }
@@ -528,6 +540,34 @@ export function receiptErc20TransferTotal(receipt: DomainValue, tokenAddress: st
   return total;
 }
 
+function toDecimalString(value: DomainValue, maxDecimals = 18): string {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`dex bot: invalid decimal amount (${value})`);
+  if (n === 0) return '0';
+  const s = n.toString();
+  if (!/[eE]/.test(s)) {
+    const [whole, frac = ''] = s.split('.');
+    const trimmed = frac.slice(0, maxDecimals).replace(/0+$/, '');
+    return trimmed ? `${whole}.${trimmed}` : whole;
+  }
+  const [coeff, expStr] = s.split(/[eE]/);
+  const exp = Number(expStr);
+  const [wholePart, fracPart = ''] = coeff.split('.');
+  const digits = wholePart + fracPart;
+  const decPos = wholePart.length + exp;
+  let out: string;
+  if (decPos <= 0) {
+    out = `0.${'0'.repeat(-decPos)}${digits}`;
+  } else if (decPos >= digits.length) {
+    out = digits + '0'.repeat(decPos - digits.length);
+  } else {
+    out = `${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
+  }
+  const [w, f = ''] = out.split('.');
+  const trimmed = f.slice(0, maxDecimals).replace(/0+$/, '');
+  return trimmed ? `${w}.${trimmed}` : w;
+}
+
 // ETH → OMR through the Universal Router's V4_SWAP command (0x10): actions SWAP_EXACT_IN_SINGLE
 // (0x06) → SETTLE_ALL (0x0c) → TAKE_ALL (0x0f), ETH riding as msg.value. Measures achieved fill
 // from confirmed receipt ERC-20 Transfer(..., to=me) logs (immune to external dusting).
@@ -537,8 +577,8 @@ async function swapEthForOmrOnchain({ ethIn, minOmrOut }: DomainValue) {
   const router = getAddress(String(process.env.UNIVERSAL_ROUTER_ADDRESS));
   const omr = getAddress(String(process.env.OMR_ADDRESS));
   const key: DomainValue = poolKey(getAddress);
-  const amountIn = parseEther(String(ethIn));
-  const minOut = parseUnits(String(minOmrOut), 18);
+  const amountIn = parseEther(toDecimalString(ethIn));
+  const minOut = parseUnits(toDecimalString(minOmrOut), 18);
   const keyTuple = { type: 'tuple', components: [
     { name: 'currency0', type: 'address' }, { name: 'currency1', type: 'address' },
     { name: 'fee', type: 'uint24' }, { name: 'tickSpacing', type: 'int24' }, { name: 'hooks', type: 'address' }] };
@@ -581,8 +621,8 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
   const pm = getAddress(String(process.env.POSITION_MANAGER_ADDRESS));
   const safe = getAddress(process.env.POL_POSITION_OWNER || wallet.account.address);
   const key: DomainValue = poolKey(getAddress);
-  const amountEth = parseEther(String(ethIn));
-  const amountOmr = parseUnits(String(omrIn), 18);
+  const amountEth = parseEther(toDecimalString(ethIn));
+  const amountOmr = parseUnits(toDecimalString(omrIn), 18);
   // full-range bounds on the pool's tick spacing
   const ts = key.tickSpacing;
   const tickLower = Math.ceil(-887272 / ts) * ts;
@@ -642,16 +682,24 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
   if (rcpt?.status !== 'success') throw new Error(`addLiquidityOnchain reverted (tx ${txHash})`);
   // Measure ETH consumption pinned to [rcpt.blockNumber - 1, rcpt.blockNumber] and OMR consumption
   // directly from the confirmed receipt's ERC-20 Transfer(from=me) logs (immune to external dusting).
-  const preBlock = rcpt.blockNumber > 0n ? rcpt.blockNumber - 1n : 0n;
-  const ethBefore = await pub.getBalance({ address: me, blockNumber: preBlock });
-  const ethAfter = await pub.getBalance({ address: me, blockNumber: rcpt.blockNumber });
-  const gas = BigInt(rcpt.gasUsed) * BigInt(rcpt.effectiveGasPrice ?? 0n);
-  const consumed = ethBefore - ethAfter - gas;
-  const omrConsumed = receiptErc20TransferTotal(rcpt, key.currency1, 'out', me);
-  if (consumed <= 0n || consumed > amountEth) {
-    throw new Error(`addLiquidityOnchain: invalid ETH consumption (${consumed.toString()}) for tx ${txHash}`);
+  // Never throw after tx confirmation: an external ETH inflow in the same block must not discard
+  // the confirmed txHash and cause runPolPairingInner to double-pair the same pol_eth budget.
+  let ethPaired = ethIn;
+  try {
+    const preBlock = rcpt.blockNumber > 0n ? rcpt.blockNumber - 1n : 0n;
+    const ethBefore = await pub.getBalance({ address: me, blockNumber: preBlock });
+    const ethAfter = await pub.getBalance({ address: me, blockNumber: rcpt.blockNumber });
+    const gas = BigInt(rcpt.gasUsed) * BigInt(rcpt.effectiveGasPrice ?? 0n);
+    const consumed = ethBefore - ethAfter - gas;
+    if (consumed > 0n && consumed <= amountEth) {
+      ethPaired = Number(formatEther(consumed));
+    } else {
+      console.warn(`[dexbot] addLiquidityOnchain: unexpected ETH balance delta (${consumed.toString()}) for confirmed tx ${txHash}; booking requested ethIn=${ethIn}`);
+    }
+  } catch (e: DomainValue) {
+    console.warn(`[dexbot] addLiquidityOnchain: balance delta read failed for confirmed tx ${txHash} (${e?.message || e}); booking requested ethIn=${ethIn}`);
   }
-  const ethPaired = Number(formatEther(consumed));
+  const omrConsumed = receiptErc20TransferTotal(rcpt, key.currency1, 'out', me);
   const omrPaired = omrConsumed > 0n && omrConsumed <= amountOmr ? Number(formatUnits(omrConsumed, 18)) : omrIn;
   return { txHash, ethPaired, omrPaired };
 }

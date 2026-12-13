@@ -25,7 +25,7 @@ async function posterTrunkCap(client: PoolClientLike, charId: DomainValue, accou
 
 async function runnableFavorRows(ch: CharacterRecord, client: Queryable, h: ActionContext, rows: DomainValue) {
   const runnable = new Set<DomainValue>();
-  if (!h || !rows.length || jailed(ch) || safeHoused(ch) || witproActive(ch)) return runnable;
+  if (!h || !rows.length || jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) return runnable;
   const posterIds = [...new Set(rows.map((row: DomainValue) => row.poster_character))];
   const loads: DomainRow = { rows: [] }, assets: DomainValue = { rows: [] }, skills: DomainValue = { rows: [] }, accts: DomainValue = { rows: [] };
   for (const batch of sqlBatches(posterIds)) {
@@ -187,7 +187,7 @@ export async function favorBoard(ch: CharacterRecord, client: Queryable, h: Doma
 }
 
 export async function favorExactAvailability(ch: CharacterRecord, client: Queryable, h: DomainValue = {}) {
-  if (jailed(ch)) return { canRun: false };
+  if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) return { canRun: false };
   const gangId = h?.owned?.gangId
     ?? (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0]?.gang_id
     ?? '';

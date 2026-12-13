@@ -1364,20 +1364,47 @@ export async function settleWarBookPool(
   winnerSide: DomainValue = null,
   inMemoryActor: CharacterRecord | CharacterRecord[] | null = null,
 ) {
-  const pools = (await client.query(
-    "SELECT * FROM war_book_pools WHERE ref_id=$1 AND status='open' ORDER BY id FOR UPDATE",
-    [String(refId || '')],
-  )).rows;
-  if (!pools.length) return { settled: 0 };
+  const refKey = String(refId || '');
   const actors = Array.isArray(inMemoryActor)
     ? inMemoryActor.filter(Boolean)
     : (inMemoryActor ? [inMemoryActor] : []);
+  const actorIds = new Set(actors.map((act) => String(act.id)));
+  const openPools = (await client.query(
+    "SELECT id FROM war_book_pools WHERE ref_id=$1 AND status='open' ORDER BY id",
+    [refKey],
+  )).rows;
+  if (!openPools.length) return { settled: 0 };
+  const openPoolIds = openPools.map((r: DomainRow) => String(r.id));
+  const ph = openPoolIds.map((_: string, i: number) => `$${i + 1}`).join(',');
+  const preBettors = [...new Set(
+    (await client.query(
+      `SELECT DISTINCT character_id FROM war_book_bets WHERE pool_id IN (${ph})`,
+      openPoolIds,
+    )).rows.map((r: DomainRow) => String(r.character_id)),
+  )].filter((cid) => !actorIds.has(cid)).sort();
+  const lockedBettors = new Set<string>(actorIds);
+  for (const cid of preBettors) {
+    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    lockedBettors.add(cid);
+  }
+  const pools = (await client.query(
+    "SELECT * FROM war_book_pools WHERE ref_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [refKey],
+  )).rows;
+  if (!pools.length) return { settled: 0 };
   let settled = 0;
   for (const p of pools) {
     const bets = (await client.query(
       'SELECT b.*, c.alive FROM war_book_bets b LEFT JOIN characters c ON c.id = b.character_id WHERE b.pool_id=$1 ORDER BY b.id FOR UPDATE OF b',
       [p.id],
     )).rows;
+    const extraBettors = [...new Set(bets.map((b: DomainRow) => String(b.character_id)))]
+      .filter((cid) => !lockedBettors.has(cid))
+      .sort();
+    for (const cid of extraBettors) {
+      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      lockedBettors.add(cid);
+    }
     const liveBets: DomainRow[] = [];
     for (const b of bets) {
       const amt = Math.max(0, Math.floor(Number(b.amount || 0)));

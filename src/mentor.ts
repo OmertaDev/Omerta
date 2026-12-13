@@ -208,7 +208,8 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
        LEFT JOIN account_persistent ap ON ap.account_id=o.mentor_account
       WHERE o.protege_account=$1 ORDER BY o.at DESC LIMIT 12`, [acct]))
     .rows.map((r: DomainValue) => ({ name: r.from_name, charId: r.char_id, rank: mentorRankOf(Number(r.proteges_raised || 0)).name }));
-  const activeCount = proteges.filter((p: DomainValue) => !p.graduated).length;
+  const activeCount = Number((await client.query(
+    'SELECT COUNT(*) n FROM mentorships WHERE mentor_account=$1 AND NOT graduated', [acct])).rows[0].n);
   const canMentor = lvl >= MENTOR.MIN_LVL && activeCount < MENTOR.ACTIVE_MAX;
   const seekingNewcomers = canMentor ? await seekingMentorNewcomers(client, ch) : [];
   return {

@@ -253,7 +253,7 @@ export async function proposeDecree(ch: CharacterRecord, decreeId: DomainValue, 
 export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
   const now = opts.week ?? weekOf();
   const dueWeeks = [...new Set((await pool.query(
-    "SELECT week FROM commission_proposals WHERE status='open' AND week < $1", [now])).rows.map((r: DomainValue) => Number(r.week)))].sort();
+    "SELECT week FROM commission_proposals WHERE status='open' AND week < $1", [now])).rows.map((r: DomainValue) => Number(r.week)))].sort((a, b) => a - b);
   let refunded = 0, forfeited = 0;
   const enacted: DomainValue[] = []; // proposer accounts of motions that ENACTED — bonused POST-COMMIT (own-txn) below
   for (const week of dueWeeks) {
@@ -284,7 +284,7 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
           [p.week, p.gang_id, won ? 'refunded' : 'forfeited']);
       }
       await client.query('COMMIT');
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[settleProposals]', week, e?.code || e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[settleProposals]', week, e?.code || e?.message || e); }
     finally { client.release(); }
   }
   for (const acct of enacted) {
@@ -292,7 +292,7 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
     catch (e: DomainValue) { console.error('[settleProposals enacted]', acct, e?.message || e); }
   }
 
-  const lobbyCutoff = opts.includeCurrent ? now + 1 : (opts.curWeek != null ? Number(opts.curWeek) + 1 : now);
+  const lobbyCutoff = opts.includeCurrent ? now + 1 : (opts.curWeek != null ? Number(opts.curWeek) : now);
   const lobbyWeeks = [...new Set((await pool.query(
     "SELECT week FROM commission_lobby_pots WHERE status='open' AND week < $1", [lobbyCutoff])).rows.map((r: DomainValue) => Number(r.week)))].sort((a, b) => a - b);
   let lobbyPaid = 0, lobbyRefunded = 0;

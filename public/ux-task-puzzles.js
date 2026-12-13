@@ -106,7 +106,7 @@
       try {
         const result = await issue('POST', '/v1/task-puzzles', v.selector, { isCurrent: () => current(v) });
         if (!current(v)) return;
-        if (result.code >= 400 || !result.body?.puzzle) throw new Error(result.body?.message || 'The puzzle could not be opened. Try again.');
+        if (!result || !(result.code >= 200 && result.code < 400) || !result.body?.puzzle) throw new Error(result?.body?.message || 'The puzzle could not be opened. Try again.');
         v.puzzle = result.body.puzzle;
         const local = stored(v); v.draft = local.draft || blank(v.puzzle); v.attempt = local.attempt || null;
         if (v.attempt?.body?.approach) v.body.approach = v.attempt.body.approach;
@@ -121,7 +121,7 @@
       try {
         const result = await read('GET', query(v));
         if (!current(v)) return;
-        if (result.code >= 400) throw new Error('Status is unavailable. Check again when connected; no job was resent.');
+        if (!result || !(result.code >= 200 && result.code < 400)) throw new Error('Status is unavailable. Check again when connected; no job was resent.');
         const p = result.body?.puzzle;
         if (p?.id === v.puzzle.id && p.status === 'consumed') {
           v.done = true; v.uncertain = false; v.attempt = null; save(v);
@@ -145,9 +145,12 @@
       save(v); v.pending = true; v.retry = false; inflight.add(p.id); v.message = 'Submitting the answer and executing the job…'; paint(v);
       try {
         const result = await action('POST', v.path, v.attempt.body, { idempotencyKey: v.attempt.key, isCurrent: () => getActor() === v.actor });
-        if (result.code >= 500 || result.code === 499 || (result.code === 409 && result.body?.error === 'in_progress') || result.body?.error === 'idempotency_in_progress') {
+        if (!result || result.ignored || result.code === 0) {
+          v.attempt = null; v.uncertain = false; save(v);
+          v.message = result?.body?.message || 'Submission cancelled. No job was sent.';
+        } else if (result.code >= 500 || result.code === 499 || (result.code === 409 && result.body?.error === 'in_progress') || result.body?.error === 'idempotency_in_progress') {
           v.uncertain = true; v.message = 'The response was interrupted. The job may have completed. Check task status; do not submit another job.';
-        } else if (result.code < 400) {
+        } else if (result.code >= 200 && result.code < 400) {
           v.done = true; v.uncertain = false; v.attempt = null; v.message = 'Task completion recorded. Review the result and your updated board.'; save(v);
         } else {
           v.attempt = null; v.uncertain = false; save(v);

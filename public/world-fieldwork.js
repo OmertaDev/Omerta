@@ -251,8 +251,11 @@
     async function load(requested = Object.keys(READS)) {
       if (!active() || sessionUnavailable) return;
       const token = ++revision;
-      const keys = [...new Set(requested)].filter(key => Object.hasOwn(READS, key));
-      for (const pane of Object.values(panes)) pane.loading = false;
+      const pending = Object.keys(READS).filter(key => panes[key]?.loading && !boards[key]);
+      const keys = [...new Set([...requested, ...pending])].filter(key => Object.hasOwn(READS, key));
+      for (const key of Object.keys(panes)) {
+        if (!keys.includes(key)) panes[key].loading = false;
+      }
       for (const key of keys) { panes[key].loading = true; panes[key].error = ''; }
       loading = true; draw();
       try {

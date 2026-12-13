@@ -120,7 +120,8 @@ export function paintedDeedSvg({ name, district, districtName, rank }: DomainVal
   if (!art) return null;
   const { image, digest } = art;
   const uid = 'd' + digest.slice(0, 20);
-  const tone = ({ docks: '#95b6b3', neon: '#c49b89', foundry: '#d5a177', brick: '#c9a888', canal: '#9fb4a9', cathedral: '#b8afc5' } as DomainValue)[district] || '#c8b08a';
+  const districtTones: Record<string, string> = { docks: '#95b6b3', neon: '#c49b89', foundry: '#d5a177', brick: '#c9a888', canal: '#9fb4a9', cathedral: '#b8afc5' };
+  const tone = (typeof district === 'string' && Object.hasOwn(districtTones, district)) ? districtTones[district] : '#c8b08a';
   const zoom = 1.015 + parseInt(digest.slice(10, 12), 16) / 255 * 0.035;
   const pan = (parseInt(digest.slice(8, 10), 16) / 255 - 0.5) * 2 * Math.min(18, (930 * zoom - 930) / 2);
   const title = String(name || 'A Street of the City');

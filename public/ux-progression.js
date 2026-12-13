@@ -318,8 +318,14 @@
         value => pin(choices.find(goal => goal.id === value))));
       root.append(el('p', 'ux-progress-note', 'Pinned goals and cosmetic choices are saved for your account in this browser.'));
       if (!boards.skills || !boards.content) root.append(button('Include skills and cases', async event => {
-        event.currentTarget.disabled = true;
-        await Promise.all(['skills', 'content'].filter(key => !boards[key]).map(load)); render();
+        const btn = event.currentTarget;
+        btn.disabled = true;
+        try {
+          await Promise.all(['skills', 'content'].filter(key => !boards[key]).map(load));
+          await render();
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
       }));
       return root;
     }
@@ -540,8 +546,14 @@
       if (!plan) {
         const offers = openingUpgrades(me, boards.tactics);
         if (!boards.tactics) root.append(button('Find a useful upgrade', async event => {
-          event.currentTarget.disabled = true; await load('tactics');
-          if (owner === activeScope() && actor === actorKey(getState().me)) render();
+          const btn = event.currentTarget;
+          btn.disabled = true;
+          try {
+            await load('tactics');
+            if (owner === activeScope() && actor === actorKey(getState().me)) await render();
+          } finally {
+            if (btn.isConnected) btn.disabled = false;
+          }
         }));
         else if (!offers.length) root.append(el('p', 'ux-progress-note', 'No unowned stat upgrade is available in the current catalog. Your existing activities remain available.'));
         else {
@@ -550,13 +562,20 @@
           const label = el('label', 'ux-progress-field'); label.append(el('span', '', 'Pick a target from the current server quote'), select); root.append(label);
           root.append(button('Start this journey', async event => {
             if (owner !== activeScope() || actor !== actorKey(getState().me)) return;
-            const selected = select.value; event.currentTarget.disabled = true; loaded.tactics = 0; await load('tactics');
-            if (owner !== activeScope() || actor !== actorKey(getState().me)) return;
-            const asset = openingUpgrades(getState().me, boards.tactics).find(item => item.id === selected);
-            if (!asset || failed.tactics || !Number.isFinite(Date.parse(boards.tactics.generatedAt))) { render(); return; }
-            rememberCharacter(getState().me);
-            data.opening = { actor, asset, startedAt: new Date().toISOString(), serverStartedAt: boards.tactics.generatedAt, seen: [] };
-            data.openingHidden = ''; save(); select.blur(); render();
+            const selected = select.value;
+            const btn = event.currentTarget;
+            btn.disabled = true;
+            try {
+              loaded.tactics = 0; await load('tactics');
+              if (owner !== activeScope() || actor !== actorKey(getState().me)) return;
+              const asset = openingUpgrades(getState().me, boards.tactics).find(item => item.id === selected);
+              if (!asset || failed.tactics || !Number.isFinite(Date.parse(boards.tactics.generatedAt))) { await render(); return; }
+              rememberCharacter(getState().me);
+              data.opening = { actor, asset, startedAt: new Date().toISOString(), serverStartedAt: boards.tactics.generatedAt, seen: [] };
+              data.openingHidden = ''; save(); select.blur(); await render();
+            } finally {
+              if (btn.isConnected) btn.disabled = false;
+            }
           }));
         }
         if (failed.tactics) root.append(el('p', 'ux-progress-note', 'Upgrade quotes could not be loaded. Try again when connected.'));
@@ -581,7 +600,16 @@
       if (!missing.length) return null;
       const root = el('div', 'ux-progress-load-error'); root.setAttribute('role', 'status');
       root.append(el('p', 'ux-progress-note', 'Some progression records could not be refreshed. Your existing game screens are still available.'),
-        button('Retry progression records', async event => { event.currentTarget.disabled = true; await Promise.all(missing.map(load)); render(); }));
+        button('Retry progression records', async event => {
+          const btn = event.currentTarget;
+          btn.disabled = true;
+          try {
+            await Promise.all(missing.map(load));
+            await render();
+          } finally {
+            if (btn.isConnected) btn.disabled = false;
+          }
+        }));
       return root;
     }
     async function render() {

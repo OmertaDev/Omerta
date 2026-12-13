@@ -104,6 +104,12 @@ export function chainConfig() {
 // this before reversing a voucher so a real claim the watcher hasn't yet processed can never be
 // refunded. Returns null when the chain is unconfigured (dormant → no real vouchers exist, callers
 // fall back to the wall-clock grace). Kept dependency-light; built per-call so tests can inject.
+function confirmationDepth(): number | null {
+  const raw = (process.env.CHAIN_CONFIRMATIONS ?? '').trim();
+  const depth = Number(raw || '5');
+  return Number.isSafeInteger(depth) && depth >= 0 ? depth : null;
+}
+
 export async function makeChainReader() {
   if (!process.env.CHAIN_RPC_URL || !process.env.VOUCHER_CLAIM_ADDRESS || !isAddress(process.env.VOUCHER_CLAIM_ADDRESS)) return null;
   const { createPublicClient, http } = await import('viem');
@@ -120,8 +126,8 @@ export async function makeChainReader() {
       if (Number(process.env.CHAIN_ID) !== rpcChainId) return null;
     } catch { return null; } // can't confirm the chain → don't trust any usedNonce answer from it
   }
-  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
-  if (!Number.isSafeInteger(depth) || depth < 0) return null;
+  const depth = confirmationDepth();
+  if (depth === null) return null;
   const address = getAddress(process.env.VOUCHER_CLAIM_ADDRESS);
   const abi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view',
     inputs: [{ name: '', type: 'uint256' }], outputs: [{ name: '', type: 'bool' }] }];
@@ -471,6 +477,18 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
       return { signed: 0, alert: true, reason: 'physical_claim_backing_unavailable' };
     }
     const queued = (await client.query("SELECT * FROM vouchers WHERE kind='omr' AND status='queued' ORDER BY created_at, nonce")).rows;
+    if (queued.length) {
+      try {
+        chainConfig();
+        signerAccount();
+      } catch (err: DomainValue) {
+        if (err instanceof GameError && err.code === 'chain_unconfigured') {
+          await client.query('COMMIT');
+          return { signed: 0, deferred: true };
+        }
+        throw err;
+      }
+    }
     for (const row of queued) {
       const amount = micros(row.amount);
       if (outstanding + amount > funded) break; // FIFO stops at the exact reserve edge
@@ -491,18 +509,22 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
 // Atomically credit chain_reserve.funded_omr inside an active DB transaction.
 // Callers invoke drainQueue(pool) after COMMIT so queued withdrawals sign without risking split-brain underfunding.
 export async function fundReserveInTx(client: PoolClientLike, amount: DomainValue) {
-  const amt = Number(amount);
-  if (!Number.isFinite(amt) || !(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
+  const raw = Number(amount);
+  if (!Number.isFinite(raw) || !(raw > 0)) throw new GameError('amount', 'Positive amounts only.');
+  const amt = Number(raw.toFixed(6));
+  if (!(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
   await client.query('UPDATE chain_reserve SET funded_omr = funded_omr + $1, last_funded_at = now() WHERE id=1', [amt]);
 }
 
 // Mod/ops mirror an on-chain tranche funding into the reserve, then drain the queue.
 export async function fundReserve(pool: DbPool, amount: DomainValue) {
-  const amt = Number(amount);
+  const raw = Number(amount);
   // (red-team R15 L1) reject Infinity/NaN too, not just <=0 — `Number(Infinity) > 0` would otherwise set
   // funded_omr to Infinity. Mod-gated + out-of-band chain bucket, but parity with the player-facing
   // finite-guards (vanity spendOmr / swap / bank) is cheap and closes the footgun.
-  if (!Number.isFinite(amt) || !(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
+  if (!Number.isFinite(raw) || !(raw > 0)) throw new GameError('amount', 'Positive amounts only.');
+  const amt = Number(raw.toFixed(6));
+  if (!(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
   await pool.query('UPDATE chain_reserve SET funded_omr = funded_omr + $1, last_funded_at = now() WHERE id=1', [amt]);
   return drainQueue(pool);
 }
@@ -674,43 +696,43 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
   // (see the F1 note below — no reader is NOT proof the chain is dormant). An RPC error → likewise SKIP
   // this voucher (fail safe: a delayed refund is recoverable, a double-spend is not).
   const chain = reader !== undefined ? reader : await makeChainReader();
-  const client = await pool.connect();
   let omrReclaimed = 0, gearRestored = 0, reconciled = 0, skipped = 0;
-  try {
-    const cutoff = Math.floor(Date.now() / 1000) - RECLAIM_GRACE_SEC;
-    // VoucherClaim's kinds only — `chain` below is VoucherClaim's reader, and a nonce from another
-    // contract's space reads `false` there whatever really happened on-chain (see VOUCHER_CLAIM_KINDS).
-    const kindPh = VOUCHER_CLAIM_KINDS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');   // IN, never ANY — see above
-    const expired = (await client.query(
-      `SELECT id, account_id, kind, amount, gear_id, nonce, deadline FROM vouchers
-        WHERE status='signed' AND NOT claimed_onchain AND deadline < $1 AND kind IN (${kindPh})`, [cutoff, ...VOUCHER_CLAIM_KINDS])).rows;
-    // AUDIT (full-system v3, chain lens F1): a `signed` voucher exists ONLY because the chain was
-    // configured enough to sign it (chainConfig + signer) — signing does NOT require CHAIN_RPC_URL,
-    // but the on-chain reader DOES. So "no reader" is NOT proof the chain is dormant: it can mean a
-    // signing-enabled box whose RPC is unset/down, where the voucher may ALREADY be claimed on-chain.
-    // Refunding on the wall clock there double-spends (tokens on-chain AND $OMR back), invisibly to
-    // §10.4. So WITHOUT a reader we NEVER refund — we skip and retry (a delayed refund is recoverable,
-    // a double-spend is not; the same fail-safe the RPC-error branch already uses). A genuinely
-    // torn-down chain's stuck vouchers are a manual/mod reconciliation, not a blind auto-refund.
-    if (!chain && expired.length)
-      console.error(`reclaim: ${expired.length} expired voucher(s) but no on-chain reader (CHAIN_RPC_URL unset/down) — skipping to avoid a blind refund; set the RPC so usedNonce can confirm before refunding`);
-    for (const v of expired) {
-      // ask the chain first — a used nonce means this voucher WAS claimed (tokens left the tranche);
-      // record the claim the watcher missed and NEVER refund it. NO reader → skip (never refund blind).
-      if (!chain) { skipped++; continue; }
-      let used: DomainValue = false;
-      let chainExpired = true;
-      try {
-        if (typeof chain.nonceState === 'function') {
-          const st = await chain.nonceState(v.nonce, v.deadline);
-          used = !!st?.used;
-          chainExpired = !!st?.expired;
-        } else {
-          used = await chain.usedNonce(v.nonce);
-        }
-      } catch { continue; } // RPC hiccup — retry next tick, never refund blind
-      if (used) { await markClaimed(pool, Number(v.nonce)); reconciled++; continue; }
-      if (!chainExpired) { skipped++; continue; } // confirmed chain block timestamp has not passed deadline yet
+  const cutoff = Math.floor(Date.now() / 1000) - RECLAIM_GRACE_SEC;
+  // VoucherClaim's kinds only — `chain` below is VoucherClaim's reader, and a nonce from another
+  // contract's space reads `false` there whatever really happened on-chain (see VOUCHER_CLAIM_KINDS).
+  const kindPh = VOUCHER_CLAIM_KINDS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');   // IN, never ANY — see above
+  const expired = (await pool.query(
+    `SELECT id, account_id, kind, amount, gear_id, nonce, deadline FROM vouchers
+      WHERE status='signed' AND NOT claimed_onchain AND deadline < $1 AND kind IN (${kindPh})`, [cutoff, ...VOUCHER_CLAIM_KINDS])).rows;
+  // AUDIT (full-system v3, chain lens F1): a `signed` voucher exists ONLY because the chain was
+  // configured enough to sign it (chainConfig + signer) — signing does NOT require CHAIN_RPC_URL,
+  // but the on-chain reader DOES. So "no reader" is NOT proof the chain is dormant: it can mean a
+  // signing-enabled box whose RPC is unset/down, where the voucher may ALREADY be claimed on-chain.
+  // Refunding on the wall clock there double-spends (tokens on-chain AND $OMR back), invisibly to
+  // §10.4. So WITHOUT a reader we NEVER refund — we skip and retry (a delayed refund is recoverable,
+  // a double-spend is not; the same fail-safe the RPC-error branch already uses). A genuinely
+  // torn-down chain's stuck vouchers are a manual/mod reconciliation, not a blind auto-refund.
+  if (!chain && expired.length)
+    console.error(`reclaim: ${expired.length} expired voucher(s) but no on-chain reader (CHAIN_RPC_URL unset/down) — skipping to avoid a blind refund; set the RPC so usedNonce can confirm before refunding`);
+  for (const v of expired) {
+    // ask the chain first — a used nonce means this voucher WAS claimed (tokens left the tranche);
+    // record the claim the watcher missed and NEVER refund it. NO reader → skip (never refund blind).
+    if (!chain) { skipped++; continue; }
+    let used: DomainValue = false;
+    let chainExpired = true;
+    try {
+      if (typeof chain.nonceState === 'function') {
+        const st = await chain.nonceState(v.nonce, v.deadline);
+        used = !!st?.used;
+        chainExpired = !!st?.expired;
+      } else {
+        used = await chain.usedNonce(v.nonce);
+      }
+    } catch { continue; } // RPC hiccup — retry next tick, never refund blind
+    if (used) { await markClaimed(pool, Number(v.nonce)); reconciled++; continue; }
+    if (!chainExpired) { skipped++; continue; } // confirmed chain block timestamp has not passed deadline yet
+    const client = await pool.connect();
+    try {
       await client.query('BEGIN');
       try {
         const cur = (await client.query("SELECT status, claimed_onchain FROM vouchers WHERE id=$1 FOR UPDATE", [v.id])).rows[0];
@@ -744,9 +766,9 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
       // AUDIT (reserve lens F3): isolate per voucher — a single poison row must NOT abort the whole
       // batch (matches the worker's safe() philosophy). Log + skip; each refund is already its own txn.
       } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('reclaim voucher failed', v.id, e?.code || e?.message || e); continue; }
-    }
-    return { omrReclaimed, gearRestored, reconciled, skipped };
-  } finally { client.release(); }
+    } finally { client.release(); }
+  }
+  return { omrReclaimed, gearRestored, reconciled, skipped };
 }
 
 // ── NFT RE-IMPORT (Option A, omerta-nft-reimport-design.md): a burned car/boat/GEAR NFT re-created ──
@@ -964,8 +986,8 @@ export async function makeDeedReader() {
   if (process.env.CHAIN_ID) {  // the wrong-chain guard (makeChainReader posture)
     try { if (Number(process.env.CHAIN_ID) !== Number(await client.getChainId())) return null; } catch { return null; }
   }
-  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
-  if (!Number.isSafeInteger(depth) || depth < 0) return null;
+  const depth = confirmationDepth();
+  if (depth === null) return null;
   const address = getAddress(process.env.STREET_DEED_ADDRESS);
   const abi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view',
     inputs: [{ name: '', type: 'uint256' }], outputs: [{ name: '', type: 'bool' }] }];
@@ -1022,8 +1044,8 @@ export async function makeDynastyReader() {
   const { createPublicClient, http } = await import('viem');
   const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   try { if (Number(await client.getChainId()) !== domain.chainId) return null; } catch { return null; }
-  const depth = Number(process.env.CHAIN_CONFIRMATIONS ?? 5);
-  if (!Number.isSafeInteger(depth) || depth < 0) return null;
+  const depth = confirmationDepth();
+  if (depth === null) return null;
   const abi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view',
     inputs: [{ name: '', type: 'uint256' }], outputs: [{ name: '', type: 'bool' }] }];
   return {
@@ -1509,15 +1531,17 @@ export async function recoverStrandedDeed(pool: DbPool, { street, tokenId }: Dom
     if (!deed) throw new GameError('not_stranded', 'That street is not sitting in the on-chain state — nothing to recover.');
     // WALL 2 + 3 — a pending burn old enough to be genuinely stuck (or a previously superseded burn
     // whose earlier recovery voucher expired unused without minting on-chain).
+    const pend = (await client.query(
+      "SELECT ref, status, created_at FROM deed_reimports WHERE token_id=$1 AND status IN ('pending','superseded') ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 1", [token])).rows[0];
     const activeRec = (await client.query(
-      "SELECT id, status, claimed_onchain FROM vouchers WHERE account_id=$1 AND kind='deed' AND gear_id=$2 AND (status='signed' OR status='claimed' OR claimed_onchain) LIMIT 1",
-      [onchainOwner, token])).rows[0];
+      pend
+        ? "SELECT id, status, claimed_onchain FROM vouchers WHERE account_id=$1 AND kind='deed' AND gear_id=$2 AND (status='signed' OR ((status='claimed' OR claimed_onchain) AND created_at >= $3)) LIMIT 1"
+        : "SELECT id, status, claimed_onchain FROM vouchers WHERE account_id=$1 AND kind='deed' AND gear_id=$2 AND (status='signed' OR status='claimed' OR claimed_onchain) LIMIT 1",
+      pend ? [onchainOwner, token, pend.created_at] : [onchainOwner, token])).rows[0];
     if (activeRec?.claimed_onchain || activeRec?.status === 'claimed')
       throw new GameError('already_recovered', 'That street was already recovered on-chain.');
     if (activeRec?.status === 'signed')
       throw new GameError('pending', 'A recovery voucher is already active for that street — claim it or wait for confirmed expiry.');
-    const pend = (await client.query(
-      "SELECT ref, status, created_at FROM deed_reimports WHERE token_id=$1 AND status IN ('pending','superseded') ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, created_at LIMIT 1", [token])).rows[0];
     if (!pend) throw new GameError('not_burned',
       'No burn was ever recorded for that street — it may still be owned on-chain, and a voucher for a live deed cannot be claimed.');
     const waited = Date.now() - new Date(pend.created_at).getTime();
@@ -1872,7 +1896,9 @@ const BOND_ABI = [{
 // wallet still shows the user the tx and they approve — the server custodies nothing.
 export async function bondCalldata(pool: DbPool, accountId: DomainValue, nonce: DomainValue) {
   const domain = bondChainConfig(); // ensures the bond chain is configured (verifyingContract + chainId)
-  const q = (await pool.query('SELECT * FROM bond_quotes WHERE nonce=$1 AND account_id=$2', [Number(nonce), accountId])).rows[0];
+  const n = Number(nonce);
+  if (!Number.isSafeInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad bond nonce.');
+  const q = (await pool.query('SELECT * FROM bond_quotes WHERE nonce=$1 AND account_id=$2', [n, accountId])).rows[0];
   if (!q) throw new GameError('no_quote', 'No such quote of yours — request one first.');
   // rebuild the EXACT tuple the quote was signed over (deterministic re-derivation of the wei values).
   const tuple = {

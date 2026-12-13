@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // The Kitchen — makings, the lab, cooking, the corner and the crew
 import * as G from '../game.ts';
 import * as K from '../kitchen.ts';
+import { M4 } from '../rules.ts';
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     // ── M4: the Kitchen (§5.3, §7.10) ──
@@ -13,8 +14,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.cook(ch, req.body?.drugId, req.body?.qty, client, h)));
     app.post('/v1/kitchen/collect', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.collect(ch, client, h)));
-    app.post('/v1/kitchen/deal', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.deal(ch, req.body?.drugId, req.body?.qty, client, h, req.body?.play)));
+    app.post('/v1/kitchen/deal', { preHandler: auth }, async (req: DomainValue) => {
+      const rawPlay = req.body?.play;
+      const play = typeof rawPlay === 'string' && Object.hasOwn(M4.DEAL_PLAYS, rawPlay) ? rawPlay : 'standard';
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.deal(ch, req.body?.drugId, req.body?.qty, client, h, play));
+    });
     app.post('/v1/kitchen/crew/hire', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.hireCrew(ch, client, h)));
     app.post('/v1/kitchen/crew/wages', { preHandler: auth }, async (req: DomainValue) =>

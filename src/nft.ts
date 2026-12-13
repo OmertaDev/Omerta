@@ -22,7 +22,10 @@ const KINDS: DomainValue = {
     clear: 'rendezvous=false',
   },
 };
-export const nftKind = (kind: DomainValue) => KINDS[String(kind || '')] || null;
+export const nftKind = (kind: DomainValue) => {
+  const key = String(kind || '');
+  return Object.hasOwn(KINDS, key) ? KINDS[key] : null;
+};
 
 async function itemsOf(client: PoolClientLike, ch: CharacterRecord, kind: DomainValue) {
   const k = KINDS[kind];
@@ -62,7 +65,7 @@ export async function nftBoard(ch: CharacterRecord, client: PoolClientLike, h: A
 }
 
 export async function upgradeRarity(ch: CharacterRecord, kind: DomainValue, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const k = KINDS[String(kind || '')];
+  const k = nftKind(kind);
   if (!k) throw new GameError('bad_kind', 'Nothing of that sort to upgrade.');
   const row = (await client.query(
     `SELECT * FROM ${k.table} WHERE id=$1 AND character_id=$2 FOR UPDATE`, [String(itemId || ''), ch.id])).rows[0];

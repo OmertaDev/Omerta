@@ -843,8 +843,16 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
   };
 }
 
-const acctOfTarget = async (client: PoolClientLike, targetCharId: DomainValue) =>
-  (await client.query('SELECT account_id, name FROM characters WHERE id=$1', [targetCharId])).rows[0] || null;
+const acctOfTarget = async (client: PoolClientLike, targetCharId: DomainValue) => {
+  const row = (await client.query('SELECT id, account_id, name, alive FROM characters WHERE id=$1', [targetCharId])).rows[0];
+  if (!row) return null;
+  if (row.alive) return { id: row.id, account_id: row.account_id, name: row.name };
+  const heir = (await client.query(
+    'SELECT id, account_id, name FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+    [row.account_id],
+  )).rows[0];
+  return heir || { id: row.id, account_id: row.account_id, name: row.name };
+};
 
 const activeFeudBetween = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => !!(await client.query(
   `SELECT 1 FROM vendettas WHERE ((avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1))
@@ -912,7 +920,7 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
      ON CONFLICT (from_account, target_account) DO UPDATE SET at=now()`,
     [ch.account_id, t.account_id],
   );
-  await h.notify(client, targetId, 'feud_peace_offer', { from: ch.name, ...(tributeCash > 0 ? { tributeCash } : {}) });
+  await h.notify(client, t.id, 'feud_peace_offer', { from: ch.name, ...(tributeCash > 0 ? { tributeCash } : {}) });
   return { ok: true, proposedTo: t.name, ...(tributeCash > 0 ? { tributeCash } : {}) };
 }
 
@@ -953,10 +961,11 @@ export async function acceptPeace(ch: CharacterRecord, targetId: DomainValue, cl
   await client.query('DELETE FROM vendettas WHERE (avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1)', [ch.account_id, t.account_id]);
   await client.query('DELETE FROM feud_peace_offers WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)', [ch.account_id, t.account_id]);
   await client.query(
-    `DELETE FROM searches WHERE (hunter=$1 AND target=$2) OR (hunter=$2 AND target=$1)`,
-    [ch.id, targetId],
+    `DELETE FROM searches WHERE (hunter=$1 AND target=$2) OR (hunter=$2 AND target=$1)
+       OR (hunter=$1 AND target=$3) OR (hunter=$3 AND target=$1)`,
+    [ch.id, t.id, targetId],
   );
-  await h.notify(client, targetId, 'feud_peace_made', { with: ch.name, ...(tributeReceived > 0 ? { tributePaid: tributeReceived } : {}) });
+  await h.notify(client, t.id, 'feud_peace_made', { with: ch.name, ...(tributeReceived > 0 ? { tributePaid: tributeReceived } : {}) });
   bus.emit('streets', { type: 'vendetta_peace', a: ch.name, b: t.name });
   return { ok: true, peaceWith: t.name, ...(tributeReceived > 0 ? { tributeReceived } : {}) };
 }

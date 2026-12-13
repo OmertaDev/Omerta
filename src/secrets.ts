@@ -100,7 +100,8 @@ export async function extortSecret(ch: CharacterRecord, secretId: DomainValue, d
   if (!(Number.isFinite(amt) && amt >= SECRETS.DEMAND_MIN && amt <= cap))
     throw new GameError('amount', `Name a price between ${usd(SECRETS.DEMAND_MIN)} and ${usd(cap)} — that's what this dirt is worth.`);
   const deadline = new Date(Date.now() + SECRETS.EXTORT_WINDOW_MS);
-  await client.query('UPDATE secrets SET demand=$2, extort_deadline=$3 WHERE id=$1', [secretId, amt, deadline]);
+  const nextExpires = new Date(Math.max(new Date(s.expires_at).getTime(), deadline.getTime()));
+  await client.query('UPDATE secrets SET demand=$2, extort_deadline=$3, expires_at=$4 WHERE id=$1', [secretId, amt, deadline, nextExpires]);
   const mark = (await client.query(
     'SELECT id FROM characters WHERE account_id=$1 AND alive', [s.target_account])).rows[0];
   if (mark) await notify(client, mark.id, 'extortion', {
@@ -216,7 +217,7 @@ export async function secretsBoard(ch: CharacterRecord, client: Queryable) {
 
 export async function sweepSecrets(pool: DbPool) {
   const due = (await pool.query(
-    `SELECT * FROM secrets WHERE extort_deadline IS NOT NULL AND extort_deadline <= now() AND expires_at > now()`)).rows;
+    `SELECT * FROM secrets WHERE extort_deadline IS NOT NULL AND extort_deadline <= now()`)).rows;
   for (const s of due) {
     const client = await pool.connect();
     try {

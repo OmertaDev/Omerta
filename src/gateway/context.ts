@@ -708,7 +708,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             [curWeek, curWeek - 1],
           )).rows;
           const bidRows = (await pool.query(
-            'SELECT concession_id, account_id, amount, bidder_name, updated_at FROM cash_auction_bids ORDER BY amount DESC, updated_at ASC',
+            'SELECT concession_id, account_id, bidder_character, amount, bidder_name, updated_at FROM cash_auction_bids ORDER BY amount DESC, updated_at ASC',
           )).rows;
           const bidsByConc = new Map<string, DomainValue[]>();
           for (const br of bidRows) {
@@ -720,7 +720,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const concById = new Map<string, DomainValue>(concRows.map((cr: DomainValue) => [String(cr.id), cr]));
           let refundableCash = 0;
           for (const br of bidRows) {
-            if (br.account_id !== accountId) continue;
+            if (br.account_id !== accountId || (br.bidder_character && br.bidder_character !== ch.id)) continue;
             const cRow = concById.get(String(br.concession_id));
             const top = (bidsByConc.get(String(br.concession_id)) || [])[0];
             if (Boolean(cRow?.settled_at) || (top && top.account_id !== accountId)) {
@@ -732,7 +732,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             const row = concById.get(cid) || null;
             const cBids = bidsByConc.get(cid) || [];
             const top = cBids[0] || null;
-            const mine = cBids.find((b: DomainValue) => b.account_id === accountId) || null;
+            const mine = cBids.find((b: DomainValue) => b.account_id === accountId && (!b.bidder_character || b.bidder_character === ch.id)) || null;
             const minNextBid = top ? Math.floor(Number(top.amount)) + CONCESSION_MIN_RAISE : cat.minBid;
             return {
               id: cid,
@@ -878,9 +878,16 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'post_retainer') {
           if (!args.duty || !args.amount || args.loanId) fail('gateway_bad_input', 'Provide duty and amount for post_retainer.');
-          const batches = Number(args.batches || 1);
-          const totalOutlay = Math.ceil(args.amount * batches * 1.05);
-          return { available: args.amount >= 5000 && Number(ch.cash) >= totalOutlay, action: name, characterId: ch.id, kind: 'post_retainer', duty: args.duty, district: args.district || ch.loc, reward: args.amount, batches, totalOutlay };
+          const reward = Number(args.amount);
+          const batches = args.batches === undefined ? 1 : Number(args.batches);
+          const district = args.district || ch.loc;
+          const validDist = DISTRICTS.some((d: DomainValue) => d.id === district);
+          const inSafe = Boolean(ch.safe_until && new Date(ch.safe_until).getTime() > Date.now());
+          const validBatches = Number.isSafeInteger(batches) && batches >= 1;
+          const validReward = Number.isSafeInteger(reward) && reward >= 5000 && reward <= 500000;
+          const totalOutlay = (reward + Math.ceil(reward * 0.05)) * batches;
+          const available = !jailed(ch) && !inSafe && validDist && validBatches && validReward && Number(ch.cash) >= totalOutlay;
+          return { available, action: name, characterId: ch.id, kind: 'post_retainer', duty: args.duty, district, reward, batches, totalOutlay };
         }
         if (args.action === 'safehouse') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'safehouse takes no extra parameters.');

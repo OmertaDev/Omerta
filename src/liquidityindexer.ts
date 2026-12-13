@@ -111,7 +111,9 @@ async function metadataAt(q: Queryable, m: DomainValue, pub: DomainValue, receip
         const prior = (await q.query('SELECT price_omr_per_eth,created_at FROM vig_buyback WHERE real AND created_at <= $1 ORDER BY created_at DESC LIMIT 1', [at])).rows[0];
         const age = at.getTime() - new Date(prior?.created_at || 0).getTime(), price = Number(prior?.price_omr_per_eth);
         if (!(price > 0 && Number.isFinite(price)) || age < 0 || age > DESK_AUCTION.ORACLE_MAX_AGE_MS) fail('historical_desk_anchor_unavailable');
-        meta.anchorEthPerOmr = Math.round(1 / price * 1e8) / 1e8;
+        const anchor = 1 / price;
+        if (!(anchor > 0 && Number.isFinite(anchor))) fail('historical_desk_anchor_unavailable');
+        meta.anchorEthPerOmr = anchor;
       }
     }
   } else if (job.kind.startsWith('pol_')) {
@@ -133,8 +135,10 @@ async function metadataAt(q: Queryable, m: DomainValue, pub: DomainValue, receip
     }
   } else if (job.kind === 'gas_topup') Object.assign(meta, { recipient: job.recipient, maxRefill: job.maxAmount });
   else if (job.kind.startsWith('bank_')) {
-    for (const name of job.kind === 'bank_fund_buffer' ? ['asset', 'transmuter', 'debtToken'] : ['asset', 'vault', 'transmuter', 'debtToken'])
+    for (const name of job.kind === 'bank_fund_buffer' ? ['asset', 'transmuter'] : ['asset', 'vault', 'transmuter', 'debtToken'])
       equal(await r(`${name}() view returns (address)`), m.contracts[job[name]].address);
+    if (job.kind === 'bank_fund_buffer')
+      equal(await read(job.transmuter, 'debtToken() view returns (address)'), m.contracts[job.debtToken].address);
     equal(await read(job.asset, 'decimals() view returns (uint8)'), job.assetDecimals);
     Object.assign(meta, { asset: m.contracts[job.asset].address, transmuter: m.contracts[job.transmuter].address,
       assetDecimals: job.assetDecimals, user: job.user, feeRecipient: job.feeRecipient, maxFundAmount: job.maxAssetAmount });

@@ -115,7 +115,7 @@
     }
     const service = {
       get(key, fallback) { scope(); return clone(Object.hasOwn(values, key) ? values[key] : fallback); },
-      set(key, value, options = {}) { if (!scope() || same(values[key], value) || (options.passive && !hydrated && Object.hasOwn(dirty, key))) return; if (!options.passive) remember(key, options.label); values[key] = clone(value); if (!options.passive || hydrated) dirty[key] = clone(value); persist(); if (!Object.keys(dirty).length) return; if (state === 'conflict') emit(); else schedule(); },
+      set(key, value, options = {}) { const normalized = value === undefined ? null : clone(value); if (!scope() || same(values[key], normalized) || (options.passive && !hydrated && Object.hasOwn(dirty, key))) return; if (!options.passive) remember(key, options.label); values[key] = clone(normalized); if (!options.passive || hydrated) dirty[key] = clone(normalized); persist(); if (!Object.keys(dirty).length) return; if (state === 'conflict') emit(); else schedule(); },
       history(namespace) { scope(); return changesLog.filter(item => !namespace || item.namespace === namespace).map(({ before, ...item }) => clone(item)).reverse(); },
       undo(id) {
         if (!scope()) return false;

@@ -39,7 +39,7 @@
     function sync() {
       const me = state().me, next = me?.accountId || me?.id || '';
       if (next !== account) {
-        account = next; context = null; metadata = {}; catalog = custody = null; pending.clear(); readingState.clear(); hintPages.clear(); serial++;
+        account = next; context = null; metadata = {}; catalog = custody = null; indexPending = false; pending.clear(); readingState.clear(); hintPages.clear(); serial++;
         dialog?.close(); dialog?.remove(); dialog = null;
         document.querySelectorAll('[data-investigation-ux]').forEach(node => node.remove());
       }
@@ -340,7 +340,11 @@
       if (!sync()) return;
       context = event.detail; const epoch = serial, graphId = currentGraph();
       decorate(context);
-      if (!catalog && !indexPending) { indexPending = true; catalog = await request('/v1/ux/investigations'); indexPending = false; }
+      if (!catalog && !indexPending) {
+        indexPending = true;
+        const result = await request('/v1/ux/investigations');
+        if (epoch === serial) { indexPending = false; if (result) catalog = result; }
+      }
       if (graphId && !metadata[graphId]) { const result = await request('/v1/ux/investigations/' + encodeURIComponent(graphId)); if (result) metadata[graphId] = result; }
       if (epoch === serial) decorate(context);
     }

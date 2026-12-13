@@ -62,8 +62,20 @@ export async function bidAuction(ch: CharacterRecord, lotId: DomainValue, amount
      VALUES ($1,$2,$3,0,NULL) ON CONFLICT (lot_id) DO NOTHING`,
     [lotId, week, lot.archetype],
   );
+  // Pre-read current bidder and lock involved account_persistent rows in canonical sorted order
+  // BEFORE locking the auction row so outbid refunds never invert the lock order with withCharacter/death/sweeps.
+  const preRow = (await client.query('SELECT bidder FROM auctions WHERE lot_id=$1', [lotId])).rows[0];
+  const preBidder = preRow?.bidder || null;
+  if (preBidder && preBidder !== ch.account_id) {
+    for (const acctId of [String(ch.account_id), String(preBidder)].sort()) {
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
+    }
+  }
   const row = (await client.query('SELECT * FROM auctions WHERE lot_id=$1 FOR UPDATE', [lotId])).rows[0];
   if (row && row.status !== 'live') throw new GameError('closed', 'That lot already went under the hammer.');
+  if (row?.bidder && row.bidder !== ch.account_id && row.bidder !== preBidder) {
+    throw new GameError('contention', 'Another bid just landed on that lot — try again.');
+  }
   const curBid = row ? Number(row.current_bid) : 0;
   const curBidder = row ? row.bidder : null;
   const minBid = curBidder ? Math.ceil(curBid * (1 + AUCTION.MIN_RAISE_BPS / 10000)) : lot.min;
@@ -125,8 +137,13 @@ export async function sweepAuctions(pool: DbPool) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const preRow = (await client.query("SELECT bidder FROM auctions WHERE lot_id=$1 AND status='live'", [lot_id])).rows[0];
+      if (!preRow) { await client.query('ROLLBACK'); continue; }
+      if (preRow.bidder) {
+        await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [preRow.bidder]);
+      }
       const row = (await client.query("SELECT * FROM auctions WHERE lot_id=$1 AND status='live' FOR UPDATE", [lot_id])).rows[0];
-      if (!row) { await client.query('ROLLBACK'); continue; }
+      if (!row || row.bidder !== preRow.bidder) { await client.query('ROLLBACK'); continue; }
       const bid = Number(row.current_bid);
       if (row.bidder && bid > 0) {
         const lot = auctionLotsOf(row.week).find((l: DomainValue) => l.id === lot_id) || { name: row.archetype, serial: '' };
@@ -141,7 +158,7 @@ export async function sweepAuctions(pool: DbPool) {
       await client.query("UPDATE auctions SET status='settled' WHERE lot_id=$1", [lot_id]);
       await client.query('COMMIT');
       settled++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepAuctions] lot', lot_id, e?.message || e); } // observability (B-L9): a poison lot no longer settles silently
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepAuctions] lot', lot_id, e?.message || e); } // observability (B-L9): a poison lot no longer settles silently
     finally { client.release(); }
   }
   return { settled, burned };
@@ -240,9 +257,19 @@ export async function consignGear(ch: CharacterRecord, body: DomainValue, client
 export async function bidConsignment(ch: CharacterRecord, id: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Name a real number.');
+  const preRow = (await client.query('SELECT bidder FROM auction_consignments WHERE id=$1', [id])).rows[0];
+  const preBidder = preRow?.bidder || null;
+  if (preBidder && preBidder !== ch.account_id) {
+    for (const acctId of [String(ch.account_id), String(preBidder)].sort()) {
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
+    }
+  }
   const row = (await client.query('SELECT * FROM auction_consignments WHERE id=$1 FOR UPDATE', [id])).rows[0];
   if (!row) throw new GameError('lot', "That lot isn't on the block.");
   if (row.status !== 'live' || new Date(row.closes_at) <= new Date()) throw new GameError('closed', 'That lot already closed.');
+  if (row.bidder && row.bidder !== ch.account_id && row.bidder !== preBidder) {
+    throw new GameError('contention', 'Another bid just landed on that lot — try again.');
+  }
   if (row.seller_account === ch.account_id) throw new GameError('own', "You can't bid on your own consignment.");
   if (row.gear_id) {
     const hasGear = (await client.query('SELECT 1 FROM account_gear WHERE account_id=$1 AND gear_id=$2', [ch.account_id, row.gear_id])).rows[0];
@@ -292,8 +319,13 @@ export async function sweepConsignments(pool: DbPool) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const preRow = (await client.query("SELECT seller_account, bidder FROM auction_consignments WHERE id=$1 AND status='live'", [id])).rows[0];
+      if (!preRow) { await client.query('ROLLBACK'); continue; }
+      for (const acctId of [...new Set([preRow.seller_account, preRow.bidder].filter(Boolean).map(String))].sort()) {
+        await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
+      }
       const row = (await client.query("SELECT * FROM auction_consignments WHERE id=$1 AND status='live' FOR UPDATE", [id])).rows[0];
-      if (!row) { await client.query('ROLLBACK'); continue; }
+      if (!row || row.bidder !== preRow.bidder || row.seller_account !== preRow.seller_account) { await client.query('ROLLBACK'); continue; }
       const bid = Number(row.current_bid);
       const met = row.bidder && bid >= Number(row.reserve);
       if (met) {
@@ -356,7 +388,7 @@ export async function sweepConsignments(pool: DbPool) {
         unsold++;
       }
       await client.query('COMMIT');
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepConsignments]', id, e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepConsignments]', id, e?.message || e); }
     finally { client.release(); }
   }
   return { sold, unsold, burned };

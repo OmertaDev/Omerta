@@ -288,7 +288,8 @@ export async function joinBreak(ch: CharacterRecord, breakId: DomainValue, clien
           AND (hosp_until IS NULL OR hosp_until < now())
           AND id NOT IN (SELECT m.character_id FROM pen_break_members m
                            JOIN pen_breaks b ON b.id = m.break_id WHERE b.status='planning')
-        ORDER BY id LIMIT 1`,
+        ORDER BY id LIMIT 1
+        FOR UPDATE SKIP LOCKED`,
     )).rows[0];
     if (!npcInmate) throw new GameError('no_hand', 'No jailed cellmate on the tier is free to run right now.');
     await client.query('INSERT INTO pen_break_members (break_id, character_id) VALUES ($1,$2)', [breakId, npcInmate.id]);

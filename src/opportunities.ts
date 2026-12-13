@@ -97,22 +97,25 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
         note: `WTB ${l.wanted}× ${l.good} @ $${l.unitPrice} at ${l.district} (fill from trunk)`,
       });
     } else if (l.kind === 'car') {
-      const nextBid = l.bid ? Math.ceil(l.bid * 1.05) : l.price;
+      const basePrice = Number(l.minBid ?? l.price ?? 0);
+      const nextBid = l.bid ? Math.ceil(Number(l.bid) * 1.05) : basePrice;
+      const carName = l.car?.name || l.car?.model || l.carId || 'car';
       opportunities.push({
         type: 'car_auction', reward: null, risk: 'none',
         action: 'bid', listingId: publicView ? null : l.id,
-        carName: l.car?.name || l.carId || 'car',
+        carName,
         minBid: nextBid, buyNow: l.buyNow || null, expiresAt: l.expiresAt,
         endpoint: publicView ? 'POST /v1/market/:id/bid' : `POST /v1/market/${l.id}/bid`,
-        note: `Car auction: ${l.car?.name || 'vehicle'} — next bid $${nextBid}${l.buyNow ? ` (buy-now $${l.buyNow})` : ''}`,
+        note: `Car auction: ${l.car?.name || l.car?.model || 'vehicle'} — next bid $${nextBid}${l.buyNow ? ` (buy-now $${l.buyNow})` : ''}`,
       });
     } else if (l.kind === 'good') {
+      const unitPrice = Number(l.unitPrice ?? l.price ?? 0);
       opportunities.push({
         type: 'good_lot', reward: null, risk: 'none',
         action: 'buy', listingId: publicView ? null : l.id,
-        good: l.good, qty: l.qty, unitPrice: l.price, district: l.district, expiresAt: l.expiresAt,
+        good: l.good, qty: l.qty, unitPrice, district: l.district, expiresAt: l.expiresAt,
         endpoint: publicView ? 'POST /v1/market/:id/buy' : `POST /v1/market/${l.id}/buy`,
-        note: `For sale: ${l.qty}× ${l.good} @ $${l.price}/u at ${l.district}`,
+        note: `For sale: ${l.qty}× ${l.good} @ $${unitPrice}/u at ${l.district}`,
       });
     }
   }

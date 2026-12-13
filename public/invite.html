@@ -64,16 +64,18 @@
     const message = (text, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
     const request = async (path, body, token) => {
       const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body || {}) });
-      const result = await response.json();
+      const text = await response.text();
+      let result = {};
+      try { result = text ? JSON.parse(text) : {}; } catch {}
       if (!response.ok) throw new Error(response.status === 429 ? 'Too many attempts. Wait a moment, then try again.' : result.message || 'We could not verify your access. Check your details and try again.');
       return result;
     };
     function pending() { try { return JSON.parse(sessionStorage.getItem(pendingKey)); } catch { return null; } }
     function secret() { return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
     async function enter(token) {
-      // Store the bearer before retiring the recovery credential or navigating anywhere.
-      localStorage.setItem('omerta_token', token);
+      // Verify the bearer before overwriting any stored token, then save it before retiring recovery.
       await request('/v1/access/session', {}, token);
+      localStorage.setItem('omerta_token', token);
       await request('/v1/auth/guest/bootstrap/ack', {}, token).catch(() => {});
       sessionStorage.removeItem(pendingKey);
       location.reload();
@@ -111,14 +113,20 @@
       catch (error) { message(error.message, true); button.disabled = false; }
     };
     document.querySelector('#token-form').onsubmit = async (event) => {
-      event.preventDefault(); message('Checking your account…');
+      event.preventDefault();
+      const button = event.currentTarget.querySelector('button[type="submit"]');
+      if (button) button.disabled = true;
+      message('Checking your account…');
       try {
         let token = document.querySelector('#account-token').value.trim();
         const provider = document.querySelector('#token-kind').value;
         if (provider !== 'omerta') token = (await request('/v1/auth/' + provider, { token })).token;
         await enter(token);
+      } catch (error) {
+        message(error.message, true);
+      } finally {
+        if (button) button.disabled = false;
       }
-      catch (error) { message(error.message, true); }
     };
     (async () => {
       try {

@@ -56,7 +56,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'bond.dailyCap', contract: 'OmertaBond', env: 'OMERTA_BOND_ADDRESS',
     label: 'Daily mint cap', ...omr,
-    read: 'dailyCapOMR', write: { fn: 'setDailyCap', args: ['cap'] },
+    read: 'dailyCapOMR', write: { fn: 'setDailyCap', args: ['cap'], types: ['uint256'] },
     wall: '0 means UNLIMITED — a deploy that leaves this at 0 has no wall at all.',
     why: 'WALL 1. With no tranche, this is the entire blast radius of a leaked quote-signer key, and '
       + 'therefore the most load-bearing number in the system. Size it against POOL DEPTH, not supply '
@@ -65,7 +65,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'bond.maxRate', contract: 'OmertaBond', env: 'OMERTA_BOND_ADDRESS',
     label: 'Max OMR per ETH (post-discount)', ...omr,
-    read: 'maxOmrPerEth', write: { fn: 'setMaxRate', args: ['maxOmrPerEth'] },
+    read: 'maxOmrPerEth', write: { fn: 'setMaxRate', args: ['maxOmrPerEth'], types: ['uint256'] },
     wall: 'FAIL-CLOSED at 0 — zero refuses every bond rather than allowing any rate.',
     why: 'WALL 3, the absolute ceiling. It is checked INDEPENDENTLY of the oracle, which is what makes '
       + 'a price feed on a mint path safe: a manipulated oracle can only ever TIGHTEN the bound, never '
@@ -107,7 +107,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'genesis.price', contract: 'GenesisOracle', env: 'GENESIS_ORACLE_ADDRESS',
     label: 'Genesis price + window end', unit: 'OMR per ETH, unix seconds',
-    read: 'price', write: { fn: 'setPrice', args: ['price', 'validUntil'] },
+    read: 'price', write: { fn: 'setPrice', args: ['price', 'validUntil'], types: ['uint256', 'uint256'] },
     wall: 'validUntil must be in the future unless price is 0. price 0 = the window is CLOSED (the '
       + 'kill switch — zero is already the interface\'s "no usable reading").',
     why: 'The administered price the genesis bonding window runs on, before the pool its TWAP would '
@@ -119,7 +119,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'hook.sellTax', contract: 'OmertaHook', env: 'OMERTA_HOOK_ADDRESS',
     label: 'v4 pool sell tax (total / dev / treasury / community)', ...bps,
-    read: 'sellTaxBps', write: { fn: 'setSellTax', args: ['bps', 'devBps', 'rwaBps', 'communityBps'] },
+    read: 'sellTaxBps', write: { fn: 'setSellTax', args: ['bps', 'devBps', 'rwaBps', 'communityBps'], types: ['uint256', 'uint256', 'uint256', 'uint256'] },
     wall: 'Hard-capped at MAX_SELL_TAX_BPS (1000). The LP slice is the REMAINDER — do not pass it, or '
       + 'three independent divisions leave a wei owned by nobody.',
     why: 'The live tax on the canonical pool. There is deliberately NO pause on the hook, so '
@@ -135,7 +135,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'omr.sellTax', contract: 'OMR', env: 'OMR_ADDRESS',
     label: 'ERC-20 sell tax — THE BACKSTOP (total / dev / treasury / community)', ...bps,
-    read: 'sellTaxBps', write: { fn: 'setSellTax', args: ['bps', 'devBps', 'rwaBps', 'communityBps'] },
+    read: 'sellTaxBps', write: { fn: 'setSellTax', args: ['bps', 'devBps', 'rwaBps', 'communityBps'], types: ['uint256', 'uint256', 'uint256', 'uint256'] },
     wall: 'Hard-capped at MAX_SELL_TAX_BPS (1000) — the anti-rug wall. LP is the remainder.',
     why: 'ARMED AT ZERO on purpose. A hook tax is a property of ONE pool and anyone may open an '
       + 'unhooked one; this one is universal. The trigger to arm it is not "we lost some tax" — it is '
@@ -163,7 +163,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'fees.fees', contract: 'OmertaFees', env: 'OMERTA_FEES_ADDRESS',
     label: 'Mint fee + respawn fee', ...wei,
-    read: 'mintFee', write: { fn: 'setFees', args: ['mintFee', 'respawnFee'] },
+    read: 'mintFee', write: { fn: 'setFees', args: ['mintFee', 'respawnFee'], types: ['uint256', 'uint256'] },
     wall: 'Zero-fee floor: a fee of 0 is refused.',
     why: 'THE TRANCHE BOUNDARY IS THIS TRANSACTION. The mint price is a published five-wave schedule '
       + 'and each boundary is executed by hand — one setFees, plus the backend env. The panel shows '
@@ -177,7 +177,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'fees.reroll', contract: 'OmertaFees', env: 'OMERTA_FEES_ADDRESS',
     label: 'Re-roll fee', ...wei,
-    read: 'rerollFee', write: { fn: 'setRerollFee', args: ['rerollFee'] },
+    read: 'rerollFee', write: { fn: 'setRerollFee', args: ['rerollFee'], types: ['uint256'] },
     wall: 'Zero-fee floor.', why: 'Defaults to the mint fee. A paid build re-roll, infinitely repeatable.',
   },
 
@@ -185,7 +185,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'voucher.dailyCap', contract: 'VoucherClaim', env: 'VOUCHER_CLAIM_ADDRESS',
     label: 'Withdrawal daily cap', ...omr,
-    read: 'dailyCapOMR', write: { fn: 'setDailyCap', args: ['cap'] },
+    read: 'dailyCapOMR', write: { fn: 'setDailyCap', args: ['cap'], types: ['uint256'] },
     wall: 'Bounds a leaked signer on the WITHDRAWAL rail, the same way the bond cap bounds issuance.',
     why: 'The bridge transfers pre-funded OMR only — it mints nothing — so this caps how fast a '
       + 'compromised signer could drain the funded tranche, not how much can exist.',
@@ -193,7 +193,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'gear.cap', contract: 'GearVault', env: 'GEARVAULT_ADDRESS',
     label: 'Per-gearId lifetime supply cap', unit: 'gearId, count',
-    read: null, write: { fn: 'setGearCap', args: ['gearId', 'cap'] },
+    read: null, write: { fn: 'setGearCap', args: ['gearId', 'cap'], types: ['uint256', 'uint256'] },
     wall: 'FAIL-CLOSED at 0 — an unset cap mints nothing, even with a valid signature.',
     why: 'The authoritative supply bound lives on the durable ASSET, not the swappable bridge, so it '
       + 'survives a minter swap. Every new tokenId needs one set before it can be claimed.',
@@ -201,7 +201,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'staking.apy', contract: 'OMRStaking', env: 'OMR_STAKING_ADDRESS',
     label: 'Staking APY', ...bps,
-    read: 'apyBps', write: { fn: 'setApy', args: ['bps'] },
+    read: 'apyBps', write: { fn: 'setApy', args: ['bps'], types: ['uint256'] },
     wall: 'Hard-capped at MAX_APY_BPS.',
     why: 'Pays only from the funded pool — it cannot mint, so a high APY drains the pool faster '
       + 'rather than inflating supply.',
@@ -220,7 +220,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'alchemist.caps', contract: 'Alchemist', env: 'ALCHEMIST_ADDRESS',
     label: 'Mint caps (per block / per day)', unit: 'DNR',
-    read: null, write: { fn: 'setMintCaps', args: ['perBlock', 'perDay'] },
+    read: null, write: { fn: 'setMintCaps', args: ['perBlock', 'perDay'], types: ['uint256', 'uint256'] },
     wall: 'Flow caps bound worst-case issuance without gating who may borrow.',
     why: 'The atomicity defense: a per-block cap is what makes a flash-loan-scale borrow impossible '
       + 'without an allowlist that would also block honest contract users.',
@@ -239,7 +239,7 @@ export const CHAIN_PARAMS = [
   {
     key: 'transmuter.caps', contract: 'Transmuter', env: 'TRANSMUTER_ADDRESS',
     label: 'Redeem caps (per block / per day)', unit: 'DNR',
-    read: null, write: { fn: 'setRedeemCaps', args: ['perBlock', 'perDay'] },
+    read: null, write: { fn: 'setRedeemCaps', args: ['perBlock', 'perDay'], types: ['uint256', 'uint256'] },
     wall: 'Redemption has NO same-block guard and NO caller allowlist, deliberately.',
     why: 'Redemption arbitrage is what repairs the peg, and most of it is executed by contracts — an '
       + 'allowlist there would block the defense while claiming to be one. Flow caps bound a drain '
@@ -286,7 +286,28 @@ export async function readChainParams() {
   if (!rpc) return { configured: false, why: 'CHAIN_RPC_URL is unset — the chain layer is dormant, so there is nothing live to read. The walls, the mirrors and the calldata builder all still work.', rows };
 
   const { createPublicClient, http, isAddress } = await import('viem');
-  const client = createPublicClient({ transport: http(rpc) });
+  const rawTimeout = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
+  const timeout = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 15_000;
+  const client = createPublicClient({ transport: http(rpc, { timeout }) });
+  const expectedChainId = process.env.CHAIN_ID ? Number(process.env.CHAIN_ID) : null;
+  if (expectedChainId != null && Number.isFinite(expectedChainId)) {
+    try {
+      const actualChainId = Number(await client.getChainId());
+      if (actualChainId !== expectedChainId) {
+        return {
+          configured: false,
+          why: `CHAIN_RPC_URL returned chainId ${actualChainId}, expected CHAIN_ID ${expectedChainId}. Refusing to read live contract parameters from the wrong network.`,
+          rows,
+        };
+      }
+    } catch (e: DomainValue) {
+      return {
+        configured: false,
+        why: `Could not verify CHAIN_ID (${expectedChainId}) from CHAIN_RPC_URL: ${String(e?.shortMessage || e?.message || e).slice(0, 140)}`,
+        rows,
+      };
+    }
+  }
   await Promise.all(rows.map(async (r: DomainValue, i: DomainValue) => {
     const p = CHAIN_PARAMS[i];
     if (!p.read || !r.address || !isAddress(r.address)) return;
@@ -311,13 +332,7 @@ export async function buildParamTx(key: DomainValue, values: DomainValue) {
   if (!to || !isAddress(to)) throw new Error(`${p.env} is unset or not an address — deploy ${p.contract} first`);
 
   const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
-  const argTypes = p.write.args.map((name: DomainValue, i: number) => {
-    if (p.write.types?.[i]) return p.write.types[i];
-    const v = values?.[name];
-    if (typeof v === 'string' && v.startsWith('0x')) return 'address';
-    if (v === true || v === false || v === 'true' || v === 'false') return 'bool';
-    return 'uint256';
-  });
+  const argTypes = p.write.args.map((_name: DomainValue, i: number) => p.write.types?.[i] || 'uint256');
 
   // Shape the arguments the same way the setter declares them, so a missing field is a named error
   // rather than an encoded call with a silent zero in it.
@@ -334,10 +349,6 @@ export async function buildParamTx(key: DomainValue, values: DomainValue) {
       if (raw === true || raw === 'true') return true;
       if (raw === false || raw === 'false') return false;
       throw new Error(`${name} must be true or false`);
-    }
-    if (typeof raw === 'string' && raw.startsWith('0x')) {
-      if (!isAddress(raw)) throw new Error(`${name} is not a valid address`);
-      return raw;
     }
     let n: DomainValue;
     try { n = BigInt(String(raw)); } catch { throw new Error(`${name} must be a whole number (base units, no decimals)`); }

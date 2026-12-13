@@ -54,19 +54,27 @@ export function validateBondQuote(quote, pin, buyer, principalEth) {
 
 const receiptKey = (pin,buyer) => 'omerta.inventory-bonds.4663.'+pin.address.toLowerCase()+'.'+buyer.toLowerCase();
 export function savedBondIds(storage, pin, buyer) {
-  const ids = JSON.parse(storage.getItem(receiptKey(pin,buyer)) || '[]');
+  let ids;
+  try {
+    ids = JSON.parse(storage.getItem(receiptKey(pin,buyer)) || '[]');
+  } catch {
+    throw Error('Unable to read saved bond IDs.');
+  }
   if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && HASH.test(id))) throw Error('Unable to read saved bond IDs.');
   return ids;
 }
 
 export async function submitPurchase(provider, pin, quote, tx, buyer, storage) {
-  const intent = quote.intent;
+  const intent = quote?.intent;
+  if (!intent || typeof intent !== 'object') throw Error('Wallet or purchase terms changed. Request a fresh quote.');
   validateBondQuote(quote,pin,buyer,intent.principalEth);
   const principalWei = parsePrincipalWei(intent.principalEth);
   if (principalWei === null) throw Error('Invalid principal amount.');
   const value = '0x' + principalWei.toString(16);
   const data = '0x811fcacc'+word(intent.epoch, MAX_UINT64)+word(intent.minimumOmr, MAX_UINT256)+word(intent.deadline, MAX_UINT64)+intent.nonce.slice(2);
-  if (Object.keys(intent).some(key => tx.intent?.[key] !== intent[key])
+  if (!tx || !tx.intent || typeof tx.intent !== 'object'
+    || Object.keys(tx.intent).length !== Object.keys(intent).length
+    || Object.keys(intent).some(key => !Object.hasOwn(tx.intent, key) || tx.intent[key] !== intent[key])
     || !same(tx.noteId,quote.noteId) || tx.value !== value || !same(data,tx.data))
     throw Error('The prepared payment differs from the displayed quote.');
   await verifyWallet(provider,pin,buyer);
@@ -76,7 +84,7 @@ export async function submitPurchase(provider, pin, quote, tx, buyer, storage) {
     || BigInt('0x'+result.slice(66)) < BigInt(intent.minimumOmr)) throw Error('The wallet could not verify this purchase.');
   // Save before sending. A closed tab or lost wallet response must not lose the note ID.
   const ids = savedBondIds(storage,pin,buyer);
-  if (!ids.includes(quote.noteId)) storage.setItem(receiptKey(pin,buyer), JSON.stringify([...ids,quote.noteId]));
+  if (!ids.some(id => same(id, quote.noteId))) storage.setItem(receiptKey(pin,buyer), JSON.stringify([...ids,quote.noteId]));
   await verifyWallet(provider,pin,buyer);
   if (Date.now() >= intent.deadline*1000) throw Error('The quote expired. Request a new one.');
   return provider.request({method:'eth_sendTransaction',params:[{...call,chainId:NETWORK}]});

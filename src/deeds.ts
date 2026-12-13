@@ -126,7 +126,7 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
   const now = Date.now();
   const benefitLevel = levelOf(Number(ch.respect)) >= DEED_BENEFITS_MIN_LEVEL;
   const eligibleAt = benefitLevel ? await deedBenefitEligibilityAt(client, ch, now) : null;
-  const eligibleOwed = (row: DomainValue) => eligibleAt
+  const eligibleOwed = (row: DomainValue) => (eligibleAt && row?.corner_at)
     ? deedCornerOwed({ corner_at: new Date(Math.max(+eligibleAt, new Date(row.corner_at).getTime())) }, now) : 0;
   const iControl = deed && deedController(deed, now) === ch.account_id;
   const seized = deed && deed.controller_account && deed.control_until && new Date(deed.control_until).getTime() > now
@@ -255,6 +255,7 @@ export async function collectCorner(ch: CharacterRecord, client: PoolClientLike,
   let total = 0; const collected: DomainValue[] = [];
   for (const d of rows) {
     if (deedController(d, now) !== ch.account_id) continue; // my own deed a rival currently holds → skip
+    if (!d.corner_at) continue;
     const owed = deedCornerOwed({ corner_at: new Date(Math.max(+eligibleAt, new Date(d.corner_at).getTime())) }, now);
     if (owed <= 0) continue;
     ch.cash = Number(ch.cash) + owed;
@@ -286,7 +287,7 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
   if (levelOf(Number(ch.respect)) < minimumLevel)
     throw new GameError('rookie', `Muscling a corner takes level ${minimumLevel}.`);
   if (Number(ch.energy) < DEEDS.SHAKEDOWN_ENERGY) throw new GameError('energy', `Need ${DEEDS.SHAKEDOWN_ENERGY} energy for that.`);
-  const target = (await client.query('SELECT account_id FROM characters WHERE id=$1', [targetCharacterId])).rows[0];
+  const target = (await client.query('SELECT account_id FROM characters WHERE id=$1 AND alive', [targetCharacterId])).rows[0];
   if (!target) throw new GameError('gone', 'No such mark.');
   const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [target.account_id])).rows[0];
   if (!deed) throw new GameError('no_deed', "They don't hold a street.");
@@ -301,9 +302,10 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
   const cornerCool = coolLeft(new Date(deed.shakedown_at).getTime() + DEEDS.SHAKEDOWN_CD_MS, now);
   if (cornerCool)
     throw new GameError('cooldown', `That corner just changed hands — let the dust settle for ${coolWait(cornerCool)}.`, { cooldownSeconds: cornerCool });
-  const defender = (await client.query(
-    'SELECT muscle, cunning FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [controller])).rows[0]
-    || { muscle: 10, cunning: 10 };
+  const defenderRow = (await client.query(
+    'SELECT id, muscle, cunning FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [controller])).rows[0];
+  const defender = defenderRow || { muscle: 10, cunning: 10 };
+  const notifyTargetId = deed.account_id === ch.account_id ? defenderRow?.id : targetCharacterId;
   const atk = effStat(Number(ch.muscle), 'muscle', h.owned.assets, h.owned.gear)
     + effStat(Number(ch.cunning), 'cunning', h.owned.assets, h.owned.gear) * 0.5 + Math.random() * 25;
   const def = Number(defender.muscle) + Number(defender.cunning) * 0.5 + Math.random() * 25;
@@ -316,14 +318,14 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
   await h.rngLog(client, ch.id, `deed_shakedown:${deed.account_id}`, Math.round(atk * 100) / 100, win ? 'win' : 'loss');
   await client.query('UPDATE street_deeds SET shakedown_at=now() WHERE account_id=$1', [deed.account_id]);
   if (!win) {
-    await h.notify(client, targetCharacterId, 'corner_defended', { from: ch.name, street: deed.name });
+    if (notifyTargetId) await h.notify(client, notifyTargetId, 'corner_defended', { from: ch.name, street: deed.name });
     return { ok: true, won: false, street: deed.name };
   }
   const reclaim = deed.account_id === ch.account_id;
   await client.query(
     'UPDATE street_deeds SET controller_account=$2, control_until=$3, corner_at=now() WHERE account_id=$1',
     [deed.account_id, reclaim ? null : ch.account_id, reclaim ? null : new Date(now + DEEDS.CONTROL_MS)]);
-  await h.notify(client, targetCharacterId, 'corner_seized', { from: ch.name, street: deed.name });
+  if (notifyTargetId) await h.notify(client, notifyTargetId, 'corner_seized', { from: ch.name, street: deed.name });
   await h.track(client, ch.account_id, 'deed_shakedown', { street: deed.name, reclaim });
   return { ok: true, won: true, street: deed.name, reclaim,
     controlHours: reclaim ? null : DEEDS.CONTROL_MS / 3600000 };

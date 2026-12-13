@@ -145,6 +145,11 @@ export async function allocateEpoch(pool: DbPool, { endDay = dayOf() - 1, days =
     return { epochId, startDay, endDay, holders: out.length, totalWeight: total };
   } catch (e: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') {
+      const committed = (await pool.query(
+        'SELECT id FROM broker_epochs WHERE start_day=$1 AND end_day=$2', [startDay, endDay])).rows[0];
+      if (committed) return { epochId: committed.id, already: true };
+    }
     throw e;
   } finally {
     client.release();

@@ -1,29 +1,69 @@
 // "The city sleeps" — graceful end-of-session recap when energy & nerve are spent (Track B6).
 (() => {
   const STORE_KEY = 'omerta_session_recap_v1';
-  const load = () => {
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+  const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+  const emptyRecap = (scope = '') => ({ scope, cash: 0, rep: 0, crates: 0, actions: 0, dismissedAt: 0 });
+  const keyFor = (scope) => (scope ? `${STORE_KEY}:${scope}` : STORE_KEY);
+  const load = (scope = '') => {
     try {
-      const raw = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
-      if (raw && typeof raw === 'object') return raw;
+      const raw = JSON.parse(sessionStorage.getItem(keyFor(scope)) || 'null');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return {
+          scope,
+          cash: num(raw.cash),
+          rep: num(raw.rep),
+          crates: num(raw.crates),
+          actions: Math.floor(num(raw.actions)),
+          dismissedAt: num(raw.dismissedAt),
+        };
+      }
     } catch { /* ignore */ }
-    return { cash: 0, rep: 0, crates: 0, actions: 0, dismissedAt: 0 };
+    return emptyRecap(scope);
   };
   const save = (st) => {
-    try { sessionStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch { /* ignore */ }
+    try { sessionStorage.setItem(keyFor(st.scope), JSON.stringify(st)); } catch { /* ignore */ }
+  };
+  const scopeOf = (st) => {
+    const me = st?.me;
+    const acctId = st?.account?.id ?? st?.accountId ?? me?.accountId ?? me?.account_id ?? '';
+    const charId = me?.id ?? '';
+    return (acctId || charId) ? `${acctId}:${charId}` : '';
   };
   function create({ getState, navigate }) {
-    let recap = load();
+    let recap = emptyRecap('');
     let cardEl = null;
+
+    function syncScope() {
+      const st = typeof getState === 'function' ? getState() : {};
+      const scope = scopeOf(st);
+      if (scope && recap.scope !== scope) {
+        if (!recap.scope && recap.actions > 0) {
+          recap = { ...recap, scope };
+          save(recap);
+        } else {
+          recap = load(scope);
+          if (cardEl) { cardEl.remove(); cardEl = null; }
+        }
+      }
+      return st;
+    }
 
     function recordOutcome(body) {
       if (!body || typeof body !== 'object') return;
-      const take = Number(body.take || body.pay || body.cash || 0);
-      const rep = Number(body.rep || 0);
-      const crates = Number(body.crates || 0);
+      syncScope();
+      const take = num(body.take || body.pay || body.cash || 0);
+      const rep = num(body.rep || 0);
+      const crates = num(body.crates || 0);
       if (take > 0 || rep > 0 || crates > 0) {
-        recap.cash += Math.max(0, take);
-        recap.rep += Math.max(0, rep);
-        recap.crates += Math.max(0, crates);
+        recap.cash += take;
+        recap.rep += rep;
+        recap.crates += crates;
         recap.actions += 1;
         save(recap);
       }
@@ -41,7 +81,7 @@
     }
 
     function maybeRender() {
-      const st = typeof getState === 'function' ? getState() : {};
+      const st = syncScope();
       const me = st?.me;
       if (!me) return;
       const energy = Number(me.energy ?? 100);
@@ -66,10 +106,10 @@
         <span class="t">🌙 The City Sleeps</span>
         <button type="button" class="act" data-sleeps-close>Dismiss</button>
       </div>
-      <div class="d" style="margin-top:6px">This run: <b>$${Math.floor(recap.cash).toLocaleString('en-US')}</b> · <b>+${Math.floor(recap.rep)}</b> respect${recap.crates ? ` · <b>${recap.crates}</b> crates` : ''} (${recap.actions} ops).</div>
+      <div class="d" style="margin-top:6px">This run: <b>$${Math.floor(num(recap.cash)).toLocaleString('en-US')}</b> · <b>+${Math.floor(num(recap.rep))}</b> respect${num(recap.crates) ? ` · <b>${esc(Math.floor(num(recap.crates)))}</b> crates` : ''} (${esc(Math.floor(num(recap.actions)))} ops).</div>
       <div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="d">Next up: ${next.label}</span>
-        <button type="button" class="act prime" data-sleeps-go="${next.tab}">Open ${next.tab}</button>
+        <span class="d">Next up: ${esc(next.label)}</span>
+        <button type="button" class="act prime" data-sleeps-go="${esc(next.tab)}">Open ${esc(next.tab)}</button>
       </div>`;
       const closeBtn = cardEl.querySelector('[data-sleeps-close]');
       if (closeBtn) closeBtn.onclick = () => { recap.dismissedAt = Date.now(); save(recap); cardEl?.remove(); cardEl = null; };

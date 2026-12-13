@@ -113,12 +113,19 @@ export async function boostCar(ch: CharacterRecord, client: PoolClientLike, h: A
 
 function findCar(h: ActionContext, carId: DomainValue) {
   const car = h.owned.cars.find((c: DomainValue) => c.id === carId);
-  if (!car) throw new GameError('no_car', 'No such car in the garage.');
+  if (!car || car.minted_onchain) throw new GameError('no_car', 'No such car in the garage.');
   if (car.listed) throw new GameError('listed', "It's on the block — cancel the listing first.");
   if (car.pledged) throw new GameError('pledged', "It's pledged as loan collateral — square the debt first.");
+  if (car.race_limit != null || car.pink_slip) {
+    throw new GameError('race_reserved', "It's reserved on the race board — withdraw it first.");
+  }
   return car;
 }
-async function removeCar(client: PoolClientLike, h: ActionContext, carId: DomainValue) {
+async function removeCar(client: PoolClientLike, ch: CharacterRecord, h: ActionContext, carId: DomainValue) {
+  if (ch.getaway_car_id && String(ch.getaway_car_id) === String(carId)) {
+    ch.getaway_car_id = null;
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+  }
   await client.query('DELETE FROM cars WHERE id=$1', [carId]);
   h.owned.cars = h.owned.cars.filter((c: DomainValue) => c.id !== carId);
 }
@@ -209,7 +216,7 @@ export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: P
   const keep = yieldRounds - tithe;
   ch.ammo = Number(ch.ammo || 0) + keep;
   const melted = car.run_id ? runOf(car.run_id) : null;
-  await removeCar(client, h, carId);
+  await removeCar(client, ch, h, carId);
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: keep, reason: 'melt' });
   if (tithe > 0) {
     const titheValue = tithe * CONSTANTS.TITHE_ROUND_VALUE;
@@ -255,7 +262,7 @@ export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: 
     fenceMult: cityEventOf(dayOf()).fenceMult || 1,
   }).fence;
   ch.cash = Number(ch.cash) + net;
-  await removeCar(client, h, carId);
+  await removeCar(client, ch, h, carId);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: 'fence' });
   await takeHouse(client, tax);
   return { ok: true, gross, net };
@@ -410,12 +417,12 @@ export function itemEffectPreview(ch: CharacterRecord, itemId: DomainValue, owne
   if ((owned.items[itemId] || 0) <= 0) throw new GameError('none', "You don't have that.");
   const lvl = levelOf(Number(ch.respect));
   const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy'));
-  const maxNerve = nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve'));
+  const maxNerve = nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve')) + (owned?.curator100?.has?.('crimes') ? 2 : 0);
   const fx = c.fx || {};
   const next: DomainValue = { health: ch.health, energy: ch.energy, nerve: ch.nerve, heat: ch.heat, jail_until: ch.jail_until };
   if (fx.hp) next.health = Math.min(100, Number(ch.health) + fx.hp);
-  if (fx.en) next.energy = Math.min(maxEnergy, Number(ch.energy) + fx.en);
-  if (fx.nv) next.nerve = Math.min(maxNerve, Number(ch.nerve) + fx.nv);
+  if (fx.en) next.energy = Math.max(Number(ch.energy), Math.min(maxEnergy, Number(ch.energy) + fx.en));
+  if (fx.nv) next.nerve = Math.max(Number(ch.nerve), Math.min(maxNerve, Number(ch.nerve) + fx.nv));
   if (fx.cool) next.heat = Math.max(0, Number(ch.heat || 0) - fx.cool);
   if (fx.jail0) next.jail_until = null;
   return { item: itemId, name: c.name, effect: c.effect, held: Number(owned.items[itemId]), next,
@@ -454,7 +461,8 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   const minLvl = goodMinLevelOf(goodId);
   if (levelOf(Number(ch.respect)) < minLvl)
     throw new GameError('level', `Need level ${minLvl} to source ${g.name}.`);
-  const n = Math.max(1, Math.floor(Number(qty) || 0));
+  const n = Number(qty);
+  if (!Number.isSafeInteger(n) || n <= 0) throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
   const cap = trunkCap(h);
   if (cargoCount(h.owned.cargo) + n > cap) throw new GameError('cargo', `The trunk holds ${cap} units. Better Wheels carry more.`);
   const block = priceBlock();
@@ -476,8 +484,10 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
 export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
   const g = GOODS.find((x: DomainValue) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
+  const req = Number(qty);
+  if (!Number.isSafeInteger(req) || req <= 0) throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
   const have = h.owned.cargo[goodId] || 0;
-  const n = Math.min(Math.max(1, Math.floor(Number(qty) || 0)), have);
+  const n = Math.min(req, have);
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
   const block = priceBlock();
   const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block);
@@ -637,7 +647,7 @@ export async function lockStake(ch: CharacterRecord, tierId: DomainValue, client
 }
 export async function unstake(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const staked = Number(h.acct.staked), rewards = Number(h.acct.rewards);
-  if (staked <= 0 && rewards <= 0) throw new GameError('none', 'Nothing staked.');
+  if (staked <= 0) throw new GameError('none', 'Nothing staked.');
   if (staked > 0 && stakeLockActive(h.acct)) {
     const left = Math.ceil((new Date(h.acct.stake_lock_until).getTime() - Date.now()) / 1000);
     const w = left >= 86400 ? `${Math.ceil(left / 86400)}d` : `${Math.ceil(left / 3600)}h`;

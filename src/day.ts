@@ -36,7 +36,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     [ch.id],
   );
   const qBiz = () => client.query(
-    'SELECT kind, tier, spec, scrutiny, scrutiny_at, last_collect_at, torched_until, launder_at, upkeep_at FROM businesses WHERE character_id=$1',
+    'SELECT kind, tier, spec, scrutiny, scrutiny_at, last_collect_at, torched_until, launder_at, upkeep_at, stocked_from_at FROM businesses WHERE character_id=$1',
     [ch.id],
   );
   const qBatches = () => client.query(

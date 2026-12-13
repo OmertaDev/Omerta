@@ -37,15 +37,19 @@ function observation(target: DomainValue, location = true) {
 }
 
 async function saveIntel(q: Queryable, ownerAccount: DomainValue, targetId: DomainValue, facts: DomainValue, source: DomainValue, sourceName: DomainValue, observedAt: DomainValue) {
-  const conflict = facts.loc === undefined ? 'DO NOTHING' : `DO UPDATE
-       SET facts=EXCLUDED.facts, source=EXCLUDED.source, source_name=EXCLUDED.source_name,
-           observed_at=EXCLUDED.observed_at, learned_at=EXCLUDED.learned_at
-       WHERE player_intel.observed_at < EXCLUDED.observed_at`;
+  const existing = await readPlayerIntel(q, ownerAccount, targetId);
+  const mergedFacts = facts.fronts === undefined && Array.isArray(existing?.fronts)
+    ? { ...facts, fronts: existing.fronts }
+    : facts;
+  const locGuard = facts.loc === undefined ? " AND player_intel.facts->>'loc' IS NULL" : '';
   await q.query(
     `INSERT INTO player_intel (owner_account, target_character, facts, source, source_name, observed_at, learned_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (owner_account, target_character) ${conflict}`,
-    [ownerAccount, targetId, JSON.stringify(facts), source, sourceName || null, observedAt, new Date()]);
+     ON CONFLICT (owner_account, target_character) DO UPDATE
+       SET facts=EXCLUDED.facts, source=EXCLUDED.source, source_name=EXCLUDED.source_name,
+           observed_at=EXCLUDED.observed_at, learned_at=EXCLUDED.learned_at
+       WHERE player_intel.observed_at < EXCLUDED.observed_at${locGuard}`,
+    [ownerAccount, targetId, JSON.stringify(mergedFacts), source, sourceName || null, observedAt, new Date()]);
   return readPlayerIntel(q, ownerAccount, targetId);
 }
 

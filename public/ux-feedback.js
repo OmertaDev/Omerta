@@ -13,7 +13,7 @@
       haptics: saved.haptics !== false, celebration: ['full', 'brief', 'quiet'].includes(saved.celebration) ? saved.celebration : 'full' };
   };
   function summarize(before, after, result) {
-    if (!before || !after || result?.code >= 400) return { verified: false, changes: [], trades: [], milestones: [] };
+    if (!before || !after || !(result?.code >= 200 && result?.code < 400)) return { verified: false, changes: [], trades: [], milestones: [] };
     // A new generation is a different character, not a payday or a negative XP award.
     if (before.id && after.id && before.id !== after.id) return { verified: true, changedCharacter: true, changes: [], trades: [], milestones: [] };
     const changes = ['cash', 'bank', 'omr', 'respect', 'nerve', 'energy', 'health', 'heat'].flatMap(key => {

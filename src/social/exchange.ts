@@ -6,6 +6,7 @@ import { takeHouse, uid } from './shared.ts';
 
 // ═══════════════════ THE EXCHANGE (§5.4 — escrowed order book) ═══════════════════
 const KIND_OK = ['cb', 'ammo', 'item'];
+const PG_INT4_MAX = 2147483647;
 
 const lotName = (kind: DomainValue, itemId: DomainValue) => kind === 'ammo' ? 'rounds'
   : kind === 'cb' ? 'crates'
@@ -14,9 +15,11 @@ const lotName = (kind: DomainValue, itemId: DomainValue) => kind === 'ammo' ? 'r
 export async function listItem(ch: CharacterRecord, kind: DomainValue, itemId: DomainValue, qty: DomainValue, unitPrice: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!KIND_OK.includes(kind)) throw new GameError('bad_kind', 'Sellable: cb, ammo, item. Product moves on the street, not the board.');
   const n = Math.floor(Number(qty));
-  if (!Number.isFinite(n) || n < 1) throw new GameError('qty', 'Say how many you are selling.');
+  if (!Number.isSafeInteger(n) || n < 1) throw new GameError('qty', 'Say how many you are selling.');
   const price = Math.floor(Number(unitPrice));
-  if (!Number.isFinite(price) || price < 1) throw new GameError('price', 'Name a price — at least $1 a unit.');
+  if (!Number.isSafeInteger(price) || price < 1 || price > PG_INT4_MAX || !Number.isSafeInteger(price * n)) {
+    throw new GameError('price', 'Name a price — at least $1 a unit.');
+  }
   if (kind === 'item' && !CONSUMABLES.find((c: DomainValue) => c.id === itemId)) throw new GameError('bad_item', 'No such item.');
   const have = kind === 'cb' ? Number(ch.cb) : kind === 'ammo' ? Number(ch.ammo) : (h.owned.items[itemId] || 0);
   if (have < n) throw new GameError('short', "You can't sell what you don't have.");

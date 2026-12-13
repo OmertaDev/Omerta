@@ -171,14 +171,14 @@ const sameProtectedGroup = (ctx: DomainValue, row: DomainValue) => {
     || (ctx.owned.crewId && targetCrew(row) === ctx.owned.crewId));
 };
 const reachableJumpTarget = (ctx: DomainValue, row: DomainValue) => !!targetId(row)
-  && !activeAt(row, 'jail_until', 'jailUntil', 'hosp_until', 'hospUntil', 'witpro_until', 'witproUntil',
+  && !activeAt(row, 'jail_until', 'jailUntil', 'hosp_until', 'hospUntil', 'safe_until', 'safeUntil', 'witpro_until', 'witproUntil',
     'pen_safe_until', 'penSafeUntil', 'hole_until', 'holeUntil')
   && !sameProtectedGroup(ctx, row);
 const reachableContractTarget = (ctx: DomainValue, row: DomainValue) => !!targetId(row) && !sameProtectedGroup(ctx, row);
 const reachableDuelTarget = (ctx: DomainValue, row: DomainValue) => {
   const level = row.level != null ? num(row.level) : levelOf(num(row.respect));
   const limit = num(row.duelLimit ?? row.duel_limit);
-  return !!targetId(row) && !activeAt(row, 'jail_until', 'jailUntil', 'hosp_until', 'hospUntil')
+  return !!targetId(row) && !activeAt(row, 'jail_until', 'jailUntil', 'hosp_until', 'hospUntil', 'safe_until', 'safeUntil', 'witpro_until', 'witproUntil')
     && !(ctx.owned.gangId && targetGang(row) === ctx.owned.gangId)
     && level >= DUELS.MIN_LVL && limit >= DUELS.STAKE_MIN
     && num(row.cash) >= DUELS.STAKE_MIN;
@@ -218,7 +218,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
         return target ? op(`contract:${targetId(target)}`) : stop('social');
       }
       if (entry.systemId === 'dueling-ladder') {
-        if (jailed(ctx.ch) || hospitalized(ctx.ch) || nowActive(ctx.ch.duel_at)) return stop('status');
+        if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true }) || nowActive(ctx.ch.duel_at)) return stop('status');
         if (cash < DUELS.STAKE_MIN) return stop('resource');
         const target = targets.find((row: DomainValue) => reachableDuelTarget(ctx, row));
         return target ? op(`duel:${targetId(target)}`) : stop('social');
@@ -241,7 +241,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       return stop(available.blocker);
     }
     case 'clue': {
-      if (jailed(ctx.ch) || safeHoused(ctx.ch)) return stop('status');
+      if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true })) return stop('status');
       const scroll = ctx.live.clueBoard?.scroll || ctx.owned.work?.clue;
       return gate(!!scroll && num(ctx.ch.energy) >= CLUES.DIG_ENERGY, scroll?.interaction ? 'clue:answer' : 'clue:dig', scroll ? 'resource' : 'status');
     }
@@ -271,7 +271,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
         return target ? op(`world:raid:${target.id}`) : stop('status');
       }
       if (entry.systemId === 'blood-war') {
-        if (actorBlocked(ctx.ch, { safe: true, hospital: true }) || nowActive(ctx.ch.family_raid_at)) return stop('status');
+        if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true }) || nowActive(ctx.ch.family_raid_at)) return stop('status');
         if (num(ctx.ch.energy) < FAMILY_WAR.RAID_ENERGY || num(ctx.ch.ammo) < FAMILY_WAR.RAID_AMMO) return stop('resource');
         const target = (ctx.live.warBoard?.families || []).find((family: DomainValue) => family.canRaid
           && !family.heldBy?.mine && !family.pact?.active);
@@ -323,7 +323,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     case 'port': {
       const board = ctx.live.portBoard || {};
       const working = (ctx.live.collectionItems || []).filter((item: DomainValue) => item.kind === 'boat' && !item.minted_onchain);
-      const canSell = working.some((boat: DomainValue) => !boat.run_until);
+      const canSell = working.some((boat: DomainValue) => !boat.run_until && !boat.listed);
       if (canSell) return op('port:sell');
       const arrived = (board.fleet || []).some((boat: DomainValue) => boat.status === 'arrived');
       if (arrived && !actorBlocked(ctx.ch, { safe: true, hospital: true }) && board.atDocks) return op('port:collect');
@@ -362,7 +362,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     case 'car': {
       if (jailed(ctx.ch) || hospitalized(ctx.ch) || nowActive(ctx.ch.race_at)) return stop('status');
       const tier = RACES.TIERS.filter((race: DomainValue) => race.minLvl <= ctx.level).sort((a: DomainValue, b: DomainValue) => a.fee - b.fee)[0];
-      return gate(!!tier && ctx.owned.cars.some((car: DomainValue) => !car.listed && !car.pledged) && cash >= num(tier.fee), 'race:npc');
+      return gate(!!tier && (ctx.owned.cars || []).some((car: DomainValue) => !car.listed && !car.pledged) && cash >= num(tier.fee), 'race:npc');
     }
     case 'stable': {
       const board = ctx.live.stableBoard || {};
@@ -626,7 +626,7 @@ async function scopedSocialContext(db: Queryable, ch: CharacterRecord, onlineAcc
   if (!charIds.length && !accountIds.length) return { socialTargets: [], joinableFamilyIds: [] };
 
   const characters = (await db.query(
-    `SELECT c.id, c.account_id, c.respect, c.cash, c.jail_until, c.hosp_until, c.witpro_until,
+    `SELECT c.id, c.account_id, c.respect, c.cash, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until,
             c.pen_safe_until, c.hole_until, c.duel_limit, c.wanted_until, ap.rat
        FROM characters c JOIN account_persistent ap ON ap.account_id=c.account_id
       WHERE c.alive AND NOT c.is_npc AND NOT ap.agent_flag
@@ -686,7 +686,7 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
     `SELECT 'car' AS kind, id, rarity, minted_onchain, listed, pledged,
             NULL::text AS kind_id, NULL::timestamptz AS run_until FROM cars WHERE character_id=$1
       UNION ALL
-      SELECT 'boat' AS kind, id, rarity, minted_onchain, false AS listed, false AS pledged,
+      SELECT 'boat' AS kind, id, rarity, minted_onchain, listed, false AS pledged,
             kind AS kind_id, run_until FROM boats WHERE character_id=$1`, [ch.id]);
   if (wants('landmark')) tasks.landmarks = () => db.query('SELECT district_id, amount FROM landmarks');
   if (wants('crew')) {

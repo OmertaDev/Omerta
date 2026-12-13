@@ -150,6 +150,7 @@ export async function loanExactAvailability(pool: DomainValue, ch: CharacterReco
   const canBuyPaper = !jailed(ch) && !safeHoused(ch) && !!(await pool.query(
     `SELECT 1 FROM loans l JOIN characters seller ON seller.id=l.lender_character AND seller.alive
       WHERE l.status='active' AND l.for_sale IS NOT NULL AND l.for_sale <= $2
+        AND (l.due_at IS NULL OR l.due_at > now())
         AND l.lender_character <> $1 AND l.borrower_character <> $1
       LIMIT 1`, [ch.id, Number(ch.cash || 0)])).rows[0];
   return { canTakeOffer, canBuyPaper };
@@ -177,7 +178,7 @@ export function loanAvailability(ch: CharacterRecord, acct: DomainValue = {}, ow
     && Number(house.available || 0) >= Number(house.min || LOAN.HOUSE_MIN);
   const canBuyPaper = !jailed(ch) && !safeHoused(ch)
     && (exact && Object.hasOwn(exact, 'canBuyPaper') ? !!exact.canBuyPaper
-      : (board.paper || []).some((paper: DomainValue) => !paper.mine && !paper.borrowerMe
+      : (board.paper || []).some((paper: DomainValue) => !paper.mine && !paper.borrowerMe && !paper.overdue
         && cash >= Number(paper.price || Infinity)));
   const canBorrow = canTakeHouse || canTakeOffer;
   const ready = canRepay || canLend || (!agent && (canBorrow || canBuyPaper));
@@ -614,6 +615,9 @@ export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: 
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to sell.');
   if (loan.lender_character !== ch.id) throw new GameError('not_yours', 'That’s not your book to sell.');
+  if (loan.due_at && new Date(loan.due_at).getTime() <= Date.now()) {
+    throw new GameError('overdue', 'Overdue paper cannot be sold on the secondary book.');
+  }
   await client.query('UPDATE loans SET for_sale=$2 WHERE id=$1', [loanId, price]);
   const borrower = (await client.query('SELECT name FROM characters WHERE id=$1', [loan.borrower_character])).rows[0];
   await h.track(client, ch.account_id, 'loan_paper_list', { price });
@@ -697,27 +701,36 @@ async function distributeWelsherPayment(
     'SELECT lender_id, amount FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 ORDER BY created_at ASC, lender_id ASC FOR UPDATE',
     [ch.id],
   )).rows;
+  const lenderIds = [...new Set([
+    ...rows.map((r: DomainValue) => String(r.lender_id)),
+    ...(ch.welsher_lender ? [String(ch.welsher_lender)] : []),
+  ].filter((id) => id && id !== 'HOUSE'))].sort();
+  const aliveLenders = new Set<string>(
+    lenderIds.length
+      ? (await client.query(
+        'SELECT id FROM characters WHERE id = ANY($1) AND alive ORDER BY id FOR UPDATE',
+        [lenderIds],
+      )).rows.map((r: DomainValue) => String(r.id))
+      : [],
+  );
   let remToPay = payTotal;
   let totalToLender = 0;
   let totalVig = 0;
   const paySingle = async (lenderId: string | null, amt: number, remainingAfter: number) => {
-    const lender = (lenderId && lenderId !== 'HOUSE')
-      ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [lenderId])).rows[0]
-      : null;
-    if (lender) {
+    if (lenderId && lenderId !== 'HOUSE' && aliveLenders.has(lenderId)) {
       const vig = Math.floor(amt * LOAN.VIG_BPS / 10000);
       const toLender = amt - vig;
       const paidLender = await client.query(
         'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
-        [lender.id, toLender],
+        [lenderId, toLender],
       );
       if (paidLender.rowCount) {
         totalToLender += toLender;
         totalVig += vig;
-        await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish', counterparty: lender.id });
-        await ledgerFn(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
+        await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish', counterparty: lenderId });
+        await ledgerFn(client, { characterId: lenderId, currency: 'cash', amount: toLender, reason: 'loan:garnish', counterparty: ch.id });
         await payVig(client, ledgerFn, vig);
-        if (notifyFn) await notifyFn(client, lender.id, 'loan_garnished', { from: ch.name, paid: toLender, remaining: remainingAfter });
+        if (notifyFn) await notifyFn(client, lenderId, 'loan_garnished', { from: ch.name, paid: toLender, remaining: remainingAfter });
         return;
       }
     }
@@ -836,7 +849,13 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
       if (pomr > 0) {
         const bAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.borrower_character])).rows[0];
         if (bAcct) {
-          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
+          if (h.acct && h.accountId === bAcct.account_id) {
+            h.acct.omr = Number(h.acct.omr) + pomr;
+          } else if (h.victimAcct && h.victimAcct.account_id === bAcct.account_id) {
+            h.victimAcct.omr = Number(h.victimAcct.omr) + pomr;
+          } else {
+            await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
+          }
           await h.ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: victimId });
         }
       }

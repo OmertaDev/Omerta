@@ -92,19 +92,23 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || '/';
+  const rawUrl = (event.notification.data && event.notification.data.url) || '/';
+  let targetUrl = new URL('/', self.location.origin).href;
+  try {
+    const parsed = new URL(String(rawUrl), self.location.origin);
+    if (parsed.origin === self.location.origin) targetUrl = parsed.href;
+  } catch {}
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
       for (const w of wins) {
         if ('focus' in w) {
-          const targetUrl = new URL(url, self.location.origin).href;
           const nav = typeof w.navigate === 'function' && w.url !== targetUrl
             ? w.navigate(targetUrl).catch(() => {})
             : Promise.resolve();
           return nav.then(() => w.focus());
         }
       }
-      if (self.clients.openWindow) return self.clients.openWindow(url);
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })
   );
 });

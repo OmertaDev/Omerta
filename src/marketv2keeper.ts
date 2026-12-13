@@ -80,7 +80,7 @@ export function validateMarketV2Manifest(input: DomainValue) {
   const ids = new Set<DomainValue>();
   for (const j of m.jobs) {
     exact(j, ['id', 'kind', 'target', 'intervalSeconds', 'tranche', 'bucket', 'currency', 'tokenId', 'campaignId', 'beneficiary', 'minimumAmount', 'epochId', 'deadlineSeconds']);
-    if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/.test(j.id) || ids.has(j.id) || !Object.hasOwn(kinds, j.kind)
+    if (typeof j.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/.test(j.id) || ids.has(j.id) || !Object.hasOwn(kinds, j.kind)
         || m.contracts[j.target]?.artifact !== kinds[j.kind][0]) throw fail('invalid_job');
     ids.add(j.id); integer(j.intervalSeconds, 60, 86400);
     if (['lp_collect', 'lp_claim', 'lp_finalize', 'lp_deploy', 'lp_recover', 'lp_regenerate'].includes(j.kind)) integer(j.tranche, 0, 6);

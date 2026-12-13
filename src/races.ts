@@ -273,6 +273,10 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   const winner = win ? ch : opponent, loser = win ? opponent : ch;
   const wonCar = win ? their : my, lostBy = loser; // the LOSER's raced car changes hands to the winner
   await client.query('UPDATE cars SET character_id=$2, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [wonCar.id, winner.id]);
+  if (String(loser.getaway_car_id || '') === String(wonCar.id)) {
+    loser.getaway_car_id = null;
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [loser.id]);
+  }
   await logCarCollect(client, winner.id, wonCar.id); // THE COLLECTION
   if (winner.id === ch.id) { const w = { ...wonCar, character_id: ch.id, race_limit: null, pink_slip: false, nos: 0 }; h.owned.cars.push(w); }
   else h.owned.cars = (h.owned.cars || []).filter((c: DomainValue) => c.id !== wonCar.id);

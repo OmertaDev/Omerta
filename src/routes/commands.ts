@@ -29,17 +29,24 @@ async function buildWorldBoard(pool: DbPool, accountId: DomainValue, readPlayer:
     ? await readPlayer(accountId)
     : await G.readCharacter(pool, accountId, async () => ({}));
   const character = sheet.character || sheet;
+  const gang = character.gang;
+  const family = gang && typeof gang === 'object'
+    ? { id: gang.id, name: gang.name, role: gang.role, relations: [] }
+    : gang
+      ? { id: character.gangId, name: gang, role: character.gangRole, relations: [] }
+      : null;
+  const crew = character.crew && typeof character.crew === 'object' ? character.crew : null;
   return {
     schemaVersion: 1,
     commandSchemaVersion: 1,
     asOf: Date.now(),
-    player: { character },
+    player: { id: String(accountId), character },
     commands: [],
     commandsTruncated: false,
     opportunities: [],
     waiting: [],
-    crew: character.crew || null,
-    family: character.gang ? { id: character.gangId, name: character.gang, role: character.gangRole, relations: [] } : null,
+    crew,
+    family,
     operations: { catalog: [], instances: [] },
     discovery: { instances: [] },
     knowledge: { claims: [] },

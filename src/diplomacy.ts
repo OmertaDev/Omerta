@@ -113,11 +113,15 @@ export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
-  if (!them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
   if (oathbroken(us)) throw new GameError('oathbreaker', 'Your family\'s word is mud right now — the mark has to fade first.');
   const existing = await relationBetween(client, us.id, them.id);
   if (active(existing)) throw new GameError('already', 'A treaty already stands between the families.');
-  if (existing && !existing.accepted && existing.proposed_by === us.id) throw new GameError('pending', 'Your offer is already on their table.');
+  if (existing && !existing.accepted) {
+    throw new GameError('pending', existing.proposed_by === us.id
+      ? 'Your offer is already on their table.'
+      : 'They already have an offer on your table — accept or break it first.');
+  }
   const up = await client.query(
     'UPDATE gang_relations SET kind=$3, proposed_by=$4, accepted=false, until=NULL, created_at=now() WHERE gang_a=$1 AND gang_b=$2',
     [id1, id2, 'pact', us.id]);
@@ -158,6 +162,7 @@ export async function breakPact(ch: CharacterRecord, targetGangId: DomainValue, 
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
+  if (!us) throw new GameError('no_gang', 'That family no longer exists.');
   const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
   if (!r) throw new GameError('no_pact', 'There\'s nothing between the families to break.');
   const sworn = active(r); // breaking a mere pending offer is free; breaking a SWORN pact is the oathbreak
@@ -319,13 +324,20 @@ const NPCDIP_LOCK_CLASS = 0x4e44;  // 'ND' — a session advisory lock so the NP
 
 export async function sweepNpcDiplomacy(pool: DbPool) {
   let lockConn: DomainValue = null;
-  if (process.env.DATABASE_URL) {
-    lockConn = await pool.connect();
-    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [NPCDIP_LOCK_CLASS, 0])).rows[0].ok;
-    if (!got) { lockConn.release(); return { signed: 0, allied: 0, skipped: 'locked' }; }
+  let locked = false;
+  try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      locked = Boolean((await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [NPCDIP_LOCK_CLASS, 0])).rows[0]?.ok);
+      if (!locked) return { signed: 0, allied: 0, skipped: 'locked' };
+    }
+    return await sweepNpcDiplomacyInner(pool);
+  } finally {
+    if (lockConn) {
+      if (locked) await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [NPCDIP_LOCK_CLASS, 0]).catch(() => {});
+      lockConn.release();
+    }
   }
-  try { return await sweepNpcDiplomacyInner(pool); }
-  finally { if (lockConn) { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [NPCDIP_LOCK_CLASS, 0]).catch(() => {}); lockConn.release(); } }
 }
 async function sweepNpcDiplomacyInner(pool: DbPool) {
   let signed = 0, allied = 0;
@@ -353,7 +365,7 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
         signed++;
       }
       await c.query('COMMIT');
-    } catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcDiplomacy sign]', e?.message || e); } finally { c.release(); }
+    } catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcDiplomacy sign]', e?.message || e); } finally { c.release(); }
   }
 
   const allies = await npcAlliesOf(pool);
@@ -362,20 +374,25 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
-      const rel = new Set((await c.query('SELECT gang_a, gang_b FROM gang_relations')).rows.map((x: DomainValue) => npcPairKey(x.gang_a, x.gang_b)));
+      const rel = new Set((await c.query('SELECT gang_a, gang_b FROM gang_relations WHERE until > now() OR NOT accepted')).rows.map((x: DomainValue) => npcPairKey(x.gang_a, x.gang_b)));
       const pool2 = shuffleD(npcRows.slice());
       let a: DomainValue = null, b: DomainValue = null;
       outer: for (let i = 0; i < pool2.length; i++) for (let j = i + 1; j < pool2.length; j++)
         if (!rel.has(npcPairKey(pool2[i].id, pool2[j].id))) { a = pool2[i]; b = pool2[j]; break outer; }
       if (a && b) {
         const [id1, id2] = [a.id, b.id].sort();
-        await c.query('INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by, accepted, until) VALUES ($1,$2,$3,$4,true,$5)',
-          [id1, id2, 'pact', a.id, new Date(Date.now() + DIPLOMACY.PACT_MS)]);
+        const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
+        const up = await c.query(
+          'UPDATE gang_relations SET kind=$3, proposed_by=$4, accepted=true, until=$5, created_at=now() WHERE gang_a=$1 AND gang_b=$2',
+          [id1, id2, 'pact', a.id, until]);
+        if (!up.rowCount) await c.query(
+          'INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by, accepted, until) VALUES ($1,$2,$3,$4,true,$5)',
+          [id1, id2, 'pact', a.id, until]);
         bus.emit('streets', { type: 'npc_alliance', a: a.name, b: b.name });
         allied++;
       }
       await c.query('COMMIT');
-    } catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcDiplomacy ally]', e?.message || e); } finally { c.release(); }
+    } catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcDiplomacy ally]', e?.message || e); } finally { c.release(); }
   }
   return { signed, allied };
 }

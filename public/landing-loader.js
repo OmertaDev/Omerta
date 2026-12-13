@@ -229,9 +229,9 @@ export function landingLoader() {
     }
 
     const line = $('#wire-line'), toggle = $('#wire-toggle');
-    let scene = Math.floor(Date.now() / 1000) % scenes.length, paused = false, fadeTimer = null;
+    let scene = scenes.length ? Math.floor(Date.now() / 1000) % scenes.length : 0, paused = false, fadeTimer = null;
     const advance = (instant = false) => {
-      if (!line) return;
+      if (!line || !scenes.length) return;
       const next = scenes[scene++ % scenes.length];
       if (instant || reduced.matches) { line.textContent = next; return; }
       line.classList.add('is-swapping');
@@ -241,10 +241,14 @@ export function landingLoader() {
     advance(true);
     cleanup.push(() => clearTimeout(fadeTimer));
     if (reduced.matches) {
-      toggle.textContent = 'next'; toggle.setAttribute('aria-label', 'Show next city scene'); listen(toggle, 'click', () => advance(true));
+      if (toggle) {
+        toggle.textContent = 'next'; toggle.setAttribute('aria-label', 'Show next city scene'); listen(toggle, 'click', () => advance(true));
+      }
     } else {
       const timer = setInterval(() => { if (!paused) advance(); }, 4400); cleanup.push(() => clearInterval(timer));
-      listen(toggle, 'click', () => { paused = !paused; toggle.textContent = paused ? 'resume' : 'pause'; toggle.setAttribute('aria-pressed', String(paused)); toggle.setAttribute('aria-label', paused ? 'Resume city scenes' : 'Pause city scenes'); });
+      if (toggle) {
+        listen(toggle, 'click', () => { paused = !paused; toggle.textContent = paused ? 'resume' : 'pause'; toggle.setAttribute('aria-pressed', String(paused)); toggle.setAttribute('aria-label', paused ? 'Resume city scenes' : 'Pause city scenes'); });
+      }
     }
     const hero = $('#screen-auth .hero'), motion = $('#hero-motion'); let video;
     const pause = () => { video?.pause(); if (motion) { motion.textContent = 'Animate scene'; motion.setAttribute('aria-pressed', 'false'); } };

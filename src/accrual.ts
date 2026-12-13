@@ -120,7 +120,7 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
     }
     ch.cash = Number(ch.cash) + proceeds;
     ch.trade_rep = Number(ch.trade_rep || 0) + proceeds;
-    ch.heat = Number(ch.heat) + heatAdd;
+    ch.heat = Math.min(100, Number(ch.heat) + heatAdd);
     ch._crewSale = { units: moved, proceeds };            // caller ledgers the faucet
   } else ch.crew_sale_credit_ms = 0;
 
@@ -138,7 +138,7 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
         s.qty = kept;
       }
       ch.jail_until = new Date(now.getTime() + (60 + Math.floor(Math.random() * 61)) * 1000); // 60–120 s
-      ch.heat = Math.max(0, Number(ch.heat) - 40);
+      ch.heat = Math.max(0, raidHeat - 40);
       ch._raid = { roll, pWindow, lost, keepPct: Math.round(keep * 100) };  // caller notifies + logs
     }
   }

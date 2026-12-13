@@ -134,7 +134,7 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
   try {
     await client.query('BEGIN');
     const ch = (await client.query(
-      'SELECT id, respect FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
+      'SELECT id, respect, forged FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
     if (!ch) throw new GameError('no_character', 'Create a character first — the forge shapes a living street.');
     const acct = (await client.query(
       'SELECT wallet_address, reroll_credits FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
@@ -179,7 +179,7 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
     // audited addXp (XP is not a currency; zero §10.4 surface). Max 5 bands = 200 XP ≈ level 4
     // against a cap of 25: schooling, never mastery.
     let affinity: DomainValue = null;
-    if (arche) {
+    if (arche && !ch.forged) {
       const a = WALLET_FORGE.ARCHETYPES[arche];
       const affXp = WALLET_FORGE.AFFINITY_XP_PER_BAND * (tiers.ageTier + tiers.velTier);
       if (affXp > 0) {

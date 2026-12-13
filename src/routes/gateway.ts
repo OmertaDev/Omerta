@@ -213,13 +213,17 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       input.after = lastEventId;
     }
     await gateway.observe(req.gatewayPrincipal, 'events.stream', () => events.read(req.gatewayPrincipal, { ...input, limit: 1 }));
-    reply.hijack();
-    reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'private, no-store',
-      'x-accel-buffering': 'no', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     let stream: DomainValue;
+    let headersSent = false;
+    let closedBeforeHeaders = false;
     let backpressureClosed = false;
+    const pendingChunks: string[] = [];
     const writeSse = (chunk: string) => {
       if (backpressureClosed || reply.raw.destroyed || reply.raw.writableEnded) return;
+      if (!headersSent) {
+        pendingChunks.push(chunk);
+        return;
+      }
       try {
         if (!reply.raw.write(chunk)) {
           backpressureClosed = true;
@@ -232,16 +236,29 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
         if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
       }
     };
+    stream = await events.stream(req.gatewayPrincipal, { ...input,
+      onEvent: (event: DomainValue) => {
+        writeSse(`id: ${event.cursor}\nevent: ${event.topic}\ndata: ${JSON.stringify(event)}\n\n`);
+      },
+      onHeartbeat: ({ cursor }: DomainValue) => {
+        writeSse(`event: cursor\ndata: ${JSON.stringify({ cursor })}\n\n`);
+      },
+      onClose: () => {
+        if (stream) streams.delete(stream);
+        if (!headersSent) { closedBeforeHeaders = true; return; }
+        if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
+      },
+    });
+    reply.hijack();
     try {
-      stream = await events.stream(req.gatewayPrincipal, { ...input,
-        onEvent: (event: DomainValue) => {
-          writeSse(`id: ${event.cursor}\nevent: ${event.topic}\ndata: ${JSON.stringify(event)}\n\n`);
-        },
-        onHeartbeat: ({ cursor }: DomainValue) => {
-          writeSse(`event: cursor\ndata: ${JSON.stringify({ cursor })}\n\n`);
-        },
-        onClose: () => { if (stream) streams.delete(stream); if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } } },
-      });
+      reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'private, no-store',
+        'x-accel-buffering': 'no', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+      headersSent = true;
+      for (const chunk of pendingChunks) writeSse(chunk);
+      pendingChunks.length = 0;
+      if (closedBeforeHeaders && !reply.raw.writableEnded) {
+        try { reply.raw.end(); } catch { /* gone */ }
+      }
       if (backpressureClosed || reply.raw.destroyed) {
         stream.close(backpressureClosed ? 'backpressure' : 'disconnect');
         return;
@@ -249,7 +266,10 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       if (!stream.closed) streams.add(stream);
       reply.raw.on('close', () => { stream.close(); streams.delete(stream); });
       if (reply.raw.destroyed) stream.close();
-    } catch { reply.raw.end(); }
+    } catch {
+      stream?.close('disconnect');
+      if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
+    }
   }));
   app.get('/integrations/muse', respond(async () => muse.manifest()));
   app.get('/integrations/muse/tools', delegated, observed('muse.tools', async (req: DomainValue) => ({ tools: muse.listTools(req.gatewayPrincipal.scopes) })));

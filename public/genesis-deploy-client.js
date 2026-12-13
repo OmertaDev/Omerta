@@ -249,8 +249,10 @@ export class GenesisDeploymentClient {
   state() {
     const raw = this.storage.getItem(STORAGE_KEY);
     if (!raw) return { stage: 0, pending: null, halted: null, receipts: [], failures: [] };
-    const s = JSON.parse(raw);
-    check(Number.isInteger(s.stage) && s.stage >= 0 && s.stage <= 5 && Array.isArray(s.receipts) && Array.isArray(s.failures),
+    let s;
+    try { s = JSON.parse(raw); } catch { check(false, 'Stored deployment state is invalid. Stop and review wallet activity.'); }
+    check(s && typeof s === 'object' && !Array.isArray(s) && Number.isInteger(s.stage) && s.stage >= 0 && s.stage <= 5
+      && Array.isArray(s.receipts) && Array.isArray(s.failures),
       'Stored deployment state is invalid. Stop and review wallet activity.');
     return s;
   }

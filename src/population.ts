@@ -143,8 +143,22 @@ export async function spawnResident(client: PoolClientLike, opts: DomainValue = 
  * resident leaves no heir, which is how headcount makes room for fresh faces.
  */
 export async function retireResident(client: PoolClientLike, charId: DomainValue) {
-  const c = (await client.query(
-    'SELECT id, account_id, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
+  const preLenders = (await client.query(
+    "SELECT lender_character FROM loans WHERE borrower_character=$1 AND status='active' AND lender_character IS NOT NULL AND lender_character <> 'HOUSE'",
+    [charId],
+  )).rows.map((r: DomainValue) => String(r.lender_character));
+  const lockIds = [...new Set([String(charId), ...preLenders])].sort();
+  let c: DomainValue = null;
+  const lockedLenders = new Map<string, DomainValue>();
+  for (const id of lockIds) {
+    if (id === String(charId)) {
+      c = (await client.query(
+        'SELECT id, account_id, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
+    } else {
+      const lr = (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
+      lockedLenders.set(id, lr || null);
+    }
+  }
   if (!c) return null;
   await checkpointCasinoOwnerRemoval(client, charId);
 
@@ -249,8 +263,10 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
   for (const l of activeBorrows) {
     if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
     if (l.lender_character && l.lender_character !== 'HOUSE') {
-      const lender = (await client.query(
-        'SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [l.lender_character])).rows[0];
+      const lenderKey = String(l.lender_character);
+      const lender = lockedLenders.has(lenderKey)
+        ? lockedLenders.get(lenderKey)
+        : (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [l.lender_character])).rows[0];
       if (lender && held > 0) {
         const owed = loanOwed(Math.floor(Number(l.principal || 0)), Number(l.rate || 0));
         const pay = Math.min(held, owed);
@@ -636,11 +652,14 @@ async function recruitIntoFamily(client: PoolClientLike, gangId: DomainValue) {
   const F = POPULATION.FAMILIES;
   const n = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [gangId])).rows[0].n);
   if (n >= F.MAX_MEMBERS) return false;   // never near GANG_MAX_MEMBERS, so a player always has room
-  const inGang = new Set((await client.query('SELECT character_id FROM gang_members')).rows.map((r: DomainValue) => r.character_id));
   const cand = (await client.query(
-    'SELECT * FROM characters WHERE alive AND is_npc ORDER BY id LIMIT 64')).rows.find((c: DomainValue) => !inGang.has(c.id));
+    'SELECT id FROM characters WHERE alive AND is_npc AND id NOT IN (SELECT character_id FROM gang_members) ORDER BY id LIMIT 1')).rows[0];
   if (!cand) return false;
-  await joinGang(cand, gangId, client, stubH() as DomainValue);       // locks the gang row; enforces the count invariant
+  const ch = (await client.query(
+    'SELECT * FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [cand.id])).rows[0];
+  if (!ch) return false;
+  if ((await client.query('SELECT 1 FROM gang_members WHERE character_id=$1', [ch.id])).rows.length) return false;
+  await joinGang(ch, gangId, client, stubH() as DomainValue);       // locks the gang row; enforces the count invariant
   return true;
 }
 
@@ -1093,14 +1112,19 @@ export async function runResidentBehaviour(pool: DbPool, { force = false }: Doma
   try {
     await selection.query('BEGIN');
     const state = (await selection.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0];
-    const now = (await selection.query('SELECT now() AS at')).rows[0].at;
-    const hour = Math.floor(new Date(now).getTime() / 3600000);
-    turn = state.behaviour_turn;
-    if (!turn?.pending.length && turn?.hour >= hour) {
+    if (!state) {
       await selection.query('COMMIT');
       return out;
     }
-    if (!turn?.pending.length) {
+    const now = (await selection.query('SELECT now() AS at')).rows[0].at;
+    const hour = Math.floor(new Date(now).getTime() / 3600000);
+    turn = state.behaviour_turn;
+    const initialPending = Array.isArray(turn?.pending) ? turn.pending : [];
+    if (!initialPending.length && Number(turn?.hour) >= hour) {
+      await selection.query('COMMIT');
+      return out;
+    }
+    if (!initialPending.length) {
       const eligible = (await selection.query(
         `SELECT id, cash, loc, npc_seed, guard_price, fade_limit, duel_limit FROM characters
           WHERE alive AND is_npc
@@ -1120,31 +1144,38 @@ export async function runResidentBehaviour(pool: DbPool, { force = false }: Doma
     await selection.query('ROLLBACK').catch(() => {});
     throw error;
   } finally { selection.release(); }
-  for (const id of turn.pending) {
+  for (const id of (Array.isArray(turn?.pending) ? turn.pending : [])) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const live = (await client.query(
-        'SELECT id, cash, loc, npc_seed, guard_price, fade_limit, duel_limit FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE',
+        'SELECT id, cash, loc, npc_seed, guard_price, fade_limit, duel_limit, jail_until, hosp_until, safe_until FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE',
         [id])).rows[0];
-      const current = (await client.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0].behaviour_turn;
-      if (current.hour !== turn.hour || !current.pending.includes(id)) {
+      const current = (await client.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0]?.behaviour_turn;
+      const currentPending = Array.isArray(current?.pending) ? current.pending : [];
+      if (current?.hour !== turn.hour || !currentPending.includes(id)) {
         await client.query('COMMIT');
         continue;
       }
-      const did = live ? await residentAct(client, live) : null;
+      const nowMs = Date.now();
+      const unavailable = !live
+        || (live.jail_until && new Date(live.jail_until).getTime() > nowMs)
+        || (live.hosp_until && new Date(live.hosp_until).getTime() > nowMs)
+        || (live.safe_until && new Date(live.safe_until).getTime() > nowMs);
+      const did = unavailable ? null : await residentAct(client, live);
       await client.query('UPDATE population_state SET behaviour_turn=$1 WHERE id=1',
-        [JSON.stringify({ hour: current.hour, pending: current.pending.filter((candidate: DomainValue) => candidate !== id) })]);
+        [JSON.stringify({ hour: current.hour, pending: currentPending.filter((candidate: DomainValue) => candidate !== id) })]);
       await client.query('COMMIT');
       if (did) { out.acted++; out.actions[did] = (out.actions[did] || 0) + 1; }
     } catch (e: DomainValue) {
       await client.query('ROLLBACK').catch(() => {});
       try {
         await client.query('BEGIN');
-        const current = (await client.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0].behaviour_turn;
-        if (current.hour === turn.hour && current.pending.includes(id))
+        const current = (await client.query('SELECT behaviour_turn FROM population_state WHERE id=1 FOR UPDATE')).rows[0]?.behaviour_turn;
+        const currentPending = Array.isArray(current?.pending) ? current.pending : [];
+        if (current?.hour === turn.hour && currentPending.includes(id))
           await client.query('UPDATE population_state SET behaviour_turn=$1 WHERE id=1',
-            [JSON.stringify({ hour: current.hour, pending: current.pending.filter((candidate: DomainValue) => candidate !== id) })]);
+            [JSON.stringify({ hour: current.hour, pending: currentPending.filter((candidate: DomainValue) => candidate !== id) })]);
         await client.query('COMMIT');
       } catch (acknowledgementError: DomainValue) {
         await client.query('ROLLBACK').catch(() => {});

@@ -1283,8 +1283,8 @@ await pool.query('UPDATE characters SET respect=$2, cash=0 WHERE id=$1',
   [cappedHeistAgent.id, respectForLevel(30)]);
 const cappedAgentPvePlan = 'capped-agent-pve-heist';
 await pool.query(
-  `INSERT INTO crew_heists (id,job,leader_character,status,created_at)
-   VALUES ($1,'corner',$2,'planning',$3)`,
+  `INSERT INTO crew_heists (id,job,leader_character,status,open_to_agents,created_at)
+   VALUES ($1,'corner',$2,'planning',true,$3)`,
   [cappedAgentPvePlan, marketBuyer.id, new Date(Date.now() - 70_000)]);
 await pool.query(
   `INSERT INTO crew_heist_members (heist_id,character_id,role) VALUES ($1,$2,'muscle')`,

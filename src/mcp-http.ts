@@ -348,25 +348,34 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       }
       case 'omerta_act': {
         if (!bearer) return textResult({ error: 'auth', message: 'Pass Authorization: Bearer <token> to execute a turn action.' }, true);
-        const cached = mcpTurns.get(tokenCacheKey(bearer));
+        const bearerKey = tokenCacheKey(bearer);
+        let cached = mcpTurns.get(bearerKey);
         const turnId = args.turnId || cached?.turnId;
         const actionId = args.actionId || cached?.recommendedId;
-        const action = cached?.actions?.get(actionId) || null;
+        let action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
         if (!turnId || !actionId) {
           return textResult({ error: 'unknown_turn', message: 'Call omerta_turn first (or supply both turnId and actionId).' }, true);
         }
         const opId = String(args.operationId || randomUUID());
         let minigame = args.minigame;
+        if (minigame === undefined && args.solveChallenge === true && !action) {
+          const refreshed = await injectApi('GET', '/v1/agent/turn', undefined, { bearer, ...ipCtx });
+          if (refreshed.status === 200) {
+            cacheTurnForBearer(bearer, refreshed.body);
+            cached = mcpTurns.get(bearerKey);
+            action = cached?.actions?.get(actionId) || null;
+          }
+        }
+        const challengeCacheKey = `${bearerKey}:${turnId}:${opId}`;
         if (minigame === undefined && args.solveChallenge === true && action?.minigame?.required && typeof action.minigame.challengePath === 'string') {
-          const cacheKey = `${tokenCacheKey(bearer)}:${opId}`;
-          minigame = mcpChallenges.get(cacheKey);
+          minigame = mcpChallenges.get(challengeCacheKey);
           if (!minigame) {
             const ch = await injectApi('GET', action.minigame.challengePath, undefined, { bearer, ...ipCtx });
             if (ch.status !== 200 || !Array.isArray(ch.body?.minigame?.rounds)) {
               return textResult({ step: 'challenge', ...ch, operationId: opId }, true);
             }
             minigame = { token: ch.body.minigame.token, moves: ch.body.minigame.rounds.flat() };
-            rememberBounded(mcpChallenges, cacheKey, minigame, 512);
+            rememberBounded(mcpChallenges, challengeCacheKey, minigame, 512);
           }
         }
         const res = await injectApi('POST', '/v1/agent/act', {
@@ -374,6 +383,9 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           actionId,
           ...(minigame === undefined ? {} : { minigame }),
         }, { bearer, operationId: opId, ...ipCtx });
+        if (res.status === 409 && res.body?.error === 'stale_turn') {
+          mcpChallenges.delete(challengeCacheKey);
+        }
         if (res.body?.turn) cacheTurnForBearer(bearer, res.body.turn);
         return textResult(res, res.status >= 400 || res.status === 0);
       }

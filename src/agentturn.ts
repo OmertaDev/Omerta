@@ -45,6 +45,8 @@ function policyOf(acct: AccountPersistentRecord) {
   return POLICY_ARCHETYPES[name] || POLICY;
 }
 
+const witproActive = (ch: CharacterRecord) => Boolean(ch.witpro_until && new Date(ch.witpro_until).getTime() > Date.now());
+
 const rounded = (value: DomainValue) => Math.round(Number(value) * 100) / 100;
 
 function valuation({ cash = 0, treasury = 0, inventory = 0, liability = 0,
@@ -533,7 +535,7 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
   }
   for (const front of owned) {
     const next = front.nextTier;
-    if (!next || jailed(ch) || front.cold || front.raidRisk || maintenanceDue) continue;
+    if (!next || jailed(ch) || witproActive(ch) || front.cold || front.raidRisk || maintenanceDue) continue;
     const nextUpkeep = upkeepPerHr(next, owned.length);
     const netGain = next.incomePerHr - nextUpkeep - (front.incomePerHr - front.upkeepPerHr);
     const aggregateUpkeep = nextUpkeep + owned.filter((other: DomainValue) => other.id !== front.id).reduce((sum: DomainValue, other: DomainValue) => sum + other.upkeepPerHr, 0);
@@ -791,7 +793,7 @@ async function progressionActions(
     }, { liability: Math.max(2500, Math.floor((cash + Number(ch.bank || 0)) * 0.15)), respect: 1.5, confidence: 1,
       basis: 'Seals your estate into a Family Trust at zero cash cost so an unexpected death preserves maximum heir legacy.' }));
   }
-  if (lvl >= 5 && Number(ch.health) >= 40 && coolLeft(ch.heist_at) <= 0) {
+  if (lvl >= 5 && Number(ch.health) >= 40 && coolLeft(ch.solo_heist_at ?? ch.heist_at) <= 0) {
     const estScore = Math.max(800, lvl * 320);
     out.push(valued({
       id: 'score:solo', kind: 'empire_growth', label: 'Pull your solo daily Score',
@@ -848,7 +850,12 @@ async function progressionActions(
       }
     }
   }
-  const spareCars = unreservedCars.filter((c: DomainValue) => c.id !== ch.getaway_car_id && !c.run_id);
+  let heirloomCarId: DomainValue = null;
+  if (unreservedCars.length > 0) {
+    const hRow = (await db.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id]).catch(() => ({ rows: [] }))).rows[0];
+    heirloomCarId = hRow?.heirloom_car_id || null;
+  }
+  const spareCars = unreservedCars.filter((c: DomainValue) => c.id !== ch.getaway_car_id && !c.run_id && (!heirloomCarId || c.id !== heirloomCarId));
   if (spareCars.length > 0 && (ch.getaway_car_id || unreservedCars.length >= 2)) {
     const spare = spareCars[0];
     const q = carChoiceQuote(spare, { inFamily: !!owned?.gangId });
@@ -940,7 +947,7 @@ async function progressionActions(
     const doneSet = new Set((await db.query('SELECT mission_id FROM missions_done WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.mission_id));
     const readyMission = MISSIONS.find((m: DomainValue) => !doneSet.has(m.id)
       && !REQUIRED_PUZZLE_MISSIONS.includes(m.id)
-      && missionReadiness(ch, m, owned).available);
+      && missionReadiness(ch, m, owned, { isAgent: Boolean(acct?.agent_flag) }).available);
     if (readyMission) {
       const mCash = Number(readyMission.reward?.cash || 0);
       const mRep = Math.round(Number(readyMission.reward?.respect || 0) * PACING.MISSION_RESPECT_MULT);
@@ -1016,7 +1023,7 @@ async function progressionActions(
   }
   if (lvl >= PORT.MIN_LEVEL) {
     const boats = (await db.query(
-      'SELECT id, kind, rarity, hull, engine, run_route, run_until FROM boats WHERE character_id=$1 AND NOT minted_onchain ORDER BY id',
+      'SELECT id, kind, rarity, hull, engine, run_route, run_until FROM boats WHERE character_id=$1 AND NOT minted_onchain AND NOT listed ORDER BY id',
       [ch.id])).rows;
     const arrivedBoat = boats.find((b) => b.run_until && new Date(b.run_until).getTime() <= Date.now());
     if (arrivedBoat) {
@@ -1150,7 +1157,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       basis: 'Converts completed City 1.5 case or encounter intel into -8 Heat and a 30-minute Inside Tip crime boost.' }));
   }
   if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
-    const b2bRows = (await db.query(
+    const b2bRows = witproActive(ch) ? [] : (await db.query(
       `SELECT id, item_kind, qty, price FROM business_b2b_orders
         WHERE status='open' AND district=$1 AND buyer_account <> $2
         ORDER BY price DESC LIMIT 5`,
@@ -1255,8 +1262,8 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       `SELECT b.concession_id, b.amount, m.settled_at, m.closes_at
          FROM cash_auction_bids b
          LEFT JOIN municipal_concessions m ON m.id = b.concession_id
-        WHERE b.account_id = $1`,
-      [ch.account_id],
+        WHERE b.account_id = $1 AND (b.bidder_character IS NULL OR b.bidder_character = $2)`,
+      [ch.account_id, ch.id],
     )).rows;
     let refundable = 0;
     for (const mb of myConcBids) {
@@ -1289,7 +1296,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       [ch.loc],
     )).rows[0];
     const rsv = Number(policy?.cashReserve || POLICY.cashReserve);
-    if (conc && conc.holder_account !== ch.account_id && levelOf(Number(ch.respect)) >= 15) {
+    if (!witproActive(ch) && conc && conc.holder_account !== ch.account_id && levelOf(Number(ch.respect)) >= 15) {
       const top = (await db.query(
         'SELECT account_id, amount FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC LIMIT 1',
         [conc.id],
@@ -1313,7 +1320,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
   }
-  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && Number(ch.energy) >= 4) {
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && Number(ch.energy) >= 4) {
     const safeFront = Math.max(0, Math.floor(Number(roundsSummary.safeFrontPending || 0)));
     const safeTerr = Math.max(0, Math.floor(Number(roundsSummary.safeTerritoryPending || 0)));
     const hotCount = Number(roundsSummary.hotFrontCount || 0);
@@ -1363,7 +1370,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         }, { cash: Math.round((reward - CONSTANTS.TRAVEL_COST) * 0.5), confidence: 0.75, basis: 'Two-step travel toward escrowed agent retainer; refresh before fulfilling.' }));
       }
     }
-    if (coolLeft(ch.heist_at) <= 0) {
+    if (coolLeft(ch.crew_heist_at ?? ch.heist_at) <= 0) {
       const activeHeist = (await db.query(
         `SELECT h.id, h.job, h.created_at, m.role, m.committed_until
            FROM crew_heist_members m
@@ -1430,7 +1437,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         basis: 'Syndicate Banker archetype supplies open P2P credit liquidity when the loan board is thin.' }));
     }
     const excess = Math.floor(Number(ch.cash) - policy.cashReserve - 5000);
-    if (excess >= 2500) {
+    if (!witproActive(ch) && excess >= 2500) {
       out.push(valued({
         id: 'bank:deposit', kind: 'bank_deposit', label: `Vault $${excess} excess pocket cash`,
         method: 'POST', path: '/v1/bank/deposit', body: { amount: excess }, executable: true,
@@ -1557,7 +1564,7 @@ function careerRewardActions(career: DomainValue) {
 
 async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedState) {
   if (jailed(ch) || hospitalized(ch) || safeHoused(ch)) return [];
-  if (ch.witpro_until && new Date(ch.witpro_until).getTime() > Date.now()) return [];
+  if (witproActive(ch)) return [];
   const spouseAcct = await marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null);
   const rows = (await db.query(
     `SELECT b.victim_id, b.expires_at, c.name AS victim_name
@@ -1648,8 +1655,9 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const blockedActions = [...kitchen.blockedActions, ...convoy.blockedActions, ...loans.blockedActions,
     ...organization.blockedActions, crime]
     .filter((action: DomainValue) => action && !action.executable);
-  const heistReadyAt = ch.heist_at ? new Date(ch.heist_at).getTime() : null;
-  const futureClocks = [ch.jail_until, ch.hosp_until, ch.shoot_cd_until, ch.train_at, ch.mission_at, ch.street_action_at, heistReadyAt]
+  const heistReadyAt = (ch.solo_heist_at ?? ch.heist_at) ? new Date(ch.solo_heist_at ?? ch.heist_at).getTime() : null;
+  const crewHeistReadyAt = ch.crew_heist_at ? new Date(ch.crew_heist_at).getTime() : null;
+  const futureClocks = [ch.jail_until, ch.hosp_until, ch.shoot_cd_until, ch.train_at, ch.mission_at, ch.street_action_at, heistReadyAt, crewHeistReadyAt]
     .filter((v: DomainValue) => v && new Date(v).getTime() > Date.now())
     .map((v: DomainValue) => new Date(v).getTime());
   const blockedClocks = blockedActions.flatMap((action: DomainValue) => action.blockedBy || [])

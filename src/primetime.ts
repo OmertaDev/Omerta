@@ -201,6 +201,8 @@ export async function settlePrimeTime(pool: DbPool) {
     await client.query('BEGIN');
     const now = Date.now();
     const today = dayOf(now);
+    const days: Array<{ d: number; pt: DomainValue; isSiege: boolean; rows: DomainValue[] }> = [];
+    const charIds = new Set<string>();
     for (let d = today; d >= today - 3; d--) {
       const { pt, end } = windowOf(d);
       if (now < end) continue;
@@ -214,6 +216,14 @@ export async function settlePrimeTime(pool: DbPool) {
           WHERE r.day=$1 AND NOT r.settled
           ORDER BY r.character_id`, [d])).rows;
       if (!rows.length) continue;
+      days.push({ d, pt, isSiege, rows });
+      for (const r of rows) charIds.add(String(r.character_id));
+    }
+    // Canonical lock order: characters (sorted by id) -> primetime_rally
+    for (const cid of [...charIds].sort()) {
+      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    }
+    for (const { d, pt, isSiege, rows } of days) {
       const turnout = await turnoutOf(client, d);       // final count — no new participation can land after close
       const cracked = isSiege && siegeDamage(turnout) >= await persistedSiegeTarget(client, d, false);
       const reward = isSiege ? PRIME_TIME.SIEGE_CASH : rallyReward(turnout);

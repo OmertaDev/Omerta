@@ -161,14 +161,21 @@
       const owner = account, tab = state().currentTab;
       request = Promise.all([read('/v1/map'), read('/v1/events'), read('/v1/megaproject')]).then(replies => {
         if (account !== owner || state().currentTab !== tab) return;
-        for (const reply of replies) if (reply.code >= 400) notify('Some city records could not be refreshed. You can try again.', true);
+        for (const reply of replies) if (reply?.code >= 400) notify('Some city records could not be refreshed. You can try again.', true);
         panelSignature = ''; render();
       }).catch(() => {
         if (account === owner) notify('City records could not be refreshed right now. Try again.', true);
       }).finally(() => { if (owner === account) request = null; }); return request;
     }
     function render() {
-      if (!scope()) { document.body.classList.remove('ux-operation-focus'); return; }
+      if (!scope()) {
+        document.body.classList.remove('ux-operation-focus');
+        document.getElementById('ux-workspace-toolbar')?.remove();
+        document.querySelectorAll('.ux-world-panel').forEach(node => node.remove());
+        renderedTab = '';
+        panelSignature = '';
+        return;
+      }
       mountToolbar(); orderPanels();
       const tab = state().currentTab, active = document.getElementById(`tab-${tab}`);
       if (!active || !['map', 'city', 'life', 'profile'].includes(tab)) return;
@@ -197,7 +204,7 @@
       if (tab !== renderedTab) { renderedTab = tab; if (['map', 'city'].includes(tab) && (!boards.map || !boards.mega)) refreshFacts(); }
     }
     function observe(path, body) {
-      if (!scope()) return;
+      if (!scope() || !body) return;
       const route = String(path).split('?')[0];
       if (route === '/v1/map') boards.map = body;
       else if (route === '/v1/events') boards.events = body;
@@ -214,7 +221,7 @@
     }
     function recordOperation(receipt, before, after, result) {
       const body = result?.body;
-      if (!scope() || result.code >= 400 || !body?.npc || !body.npcName) return;
+      if (!scope() || !result || result.code >= 400 || !body?.npc || !body.npcName) return;
       const name = body.npcName, detail = /\/gift$/.test(receipt.path) ? 'You brought an envelope. I remember who came through my door.' : body.standing != null ? `Our last dealing left your standing at ${fmt(body.standing)}. Your work is on the record.` : null;
       if (!detail) return;
       const current = data(); workspace.set('world', { ...current, memories: [...list(current.memories), { characterId: after?.id || state().me.id, npc: body.npc, npcName: name, dialogue: detail, at: receipt.atIso }].slice(-40) });

@@ -1162,11 +1162,16 @@ export async function buildServer() {
     try { return decodeURIComponent(raw); } catch { return raw; }
   };
   const canonicalUrlPath = (req: DomainValue) => String(req.routeOptions?.url || safeDecodePathname(req.url));
+  const isGatewayAuthRoute = (req: DomainValue, p: string) => {
+    const m = req.method === 'HEAD' ? 'GET' : req.method;
+    return routeRegistry.some((r: DomainValue) => r.method === m && r.url === p && r.authKind === 'gatewayAuth');
+  };
   const guarded = (req: DomainValue) => {
     const p = canonicalUrlPath(req);
     return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
       && p.startsWith('/v1') && p !== '/v1/path-quiz' && p !== '/v1/csp-report'
-      && !p.startsWith('/v1/auth') && !p.startsWith('/v1/access') && !p.startsWith('/v1/mod');
+      && !p.startsWith('/v1/auth') && !p.startsWith('/v1/access') && !p.startsWith('/v1/mod')
+      && !isGatewayAuthRoute(req, p);
   };
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
     const p = canonicalUrlPath(req);
@@ -1184,7 +1189,7 @@ export async function buildServer() {
     }
     // BLUE-TEAM H4: a KEYLESS /v1 GET (no valid token) used to `catch { return }` here — UNTHROTTLED.
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
-      && p.startsWith('/v1') && !p.startsWith('/v1/mod')) {
+      && p.startsWith('/v1') && !p.startsWith('/v1/mod') && !isGatewayAuthRoute(req, p)) {
       let authed = true;
       try { await verifyJwtOnce(req); } catch { authed = false; }
       const limited = authed
@@ -3168,7 +3173,38 @@ export async function buildServer() {
     const turnId = typeof req.body?.turnId === 'string' ? req.body.turnId : '';
     const actionId = typeof req.body?.actionId === 'string' ? req.body.actionId : '';
     if (!turnId || !actionId) throw new G.GameError('invalid_turn', 'Send both turnId and actionId from the latest agent turn.');
-    const agentActionLocks = Crew.agentActionLockHooks(actionId);
+    const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
+    const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
+    const agentActionLocks = Crew.agentActionLockHooks(actionId) || (b2bFillMatch ? {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [b2bFillMatch[1]])).rows[0];
+        const buyerRow = ordRow?.buyer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    } : retainerFillMatch ? {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerFillMatch[1]])).rows[0];
+        const empRow = retRow?.employer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    } : actionId === 'bank:deposit' ? {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+        const me = (await client.query('SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+        if (!me || !(Number(me.welsher_debt || 0) > 0) || !me.welsher_lender || me.welsher_lender === me.id) return null;
+        for (const cid of [String(me.id), String(me.welsher_lender)].sort()) {
+          await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+        }
+        return null;
+      },
+    } : null);
 
     let result: DomainValue;
     try {
@@ -3604,9 +3640,9 @@ export async function buildServer() {
     'POST /v1/market': ['market', 'posted a Black Market listing'],
     'POST /v1/market/order': ['market', 'posted a buy order'],
     'POST /v1/auction/:lotId/bid': ['flex', 'bid on the Auction Block'],
-    'POST /v1/speakeasy/:district/round': ['vice', 'bought a round at a speakeasy'],
-    'POST /v1/speakeasy/:district/bottle': ['vice', 'ordered bottle service'],
-    'POST /v1/world/:id/raid': ['world', 'raided a cartel outfit'],
+    'POST /v1/speakeasy/:districtId/round': ['vice', 'bought a round at a speakeasy'],
+    'POST /v1/speakeasy/:districtId/bottle': ['vice', 'ordered bottle service'],
+    'POST /v1/world/:npcId/raid': ['world', 'raided a cartel outfit'],
     'POST /v1/world/raids/:id/go': ['world', 'led a crew raid on a cartel'],
   };
   const capMap = (m: DomainValue, cap = 20000) => { while (m.size > cap) m.delete(m.keys().next().value); };

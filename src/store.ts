@@ -104,10 +104,10 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
 // the account had no living character isn't dropped). Called at character creation; zeroes the parked
 // days. Computed in JS (no pg-mem interval math). No §10.4 surface (an access window, not currency).
 export async function claimPendingWire(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue) {
-  const a = (await client.query('SELECT wire_pending_days FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+  const ch = (await client.query('SELECT wire_until FROM characters WHERE id=$1 FOR UPDATE', [characterId])).rows[0];
+  const a = (await client.query('SELECT wire_pending_days FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
   const days = Number(a?.wire_pending_days || 0);
   if (days <= 0) return 0;
-  const ch = (await client.query('SELECT wire_until FROM characters WHERE id=$1', [characterId])).rows[0];
   const until = new Date(Math.max(Date.now(), ch?.wire_until ? new Date(ch.wire_until).getTime() : 0) + days * 86400000);
   await client.query('UPDATE characters SET wire_until=$2 WHERE id=$1', [characterId, until]);
   await client.query('UPDATE account_persistent SET wire_pending_days=0 WHERE account_id=$1', [accountId]);
@@ -164,7 +164,7 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
       throw e;
     }
     if (split) await bookStoreRevenue(client, n, amountWei, split);
-    const acct = (await client.query('SELECT account_id FROM account_persistent WHERE wallet_address=$1', [addr])).rows[0];
+    const acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1)', [addr])).rows[0];
     let granted = false;
     if (acct) {
       const doGrant = positiveWei(amountWei);
@@ -192,6 +192,10 @@ export async function reconcileStore(pool: DbPool, accountId: DomainValue, addre
     const claimed = (await client.query(
       'UPDATE store_payments SET granted=true, account_id=$2 WHERE lower(payer_address)=lower($1) AND NOT granted RETURNING nonce, sku, amount_wei, tx_hash',
       [addr, accountId])).rows;
+    if (claimed.some((r: DomainValue) => positiveWei(r.amount_wei))) {
+      await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId]);
+    }
     for (const r of claimed) {
       // real=!!tx_hash — a pay-before-link REAL purchase still bumps patron_spent at reconcile (the risk
       // note: without SELECTing tx_hash here, the entitlement would credit but the patron meter would miss it).

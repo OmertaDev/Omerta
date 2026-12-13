@@ -6,8 +6,20 @@ import { buildingAtlas } from '../deedbuildings.ts';
 import { deedDiscoveryBoard, investigateDeed } from '../deeddiscovery.ts';
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
-  app.get('/v1/deeds/buildings', { preHandler: auth }, async (req: DomainValue) =>
-    buildingAtlas(pool, { district: req.query?.district }));
+  app.get('/v1/deeds/buildings', { preHandler: auth }, async (req: DomainValue) => {
+    const district = req.query?.district;
+    if (district !== undefined && typeof district !== 'string') {
+      throw new G.GameError('bad_district', 'Unknown property-atlas district');
+    }
+    try {
+      return await buildingAtlas(pool, { district });
+    } catch (err: DomainValue) {
+      if (!(err instanceof G.GameError) && err?.message === 'Unknown property-atlas district') {
+        throw new G.GameError('bad_district', err.message);
+      }
+      throw err;
+    }
+  });
   app.get('/v1/deeds/discovery', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       deedDiscoveryBoard(client, ch, { district: req.query?.district })));
@@ -55,8 +67,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       Deeds.acceptDeedOffer(ch, req.params.offerId, client, h, buyer), { meet: false });
   });
   app.get('/v1/deeds/vault/:sellerCharacterId', { preHandler: auth }, async (req: DomainValue) => {
-    const rec = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      Deeds.deedVaultRecord(client, ch, req.params.sellerCharacterId));
+    const rec = await G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+      const seller = (await client.query(
+        'SELECT id FROM characters WHERE id=$1 AND alive',
+        [req.params.sellerCharacterId],
+      )).rows[0];
+      if (!seller) throw new G.GameError('gone', 'That street has no living steward.');
+      return Deeds.deedVaultRecord(client, ch, req.params.sellerCharacterId);
+    });
     return { ...rec, live: await Deeds.deedVaultLive(rec.street) };
   });
 }

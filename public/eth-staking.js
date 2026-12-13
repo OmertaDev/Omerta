@@ -35,15 +35,16 @@
     fail('Unsupported staking action.');
   }
   async function mount(root,{api,pickProvider,toast,linkWallet}){
-    let board=null,busy=false,positionOffset='0',epochOffset='0',notice='';
+    let board=null,busy=false,positionOffset='0',epochOffset='0',notice='',loadSeq=0;
     const connected=()=>root.isConnected;
     const message=text=>{notice=text;const status=root.querySelector('[data-eth-status]');if(status)status.textContent=text;};
     async function load(){
-      if(!connected())return;message('Reading verified staking balances…');
+      if(!connected())return;const seq=++loadSeq;message('Reading verified staking balances…');
       try{
         const r=await api('GET','/v1/eth-staking?positions='+encodeURIComponent(positionOffset)+'&epochs='+encodeURIComponent(epochOffset));
+        if(seq!==loadSeq||!connected())return;
         if(r.code!==200)throw new Error('Staking balances are unavailable.');board=r.body;notice='';render();
-      }catch{board=null;notice='Staking balances cannot be verified right now. Try refreshing.';render();}
+      }catch{if(seq!==loadSeq||!connected())return;board=null;notice='Staking balances cannot be verified right now. Try refreshing.';render();}
     }
     function pages(kind,previous,next){return '<p>'+(previous!==null?'<button class="act" data-eth-page="'+kind+'" data-offset="'+esc(previous)+'" type="button">Newer '+kind+'</button> ':'')
       +(next!==null?'<button class="act" data-eth-page="'+kind+'" data-offset="'+esc(next)+'" type="button">Older '+kind+'</button>':'')+'</p>';}
@@ -129,7 +130,7 @@
         for(let i=0;i<30&&connected();i++){receipt=await provider.request({method:'eth_getTransactionReceipt',params:[hash]});
           if(receipt)break;await new Promise(resolve=>setTimeout(resolve,1500));}
         if(!connected())return;
-        if(receipt&&BigInt(receipt.status)!==1n)fail('The transaction reverted. Check the wallet receipt; network gas may have been charged.');
+        if(receipt&&receipt.status!=null&&(!/^(0x[0-9a-f]+|0|[1-9]\d*)$/i.test(String(receipt.status))||BigInt(receipt.status)!==1n))fail('The transaction reverted. Check the wallet receipt; network gas may have been charged.');
         toast(receipt?'Transaction confirmed. Refreshing verified balances.':'Still pending. Refresh after confirmation; do not resubmit it.');
         positionOffset='0';await load();
       }catch(e){const text=e?.code===4001?'Transaction cancelled.':e?.message||'Wallet transaction unavailable. No automatic retry was sent.';message(text);toast(text,true);}
