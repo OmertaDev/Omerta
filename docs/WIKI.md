@@ -81,6 +81,14 @@ travel from jail.
 **Important limits:** jail stops almost all actions. Energy and nerve limit crimes and training. A safehouse
 stops your own attacks and your money movements. Inside a safehouse, you cannot attack or move money.
 
+**The Book & Pacing Hooks** (`GET /v1/book`): new first-generation characters follow a 9-chapter progression guide
+(**The Book**) that introduces city systems as you level (with a reversible "All tabs" toggle). Active play also
+benefits from tiered daily contracts, **Fixer's Favor** (a payout/odds boost on your next crime after a jailed bust),
+**Rank Victory Lap** (temporary bonus after crossing a rank milestone), **Daily Hot Crime** (rotating featured job),
+**Rested Respect** (bonus respect after time away), **Earned Streak Freeze** (earned through play to protect daily
+check-in streaks), and **Late-Season Respect Catch-Up** when you trail the city median level. The First Week
+onboarding capstone is earned purely through core gameplay and does not require linking a wallet.
+
 ---
 
 ## 2. Your character, death & the heir
@@ -116,10 +124,11 @@ cooldown. Daily trainer drills award 25 XP for completing the displayed task.
 **Prestige and seasons.** A season is 90 days (3 months). At the end of a season, your level converts to **prestige**
 (`floor(level/2)`). Your respect returns to 0.
 You can **respec** your stats for 90 $OMR (`POST /v1/respec`). This has a 24-hour cooldown that it shares with
-skills.
+skills. At level 40+, you can also burn cleared pocket cash on the **Dynasty Crown** (`POST /v1/dynasty/crown`) — a
+voluntary 5-tier endgame cash sink that permanently raises your bloodline's prestige and title with no combat power.
 
 Routes: `POST /v1/character` (create; the name is 2-24 characters and must be unique among living characters;
-you can add `referralCode`), `GET /v1/me`, `GET /v1/session` [public probe], `POST /v1/respec`.
+you can add `referralCode`), `GET /v1/me`, `GET /v1/session` [public probe], `POST /v1/respec`, `POST /v1/dynasty/crown`.
 
 ---
 
@@ -256,7 +265,7 @@ Turf allocates future funded fees to families, not liquidity principal. Game adj
 
 #### Genesis auction
 
-The approved launch is one five-day native ETH auction on Robinhood Chain for character NFT holders. Paid and free-credit mints qualify, with no individual allocation caps or gameplay eligibility list. The verified auction contract’s opening and closing blocks determine when bids are accepted. Check the published auction status for timing. Deployment, funding and launch verification must complete before participation opens.
+The approved launch is one five-day native ETH auction on Robinhood Chain for character NFT holders. Paid and free-credit mints qualify, with no individual allocation caps or gameplay eligibility list. The verified auction contract’s opening and closing blocks determine when bids are accepted. Check the published auction status for timing. Deployment, funding and launch verification must complete before participation opens. The `/v1/qualification` prelaunch readiness passport tracks distinct active UTC play days as a historical activity counter; it does not impose individual allocation caps or a gameplay eligibility gate on the approved Genesis auction.
 
 Allocate the existing 100M OMR as 40M offered, 20M for initial liquidity and 40M retained in the Safe for later bond activation. Unsold auction tokens return to the Safe and are accounted separately. The successful-raise minimum is 10 ETH; the starting floor corresponds approximately to 10 ETH for the complete 40M offered inventory.
 
@@ -1823,6 +1832,12 @@ Your lifetime reputation and kills survive death (like prestige). This season's 
 You earn reputation only from targets at L5 or higher. It is reduced if you kill the same family many times.
 `GET /v1/leaderboard/hitmen`, `GET /v1/feud/:characterId` [public].
 
+**Combat safety, ally rescue & Off the Clock:**
+- **Human rookie shield:** human players below level 5 are shielded from PvP jumps, searches, lethal fire, yard shanks, bounties, and family contracts.
+- **Level-gap bully penalty:** striking a player more than 15 levels below you pays 0 respect, adds +15 law heat, and grants the victim a 30-minute revenge window.
+- **90-second bleeding-out rescue** (`POST /v1/streets/:targetId/rescue`): a lethal hit puts the victim into a 90-second bleeding-out state (freezing their actions) before estate death resolves. A crewmate, family member, or spouse can pull them out for free, converting the kill into a hospital stay.
+- **Off the Clock** (`POST /v1/streets/sleep`): any player in their home district can take a free 8-hour offline sleep window (16-hour cooldown) that blocks lethal hits while they sleep; taking any action ends the cover immediately.
+
 ---
 
 ## 15. Make risk pay
@@ -1982,9 +1997,15 @@ feed only says "somebody talked." The **solo Daily Score** (`POST /v1/heist`) sh
 
 **Case the joint** (`/:id/case`) once per member for 10 energy: each adds 3 percentage points to success chance,
 capped at 15. A leader can pay $5k to **hire one NPC hand** (`/:id/fill`) into an empty role so the entry job is
-playable solo while larger crews still need players. Choose a **hot-loot** payout when planning to warehouse the
-take and sell it later at the day's fence rate (`/v1/heists/fence`); fencing adds heat, and the stash is exposed
-to a lethal hit. Big scores also require an earned heist record.
+playable solo while larger crews still need players. Leaders can also enable a **48-hour async window**
+(`asyncWindow: true` on `/v1/heists/plan`) for timezone-friendly staging. Choose a **hot-loot** payout when planning
+to warehouse the take and sell it later at the day's fence rate (`/v1/heists/fence`); fencing adds heat, and the stash
+is exposed to a lethal hit. Big scores also require an earned heist record.
+
+**Async social helpers:** solo players can toggle opt-in **starter crew offers** (`POST /v1/crew/autoinvite`),
+family members can post **family-only favors** (`family: true` on `POST /v1/favors`) with capped respect, mentors can
+send a one-time **welcome envelope** (`POST /v1/mentor/welcome/:protegeCharId`), and `GET /v1/leaderboard/city`
+surfaces both nearby (`around`) and `family` standings.
 
 ---
 

@@ -4437,6 +4437,8 @@
     if (body.rescued) bits.push(`pulled ${txt(body.victim || 'your ally')} off the pavement — ${minsTxt(body.hospSeconds || 1200)} in hospital`);
     if (body.sleeping) bits.push(`off the clock in your home block — ${minsTxt(body.sleepSeconds || 28800)} of lethal-hit cover (ends if you act)`);
     if (body.op === 'dynasty_crown') bits.push(`crowned Dynasty Tier ${body.tier} (${txt(body.title || '')}) for $${fmt(body.cost)} — +${fmt(body.prestigeGained)} prestige`);
+    if (typeof body.autoinvite === 'boolean') bits.push(body.autoinvite ? 'starter crew invites turned ON' : 'starter crew invites turned OFF');
+    if (body.welcomed != null && body.to) bits.push(`sent $${fmt(body.welcomed)} welcome envelope to ${txt(body.to)}${body.respect ? ` (+${fmt(body.respect)} respect)` : ''}`);
     // The two SHIELD outcomes: the shot resolved, so it cost the search, the rounds and the trigger
     // exactly like a miss — and both read as a bare event with none of that on it.
     if (body.absorbed) bits.push(`their cover took the hit${body.shootCdSeconds ? ` · your search is burned and the trigger cools ${minsTxt(body.shootCdSeconds)}` : ''}`);
@@ -7493,7 +7495,7 @@
       <div class="card" style="margin-top:8px"><span class="t">THE FAVOR — work on the wire</span>
         <div class="d" style="color:var(--dim);font-size:11.5px">Somebody you know needs freight moved and is holding the money up front. Deliver it where they want it and the pay is yours (minus the house's ${(favorBoard.takeBps ?? 200) / 100}%).</div>
         ${favorBoard.open?.length ? favorBoard.open.map((x) => `<div class="fv-row">
-            <span class="nm">${esc(x.from)} wants <b>${x.qty} ${esc(x.good)}</b> at ${esc(x.districtName || x.district)}${x.public ? ' <span class="chip">PUBLIC</span>' : ''}${x.note ? ` — <i>${esc(x.note)}</i>` : ''}</span>
+            <span class="nm">${esc(x.from)} wants <b>${x.qty} ${esc(x.good)}</b> at ${esc(x.districtName || x.district)}${x.public ? ' <span class="chip">PUBLIC</span>' : ''}${x.family ? ' <span class="chip good">FAMILY</span>' : ''}${x.note ? ` — <i>${esc(x.note)}</i>` : ''}</span>
             <span class="lp">$${fmt(x.pay)} · ${mins(x.expiresSeconds)}
               ${x.here ? `<button class="act" data-do="POST /v1/favors/${x.id}/run"${x.canRun !== false ? '' : ' disabled'}>run it</button>`
                 : `<button class="act" data-do="POST /v1/travel/${x.district}">travel there</button>`}</span>
@@ -7505,6 +7507,7 @@
           <input id="fv-pay" type="number" min="${favorBoard.minPay || 500}" value="${favorBoard.minPay || 500}" style="width:88px" placeholder="pay">
           <select id="fv-dist">${(rules?.districts || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)}</option>`).join('')}</select>
           <label class="d" style="font-size:11px"><input type="checkbox" id="fv-public"> open to public &amp; agents</label>
+          ${me?.gang ? '<label class="d" style="font-size:11px"><input type="checkbox" id="fv-family"> family only (+respect)</label>' : ''}
           <button class="act" id="fv-post"${favorBoard.canPost !== false ? '' : ' disabled'}>put the word out</button>
         </div>
         ${favorBoard.mine?.length ? `<div style="margin-top:8px"><span class="d" style="font-size:11px">your open favors — the pay is held up front:</span>
@@ -7556,7 +7559,8 @@
       act('POST', '/v1/call/decline', {}).then(() => { renderPhone(); refresh(); }); }
     { const fp = $('#fv-post'); if (fp) fp.onclick = () =>
       act('POST', '/v1/favors', { goodId: $('#fv-good').value, qty: Number($('#fv-qty').value),
-        pay: Number($('#fv-pay').value), district: $('#fv-dist').value, note: '', public: Boolean($('#fv-public')?.checked) }).then(() => renderPhone()); }
+        pay: Number($('#fv-pay').value), district: $('#fv-dist').value, note: '', public: Boolean($('#fv-public')?.checked),
+        family: Boolean($('#fv-family')?.checked) }).then(() => renderPhone()); }
     $('#ph-intel-share').onclick = () =>
       act('POST', `/v1/intel/share/${$('#ph-intel-to').value}`, { targetId: $('#ph-intel-about').value }).then(() => renderPhone());
     m.querySelectorAll('.ph-thread').forEach((row) => {
@@ -9811,6 +9815,13 @@
         <button class="act" id="bring-one-x" style="border-color:var(--gold)">📣 send them the invite ↗</button>
         <button class="act" id="bring-one-copy">copy your link</button></div>
       <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Your link carries your name as the referral code — no code to type. Then invite them to the crew by name.</div></div>`;
+    const autoInviteCard = `<div class="card" style="margin-top:6px"><span class="t">Starter crew offers</span>
+      <div class="d" style="margin-top:4px">When you're running solo, the city can send opt-in invites from recruiting crews near your level.
+        <button class="act" id="crew-autoinvite" style="margin-left:6px">starter crew invites: ${b.autoinvite !== false ? 'ON' : 'OFF'}</button></div></div>`;
+    const wireAutoInvite = (root) => {
+      const ab = root.querySelector('#crew-autoinvite');
+      if (ab) ab.onclick = () => act('POST', '/v1/crew/autoinvite', { on: !(b.autoinvite !== false) }).then(() => renderCrew());
+    };
     const inviteCards = invites.length ? `<div class="card" style="margin-top:6px"><span class="t" data-retro-crew-target="invites">You're wanted</span>
       ${invites.map((iv) => `<div class="d" style="margin-top:4px"><b>${esc(iv.name)}</b> <span class="chip">${iv.members}/${b.maxMembers}</span> — ${esc(iv.from)} put your name in
         <button class="act" data-do="POST /v1/crew/accept/${iv.crewId}" style="border-color:var(--neon)">join</button>
@@ -9819,6 +9830,7 @@
     if (!crew) {
       t.innerHTML = `${coachCard('Run with a crew', 'A crew has 2 to ' + b.maxMembers + ' players, private chat, and protection from attacks by crewmates. It has no shared treasury or turf. You can leave whenever you choose.')}
         ${inviteCards}
+        ${autoInviteCard}
         <div class="card" style="margin-top:6px"><span class="t">Start your own</span>
           <div class="d" style="margin-top:4px">level ${b.minLevel}+.
             <input id="crew-name" placeholder="crew name" size="18" maxlength="${b.nameMax || 24}">
@@ -9829,6 +9841,7 @@
       retroUX?.crewDispatch?.(t,b);
       const fb = t.querySelector('#crew-form');
       if (fb) fb.onclick = () => act('POST', '/v1/crew', { name: t.querySelector('#crew-name').value }).then(() => renderCrew());
+      wireAutoInvite(t);
       wireBringOne(t);
       return;
     }
@@ -9882,9 +9895,11 @@
         <div id="crew-room" style="max-height:180px;overflow:auto;margin:6px 0;font-size:12.5px">…</div>
         <div class="d"><input id="crew-say" placeholder="say it to the crew…" size="26" maxlength="240"> <button class="act" id="crew-send">send</button></div></div>
       ${mem.length < b.maxMembers ? bringOneCard : ''}
+      ${autoInviteCard}
       ${circleSection}`;
 
     retroUX?.crewDispatch?.(t,b);
+    wireAutoInvite(t);
     wireBringOne(t);
     const ib = t.querySelector('#crew-invite-btn');
     const generateLaunchInvite = t.querySelector('#launch-invite-generate');
@@ -11457,6 +11472,7 @@
           <button class="act" id="seek-toggle" style="border-color:${mme.seeking ? 'var(--bad)' : 'var(--gold)'}">${mme.seeking ? 'stop seeking' : 'find me a mentor'}</button></div>` : ''}
         ${myProteges.length ? `<div class="d" style="margin-top:6px">Your protégés:
           <div class="grid" style="margin-top:4px">${myProteges.map((p) => `<div class="card"><span class="t">${esc(p.name)}</span> <span class="chip">lvl ${p.level}</span>${p.graduated ? ' <span class="chip good">graduated</span>' : ''}
+            ${p.welcomeReady && !p.graduated ? `<div class="row"><button class="act prime" data-mwelcome="${p.charId}">welcome envelope ($${fmt(mme.welcomeCash || 2500)})</button></div>` : ''}
             ${p.giftReady && !p.graduated ? `<div class="row"><button class="act" data-mgift="${p.charId}" style="border-color:var(--gold)">care package ($${fmt(mme.giftCash)})</button></div>` : ''}</div>`).join('')}</div></div>` : ''}
         ${mme.canMentor && seekingNewcomers.length ? `<div class="d" style="margin-top:6px">Newcomers seeking a mentor:
           <div class="grid" style="margin-top:4px">${seekingNewcomers.map((s) => `<div class="card"><span class="t">${esc(s.name)}</span> <span class="chip">lvl ${s.level}</span>
@@ -11524,6 +11540,8 @@
       act('POST', '/v1/mentor/accept/' + btn.dataset.maccept, {}).then(() => renderDiscover()));
     t.querySelectorAll('[data-mgift]').forEach((btn) => btn.onclick = () =>
       act('POST', '/v1/mentor/gift/' + btn.dataset.mgift, {}).then(() => renderDiscover()));
+    t.querySelectorAll('[data-mwelcome]').forEach((btn) => btn.onclick = () =>
+      act('POST', '/v1/mentor/welcome/' + btn.dataset.mwelcome, {}).then(() => renderDiscover()));
     // THE VOUCH wiring — stake your name (or pull it back). Pure status; re-render to reflect the new slots.
     t.querySelectorAll('[data-vouch]').forEach((btn) => btn.onclick = () =>
       act('POST', '/v1/vouch/' + btn.dataset.vouch, {}).then(() => renderDiscover()));
@@ -15584,6 +15602,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <input id="hj-biz" placeholder="mark's business id (inside job)" size="24" style="display:none">
         <label id="hj-fencelbl" style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-fence"> 🔥 take it HOT (fence later — a gamble, loot-able)</label>
         <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-autogo" checked> ⚡ auto-go when crew commits</label>
+        <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-async"> 🕒 48h async window (timezone-friendly)</label>
         <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-openagents" checked> 🤖 open seats to AI agents</label>
         <button class="act" id="hj-plan">plan it</button>
         <div class="d" style="font-size:11.5px;margin-top:2px">🏆 <a href="#" id="hj-lb">the most notorious crews →</a></div>`}
@@ -15658,6 +15677,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         const biz = t.querySelector('#hj-biz').value.trim(); if (biz) body.businessId = biz;
         if (t.querySelector('#hj-fence').checked) body.fence = true;
         if (t.querySelector('#hj-autogo')?.checked) body.autoGoWhenReady = true;
+        if (t.querySelector('#hj-async')?.checked) body.asyncWindow = true;
         body.openToAgents = Boolean(t.querySelector('#hj-openagents')?.checked);
         act('POST', '/v1/heists/plan', body).then(() => renderScores());
       };
@@ -16745,6 +16765,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <button class="act prime" id="elder-retire-go"${(me.level || 0) >= 40 && !me.wanted && !me.law?.indicted && !(me.jailSeconds > 0) && !(me.hospSeconds > 0) ? '' : ' disabled'}>${(me.level || 0) >= 40 ? 'retire as Elder' : '🔒 lvl 40+ to retire'}</button>
           </div>
         </div>
+        ${(() => { const dc = me.dynastyCrown || {}; const minLvl = dc.minLvl || 40; const lvlOk = (me.level || 0) >= minLvl;
+          const maxed = dc.nextCost == null;
+          const canCrown = lvlOk && !maxed && Number(me.cash || 0) >= Number(dc.nextCost || 0) && !(me.jailSeconds > 0) && !(me.hospSeconds > 0) && !(me.safeSeconds > 0);
+          return `<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px">
+            <span class="t" style="color:var(--gold);font-size:12.5px">👑 Dynasty Crown (Endgame Cash Sink)</span>
+            <span class="chip${dc.tier > 0 ? ' good' : ''}">Tier ${dc.tier || 0}/${dc.maxTier || 5}${dc.title ? ` · ${esc(dc.title)}` : ''}</span>
+            <div class="d">${maxed ? 'Maximum Dynasty Crown achieved — your house stands immortal in the city chronicle.' : `Burn cleared pocket cash to permanently elevate your bloodline's prestige and title (level ${minLvl}+, no combat power). Next tier: <b>$${fmt(dc.nextCost)}</b>.`}</div>
+            ${maxed ? '' : `<div style="margin-top:4px"><button class="act prime" id="dyn-crown-go"${canCrown ? '' : ' disabled'}>${!lvlOk ? `🔒 lvl ${minLvl}+ to crown` : `crown dynasty ($${fmt(dc.nextCost)})`}</button></div>`}
+          </div>`; })()}
       </div>
 
       <h2 style="margin-top:12px">The Alliance <span class="d" style="font-size:11px">(marriages tie two dynasties for good — the heirs stay in-laws; killing your in-law is a SCANDAL)</span></h2>
@@ -16867,6 +16896,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       if (heirName.length < 2) return toast('Name your heir (2–24 characters) before retiring.', true);
       if (!await ask('Retire as an Elder?', `Your character steps down into the Bloodline Hall. ${heirName} inherits 65% of your cash & cleared bank, 35% of your Regimen training, 0% $OMR death duty, and +5 prestige.`, { yes: 'hand over the ring', danger: true })) return;
       act('POST', '/v1/dynasty/retire', { heirName }).then(() => renderLife());
+    }; }
+    { const dcg = t.querySelector('#dyn-crown-go'); if (dcg) dcg.onclick = () => {
+      const nextCost = me.dynastyCrown?.nextCost;
+      act('POST', '/v1/dynasty/crown', {}, {
+        confirm: {
+          title: 'Crown your Dynasty?',
+          body: `Spend $${fmt(nextCost || 0)} in pocket cash to permanently elevate your Dynasty Crown tier and prestige? This cannot be undone.`,
+          yes: 'Crown Dynasty',
+          no: 'Cancel',
+          danger: true,
+        },
+      }).then(() => renderLife());
     }; }
     t.querySelectorAll('[data-guide-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.guideTab));
     if (currentTab === 'life') retroUX?.life?.(t,me,sk,ms);

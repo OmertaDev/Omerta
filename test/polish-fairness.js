@@ -119,6 +119,11 @@ const acctOf = async (id) => (await pool.query('SELECT account_id a FROM charact
   assert(html.includes('HOT TODAY'), 'hot crime badge present on crime cards');
   assert(html.includes('POST /v1/streets/sleep'), 'Off the Clock button present on Streets');
   assert(html.includes('window.__omertaSession?.recordOutcome'), 'session recap records act() outcomes');
+  assert(html.includes('id="dyn-crown-go"') && html.includes("'/v1/dynasty/crown'"), 'Dynasty Crown card wired');
+  assert(html.includes('id="hj-async"') && html.includes('body.asyncWindow = true'), '48h async heist checkbox wired');
+  assert(html.includes('id="fv-family"') && html.includes('>FAMILY<'), 'Family-only favor checkbox and badge wired');
+  assert(html.includes('data-mwelcome=') && html.includes("'/v1/mentor/welcome/'"), 'Mentor welcome envelope button wired');
+  assert(html.includes('id="crew-autoinvite"') && html.includes("'/v1/crew/autoinvite'"), 'Starter crew autoinvite toggle wired');
 }
 
 // Ledger invariants check (non-seeded checks)
