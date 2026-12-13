@@ -7957,7 +7957,8 @@
             <span><b>${fmt(me.energy)}</b> / ${fmt(me.maxEnergy)} energy</span>
             <span><b>${fmt(me.heat)}</b> heat</span><span><b>$${fmt(me.cash)}</b> cash</span></div>
           <button class="act prime" id="coach-go" data-operation-primary>OPEN ${esc(target)} →</button>
-          ${planRows ? `<div class="cplan"><button class="cpt" id="cplan-tg" aria-expanded="false">Your plan<i>+${planRows ? plan.slice(1, 5).length : 0} more ▾</i></button>${road5}${planRows}</div>` : ''}
+          ${road5}
+          ${planRows ? `<div class="cplan"><button class="cpt" id="cplan-tg" aria-expanded="false">Your plan<i>+${planRows ? plan.slice(1, 5).length : 0} more ▾</i></button>${planRows}</div>` : ''}
         </div>
         <div id="operation-pending" class="operation-pending${operationPending ? '' : ' hidden'}" role="status" aria-live="polite">${operationPending ? `Working: ${esc(operationPending)}…` : ''}</div>
         <div id="operation-latest" aria-live="polite"></div>
@@ -9338,6 +9339,7 @@
       <button class="act" data-do="POST /v1/kitchen/cleanpapers" data-confirm="Clean your papers?|This wipes your heat to ZERO and burns ${fmt(c.cleanPapersOmr || 0)} $OMR — the premium currency, and there is no refund.">clean papers${omr} · wipes it all</button>`;
       })()}`;
     wireSects(t);
+    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
 
     t.querySelectorAll('[data-mkbuy]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/kitchen/makings/${b.dataset.mkbuy}`, { qty: Number(t.querySelector(`[data-mk="${b.dataset.mkbuy}"]`).value) || 1 }).then(() => renderKitchen()));
@@ -9643,6 +9645,7 @@
       <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" data-confirm="Walk away from the family?|You give up your seat, family turf perks, and treasury access. Rejoining takes a fresh invite.|Leave family" style="border-color:var(--blood)">walk away from the family</button></div>`;
     retroUX?.family?.(t, 'member');
     wireSects(t);
+    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
     t.querySelectorAll('[data-terrop]').forEach((b) => b.onclick = () => act('POST', `/v1/territory/${b.dataset.terrop}/op`, {}).then(() => renderFamily()));
@@ -11804,7 +11807,20 @@ async function renderStart() {
     const dy = hm.day || {};
     const lv = hm.live || {};
     const qf = hm.qualification || {};
-    const bk = hm.book || {};
+    const bk = hm.book || me?.book || {};
+    const bkCh = bk.chapter || me?.book?.chapter;
+    const bkMis = bk.mission || me?.book?.mission;
+    const bookStartCard = bkCh ? `
+      <div class="card" id="start-book-card" style="margin-bottom:12px;border-color:var(--gold)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold)">📖 THE BOOK — CHAPTER ${fmt(Number(bkCh.idx || 0) + 1)} · ${esc(bkCh.name || 'Street Thug')}</span>
+          <button type="button" class="act prime" data-open-book>Open The Book</button>
+        </div>
+        ${bar('lvl', Math.max(0, Math.min(100, Number(bkCh.pct || 0))), 100)}
+        <div class="d" style="margin-top:4px">${bkMis
+          ? `Current mission: <b>${fmt(bkMis.done)}/${fmt(bkMis.of)}</b> ${esc(bkMis.title)}`
+          : `Chapter complete — push to Level ${fmt(bkCh.nextLvl || bkCh.lvl)} for the next chapter.`}</div>
+      </div>` : '';
     const weenies = window.PlayerExperience?.skylineWeenies ? window.PlayerExperience.skylineWeenies(me, bk.weenies) : [];
     const skylineCard = weenies.length ? `
       <div class="card" style="margin-bottom:12px">
@@ -12292,7 +12308,7 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${bookStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
@@ -12319,6 +12335,7 @@ async function renderStart() {
 
 `;
     wireSects(t);
+    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     const bindLazySect = (sectKey, load) => {
       const det = t.querySelector(`details[data-sect="${sectKey}"]`);
       if (!det) return;
@@ -12776,7 +12793,7 @@ async function renderStart() {
     // strongest one you can pull, and "your best jobs" should read best-first anyway)
     const best = unlocked.slice(-8).reverse();
     const rest = allCrimes.filter((c) => !best.includes(c));
-    const crimes = (pacingBadges ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">${pacingBadges}</div>` : '') + best.map(crimeCard).join('');
+    const crimes = (pacingBadges ? `<div style="grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:4px">${pacingBadges}</div>` : '') + best.map(crimeCard).join('');
     const restCrimes = rest.map(crimeCard).join('');
     const travel = (rules?.districts || []).map((d) =>
       `<button class="act" data-do="POST /v1/travel/${d.id || d}">${esc(d.name || d.id || d)}</button>`).join('');
@@ -13147,6 +13164,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="grid">${goodsCards}</div>`)}
       ${sect('streets-second', 'Your Second', `named muscle who rides along on jobs, takes ${(sq.cutBps ?? 500) / 100}% of the take… and can DIE for good`, soldierBlock, (sq.roster || []).length > 0)}`;
     wireSects(t);
+    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-soldassign]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, b.dataset.soldduty === 'guard' ? { duty: 'guard' } : {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
@@ -16344,6 +16362,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 `;
 
     wireSects(t);
+    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.setAttribute('aria-busy', 'false');
     if (currentTab === 'portfolio') retroUX?.capital?.(t,me);
     { const panel = t.querySelector('#capital-eth-staking');
@@ -17490,7 +17509,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     dlg.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(8,7,10,.86);display:flex;align-items:center;justify-content:center;padding:16px';
     const chapters = (bk.chapters || []).map((ch, idx) => `
       <details${idx === Number(bk.chapter?.idx || 0) ? ' open' : ''} style="border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;background:var(--panel)">
-        <summary style="cursor:pointer;font-weight:700">Chapter ${idx + 1}: ${esc(ch.name)} <span class="chip">${fmt(ch.done)}/${fmt(ch.total)} · L${fmt(ch.lvl)}+</span></summary>
+        <summary style="cursor:pointer;font-weight:700">Chapter ${idx + 1}: ${esc(ch.name)} <span class="chip">${fmt(ch.done)}/${fmt(ch.of)} · L${fmt(ch.lvl)}+</span></summary>
         <div style="margin-top:8px">${(ch.milestones || []).map((ms) => `
           <div style="margin-bottom:8px;padding-left:8px;border-left:2px solid var(--line2)">
             <div style="font-weight:600;font-size:13px">${esc(ms.name)}</div>
