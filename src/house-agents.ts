@@ -880,6 +880,11 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
       if (seeded) break;
     }
   }
+  const floorSeeded = await ensureHouseAgentBoardFloors(pool, accountIds);
+  if (floorSeeded > 0) {
+    out.acted += floorSeeded;
+    out.actions.board_liquidity = (out.actions.board_liquidity || 0) + floorSeeded;
+  }
   const order = [...accountIds].sort(() => Math.random() - 0.5).slice(0, maxTurns);
   for (const accountId of order) {
     try {
@@ -969,11 +974,6 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
       }
     } catch {
     }
-  }
-  const floorSeeded = await ensureHouseAgentBoardFloors(pool, accountIds);
-  if (floorSeeded > 0) {
-    out.acted += floorSeeded;
-    out.actions.board_liquidity = (out.actions.board_liquidity || 0) + floorSeeded;
   }
   return out;
 }
