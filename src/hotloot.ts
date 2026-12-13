@@ -5,6 +5,7 @@ import { postCityWire } from './citywire.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import {
+  HOT_LOOT_CATALOG,
   HOT_LOOT_CONFIG,
   HOT_LOOT_TIERS,
   ROAD_TO_30_MILESTONES,
@@ -134,6 +135,9 @@ export async function grantHotLootItem(
      RETURNING *`,
     [id, ch.id, ch.account_id, itemDef.id, tier.id, itemDef.kind, expiresAt, source],
   );
+  try {
+    await logCollect(client, ch.account_id, 'hotloot', itemDef.id);
+  } catch { /* codex log is non-blocking */ }
   // Keep inventory tidy: if over cap, drop oldest unequipped non-immortal common/uncommon item
   const countRes = await client.query(
     `SELECT id FROM character_hot_loot
@@ -210,7 +214,7 @@ export async function rollLoudHotLoot(
   const minTier = pityReady ? (Number(level) >= 10 ? 'rare' : 'uncommon') : null;
   const tierRoll = process.env.HOT_LOOT_TIER_ROLL != null ? Number(process.env.HOT_LOOT_TIER_ROLL) : Math.random();
   const tierId = rollHotLootTier(level, tierRoll, { isHuman, minTier });
-  const itemDef = pickHotLootItem(tierId, Math.random());
+  const itemDef = pickHotLootItem(tierId, Math.random(), { level });
   const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? 'loud_pity' : 'loud', nowMs });
 
   await client.query(
@@ -244,7 +248,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const nowMs = Date.now();
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
-  const [itemsRes, tacRes, msRes] = await Promise.all([
+  const [itemsRes, tacRes, msRes, colRes] = await Promise.all([
     client.query(
       `SELECT * FROM character_hot_loot
         WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
@@ -260,6 +264,10 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     client.query(
       'SELECT level_req, claimed_at FROM character_road_milestones WHERE character_id=$1',
       [ch.id],
+    ),
+    client.query(
+      "SELECT item_id FROM collection_log WHERE account_id=$1 AND category='hotloot'",
+      [ch.account_id],
     ),
   ]);
   const tacRow = tacRes.rows[0] || {};
@@ -293,6 +301,22 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     claimable: lvl >= m.level && !claimedSet.has(m.level),
   }));
 
+  const discoveredSet = new Set(colRes.rows.map((r: DomainValue) => String(r.item_id)));
+  const unlockedItems = HOT_LOOT_CATALOG.filter((item) => Number(item.minLvl || 1) <= lvl);
+  const lockedLevels = HOT_LOOT_CATALOG
+    .map((item) => Number(item.minLvl || 1))
+    .filter((m) => m > lvl);
+  const nextUnlockLevel = lockedLevels.length ? Math.min(...lockedLevels) : null;
+  const nextUnlockCount = nextUnlockLevel != null
+    ? HOT_LOOT_CATALOG.filter((item) => Number(item.minLvl || 1) === nextUnlockLevel).length
+    : 0;
+  const discoveryByTier = Object.fromEntries(HOT_LOOT_TIERS.map((t) => {
+    const tierAll = HOT_LOOT_CATALOG.filter((i) => i.tier === t.id);
+    const tierUnlocked = tierAll.filter((i) => Number(i.minLvl || 1) <= lvl);
+    const tierFound = tierAll.filter((i) => discoveredSet.has(i.id));
+    return [t.id, { discovered: tierFound.length, unlocked: tierUnlocked.length, total: tierAll.length }];
+  }));
+
   return {
     level: lvl,
     slots: { used: equipped.length, max: maxSlots, nextSlotLevel: maxSlots < 2 ? HOT_LOOT_CONFIG.SLOT2_MIN_LVL : null },
@@ -319,6 +343,14 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     equipped,
     items,
     milestones,
+    discovery: {
+      discovered: discoveredSet.size,
+      unlockedAtLevel: unlockedItems.length,
+      total: HOT_LOOT_CATALOG.length,
+      nextUnlockLevel,
+      nextUnlockCount,
+      byTier: discoveryByTier,
+    },
     tiers: HOT_LOOT_TIERS.map((t) => ({
       id: t.id,
       name: t.name,
@@ -521,7 +553,7 @@ export async function claimRoadMilestone(ch: CharacterRecord, levelReq: DomainVa
   if (!ins.rows.length) throw new GameError('already_claimed', 'You already claimed that Road to 30 milestone.');
 
   const granted: DomainValue[] = [];
-  const mainDef = pickHotLootItem(milestone.tier, Math.random(), { kind: milestone.kind });
+  const mainDef = pickHotLootItem(milestone.tier, Math.random(), { kind: milestone.kind, level: curLvl });
   granted.push(await grantHotLootItem(client, ch, mainDef, { source: `road_l${milestone.level}` }));
   if (milestone.bonusItemId) {
     const bonusDef = hotLootItemOf(milestone.bonusItemId);
