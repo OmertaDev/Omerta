@@ -24,7 +24,9 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          CRIME_FAVOR, RANK_LAP, HOT_CRIME, hotCrimeOf, REST, restedCapOf, restedPreviewOf,
          SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
-         LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
+         LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
+         HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, hotLootSlotsOf } from './rules.ts';
+import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { accrue } from './accrual.ts';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
@@ -241,6 +243,11 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     UNION ALL SELECT 'col100', category, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_collection_claims WHERE account_id=$2 AND tier=100
     UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1
     UNION ALL SELECT 'mdone', mission_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM missions_done WHERE character_id=$1
+    UNION ALL SELECT 'hl', id, item_id, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, NULL::numeric, expires_at
+      FROM character_hot_loot
+      WHERE character_id=$1 AND NOT consumed AND equipped AND (expires_at IS NULL OR expires_at > now())
+    UNION ALL SELECT 'rms', NULL::text, NULL::text, level_req::numeric, NULL::numeric, claimed_at
+      FROM character_road_milestones WHERE character_id=$1
     UNION ALL SELECT 'tac', COALESCE(buzz_kind, ''),
       json_build_object(
         'crimeStreak', crime_streak,
@@ -253,7 +260,15 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
         'jobsLeft', buzz_jobs_left,
         'favorJobsLeft', favor_jobs_left,
         'favorBonus', favor_bonus,
-        'favorMaxLvl', favor_max_lvl
+        'favorMaxLvl', favor_max_lvl,
+        'hotLootPity', hot_loot_pity,
+        'hotBurnerId', hot_burner_id,
+        'hotBurnerUntil', hot_burner_until,
+        'hotBurnerJobsLeft', hot_burner_jobs_left,
+        'hotBurnerFx', hot_burner_fx,
+        'crewBurnerUntil', crew_burner_until,
+        'crewBurnerBy', crew_burner_by,
+        'crewBurnerFx', crew_burner_fx
       )::text,
       crime_streak::numeric, CASE WHEN rookie_bail_used THEN 1 ELSE 0 END::numeric, buzz_until
       FROM character_tactical_state WHERE actor_id=$1`,
@@ -285,9 +300,16 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const rvback = of('rvback', (r: DomainValue) => ({ who: r.k, at: r.ts }));
   const refx = of('refx', (r: DomainValue) => ({ respect: Number(r.n) }));
   const mdone = of('mdone', (r: DomainValue) => ({ mission_id: r.k }));
+  const hotLootEquipped = of('hl', (r: DomainValue) => ({ id: r.k, item_id: r.k2, equipped: Number(r.n) === 1, consumed: false, expires_at: r.ts })).rows;
+  const roadMilestonesClaimed = new Set(of('rms', (r: DomainValue) => Number(r.n)).rows);
   const tacRow = grp.get('tac')?.[0] || null;
   const tactical: DomainValue = (() => {
-    if (!tacRow) return { crimeStreak: 0, rookieBailUsed: false, buzzKind: null, buzzUntil: null, cdMult: 1, repMult: 1, cashMult: 1, successBonus: 0, nerveMult: 1, jobsLeft: null, favorJobsLeft: 0, favorBonus: 0, favorMaxLvl: null };
+    if (!tacRow) return {
+      crimeStreak: 0, rookieBailUsed: false, buzzKind: null, buzzUntil: null, cdMult: 1, repMult: 1, cashMult: 1,
+      successBonus: 0, nerveMult: 1, jobsLeft: null, favorJobsLeft: 0, favorBonus: 0, favorMaxLvl: null,
+      hotLootPity: 0, hotBurnerId: null, hotBurnerUntil: null, hotBurnerJobsLeft: null, hotBurnerFx: null,
+      crewBurnerUntil: null, crewBurnerBy: null, crewBurnerFx: null,
+    };
     let parsed: DomainValue = {};
     try { parsed = JSON.parse(tacRow.k2 || '{}'); } catch { parsed = {}; }
     return {
@@ -304,8 +326,17 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       favorJobsLeft: Math.max(0, Number(parsed.favorJobsLeft ?? 0)),
       favorBonus: Number(parsed.favorBonus ?? 0),
       favorMaxLvl: parsed.favorMaxLvl == null ? null : Number(parsed.favorMaxLvl),
+      hotLootPity: Math.max(0, Number(parsed.hotLootPity ?? 0)),
+      hotBurnerId: parsed.hotBurnerId || null,
+      hotBurnerUntil: parsed.hotBurnerUntil || null,
+      hotBurnerJobsLeft: parsed.hotBurnerJobsLeft == null ? null : Number(parsed.hotBurnerJobsLeft),
+      hotBurnerFx: parsed.hotBurnerFx || null,
+      crewBurnerUntil: parsed.crewBurnerUntil || null,
+      crewBurnerBy: parsed.crewBurnerBy || null,
+      crewBurnerFx: parsed.crewBurnerFx || null,
     };
   })();
+  const hotLootFx = aggregateHotLootFx(hotLootEquipped, tactical);
   const accountDay = of('aday', (r: DomainValue) => ({ scope: r.k, claimId: r.k2, slot: n(r.n) })).rows;
   const accountDailyRows = accountDay.filter((r: DomainValue) => r.scope === 'daily')
     .map((r: DomainValue) => ({ claim_id: r.claimId, slot: r.slot }));
@@ -389,6 +420,9 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const catchupMult = catchupMultOf(levelOf(Number(ch.respect || 0)), medianLvl, seasonDayOf());
   return {
     catchupMult,
+    hotLootEquipped,
+    hotLootFx,
+    roadMilestonesClaimed,
     businesses,
     speakeasy,
     fighters,
@@ -946,6 +980,10 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
       if (after <= PACING.LEVEL_UP_REFILL_FULL_MAX_LVL) {
         ch.energy = Math.max(curE, maxE);
         ch.nerve = Math.max(curN, maxN);
+      } else if (after <= HOT_LOOT_CONFIG.REFILL_TAPER_MID_MAX_LVL) {
+        const pct = HOT_LOOT_CONFIG.REFILL_TAPER_MID_PCT;
+        ch.energy = Math.max(curE, Math.min(maxE, Math.max(curE + PACING.LEVEL_UP_REFILL_FLAT_ENERGY, Math.floor(maxE * pct))));
+        ch.nerve = Math.max(curN, Math.min(maxN, Math.max(curN + Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * pct))));
       } else {
         const flatN = after >= 30
           ? Math.max(Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * 0.40))
@@ -1525,7 +1563,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
   const assets = owned.assets || [];
   const gear = owned.gear || [];
   const equippedGear = Array.isArray(owned.equippedGear) ? owned.equippedGear : activeGearOf(gear, ch.gear_loadout, 3);
-  const eff = (s: DomainValue) => effStat(ch[s], s, assets, equippedGear);
+  const eff = (s: DomainValue) => effStat(ch[s], s, assets, equippedGear) + Number(owned.hotLootFx?.[s] || 0);
   const checkinState = checkinStateOf(ch, acct);
   const checkinQuote = checkinQuoteOf(ch, acct, dayOf(), !!owned.checkinClaimed);
   return { id: ch.id, name: ch.name, generation: ch.generation, level: lvl, onchainCrafting: false,
@@ -1729,6 +1767,17 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
         unspentSkillPoints,
         skillsCount: skillSet.size,
         effectiveStreetCooldownSeconds: Math.ceil(effectiveStreetCooldownMs(lvl, !!acct.agent_flag, boost?.cdMult || 1) / 1000),
+        hotLoot: {
+          slotsUsed: (owned.hotLootEquipped || []).length,
+          slotsMax: hotLootSlotsOf(lvl),
+          pity: Number(owned.tactical?.hotLootPity || 0),
+          pityMax: HOT_LOOT_CONFIG.PITY_MAX,
+          equipped: (owned.hotLootEquipped || []).map((r: DomainValue) => serializeHotLootRow(r, now)),
+          activeFx: owned.hotLootFx || null,
+          claimableMilestones: ROAD_TO_30_MILESTONES
+            .filter((m) => lvl >= m.level && !(owned.roadMilestonesClaimed instanceof Set && owned.roadMilestonesClaimed.has(m.level)))
+            .map((m) => ({ level: m.level, title: m.title, rewardLabel: m.rewardLabel })),
+        },
       };
     })(),
     getawayCarId: ch.getaway_car_id || null,
@@ -1885,14 +1934,15 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
   )).rows[0];
   const cc = ch.gun != null ? gunConcealOf(ch.gun) : null;
-  const heatMult = (wireRigActive ? 0.85 : 1) * (cloakActive ? 0.75 : 1) * (policeConc ? 0.75 : 1);
+  const hotLootFx = h.owned?.hotLootFx || { muscle: 0, cunning: 0, speed: 0, loudSuccessBonus: 0, crimeSuccessBonus: 0, heatMult: 1, jailMult: 1, repMult: 1, crateMult: 1 };
+  const heatMult = (wireRigActive ? 0.85 : 1) * (cloakActive ? 0.75 : 1) * (policeConc ? 0.75 : 1) * Number(hotLootFx.heatMult || 1);
   const baseHeat = (ap.heat || 0) + (cc != null && ap.id === 'loud' && cc <= 4 ? 1 : 0);
   if (baseHeat > 0) ch.heat = Math.min(100, Number(ch.heat || 0) + Math.max(0, Math.round(baseHeat * heatMult)));
   const ev = cityEventOf(dayOf());
   const rIdx = rankIdxOf(lvl);
   const held = [...(h.owned?.held || []), ...(h.owned?.deedPerk || [])];
   const equippedGear = Array.isArray(h.owned?.equippedGear) ? h.owned.equippedGear : activeGearOf(h.owned?.gear || [], ch.gear_loadout, 3);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned?.assets || [], equippedGear);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned?.assets || [], equippedGear) + Number(hotLootFx[s] || 0);
   const gangLevel = h.owned?.gang ? gangLevelOf(h.owned.gang.treasury) : 0;
   const cs = M3.CRIME_STAT;
   let statEdge = eff('cunning') * cs.CUN + eff('speed') * cs.SPD - cs.OFFSET;
@@ -1939,8 +1989,17 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     ch.rested_at = new Date(nowMs);
     ch.rested_respect = restedPool;
   }
+  const hotLootSuccessBonus = Number(hotLootFx.crimeSuccessBonus || 0) + (ap.id === 'loud' ? Number(hotLootFx.loudSuccessBonus || 0) : 0);
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus + homePrepBonus + boostSuccessBonus + favorSuccessBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus + homePrepBonus + boostSuccessBonus + favorSuccessBonus + hotLootSuccessBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
+  if (h.owned?.tactical?.hotBurnerJobsLeft != null && Number(h.owned.tactical.hotBurnerJobsLeft) > 0) {
+    const nextHotJobs = Math.max(0, Number(h.owned.tactical.hotBurnerJobsLeft) - 1);
+    await client.query(
+      'UPDATE character_tactical_state SET hot_burner_jobs_left=$2 WHERE actor_id=$1',
+      [String(ch.id), nextHotJobs],
+    );
+    h.owned.tactical.hotBurnerJobsLeft = nextHotJobs;
+  }
   const roll = Math.random();
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
@@ -1995,7 +2054,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
       let soldierCut = 0;
       if (second) { soldierCut = Math.floor(take * SOLDIERS.CUT_BPS / 10000); take -= soldierCut; }
-      const rep = Math.round(c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult) + streakRepBonus;
+      const rep = Math.round(c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)) + streakRepBonus;
       let restedUsed = 0;
       if (isHuman && restedPool >= 1) {
         restedUsed = Math.min(Math.floor(restedPool), rep);
@@ -2023,7 +2082,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: funded, reason: 'crime:take', counterparty: markRow.id });
       if (take - funded > 0)
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take - funded, reason: `crime:${c.id}` });
-      const pCrate = Math.min(0.65, (0.18 + c.nerve * 0.012) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult);
+      const pCrate = Math.min(0.65, (0.18 + c.nerve * 0.012) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult * Number(hotLootFx.crateMult || 1));
       let crates = 0;
       const firstCrimeBonusAllowed = isHuman && isFirstCrime
         ? await takeAccountDailyClaim(client, ch.account_id, 0, 'starter', 'first_crime')
@@ -2088,8 +2147,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
       const soldier = second ? await soldierResult(client, h, ch, second, { success: true }) : null;
       let clue: DomainValue = null;
+      const quietIntelMult = ap.id === 'quiet' ? HOT_LOOT_CONFIG.QUIET_INTEL_MULT : 1;
       try {
-        const clueP = process.env.CLUE_DROP_P != null ? Number(process.env.CLUE_DROP_P) : CLUES.DROP_P;
+        const clueP = (process.env.CLUE_DROP_P != null ? Number(process.env.CLUE_DROP_P) : CLUES.DROP_P) * quietIntelMult;
         const clueRoll = Math.random();
         if (!(ch.clue_at && new Date(ch.clue_at) > new Date()) && clueRoll < clueP) {
           if (clueSavepoints === null) {
@@ -2119,7 +2179,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       try {
         const fpBonus = process.env.INSIDE_TIP_P == null && ch.loc === flashpointOf().districtId
           ? FLASHPOINT.INSIDE_TIP_BONUS_P : 0;
-        const tipP = (process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P) + fpBonus;
+        const tipP = ((process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P) + fpBonus) * quietIntelMult;
         if ((c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL || fireHit) && !hasActiveInsideTip(ch) && (fireHit || Math.random() < tipP)) {
           const others = DISTRICTS.filter((d: DomainValue) => d.id !== ch.loc);
           const targetDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
@@ -2130,7 +2190,22 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
           insideTip = { districtId: targetDist.id, name: targetDist.name, expiresAt: tipUntil.toISOString() };
         }
       } catch { /* inside tip is non-blocking */ }
+      let hotLootResult: DomainValue = null;
+      if (ap.id === 'loud') {
+        try {
+          hotLootResult = await rollLoudHotLoot(client, h, ch, {
+            level: levelOf(Number(ch.respect || 0)),
+            heat: Number(ch.heat || 0),
+            crimeStreak: nextStreak,
+            isHuman,
+            won: true,
+            nowMs,
+          });
+        } catch { /* hot loot is non-blocking */ }
+      }
       return { ok: true, success: true, approach: ap.id, take, rep, crates, makingsDrop, clue,
+        ...(hotLootResult?.drop ? { hotLootDrop: hotLootResult.drop } : {}),
+        ...(hotLootResult ? { hotLootPity: { pity: hotLootResult.pity, max: hotLootResult.pityMax, triggered: hotLootResult.pityTriggered } } : {}),
         ...(insideTip ? { insideTip } : {}),
         ...(crackedUntilIso ? { crackedUntil: crackedUntilIso } : {}),
         ...(fatEnvelope ? { fatEnvelope: true } : {}),
@@ -2171,6 +2246,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     const baseJail = c.jail > 0 ? Math.max(c.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
     const rookieGrace = (h?.acct && !h.acct.agent_flag && lvl < FIRST_SESSION_GRACE.MAX_LEVEL) ? FIRST_SESSION_GRACE.JAIL_MULT : 1;
     const jailS = (alleySlip || rankLapActive) ? 0 : Math.round(baseJail * (ev.jailMult || 1) * (rIdx >= 5 ? 0.8 : 1) * ap.jailMult
+      * Number(hotLootFx.jailMult || 1)
       * skillMult(h, 'getaway', SKILLS.FX.JAIL_MULT)
       * masteryFx(h, 'larceny') // TRADES perk (pacing — stacks with getaway; flagged in BALANCE)
       * pathFx(ch, 'jailStint') // PATHS v2 — the Kitchen's handicap (the Bureau knows a cook)
@@ -2217,7 +2293,22 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     await h.rngLog(client, ch.id, `crime:${c.id}`, roll, favorApplies ? `fail favor+${favorSuccessBonus}` : 'fail');
     await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: false });
     const soldier = second ? await soldierResult(client, h, ch, second, { success: false, cause: 'busted on a job' }) : null;
+    let hotLootFailPity: DomainValue = null;
+    if (ap.id === 'loud') {
+      try {
+        const pr = await rollLoudHotLoot(client, h, ch, {
+          level: lvl,
+          heat: Number(ch.heat || 0),
+          crimeStreak: 0,
+          isHuman,
+          won: false,
+          nowMs,
+        });
+        hotLootFailPity = { pity: pr.pity, max: pr.pityMax, triggered: false };
+      } catch { /* hot loot pity is non-blocking */ }
+    }
     return { ok: true, success: false, approach: ap.id, jailSeconds: jailS, victim: mark, soldier,
+      ...(hotLootFailPity ? { hotLootPity: hotLootFailPity } : {}),
       ...(alleySlip ? { alleySlip: true } : {}),
       ...(rankLapActive ? { rankLap: true } : {}),
       ...(jailS > 0 ? { fixerFavorGranted: { jobsLeft: CRIME_FAVOR.JOBS, bonus: CRIME_FAVOR.BONUS, maxLvl: c.lvl } } : {}),

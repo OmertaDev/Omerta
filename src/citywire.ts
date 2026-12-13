@@ -27,6 +27,7 @@ const WIRE: DomainValue = {
   breakout: (e: DomainValue) => e.crew > 1 ? `🚨 ${e.crew} inmates went over the wall together — a jailbreak.`
     : `🚨 Somebody went over the wall — a prison break.`,
   boxing_title_fight: (e: DomainValue) => `🥊 Title fight announced: **${e.card}**.`,
+  immortal_loot: (e: DomainValue) => e.item ? `🔥 **${e.who}** went loud and pulled an IMMORTAL drop: *${e.item}* — permanent street legend.` : null,
 };
 
 const MAX_PER_WINDOW = 20;      // at most 20 posts …

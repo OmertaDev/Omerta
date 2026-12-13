@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { adultAuthFixture } from './auth-fixture.js';
+
+process.env.NODE_ENV = 'test';
+process.env.RATE_LIMIT = 'off';
+process.env.CLUE_DROP_P = '0';
+process.env.FAT_ENVELOPE_P = '0';
+process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
+
+const { buildServer } = await import('./server-fixture.js');
+const { HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, hotLootDropChanceOf, rollHotLootTier } = await import('../src/rules.ts');
+const { runLedgerInvariants } = await import('../src/invariants.ts');
+const { __setDeliver } = await import('../src/citywire.ts');
+
+const app = await buildServer();
+const pool = app.pool;
+
+process.env.CITY_WIRE_WEBHOOK_URL = 'https://wire.test/hook';
+const wireEvents = [];
+__setDeliver((_url, line) => { wireEvents.push(line); });
+
+const call = async (method, url, { token, body, key = crypto.randomUUID() } = {}) => {
+  const res = await app.inject({
+    method,
+    url,
+    payload: body,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      'idempotency-key': key,
+    },
+  });
+  return { code: res.statusCode, body: res.json() };
+};
+
+let ipSeq = 1;
+const mk = async (name, { agent = false } = {}) => {
+  const authRes = agent
+    ? await call('POST', '/v1/auth/agent', { body: { bootstrapSecret: crypto.randomBytes(32).toString('base64url') } })
+    : await call('POST', '/v1/auth/guest', { body: adultAuthFixture() });
+  assert.equal(authRes.code, 200, JSON.stringify(authRes.body));
+  const token = authRes.body.token;
+  const chRes = await call('POST', '/v1/character', { token, body: { name } });
+  assert.equal(chRes.code, 200, JSON.stringify(chRes.body));
+  const me = (await call('GET', '/v1/me', { token })).body.character;
+  const accountId = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [me.id])).rows[0].account_id;
+  const ip = `2001:db8:beef::${(++ipSeq).toString(16)}`;
+  await pool.query("UPDATE accounts SET created_ip=$2, last_ip=$2, created_ip_authority='direct_socket_v1' WHERE id=$1", [accountId, ip]);
+  return { token, id: me.id, accountId, name };
+};
+
+const meOf = async (token) => (await call('GET', '/v1/me', { token })).body.character;
+const seedCh = (id, sql) => pool.query(`UPDATE characters SET ${sql} WHERE id=$1`, [id]);
+
+const origRandom = Math.random;
+try {
+  // ── 1. UNIT CHECKS: drop odds, heat/streak scaling, level gates, human-only Immortal ──
+  assert(hotLootDropChanceOf({ heat: 40, crimeStreak: 5, isHuman: true }) > hotLootDropChanceOf({ heat: 0, crimeStreak: 0, isHuman: true }),
+    'Higher heat + streak boosts Go Loud drop odds');
+  assert(hotLootDropChanceOf({ heat: 20, crimeStreak: 0, isHuman: false }) < hotLootDropChanceOf({ heat: 20, crimeStreak: 0, isHuman: true }),
+    'Agents have lower drop odds than humans');
+  assert.equal(rollHotLootTier(5, 0.999, { isHuman: true }), 'uncommon', 'L5 caps at uncommon');
+  assert.equal(rollHotLootTier(10, 0.999, { isHuman: true }), 'rare', 'L10 unlocks rare');
+  assert.equal(rollHotLootTier(15, 0.999, { isHuman: true }), 'epic', 'L15 unlocks epic');
+  assert.equal(rollHotLootTier(20, 0.999, { isHuman: true }), 'immortal', 'L20 human unlocks immortal');
+  assert.equal(rollHotLootTier(25, 0.999, { isHuman: false }), 'epic', 'Agents can never roll immortal');
+
+  // ── 2. GO LOUD DROP + TIP-OFF PITY + EQUIP/STAT BOOST + EXPIRY + SALVAGE ──
+  const p = await mk('Loud Louie');
+  await seedCh(p.id, 'nerve=80, energy=100, cunning=150, speed=150, muscle=150, street_action_at=NULL');
+
+  // Miss drop -> pity increments to 1
+  process.env.HOT_LOOT_DROP_P = '0';
+  Math.random = () => 0.1;
+  const rMiss = await call('POST', '/v1/crimes/pick', { token: p.token, body: { approach: 'loud' } });
+  assert.equal(rMiss.code, 200, JSON.stringify(rMiss.body));
+  assert.equal(rMiss.body.success, true);
+  assert.equal(rMiss.body.hotLootDrop, undefined);
+  assert.equal(rMiss.body.hotLootPity?.pity, 1, 'Miss increments Tip-Off pity to 1');
+
+  // Bust on Go Loud -> pity increments to 2
+  await seedCh(p.id, 'street_action_at=NULL, nerve=80, jail_until=NULL');
+  Math.random = () => 0.999;
+  const rBust = await call('POST', '/v1/crimes/stereo', { token: p.token, body: { approach: 'loud' } });
+  assert.equal(rBust.code, 200);
+  assert.equal(rBust.body.success, false);
+  assert.equal(rBust.body.hotLootPity?.pity, 2, 'Bust on Go Loud also increments Tip-Off pity');
+
+  // Reach pity threshold (7 -> 8 on next win) -> guaranteed drop even when HOT_LOOT_DROP_P=0
+  await pool.query('UPDATE character_tactical_state SET hot_loot_pity=$2 WHERE actor_id=$1', [p.id, HOT_LOOT_CONFIG.PITY_MAX - 1]);
+  await seedCh(p.id, 'street_action_at=NULL, nerve=80, jail_until=NULL');
+  Math.random = () => 0.05;
+  const rPity = await call('POST', '/v1/crimes/pick', { token: p.token, body: { approach: 'loud' } });
+  assert.equal(rPity.code, 200, JSON.stringify(rPity.body));
+  assert.equal(rPity.body.success, true);
+  assert(rPity.body.hotLootDrop, 'Pity threshold guarantees a Hot Loot drop');
+  assert.equal(rPity.body.hotLootPity?.triggered, true);
+  assert.equal(rPity.body.hotLootPity?.pity, 0, 'Pity resets to 0 on drop');
+
+  // Verify GET /v1/hot-loot board and equip/salvage
+  const board1 = await call('GET', '/v1/hot-loot', { token: p.token });
+  assert.equal(board1.code, 200);
+  assert(board1.body.items.length >= 1, 'Dropped item appears on Hot Loot board');
+  assert.equal(board1.body.slots.max, 1, 'L1-L14 has 1 Hot Gear slot');
+
+  // Seed a specific gear item to test equip -> stat boost -> unequip -> salvage
+  const baseMe = await meOf(p.token);
+  const gearId = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed, expires_at)
+     VALUES ($1, $2, $3, 'hl_knuckles', 'uncommon', 'gear', false, false, now() + interval '12 hours')`,
+    [gearId, p.id, p.accountId],
+  );
+  const eqRes = await call('POST', `/v1/hot-loot/${gearId}/equip`, { token: p.token });
+  assert.equal(eqRes.code, 200, JSON.stringify(eqRes.body));
+  assert.equal(eqRes.body.equippedId, gearId);
+  const eqMe = await meOf(p.token);
+  assert.equal(eqMe.eff.muscle, baseMe.eff.muscle + 5, 'Equipping Dockside Knuckledusters boosts effective muscle by +5');
+  assert.equal(eqMe.hotLoot.slotsUsed, 1);
+
+  // Expire the gear -> stat boost disappears automatically
+  await pool.query("UPDATE character_hot_loot SET expires_at = now() - interval '1 minute' WHERE id=$1", [gearId]);
+  const expMe = await meOf(p.token);
+  assert.equal(expMe.eff.muscle, baseMe.eff.muscle, 'Expired Hot Gear no longer boosts stats');
+
+  // Salvage an unexpired gear item -> increments Tip-Off pity
+  const salvageId = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed, expires_at)
+     VALUES ($1, $2, $3, 'hl_nickel38', 'rare', 'gear', false, false, now() + interval '24 hours')`,
+    [salvageId, p.id, p.accountId],
+  );
+  const salRes = await call('POST', `/v1/hot-loot/${salvageId}/salvage`, { token: p.token });
+  assert.equal(salRes.code, 200, JSON.stringify(salRes.body));
+  assert.equal(salRes.body.pityGain, 2, 'Rare salvage grants +2 Tip-Off pity');
+  assert.equal(salRes.body.pity, 2);
+
+  // ── 3. IMMORTAL DROP (L20+ HUMAN): PERMANENT, NO SALVAGE, CITY WIRE BROADCAST ──
+  await seedCh(p.id, `respect=${PACING.LEVEL_DIVISOR * 361}, street_action_at=NULL, nerve=80, jail_until=NULL`); // L20
+  process.env.HOT_LOOT_DROP_P = '1';
+  process.env.HOT_LOOT_TIER_ROLL = '0.9999';
+  Math.random = () => 0.05;
+  const rImm = await call('POST', '/v1/crimes/pick', { token: p.token, body: { approach: 'loud' } });
+  assert.equal(rImm.code, 200, JSON.stringify(rImm.body));
+  assert.equal(rImm.body.hotLootDrop?.tier, 'immortal', 'L20 human rolls Immortal drop');
+  assert.equal(rImm.body.hotLootDrop?.permanent, true, 'Immortal gear is permanent');
+  assert.equal(rImm.body.hotLootDrop?.expiresAt, null, 'Immortal gear has no expiry');
+  assert(wireEvents.some((line) => typeof line === 'string' && line.includes('IMMORTAL')), 'Immortal drop broadcasts to City Wire');
+
+  const immSalvage = await call('POST', `/v1/hot-loot/${rImm.body.hotLootDrop.id}/salvage`, { token: p.token });
+  assert.equal(immSalvage.code, 400);
+  assert.equal(immSalvage.body.error, 'immortal_permanent', 'Immortal gear cannot be salvaged');
+
+  // ── 4. BURNERS (INSTANT + CREW BURNER) ──
+  const mate = await mk('Crew Mate');
+  // Put p and mate in the same gang
+  const gangId = `gang-${crypto.randomUUID().slice(0, 8)}`;
+  await pool.query("INSERT INTO gangs (id, name, tag, treasury) VALUES ($1, 'Loud Crew', 'LOUD', 0)", [gangId]);
+  await pool.query("INSERT INTO gang_members (gang_id, character_id, role) VALUES ($1, $2, 'boss'), ($1, $3, 'soldier')", [gangId, p.id, mate.id]);
+
+  // Instant burner (Alibi Stub: -12 heat, +2 nerve)
+  await seedCh(p.id, 'heat=30, nerve=10');
+  const stubId = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed)
+     VALUES ($1, $2, $3, 'hl_alibistub', 'common', 'burner', false, false)`,
+    [stubId, p.id, p.accountId],
+  );
+  const actStub = await call('POST', `/v1/hot-loot/${stubId}/activate`, { token: p.token });
+  assert.equal(actStub.code, 200, JSON.stringify(actStub.body));
+  assert.equal(actStub.body.instant.heatReduced, 12);
+  assert.equal(actStub.body.instant.nerveGained, 2);
+
+  // Crew burner (Crew Round of Rye) buffs self + gang mate
+  const ryeId = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed)
+     VALUES ($1, $2, $3, 'hl_crewrye', 'uncommon', 'burner', false, false)`,
+    [ryeId, p.id, p.accountId],
+  );
+  const actRye = await call('POST', `/v1/hot-loot/${ryeId}/activate`, { token: p.token });
+  assert.equal(actRye.code, 200, JSON.stringify(actRye.body));
+  assert.equal(actRye.body.crew, true);
+  assert.equal(actRye.body.crewBuffedCount, 1, 'Crew burner buffs living family mate');
+  const mateBoard = await call('GET', '/v1/hot-loot', { token: mate.token });
+  assert.equal(mateBoard.body.crewBurner?.by, p.name, 'Gang mate receives active Crew Burner buff');
+
+  // ── 5. ROAD TO 30 MILESTONES & SLOT #2 AT L15 ──
+  const boardL20 = await call('GET', '/v1/hot-loot', { token: p.token });
+  assert.equal(boardL20.body.slots.max, 2, 'L15+ unlocks Hot Gear Slot #2');
+  assert.equal(boardL20.body.milestones.length, ROAD_TO_30_MILESTONES.length);
+  const claim5 = await call('POST', '/v1/hot-loot/milestones/5/claim', { token: p.token });
+  assert.equal(claim5.code, 200, JSON.stringify(claim5.body));
+  assert.equal(claim5.body.granted.length, 1);
+  const claim5Dup = await call('POST', '/v1/hot-loot/milestones/5/claim', { token: p.token });
+  assert.equal(claim5Dup.code, 400);
+  assert.equal(claim5Dup.body.error, 'already_claimed');
+  const claim30Early = await call('POST', '/v1/hot-loot/milestones/30/claim', { token: p.token });
+  assert.equal(claim30Early.code, 400);
+  assert.equal(claim30Early.body.error, 'level_locked');
+
+  // ── 6. SMOOTH L16-L29 LEVEL-UP REFILL TAPER ──
+  const taperP = await mk('Taper Tony');
+  // L17 -> L18 (respect for L18 = 10 * 17^2 = 2890). Seed at 2888 with low energy/nerve.
+  await seedCh(taperP.id, 'respect=2888, energy=5, nerve=5, cunning=200, speed=200, street_action_at=NULL, refill_used=0');
+  process.env.HOT_LOOT_DROP_P = '0';
+  Math.random = () => 0.05;
+  const lvlRes = await call('POST', '/v1/crimes/pick', { token: taperP.token, body: { approach: 'standard' } });
+  assert.equal(lvlRes.code, 200);
+  const afterTaper = await meOf(taperP.token);
+  assert(afterTaper.level >= 18, `leveled to L18+ (got ${afterTaper.level})`);
+  assert(afterTaper.energy >= Math.floor(afterTaper.maxEnergy * 0.75) - 1,
+    `L16-20 taper refills energy to >=75% (got ${afterTaper.energy}/${afterTaper.maxEnergy})`);
+  assert(afterTaper.nerve >= Math.floor(afterTaper.maxNerve * 0.75) - 1,
+    `L16-20 taper refills nerve to >=75% (got ${afterTaper.nerve}/${afterTaper.maxNerve})`);
+
+  // ── 7. LEDGER INVARIANTS (ZERO DRIFT) ──
+  const inv = await runLedgerInvariants(pool, { alert: false });
+  for (const c of inv.checks) {
+    assert.equal(Number(c.drift), 0, `ledger invariant ${c.name} drift must be 0 (got ${c.drift})`);
+  }
+
+  console.log('✓ hot-loot (Go Loud drops, 5 tiers, Immortal permanent/wire, burners/crew burners, pity, Road to 30, L16-29 refill taper) passed');
+} finally {
+  Math.random = origRandom;
+  delete process.env.HOT_LOOT_DROP_P;
+  delete process.env.HOT_LOOT_TIER_ROLL;
+  await app.close();
+}

@@ -1,0 +1,531 @@
+import crypto from 'node:crypto';
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
+import { GameError, notify } from './game.ts';
+import { postCityWire } from './citywire.ts';
+import {
+  HOT_LOOT_CONFIG,
+  HOT_LOOT_TIERS,
+  ROAD_TO_30_MILESTONES,
+  hotLootDropChanceOf,
+  hotLootItemOf,
+  hotLootSlotsOf,
+  hotLootTierOf,
+  ladderFx,
+  levelOf,
+  nerveCapOf,
+  pickHotLootItem,
+  rollHotLootTier,
+} from './rules.ts';
+
+function parseFx(raw: DomainValue): Record<string, number> {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw as Record<string, number>;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function serializeHotLootRow(row: DomainValue, nowMs = Date.now()) {
+  const def = hotLootItemOf(row.item_id);
+  const tier = hotLootTierOf(row.tier || def?.tier || 'common');
+  const expMs = row.expires_at ? new Date(row.expires_at).getTime() : null;
+  const remainingSeconds = expMs != null ? Math.max(0, Math.ceil((expMs - nowMs) / 1000)) : null;
+  return {
+    id: row.id,
+    itemId: row.item_id,
+    name: def?.name || row.item_id,
+    desc: def?.desc || '',
+    tier: tier.id,
+    tierName: tier.name,
+    color: tier.color,
+    kind: row.kind || def?.kind || 'gear',
+    crew: Boolean(def?.crew),
+    fx: def?.fx || {},
+    equipped: Boolean(row.equipped),
+    permanent: expMs == null && (row.kind || def?.kind) === 'gear',
+    obtainedAt: row.obtained_at ? new Date(row.obtained_at).toISOString() : null,
+    expiresAt: expMs != null ? new Date(expMs).toISOString() : null,
+    remainingSeconds,
+    salvagePity: tier.salvagePity,
+    source: row.source || 'loud',
+  };
+}
+
+export function aggregateHotLootFx(
+  equippedRows: DomainValue[] = [],
+  tactical: DomainValue = {},
+  nowMs = Date.now(),
+) {
+  const out = {
+    muscle: 0,
+    cunning: 0,
+    speed: 0,
+    loudSuccessBonus: 0,
+    crimeSuccessBonus: 0,
+    heatMult: 1,
+    jailMult: 1,
+    repMult: 1,
+    crateMult: 1,
+  };
+
+  const apply = (fx: Record<string, number>) => {
+    if (!fx || typeof fx !== 'object') return;
+    if (fx.muscle) out.muscle += Number(fx.muscle) || 0;
+    if (fx.cunning) out.cunning += Number(fx.cunning) || 0;
+    if (fx.speed) out.speed += Number(fx.speed) || 0;
+    if (fx.loudSuccessBonus) out.loudSuccessBonus += Number(fx.loudSuccessBonus) || 0;
+    if (fx.crimeSuccessBonus) out.crimeSuccessBonus += Number(fx.crimeSuccessBonus) || 0;
+    if (fx.heatMult && fx.heatMult > 0) out.heatMult *= Number(fx.heatMult);
+    if (fx.jailMult && fx.jailMult > 0) out.jailMult *= Number(fx.jailMult);
+    if (fx.repMult && fx.repMult > 0) out.repMult *= Number(fx.repMult);
+    if (fx.crateMult && fx.crateMult > 0) out.crateMult *= Number(fx.crateMult);
+  };
+
+  for (const row of equippedRows) {
+    if (!row?.equipped || row?.consumed) continue;
+    const expMs = row.expires_at ? new Date(row.expires_at).getTime() : null;
+    if (expMs != null && expMs <= nowMs) continue;
+    const def = hotLootItemOf(row.item_id || row.itemId);
+    if (def?.fx) apply(def.fx);
+  }
+
+  const burnerUntilMs = tactical?.hotBurnerUntil ? new Date(tactical.hotBurnerUntil).getTime() : 0;
+  const burnerJobsOk = tactical?.hotBurnerJobsLeft == null || Number(tactical.hotBurnerJobsLeft) > 0;
+  if (tactical?.hotBurnerId && burnerUntilMs > nowMs && burnerJobsOk) {
+    apply(parseFx(tactical.hotBurnerFx));
+  }
+
+  const crewUntilMs = tactical?.crewBurnerUntil ? new Date(tactical.crewBurnerUntil).getTime() : 0;
+  if (crewUntilMs > nowMs && tactical?.crewBurnerFx) {
+    apply(parseFx(tactical.crewBurnerFx));
+  }
+
+  // Safe caps so stacked temporary modifiers stay bounded
+  out.loudSuccessBonus = Math.min(0.22, out.loudSuccessBonus);
+  out.crimeSuccessBonus = Math.min(0.18, out.crimeSuccessBonus);
+  out.heatMult = Math.max(0.45, Math.min(1.5, out.heatMult));
+  out.jailMult = Math.max(0.50, Math.min(1.5, out.jailMult));
+  out.repMult = Math.min(1.40, out.repMult);
+  out.crateMult = Math.min(1.75, out.crateMult);
+  return out;
+}
+
+export async function grantHotLootItem(
+  client: PoolClientLike,
+  ch: CharacterRecord,
+  itemDef: DomainValue,
+  { source = 'loud', nowMs = Date.now() }: DomainValue = {},
+) {
+  const tier = hotLootTierOf(itemDef.tier);
+  const id = crypto.randomUUID();
+  const expiresAt = itemDef.kind === 'gear' && tier.durationMs != null
+    ? new Date(nowMs + tier.durationMs)
+    : null;
+  const res = await client.query(
+    `INSERT INTO character_hot_loot
+       (id, character_id, account_id, item_id, tier, kind, equipped, consumed, obtained_at, expires_at, source)
+     VALUES ($1, $2, $3, $4, $5, $6, false, false, now(), $7, $8)
+     RETURNING *`,
+    [id, ch.id, ch.account_id, itemDef.id, tier.id, itemDef.kind, expiresAt, source],
+  );
+  // Keep inventory tidy: if over cap, drop oldest unequipped non-immortal common/uncommon item
+  const countRes = await client.query(
+    `SELECT id FROM character_hot_loot
+      WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      ORDER BY obtained_at DESC`,
+    [ch.id],
+  );
+  if (countRes.rows.length > HOT_LOOT_CONFIG.MAX_INVENTORY) {
+    await client.query(
+      `DELETE FROM character_hot_loot
+        WHERE id IN (
+          SELECT id FROM character_hot_loot
+           WHERE character_id=$1 AND NOT consumed AND NOT equipped AND tier <> 'immortal'
+           ORDER BY obtained_at ASC
+           LIMIT $2
+        )`,
+      [ch.id, countRes.rows.length - HOT_LOOT_CONFIG.MAX_INVENTORY],
+    );
+  }
+  return serializeHotLootRow(res.rows[0], nowMs);
+}
+
+export async function rollLoudHotLoot(
+  client: PoolClientLike,
+  h: ActionContext,
+  ch: CharacterRecord,
+  {
+    level,
+    heat = 0,
+    crimeStreak = 0,
+    isHuman = true,
+    won = false,
+    nowMs = Date.now(),
+  }: DomainValue,
+) {
+  const tacRes = await client.query(
+    'SELECT hot_loot_pity FROM character_tactical_state WHERE actor_id=$1',
+    [String(ch.id)],
+  );
+  const prevPity = Math.max(0, Number(tacRes.rows[0]?.hot_loot_pity || 0));
+
+  if (!won) {
+    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + 1);
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+       VALUES ($1, $2)
+       ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
+      [String(ch.id), nextPity],
+    );
+    if (h.owned?.tactical) h.owned.tactical.hotLootPity = nextPity;
+    return { drop: null, pity: nextPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: false };
+  }
+
+  const pityReady = prevPity + 1 >= HOT_LOOT_CONFIG.PITY_MAX;
+  const overrideP = process.env.HOT_LOOT_DROP_P != null ? Number(process.env.HOT_LOOT_DROP_P) : null;
+  const dropP = overrideP != null
+    ? Math.max(0, Math.min(1, overrideP))
+    : hotLootDropChanceOf({ heat, crimeStreak, isHuman });
+  const roll = Math.random();
+  const dropped = pityReady || (dropP > 0 && roll < dropP);
+
+  if (!dropped) {
+    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + 1);
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+       VALUES ($1, $2)
+       ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
+      [String(ch.id), nextPity],
+    );
+    if (h.owned?.tactical) h.owned.tactical.hotLootPity = nextPity;
+    return { drop: null, pity: nextPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: false };
+  }
+
+  const minTier = pityReady ? (Number(level) >= 10 ? 'rare' : 'uncommon') : null;
+  const tierRoll = process.env.HOT_LOOT_TIER_ROLL != null ? Number(process.env.HOT_LOOT_TIER_ROLL) : Math.random();
+  const tierId = rollHotLootTier(level, tierRoll, { isHuman, minTier });
+  const itemDef = pickHotLootItem(tierId, Math.random());
+  const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? 'loud_pity' : 'loud', nowMs });
+
+  await client.query(
+    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+     VALUES ($1, 0)
+     ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=0`,
+    [String(ch.id)],
+  );
+  if (h.owned?.tactical) h.owned.tactical.hotLootPity = 0;
+
+  await h.rngLog(client, ch.id, 'crime:hot_loot', roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
+  if (drop.tier === 'immortal') {
+    await notify(client, ch.id, 'hot_loot_immortal', {
+      itemId: drop.itemId,
+      name: drop.name,
+      tier: drop.tier,
+    });
+    postCityWire({
+      type: 'immortal_loot',
+      who: ch.name,
+      item: drop.name,
+    });
+  }
+
+  return { drop, pity: 0, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady };
+}
+
+export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h: ActionContext) {
+  const nowMs = Date.now();
+  const lvl = levelOf(Number(ch.respect || 0));
+  const maxSlots = hotLootSlotsOf(lvl);
+  const [itemsRes, tacRes, msRes] = await Promise.all([
+    client.query(
+      `SELECT * FROM character_hot_loot
+        WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+        ORDER BY equipped DESC, obtained_at DESC`,
+      [ch.id],
+    ),
+    client.query(
+      `SELECT hot_loot_pity, hot_burner_id, hot_burner_until, hot_burner_jobs_left, hot_burner_fx,
+              crew_burner_until, crew_burner_by, crew_burner_fx
+         FROM character_tactical_state WHERE actor_id=$1`,
+      [String(ch.id)],
+    ),
+    client.query(
+      'SELECT level_req, claimed_at FROM character_road_milestones WHERE character_id=$1',
+      [ch.id],
+    ),
+  ]);
+  const tacRow = tacRes.rows[0] || {};
+  const claimedSet = new Set(msRes.rows.map((r: DomainValue) => Number(r.level_req)));
+  const items = itemsRes.rows.map((r: DomainValue) => serializeHotLootRow(r, nowMs));
+  const equipped = items.filter((i: DomainValue) => i.equipped);
+  const tacticalView = {
+    hotBurnerId: tacRow.hot_burner_id || null,
+    hotBurnerUntil: tacRow.hot_burner_until || null,
+    hotBurnerJobsLeft: tacRow.hot_burner_jobs_left == null ? null : Number(tacRow.hot_burner_jobs_left),
+    hotBurnerFx: tacRow.hot_burner_fx || null,
+    crewBurnerUntil: tacRow.crew_burner_until || null,
+    crewBurnerBy: tacRow.crew_burner_by || null,
+    crewBurnerFx: tacRow.crew_burner_fx || null,
+  };
+  const activeFx = aggregateHotLootFx(itemsRes.rows, tacticalView, nowMs);
+  const burnerUntilMs = tacRow.hot_burner_until ? new Date(tacRow.hot_burner_until).getTime() : 0;
+  const burnerActive = Boolean(
+    tacRow.hot_burner_id && burnerUntilMs > nowMs
+    && (tacRow.hot_burner_jobs_left == null || Number(tacRow.hot_burner_jobs_left) > 0),
+  );
+  const crewUntilMs = tacRow.crew_burner_until ? new Date(tacRow.crew_burner_until).getTime() : 0;
+  const crewBurnerActive = Boolean(crewUntilMs > nowMs && tacRow.crew_burner_fx);
+
+  const milestones = ROAD_TO_30_MILESTONES.map((m) => ({
+    level: m.level,
+    title: m.title,
+    rewardLabel: m.rewardLabel,
+    tier: m.tier,
+    claimed: claimedSet.has(m.level),
+    claimable: lvl >= m.level && !claimedSet.has(m.level),
+  }));
+
+  return {
+    level: lvl,
+    slots: { used: equipped.length, max: maxSlots, nextSlotLevel: maxSlots < 2 ? HOT_LOOT_CONFIG.SLOT2_MIN_LVL : null },
+    pity: Math.max(0, Number(tacRow.hot_loot_pity || 0)),
+    pityMax: HOT_LOOT_CONFIG.PITY_MAX,
+    dropChancePreview: Math.round(hotLootDropChanceOf({
+      heat: Number(ch.heat || 0),
+      crimeStreak: Number(h.owned?.tactical?.crimeStreak || 0),
+      isHuman: !h.acct?.agent_flag,
+    }) * 100),
+    activeFx,
+    activeBurner: burnerActive ? {
+      itemId: tacRow.hot_burner_id,
+      name: hotLootItemOf(tacRow.hot_burner_id)?.name || tacRow.hot_burner_id,
+      remainingSeconds: Math.max(0, Math.ceil((burnerUntilMs - nowMs) / 1000)),
+      jobsLeft: tacRow.hot_burner_jobs_left == null ? null : Number(tacRow.hot_burner_jobs_left),
+      fx: parseFx(tacRow.hot_burner_fx),
+    } : null,
+    crewBurner: crewBurnerActive ? {
+      by: tacRow.crew_burner_by || 'Crewmate',
+      remainingSeconds: Math.max(0, Math.ceil((crewUntilMs - nowMs) / 1000)),
+      fx: parseFx(tacRow.crew_burner_fx),
+    } : null,
+    equipped,
+    items,
+    milestones,
+    tiers: HOT_LOOT_TIERS.map((t) => ({
+      id: t.id,
+      name: t.name,
+      minLvl: t.minLvl,
+      unlocked: lvl >= t.minLvl,
+      permanent: t.durationMs == null,
+      color: t.color,
+    })),
+  };
+}
+
+export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const lvl = levelOf(Number(ch.respect || 0));
+  const maxSlots = hotLootSlotsOf(lvl);
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.kind !== 'gear') throw new GameError('not_gear', 'Burners cannot be equipped — activate them instead.');
+  if (row.equipped) return { ok: true, already: true, board: await getHotLootBoard(ch, client, h) };
+
+  const curEquipped = (await client.query(
+    `SELECT id, tier, obtained_at FROM character_hot_loot
+      WHERE character_id=$1 AND equipped AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      ORDER BY (tier = 'immortal') ASC, obtained_at ASC`,
+    [ch.id],
+  )).rows;
+
+  let replacedId: string | null = null;
+  if (curEquipped.length >= maxSlots) {
+    const toDrop = curEquipped[0];
+    replacedId = toDrop.id;
+    await client.query('UPDATE character_hot_loot SET equipped=false WHERE id=$1', [toDrop.id]);
+  }
+  await client.query('UPDATE character_hot_loot SET equipped=true WHERE id=$1', [row.id]);
+  return {
+    ok: true,
+    equippedId: row.id,
+    replacedId,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function unequipHotGear(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const res = await client.query(
+    `UPDATE character_hot_loot SET equipped=false
+      WHERE id=$1 AND character_id=$2 AND NOT consumed
+      RETURNING id`,
+    [String(lootId || ''), ch.id],
+  );
+  if (!res.rows.length) throw new GameError('not_found', 'Hot Gear piece not found.');
+  return { ok: true, unequippedId: res.rows[0].id, board: await getHotLootBoard(ch, client, h) };
+}
+
+export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const nowMs = Date.now();
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That burner is missing or already spent.');
+  if (row.kind !== 'burner') throw new GameError('not_burner', 'Equip Hot Gear instead of activating it.');
+  const def = hotLootItemOf(row.item_id);
+  if (!def) throw new GameError('not_found', 'Unknown burner item.');
+
+  await client.query(
+    'UPDATE character_hot_loot SET consumed=true, equipped=false, activated_at=now() WHERE id=$1',
+    [row.id],
+  );
+
+  const fx = def.fx || {};
+  let instant: Record<string, number> = {};
+  if (fx.cool) {
+    const prevHeat = Number(ch.heat || 0);
+    ch.heat = Math.max(0, prevHeat - Number(fx.cool));
+    instant.heatReduced = prevHeat - ch.heat;
+  }
+  if (fx.nerve) {
+    const lvl = levelOf(Number(ch.respect || 0));
+    const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve'))
+      + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+    const prevN = Number(ch.nerve || 0);
+    ch.nerve = Math.min(maxN, prevN + Number(fx.nerve));
+    instant.nerveGained = Math.max(0, ch.nerve - prevN);
+  }
+
+  let crewBuffedCount = 0;
+  if (def.durationMs > 0) {
+    const until = new Date(nowMs + Number(def.durationMs));
+    const fxJson = JSON.stringify(fx);
+    if (def.crew) {
+      // Apply to self + all living family/crew members
+      const gangId = h.owned?.gang?.id || null;
+      const crewId = h.owned?.crewId || null;
+      const targetIds = new Set<string>([String(ch.id)]);
+      if (gangId) {
+        const members = (await client.query(
+          `SELECT gm.character_id FROM gang_members gm
+             JOIN characters c ON c.id = gm.character_id AND c.alive
+            WHERE gm.gang_id=$1`,
+          [gangId],
+        )).rows;
+        for (const m of members) targetIds.add(String(m.character_id));
+      } else if (crewId) {
+        const members = (await client.query(
+          `SELECT c.id FROM crew_members cm
+             JOIN characters c ON c.account_id = cm.account_id AND c.alive
+            WHERE cm.crew_id=$1`,
+          [crewId],
+        )).rows;
+        for (const m of members) targetIds.add(String(m.id));
+      }
+      for (const tid of targetIds) {
+        await client.query(
+          `INSERT INTO character_tactical_state (actor_id, crew_burner_until, crew_burner_by, crew_burner_fx)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (actor_id) DO UPDATE SET crew_burner_until=$2, crew_burner_by=$3, crew_burner_fx=$4`,
+          [tid, until, ch.name, fxJson],
+        );
+        if (tid !== String(ch.id)) {
+          crewBuffedCount += 1;
+          await notify(client, tid, 'crew_burner', { by: ch.name, item: def.name, until: until.toISOString() });
+        }
+      }
+    } else {
+      await client.query(
+        `INSERT INTO character_tactical_state (actor_id, hot_burner_id, hot_burner_until, hot_burner_jobs_left, hot_burner_fx)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (actor_id) DO UPDATE SET hot_burner_id=$2, hot_burner_until=$3, hot_burner_jobs_left=$4, hot_burner_fx=$5`,
+        [String(ch.id), def.id, until, def.jobs ?? null, fxJson],
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    activated: def.id,
+    name: def.name,
+    crew: Boolean(def.crew),
+    crewBuffedCount,
+    instant,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or already gone.');
+  if (row.tier === 'immortal') throw new GameError('immortal_permanent', 'Immortal pieces cannot be salvaged.');
+
+  const tier = hotLootTierOf(row.tier);
+  const pityGain = Math.max(1, Number(tier.salvagePity || 1));
+  await client.query('UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id=$1', [row.id]);
+  const tacRes = await client.query(
+    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+     VALUES ($1, LEAST($3::int, $2::int))
+     ON CONFLICT (actor_id) DO UPDATE
+       SET hot_loot_pity = LEAST($3::int, character_tactical_state.hot_loot_pity + $2::int)
+     RETURNING hot_loot_pity`,
+    [String(ch.id), pityGain, HOT_LOOT_CONFIG.PITY_MAX],
+  );
+  const pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  return {
+    ok: true,
+    salvagedId: row.id,
+    pityGain,
+    pity,
+    pityMax: HOT_LOOT_CONFIG.PITY_MAX,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function claimRoadMilestone(ch: CharacterRecord, levelReq: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const targetLvl = Number(levelReq);
+  const milestone = ROAD_TO_30_MILESTONES.find((m) => m.level === targetLvl);
+  if (!milestone) throw new GameError('bad_milestone', 'Unknown Road to 30 milestone.');
+  const curLvl = levelOf(Number(ch.respect || 0));
+  if (curLvl < milestone.level) {
+    throw new GameError('level_locked', `Reach level ${milestone.level} to claim ${milestone.title}.`);
+  }
+  const ins = await client.query(
+    `INSERT INTO character_road_milestones (character_id, level_req)
+     VALUES ($1, $2)
+     ON CONFLICT (character_id, level_req) DO NOTHING
+     RETURNING level_req`,
+    [ch.id, milestone.level],
+  );
+  if (!ins.rows.length) throw new GameError('already_claimed', 'You already claimed that Road to 30 milestone.');
+
+  const granted: DomainValue[] = [];
+  const mainDef = pickHotLootItem(milestone.tier, Math.random(), { kind: milestone.kind });
+  granted.push(await grantHotLootItem(client, ch, mainDef, { source: `road_l${milestone.level}` }));
+  if (milestone.bonusItemId) {
+    const bonusDef = hotLootItemOf(milestone.bonusItemId);
+    if (bonusDef) {
+      granted.push(await grantHotLootItem(client, ch, bonusDef, { source: `road_l${milestone.level}` }));
+    }
+  }
+  return {
+    ok: true,
+    milestone: { level: milestone.level, title: milestone.title, rewardLabel: milestone.rewardLabel },
+    granted,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}

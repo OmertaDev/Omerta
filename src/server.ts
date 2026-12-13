@@ -142,6 +142,7 @@ import { register as registerAlerts } from './routes/alerts.ts';
 import { register as registerSocialHub } from './routes/social-hub.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
+import { register as registerHotLoot } from './routes/hotloot.ts';
 import { fastifyLoggerConfig, reportUnhandledError, recordCspViolation } from './observability.ts';
 import { emailAuthStartBodySchema, emailAuthVerifyBodySchema, broadcastSharedBodySchema, screensBodySchema } from './schemas.ts';
 import * as Phone from './phone.ts';
@@ -2387,6 +2388,7 @@ export async function buildServer() {
   registerGateway(app, { pool, auth });
   registerDefi(app, { pool });
   registerUx(app, { pool, auth });
+  registerHotLoot(app, { pool, auth });
   app.post('/v1/loans/square', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.squareWanted(ch, client, h)));
   app.post('/v1/loans/settle-debt', { preHandler: auth }, async (req: DomainValue) =>
