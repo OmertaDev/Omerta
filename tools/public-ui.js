@@ -656,6 +656,7 @@ try {
   // Desktop tablists need repeated arrows, not just one successful selection. A generic
   // "focus the destination" handoff previously stole focus after the first arrow press.
   await mobile.setViewportSize({ width: 1280, height: 900 });
+  await mobile.evaluate(() => { const d = document.getElementById('city-directory'); if (d) d.open = true; });
   const visibleTabs = await mobile.locator('#tabs [role="tab"]:visible').evaluateAll((tabs) => tabs.map((tab) => tab.id));
   check(visibleTabs.length >= 2, 'keyboard navigation fixture has fewer than two visible tabs');
   if (visibleTabs.length >= 2) {

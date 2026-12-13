@@ -8418,21 +8418,21 @@
       if (dlg) dlg.remove();
       dlg = document.createElement('div');
       dlg.id = 'chapter-unlock-modal';
-      dlg.style.cssText = 'position:fixed;inset:0;z-index:92;background:rgba(8,7,10,.86);display:flex;align-items:center;justify-content:center;padding:16px';
-      dlg.innerHTML = `<div class="card" style="max-width:480px;width:100%;border-color:var(--gold)">
+      dlg.setAttribute('role', 'status');
+      dlg.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:92;max-width:420px;width:calc(100vw - 32px)';
+      dlg.innerHTML = `<div class="card" style="width:100%;border-color:var(--gold);box-shadow:0 12px 36px rgba(0,0,0,.72)">
         <div class="d" style="color:var(--gold);letter-spacing:1.4px;font-size:11px;font-weight:700">📖 THE BOOK — CHAPTER ${chIdx + 1} OPENED</div>
         <h3 style="margin:6px 0 4px">${esc(me.book.chapter.name || `Chapter ${chIdx + 1}`)}</h3>
         <div class="d" style="font-style:italic;margin-bottom:10px">"${esc(beat)}"</div>
         ${openedNames.length ? `<div class="d" style="margin-bottom:10px">Unlocked: ${openedNames.slice(0, 6).map((n) => `<span class="chip good">${esc(n)}</span>`).join(' ')}</div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="act prime" id="ch-unlock-go">Explore ${esc(firstTabName)} →</button>
-          <button type="button" class="act" id="ch-unlock-close">Stay here</button>
+          <button type="button" class="act" id="ch-unlock-close">Dismiss</button>
         </div>
       </div>`;
       document.body.appendChild(dlg);
       dlg.querySelector('#ch-unlock-close').onclick = () => dlg.remove();
       dlg.querySelector('#ch-unlock-go').onclick = () => { dlg.remove(); setTab(firstTab); };
-      dlg.onclick = (e) => { if (e.target === dlg) dlg.remove(); };
     }
   }
   function applyTabVisibility() {

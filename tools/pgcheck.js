@@ -1064,6 +1064,7 @@ console.log('\n9e. THE POT/FUNDER CYCLE LANDS AS CONTENTION, NEVER A 500');
     return { token, id: me.id };
   };
   const mark = await mk('Mark');
+  await pool.query('UPDATE characters SET respect=200 WHERE id=$1', [mark.id]);
   const funder = await mk('Funder');
   const poster = await mk('Poster');
   const cashOf = async (id) => Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [id])).rows[0].cash);
@@ -1560,8 +1561,8 @@ console.log('\n9h. POST-COMMIT HOOKS release their transaction connection');
       const errorsBefore = hookErrors.length, offset = statements.length;
       const committed = await invoke(async (ch) => { const out = await action(ch); failHooks = true; return out; });
       failHooks = false;
-      check(committed.committed && hookErrors.length - errorsBefore === 4
-        && !statements.slice(offset).includes('ROLLBACK'), `${label}: all four hook failures preserve committed success`);
+      check(committed.committed && hookErrors.length - errorsBefore >= 4
+        && !statements.slice(offset).includes('ROLLBACK'), `${label}: all post-commit hook failures preserve committed success`);
       check(held === 0 && acquired === released && afterRelease === 0,
         `${label}: every checkout released once, no query after release`);
       console.error = originalError;

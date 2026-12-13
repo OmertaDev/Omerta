@@ -717,6 +717,8 @@ and received, and how many of your human recruits keep playing the next week.
 - `POST /v1/streets/:targetId/rescue`: free 90-second ally rescue for a bleeding-out crewmate, family member, or spouse (stabilizes them into hospital instead of estate death).
 - `POST /v1/streets/sleep`: free 8-hour "Off the Clock" lethal-hit cover in your home district (ends immediately if you act; 16-hour cooldown).
 - `POST /v1/crew/autoinvite`: opt in or out (`{ "on": true|false }`) of starter crew offers while running solo.
+- `POST /v1/crew/ai-starter`: opt-in clearly labelled `[AI CREW]` starter crew fallback for solo human players during cold start.
+- `GET /v1/callbacks/dilemma` & `POST /v1/callbacks/dilemma`: Chapter 1 Pier 4 noir dilemma (`spare` or `lean`) at level 3+ that pays off as a named callback at levels 25–35.
 - `POST /v1/heists/plan`: supports `"asyncWindow": true` for a 48-hour timezone-friendly staging window.
 - `POST /v1/favors`: supports `"family": true` for family-scoped favors with capped respect.
 - `GET /v1/leaderboard/city`: includes `around` (players near your rank) and `family` slices alongside the top ladder.

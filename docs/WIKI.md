@@ -82,7 +82,10 @@ travel from jail.
 stops your own attacks and your money movements. Inside a safehouse, you cannot attack or move money.
 
 **The Book & Pacing Hooks** (`GET /v1/book`): new first-generation characters follow a 9-chapter progression guide
-(**The Book**) that introduces city systems as you level (with a reversible "All tabs" toggle). Active play also
+(**The Book**) that introduces city systems as you level (with chapter-unlock story dispatches, a reversible "All
+tabs" toggle, and endgame Dynasty Crown / Clean Hands Seal milestones in Chapters 7–9). At level 3+, human players
+also face a one-time Chapter 1 noir dilemma (`GET/POST /v1/callbacks/dilemma`) that stays quiet for 20+ levels before
+paying off as a named callback at L25–35. Active play also
 benefits from tiered daily contracts, **Fixer's Favor** (a payout/odds boost on your next crime after a jailed bust),
 **Rank Victory Lap** (temporary bonus after crossing a rank milestone), **Daily Hot Crime** (rotating featured job),
 **Rested Respect** (bonus respect after time away), **Earned Streak Freeze** (earned through play to protect daily
@@ -2002,7 +2005,8 @@ playable solo while larger crews still need players. Leaders can also enable a *
 to warehouse the take and sell it later at the day's fence rate (`/v1/heists/fence`); fencing adds heat, and the stash
 is exposed to a lethal hit. Big scores also require an earned heist record.
 
-**Async social helpers:** solo players can toggle opt-in **starter crew offers** (`POST /v1/crew/autoinvite`),
+**Async social helpers:** solo players can toggle opt-in **starter crew offers** (`POST /v1/crew/autoinvite`) or
+spin up an opt-in, clearly labelled **`[AI CREW]` starter pack** (`POST /v1/crew/ai-starter`),
 family members can post **family-only favors** (`family: true` on `POST /v1/favors`) with capped respect, mentors can
 send a one-time **welcome envelope** (`POST /v1/mentor/welcome/:protegeCharId`), and `GET /v1/leaderboard/city`
 surfaces both nearby (`around`) and `family` standings.
