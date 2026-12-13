@@ -65,13 +65,23 @@
     const nativePanels = new WeakMap();
     const state = () => getState() || {};
     const account = () => String(state().session?.accountId || state().me?.accountId || state().me?.id || '');
+    const characterKey = () => {
+      const me = state().me;
+      return me ? `${owner}:${me.id || ''}:${me.generation || ''}` : '';
+    };
     const localKey = () => `omerta_noir_panels:${owner}`;
     const layout = () => workspace?.get('layout', {}) || {};
     const panelChoices = () => ({ ...localPanels, ...layout().noirPanels });
     const nativeChoices = () => ({ ...localNative, ...layout().noirNativePanels });
 
+    function unwrapReceipt(latest) {
+      const disclosure = latest?.parentElement?.matches('details.noir-previous-result') ? latest.parentElement : null;
+      if (disclosure) disclosure.replaceWith(latest);
+    }
+
     function syncOwner() {
       const next = account();
+      if (!state().me) receipt = null;
       if (next === owner) return;
       owner = next; localPanels = {}; localNative = {}; receipt = null;
       try { localPanels = JSON.parse(localStorage.getItem(localKey()) || '{}') || {}; } catch { /* Browser storage is optional. */ }
@@ -157,13 +167,21 @@
 
     function renderReceipt() {
       syncOwner();
-      if (!state().me) return;
       const latest = document.getElementById('operation-latest');
+      if (!state().me) {
+        receipt = null;
+        unwrapReceipt(latest);
+        return;
+      }
       const result = latest?.querySelector('[data-operation-receipt]');
-      if (!result) return;
+      if (!result) {
+        unwrapReceipt(latest);
+        return;
+      }
+      const charKey = characterKey();
       const id = result.dataset.operationReceipt;
-      const isNewReceipt = !receipt || receipt.owner !== owner || receipt.id !== id;
-      if (isNewReceipt) receipt = { owner, id, tab: state().currentTab, open: false };
+      const isNewReceipt = !receipt || receipt.owner !== owner || receipt.charKey !== charKey || receipt.id !== id;
+      if (isNewReceipt) receipt = { owner, charKey, id, tab: state().currentTab, open: false };
       let disclosure = latest.parentElement?.matches('details.noir-previous-result') ? latest.parentElement : null;
       if (state().currentTab === receipt.tab) {
         if (disclosure) disclosure.replaceWith(latest);
@@ -175,7 +193,7 @@
         disclosure.append(summary); disclosure.open = receipt.open;
         latest.before(disclosure); disclosure.append(latest);
         disclosure.addEventListener('toggle', () => {
-          if (disclosure.isConnected && receipt && receipt.owner === owner) receipt.open = disclosure.open;
+          if (disclosure.isConnected && receipt && receipt.owner === owner && receipt.charKey === characterKey()) receipt.open = disclosure.open;
         });
       } else if (isNewReceipt) {
         disclosure.open = receipt.open;
@@ -313,7 +331,11 @@
 
     function render() {
       syncOwner();
-      if (!state().me) return;
+      if (!state().me) {
+        receipt = null;
+        unwrapReceipt(document.getElementById('operation-latest'));
+        return;
+      }
       mountNavigation(); renderPlayer(); renderHeading(); renderReceipt(); foldPanels(); watchPanels(); watchCoach();
     }
 
@@ -324,7 +346,7 @@
       reloadWorkspace: render,
       recordOperation(value) {
         syncOwner();
-        receipt = { owner, id: String(value.id), tab: state().currentTab, open: false };
+        receipt = { owner, charKey: characterKey(), id: String(value.id), tab: state().currentTab, open: false };
         renderReceipt();
       },
       destroy() { observer?.disconnect(); coachObserver?.disconnect(); clearTimeout(timer); clearTimeout(receiptTimer); },

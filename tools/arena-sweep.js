@@ -81,13 +81,13 @@ for (const arm of arms) {
     const jsonPath = path.join(dir, `${tag}.json`);
     const logPath = path.join(dir, `${tag}.log`);
     process.stdout.write(`  ${arm.name} seed ${seed}${REPS > 1 ? ` rep ${rep}` : ''} … `);
+    ran++;
     const prov = spawnSync('bash', ['-c', PROVISION.replaceAll('{db}', db)], { encoding: 'utf8' });
     if (prov.status !== 0) { console.log(`PROVISION FAILED (${(prov.stderr || '').trim().split('\n').pop()})`); failed++; continue; }
     const env = { ...process.env, ...arm.env, DATABASE_URL: DB_TEMPLATE.replaceAll('{db}', db), ARENA_SEED: String(seed), ARENA_JSON: jsonPath };
     const t0 = Date.now();
     const run = spawnSync(process.execPath, ['tools/arena.js'], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     fs.writeFileSync(logPath, `${run.stdout || ''}\n${run.stderr || ''}`);
-    ran++;
     if (run.status !== 0 || !fs.existsSync(jsonPath)) {
       const why = (run.stderr || run.stdout || '').split('\n').filter((l) => /Error|assert/i.test(l)).pop() || `exit ${run.status}`;
       console.log(`FAILED — ${why.slice(0, 120)}  [${logPath}]`);

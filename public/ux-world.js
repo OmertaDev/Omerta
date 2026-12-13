@@ -17,13 +17,16 @@
     return `<svg viewBox="0 0 600 155" class="ux-learning-curve" role="img" aria-label="${esc(metric)} recorded progression; accessible values below"><path d="M20 10v120h560" fill="none" stroke="#777062"/><polyline points="${coordinates}" fill="none" stroke="#d3b16c" stroke-width="3"/><text x="20" y="150" fill="#c7c0ad" font-size="11">${esc(new Date(samples[0].at).toLocaleDateString())}</text><text x="580" y="150" fill="#c7c0ad" font-size="11" text-anchor="end">${esc(new Date(samples.at(-1).at).toLocaleDateString())}</text></svg>`;
   }
   window.createOmertaWorld = ({ getState, read, navigate, notify, workspace }) => {
-    let account = '', boards = {}, layer = 'ownership', metric = 'respect', request = null, renderedTab = '', panelSignature = '', disclosures = {};
+    let account = '', character = '', boards = {}, layer = 'ownership', metric = 'respect', request = null, renderedTab = '', panelSignature = '', disclosures = {};
     const state = () => getState();
     const data = () => workspace?.get('world', { samples: [], memories: [] }) || { samples: [], memories: [] };
     const layout = () => workspace?.get('layout', { density: 'comfortable', focus: false, order: {} }) || { density: 'comfortable', focus: false, order: {} };
     function scope() {
       const next = String(state().session?.accountId || '');
-      if (next !== account) { account = next; boards = {}; request = null; renderedTab = ''; panelSignature = ''; disclosures = {}; }
+      const nextChar = String(state().me?.id || '');
+      if (next !== account || nextChar !== character) {
+        account = next; character = nextChar; boards = {}; request = null; renderedTab = ''; panelSignature = ''; disclosures = {};
+      }
       return !!account && !!state().me;
     }
     const saveLayout = patch => { workspace.set('layout', { ...layout(), ...patch }); applyLayout(); };
@@ -158,14 +161,14 @@
     }
     async function refreshFacts() {
       if (request) return request;
-      const owner = account, tab = state().currentTab;
+      const owner = account, charOwner = character, tab = state().currentTab;
       request = Promise.all([read('/v1/map'), read('/v1/events'), read('/v1/megaproject')]).then(replies => {
-        if (account !== owner || state().currentTab !== tab) return;
+        if (account !== owner || character !== charOwner || state().currentTab !== tab) return;
         for (const reply of replies) if (reply?.code >= 400) notify('Some city records could not be refreshed. You can try again.', true);
         panelSignature = ''; render();
       }).catch(() => {
-        if (account === owner) notify('City records could not be refreshed right now. Try again.', true);
-      }).finally(() => { if (owner === account) request = null; }); return request;
+        if (account === owner && character === charOwner) notify('City records could not be refreshed right now. Try again.', true);
+      }).finally(() => { if (owner === account && charOwner === character) request = null; }); return request;
     }
     function render() {
       if (!scope()) {
@@ -180,7 +183,7 @@
       const tab = state().currentTab, active = document.getElementById(`tab-${tab}`);
       if (!active || !['map', 'city', 'life', 'profile'].includes(tab)) return;
       let host = active.querySelector(':scope > .ux-world-panel');
-      const signature = JSON.stringify([tab, layer, metric, boards, data()]);
+      const signature = JSON.stringify([tab, state().me?.id || '', layer, metric, boards, data()]);
       if (host && signature === panelSignature) return;
       if (host?.contains(document.activeElement) && document.activeElement.matches('input,select,textarea')) return;
       const remembered = disclosures[tab] ||= {};

@@ -381,7 +381,7 @@ export function activeTimedWorldGraphs(now = Date.now()) {
 
 export function resolveMysteryGraph(graphId: DomainValue, now = Date.now()) {
   const key = String(graphId || '');
-  if (MYSTERY_GRAPHS[key]) return MYSTERY_GRAPHS[key];
+  if (Object.hasOwn(MYSTERY_GRAPHS, key)) return MYSTERY_GRAPHS[key];
   return activeTimedWorldGraphs(now).find((g: DomainValue) => g.id === key) || null;
 }
 
@@ -439,10 +439,10 @@ export function decorateInventory(board: DomainValue, { assignable = false }: Do
   return {
     stacks: board.stacks.map((s: DomainValue) => ({
       ...s,
-      title: ITEM_TEMPLATES[s.templateId]?.title || s.templateId,
+      title: (Object.hasOwn(ITEM_TEMPLATES, s.templateId) ? ITEM_TEMPLATES[s.templateId]?.title : null) || s.templateId,
     })),
     items: board.items.map((item: DomainValue) => {
-      const tpl = ITEM_TEMPLATES[item.templateId];
+      const tpl = Object.hasOwn(ITEM_TEMPLATES, item.templateId) ? ITEM_TEMPLATES[item.templateId] : null;
       return {
         ...item,
         title: tpl?.title || item.templateId,
@@ -1659,14 +1659,14 @@ export async function getHomeRecovery(db: Queryable, ch: CharacterRecord) {
     items: archived.map((r: DomainValue) => ({
       id: r.id,
       templateId: r.template_id,
-      title: ITEM_TEMPLATES[r.template_id]?.title || r.template_id,
+      title: (Object.hasOwn(ITEM_TEMPLATES, r.template_id) ? ITEM_TEMPLATES[r.template_id]?.title : null) || r.template_id,
       state: r.state,
       createdAt: new Date(r.created_at).toISOString(),
     })),
     recoverableCases: canceledMysteries.map((m: DomainValue) => ({
       instanceId: m.id,
       graphId: m.graph_id,
-      title: MYSTERY_GRAPHS[m.graph_id]?.title || m.graph_id,
+      title: (Object.hasOwn(MYSTERY_GRAPHS, m.graph_id) ? MYSTERY_GRAPHS[m.graph_id]?.title : null) || m.graph_id,
       canceledAt: m.canceled_at ? new Date(m.canceled_at).toISOString() : null,
     })),
     archivedCount: archived.length,

@@ -275,7 +275,7 @@ export async function sweepLaw(pool: DbPool, opts: DomainValue = {}) {
         [id, ch.cash, ch.bank, ch.bank_intransit ?? 0, ch.jail_until, ch.heat_exposure, ch.indicted_at, ch.jury_bought]);
       await client.query('COMMIT');
       if (res.convicted) { convicted++; seized += res.forfeited; } else acquitted++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepLaw', id, e.message); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLaw', id, e?.message || e); }
     finally { client.release(); }
   }
   return { convicted, acquitted, seized, cases: rows.length };

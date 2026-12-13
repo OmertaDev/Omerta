@@ -76,7 +76,11 @@ async function main() {
   const chunk = Number(flag('chunk', '5000'));
   const community = flag('community') ? Number(flag('community')) : null;
   const out = flag('out');
-  if (!rpc || !contract || !['erc20', 'erc721'].includes(type) || !Number.isFinite(block) || !out) {
+  if (!rpc || !contract || !['erc20', 'erc721'].includes(type)
+      || !Number.isSafeInteger(block) || block < 0
+      || !Number.isSafeInteger(fromBlock) || fromBlock < 0 || fromBlock > block
+      || !Number.isSafeInteger(chunk) || chunk < 1
+      || !out) {
     console.error('usage: node tools/snapshot.js --rpc <url> --contract 0x… --type erc20|erc721 --block <N> [--from-block 0] [--chunk 5000] [--community <id>] --out file.json');
     process.exit(1);
   }

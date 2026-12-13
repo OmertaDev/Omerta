@@ -5,15 +5,15 @@
   const words = (v) => String(v || '').replace(/[_:-]+/g, ' ');
   const path = '/v1/ux/crew-workspace';
   window.createOmertaCoordination = ({ getState, read, navigate, notify, action }) => {
-    let account = '', character = '', epoch = 0, crewId, observedAt = 0, observeAllowed = true, board = null, loadedAt = 0, loading = false, busy = false, scope = 'crew', pendingFrame = false, unavailable = '', stage = '', issuedTarget = null, fieldworkView = null;
+    let account = '', character = '', epoch = 0, crewId, observedAt = 0, observeAllowed = true, board = null, loadedAt = 0, loading = false, busy = false, scope = 'crew', pendingFrame = false, rafId = 0, destroyed = false, unavailable = '', stage = '', issuedTarget = null, fieldworkView = null;
     const drafts = new Map();
     const localTime = (v) => new Date(v).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
     const key = () => String(getState().session?.accountId || getState().me?.accountId || getState().me?.id || '');
     const actor = () => String(getState().me?.id || '');
     const context = () => ({ account, character, epoch });
-    const current = (requested) => requested.account === key() && requested.character === actor() && requested.epoch === epoch;
+    const current = (requested) => !destroyed && requested.account === key() && requested.character === actor() && requested.epoch === epoch;
     const reset = () => { const next = key(), nextActor = actor(); if (next !== account || nextActor !== character) { account = next; character = nextActor; epoch++; crewId = undefined; observedAt = 0; observeAllowed = true; board = null; loading = busy = false; loadedAt = 0; scope = 'crew'; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null; drafts.clear(); document.getElementById('ux-coordination')?.remove(); } };
-    const schedule = () => { if (['crew', 'fieldwork'].includes(getState().currentTab) && !pendingFrame) { pendingFrame = true; requestAnimationFrame(() => { pendingFrame = false; render(); }); } };
+    const schedule = () => { if (!destroyed && ['crew', 'fieldwork'].includes(getState().currentTab) && !pendingFrame) { pendingFrame = true; rafId = requestAnimationFrame(() => { pendingFrame = false; rafId = 0; if (!destroyed) render(); }); } };
     const accept = (body, freshRead = false) => {
       const at = Date.parse(body?.serverTime) || 0;
       if (at < observedAt) return false;
@@ -101,7 +101,7 @@
       return `<article class="ux-coord-note" data-coord-note-kind="${esc(note.kind)}"><div class="ux-coord-note-head"><span class="ux-kicker">${esc(words(note.kind))}</span><span class="chip">${esc(note.status)}</span></div><h4>${esc(d.title)}</h4><small>${esc(note.author)} · ${esc(localTime(note.createdAt))}</small>${d.details ? `<p>${esc(d.details)}</p>` : ''}${d.nextStep ? `<p><b>Next:</b> ${esc(d.nextStep)}</p>` : ''}${d.note ? `<p>${esc(d.note)}</p>` : ''}${summary}${vote}<details class="ux-coord-share"><summary>Preview a Crew Room message</summary><p>${esc(preview)}</p><button type="button" class="act" data-coord-share="${esc(preview)}">Send this message to the crew</button></details>${note.canModerate ? `<div class="row">${note.status === 'open' ? `<button type="button" class="act" data-coord-close="${esc(note.id)}">Close entry</button>` : ''}<button type="button" class="act" data-coord-remove="${esc(note.id)}">Remove entry</button></div>` : ''}</article>`;
     }
     function paint() {
-      if (!['crew', 'fieldwork'].includes(getState().currentTab) || !account) return;
+      if (destroyed || !['crew', 'fieldwork'].includes(getState().currentTab) || !account) return;
       const host = document.getElementById(`tab-${getState().currentTab}`); if (!host) return;
       // refresh() also calls optional renderers while the Crew renderer is still loading.
       // Wait for either settled Crew layout, including the first-player join/form view.
@@ -231,6 +231,7 @@
       }; });
     }
     async function render() {
+      if (destroyed) return;
       reset(); if (getState().currentTab !== 'fieldwork') issuedTarget = null;
       if (!account || !character || !['crew', 'fieldwork'].includes(getState().currentTab)) return;
       if (!loading && ((!board && !loadedAt) || Date.now() - loadedAt > 30000)) {
@@ -243,12 +244,13 @@
       paint();
     }
     function observe(url, body) {
+      if (destroyed) return;
       reset();
       if (!account || !character) return;
       if (url === path) accept(body);
       if (url === '/v1/crew' && crewId !== (body?.crew?.id || null)) { epoch++; crewId = body?.crew?.id || null; observeAllowed = false; board = null; loading = busy = false; loadedAt = 0; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null; }
       if (url === path || url === '/v1/crew' || String(url).startsWith('/v1/worldgraph/')) schedule();
     }
-    return { render, observe, recordOperation(receipt, _before, _after, result) { if (result?.code >= 200 && result.code < 300 && String(receipt?.path).startsWith('/v1/worldgraph/')) { loadedAt = 0; render(); } }, destroy() { ac?.abort(); } };
+    return { render, observe, recordOperation(receipt, _before, _after, result) { if (!destroyed && result?.code >= 200 && result.code < 300 && String(receipt?.path).startsWith('/v1/worldgraph/')) { loadedAt = 0; render(); } }, destroy() { destroyed = true; epoch++; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } pendingFrame = false; ac?.abort(); document.getElementById('ux-coordination')?.remove(); } };
   };
 })();

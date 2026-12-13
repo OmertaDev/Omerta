@@ -28,8 +28,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     });
     app.post('/v1/casino/numbers/claim', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimNumbers(ch, client, h)));
-    app.post('/v1/casino/fade', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Casino.setFadeLimit(ch, req.body?.limit, client)));
+    app.post('/v1/casino/fade', { preHandler: auth }, async (req: DomainValue) => {
+      const limit = req.body?.limit == null ? null : parseStrictInt(req.body.limit, 'limit', 'Limit must be a whole dollar amount.');
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Casino.setFadeLimit(ch, limit, client));
+    });
     app.post('/v1/casino/dice/:targetId', { preHandler: auth }, async (req: DomainValue) =>
       req.params.targetId === 'fade_house'
         ? G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -62,8 +64,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.blackjackStand(ch, client, h)));
     app.post('/v1/casino/blackjack/double', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.blackjackDouble(ch, client, h)));
-    app.post('/v1/casino/poker/deal', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Casino.setPokerLimit(ch, req.body?.limit, client)));
+    app.post('/v1/casino/poker/deal', { preHandler: auth }, async (req: DomainValue) => {
+      const limit = req.body?.limit == null ? null : parseStrictInt(req.body.limit, 'limit', 'Limit must be a whole dollar amount.');
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Casino.setPokerLimit(ch, limit, client));
+    });
     app.post('/v1/casino/poker/:targetId', { preHandler: auth }, async (req: DomainValue) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, dealer: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Casino.playPoker(ch, dealer, req.body?.amount, client, h)));

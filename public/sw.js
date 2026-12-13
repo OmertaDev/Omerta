@@ -79,6 +79,7 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = { title: 'OMERTÀ', body: '' }; }
+  if (!d || typeof d !== 'object') d = {};
   const title = d.title || 'OMERTÀ';
   event.waitUntil(self.registration.showNotification(title, {
     body: d.body || '',

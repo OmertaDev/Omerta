@@ -481,7 +481,7 @@ export async function resetStartingLevels(q: Queryable) {
     }
     await q.query('COMMIT');
   } catch (error: DomainValue) {
-    await q.query('ROLLBACK');
+    await q.query('ROLLBACK').catch(() => {});
     throw error;
   }
 }
@@ -531,7 +531,7 @@ export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = S
   await resetStartingLevels(boot);
   await boot.query('BEGIN');
   try { await migrateDeedBenefitStorage(boot); await ensureDeedBuildings(boot); await boot.query('COMMIT'); }
-  catch (error: DomainValue) { await boot.query('ROLLBACK'); throw error; }
+  catch (error: DomainValue) { await boot.query('ROLLBACK').catch(() => {}); throw error; }
   const rls = await enforceDatabaseRls(boot, { compatibility });
   const stamp = await stampSchema(boot);
   return { migration, socialReceiptMigration, stamp, rls };
@@ -580,6 +580,7 @@ export async function createPglitePool(): Promise<DbPool> {
   let txOwner: DomainValue = null;
   const txWaiters: DomainValue[] = [];
   let oobWrites: DomainValue[] = [];
+  let oobSpSeq = 0;
 
   async function waitForTxClear(caller: DomainValue) {
     while (txOwner !== null && txOwner !== caller) {
@@ -606,8 +607,32 @@ export async function createPglitePool(): Promise<DbPool> {
     async query(sql: DomainValue, params: DomainValue) {
       const text = typeof sql === 'string' ? sql : sql.text;
       const values = typeof sql === 'string' ? params : sql.values;
-      if (txOwner !== null && !isReadOnlySelect(text)) oobWrites.push([text, values]);
-      return execRaw(text, values);
+      if (txOwner === null) return execRaw(text, values);
+      const next = wireChain.then(async () => {
+        if (txOwner === null) return execRawUnlocked(text, values);
+        const sp = `pglite_oob_${++oobSpSeq}`;
+        let saved = false;
+        try {
+          await execRawUnlocked(`SAVEPOINT ${sp}`);
+          saved = true;
+        } catch {
+          // If SAVEPOINT cannot be created, fall through and execute directly.
+        }
+        try {
+          const res = await execRawUnlocked(text, values);
+          if (saved) await execRawUnlocked(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+          if (txOwner !== null && !isReadOnlySelect(text)) oobWrites.push([text, values]);
+          return res;
+        } catch (err: DomainValue) {
+          if (saved) {
+            await execRawUnlocked(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {});
+            await execRawUnlocked(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+          }
+          throw err;
+        }
+      });
+      wireChain = next.then(() => undefined, () => undefined);
+      return next;
     },
     async connect() {
       const token: DomainRow = {};

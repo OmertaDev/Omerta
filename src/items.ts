@@ -91,8 +91,10 @@ export async function grantMaterial(
   quality = 'standard',
 ): Promise<void> {
   const o = checkOwner(owner);
-  const n = Math.floor(Number(qty) || 0);
+  const raw = Number(qty);
+  const n = Math.floor(Number.isNaN(raw) ? 0 : raw);
   if (n <= 0) return;
+  if (!Number.isSafeInteger(n) || n > 2147483647) throw new GameError('material_quantity', 'Invalid material quantity.');
   const res = await client.query(
     `INSERT INTO item_stacks (owner_scope, owner_id, template_id, quality, quantity)
      VALUES ($1, $2, $3, $4, $5)
@@ -128,8 +130,9 @@ export async function consumeMaterial(
   quality = 'standard',
 ): Promise<void> {
   const o = checkOwner(owner);
-  const n = Math.floor(Number(qty) || 0);
-  if (n <= 0) throw new GameError('material_quantity', 'Insufficient crafting materials.');
+  const raw = Number(qty);
+  const n = Math.floor(Number.isNaN(raw) ? 0 : raw);
+  if (!Number.isSafeInteger(n) || n <= 0 || n > 2147483647) throw new GameError('material_quantity', 'Insufficient crafting materials.');
   const res = await client.query(
     `UPDATE item_stacks SET quantity = quantity - $5, updated_at = now()
       WHERE owner_scope=$1 AND owner_id=$2 AND template_id=$3 AND quality=$4 AND quantity >= $5
@@ -202,7 +205,8 @@ export async function wearItemDurability(
 ): Promise<{ worn: boolean; remaining: number | null }> {
   const o = checkOwner(owner);
   const w = Math.max(0, Math.floor(Number(wear) || 0));
-  const init = Math.max(0, Math.min(150, Math.floor(Number(initial) || 100)));
+  const initRaw = Number(initial);
+  const init = Math.max(0, Math.min(150, Math.floor(Number.isFinite(initRaw) ? initRaw : 100)));
   const minUsable = Math.min(10, Math.max(1, w));
   const row = (await client.query(
     `SELECT i.id, s.remaining

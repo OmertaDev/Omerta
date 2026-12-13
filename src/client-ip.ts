@@ -36,13 +36,14 @@ export function clientIpContextForRequest(request: DomainValue, {
   trustRenderProxy = false,
   isRender = false,
 }: DomainValue = {}) {
-  const socketIp = normalizeClientIp(request.ip);
+  const socketIp = normalizeClientIp(request?.ip);
+  const usableSocketIp = socketIp && socketIp !== '0.0.0.0' && socketIp !== '::' ? socketIp : null;
   if (!(trustRenderProxy && isRender)) return {
     ip: socketIp || '0.0.0.0',
-    authority: socketIp && !isRender ? CLIENT_IP_AUTHORITY.direct : null,
+    authority: usableSocketIp && !isRender ? CLIENT_IP_AUTHORITY.direct : null,
   };
 
-  const header = request.headers?.['cf-connecting-ip'];
+  const header = request?.headers?.['cf-connecting-ip'];
   const protectedIp = typeof header === 'string' ? normalizeClientIp(header) : null;
   if (protectedIp) return { ip: protectedIp, authority: CLIENT_IP_AUTHORITY.render };
 

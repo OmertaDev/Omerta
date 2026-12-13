@@ -418,8 +418,11 @@ export async function underwriterLeaderboard(pool: DbPool, limit = 25) {
 export async function setBondOffering(pool: DbPool, omr: DomainValue, day: DomainValue = null) {
   if (await unlimitedDailyIssuance()) throw new GameError('daily_offerings_disabled',
     'Daily bond offerings are disabled. Use the Safe or guardian bond pause to stop issuance.');
+  if ((typeof omr !== 'number' && typeof omr !== 'string') || (typeof omr === 'string' && omr.trim() === '')) {
+    throw new GameError('amount', 'A non-negative whole-OMR offering.');
+  }
   const amt = Math.round(Number(omr));
-  if (!Number.isFinite(amt) || amt < 0) throw new GameError('amount', 'A non-negative whole-OMR offering.');
+  if (!Number.isSafeInteger(amt) || amt < 0) throw new GameError('amount', 'A non-negative whole-OMR offering.');
   // Zero is the emergency stop; existing signed quotes still form the floor below.
   if (amt > 0) {
     if (process.env.LIQUIDITY_AUTOMATION_ENABLED === 'on')

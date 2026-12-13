@@ -140,7 +140,7 @@ async function canonicalReceipt(pub: DomainValue, row: DomainValue, receipt: Dom
   const [block, head] = await Promise.all([
     pub.getBlock({ blockNumber: BigInt(receipt.blockNumber) }), pub.getBlockNumber(),
   ]);
-  if (lower(block.hash) !== lower(receipt.blockHash)) return { canonical: false, final: false };
+  if (!block || !HASH.test(block.hash || '') || lower(block.hash) !== lower(receipt.blockHash)) return { canonical: false, final: false };
   if (block.timestamp == null || BigInt(block.timestamp) <= 0n) throw fail('receipt_timestamp_unavailable', 'Canonical block timestamp is unavailable');
   // Historical financial prints retain their actual chain time after a delayed reconciliation.
   // Never stamp a fill with the keeper's restart/indexing wall clock.

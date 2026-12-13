@@ -126,12 +126,16 @@ const MAX_ROWS = 200000;   // a hard read cap so the dashboard cannot become the
  */
 export async function opsEngagement(pool: DbPool, days = 14) {
   const win = Math.min(90, Math.max(1, Math.floor(Number(days) || 14)));
-  const since = new Date(Date.now() - win * 864e5);
+  const now = Date.now();
+  const sinceMs = now - win * 864e5;
+  const since = new Date(sinceMs);
+  const fetchSince = win < 7 ? new Date(now - 7 * 864e5) : since;
 
   const accounts = (await pool.query(
     `SELECT a.id, a.created_at, COALESCE(p.agent_flag,false) AS agent, COALESCE(p.npc_flag,false) AS npc
        FROM accounts a LEFT JOIN account_persistent p ON p.account_id = a.id
-      WHERE a.status <> 'banned' LIMIT $1`, [MAX_ROWS])).rows;
+      WHERE a.status <> 'banned'
+      ORDER BY a.created_at DESC LIMIT $1`, [MAX_ROWS])).rows;
   const human = new Map<DomainValue, DomainValue>();
   const agentIds = new Set<DomainValue>();
   const npcIds = new Set<DomainValue>();
@@ -148,7 +152,7 @@ export async function opsEngagement(pool: DbPool, days = 14) {
             at
        FROM telemetry
       WHERE at >= $1 AND event <> 'website_count'
-      LIMIT $2`, [since, MAX_ROWS])).rows;
+      ORDER BY at DESC LIMIT $2`, [fetchSince, MAX_ROWS])).rows;
 
   const perSystem = new Map<DomainValue, DomainValue>();          // system -> {accounts:Set, events:n, last:Date}
   const agentActions = new Map<DomainValue, DomainValue>();       // action kind -> {events, recommended}
@@ -165,6 +169,11 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   };
 
   for (const r of rows) {
+    const atMs = new Date(r.at).getTime();
+    const h = human.get(r.account_id);
+    if (h && Number.isFinite(atMs) && atMs > h.lastActiveAt) h.lastActiveAt = atMs;
+    if (Number.isFinite(atMs) && atMs < sinceMs) continue;
+
     let props: DomainRow = {};
     if (r.event.startsWith('path_') || r.event === 'agent_turn_action') try {
       const parsed = typeof r.props === 'string' ? JSON.parse(r.props) : r.props;
@@ -186,11 +195,8 @@ export async function opsEngagement(pool: DbPool, days = 14) {
       else if (props.cta === 'download_vertical') pathQuiz.verticalDownloads++;
     } else if (session && r.event === 'path_share') pathQuiz.shares++;
 
-    const h = human.get(r.account_id);
     if (h) {
       h.days.add(dayKey(r.at));    // activity day, for DAU + retention
-      const atMs = new Date(r.at).getTime();
-      if (Number.isFinite(atMs) && atMs > h.lastActiveAt) h.lastActiveAt = atMs;
     }
     if (r.event === 'agent_turn_action' && agentIds.has(r.account_id)) {
       const actionKind = typeof props.actionKind === 'string' ? props.actionKind : null;
@@ -241,8 +247,6 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   // ── retention ─────────────────────────────────────────────────────────────────────────────────
   // Only evaluate cohorts born within the fetched telemetry window (`born >= sinceMs`) so older
   // historical accounts whose post-signup return occurred before `since` are never miscounted as 0% retained.
-  const now = Date.now();
-  const sinceMs = since.getTime();
   const cohort = (offset: DomainValue) => {
     let eligible = 0, returned = 0, pending = 0;
     for (const [, h] of human) {

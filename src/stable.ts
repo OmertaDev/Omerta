@@ -376,10 +376,14 @@ export async function resolveStakes(client: PoolClientLike, raceId: DomainValue)
   const g0 = (await client.query('SELECT * FROM stakes_races WHERE id=$1', [raceId])).rows[0];
   if (!g0 || g0.status !== 'open') return null;
   const entChars = (await client.query('SELECT character_id FROM stakes_entries WHERE race_id=$1', [raceId])).rows.map((r: DomainValue) => r.character_id).sort();
+  const locked = new Set(entChars);
   for (const cid of entChars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   await client.query('SELECT current FROM stakes_state WHERE id=1 FOR UPDATE');
   const g = (await client.query("SELECT * FROM stakes_races WHERE id=$1 AND status='open' FOR UPDATE", [raceId])).rows[0];
   if (!g) return null;
+  const postChars = (await client.query('SELECT character_id FROM stakes_entries WHERE race_id=$1', [raceId])).rows.map((r: DomainValue) => r.character_id);
+  const extra = [...new Set(postChars.filter((cid: DomainValue) => cid && !locked.has(cid)))].sort();
+  for (const cid of extra) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   const pool = Number(g.pool);
   const entries = (await client.query(
     'SELECT e.character_id, e.buyin, e.form, e.racer_name, c.alive, c.name FROM stakes_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.race_id=$1', [raceId])).rows;
@@ -445,7 +449,7 @@ export async function sweepStakes(pool: DbPool) {
   for (const { id } of due) {
     const client = await pool.connect();
     try { await client.query('BEGIN'); await resolveStakes(client, id); await client.query('COMMIT'); resolved++; }
-    catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepStakes]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this stakes' escrow → log it (the sweepAuctions poison-row precedent)
+    catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepStakes]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this stakes' escrow → log it (the sweepAuctions poison-row precedent)
     finally { client.release(); }
   }
   return { resolved };
@@ -455,7 +459,7 @@ async function stakesInfo(pool: DbPool, characterId: DomainValue) {
   const st = (await pool.query('SELECT current FROM stakes_state WHERE id=1')).rows[0];
   const g = st?.current ? (await pool.query("SELECT * FROM stakes_races WHERE id=$1 AND status='open'", [st.current])).rows[0] : null;
   const base = { buyin: STABLE.STAKES.BUYIN, minEntrants: STABLE.STAKES.MIN_ENTRANTS, payouts: STABLE.STAKES.PAYOUTS };
-  if (!g) return { ...base, open: false };
+  if (!g || new Date(g.resolves_at) <= new Date()) return { ...base, open: false };
   const ent = (await pool.query('SELECT racer_name, kind, form, character_id FROM stakes_entries WHERE race_id=$1 ORDER BY form DESC', [g.id])).rows;
   return { ...base, open: true, id: g.id, pool: Number(g.pool),
     entrants: ent.length, mine: ent.some((e: DomainValue) => e.character_id === characterId),

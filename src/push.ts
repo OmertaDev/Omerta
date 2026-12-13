@@ -89,8 +89,9 @@ export async function endpointAllowed(endpoint: DomainValue) {
   let host = '';
   try { const u = new URL(endpoint); if (u.protocol !== 'https:') return false; host = u.hostname; } catch { return false; }
   const bare = host.replace(/^\[|\]$/g, '');
+  const normalizedHost = bare.toLowerCase().replace(/\.+$/, '');
   const isIpLiteral = bare.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(bare);
-  if (host === 'localhost' || host.endsWith('.local')) return false;
+  if (!normalizedHost || normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost') || normalizedHost.endsWith('.local')) return false;
   if (isIpLiteral) return !isPrivateAddr(bare);
   try {
     const addrs = await dns.lookup(host, { all: true });
@@ -302,6 +303,7 @@ function digest(claimed: DomainValue) {
 }
 
 const SUBSCRIBED_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM push_subscriptions UNION SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
+const ALERT_CHANNEL_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
 
 export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowMs?: number } = {}) {
   const subs = (await pool.query(`SELECT account_id FROM ${SUBSCRIBED_ACCOUNTS_SQL} s LIMIT 1`)).rows;
@@ -422,6 +424,18 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
              AND n.payload LIKE '%' || h.id || '%'
         )
       GROUP BY h.id, h.job, c.id
+      HAVING COUNT(m.character_id) >= CASE h.job
+        WHEN 'corner' THEN 2
+        WHEN 'payroll' THEN 2
+        WHEN 'inside' THEN 2
+        WHEN 'casino' THEN 4
+        WHEN 'fedtrain' THEN 4
+        WHEN 'diamond' THEN 4
+        WHEN 'museum' THEN 5
+        WHEN 'goldvault' THEN 5
+        WHEN 'thefed' THEN 5
+        ELSE 3
+      END
       LIMIT 100`,
   )).rows;
   for (const r of planningHeists) {
@@ -497,22 +511,23 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
 
   // 8) Business fronts approaching cold state (48h–72h unpaid upkeep, `front_cooling`)
   const coolingFronts = (await pool.query(
-    `SELECT b.id, b.kind, b.upkeep_at, c.id AS character_id
+    `SELECT b.id, b.kind, floor(extract(epoch from b.upkeep_at) / 3600)::bigint AS upkeep_hour, c.id AS character_id
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
        JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
       WHERE b.upkeep_at IS NOT NULL
         AND b.upkeep_at < now() - interval '48 hours'
         AND b.upkeep_at >= now() - interval '72 hours'
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'front_cooling'
+             AND n.payload LIKE '%cool:' || b.id || ':' || floor(extract(epoch from b.upkeep_at) / 3600)::bigint || '%'
+        )
       LIMIT 100`,
   )).rows;
   for (const r of coolingFronts) {
-    const key = `cool:${r.id}:${Math.floor(new Date(r.upkeep_at).getTime() / 3600000)}`;
-    const exists = (await pool.query(
-      "SELECT 1 FROM notifications WHERE character_id=$1 AND type='front_cooling' AND payload LIKE $2 LIMIT 1",
-      [r.character_id, `%${key}%`],
-    )).rows[0];
-    if (exists) continue;
+    const key = `cool:${r.id}:${r.upkeep_hour}`;
     await pool.query(
       'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
       [uid(), r.character_id, 'front_cooling', JSON.stringify({ key, businessId: r.id, kind: r.kind })],
@@ -521,6 +536,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
   }
 
   // 9) Kitchen crew draining wages with empty stash (`crew_idle_wages`)
+  const idleKey = `idlecrew:${today}`;
   const idleCrews = (await pool.query(
     `SELECT c.id AS character_id, c.crew
        FROM characters c
@@ -529,18 +545,19 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
         AND c.crew_paid_at IS NOT NULL
         AND c.crew_paid_at < now() - interval '24 hours'
         AND NOT EXISTS (SELECT 1 FROM stash s WHERE s.character_id = c.id AND s.qty > 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'crew_idle_wages'
+             AND n.payload LIKE $1
+        )
       LIMIT 100`,
+    [`%${idleKey}%`],
   )).rows;
   for (const r of idleCrews) {
-    const key = `idlecrew:${today}`;
-    const exists = (await pool.query(
-      "SELECT 1 FROM notifications WHERE character_id=$1 AND type='crew_idle_wages' AND payload LIKE $2 LIMIT 1",
-      [r.character_id, `%${key}%`],
-    )).rows[0];
-    if (exists) continue;
     await pool.query(
       'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
-      [uid(), r.character_id, 'crew_idle_wages', JSON.stringify({ key, crew: Number(r.crew) })],
+      [uid(), r.character_id, 'crew_idle_wages', JSON.stringify({ key: idleKey, crew: Number(r.crew) })],
     );
     inserted++;
   }
@@ -554,16 +571,17 @@ export async function sweepPush(pool: DbPool) {
   }
   if (!configured) {
     const hasChannel = (await pool.query('SELECT 1 FROM alert_channels WHERE enabled LIMIT 1')).rows.length > 0;
-    if (!hasChannel) return;
+    if (!hasChannel) return 0;
   }
   await enqueueMaturedPullNotifications(pool);
   const types = Object.keys(PUSH_TITLES);
   const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
+  const activeSubsSql = configured ? SUBSCRIBED_ACCOUNTS_SQL : ALERT_CHANNEL_ACCOUNTS_SQL;
   const rows = (await pool.query(
     `SELECT n.id, n.type, n.payload, c.account_id
        FROM notifications n
        JOIN characters c ON c.id=n.character_id AND (c.alive OR n.type = 'whacked')
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE NOT n.pushed AND NOT n.delivered AND n.type IN (${inList})
         AND n.created_at > now() - interval '2 hours'
       ORDER BY c.account_id, n.created_at LIMIT 200`, types)).rows;
@@ -589,7 +607,10 @@ export async function sweepPush(pool: DbPool) {
       `UPDATE notifications SET pushed=true WHERE id IN (${ph}) AND NOT pushed RETURNING id, type, payload`, ids)).rows;
     if (!claimed.length) continue;   // another worker won them all
     const { title, body } = digest(claimed);
-    try { await pushToAccount(pool, accountId, title, body, '/'); pushed++; }
+    try {
+      const sent = await pushToAccount(pool, accountId, title, body, '/');
+      if (sent > 0) pushed++;
+    }
     catch { /* a bad account/sub never stalls the sweep (the claims stand — no re-buzz) */ }
   }
   return pushed;

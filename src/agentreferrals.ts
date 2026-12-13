@@ -208,7 +208,7 @@ export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'orga
       WHERE state='held' AND hold_reason IN ('budget_unavailable','budget_exhausted')
         AND milestone=$1 AND campaign_id=$2
       ORDER BY earned_at, recruit_account LIMIT $3`,
-    [AGENT_QUALIFIED_MILESTONE, campaignId, Math.max(1, Math.min(100, Number(limit) || 25))],
+    [AGENT_QUALIFIED_MILESTONE, campaignId, Math.max(1, Math.min(100, Math.floor(Number(limit)) || 25))],
   )).rows;
   if (!heldRows.length) return { released: 0, totalPaid: 0 };
   let released = 0, totalPaid = 0;

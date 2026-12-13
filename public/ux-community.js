@@ -202,7 +202,7 @@
    });
    click(root, '[data-community-back]', () => { stop(); playIndex = Math.max(0, playIndex - 1); paint(); });
    click(root, '[data-community-next]', () => { stop(); const len = Array.isArray(playback?.events) ? playback.events.length : 0; playIndex = len > 0 ? Math.min(len - 1, playIndex + 1) : 0; paint(); });
-   click(root, '[data-community-play]', () => { if (playTimer) stop(); else if (playback?.events.length) { if (playIndex === playback.events.length - 1) playIndex = 0; playTimer = setInterval(() => { if (playIndex >= playback.events.length - 1 || !['crew', 'fieldwork'].includes(getState().currentTab)) stop(); else playIndex++; paint(); }, 1200); } paint(); });
+   click(root, '[data-community-play]', () => { if (playTimer) stop(); else if (Array.isArray(playback?.events) && playback.events.length) { if (playIndex >= playback.events.length - 1) playIndex = 0; playTimer = setInterval(() => { const events = Array.isArray(playback?.events) ? playback.events : []; if (!events.length || playIndex >= events.length - 1 || !['crew', 'fieldwork'].includes(getState().currentTab)) stop(); else playIndex++; paint(); }, 1200); } paint(); });
    for (const d of root.querySelectorAll('[data-community-spoiler]')) d.ontoggle = () => { const value = prefs(), ids = new Set(list(value.revealed)); d.open ? ids.add(d.dataset.communitySpoiler) : ids.delete(d.dataset.communitySpoiler); workspace?.set('community', { ...value, revealed: [...ids].slice(-100) }); };
   }
   async function render() {
@@ -219,7 +219,7 @@
    reset(); if (!account || !character) return;
    if (path === route) acceptBoard(body);
    if (path === mentorRoute && body?.me?.characterId === character) { mentors = body; mentorLoaded = Date.now(); }
-   if (path === '/v1/crew' && Object.hasOwn(body || {}, 'crew') && (body.crew?.id || null) !== crewId) { epoch++; clearCrew(); crewId = body.crew?.id || null; observeAllowed = false; unavailable = crewId === null; error = unavailable ? 'Join a crew to share its community record.' : ''; if (unavailable) loaded = Date.now(); schedulePaint(); }
+   if (path === '/v1/crew' && Object.hasOwn(body || {}, 'crew') && (body.crew?.id || null) !== crewId) { epoch++; clearCrew(); crewId = body.crew?.id || null; observeAllowed = false; unavailable = crewId === null; error = unavailable ? 'Join a crew to share its community record.' : ''; if (unavailable) { loaded = Date.now(); schedulePaint(); } else render(); }
    if ([route, mentorRoute].includes(path)) schedulePaint();
   }
   return { render, observe, recordOperation(receipt, _before, _after, result) { reset(); if (result?.code >= 200 && result.code < 300 && String(receipt.path).startsWith('/v1/worldgraph/')) { loaded = 0; } }, destroy() { epoch++; stop(); document.removeEventListener('input', remember); document.removeEventListener('change', remember); document.removeEventListener('toggle', rememberDisclosure, true); document.removeEventListener('click', rememberDisclosureIntent, true); document.removeEventListener('focusin', rememberFocus); } };

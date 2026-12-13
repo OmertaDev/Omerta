@@ -210,7 +210,7 @@ assert.ok(uxTaskPuzzlesJs.includes('if (!Array.isArray(v.draft?.path)) v.draft =
   '#93 ux-task-puzzles.js guards route draft path array');
 assert.ok(uxNavJs.includes('data-ux-clock-id="${esc(c.id)}"') && uxNavJs.includes('c.id === b.dataset.uxClockId'),
   '#93 ux-navigation.js keys activity clocks by unique clock id');
-assert.ok(uxCoordJs.includes('if (!Number.isFinite(ms))') && uxCoordJs.includes('destroy() { ac?.abort(); }'),
+assert.ok(uxCoordJs.includes('if (!Number.isFinite(ms))') && uxCoordJs.includes('destroy() {') && uxCoordJs.includes('ac?.abort();'),
   '#93 ux-coordination.js validates availability dates, catches share rejections, and supports destroy()');
 assert.ok(uxCommJs.includes('The portrait download could not be completed.') && uxCommJs.includes('finally { if (btn?.isConnected) btn.disabled = false; }'),
   '#93 ux-community.js wraps portrait download & playback load in try/catch/finally');

@@ -12,13 +12,14 @@ const num = (v: DomainValue) => Number(v || 0);
 // ── the inflow ledger ────────────────────────────────────────────────────────────────────────────
 export async function recordCommunityRevenue(client: PoolClientLike, { source, ref, currency = 'eth', gross, amount }: DomainValue) {
   const amt = round6(num(amount));
-  if (!(amt > 0)) return { recorded: false };
+  const grossVal = round6(num(gross));
+  if (!Number.isFinite(amt) || !(amt > 0) || !Number.isFinite(grossVal)) return { recorded: false };
   const key = String(ref);
   if ((await client.query('SELECT 1 FROM community_revenue WHERE source=$1 AND ref=$2', [source, key])).rows[0])
     return { recorded: false, duplicate: true };
   await client.query(
     'INSERT INTO community_revenue (source, ref, currency, gross, amount) VALUES ($1,$2,$3,$4,$5)',
-    [source, key, String(currency || 'eth'), round6(num(gross)), amt]);
+    [source, key, String(currency || 'eth'), grossVal, amt]);
   return { recorded: true, amount: amt };
 }
 
@@ -74,6 +75,7 @@ export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOm
       throw new GameError('price_unanchored',
         `No prior real buy in ${ccy} and no canonical price to check ${price} against — pass bootstrap:true to seed the reference deliberately.`);
     const omrNotional = round6(toSpend * price);
+    if (!Number.isFinite(omrNotional)) throw new GameError('price', 'Buyback notional exceeds safe numeric bounds.');
     if (!(omrNotional > 0)) {
       await client.query('COMMIT');
       return { currency: ccy, spent: 0, omrBought: 0, real, bought: false,

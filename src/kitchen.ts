@@ -6,7 +6,7 @@ import {
   DRUGS, KITCHENS, TRADE_RANKS, CONSTANTS, M4, COMMISSION, SKILLS, KITCHEN,
   drugOf, kitchenOf, tradeRankIdx, cityEventOf, dayOf, priceBlock,
   makingsPriceOf, demandOf, effStat, crewWageOwed, crewRehireDebt, crewCold, HONOR,
-  labModuleCost, kingpinRankOf, seasonModOf, pathFx, pathAdd , jailed, safeHoused, usd, art,
+  labModuleCost, kingpinRankOf, seasonModOf, pathFx, pathAdd , jailed, hospitalized, safeHoused, witproActive, usd, art,
   REGIMEN, disciplineLvlOf, PACING } from './rules.ts';
 import { activeDecree, activeOrdinance } from './commission.ts';
 import { logCollect } from './collection.ts';
@@ -83,7 +83,15 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const have = h.owned.makings[drugId] || 0;
   if (have < 1) throw new GameError('makings', `No ${d.name} makings on the shelf. See The Supplier.`);
   const cap = Math.floor(k.cap * (1 + Number(ch.lab_yield || 0) * KITCHEN.MODULES.yield.step));
-  const n = Math.max(1, Math.min(Math.floor(Number(qty) || 0) || cap, cap, have));
+  let requested = cap;
+  if (qty !== undefined && qty !== null && qty !== '') {
+    const parsed = Number(qty);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+      throw new GameError('qty', 'Batch quantity must be a positive whole number.');
+    }
+    requested = parsed;
+  }
+  const n = Math.max(1, Math.min(requested, cap, have));
   const crates = Math.ceil(n / M4.BATCH_CRATE_UNITS);
   if ((Number(ch.cb) || 0) < crates) throw new GameError('cb', `Packaging a batch of ${n} takes ${crates} crate${crates === 1 ? '' : 's'}.`);
   ch.cb = Number(ch.cb) - crates;
@@ -144,7 +152,9 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "No corner work while you're to ground — a safehouse hides you, it doesn't move product."); // P1.3 shield-not-bunker
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);
   if (!s || Number(s.qty) < 1) throw new GameError('stash', `No ${d.name} in the stash.`);
   const n = Math.max(1, Math.min(Math.floor(Number(qty) || 0) || 1, Number(s.qty)));

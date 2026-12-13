@@ -30,8 +30,10 @@ export function genesisSnapshotRequest(request, { maximumHeaders = 256 } = {}) {
     // Unsupported hash selectors propagate; retrying with latest/numeric would loosen the pin.
     const result = await request(forwarded, ...options);
     if (args.method === 'eth_chainId') {
-      if (chain !== undefined && chain !== result) { headers.clear(); chain = result; throw Error('Genesis RPC chain changed.'); }
-      chain = result;
+      const chainId = numberKey(result);
+      if (chainId === null) throw Error('Invalid chain ID.');
+      if (chain !== undefined && chain !== chainId) { headers.clear(); chain = chainId; throw Error('Genesis RPC chain changed.'); }
+      chain = chainId;
     }
     if (args.method === 'eth_getBlockByNumber') {
       const key = numberKey(result?.number), requested = numberKey(args.params?.[0]);

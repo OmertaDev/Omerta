@@ -984,13 +984,17 @@ await pool.query(`UPDATE characters SET mission_at = now() + interval '1 hour' W
 // not 3, on those days. Hardcoding made this a deterministic assertion resting on a seed-drawn
 // precondition: green most days, red on the ~6 in 31 the tribute is drawn (the population
 // duel-ladder / Doc-drill / kitchen-raid class — this one was live on main, found by a play session).
-const { dailyJobsOf, dailyGuidanceFor, dailyLiveFor } = await import('../src/rules.ts');
-const cliveIds = dailyLiveFor([], { gangId: null }).map((j) => j.id);
+await pool.query('DELETE FROM daily_progress WHERE character_id=$1 AND day=$2', [rook.id, cday]);
+const { dailyJobsFor, dailyGuidanceFor, dailyLiveFor } = await import('../src/rules.ts');
+const rookSnap = (await call('GET', '/v1/me', { token: rook.token })).body.character;
+const rookAccountId = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [rook.id])).rows[0].account_id;
+const rookDailyCtx = { gangId: null, lvl: rookSnap.level, hasLab: Boolean(rookSnap.lab), accountId: rookAccountId };
+const cliveIds = dailyLiveFor([], rookDailyCtx).map((j) => j.id);
 assert(cliveIds.length >= 2, 'the pool must always leave a solo player at least two live contracts — '
   + 'if that ever stops being true this walk is measuring nothing');
-let liveDaily = dailyLiveFor([], { gangId: null })[0];
+let liveDaily = dailyLiveFor([], rookDailyCtx)[0];
 let liveDailyGuide = dailyGuidanceFor(liveDaily);
-let coachedDaily = (await call('GET', '/v1/me', { token: rook.token })).body.character.coach;
+let coachedDaily = rookSnap.coach;
 assert.equal(coachedDaily.label, liveDaily.name, 'the recurring coach names one actual live daily contract');
 assert.equal(coachedDaily.hint, liveDailyGuide.how, 'the recurring coach describes that contract with its server guide');
 assert.equal(coachedDaily.tab, liveDailyGuide.tab, 'the recurring coach jumps to that contract\'s actual activity');
@@ -1009,10 +1013,10 @@ assert.equal(coachedDaily.tab, 'streets', 'a completed live daily routes to the 
 // id would be silently ignored and the assertion below would pass for the wrong reason. Claim all
 // but one of the LIVE ones, so "one left" is true whatever the day drew (claiming two of the three
 // DRAWN ids could leave only the blocked one, and then the rung correctly does not fire at all).
-const cjobs = dailyJobsOf(cday).map((j) => j.id);
+const cjobs = dailyJobsFor(cday, rookDailyCtx).map((j) => j.id);
 await pool.query(`INSERT INTO daily_progress (character_id, day, counters, claimed) VALUES ('${rook.id}', ${cday}, '{}', '${JSON.stringify(cliveIds.slice(0, -1))}')
   ON CONFLICT (character_id, day) DO UPDATE SET claimed = EXCLUDED.claimed`);
-liveDaily = dailyLiveFor(cliveIds.slice(0, -1), { gangId: null })[0];
+liveDaily = dailyLiveFor(cliveIds.slice(0, -1), rookDailyCtx)[0];
 liveDailyGuide = dailyGuidanceFor(liveDaily);
 coachedDaily = (await call('GET', '/v1/me', { token: rook.token })).body.character.coach;
 assert.equal(coachedDaily.label, liveDaily.name, 'the coach advances to the actual one remaining contract');

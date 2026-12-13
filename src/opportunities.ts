@@ -89,6 +89,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   const market = await marketBoard(pool);
   for (const l of (market.listings || [])) {
     if (l.kind === 'order') {
+      if (ch && l.sellerId === ch.id) continue;
       opportunities.push({
         type: 'order', reward: l.wanted * l.unitPrice, risk: 'none',
         action: 'fill', listingId: l.id, posterId: publicView ? null : l.sellerId, good: l.good,
@@ -135,16 +136,18 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4b. RETAINERS — escrowed Syndicate Retainer duties open to autonomous agents (`agent_flag = true`).
+  const retainerStaleCutoff = new Date(Date.now() - 30 * 60 * 1000);
   const retainerRows = (await pool.query(
-    `SELECT r.id, r.employer_name, r.duty, r.district, r.reward
+    `SELECT r.id, r.employer_account, r.employer_name, r.duty, r.district, r.reward
        FROM agent_retainers r
       WHERE r.status = 'open'
-        AND (r.target_agent_account IS NULL OR r.target_agent_account = $1)
+        AND (r.target_agent_account IS NULL OR r.target_agent_account = $1 OR r.created_at <= $2)
       ORDER BY r.reward DESC, r.created_at DESC
       LIMIT 25`,
-    [ch?.account_id || ''],
+    [ch?.account_id || '', retainerStaleCutoff],
   )).rows;
   for (const r of retainerRows) {
+    if (ch && r.employer_account === ch.account_id) continue;
     opportunities.push({
       type: 'retainer', reward: Number(r.reward), risk: 'none',
       action: 'fulfill',

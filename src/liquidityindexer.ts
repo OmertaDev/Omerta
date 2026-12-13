@@ -69,7 +69,7 @@ export async function verifyHookSweepReceipt(clients: DomainValue, row: DomainVa
   const changes = await pub.getLogs({ address: target, events: [HOOK_RECIPIENTS_EVENT], fromBlock: blockNumber, toBlock: blockNumber, strict: true });
   if (changes.length) fail('hook_recipients_changed_in_sweep_block');
   const block = await pub.getBlock({ blockNumber });
-  if (block.number == null || BigInt(block.number) !== blockNumber || lower(block.hash) !== lower(receipt.blockHash)) fail('liquidity_receipt_reorg');
+  if (!block || block.number == null || BigInt(block.number) !== blockNumber || lower(block.hash) !== lower(receipt.blockHash)) fail('liquidity_receipt_reorg');
   return { required: true, verified: true, blockHash: lower(block.hash) };
 }
 
@@ -162,12 +162,12 @@ export async function syncLiquidityFlows(pool: DbPool, { manifest, clients, star
   try {
     if (Number(await pub.getChainId()) !== m.chainId) fail('wrong_chain');
     const latest = await pub.getBlock({ blockTag: 'latest' });
-    if (latest.number == null || !HASH.test(latest.hash || '')) fail('invalid_liquidity_head');
+    if (!latest || latest.number == null || !HASH.test(latest.hash || '')) fail('invalid_liquidity_head');
     const confirmed = BigInt(latest.number) - BigInt(m.gas.confirmations) + 1n;
     if (confirmed < 0n) return { synced: false, caughtUp: false, reason: 'awaiting_confirmations' };
     const canonical = async (number: DomainValue) => {
       const b = await pub.getBlock({ blockNumber: number });
-      if (b.number == null || BigInt(b.number) !== number || !HASH.test(b.hash || '') || b.timestamp == null) fail('invalid_canonical_block');
+      if (!b || b.number == null || BigInt(b.number) !== number || !HASH.test(b.hash || '') || b.timestamp == null) fail('invalid_canonical_block');
       return b;
     };
     const head = await canonical(confirmed);
@@ -212,7 +212,7 @@ export async function syncLiquidityFlows(pool: DbPool, { manifest, clients, star
       const tx = lower(log.transactionHash);
       if (!receipts.has(tx)) {
         const receipt = await pub.getTransactionReceipt({ hash: tx });
-        if (receipt.status !== 'success' || lower(receipt.transactionHash) !== tx || !isAddress(receipt.to)
+        if (!receipt || receipt.status !== 'success' || lower(receipt.transactionHash) !== tx || !isAddress(receipt.to)
             || !isAddress(receipt.from) || receipt.transactionIndex == null || BigInt(receipt.blockNumber) < from || BigInt(receipt.blockNumber) > to) fail('invalid_liquidity_receipt');
         const n = String(receipt.blockNumber);
         if (!blocks.has(n)) { blocks.set(n, await canonical(BigInt(n))); await pinsAt(BigInt(n)); }
@@ -251,7 +251,7 @@ export async function syncLiquidityFlows(pool: DbPool, { manifest, clients, star
     await q.query('INSERT INTO liquidity_sync_cursors (domain,next_block,previous_block_hash) VALUES ($1,$2,$3) ON CONFLICT (domain) DO UPDATE SET next_block=EXCLUDED.next_block,previous_block_hash=EXCLUDED.previous_block_hash,updated_at=now()', [domain, String(to + 1n), lower(last.hash)]);
     await q.query('COMMIT');
     return { synced: true, caughtUp: to === confirmed, confirmedHead: String(confirmed), fromBlock: String(from), toBlock: String(to), nextBlock: String(to + 1n), events: ordered.length, booked, duplicates };
-  } catch (error: DomainValue) { if (q) await q.query('ROLLBACK'); throw error; }
+  } catch (error: DomainValue) { if (q) await q.query('ROLLBACK').catch(() => {}); throw error; }
   finally { q?.release(); active.delete(domain); }
 }
 

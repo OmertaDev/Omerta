@@ -6,6 +6,31 @@ import { commissionChair } from './commission.ts';
 
 const n = (x: DomainValue) => Number(x || 0);
 
+const EXTRA_CACHE_TTL_MS = 60_000;
+const EXTRA_CACHE_MAX = 2000;
+const extraCache = new Map<string, { extra: DomainValue; at: number }>();
+
+function cacheExtra(charId: DomainValue, extra: DomainValue) {
+  if (!charId) return;
+  const key = String(charId);
+  if (extraCache.size >= EXTRA_CACHE_MAX && !extraCache.has(key)) {
+    const oldest = extraCache.keys().next().value;
+    if (oldest !== undefined) extraCache.delete(oldest);
+  }
+  extraCache.set(key, { extra: { ...extra }, at: Date.now() });
+}
+
+function cachedExtra(charId: DomainValue): DomainValue | null {
+  if (!charId) return null;
+  const entry = extraCache.get(String(charId));
+  if (!entry) return null;
+  if (Date.now() - entry.at > EXTRA_CACHE_TTL_MS) {
+    extraCache.delete(String(charId));
+    return null;
+  }
+  return entry.extra;
+}
+
 export function bookTabGateDate(): Date | null {
   const raw = process.env.BOOK_TAB_GATE_FROM !== undefined
     ? String(process.env.BOOK_TAB_GATE_FROM).trim()
@@ -183,14 +208,19 @@ function evaluateChapter(
 }
 
 // ── Pure synchronous summary for view() — zero DB queries ──
-export function bookProgress(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue = {}) {
+export function bookProgress(
+  ch: DomainValue,
+  acct: DomainValue = {},
+  owned: DomainValue = {},
+  extraOverride: DomainValue = null,
+) {
   const lvl = levelOf(n(ch?.respect));
   const chapters = BOOK.CHAPTERS || [];
   const currentIdx = chapterIndexForLevel(lvl);
   const onboard = parseOnboard(acct);
   const mdone = missionsDoneSet(owned);
   const liveBonds = bondsActive();
-  const extra = {};
+  const extra = extraOverride || owned?.extraSignals || cachedExtra(ch?.id) || {};
 
   const cur = evaluateChapter(chapters[currentIdx], currentIdx, currentIdx, ch, acct, owned, extra, lvl, onboard, mdone, liveBonds);
   let activeMission = cur.firstIncompleteMission;
@@ -241,6 +271,7 @@ export async function bookBoard(ch: CharacterRecord, client: Queryable, h: Actio
       extra.hasBond = false;
     }
   }
+  cacheExtra(ch?.id, extra);
 
   const chair = await commissionChair(client).catch(() => null);
 

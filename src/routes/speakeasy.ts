@@ -37,7 +37,7 @@ async function withClub(
       }
       return await G.withTwoCharacters(pool, accountId, club.owner_character, run);
     } catch (err) {
-      if (err instanceof OwnerChangedError) continue;
+      if (err instanceof OwnerChangedError || (err instanceof G.GameError && err.code === 'no_target')) continue;
       throw err;
     }
   }

@@ -60,7 +60,7 @@ export async function recordReckoning(pool: DbPool, season: DomainValue) {
   for (const d of held) byGang.set(d.holder_gang, (byGang.get(d.holder_gang) || 0) + 1);
   let fam: DomainValue = null;
   if (byGang.size) {
-    const gangs = (await pool.query('SELECT id, name, tag, season_tribute, season_wars FROM gangs')).rows;
+    const gangs = (await pool.query('SELECT id, name, tag, season_tribute, season_wars FROM gangs WHERE NOT npc_flag')).rows;
     const ranked = gangs
       .filter((g: DomainValue) => byGang.has(g.id))
       .map((g: DomainValue) => ({ ...g, districts: byGang.get(g.id),

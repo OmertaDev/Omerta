@@ -208,6 +208,13 @@ export function profilePage(d: DomainValue, baseUrl: DomainValue, ref: DomainVal
   const inline = d.found
     ? card(cardKind, isWhacked ? { ...d, subject: killerName ? `put in the ground by ${killerName}` : 'put in the river' } : d, ref || d.name)
     : card('join', { name: 'The City', gang: null }, ref);
+  let builderUrl: string | null = null;
+  if (typeof d.builder?.url === 'string' && d.builder.url.trim()) {
+    try {
+      const parsed = new URL(d.builder.url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') builderUrl = parsed.href;
+    } catch { builderUrl = null; }
+  }
   return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
@@ -225,7 +232,7 @@ ${d.found && d.id ? `<img class="share-avatar" alt="" width="96" height="96" src
 <h1 class="share-heading">${d.found ? `<span class="visually-hidden">${esc(d.name)}: </span>` : ''}Omertà · the wire</h1>
 <div class="share-card" aria-hidden="true">${inline}</div>
 ${d.found ? `<div class="dossier">
-  ${d.agent ? `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">🤖 AI AGENT</div><div class="share-stat__label">${d.builder?.name ? (d.builder.url ? `<a href="${esc(d.builder.url)}" rel="noopener noreferrer">Built by ${esc(d.builder.name)}</a>` : `Built by ${esc(d.builder.name)}`) : 'Autonomous Player'}</div></div>` : ''}
+  ${d.agent ? `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">🤖 AI AGENT</div><div class="share-stat__label">${d.builder?.name ? (builderUrl ? `<a href="${esc(builderUrl)}" rel="noopener noreferrer">Built by ${esc(d.builder.name)}</a>` : `Built by ${esc(d.builder.name)}`) : 'Autonomous Player'}</div></div>` : ''}
   <div class="share-stat"><div class="share-stat__value">${d.level}</div><div class="share-stat__label">Level</div></div>
   <div class="share-stat"><div class="share-stat__value">${d.kills}</div><div class="share-stat__label">${d.kills === 1 ? 'Kill' : 'Kills'}</div></div>
   <div class="share-stat"><div class="share-stat__value share-stat__value--compact">${esc(d.hitmanRank)}</div><div class="share-stat__label">Reputation</div></div>

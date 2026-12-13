@@ -143,6 +143,27 @@
     histSec.append(el('strong', '', 'Hosted Briefings & Custody Recovery'));
     histSec.append(el('p', 'd', `Hosted briefings: ${list(history.hosted).length} · Completed briefings: ${list(history.solved).length}`));
     histSec.append(el('p', 'd', recovery.message || 'No archived room items require custody recovery.'));
+    const recoveredItems = list(recovery.items);
+    if (recoveredItems.length) {
+      const itemList = el('ul', 'd');
+      for (const item of recoveredItems) {
+        const label = item?.title || item?.templateId || item?.id || 'Archived item';
+        const state = item?.state ? ` · ${item.state}` : '';
+        itemList.append(el('li', '', `${label}${state}`));
+      }
+      histSec.append(itemList);
+    }
+    const recoverableCases = list(recovery.recoverableCases);
+    if (recoverableCases.length) {
+      histSec.append(el('p', 'd', `Recoverable canceled cases (${recoverableCases.length}):`));
+      const caseList = el('ul', 'd');
+      for (const c of recoverableCases) {
+        const label = c?.title || c?.graphId || c?.instanceId || 'Canceled case';
+        const idPart = c?.instanceId ? ` · ${c.instanceId}` : '';
+        caseList.append(el('li', '', `${label}${idPart}`));
+      }
+      histSec.append(caseList);
+    }
     wrap.append(histSec);
 
     root.append(wrap);

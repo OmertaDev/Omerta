@@ -25,7 +25,7 @@
   }
   window.OmertaInvestigationModel = { recipeTrace, revealedUses };
   window.createOmertaInvestigation = function ({ getState, read, navigate, notify, workspace }) {
-    let account = '', context = null, metadata = {}, catalog = null, custody = null, indexPending = false;
+    let account = '', character = '', context = null, metadata = {}, catalog = null, custody = null, indexPending = false;
     let filter = 'all', selectedTrail = '', pending = new Map(), dialog = null, serial = 0;
     const memory = {}, readingState = new Map(), hintPages = new Map();
     const state = () => getState() || {};
@@ -37,9 +37,9 @@
     const caseState = graphId => get()[graphId] || { pins: [], links: [], hypotheses: [], positions: {}, hintRequests: 0 };
     const changeCase = (graphId, mutate) => { const all = structuredClone(get()), value = all[graphId] || { pins: [], links: [], hypotheses: [], positions: {}, hintRequests: 0 }; mutate(value); all[graphId] = value; set(all); };
     function sync() {
-      const me = state().me, next = me?.accountId || me?.id || '';
-      if (next !== account) {
-        account = next; context = null; metadata = {}; catalog = custody = null; indexPending = false; pending.clear(); readingState.clear(); hintPages.clear(); serial++;
+      const me = state().me, next = me?.accountId || me?.id || '', nextChar = String(me?.id || '');
+      if (next !== account || nextChar !== character) {
+        account = next; character = nextChar; context = null; metadata = {}; catalog = custody = null; indexPending = false; pending.clear(); readingState.clear(); hintPages.clear(); serial++;
         dialog?.close(); dialog?.remove(); dialog = null;
         document.querySelectorAll('[data-investigation-ux]').forEach(node => node.remove());
       }
@@ -47,9 +47,10 @@
     }
     async function request(path) {
       if (pending.has(path)) return pending.get(path);
-      const who = account, epoch = serial;
+      const who = account, whoChar = character, epoch = serial;
       const promise = Promise.resolve(read(path)).then(response => {
-        if (who !== (state().me?.accountId || state().me?.id) || epoch !== serial) return null;
+        const curMe = state().me;
+        if (who !== (curMe?.accountId || curMe?.id || '') || whoChar !== String(curMe?.id || '') || epoch !== serial) return null;
         if (response?.code >= 400) { notify('That reading aid is unavailable. Your issued case actions remain available.', true); return null; }
         return response?.body || null;
       }).catch(() => { notify('The reading desk did not answer. Try again when you choose.', true); return null; }).finally(() => pending.delete(path));

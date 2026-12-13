@@ -42,6 +42,8 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
           : null;
         const ids = [...new Set([meRow?.id, mentorRow?.id].filter(Boolean))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        const acctIds = [...new Set([req.user.sub, msRow?.mentor_account].filter(Boolean))].sort();
+        for (const aid of acctIds) await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
       },
     }));
   app.post('/v1/mentor/gift/:protegeCharId', { preHandler: auth }, async (req: DomainValue) =>

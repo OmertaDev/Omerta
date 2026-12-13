@@ -89,8 +89,8 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
         : new Date(priorMs + recovered * unitMs);
       await client.query(
         `UPDATE goods_market_liquidity SET bought=$3, sold=$4, updated_at=$5
-           WHERE good_id=$1 AND district=$2 AND price_block=$6 AND updated_at=$7`,
-        [good, district, decBought, decSold, nextUpdatedAt, block, prior.updated_at],
+           WHERE good_id=$1 AND district=$2 AND price_block=$6`,
+        [good, district, decBought, decSold, nextUpdatedAt, block],
       );
     }
   }

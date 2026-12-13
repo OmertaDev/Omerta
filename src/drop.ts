@@ -206,6 +206,7 @@ export async function loadAllocations(pool: DbPool, rows: DomainValue) {
     await client.query('BEGIN');
     let loaded = 0, skippedClaimed = 0;
     for (const r of rows) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) throw new GameError('rows', 'Invalid allocation row.');
       const wallet = normalizeWallet(r.wallet);
       if (!isWallet(wallet) && !isSolAddress(wallet)) throw new GameError('wallet', `Bad wallet address: ${r.wallet}`);
       const omr = Number(r.omr);
@@ -225,7 +226,7 @@ export async function loadAllocations(pool: DbPool, rows: DomainValue) {
     }
     await client.query('COMMIT');
     return { ok: true, loaded, skippedClaimed };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
 // ── MOD: set the claim window. Both timestamps required and ordered; closing early is setting

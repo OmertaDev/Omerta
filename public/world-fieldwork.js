@@ -363,7 +363,7 @@
         if (destroyed) return;
         if (attemptedCharacter !== characterId) { await load(); return; }
         if (sessionError(readError(response))) { await restoreSession(readError(response)); return; }
-        if (!response || response.code >= 400) {
+        if (!response || response.ignored || !(response.code >= 200 && response.code < 400)) {
           notice = response?.body?.message || 'The action was not confirmed. Refresh the record before deciding what to do next.';
           noticeBad = true;
           retry = !response || response.code >= 500 || ['offline', 'in_progress', 'idempotency_in_progress'].includes(response.body?.error) ? { entry, key } : null;

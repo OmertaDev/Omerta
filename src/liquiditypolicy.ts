@@ -10,6 +10,20 @@ import { GameError } from './game.ts';
 
 const OBSERVATION_TTL_MS = 90_000;
 const manifestHash = (m: DomainValue) => createHash('sha256').update(JSON.stringify(m)).digest('hex');
+
+function fixedDecimal(value: DomainValue, maxDecimals = 6): string {
+  if (typeof value === 'string') {
+    const t = value.trim();
+    if (/^\d+(?:\.\d+)?$/.test(t)) {
+      const dot = t.indexOf('.');
+      return dot === -1 ? t : t.slice(0, dot + maxDecimals + 1);
+    }
+  }
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n) || n < 0) return '0';
+  const s = n.toFixed(maxDecimals);
+  return s.includes('.') ? s.replace(/\.?0+$/, '') || '0' : s;
+}
 const phases = ['prepare', 'auction', 'migration', 'failed', 'oracle_warmup', 'live'];
 const dailyPolicy = (manifest: DomainValue) => manifest.bondDailyIssuance ?? 'capped';
 const dailyCapMatches = (policy: DomainValue, cap: DomainValue) => {
@@ -139,8 +153,8 @@ export async function ensureDailyBondOffering(pool: DbPool, { dailyOmr, now = Da
     const existing = (await q.query('SELECT offered_omr FROM bond_offerings WHERE day=$1', [day])).rows[0];
     if (existing) { await q.query('COMMIT'); return { created: false, reason: 'already_defined', offeredOmr: Number(existing.offered_omr) }; }
     const budget = await bondQuoteBudgetUsage(q);
-    const remainingMicros = parseUnits(String(reserve?.capacity_omr || 0), 6)
-      - parseUnits(String(reserve?.committed_omr || 0), 6)
+    const remainingMicros = parseUnits(fixedDecimal(reserve?.capacity_omr ?? 0, 6), 6)
+      - parseUnits(fixedDecimal(reserve?.committed_omr ?? 0, 6), 6)
       - budget.outstanding
       - budget.settledAdjustment;
     const remaining = remainingMicros > 0n ? remainingMicros / 1_000_000n : 0n;
@@ -157,5 +171,5 @@ export async function ensureDailyBondOffering(pool: DbPool, { dailyOmr, now = Da
     }
     await q.query('COMMIT');
     return { created: true, day, offeredOmr: amount };
-  } catch (e: DomainValue) { await q.query('ROLLBACK'); throw e; } finally { q.release(); }
+  } catch (e: DomainValue) { await q.query('ROLLBACK').catch(() => {}); throw e; } finally { q.release(); }
 }

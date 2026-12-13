@@ -19,7 +19,27 @@ const META_SUITE_RE = /^node\s+test\/(?:preflight|routes|client)\.js(?:\s|$)/;
 const SERIAL_ISOLATED_RE = /test\/vig\.js(?:\s|$)/;
 const HEAVY_CPU_RE = /(?:growth|client|economy|social)\.js(?:\s|$)/;
 const SLEEPER_SUITE_RE = /(?:-expiry|convoy|watcher)\.js(?:\s|$)/;
-const PER_SUITE_TIMEOUT_MS = Number(process.env.OMERTA_SUITE_TIMEOUT_MS || 25 * 60 * 1000);
+function parsePositiveNumberEnv(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const val = Number(raw);
+  if (!Number.isFinite(val) || val <= 0) {
+    throw new Error(`Invalid ${name}="${raw}" (expected a finite positive number)`);
+  }
+  return val;
+}
+
+function parsePositiveIntEnv(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const val = Number(raw);
+  if (!Number.isInteger(val) || val < 1) {
+    throw new Error(`Invalid ${name}="${raw}" (expected a positive integer)`);
+  }
+  return val;
+}
+
+const PER_SUITE_TIMEOUT_MS = parsePositiveNumberEnv('OMERTA_SUITE_TIMEOUT_MS', 25 * 60 * 1000);
 
 function parseArgs(argv) {
   let phase = 'all';
@@ -231,9 +251,11 @@ async function main() {
   }
   cpuSuites.sort((a, b) => scriptByteWeight(b) - scriptByteWeight(a));
 
-  const cpuConcurrency = Number(process.env.OMERTA_TEST_JOBS)
-    || Math.max(2, Math.min(os.availableParallelism() - 1, 6));
-  const sleeperConcurrency = Number(process.env.OMERTA_SLEEPER_JOBS) || 3;
+  const cpuConcurrency = parsePositiveIntEnv(
+    'OMERTA_TEST_JOBS',
+    Math.max(2, Math.min(os.availableParallelism() - 1, 6)),
+  );
+  const sleeperConcurrency = parsePositiveIntEnv('OMERTA_SLEEPER_JOBS', 3);
 
   console.log(
     `[suites] phase=${phase} shard=${shardIndex}/${totalShards} total=${sharded.length} `

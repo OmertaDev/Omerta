@@ -26,8 +26,8 @@ export function normalizeSocialPostProof(proof: DomainValue) {
 }
 
 export function normalizeLegacySocialPostProof(proof: DomainValue) {
-  const raw = String(proof || '');
-  const pathId = raw.match(/status(?:es)?\/(\d{8,25})/)?.[1];
+  const raw = String(proof || '').trim();
+  const pathId = raw.match(/status(?:es)?\/(\d{8,25})/i)?.[1];
   const bareId = raw.match(/^(\d{8,25})$/)?.[1];
   return normalizeId(pathId || bareId);
 }

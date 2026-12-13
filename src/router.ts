@@ -230,9 +230,11 @@ export async function routerBoard(pool: DbPool) {
     "SELECT currency, COALESCE(SUM(amount),0) s FROM community_revenue WHERE source='harvest' GROUP BY currency")).rows)
     (lifetime.harvest.community ??= {})[r.currency] = round6(num(r.s));
 
-  lifetime.polfees = { gross: await one('SELECT COALESCE(SUM(eth),0) s FROM pol_fees WHERE real'),
+  const polFeesNet = await one('SELECT COALESCE(SUM(eth),0) s FROM pol_fees WHERE real');
+  const polFeesVig = await one("SELECT COALESCE(SUM(vig_eth),0) s FROM vig_revenue WHERE source='polfees'");
+  lifetime.polfees = { gross: round6(polFeesNet + polFeesVig),
     spent: await one('SELECT COALESCE(SUM(eth_spent),0) s FROM desk_buys WHERE real'),
-    vig: await one("SELECT COALESCE(SUM(vig_eth),0) s FROM vig_revenue WHERE source='polfees'") };
+    vig: polFeesVig };
 
   const df = (await pool.query('SELECT omr, lifetime FROM dev_fund WHERE id=1')).rows[0] || { omr: 0, lifetime: 0 };
   lifetime.toll = { operations: num(df.lifetime), operationsUnclaimed: num(df.omr),

@@ -126,7 +126,7 @@ export async function checkEthRewardsReadiness(c,client,{amountWei,maxHeadAgeSec
       await client.simulateContract({address:a.ethRewards,abi:rewardsAbi,functionName:method,args,account:c.roles.safe,blockNumber:block.number});
       const safeTransactionHash=await read(c.roles.safe,safeAbi,'getTransactionHash',[a.ethRewards,0n,data,0,0n,0n,0n,zeroAddress,zeroAddress,nonce]);requireThat(H.test(safeTransactionHash),'safe_transaction_hash_invalid');
       out.safeCalls.push({method,args,from:c.roles.safe,to:a.ethRewards,value:'0',operation:0,data,safeNonce:String(nonce),safeTransactionHash,expiresAt:out.expiresAt,proposalOnly:true,signaturesProduced:false});};
-    if(!health&&(!since||until<=block.timestamp)){await propose('confirmHealthyUntil',[block.timestamp+lease]);out.status='HEALTH_LEASE_PROPOSAL';out.nextStep=`After actual Safe execution wait at least ${grace} seconds, refresh the OMR market, then rerun. Native funding remains independent.`;}
+    if(!health&&(!since||until<=block.timestamp||until<=since+grace)){await propose('confirmHealthyUntil',[block.timestamp+lease]);out.status='HEALTH_LEASE_PROPOSAL';out.nextStep=`After actual Safe execution wait at least ${grace} seconds, refresh the OMR market, then rerun. Native funding remains independent.`;}
     else if(!health){out.status='WAITING_RECOVERY_GRACE';out.blockers.push('recovery_grace_not_elapsed');out.reobserveAt=String(since+grace);}
     else if(!d.active){await propose('activate',[]);out.status='CONVERSION_ACTIVATION_PROPOSAL';}
     else if(d.paused){await propose('unpause',[]);out.status='CONVERSION_UNPAUSE_PROPOSAL';}

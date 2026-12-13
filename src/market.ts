@@ -17,6 +17,14 @@ async function takeHouse(client: PoolClientLike, tax: DomainValue) {
   if (tax > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
 }
 const listFee = (ask: DomainValue) => Math.max(MARKET.LIST_FEE_MIN, Math.ceil(ask * MARKET.LIST_FEE_BPS / 10000));
+function parseOptionalQty(qty: DomainValue, fallback: number) {
+  if (qty == null) return fallback;
+  const parsed = Number(qty);
+  if (typeof qty === 'boolean' || (typeof qty === 'string' && qty.trim() === '') || !Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new GameError('qty', 'Quantity must be a whole number of at least 1.');
+  }
+  return parsed;
+}
 function doctrineListFeeMult(h: DomainValue) {
   const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
   if (!doc) return 1;
@@ -101,7 +109,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     const openRv = (await client.query('SELECT 1 FROM port_rendezvous_offers WHERE boat_id=$1', [boatId])).rows[0];
     if (openRv) throw new GameError('rendezvous', 'Cancel the open rendezvous handoff offer on that boat first.');
     const price = Math.floor(Number(opts.price ?? opts.buyNow ?? opts.ask) || 0);
-    if (price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    if (!Number.isSafeInteger(price) || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -137,7 +145,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     const ownRow = (await client.query('SELECT 1 FROM character_guns WHERE character_id=$1 AND gun_id=$2 FOR UPDATE', [ch.id, gunId])).rows[0];
     if (!ownRow) throw new GameError('no_gun', "You don't own that piece.");
     const price = Math.floor(Number(opts.price ?? opts.buyNow ?? opts.ask) || 0);
-    if (price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    if (!Number.isSafeInteger(price) || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -177,8 +185,8 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     const qty = Math.floor(Number(opts.qty) || 0);
     if (qty < 1 || qty > have) throw new GameError('qty', 'Not that many precursors on your shelf.');
     const price = Math.floor(Number(opts.price) || 0);
-    if (price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
-    if (qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
+    if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+    if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -201,8 +209,8 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
       throw new GameError('qty', `Each bonded contraband lot represents ${usd(CONTRABAND_LOT_BOOK)} book value (${haveLots} lots available).`);
     }
     const price = Math.floor(Number(opts.price) || 0);
-    if (price < 1) throw new GameError('min_price', 'Lot price must be at least $1.');
-    if (qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
+    if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Lot price must be at least $1.');
+    if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -225,8 +233,8 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
   const qty = Math.floor(Number(opts.qty) || 0);
   if (qty < 1 || qty > have) throw new GameError('qty', 'Not that much in the trunk.');
   const price = Math.floor(Number(opts.price) || 0);
-  if (price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
-  if (qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
+  if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+  if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
   const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
   if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
   ch.cash = Number(ch.cash) - fee;
@@ -329,7 +337,8 @@ export async function fillOrder(ch: CharacterRecord, listingId: DomainValue, qty
   if (l.seller_character === ch.id) throw new GameError('own', 'Filling your own order is just feeding the house 2%.');
   if (ch.loc !== l.district) throw new GameError('district', `Delivery is at ${districtName(l.district)} — be there.`, { district: l.district });
   const have = h.owned.cargo[l.good_id] || 0;
-  const n = Math.min(Math.max(1, Math.floor(Number(qty) || have)), Number(l.qty), have);
+  const want = parseOptionalQty(qty, have);
+  const n = Math.min(want, Number(l.qty), have);
   if (n <= 0) throw new GameError('qty', 'Nothing to deliver.');
   const gross = n * Number(l.price);
   h.owned.cargo[l.good_id] = have - n;
@@ -471,7 +480,7 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
 
   if (l.kind === 'precursor' || l.kind === 'contraband') {
     if (ch.loc !== l.district) throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
-    const want = Math.max(1, Math.floor(Number(qty) || Number(l.qty)));
+    const want = parseOptionalQty(qty, Number(l.qty));
     const n = Math.min(want, Number(l.qty));
     if (n <= 0) throw new GameError('qty', 'Nothing left on that lot.');
     const gross = n * Number(l.price);
@@ -512,7 +521,7 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
   }
   if (l.kind !== 'good') throw new GameError('not_for_sale', "That's a buy-order — fill it at the dock, you don't buy it.");
   if (ch.loc !== l.district) throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
-  const want = Math.max(1, Math.floor(Number(qty) || Number(l.qty)));
+  const want = parseOptionalQty(qty, Number(l.qty));
   const space = Math.max(0, trunkCap(h) - cargoCount(h.owned.cargo));
   const n = Math.min(want, Number(l.qty), space);
   if (n <= 0) throw new GameError('cargo', 'No room in the trunk.');
@@ -759,11 +768,15 @@ export async function sweepMarket(pool: DbPool) {
     for (const d of due) {
       await client.query('BEGIN');
       try {
-        for (const cid of [d.seller_character, d.bidder].filter(Boolean).sort())
+        for (const cid of [...new Set([d.seller_character, d.bidder].filter(Boolean))].sort())
           await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
         const l = (await client.query(
           "SELECT * FROM market_listings WHERE id=$1 AND status='live' AND expires_at <= now() FOR UPDATE", [d.id])).rows[0];
         if (!l) { await client.query('COMMIT'); continue; }
+        if ((l.bidder || null) !== (d.bidder || null) || (l.seller_character || null) !== (d.seller_character || null)) {
+          await client.query('ROLLBACK');
+          continue;
+        }
         const h = { ledger, notify };
         if (l.kind === 'order') {
           const remaining = Number(l.qty) * Number(l.price);
@@ -817,7 +830,7 @@ export async function sweepMarket(pool: DbPool) {
           lapsed++;
         }
         await client.query('COMMIT');
-      } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('market sweep: listing failed', d.id, e?.code || e); }
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('market sweep: listing failed', d.id, e?.code || e); }
     }
     return { settled, lapsed };
   } finally { client.release(); }

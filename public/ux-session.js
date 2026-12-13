@@ -42,7 +42,10 @@
     function syncScope() {
       const st = typeof getState === 'function' ? getState() : {};
       const scope = scopeOf(st);
-      if (scope && recap.scope !== scope) {
+      if (!scope) {
+        if (recap.scope) recap = emptyRecap('');
+        if (cardEl) { cardEl.remove(); cardEl = null; }
+      } else if (recap.scope !== scope) {
         if (!recap.scope && recap.actions > 0) {
           recap = { ...recap, scope };
           save(recap);
@@ -83,7 +86,10 @@
     function maybeRender() {
       const st = syncScope();
       const me = st?.me;
-      if (!me) return;
+      if (!me) {
+        if (cardEl) { cardEl.remove(); cardEl = null; }
+        return;
+      }
       const energy = Number(me.energy ?? 100);
       const nerve = Number(me.nerve ?? 100);
       const exhausted = energy < 5 && nerve < 2 && recap.actions > 0;

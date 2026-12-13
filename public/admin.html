@@ -204,8 +204,16 @@
 
   async function j(method, path, body) {
     let r;
+    const upper = String(method || 'GET').toUpperCase();
+    const mutating = upper !== 'GET' && upper !== 'HEAD';
+    const idemKey = mutating
+      ? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+      : null;
     try {
       r = await fetch(path, { method, headers: { 'x-mod-key': mkey,
+        ...(idemKey ? { 'idempotency-key': idemKey } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body) });
     } catch {
@@ -216,8 +224,9 @@
   }
 
   function confirmAction({ title, body, confirmText = '', yes = 'confirm' }) {
+    const dlg = $('#action-confirm');
+    if (dlg.open) return Promise.resolve(false);
     return new Promise((resolve) => {
-      const dlg = $('#action-confirm');
       const entry = $('#confirm-entry');
       const wrap = $('#confirm-type-wrap');
       const go = $('#confirm-go');
@@ -420,7 +429,7 @@
     row.args.forEach((a) => { values[a] = (document.getElementById('cp-' + key + '-' + a) || {}).value; });
     const r = await j('POST', '/v1/mod/chain/tx', { key: key, values: values });
     const out = document.getElementById('cp-out-' + key);
-    if (r.code >= 400) { out.innerHTML = '<span style="color:var(--bad)"><b>Refused:</b> ' + esc(r.body && r.body.message || 'error') + '</span>'; return; }
+    if (r.code !== 200) { out.innerHTML = '<span style="color:var(--bad)"><b>Refused:</b> ' + esc(r.body && r.body.message || 'error') + '</span>'; return; }
     const b = r.body;
     out.innerHTML = '<b>Take this to the Safe:</b><br>To: <code>' + esc(b.to) + '</code><br>Value: <code>0</code>'
       + '<br>Data: <textarea readonly style="width:100%;height:56px;font-size:11px">' + esc(b.data) + '</textarea>'
@@ -549,10 +558,11 @@
     const ok = !!inv?.ok;
     $('#banner').className = 'banner ' + (ok ? 'ok' : 'bad');
     $('#banner').textContent = ok ? '§10.4 HOLDS: the books balance' : '⚠ LEDGER DRIFT DETECTED: investigate now';
+    const badReasons = checks.find((c) => c.name === 'reason vocabulary' && (c.unknown || []).length);
     $('#p-integrity').querySelector('.body').innerHTML = checks.map((c) =>
-      `<div class="chk"><span>${c.name}</span><span class="${c.ok ? 'g' : 'b'}">${c.ok ? '✓' : 'drift ' + fmt(c.drift)}</span></div>`).join('')
-      + (checks.find((c) => c.name === 'reason vocabulary' && (c.unknown || []).length)
-        ? `<div class="note" style="color:var(--bad)">unknown reasons: ${(checks.find((c) => c.name === 'reason vocabulary').unknown).join(', ')}</div>` : '');
+      `<div class="chk"><span>${esc(c.name)}</span><span class="${c.ok ? 'g' : 'b'}">${c.ok ? '✓' : 'drift ' + fmt(c.drift)}</span></div>`).join('')
+      + (badReasons
+        ? `<div class="note" style="color:var(--bad)">unknown reasons: ${(badReasons.unknown || []).map(esc).join(', ')}</div>` : '');
   }
 
   function renderEconomy(ov, em) {
@@ -564,7 +574,7 @@
       + rowHtml('AMM pool', `$${fmt(e.ammCash)} / ${fmt(e.ammOmr)} $OMR`)
       + rowHtml('street-tax pool', `$${fmt(e.taxPool)} <span class="note">→ the redemption window</span>`)
       + rowHtml('event fund', `${fmt(e.eventFund)} $OMR`)
-      + rowHtml('stake pool', `${fmt(e.stakePool)} $OMR (${Math.round((em?.backed ?? 1) * 100)}% backed)`)
+      + rowHtml('stake pool', `${fmt(e.stakePool)} $OMR (${em && em.backed != null ? `${Math.round(em.backed * 100)}% backed` : 'backing unavailable'})`)
       + rowHtml('the den book', `profit $${fmt(e.den?.profit)} · paid $${fmt(e.den?.distributed)}`)
       + rowHtml('gang treasuries', `$${fmt(e.gangTreasury)} across ${fmt(e.gangCount)}`)
       + rowHtml('player wealth', `$${fmt(e.charWealth)} (cash+bank)`);
@@ -756,23 +766,30 @@
   function renderChain(res, vig, em, rev, bnd, tre, ov, bk, com) {
     const v = vig?.invariants || {}, vs = vig?.status || {};
     const extractOk = v.ok !== false;
+    const prizePoolVal = vs.prizePool ?? vs.prize_pool;
     const oracleState = bnd?.oracle?.state;
     const oracleSoft = ['warming', 'due', 'tx_pending'].includes(oracleState);
     $('#p-chain').querySelector('.body').innerHTML =
       `<div class="note">withdrawal reserve (full-reserve queue)</div>`
-      + rowHtml('funded', `${fmt(res?.fundedOmr)} $OMR`)
-      + rowHtml('committed / available', `${fmt(res?.committedOutstanding)} / ${fmt(res?.available)}`)
-      + rowHtml('queued (unsigned)', `${fmt(res?.queuedOmr)} $OMR`)
+      + (res
+        ? rowHtml('funded', `${fmt(res.fundedOmr)} $OMR`)
+          + rowHtml('committed / available', `${fmt(res.committedOutstanding)} / ${fmt(res.available)}`)
+          + rowHtml('queued (unsigned)', `${fmt(res.queuedOmr)} $OMR`)
+        : '<div class="note">unavailable</div>')
       + `<div class="note" style="margin-top:8px">the Vig (real-revenue redistribution)</div>`
-      + rowHtml('extraction ≤ inflow', `<span class="${extractOk ? '' : ''}" style="color:${extractOk ? 'var(--ok)' : 'var(--bad)'}">${extractOk ? '✓ holds' : '⚠ VIOLATED'}</span>`)
-      + rowHtml('prize pool', `${fmt(vs.prizePool ?? vs.prize_pool ?? '?')} $OMR`)
+      + (vig
+        ? rowHtml('extraction ≤ inflow', `<span style="color:${extractOk ? 'var(--ok)' : 'var(--bad)'}">${extractOk ? '✓ holds' : '⚠ VIOLATED'}</span>`)
+          + rowHtml('prize pool', prizePoolVal != null ? `${fmt(prizePoolVal)} $OMR` : '—')
+        : '<div class="note">unavailable</div>')
       + `<div class="note" style="margin-top:8px">staking emission</div>`
-      + rowHtml('pool / backed', `${fmt(em?.poolBalance)} $OMR · ${Math.round((em?.backed ?? 1) * 100)}%`)
+      + (em
+        ? rowHtml('pool / backed', `${fmt(em.poolBalance)} $OMR · ${em.backed != null ? `${Math.round(em.backed * 100)}%` : '—'}`)
+        : '<div class="note">unavailable</div>')
       + (rev && rev.split ? `<div class="note" style="margin-top:8px">the Store (current ETH routing % · developer / Vig / Treasury / community ${rev.split.founder / 100} / ${rev.split.buyback / 100} / ${rev.split.rwa / 100} / ${rev.split.community == null ? 'unreported' : rev.split.community / 100})</div>`
         + rowHtml('gross ETH', `Ξ${fmt(rev.grossEth)}`)
         + rowHtml('booked developer / Vig / Treasury / community', `Ξ${fmt(rev.founderEth)} · Ξ${fmt(rev.buybackEth)} · Ξ${fmt(rev.rwaEth)} · ${rev.communityEth == null ? 'unreported' : 'Ξ' + fmt(rev.communityEth)}`)
         + (rev.pendingLinks ? rowHtml('pending links', `${rev.pendingLinks} unclaimed purchase(s)`) : '') : '')
-      + (tre && tre.code !== 401 ? `<div class="note" style="margin-top:8px">Treasury obligations to players</div>`
+      + (tre && tre.code === 200 ? `<div class="note" style="margin-top:8px">Treasury obligations to players</div>`
         + rowHtml('held / owed', `Ξ${fmt(tre.body?.totalEth)} held · Ξ${fmt(tre.body?.allocatedEth)} allocated`)
         // The one number a human has to reconcile by hand. The ledger proves the vault never owes
         // more than the books say arrived; only a look at the real Safe proves the ETH is still there.
@@ -794,11 +811,14 @@
         // human has to go and check; when there is nothing to check it should not be there.
         + (Object.values(tre.body?.safeMustHoldUnits || {}).some((u) => u > 0)
           ? rowHtml('…and must hold, in units',
-            `<b>${Object.entries(tre.body.safeMustHoldUnits).filter(([, u]) => u > 0).map(([t, u]) => `${fmt(u)} ${t}`).join(' · ')}</b>`)
+            `<b>${Object.entries(tre.body.safeMustHoldUnits).filter(([, u]) => u > 0).map(([t, u]) => `${fmt(u)} ${esc(t)}`).join(' · ')}</b>`)
           + rowHtml('the stock wall', (tre.body?.checks || []).filter((c) => c.name.includes('units)')).every((c) => c.ok)
             ? '<span style="color:var(--ok)">✓ allocated ≤ held, every ticker</span>'
             : '<span style="color:var(--bad)">⚠ THE TREASURY OWES STOCK IT DOES NOT HOLD</span>')
-          : '') : '')
+          : '')
+        : (tre && tre.code !== 401
+          ? `<div class="note" style="margin-top:8px">Treasury obligations to players</div><div class="note">unavailable (${esc(tre.code || 'offline')})</div>`
+          : ''))
       + (bnd && bnd.oracle && bnd.oracle.state !== 'dormant'
         ? `<div class="note" style="margin-top:8px">the bond oracle keeper</div>`
           + rowHtml('keeper', bnd.oracle.state === 'healthy'
@@ -1063,7 +1083,7 @@
       const button = $('#rwa-buy-go'); const ticker = $('#rwa-buy-ticker').value;
       const price = Number($('#rwa-buy-price').value); const maxRaw = $('#rwa-buy-max').value.trim();
       const ref = $('#rwa-buy-ref').value.trim(); const txHash = $('#rwa-buy-tx').value.trim();
-      if (!ticker || !(price > 0) || (maxRaw && !(Number(maxRaw) > 0))) return out('Ticker and a positive achieved price are required; max ETH must be positive when supplied.', true);
+      if (!ticker || !(Number.isFinite(price) && price > 0) || (maxRaw && !(Number.isFinite(Number(maxRaw)) && Number(maxRaw) > 0))) return out('Ticker and a positive achieved price are required; max ETH must be positive when supplied.', true);
       if (!await confirmAction({ title: 'Run the acquisition accounting keeper?',
         body: `${ticker} at Ξ${price} per unit${maxRaw ? `, capped at Ξ${maxRaw}` : ', using the full spendable budget'}. ${txHash ? 'A real transaction hash is present and may book value when the server gate permits it.' : 'No transaction hash is present, so this cannot book real units or spend.'}`,
         confirmText: ticker, yes: 'run keeper' })) return;
@@ -1095,7 +1115,7 @@
       const ticker = $('#rwa-fill-ticker').value; const units = Number($('#rwa-fill-units').value);
       const ethSpent = Number($('#rwa-fill-eth').value); const txHash = $('#rwa-fill-tx').value.trim();
       const bootstrap = $('#rwa-fill-bootstrap').checked;
-      if (!ref || !ticker || !(units > 0) || !(ethSpent > 0)) return out('Reference, ticker, positive units, and positive ETH spent are required.', true);
+      if (!ref || !ticker || !(Number.isFinite(units) && units > 0) || !(Number.isFinite(ethSpent) && ethSpent > 0)) return out('Reference, ticker, positive units, and positive ETH spent are required.', true);
       if (!await confirmAction({ title: 'Record an observed acquisition fill?', body: `${units} ${ticker} for Ξ${ethSpent} will be ingested under ${ref}. ${txHash ? 'The supplied transaction hash may make this a real accounting record.' : 'Without a transaction hash the comp gate books zero units and zero spend.'}`, confirmText: ticker, yes: 'record fill' })) return;
       busy(button, 'Recording acquisition fill…');
       const r = await j('POST', '/v1/mod/treasury/buy', { ref, ticker, units, ethSpent,
@@ -1107,7 +1127,7 @@
       const button = $('#rwa-one-go'); const epochId = $('#rwa-one-epoch').value.trim();
       const accountId = $('#rwa-one-account').value.trim(); const ticker = $('#rwa-deliver-ticker').value;
       const units = Number($('#rwa-one-units').value); const txHash = $('#rwa-one-tx').value.trim();
-      if (!epochId || !accountId || !ticker || !(units > 0)) return out('Epoch ID, account ID, ticker, and positive units are required.', true);
+      if (!epochId || !accountId || !ticker || !(Number.isFinite(units) && units > 0)) return out('Epoch ID, account ID, ticker, and positive units are required.', true);
       if (!await confirmAction({ title: 'Record one stock delivery?', body: `${units} ${ticker} from epoch ${epochId} targets account ${accountId}. ${txHash ? 'The observed transaction hash may settle the allocation.' : 'Without a transaction hash this remains a simulation.'}`, confirmText: accountId, yes: 'record delivery' })) return;
       busy(button, 'Recording single delivery…');
       const r = await j('POST', '/v1/mod/treasury/deliver', { epochId, accountId, ticker, units,
@@ -1225,57 +1245,79 @@
       <div id="m-audit-log"></div>`;
     renderModAudit(modActs);
     const out = (m, bad) => { const el = $('#m-out'); el.textContent = m; el.style.color = bad ? 'var(--bad)' : 'var(--dim)'; };
+    const withBusy = async (btn, fn) => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      try { return await fn(); } finally { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    };
     $('#m-invite').onclick = async () => {
-      const r = await j('POST', '/v1/mod/invites', { count: Number($('#m-invcount').value), uses: Number($('#m-invuses').value) });
-      $('#m-invout').textContent = r.code === 200 ? `codes: ${(r.body.codes || []).join(', ')}` : `error ${r.code}`;
+      await withBusy($('#m-invite'), async () => {
+        const r = await j('POST', '/v1/mod/invites', { count: Number($('#m-invcount').value), uses: Number($('#m-invuses').value) });
+        $('#m-invout').textContent = r.code === 200 ? `codes: ${(r.body.codes || []).join(', ')}` : `error ${r.code}`;
+      });
     };
     $('#m-conf').onclick = async () => {
       const id = $('#m-conf-id').value.trim(); if (!id) return out('character id?', true);
-      const amt = $('#m-conf-amt').value.trim();
+      const amtRaw = $('#m-conf-amt').value.trim();
+      const amtNum = amtRaw ? Number(amtRaw) : null;
+      if (amtRaw && !(Number.isFinite(amtNum) && amtNum > 0)) return out('amount must be a positive number (or blank for all).', true);
       if (!await confirmAction({ title: 'Confiscate player funds?',
-        body: `${amt ? '$' + fmt(amt) : 'Every available dollar'} will be removed from character ${id}. This changes the live ledger immediately.`,
+        body: `${amtNum !== null ? '$' + fmt(amtNum) : 'Every available dollar'} will be removed from character ${id}. This changes the live ledger immediately.`,
         confirmText: id, yes: 'confiscate' })) return;
-      const r = await j('POST', '/v1/mod/confiscate', { characterId: id, ...(amt ? { amount: Number(amt) } : {}) });
-      out(r.code === 200 ? `confiscated $${fmt(r.body.confiscated)}` : `error: ${r.body.message || r.code}`, r.code !== 200); refreshAll();
+      await withBusy($('#m-conf'), async () => {
+        const r = await j('POST', '/v1/mod/confiscate', { characterId: id, ...(amtNum !== null ? { amount: amtNum } : {}) });
+        out(r.code === 200 ? `confiscated $${fmt(r.body.confiscated)}` : `error: ${r.body.message || r.code}`, r.code !== 200); refreshAll();
+      });
     };
     $('#m-kill').onclick = async () => {
       const id = $('#m-kill-id').value.trim(); if (!id) return out('character id?', true);
       if (!await confirmAction({ title: 'End this street?',
         body: `Character ${id} will die. The estate runs and an heir rises. This is irreversible.`,
         confirmText: id, yes: 'mod-kill' })) return;
-      const r = await j('POST', '/v1/mod/kill', { characterId: id });
-      out(r.code === 200 ? `retired; heir ${r.body.heirId}` : `error: ${r.body.message || r.code}`, r.code !== 200); refreshAll();
+      await withBusy($('#m-kill'), async () => {
+        const r = await j('POST', '/v1/mod/kill', { characterId: id });
+        out(r.code === 200 ? `retired; heir ${r.body.heirId}` : `error: ${r.body.message || r.code}`, r.code !== 200); refreshAll();
+      });
     };
     $('#m-ban').onclick = async () => {
       const id = $('#m-ban-id').value.trim(); if (!id) return out('account id?', true);
       if (!await confirmAction({ title: 'Ban this account?',
         body: `Account ${id} will lose access to the city. Its ledger history will remain.`,
         confirmText: id, yes: 'ban account' })) return;
-      const r = await j('POST', '/v1/mod/ban', { accountId: id });
-      out(r.code === 200 ? 'banned.' : `error: ${r.body.message || r.code}`, r.code !== 200);
+      await withBusy($('#m-ban'), async () => {
+        const r = await j('POST', '/v1/mod/ban', { accountId: id });
+        out(r.code === 200 ? 'banned.' : `error: ${r.body.message || r.code}`, r.code !== 200);
+      });
     };
     $('#m-fund-go').onclick = async () => {
-      const amt = Number($('#m-fund').value); if (!(amt > 0)) return out('amount?', true);
+      const amt = Number($('#m-fund').value); if (!(Number.isFinite(amt) && amt > 0)) return out('amount?', true);
       if (!await confirmAction({ title: 'Fund the withdrawal reserve?',
         body: `${fmt(amt)} $OMR will be added to the reserve and the pending queue may drain immediately.`,
         confirmText: String(amt), yes: 'fund reserve' })) return;
-      const r = await j('POST', '/v1/mod/reserve/fund', { amount: amt });
-      out(r.code === 200 ? 'reserve funded (queue drained).' : `error: ${r.body.message || r.code}`, r.code !== 200); refreshAll();
+      await withBusy($('#m-fund-go'), async () => {
+        const r = await j('POST', '/v1/mod/reserve/fund', { amount: amt });
+        out(r.code === 200 ? 'reserve funded (queue drained).' : `error: ${r.body.message || r.code}`, r.code !== 200); refreshAll();
+      });
     };
     $('#m-push-go').onclick = async () => {
       const hours = Number($('#m-push-h').value), mult = Number($('#m-push-m').value);
-      if (!(hours > 0) || !(mult >= 1)) return out('hours & mult (≥1)?', true);
+      if (!(Number.isFinite(hours) && hours > 0) || !(Number.isFinite(mult) && mult >= 1)) return out('hours & mult (≥1)?', true);
       if (!await confirmAction({ title: 'Start recruitment drive?',
         body: `Human referral cash payouts will run at ${mult}× for ${hours} hours.`, yes: 'start drive' })) return;
-      const r = await j('POST', '/v1/mod/referral/push', { hours, mult });
-      out(r.code === 200 ? `drive live: ${r.body.mult}× for ${r.body.hours}h` : `error: ${r.body.message || r.code}`, r.code !== 200);
+      await withBusy($('#m-push-go'), async () => {
+        const r = await j('POST', '/v1/mod/referral/push', { hours, mult });
+        out(r.code === 200 ? `drive live: ${r.body.mult}× for ${r.body.hours}h` : `error: ${r.body.message || r.code}`, r.code !== 200);
+      });
     };
     // No confirm() on this one — it is the only harmless button on the panel (it moves nothing and
     // touches no player), and a drill you have to click twice is a drill you skip.
     $('#m-alert-go').onclick = async () => {
-      out('sending…');
-      const r = await j('POST', '/v1/mod/alert/test');
-      out(r.code === 200 ? r.body.message : `error: ${r.body.message || r.code}`, r.code !== 200 || !r.body.configured);
+      await withBusy($('#m-alert-go'), async () => {
+        out('sending…');
+        const r = await j('POST', '/v1/mod/alert/test');
+        out(r.code === 200 ? r.body.message : `error: ${r.body.message || r.code}`, r.code !== 200 || !r.body.configured);
+      });
     };
   }
 

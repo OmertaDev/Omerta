@@ -280,7 +280,11 @@ export class GenesisDeploymentClient {
   async rpc(method, params = []) {
     let timer;
     try { return await Promise.race([this.snapshotRequest({ method, params }), new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Error('The public wallet read timed out. No new deployment was requested.')), this.readTimeoutMs);
+      timer = setTimeout(() => {
+        const err = Error('The public wallet read timed out. No new deployment was requested.');
+        err.rpcTimeout = true;
+        reject(err);
+      }, this.readTimeoutMs);
     })]); } finally { clearTimeout(timer); }
   }
   async identity() {
@@ -325,7 +329,8 @@ export class GenesisDeploymentClient {
         const value = await this.rpc('eth_call', [{ to, data }, block]);
         check(HASH.test(value || '') && lower(value) === lower(expectedWord), 'Native ETH collector/vault binding differs.');
       }
-    } catch {
+    } catch (error) {
+      if (error?.rpcTimeout) throw error;
       throw Error('Production deployment requires the reviewed restricted manager with fixed 3.5% base plus 0.5% ETH staking allocation and exact recipients.');
     }
   }
@@ -499,9 +504,15 @@ if (typeof document !== 'undefined' && document.getElementById('genesis-deploy-s
     return client ||= new GenesisDeploymentClient({ provider: globalThis.ethereum, status });
   };
   const show = s => status(JSON.stringify(s, null, 2));
-  const bind = (id, action) => document.getElementById(id).addEventListener('click', async () => {
-    try { await action(); } catch (error) { status(error?.message || 'Deployment verification failed.'); }
-  });
+  const bind = (id, action) => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', async () => {
+      if (el.disabled) return;
+      el.disabled = true;
+      try { await action(); } catch (error) { status(error?.message || 'Deployment verification failed.'); }
+      finally { el.disabled = false; }
+    });
+  };
   bind('genesis-deploy-load', async () => {
     const file = document.getElementById('genesis-deploy-packet').files[0]; check(file, 'Choose the reviewed packet file.');
     check(file.size <= 4_194_304, 'The reviewed packet file exceeds the size limit.');

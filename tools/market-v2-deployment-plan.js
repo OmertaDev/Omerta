@@ -271,7 +271,7 @@ export function buildMarketV2DeploymentPlan(input, { contractsRoot = ROOT, artif
   if (usedOperatorAddresses.size !== Object.keys(operatorAddresses).length + 2) throw Error('Restricted settlement identities must be distinct');
   for (const operator of additionalOperators) {
     const lower = operator.address.toLowerCase();
-    const guardedInitializer = deferBootstrap && lower === r.initializer.toLowerCase()
+    const guardedInitializer = lower === r.initializer.toLowerCase()
       && !Object.entries(r).some(([role, value]) => role !== 'initializer' && value.toLowerCase() === lower);
     if (usedOperatorAddresses.has(lower) || (!guardedInitializer && Object.values(r).some(x => x.toLowerCase() === lower)))
       throw Error('Duplicate or public-role additional operator');
@@ -304,12 +304,15 @@ export function buildMarketV2DeploymentPlan(input, { contractsRoot = ROOT, artif
   closed('season.owners', owners, ['families', 'shares', 'count']);
   integer('owners.count', owners.count, 1, 4);
   if (owners.families?.length !== 4 || owners.shares?.length !== 4) throw Error('Owner arrays must each contain exactly four slots');
-  let shares = 0; const seen = new Set();
+  let shares = 0; const seen = new Set(); let prevId = 0n;
   for (let i = 0; i < 4; ++i) {
-    const id = uint(`owners.families[${i}]`, owners.families[i], 64, true).toString();
+    const idNum = uint(`owners.families[${i}]`, owners.families[i], 64, true);
+    const id = idNum.toString();
     integer('owner share', owners.shares[i], 0, 10000);
     if (i < owners.count) {
       if (!familyMap.has(id) || seen.has(id) || owners.shares[i] === 0) throw Error('Owner lacks treasury, is duplicated, or has no share');
+      if (idNum <= prevId) throw Error('Owner family IDs must be strictly ascending');
+      prevId = idNum;
       seen.add(id); shares += owners.shares[i];
     } else if (id !== '0' || owners.shares[i] !== 0) throw Error('Unused owner slots must be zero');
   }

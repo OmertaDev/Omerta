@@ -94,13 +94,19 @@ export async function archiverHealth(pool: DbPool, { staleAfterMs = 6 * 3600 * 1
  */
 export async function pingDb(pool: DbPool, timeoutMs = 2000) {
   const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([
       pool.query('SELECT 1'),
-      new Promise((_: DomainValue, rej: DomainValue) => setTimeout(() => rej(Object.assign(new Error('timeout exceeded when trying to connect'), { code: 'ETIMEDOUT' })), timeoutMs)),
+      new Promise((_: DomainValue, rej: DomainValue) => {
+        timer = setTimeout(() => rej(Object.assign(new Error('timeout exceeded when trying to connect'), { code: 'ETIMEDOUT' })), timeoutMs);
+        timer.unref?.();
+      }),
     ]);
     return { ok: true, ms: Date.now() - started };
   } catch (e: DomainValue) {
     return { ok: false, ms: Date.now() - started, down: isDbDown(e), error: String(e.message || e).slice(0, 200) };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
