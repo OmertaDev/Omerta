@@ -9,9 +9,7 @@ import { setLiquidityObservation } from './liquiditystate.ts';
 import { GameError } from './game.ts';
 
 const OBSERVATION_TTL_MS = 90_000;
-const stable = (x: DomainValue): DomainValue => Array.isArray(x) ? x.map(stable) : x && typeof x === 'object'
-  ? Object.fromEntries(Object.keys(x).sort().map((k: string) => [k, stable(x[k])])) : x;
-const manifestHash = (m: DomainValue) => createHash('sha256').update(JSON.stringify(stable(m))).digest('hex');
+const manifestHash = (m: DomainValue) => createHash('sha256').update(JSON.stringify(m)).digest('hex');
 
 function fixedDecimal(value: DomainValue, maxDecimals = 6): string {
   if (typeof value === 'string') {
