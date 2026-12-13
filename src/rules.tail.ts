@@ -4214,3 +4214,119 @@ export const DYNASTY_CROWN = {
 };
 export const dynastyCrownCost = (currentTier: DomainValue = 0) =>
   Math.round(DYNASTY_CROWN.BASE_COST * Math.pow(DYNASTY_CROWN.MULT, Math.max(0, Number(currentTier) || 0)));
+
+// ── GO LOUD HOT LOOT & LEVELS 1-30 RETENTION ──────────────────────────────────────────────────
+export const HOT_LOOT_TIERS = Object.freeze([
+  Object.freeze({ id: 'common',   name: 'Common',   weight: 580, minLvl: 1,  durationMs: 6 * 3600 * 1000,  salvagePity: 1, color: '#9ca3af' }),
+  Object.freeze({ id: 'uncommon', name: 'Uncommon', weight: 280, minLvl: 1,  durationMs: 12 * 3600 * 1000, salvagePity: 1, color: '#22c55e' }),
+  Object.freeze({ id: 'rare',     name: 'Rare',     weight: 110, minLvl: 10, durationMs: 24 * 3600 * 1000, salvagePity: 2, color: '#3b82f6' }),
+  Object.freeze({ id: 'epic',     name: 'Epic',     weight: 28,  minLvl: 15, durationMs: 48 * 3600 * 1000, salvagePity: 3, color: '#a855f7' }),
+  Object.freeze({ id: 'immortal', name: 'Immortal', weight: 2,   minLvl: 20, durationMs: null,             salvagePity: 0, color: '#f59e0b' }),
+]);
+
+export const hotLootTierOf = (tierId: DomainValue) =>
+  HOT_LOOT_TIERS.find((t) => t.id === tierId) || HOT_LOOT_TIERS[0];
+
+export const HOT_LOOT_CONFIG = Object.freeze({
+  BASE_DROP_P: 0.26,
+  HEAT_BONUS_PER_PT: 0.003,
+  HEAT_BONUS_CAP: 0.18,
+  STREAK_HOT_BONUS: 0.06,
+  STREAK_FIRE_BONUS: 0.12,
+  AGENT_DROP_MULT: 0.25,
+  PITY_MAX: 8,
+  SLOT2_MIN_LVL: 15,
+  MAX_INVENTORY: 24,
+  QUIET_INTEL_MULT: 1.25,
+  REFILL_TAPER_MID_MAX_LVL: 20,
+  REFILL_TAPER_MID_PCT: 0.75,
+});
+
+export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
+  // ── COMMON (6h Hot Gear + Burners) ──
+  Object.freeze({ id: 'hl_switchblade', name: 'Stolen Switchblade', tier: 'common', kind: 'gear', fx: { muscle: 3 }, desc: '+3 Muscle for 6h while hot.' }),
+  Object.freeze({ id: 'hl_cufflinks', name: 'Marked Cufflinks', tier: 'common', kind: 'gear', fx: { cunning: 3 }, desc: '+3 Cunning for 6h while hot.' }),
+  Object.freeze({ id: 'hl_hotkeys', name: 'Hotwired Keys', tier: 'common', kind: 'gear', fx: { speed: 3 }, desc: '+3 Speed for 6h while hot.' }),
+  Object.freeze({ id: 'hl_crowbar', name: 'Greased Crowbar', tier: 'common', kind: 'gear', fx: { muscle: 2, loudSuccessBonus: 0.03 }, desc: '+2 Muscle & +3% Go Loud odds for 6h.' }),
+  Object.freeze({ id: 'hl_ampoule', name: 'Benzedrine Ampoule', tier: 'common', kind: 'burner', durationMs: 15 * 60 * 1000, jobs: null, crew: false, fx: { speed: 4, loudSuccessBonus: 0.03 }, desc: '15m burner: +4 Speed & +3% Go Loud odds.' }),
+  Object.freeze({ id: 'hl_alibistub', name: 'Alibi Stub', tier: 'common', kind: 'burner', durationMs: 0, jobs: null, crew: false, fx: { cool: 12, nerve: 2 }, desc: 'Instant burner: -12 heat & +2 nerve.' }),
+  Object.freeze({ id: 'hl_smokebomb', name: 'Dockside Smoke Bomb', tier: 'common', kind: 'burner', durationMs: 30 * 60 * 1000, jobs: 3, crew: false, fx: { heatMult: 0.70 }, desc: 'Next 3 jobs (30m): -30% heat gain.' }),
+
+  // ── UNCOMMON (12h Hot Gear + Burners + Crew Burner) ──
+  Object.freeze({ id: 'hl_knuckles', name: 'Dockside Knuckledusters', tier: 'uncommon', kind: 'gear', fx: { muscle: 5, loudSuccessBonus: 0.04 }, desc: '+5 Muscle & +4% Go Loud odds for 12h.' }),
+  Object.freeze({ id: 'hl_presspass', name: 'Counterfeit Press Pass', tier: 'uncommon', kind: 'gear', fx: { cunning: 5, heatMult: 0.85 }, desc: '+5 Cunning & -15% heat gain for 12h.' }),
+  Object.freeze({ id: 'hl_trenchcoat', name: 'Cut-Down Trenchcoat', tier: 'uncommon', kind: 'gear', fx: { speed: 5, jailMult: 0.85 }, desc: '+5 Speed & -15% jail time for 12h.' }),
+  Object.freeze({ id: 'hl_safekit', name: "Borrowed Safe-Cracker's Kit", tier: 'uncommon', kind: 'gear', fx: { cunning: 6, crateMult: 1.15 }, desc: '+6 Cunning & +15% crate odds for 12h.' }),
+  Object.freeze({ id: 'hl_brassroll', name: 'Loaded Brass Roll', tier: 'uncommon', kind: 'burner', durationMs: 45 * 60 * 1000, jobs: 6, crew: false, fx: { muscle: 6, loudSuccessBonus: 0.06 }, desc: 'Next 6 jobs (45m): +6 Muscle & +6% Go Loud odds.' }),
+  Object.freeze({ id: 'hl_tipsheet', name: "Fixer's Tip Sheet", tier: 'uncommon', kind: 'burner', durationMs: 30 * 60 * 1000, jobs: null, crew: false, fx: { cunning: 5, crateMult: 1.20 }, desc: '30m burner: +5 Cunning & +20% crate odds.' }),
+  Object.freeze({ id: 'hl_crewrye', name: 'Crew Round of Rye', tier: 'uncommon', kind: 'burner', durationMs: 30 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.08, repMult: 1.10 }, desc: 'Crew burner (30m): +8% crime odds & +10% respect for you and your family/crew.' }),
+
+  // ── RARE (24h Hot Gear + Burners + Crew Burner, L10+) ──
+  Object.freeze({ id: 'hl_nickel38', name: 'Custom Nickel .38', tier: 'rare', kind: 'gear', fx: { muscle: 9, loudSuccessBonus: 0.06 }, desc: '+9 Muscle & +6% Go Loud odds for 24h.' }),
+  Object.freeze({ id: 'hl_wirecase', name: "Wiretapper's Briefcase", tier: 'rare', kind: 'gear', fx: { cunning: 9, heatMult: 0.80 }, desc: '+9 Cunning & -20% heat gain for 24h.' }),
+  Object.freeze({ id: 'hl_coupekeys', name: 'Getaway Coupe Keys', tier: 'rare', kind: 'gear', fx: { speed: 9, jailMult: 0.80 }, desc: '+9 Speed & -20% jail time for 24h.' }),
+  Object.freeze({ id: 'hl_blackledger', name: "Bookie's Black Ledger", tier: 'rare', kind: 'gear', fx: { cunning: 8, loudSuccessBonus: 0.08 }, desc: '+8 Cunning & +8% Go Loud odds for 24h.' }),
+  Object.freeze({ id: 'hl_scanner', name: 'Police Scanner Rig', tier: 'rare', kind: 'burner', durationMs: 45 * 60 * 1000, jobs: null, crew: false, fx: { heatMult: 0.65, jailMult: 0.75, loudSuccessBonus: 0.06 }, desc: '45m burner: -35% heat, -25% jail time & +6% Go Loud odds.' }),
+  Object.freeze({ id: 'hl_warchest', name: 'Syndicate War Chest Pass', tier: 'rare', kind: 'burner', durationMs: 45 * 60 * 1000, jobs: null, crew: true, fx: { crimeSuccessBonus: 0.10, repMult: 1.15 }, desc: 'Crew burner (45m): +10% crime odds & +15% respect for you and your family/crew.' }),
+
+  // ── EPIC (48h Hot Gear, L15+) ──
+  Object.freeze({ id: 'hl_tommydrum', name: 'Tommy Drum Mag', tier: 'epic', kind: 'gear', fx: { muscle: 15, loudSuccessBonus: 0.08, jailMult: 0.85 }, desc: '+15 Muscle, +8% Go Loud odds & -15% jail time for 48h.' }),
+  Object.freeze({ id: 'hl_dossier', name: "Mayor's Blackmail Dossier", tier: 'epic', kind: 'gear', fx: { cunning: 15, heatMult: 0.70 }, desc: '+15 Cunning & -30% heat gain for 48h.' }),
+  Object.freeze({ id: 'hl_ghostcoupe', name: 'Supercharged Ghost Coupe', tier: 'epic', kind: 'gear', fx: { speed: 15, jailMult: 0.70, loudSuccessBonus: 0.05 }, desc: '+15 Speed, -30% jail time & +5% Go Loud odds for 48h.' }),
+
+  // ── IMMORTAL (Permanent Hot Gear, L20+ human chase) ──
+  Object.freeze({ id: 'hl_untouchable', name: "The Untouchable's Signet", tier: 'immortal', kind: 'gear', fx: { cunning: 18, loudSuccessBonus: 0.08, heatMult: 0.75 }, desc: 'PERMANENT Immortal Hot Gear: +18 Cunning, +8% Go Loud odds & -25% heat.' }),
+  Object.freeze({ id: 'hl_valentine', name: "Saint Valentine's Drum", tier: 'immortal', kind: 'gear', fx: { muscle: 18, loudSuccessBonus: 0.10, jailMult: 0.80 }, desc: 'PERMANENT Immortal Hot Gear: +18 Muscle, +10% Go Loud odds & -20% jail time.' }),
+  Object.freeze({ id: 'hl_phantomsedan', name: 'Phantom Sedan Keys', tier: 'immortal', kind: 'gear', fx: { speed: 18, loudSuccessBonus: 0.08, jailMult: 0.75 }, desc: 'PERMANENT Immortal Hot Gear: +18 Speed, +8% Go Loud odds & -25% jail time.' }),
+]);
+
+export const hotLootItemOf = (itemId: DomainValue) =>
+  HOT_LOOT_CATALOG.find((item) => item.id === itemId) || null;
+
+export const hotLootSlotsOf = (lvl: DomainValue) =>
+  Number(lvl || 1) >= HOT_LOOT_CONFIG.SLOT2_MIN_LVL ? 2 : 1;
+
+export function hotLootDropChanceOf({ heat = 0, crimeStreak = 0, isHuman = true }: DomainValue = {}) {
+  const heatBonus = Math.min(HOT_LOOT_CONFIG.HEAT_BONUS_CAP, Math.max(0, Number(heat || 0)) * HOT_LOOT_CONFIG.HEAT_BONUS_PER_PT);
+  const streakBonus = Number(crimeStreak || 0) >= CRIME_STREAK.FIRE_AT
+    ? HOT_LOOT_CONFIG.STREAK_FIRE_BONUS
+    : Number(crimeStreak || 0) >= CRIME_STREAK.HOT_AT
+      ? HOT_LOOT_CONFIG.STREAK_HOT_BONUS
+      : 0;
+  const raw = Math.min(0.85, HOT_LOOT_CONFIG.BASE_DROP_P + heatBonus + streakBonus);
+  return isHuman ? raw : raw * HOT_LOOT_CONFIG.AGENT_DROP_MULT;
+}
+
+export function rollHotLootTier(level: DomainValue, roll: DomainValue, { isHuman = true, minTier = null }: DomainValue = {}) {
+  const lvl = Math.max(1, Number(level) || 1);
+  const minIdx = minTier ? HOT_LOOT_TIERS.findIndex((t) => t.id === minTier) : 0;
+  const eligible = HOT_LOOT_TIERS.filter((t, idx) =>
+    lvl >= t.minLvl
+    && idx >= Math.max(0, minIdx)
+    && (isHuman || t.id !== 'immortal'),
+  );
+  const pool = eligible.length ? eligible : [HOT_LOOT_TIERS[0]];
+  const total = pool.reduce((sum, t) => sum + t.weight, 0);
+  let x = Math.max(0, Math.min(0.999999, Number(roll))) * total;
+  for (const t of pool) {
+    x -= t.weight;
+    if (x < 0) return t.id;
+  }
+  return pool[0].id;
+}
+
+export function pickHotLootItem(tierId: DomainValue, roll: DomainValue, { kind = null }: DomainValue = {}) {
+  const matches = HOT_LOOT_CATALOG.filter((item) => item.tier === tierId && (!kind || item.kind === kind));
+  const pool = matches.length ? matches : HOT_LOOT_CATALOG.filter((item) => item.tier === 'common');
+  const idx = Math.floor(Math.max(0, Math.min(0.999999, Number(roll))) * pool.length);
+  return pool[idx] || pool[0];
+}
+
+export const ROAD_TO_30_MILESTONES: readonly DomainValue[] = Object.freeze([
+  Object.freeze({ level: 5,  title: 'First Blood Loud',  rewardLabel: 'Guaranteed Uncommon Hot Gear',                  tier: 'uncommon', kind: 'gear',   bonusItemId: null }),
+  Object.freeze({ level: 10, title: 'Street Veteran',    rewardLabel: 'Unlocks Rare Hot Loot + Rare Drop Box',         tier: 'rare',     kind: 'gear',   bonusItemId: null }),
+  Object.freeze({ level: 15, title: 'Made Operator',     rewardLabel: 'Unlocks Hot Gear Slot #2 + Epic Pool + Burner', tier: 'rare',     kind: 'burner', bonusItemId: 'hl_scanner' }),
+  Object.freeze({ level: 20, title: 'High Roller',       rewardLabel: 'Unlocks Immortal Drops + Rare Hot Gear',        tier: 'rare',     kind: 'gear',   bonusItemId: null }),
+  Object.freeze({ level: 25, title: 'Underboss Track',   rewardLabel: 'Guaranteed Epic Hot Gear + Crew Round of Rye',  tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_crewrye' }),
+  Object.freeze({ level: 30, title: 'Made at Thirty',    rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate War Chest', tier: 'epic',    kind: 'gear',   bonusItemId: 'hl_warchest' }),
+]);

@@ -4154,7 +4154,7 @@
     if (body.forged && body.stats) bits.push(`🔥 ${body.name ? `the ledger names you ${txt(body.name)}` : 'the ledger is silent — an ordinary hand rolled'} — muscle ${body.stats.muscle} / cunning ${body.stats.cunning} / speed ${body.stats.speed}${body.bonus ? ` (+${body.bonus} forged into the strong suit)` : ''}${body.budgetExtra ? ` (+${body.budgetExtra} onto the whole budget)` : ''}${body.affinity ? ` · schooled in ${txt(body.affinity.name || body.affinity.discipline)} (level ${body.affinity.level})` : ''}${body.spentCredit ? ' · one re-roll credit spent' : ''}`);
     if (body.proposedTo) bits.push(`🕊 you offered a sit-down to the ${body.proposedTo} bloodline`);
     if (body.peaceWith) bits.push(`🕊 the feud with ${body.peaceWith} is BURIED — peace`);
-    if (body.success === true && body.take !== undefined) bits.push(`${body.fatEnvelope ? '💰 FAT ENVELOPE (2×) · ' : ''}${body.approach === 'loud' ? '🔊 loud job' : body.approach === 'quiet' ? '🤫 quiet job' : 'clean job'} — $${fmt(body.take || 0)}${body.rep ? `, +${body.rep} respect` : ''}${body.crates ? `, ${body.crates} crate${body.crates > 1 ? 's' : ''}` : ''}${body.starterDrop ? ', +1 Hip Flask' : ''}${body.hotHand ? ` · 🔥 HOT HAND (${body.crimeStreak}×)` : ''}${body.victim ? ` · the mark: ${body.victim}${body.markTook ? ` (took $${fmt(body.markTook)} off them)` : ''}` : ''}`);
+    if (body.success === true && body.take !== undefined) bits.push(`${body.fatEnvelope ? '💰 FAT ENVELOPE (2×) · ' : ''}${body.approach === 'loud' ? '🔊 loud job' : body.approach === 'quiet' ? '🤫 quiet job' : 'clean job'} — $${fmt(body.take || 0)}${body.rep ? `, +${body.rep} respect` : ''}${body.crates ? `, ${body.crates} crate${body.crates > 1 ? 's' : ''}` : ''}${body.starterDrop ? ', +1 Hip Flask' : ''}${body.hotLootDrop ? ` · 🎁 ${String(body.hotLootDrop.tierName || body.hotLootDrop.tier || '').toUpperCase()} DROP: ${body.hotLootDrop.name}` : ''}${body.hotHand ? ` · 🔥 HOT HAND (${body.crimeStreak}×)` : ''}${body.victim ? ` · the mark: ${body.victim}${body.markTook ? ` (took $${fmt(body.markTook)} off them)` : ''}` : ''}`);
     // a clean boost / a solo cartel raid — each carries success:true with no `take`, so each
     // needs its own line or the generic crime bit reads "clean job — $0" over a real result
     // ...and it read "boosted a rare ride" — a rarity TIER over iron it never named, so a player had
@@ -6309,10 +6309,12 @@
             const flavorLine = globalThis.OmertaFlavor?.line?.(flavorKind, { crimeId: cm[1], idempotencyKey }) || '';
             playVignette({ art: `/v1/art/crime/${cm[1]}`, good: r.body.success,
               stamp: r.body.success
-                ? (r.body.fatEnvelope ? 'FAT ENVELOPE · 2× CASH' : r.body.hotHand ? `HOT HAND · ${r.body.crimeStreak}×` : 'CLEAN JOB')
+                ? (r.body.hotLootDrop
+                  ? `${String(r.body.hotLootDrop.tierName || r.body.hotLootDrop.tier || 'HOT').toUpperCase()} LOOT DROP`
+                  : r.body.fatEnvelope ? 'FAT ENVELOPE · 2× CASH' : r.body.hotHand ? `HOT HAND · ${r.body.crimeStreak}×` : 'CLEAN JOB')
                 : (r.body.alleySlip ? 'SLIPPED THE ALLEY' : 'BUSTED'),
               sub: (r.body.success
-                ? `+$${fmt(r.body.take || 0)}${r.body.rep ? ` · +${r.body.rep} respect` : ''}${r.body.crates ? ` · +${r.body.crates} crate${r.body.crates > 1 ? 's' : ''}` : ''}${r.body.starterDrop ? ' · +1 Hip Flask' : ''}`
+                ? `+$${fmt(r.body.take || 0)}${r.body.rep ? ` · +${r.body.rep} respect` : ''}${r.body.crates ? ` · +${r.body.crates} crate${r.body.crates > 1 ? 's' : ''}` : ''}${r.body.starterDrop ? ' · +1 Hip Flask' : ''}${r.body.hotLootDrop ? ` · 🎁 ${r.body.hotLootDrop.name}` : ''}`
                 : (r.body.alleySlip ? 'No lockup (rookie grace · +3 heat)' : r.body.jailSeconds ? `${minsTxt(r.body.jailSeconds)} in lockup` : 'it went sideways')) + mk + (flavorLine ? ` · ${flavorLine}` : '') });
           } else {
             // no cinematic: still let a gain LAND somewhere, rather than only in a corner toast
@@ -10053,7 +10055,7 @@
     const choices = [['quiet', 'case it', ''], ['standard', 'do it', 'prime'], ['loud', 'go loud', 'risk']].map(([approach, label, style]) =>
       `<button class="act ${style}" data-operation-label="${esc(crime.name)}: ${approach}" aria-describedby="${termsId}" ${compact
         ? `data-city-crime="${crime.id}" data-city-approach="${approach}"`
-        : `data-do="POST /v1/crimes/${crime.id}" data-body='{"approach":"${approach}"}'`}${blocked || !approaches[approach] ? ` disabled aria-disabled="true" title="${esc(blocked || 'Refresh to load job terms.')}"` : ''}>${label}${compact ? `<small>${approach === 'quiet' ? 'safer · smaller win' : approach === 'loud' ? '+' + Number(loud.heat || 0) + ' heat' : 'baseline'}</small>` : ''}</button>`).join('');
+        : `data-do="POST /v1/crimes/${crime.id}" data-body='{"approach":"${approach}"}'`}${blocked || !approaches[approach] ? ` disabled aria-disabled="true" title="${esc(blocked || 'Refresh to load job terms.')}"` : ''}>${label}${compact ? `<small>${approach === 'quiet' ? 'safer · +25% clues' : approach === 'loud' ? '+' + Number(loud.heat || 0) + ' heat · Hot Loot' : 'baseline'}</small>` : ''}</button>`).join('');
     return { terms, choices, blocked };
   }
 
@@ -13125,9 +13127,25 @@ async function renderStart() {
       <div class="d">Reach back for one extra envelope before the sirens pull up (${cd(pushLuckLeft, 'expired')} left). Win for +$${fmt(pushLuckOffer.potentialBonus || 0)} + rep; bust pays a $${fmt(pushLuckOffer.bustFine || 0)} fine and 30s lockup.</div>
       <div style="margin-top:6px"><button type="button" class="act prime" id="st-push-luck"${groundOff('Pushing your luck')}>🎲 Push Your Luck (+$${fmt(pushLuckOffer.potentialBonus || 0)})</button></div>
     </div>` : '';
+    const hlSummary = me?.hotLoot || null;
+    const hlClaimable = Array.isArray(hlSummary?.claimableMilestones) ? hlSummary.claimableMilestones : [];
+    const hlEquipped = Array.isArray(hlSummary?.equipped) ? hlSummary.equipped : [];
+    const hotLootStrip = hlSummary ? `<div class="card" id="hot-loot-strip" style="margin-bottom:8px;padding:8px 12px;border-color:${hlClaimable.length ? 'var(--gold)' : 'var(--line)'}">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+        <div>
+          <span class="t">🔥 HOT LOOT &amp; TIP-OFF GAUGE</span>
+          <span class="chip">${Number(hlSummary.pity || 0)}/${Number(hlSummary.pityMax || 8)} tip-off</span>
+          <span class="chip">Slots ${Number(hlSummary.slotsUsed || 0)}/${Number(hlSummary.slotsMax || 1)}</span>
+          ${hlClaimable.length ? `<span class="chip good">★ ${hlClaimable.length} Road to 30 reward${hlClaimable.length > 1 ? 's' : ''} ready</span>` : ''}
+        </div>
+        <button type="button" class="act" id="st-hotloot-toggle">Manage Hot Loot &amp; Milestones</button>
+      </div>
+      ${hlEquipped.length ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${hlEquipped.map((g) => `<span class="chip" style="border-color:${esc(g.color || 'var(--gold)')};color:${esc(g.color || 'var(--gold)')}">${esc(g.tierName)}: ${esc(g.name)}${g.permanent ? ' · IMMORTAL' : g.remainingSeconds != null ? ` · ${cd(g.remainingSeconds, 'cooled')}` : ''}</span>`).join('')}</div>` : '<div class="d" style="margin-top:4px">Go Loud on crimes to roll expirable Hot Gear (Common → Immortal) and timed/crew Burners. Higher heat &amp; streaks boost drop odds.</div>'}
+      <div id="st-hotloot-drawer" style="display:none;margin-top:8px;border-top:1px solid var(--line);padding-top:8px"></div>
+    </div>` : '';
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
-      ${pushLuckBanner}${activeBoostBanner}${firstBloodBanner}${firstSkillCard}${dinerStrip}${lowNervePivotCard}${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${hotHandBar}${streetActionClock()}
+      ${pushLuckBanner}${activeBoostBanner}${firstBloodBanner}${firstSkillCard}${dinerStrip}${lowNervePivotCard}${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${hotHandBar}${hotLootStrip}${streetActionClock()}
       <div class="grid noir-job-grid">${crimes || restCrimes && '<span class="d" style="color:var(--dim)">no jobs at your level yet — open the full book below</span>' || ''}</div>
       ${streetsOverdriveCard}
       ${rest.length ? sect('crimes-all', 'The Full Book', `every job in the city (${allCrimes.length})`, `<div class="grid noir-job-grid">${restCrimes}</div>`) : ''}
@@ -13236,6 +13254,52 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         renderStreets();
       });
     }; }
+    { const hlToggle = t.querySelector('#st-hotloot-toggle');
+      const hlDrawer = t.querySelector('#st-hotloot-drawer');
+      const renderHotLootDrawer = async () => {
+        if (!hlDrawer) return;
+        hlDrawer.innerHTML = '<div class="d">Loading Hot Loot &amp; Road to 30…</div>';
+        const r = await api('GET', '/v1/hot-loot');
+        const b = r?.body;
+        if (!b || r.code >= 400) { hlDrawer.innerHTML = '<div class="d">Could not load Hot Loot right now.</div>'; return; }
+        const itemCards = (b.items || []).length
+          ? b.items.map((it) => `<div class="card" style="padding:8px;border-color:${esc(it.color || 'var(--line)')}">
+              <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
+                <b style="color:${esc(it.color || 'var(--ink)')}">${esc(it.tierName)} · ${esc(it.name)}</b>
+                <span class="chip">${it.kind === 'burner' ? (it.crew ? 'CREW BURNER' : 'BURNER') : it.permanent ? 'IMMORTAL' : it.remainingSeconds != null ? cd(it.remainingSeconds, 'cooled') : 'HOT GEAR'}</span>
+              </div>
+              <div class="d" style="margin:4px 0">${esc(it.desc || '')}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${it.kind === 'gear'
+                  ? (it.equipped
+                    ? `<button type="button" class="act" data-hl-unequip="${esc(it.id)}">Unequip</button>`
+                    : `<button type="button" class="act prime" data-hl-equip="${esc(it.id)}">Equip</button>`)
+                  : `<button type="button" class="act prime" data-hl-activate="${esc(it.id)}">Activate${it.crew ? ' (Crew)' : ''}</button>`}
+                ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}">Salvage (+${Number(it.salvagePity || 1)} tip-off)</button>` : ''}
+              </div>
+            </div>`).join('')
+          : '<div class="d">No Hot Loot yet — Go Loud on a crime to roll your first drop!</div>';
+        const msCards = (b.milestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)">
+          <div><b>L${m.level} · ${esc(m.title)}</b> <span class="d">— ${esc(m.rewardLabel)}</span></div>
+          ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-ms="${m.level}">Claim</button>` : `<span class="d">Unlock at L${m.level}</span>`}
+        </div>`).join('');
+        hlDrawer.innerHTML = `
+          <div class="d" style="margin-bottom:6px">Go Loud drop chance right now: <b>${Number(b.dropChancePreview || 0)}%</b> · Tip-Off Gauge: <b>${b.pity}/${b.pityMax}</b>${b.activeBurner ? ` · Active Burner: <b>${esc(b.activeBurner.name)}</b> (${cd(b.activeBurner.remainingSeconds, 'done')})` : ''}${b.crewBurner ? ` · Crew Buff by <b>${esc(b.crewBurner.by)}</b> (${cd(b.crewBurner.remainingSeconds, 'done')})` : ''}</div>
+          <div class="grid" style="margin-bottom:10px">${itemCards}</div>
+          <div class="t" style="margin-bottom:4px">Road to 30 Milestones</div>
+          <div>${msCards}</div>`;
+        hlDrawer.querySelectorAll('[data-hl-equip]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlEquip}/equip`, {}).then(() => { renderHotLootDrawer(); renderStreets(); }));
+        hlDrawer.querySelectorAll('[data-hl-unequip]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlUnequip}/unequip`, {}).then(() => { renderHotLootDrawer(); renderStreets(); }));
+        hlDrawer.querySelectorAll('[data-hl-activate]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlActivate}/activate`, {}).then(() => { renderHotLootDrawer(); renderStreets(); }));
+        hlDrawer.querySelectorAll('[data-hl-salvage]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlSalvage}/salvage`, {}).then(() => { renderHotLootDrawer(); renderStreets(); }));
+        hlDrawer.querySelectorAll('[data-hl-ms]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/milestones/${el.dataset.hlMs}/claim`, {}).then(() => { renderHotLootDrawer(); renderStreets(); }));
+      };
+      if (hlToggle && hlDrawer) hlToggle.onclick = () => {
+        const open = hlDrawer.style.display !== 'none';
+        hlDrawer.style.display = open ? 'none' : 'block';
+        if (!open) renderHotLootDrawer();
+      };
+    }
     { const dc = t.querySelector('#st-diner-coffee'); if (dc) dc.onclick = () => act('POST', '/v1/streets/diner', {}).then(renderStreets); }
     { const sw = t.querySelector('#st-second-wind'); if (sw) sw.onclick = () => act('POST', '/v1/streets/second-wind', {}).then(renderStreets); }
     { const sr = t.querySelector('#st-safe-rounds'); if (sr) sr.onclick = () => act('POST', '/v1/syndicate/rounds', { safeOnly: true }).then(renderStreets); }

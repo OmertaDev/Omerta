@@ -5661,3 +5661,36 @@ CREATE INDEX IF NOT EXISTS idx_bleed_outs_status_exp ON bleed_outs (status, expi
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS sleep_until TIMESTAMPTZ;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS sleep_used_day INT NOT NULL DEFAULT 0;
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS dynasty_crown INT NOT NULL DEFAULT 0;
+
+-- Levels 1-30 Retention: Go Loud Hot Loot (expirable gear, timed/crew burners, Tip-Off pity, Road to 30 milestones).
+CREATE TABLE IF NOT EXISTS character_hot_loot (
+  id TEXT PRIMARY KEY,
+  character_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  equipped BOOLEAN NOT NULL DEFAULT false,
+  consumed BOOLEAN NOT NULL DEFAULT false,
+  obtained_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ,
+  activated_at TIMESTAMPTZ,
+  source TEXT NOT NULL DEFAULT 'loud'
+);
+CREATE INDEX IF NOT EXISTS idx_character_hot_loot_char ON character_hot_loot (character_id, consumed, equipped);
+
+CREATE TABLE IF NOT EXISTS character_road_milestones (
+  character_id TEXT NOT NULL,
+  level_req INT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (character_id, level_req)
+);
+
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_loot_pity INT NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_id TEXT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_until TIMESTAMPTZ;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_jobs_left INT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS hot_burner_fx TEXT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crew_burner_until TIMESTAMPTZ;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crew_burner_by TEXT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crew_burner_fx TEXT;
