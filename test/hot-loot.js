@@ -10,7 +10,7 @@ process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
 process.env.MOD_KEY = 'hot-loot-mod-key';
 
 const { buildServer } = await import('./server-fixture.js');
-const { HOT_LOOT_CATALOG, HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, collectionCatalog, hotLootDropChanceOf, pickHotLootItem, rollHotLootTier } = await import('../src/rules.ts');
+const { HOT_LOOT_CATALOG, HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, collectionCatalog, hotDropDistrictOf, hotLootDropChanceOf, pickHotLootItem, rollHotLootTier } = await import('../src/rules.ts');
 const { awardCrewHeistLoot } = await import('../src/hotloot.ts');
 const { runLedgerInvariants } = await import('../src/invariants.ts');
 const { __setDeliver } = await import('../src/citywire.ts');
@@ -296,7 +296,73 @@ try {
   assert(funnel.hotLoot.milestoneClaims >= 1, 'Funnel tracks Road to 30 milestone claims');
   assert(funnel.hotLoot.approachSplit.loud >= 3, 'Funnel tracks crime approach split');
 
-  // ── 8. LEDGER INVARIANTS (ZERO DRIFT) ──
+  // ── 8. PHASE 3: 2-PIECE SET SYNERGIES, HOT DROP DISTRICT, CODEX MILESTONES & CREW GIFTING ──
+  // 2-Piece Wheelman Set Synergy at L20 (2 slots) -> activeSet + -3s street cooldown
+  await pool.query('UPDATE character_hot_loot SET equipped=false WHERE character_id=$1', [p.id]);
+  const w1 = crypto.randomUUID(), w2 = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed, expires_at)
+     VALUES ($1, $3, $4, 'hl_coupekeys', 'rare', 'gear', false, false, now() + interval '24 hours'),
+            ($2, $3, $4, 'hl_ghostcoupe', 'epic', 'gear', false, false, now() + interval '48 hours')`,
+    [w1, w2, p.id, p.accountId],
+  );
+  assert.equal((await call('POST', `/v1/hot-loot/${w1}/equip`, { token: p.token })).code, 200);
+  const setEq2 = await call('POST', `/v1/hot-loot/${w2}/equip`, { token: p.token });
+  assert.equal(setEq2.code, 200);
+  assert.equal(setEq2.body.board.activeSet?.id, 'wheelman', 'Equipping 2 Wheelman Hot Gear activates Wheelman Set (2/2)');
+  await seedCh(p.id, 'street_action_at=NULL, nerve=80, jail_until=NULL');
+  process.env.HOT_LOOT_DROP_P = '0';
+  Math.random = () => 0.05;
+  const cdRes = await call('POST', '/v1/crimes/pick', { token: p.token, body: { approach: 'standard' } });
+  assert.equal(cdRes.code, 200);
+  assert.equal(cdRes.body.cooldownMs, PACING.STREET_ACTION_CD_MS - 3000, 'Wheelman 2/2 set shaves 3s off street cooldown');
+
+  // Rotating Hot Drop District (+15% Go Loud drop odds)
+  const hd = hotDropDistrictOf();
+  assert(hd.districtId && hd.archetype && hd.bonusPct === 15, 'Hot Drop District exposes district, archetype, and +15% bonus');
+  await seedCh(p.id, `loc='${hd.districtId}'`);
+  const hdBoard = await call('GET', '/v1/hot-loot', { token: p.token });
+  assert.equal(hdBoard.body.hotDropDistrict?.here, true, 'Board flags hotDropDistrict.here=true when standing in Hot Drop district');
+  assert.equal(hdBoard.body.codexItems.length, HOT_LOOT_CATALOG.length, 'Board exposes full 76-item visual Codex');
+
+  // Codex Collector Milestone (10 discovered -> Tip-Off Head Start: pity resets to 1 after drop)
+  for (const item of HOT_LOOT_CATALOG.slice(0, 12)) {
+    await pool.query("INSERT INTO collection_log (account_id, category, item_id) VALUES ($1, 'hotloot', $2) ON CONFLICT DO NOTHING", [p.accountId, item.id]);
+  }
+  const c10 = await call('POST', '/v1/hot-loot/codex/10/claim', { token: p.token });
+  assert.equal(c10.code, 200, JSON.stringify(c10.body));
+  assert.equal(c10.body.granted.length, 1, 'Codex 10 milestone grants bonus Fixer Tip Sheet');
+  assert.equal((await call('POST', '/v1/hot-loot/codex/10/claim', { token: p.token })).body.error, 'already_claimed');
+  assert.equal((await call('POST', '/v1/hot-loot/codex/76/claim', { token: p.token })).body.error, 'codex_locked');
+  await seedCh(p.id, 'street_action_at=NULL, nerve=80, jail_until=NULL');
+  process.env.HOT_LOOT_DROP_P = '1';
+  process.env.HOT_LOOT_TIER_ROLL = '0.1';
+  Math.random = () => 0.05;
+  const headStartDrop = await call('POST', '/v1/crimes/pick', { token: p.token, body: { approach: 'loud' } });
+  assert.equal(headStartDrop.body.hotLootPity?.pity, 1, 'Codex 10 Head Start resets Tip-Off pity to 1 instead of 0 after drop');
+
+  // Family/Crew "Pass the Piece" gifting (2/day cap, rejects Immortal & non-crewmates)
+  const g1 = crypto.randomUUID(), g2 = crypto.randomUUID(), g3 = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO character_hot_loot (id, character_id, account_id, item_id, tier, kind, equipped, consumed, expires_at)
+     VALUES ($1, $4, $5, 'hl_knuckles', 'uncommon', 'gear', false, false, now() + interval '12 hours'),
+            ($2, $4, $5, 'hl_presspass', 'uncommon', 'gear', false, false, now() + interval '12 hours'),
+            ($3, $4, $5, 'hl_trenchcoat', 'uncommon', 'gear', false, false, now() + interval '12 hours')`,
+    [g1, g2, g3, p.id, p.accountId],
+  );
+  const gift1 = await call('POST', `/v1/hot-loot/${g1}/gift`, { token: p.token, body: { targetCharacterId: mate.id } });
+  assert.equal(gift1.code, 200, JSON.stringify(gift1.body));
+  assert.equal(gift1.body.to.id, mate.id);
+  const gift2 = await call('POST', `/v1/hot-loot/${g2}/gift`, { token: p.token, body: { targetCharacterId: mate.id } });
+  assert.equal(gift2.code, 200);
+  const gift3 = await call('POST', `/v1/hot-loot/${g3}/gift`, { token: p.token, body: { targetCharacterId: mate.id } });
+  assert.equal(gift3.code, 400);
+  assert.equal(gift3.body.error, 'gift_limit', 'Daily gift limit of 2/day enforced');
+  const giftImm = await call('POST', `/v1/hot-loot/${rImm.body.hotLootDrop.id}/gift`, { token: p.token, body: { targetCharacterId: mate.id } });
+  assert.equal(giftImm.code, 400);
+  assert.equal(giftImm.body.error, 'immortal_bound', 'Immortal Relics cannot be gifted');
+
+  // ── 9. LEDGER INVARIANTS (ZERO DRIFT) ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   for (const c of inv.checks) {
     assert.equal(Number(c.drift), 0, `ledger invariant ${c.name} drift must be 0 (got ${c.drift})`);

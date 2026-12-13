@@ -4244,7 +4244,76 @@ export const HOT_LOOT_CONFIG = Object.freeze({
   QUIET_INTEL_MULT: 1.25,
   REFILL_TAPER_MID_MAX_LVL: 20,
   REFILL_TAPER_MID_PCT: 0.75,
+  HOT_DROP_BONUS_P: 0.15,
+  HOT_DROP_WINDOW_MS: 6 * 3600 * 1000,
+  GIFT_MAX_DAY: 2,
 });
+
+export const HOT_LOOT_SETS: DomainValue = Object.freeze({
+  enforcer: Object.freeze({
+    id: 'enforcer',
+    name: 'Enforcer Set (2/2)',
+    desc: '+6% Go Loud odds & -15% jail time',
+    fx: { loudSuccessBonus: 0.06, jailMult: 0.85 },
+  }),
+  fixer: Object.freeze({
+    id: 'fixer',
+    name: 'Fixer Set (2/2)',
+    desc: '-20% extra heat gain & +10% respect',
+    fx: { heatMult: 0.80, repMult: 1.10 },
+  }),
+  wheelman: Object.freeze({
+    id: 'wheelman',
+    name: 'Wheelman Set (2/2)',
+    desc: '-3s street cooldown & -20% jail time',
+    fx: { jailMult: 0.80, cdBonusMs: -3000 },
+  }),
+  smuggler: Object.freeze({
+    id: 'smuggler',
+    name: 'Smuggler Set (2/2)',
+    desc: '+20% crate odds & +15% makings drop odds',
+    fx: { crateMult: 1.20, makingsMult: 1.15 },
+  }),
+});
+
+export function hotLootArchetypeOf(itemDef: DomainValue): string | null {
+  if (!itemDef || itemDef.kind !== 'gear') return null;
+  const fx = itemDef.fx || {};
+  if (fx.crateMult && Number(fx.crateMult) > 1) return 'smuggler';
+  if (itemDef.id === 'hl_smugglercoat') return 'smuggler';
+  if (Number(fx.muscle || 0) >= Number(fx.cunning || 0) && Number(fx.muscle || 0) >= Number(fx.speed || 0) && Number(fx.muscle || 0) > 0) return 'enforcer';
+  if (Number(fx.cunning || 0) >= Number(fx.speed || 0) && Number(fx.cunning || 0) > 0) return 'fixer';
+  if (Number(fx.speed || 0) > 0) return 'wheelman';
+  return 'enforcer';
+}
+
+const HOT_DROP_ARCHETYPES = ['smuggler', 'fixer', 'enforcer', 'wheelman'] as const;
+
+export function hotDropDistrictOf(nowMs = Date.now()) {
+  const slot = Math.floor(nowMs / HOT_LOOT_CONFIG.HOT_DROP_WINDOW_MS);
+  const idx = Math.abs(slot * 7 + 3) % DISTRICTS.length;
+  const district = DISTRICTS[idx] || DISTRICTS[0];
+  const archetype = HOT_DROP_ARCHETYPES[Math.abs(slot + idx) % HOT_DROP_ARCHETYPES.length];
+  const setMeta = HOT_LOOT_SETS[archetype];
+  const endsAt = new Date((slot + 1) * HOT_LOOT_CONFIG.HOT_DROP_WINDOW_MS).toISOString();
+  return {
+    slot,
+    districtId: district.id,
+    districtName: district.name || district.id,
+    archetype,
+    archetypeLabel: archetype.charAt(0).toUpperCase() + archetype.slice(1),
+    setHint: setMeta?.name || archetype,
+    bonusPct: Math.round(HOT_LOOT_CONFIG.HOT_DROP_BONUS_P * 100),
+    endsAt,
+  };
+}
+
+export const CODEX_MILESTONES: readonly DomainValue[] = Object.freeze([
+  Object.freeze({ count: 10, title: 'Street Spotter',   rewardLabel: "Fixer's Tip Sheet + Permanent Tip-Off Head Start (pity resets to 1/8)", tier: 'uncommon', kind: 'burner', bonusItemId: 'hl_tipsheet', pityFloor: 1 }),
+  Object.freeze({ count: 25, title: 'Contraband Fence', rewardLabel: 'Guaranteed Rare Hot Gear + Syndicate War Chest Pass',                  tier: 'rare',     kind: 'gear',   bonusItemId: 'hl_warchest', pityFloor: 1 }),
+  Object.freeze({ count: 50, title: 'Vault Archivist',  rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate Banquet Toast',                   tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_syndicaterally', pityFloor: 1 }),
+  Object.freeze({ count: 76, title: 'The Collector',    rewardLabel: 'Guaranteed Permanent Immortal Relic + Master Collector Status',        tier: 'immortal', kind: 'gear',   bonusItemId: null, pityFloor: 1 }),
+]);
 
 export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
   // ── COMMON (16 items — L1+, L6+, L12+ | 6h Hot Gear + Burners) ──
@@ -4340,14 +4409,15 @@ export const hotLootItemOf = (itemId: DomainValue) =>
 export const hotLootSlotsOf = (lvl: DomainValue) =>
   Number(lvl || 1) >= HOT_LOOT_CONFIG.SLOT2_MIN_LVL ? 2 : 1;
 
-export function hotLootDropChanceOf({ heat = 0, crimeStreak = 0, isHuman = true }: DomainValue = {}) {
+export function hotLootDropChanceOf({ heat = 0, crimeStreak = 0, isHuman = true, inHotDropDistrict = false }: DomainValue = {}) {
   const heatBonus = Math.min(HOT_LOOT_CONFIG.HEAT_BONUS_CAP, Math.max(0, Number(heat || 0)) * HOT_LOOT_CONFIG.HEAT_BONUS_PER_PT);
   const streakBonus = Number(crimeStreak || 0) >= CRIME_STREAK.FIRE_AT
     ? HOT_LOOT_CONFIG.STREAK_FIRE_BONUS
     : Number(crimeStreak || 0) >= CRIME_STREAK.HOT_AT
       ? HOT_LOOT_CONFIG.STREAK_HOT_BONUS
       : 0;
-  const raw = Math.min(0.85, HOT_LOOT_CONFIG.BASE_DROP_P + heatBonus + streakBonus);
+  const hotDropBonus = inHotDropDistrict ? HOT_LOOT_CONFIG.HOT_DROP_BONUS_P : 0;
+  const raw = Math.min(0.90, HOT_LOOT_CONFIG.BASE_DROP_P + heatBonus + streakBonus + hotDropBonus);
   return isHuman ? raw : raw * HOT_LOOT_CONFIG.AGENT_DROP_MULT;
 }
 
@@ -4369,17 +4439,18 @@ export function rollHotLootTier(level: DomainValue, roll: DomainValue, { isHuman
   return pool[0].id;
 }
 
-export function pickHotLootItem(tierId: DomainValue, roll: DomainValue, { kind = null, level = 1 }: DomainValue = {}) {
+export function pickHotLootItem(tierId: DomainValue, roll: DomainValue, { kind = null, level = 1, favoredArchetype = null }: DomainValue = {}) {
   const lvl = Math.max(1, Number(level) || 1);
   const byTier = HOT_LOOT_CATALOG.filter((item) => item.tier === tierId && (!kind || item.kind === kind));
   const unlocked = byTier.filter((item) => Number(item.minLvl || 1) <= lvl);
   const pool = unlocked.length ? unlocked : (byTier.length ? byTier : HOT_LOOT_CATALOG.filter((item) => item.tier === 'common'));
   const maxMinLvl = pool.reduce((m, item) => Math.max(m, Number(item.minLvl || 1)), 1);
-  // Bias 2.5x toward the player's highest unlocked level band so leveling up immediately surfaces fresh discoveries
-  const weighted = pool.map((item) => ({
-    item,
-    w: maxMinLvl > 1 && Number(item.minLvl || 1) >= maxMinLvl ? 2.5 : 1,
-  }));
+  // Bias 2.5x toward highest unlocked level band + 2x toward Hot Drop District's favored archetype
+  const weighted = pool.map((item) => {
+    let w = maxMinLvl > 1 && Number(item.minLvl || 1) >= maxMinLvl ? 2.5 : 1;
+    if (favoredArchetype && hotLootArchetypeOf(item) === favoredArchetype) w *= 2;
+    return { item, w };
+  });
   const total = weighted.reduce((sum, entry) => sum + entry.w, 0);
   let x = Math.max(0, Math.min(0.999999, Number(roll))) * total;
   for (const entry of weighted) {

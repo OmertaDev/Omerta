@@ -26,4 +26,12 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/hot-loot/milestones/:level/claim', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.claimRoadMilestone(ch, req.params.level, client, h)));
+
+  app.post('/v1/hot-loot/codex/:count/claim', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.claimCodexMilestone(ch, req.params.count, client, h)));
+
+  app.post('/v1/hot-loot/:id/gift', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.giftHotLoot(ch, req.params.id, req.body?.targetCharacterId, client, h)));
 }
