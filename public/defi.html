@@ -135,7 +135,8 @@
   .metric--loading::after { content: ""; display: block; width: 72%; height: 25px; margin-top: 18px; background: linear-gradient(90deg, var(--om-surface-raised), var(--om-border-subtle), var(--om-surface-raised)); background-size: 200% 100%; animation: shimmer 1.3s ease infinite; }
   @keyframes shimmer { to { background-position: -200% 0; } }
 
-  .readiness { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .readiness { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .readiness > .panel-empty { grid-column: 1 / -1; border: 1px solid var(--om-border-strong); background: var(--om-surface-panel); }
   .stage { position: relative; min-height: 160px; padding: 18px; border: 1px solid var(--om-border-subtle); background: var(--om-surface-panel); }
   .stage::before { content: attr(data-index); display: block; width: 25px; height: 25px; margin-bottom: 24px; border: 1px solid var(--om-border-strong); border-radius: 50%; color: var(--om-text-faint); font: 650 10px/23px var(--om-font-data); text-align: center; }
   .stage:not(:last-child)::after { content: ""; position: absolute; top: 30px; left: 43px; width: calc(100% - 33px); height: 1px; background: var(--om-border-strong); }
@@ -236,7 +237,7 @@
   .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; padding: 14px 20px; border-top: 1px solid var(--om-border-strong); }
   #wallet-dialog { width: min(420px, calc(100% - 28px)); border-color: var(--om-border-subtle); border-radius: 24px; }
   #wallet-dialog .dialog-head { align-items: center; padding: 24px 24px 0; border: 0; }
-  #wallet-dialog .dialog-head h2 { color: var(--om-text-primary); font: 650 23px/1.25 var(--om-font-public); letter-spacing: -.025em; }
+  #wallet-dialog .dialog-head h2 { color: var(--om-text-primary); font: 650 23px/1.25 var(--om-font-body); letter-spacing: -.025em; }
   #wallet-dialog .dialog-body { padding: 12px 24px 20px; }
   #wallet-dialog .dialog-body > p { margin: 0 0 20px; line-height: 1.5; }
   #wallet-dialog .dialog-actions { align-items: center; justify-content: space-between; padding: 16px 24px; border-color: var(--om-border-subtle); }
@@ -245,7 +246,7 @@
   .wallet-option:hover:not(:disabled) { border-color: var(--om-action-primary); background: var(--om-surface-raised); }
   .wallet-option:focus-visible, #wallet-dialog summary:focus-visible { outline: 2px solid var(--om-action-primary); outline-offset: 3px; }
   .wallet-option:disabled { cursor: wait; opacity: .65; }
-  .wallet-option-icon { display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; overflow: hidden; border-radius: 12px; background: var(--om-surface-raised); color: var(--om-action-primary); font: 650 16px/1 var(--om-font-public); }
+  .wallet-option-icon { display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; overflow: hidden; border-radius: 12px; background: var(--om-surface-raised); color: var(--om-action-primary); font: 650 16px/1 var(--om-font-body); }
   .wallet-option-icon img { width: 100%; height: 100%; object-fit: contain; }
   .wallet-option-icon svg { width: 32px; height: 32px; }
   .wallet-option-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
@@ -914,7 +915,7 @@
     $('fees').innerHTML = '<div class="panel fee-summary"><span class="eyebrow">Published routes</span><strong>—</strong><p>Snapshot unavailable.</p></div><div class="panel"><div class="panel-empty">No routing table is available.</div></div>';
     $('fees').removeAttribute('aria-busy');
     for (const id of ['readiness', 'evidence']) {
-      $(id).textContent = 'No live verification is available from this snapshot.';
+      $(id).innerHTML = '<div class="panel-empty"><b>Verification unavailable</b>No live verification is available from this snapshot.</div>';
       $(id).removeAttribute('aria-busy');
     }
     renderActions();
@@ -969,6 +970,7 @@
 
   function closeDialog(dialog) {
     if (dialog.id === 'wallet-dialog') cancelWalletConnection();
+    if (dialog.id === 'tx-dialog') { pendingTx = null; pendingActionId = null; }
     if (dialog.open && typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open');
     if (lastFocus?.isConnected) lastFocus.focus();
   }
@@ -1403,6 +1405,7 @@
   $('disconnect-wallet').addEventListener('click', () => disconnectWallet(true));
   $('wallet-retry').addEventListener('click', () => { if (walletRetryOption) connectProvider(walletRetryOption); });
   $('wallet-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeDialog($('wallet-dialog')); });
+  $('tx-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeDialog($('tx-dialog')); });
   $('send-transaction').addEventListener('click', sendPendingTransaction);
   document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => closeDialog($(button.dataset.close))));
   document.querySelectorAll('dialog').forEach((dialog) => dialog.addEventListener('click', (event) => { if (event.target === dialog) closeDialog(dialog); }));

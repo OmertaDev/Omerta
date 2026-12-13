@@ -1,5 +1,6 @@
 ﻿import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // M1 core + shared transaction machinery. Every formula cites spec §7 / prototype v24.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { newClueSalt, cluePuzzleOf } from './clue-puzzles.ts';
 import { carChoiceQuote } from './car-choices.ts';
@@ -1051,7 +1052,8 @@ async function settleIfDue(pool: DbPool, accountId: DomainValue) {
   } finally { client.release(); }
 }
 
-const settlingBleed = new Set<string>();
+const settlingBleed = new Map<string, Promise<boolean>>();
+const settlingBleedLocal = new AsyncLocalStorage<Set<string>>();
 export async function settleBleedIfDue(pool: DbPool, accountId: DomainValue) {
   if (!accountId) return false;
   let dueRows: DomainValue[] = [];
@@ -1068,16 +1070,27 @@ export async function settleBleedIfDue(pool: DbPool, accountId: DomainValue) {
   if (!dueRows.length) return false;
   const { resolveBleedOut } = await import('./social/combat.ts');
   let settled = false;
+  const localActive = settlingBleedLocal.getStore();
   for (const row of dueRows) {
     const vid = String(row.victim_id);
-    if (settlingBleed.has(vid)) continue;
-    settlingBleed.add(vid);
-    try {
-      const r = await resolveBleedOut(pool, vid);
-      if (r?.resolved) settled = true;
-    } finally {
-      settlingBleed.delete(vid);
+    if (localActive?.has(vid)) continue;
+    const inflight = settlingBleed.get(vid);
+    if (inflight) {
+      if (await inflight.catch(() => false)) settled = true;
+      continue;
     }
+    const nextLocal = new Set(localActive || []);
+    nextLocal.add(vid);
+    const pending = settlingBleedLocal.run(nextLocal, async () => {
+      try {
+        const r = await resolveBleedOut(pool, vid);
+        return Boolean(r?.resolved);
+      } finally {
+        settlingBleed.delete(vid);
+      }
+    });
+    settlingBleed.set(vid, pending);
+    if (await pending) settled = true;
   }
   return settled;
 }
@@ -1098,7 +1111,7 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       ch = r.rows[0];
       if (!lockHooks?.allowBleeding) {
         const bleeding = (await client.query(
-          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at > now() LIMIT 1`,
+          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1`,
           [ch.id],
         )).rows[0];
         if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
@@ -1331,7 +1344,7 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       if (!victim) throw new GameError('no_target', "They're gone — nobody by that name on the streets.");
       if (!allowBleeding) {
         const bleeding = (await client.query(
-          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at > now() LIMIT 1`,
+          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1`,
           [ch.id],
         )).rows[0];
         if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
@@ -1713,7 +1726,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     statesman: { statecraft: Number(acct?.statecraft || 0), rank: statesmanRankOf(acct?.statecraft).name },
     cars: (owned.cars || []).map((c: DomainValue) => ({ id: c.id, model: c.model_id, trim: c.trim_id, dmg: c.dmg, plate: c.plate || null, listed: !!c.listed, pledged: !!c.pledged, tune: Number(c.tune || 0), raceLimit: c.race_limit != null ? Math.floor(Number(c.race_limit)) : null, value: carCollateralValue(c.model_id, c.trim_id, c.dmg), rarity: String(c.rarity || 'common'), run: c.run_id || null, runName: c.run_id ? (runOf(c.run_id)?.name || c.run_id) : null, serial: c.serial != null ? Number(c.serial) : null, runCap: c.run_id ? (runOf(c.run_id)?.cap || null) : null,
       choices: c.listed || c.pledged ? null : carChoiceQuote(c, {
-        yieldMultipliers: [skillMult({ owned }, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult({ owned }, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(acct)],
+        yieldMultipliers: [skillMult({ owned }, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult({ owned }, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(acct), owned?.curator100?.has?.('cars') ? 1.04 : 1],
         fenceMult: cityEventOf(dayOf()).fenceMult || 1, inFamily: !!owned.gangId,
       }) })),
     shipment: Number(ch.shipment || 0),
@@ -2382,7 +2395,7 @@ export function quoteCrime(ch: CharacterRecord, h: DomainValue, crime: DomainVal
 export async function train(ch: CharacterRecord, stat: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!['muscle', 'cunning', 'speed'].includes(stat)) throw new GameError('bad_stat', 'No such stat.');
   if (jailed(ch)) throw new GameError('jailed', 'No gym in lockup.');
-  const reps = opts?.reps != null ? Math.floor(Number(opts.reps)) : 1;
+  const reps = opts?.reps != null ? Number(opts.reps) : 1;
   if (!Number.isInteger(reps) || reps < 1 || reps > 3)
     throw new GameError('bad_reps', 'Gym sets run 1 to 3 reps.');
   const needEnergy = PACING.TRAIN_ENERGY * reps;
@@ -2405,13 +2418,14 @@ export async function train(ch: CharacterRecord, stat: DomainValue, client: Pool
   let totalGain = 0;
   let ancestorCatchup = false;
   for (let i = 0; i < reps; i++) {
-    let gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + ch[stat]))));
+    const curStat = Number(ch[stat] || 0);
+    let gain = Math.max(1, Math.round((1 + Math.random() * 2) * (200 / (200 + curStat))));
     const curTotal = Number(ch.muscle || 0) + Number(ch.cunning || 0) + Number(ch.speed || 0);
     if (ancestorPeak > 0 && curTotal < catchupCeiling) {
       gain *= 2;
       ancestorCatchup = true;
     }
-    ch[stat] += gain;
+    ch[stat] = curStat + gain;
     totalGain += gain;
     await h.bumpDaily(client, ch.id, 'train');
   }

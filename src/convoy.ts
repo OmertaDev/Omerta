@@ -101,6 +101,9 @@ export async function loadConvoy(ch: CharacterRecord, goodId: DomainValue, qty: 
   if (contract?.cargo_kind === 'stash') {
     if (ch.loc !== convoy.origin) throw new GameError('district', 'Loading happens at the origin dock.', { district: convoy.origin });
     const d = drugOf(contract.drug_id);
+    if (goodId != null && String(goodId).trim() !== '' && String(goodId).trim() !== contract.drug_id) {
+      throw new GameError('bad_drug', `This stash convoy only loads ${d?.name || contract.drug_id}.`);
+    }
     const st = (h.owned.stash || []).find((s: DomainValue) => s.drug_id === contract.drug_id);
     const have = Math.floor(Number(st?.qty || 0));
     const n = Math.min(Math.max(1, Math.floor(Number(qty) || 0)), have);
@@ -153,10 +156,16 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
   }
   const guardFee = Math.floor(tier.fee * feeMult);
   let escortReward = 0;
-  if (opts?.escortReward != null && Number(opts.escortReward) > 0) {
-    escortReward = Math.floor(Number(opts.escortReward));
-    if (!Number.isSafeInteger(escortReward) || escortReward < 5000 || escortReward > 500000) {
+  if (opts?.escortReward != null && opts.escortReward !== '') {
+    const rawEscort = Number(opts.escortReward);
+    if (!Number.isFinite(rawEscort) || rawEscort < 0) {
       throw new GameError('amount', `Convoy escort bounty must run ${usd(5000)} to ${usd(500000)}.`);
+    }
+    if (rawEscort > 0) {
+      escortReward = Math.floor(rawEscort);
+      if (!Number.isSafeInteger(escortReward) || escortReward < 5000 || escortReward > 500000) {
+        throw new GameError('amount', `Convoy escort bounty must run ${usd(5000)} to ${usd(500000)}.`);
+      }
     }
   }
   let leadCar: DomainValue = null;
@@ -707,11 +716,12 @@ async function topWeek(pool: DbPool, kind: DomainValue) {
   const agents = new Set((await pool.query('SELECT account_id FROM account_persistent WHERE agent_flag')).rows.map((a: DomainValue) => a.account_id));
   const tally: DomainRow = {};
   for (const r of rows) { if (agents.has(r.account_id)) continue; tally[r.account_id] = (tally[r.account_id] || 0) + Number(r.value); }
-  const top = Object.entries(tally).sort((a: DomainValue, b: DomainValue) => b[1] - a[1])[0];
-  if (!top) return null;
-  const who = (await pool.query('SELECT name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [top[0]])).rows[0];
-  if (!who) return null;
-  return { name: who.name, value: Math.floor(top[1]) };
+  const ranked = Object.entries(tally).sort((a: DomainValue, b: DomainValue) => b[1] - a[1]);
+  for (const [accountId, value] of ranked) {
+    const who = (await pool.query('SELECT name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+    if (who) return { name: who.name, value: Math.floor(value) };
+  }
+  return null;
 }
 
 export async function convoyBoard(pool: DomainValue, characterId: DomainValue, actor: DomainValue = null) {
@@ -727,10 +737,10 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
   const cargo = (await pool.query(
     'SELECT convoy_id, good_id, qty FROM convoy_cargo WHERE qty > 0')).rows;
   const actorState = actor || (characterId ? (await pool.query(
-    'SELECT jail_until, hosp_until, safe_until, energy, ammo FROM characters WHERE id=$1',
+    'SELECT jail_until, hosp_until, safe_until, witpro_until, energy, ammo FROM characters WHERE id=$1',
     [characterId])).rows[0] : null);
   const actorCanAmbush = !!actorState && !jailed(actorState) && !hospitalized(actorState)
-    && !safeHoused(actorState) && Number(actorState.energy || 0) >= CONVOY.AMBUSH_ENERGY
+    && !safeHoused(actorState) && !witproActive(actorState) && Number(actorState.energy || 0) >= CONVOY.AMBUSH_ENERGY
     && Number(actorState.ammo || 0) >= CONVOY.AMBUSH_AMMO;
   const myGang = characterId ? (await pool.query(
     'SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id : null;
@@ -752,6 +762,7 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
       escortOpen: Number(c.escort_reward || 0) > 0 && !c.escort_id && !arrived(c),
       ambushed: c.ambushed, ambushes: Number(c.ambushes || 0), ambushesLeft: Math.max(0, CONVOY.MAX_AMBUSHES - Number(c.ambushes || 0)),
       canAmbush: actorCanAmbush && c.owner_character !== characterId && (!c.owner_gang || c.owner_gang !== myGang)
+        && (!c.escort_id || c.escort_id !== characterId)
         && !arrived(c) && Number(c.ambushes || 0) < CONVOY.MAX_AMBUSHES && !tried.has(c.id),
       arrivesSeconds: Math.max(0, Math.ceil((new Date(c.arrives_at).getTime() - Date.now()) / 1000)),
     };

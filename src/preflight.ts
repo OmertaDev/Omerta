@@ -298,7 +298,7 @@ export function preflight(env: DomainValue = process.env) {
     const eth = Number(env.RESPAWN_FEE_ETH ?? 0.10);
     const omr = Number(env.PLEX_RESPAWN_OMR ?? Math.round(0.10 * GENESIS_RATE));
     const implied = eth > 0 ? omr / eth : null;
-    if (implied && Math.abs(implied - GENESIS_RATE) / GENESIS_RATE > 0.05)
+    if (implied !== null && Number.isFinite(GENESIS_RATE) && GENESIS_RATE > 0 && Math.abs(implied - GENESIS_RATE) / GENESIS_RATE > 0.05)
       warnings.push('The respawn\'s PLEX and ETH rails disagree on what value is worth: it implies '
         + `${Math.round(implied)} $OMR/ETH against the genesis rate's ${Math.round(GENESIS_RATE)}. `
         + 'Pre-market the $OMR price is the STATIC floor and ignores the ETH fee entirely, so whichever '

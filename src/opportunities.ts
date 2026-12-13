@@ -64,7 +64,8 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
 
   const cb = await convoyBoard(pool, ch?.id || '');
   for (const v of (cb.inTransit || [])) {
-    if (v.ambushesLeft <= 0) continue;
+    if (v.ambushesLeft <= 0 || v.arrivesSeconds <= 0) continue;
+    if (ch && cb.mine && cb.mine.id === v.id) continue;
     opportunities.push({
       type: 'convoy', reward: null, band: v.band, risk: 'medium',
       action: 'ambush', convoyId: publicView ? null : v.id, from: v.from, to: v.to,

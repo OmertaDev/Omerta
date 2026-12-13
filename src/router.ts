@@ -142,7 +142,7 @@ export async function runRouterInvariants(pool: DbPool) {
       SELECT ref FROM rwa_revenue WHERE source='store' UNION
       SELECT ref FROM community_revenue WHERE source='store'
     ) r LEFT JOIN store_payments p ON r.ref=CAST(p.nonce AS TEXT)
-    WHERE p.tx_hash IS NULL`)).rows;
+    WHERE p.tx_hash IS NULL OR p.amount_wei = '0'`)).rows;
   push('store mirrors match payment receipts', storeDrift.length === 0,
     `mismatched payment nonces: ${storeDrift.map((r: DomainValue) => r.nonce).join(',')}`);
 

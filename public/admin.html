@@ -194,7 +194,7 @@
 
 <script>
   const $ = (s) => document.querySelector(s);
-  const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+  const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 6 });
   // (red-team R7 HIGH) escape player-controlled strings before innerHTML — the activity feed is a
   // generic telemetry passthrough and the top-players list carries player names; the mod key lives in
   // sessionStorage here, so an unescaped payload is a mod-side stored XSS → root escalation.
@@ -482,6 +482,7 @@
   }
 
   function renderSocial(ov) {
+    if (!ov) return;
     const s = ov?.social || {};
     const el = $('#p-social').querySelector('.body');
     const yes = (b) => `<span style="color:var(--${b ? 'ok' : 'bad'})">${b ? 'yes' : 'no'}</span>`;
@@ -501,6 +502,7 @@
   }
 
   function renderBackups(ov) {
+    if (!ov) return;
     const b = ov?.backups || {};
     const wh = !!ov?.alerting?.webhook;
     const el = $('#p-backups').querySelector('.body');

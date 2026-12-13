@@ -31,23 +31,31 @@ import path from 'node:path';
 const argv = process.argv.slice(2);
 const flag = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : dflt; };
 const arms = [];
+const seenArmTags = new Set();
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] !== '--arm') continue;
   const spec = argv[i + 1] || '';
   const c = spec.indexOf(':');
   if (c < 0) { console.error(`--arm wants name:ENV=v,ENV=v (got ${JSON.stringify(spec)})`); process.exit(2); }
+  const name = spec.slice(0, c);
+  const armTag = name.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+  if (!name || seenArmTags.has(armTag)) {
+    console.error(`--arm name must be non-empty and unique after sanitization (got ${JSON.stringify(name)})`);
+    process.exit(2);
+  }
+  seenArmTags.add(armTag);
   const env = {};
   for (const kv of spec.slice(c + 1).split(',').filter(Boolean)) {
     const e = kv.indexOf('=');
     if (e < 0) { console.error(`--arm env wants ENV=value (got ${JSON.stringify(kv)})`); process.exit(2); }
     env[kv.slice(0, e)] = kv.slice(e + 1);
   }
-  arms.push({ name: spec.slice(0, c), env });
+  arms.push({ name, env });
 }
 if (!arms.length) arms.push({ name: 'default', env: {} });
 
-const seeds = flag('seeds', '1,2,3').split(',').map((x) => Number(x.trim())).filter((x) => Number.isFinite(x));
-if (!seeds.length) { console.error('--seeds wants a comma list of numbers'); process.exit(2); }
+const seeds = flag('seeds', '1,2,3').split(',').map((x) => x.trim()).filter(Boolean).map(Number).filter((x) => Number.isInteger(x));
+if (!seeds.length) { console.error('--seeds wants a comma list of integers'); process.exit(2); }
 const DB_TEMPLATE = flag('dburl', process.env.ARENA_SWEEP_DBURL || 'postgres://postgres@/{db}?host=/tmp&port=5433');
 const PROVISION = flag('provision', process.env.ARENA_SWEEP_PROVISION
   || 'su postgres -c "/usr/lib/postgresql/16/bin/dropdb -p 5433 -h /tmp --if-exists {db}" >/dev/null 2>&1; su postgres -c "/usr/lib/postgresql/16/bin/createdb -p 5433 -h /tmp {db}"');
@@ -94,10 +102,19 @@ for (const arm of arms) {
       failed++;
       continue;
     }
-    const r = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+    let r;
+    try {
+      r = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+    } catch (err) {
+      console.log(`FAILED — invalid JSON (${String(err?.message || err).slice(0, 100)})  [${logPath}]`);
+      failed++;
+      continue;
+    }
     r._log = logPath;
     results.get(arm.name).push(r);
-    console.log(`${r.kills} kills · estate ${(100 * r.estatePct).toFixed(0)}% · gini ${r.gini.toFixed(3)}  (${Math.round((Date.now() - t0) / 1000)}s)`);
+    const estStr = r.estatePct != null ? `${(100 * r.estatePct).toFixed(0)}%` : '—';
+    const giniStr = r.gini != null ? r.gini.toFixed(3) : '—';
+    console.log(`${r.kills ?? '—'} kills · estate ${estStr} · gini ${giniStr}  (${Math.round((Date.now() - t0) / 1000)}s)`);
    }
   }
 }
@@ -112,6 +129,7 @@ for (const [name, rs] of results) {
   if (!rs.length) { console.log(`    ${name.padEnd(12)} — no successful run`); continue; }
   const cells = METRICS.map(([label, get, fmt]) => {
     const xs = rs.map(get).filter((x) => x != null);
+    if (!xs.length) return `${label} —`;
     return `${label} ${fmt(med(xs))} [${fmt(Math.min(...xs))}…${fmt(Math.max(...xs))}]`;
   });
   console.log(`    ${name.padEnd(12)} n=${rs.length}  ${cells.join(' · ')}`);

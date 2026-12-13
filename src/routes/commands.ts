@@ -122,12 +122,14 @@ export function register(app: DomainValue, { pool, auth, readPlayer }: DomainVal
     return reply.code(404).send({ error: 'command_not_found', message: 'That move is no longer available.' });
   });
 
-  app.get('/v1/ux/workspace', { preHandler: auth }, async (req: DomainValue) => {
+  app.get('/v1/ux/workspace', { preHandler: auth, errorHandler: safeError }, async (req: DomainValue, reply: DomainValue) => {
+    reply.header('cache-control', 'no-store');
     const row = (await pool.query('SELECT revision, payload, updated_at FROM ux_workspaces WHERE account_id=$1', [req.user.sub])).rows[0];
     return decodeWorkspace(row);
   });
 
-  app.put('/v1/ux/workspace', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
+  app.put('/v1/ux/workspace', { preHandler: auth, errorHandler: safeError }, async (req: DomainValue, reply: DomainValue) => {
+    reply.header('cache-control', 'no-store');
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) || !Number.isSafeInteger(body.revision) || body.revision < 0
       || !body.changes || typeof body.changes !== 'object' || Array.isArray(body.changes)

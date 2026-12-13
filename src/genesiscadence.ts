@@ -66,6 +66,12 @@ export function buildGenesisCadenceEvidence(input: DomainValue = {}, {
   minSamples = GENESIS_CADENCE_MIN_SAMPLES,
   requireFinality = true,
 }: DomainValue = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('cadence evidence input must be an object');
+  }
+  if (!Number.isSafeInteger(minSamples) || minSamples < 2) {
+    throw new Error('minSamples must be an integer >= 2');
+  }
   if (Number(input.chainId) !== 4663) throw new Error('cadence evidence must come from chain 4663');
   const generatedAt = isoTimestamp('generatedAt', input.generatedAt);
   const rpcClass = String(input.rpcClass || '');
@@ -77,6 +83,9 @@ export function buildGenesisCadenceEvidence(input: DomainValue = {}, {
   }
 
   const samples = input.samples.map((sample: DomainValue, index: DomainValue) => {
+    if (!sample || typeof sample !== 'object' || Array.isArray(sample)) {
+      throw new Error(`samples[${index}] must be an object`);
+    }
     const elapsedMs = integer(`samples[${index}].elapsedMs`, sample.elapsedMs);
     const blockNumberish = uint(`samples[${index}].blockNumberish`, sample.blockNumberish);
     const latestBlock = uint(`samples[${index}].latestBlock`, sample.latestBlock);

@@ -148,8 +148,10 @@ export async function phoneBoard(pool: DbPool, accountId: DomainValue) {
     unreadInbox = inbox.filter((n: DomainValue) => n.unread).length;
   }
   const blocks = await blockList(pool, accountId);
-  return { threads: [...threads.values()].map(({ account, alive, ...t }: DomainValue) =>
-      ({ ...t, replyable: !!alive, blocked: blocks.set.has(account) })),
+  return { threads: [...threads.values()].map(({ account, alive, ...t }: DomainValue) => {
+      const blocked = blocks.set.has(account);
+      return { ...t, replyable: !!alive && !blocked, blocked };
+    }),
     blocks: blocks.list, unreadDm, inbox, unreadInbox };
 }
 

@@ -1280,13 +1280,18 @@ function cliOptions(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    const nextArg = () => {
+      if (index + 1 >= argv.length) throw new Error(`Missing value for Agent Alpha option ${arg}`);
+      index += 1;
+      return argv[index];
+    };
     if (arg === '--create') options.create = true;
-    else if (arg === '--name') options.name = argv[++index];
-    else if (arg === '--max-actions') options.maxActions = Number(argv[++index]);
-    else if (arg === '--stop-at-level') options.stopAtLevel = Number(argv[++index]);
-    else if (arg === '--session') options.sessionFile = argv[++index];
-    else if (arg === '--report') options.reportFile = argv[++index];
-    else if (arg === '--role') options.role = argv[++index];
+    else if (arg === '--name') options.name = nextArg();
+    else if (arg === '--max-actions') options.maxActions = Number(nextArg());
+    else if (arg === '--stop-at-level') options.stopAtLevel = Number(nextArg());
+    else if (arg === '--session') options.sessionFile = nextArg();
+    else if (arg === '--report') options.reportFile = nextArg();
+    else if (arg === '--role') options.role = nextArg();
     else throw new Error('Unknown Agent Alpha option');
   }
   return options;

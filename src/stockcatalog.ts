@@ -235,12 +235,13 @@ export function buildStockTokenRegistryDeactivationSafeTransactions({ tickers, r
 export async function approvedStockTokenCatalog(db: Queryable) {
   const state = (await db.query(
     'SELECT chain_id, registry_address, synced_at FROM stock_token_catalog_state WHERE id=1')).rows[0];
-  if (!state) {
-    if (process.env.STOCK_TOKEN_REGISTRY_ADDRESS) {
+  const configuredRegistry = String(process.env.STOCK_TOKEN_REGISTRY_ADDRESS || '').trim();
+  if (!state || (configuredRegistry && String(state.registry_address || '').trim().toLowerCase() !== configuredRegistry.toLowerCase())) {
+    if (configuredRegistry) {
       return {
         source: 'registry_unavailable',
         chainId: ROBINHOOD_CHAIN_ID,
-        registryAddress: process.env.STOCK_TOKEN_REGISTRY_ADDRESS,
+        registryAddress: configuredRegistry,
         syncedAt: null,
         tickers: [],
         defaultTicker: null,
@@ -343,7 +344,7 @@ async function readStockTokenRegistryOnchain() {
   const registryAddress = process.env.STOCK_TOKEN_REGISTRY_ADDRESS;
   if (!rpc || !registryAddress) throw new Error('stock token registry unconfigured');
   const { createPublicClient, http } = await import('viem');
-  const client = createPublicClient({ transport: http(rpc) });
+  const client = createPublicClient({ transport: http(rpc, { timeout: 15_000 }) });
   const liveChainId = Number(await client.getChainId());
   if (liveChainId !== ROBINHOOD_CHAIN_ID) {
     throw new Error(`stock token registry requires Robinhood Chain ${ROBINHOOD_CHAIN_ID}; RPC is ${liveChainId}`);
@@ -358,11 +359,12 @@ async function readStockTokenRegistryOnchain() {
       { name: 'token', type: 'address' }, { name: 'robinhoodAssetIdHash', type: 'bytes32' },
       { name: 'ticker', type: 'string' }, { name: 'name', type: 'string' }, { name: 'active', type: 'bool' },
     ] }] }];
-  const count = Number(await client.readContract({ address, abi: countAbi, functionName: 'assetCount' }));
+  const blockNumber = await client.getBlockNumber();
+  const count = Number(await client.readContract({ address, abi: countAbi, functionName: 'assetCount', blockNumber }));
   const out: DomainValue[] = [];
   for (let i = 0; i < count; i++) {
-    const assetKey = await client.readContract({ address, abi: keyAbi, functionName: 'assetKeyAt', args: [BigInt(i)] });
-    const asset: DomainValue = await client.readContract({ address, abi: assetAbi, functionName: 'getAsset', args: [assetKey] });
+    const assetKey = await client.readContract({ address, abi: keyAbi, functionName: 'assetKeyAt', args: [BigInt(i)], blockNumber });
+    const asset: DomainValue = await client.readContract({ address, abi: assetAbi, functionName: 'getAsset', args: [assetKey], blockNumber });
     out.push({ assetKey, robinhoodAssetIdHash: asset.robinhoodAssetIdHash, ticker: asset.ticker,
       name: asset.name, tokenAddress: asset.token, active: asset.active });
   }

@@ -223,11 +223,15 @@
       try {
         if (!lastHistoryTab || !userNavigated) {
           const keepHash = location.hash && location.hash.startsWith('#tab=') ? location.hash : '';
-          history.replaceState({ retroTab: id }, '', base + keepHash);
-        } else if (location.hash !== nextHash) {
-          history.pushState({ retroTab: id }, '', base + nextHash);
+          const stateTab = keepHash ? (readDeepTab(getState()?.tabs) || id) : id;
+          history.replaceState({ retroTab: stateTab }, '', base + keepHash);
+          lastHistoryTab = stateTab;
+        } else {
+          if (location.hash !== nextHash) {
+            history.pushState({ retroTab: id }, '', base + nextHash);
+          }
+          lastHistoryTab = id;
         }
-        lastHistoryTab = id;
       } catch { /* History updates are optional in restricted contexts. */ }
     }
     function wireHistory() {
@@ -622,7 +626,7 @@
         + '</dl><p class="retro-credit-note"></p><nav aria-label="Lending desk shortcuts"></nav>';
       const active = Array.isArray(board?.active) ? board.active : null;
       const sum = role => active?.filter(loan=>loan.role===role).reduce(
-        (total, loan) => total+Number(loan.owed),0);
+        (total, loan) => total + (Number.isFinite(Number(loan?.owed)) ? Number(loan.owed) : 0), 0);
       const cash = value => Number.isFinite(value) ? '$'+value.toLocaleString('en-US') : 'Unavailable';
       section.querySelector('[data-retro-loan-debt]').textContent = cash(sum('borrower'));
       section.querySelector('[data-retro-loan-receivable]').textContent = cash(sum('lender'));
@@ -1197,7 +1201,11 @@
       const now = Date.now();
       for (const node of rootNode.querySelectorAll('.cdt[data-until]')) {
         if (node.textContent && node.textContent.trim()) continue;
-        const left = Math.max(0, Math.floor((Number(node.dataset.until) - now) / 1000));
+        const rawUntil = node.dataset.until;
+        if (!rawUntil || !String(rawUntil).trim()) continue;
+        const until = Number(rawUntil);
+        if (!Number.isFinite(until)) continue;
+        const left = Math.max(0, Math.floor((until - now) / 1000));
         if (left <= 0) {
           node.textContent = node.dataset.ready || 'READY';
           node.classList?.add?.('cd-ready');
@@ -1263,9 +1271,10 @@
     }
 
     const activeDeltas = new Map();
+    let deltaSeq = 0;
     let syncingVitals = false, vitalsObserved = false;
     function recordDelta(key, text, positive) {
-      activeDeltas.set(key, { text, positive, until: Date.now() + 2400 });
+      activeDeltas.set(key, { id: String(++deltaSeq), text, positive, until: Date.now() + 2400 });
     }
     function mountActiveDeltas(vitals) {
       if (!vitals || typeof document.createElement !== 'function') return;
@@ -1274,10 +1283,16 @@
         if (item.until <= now) { activeDeltas.delete(key); continue; }
         const selector = key === 'cash' ? '.v-cash' : '[data-stathelp="' + key + '"]';
         const anchor = vitals.querySelector(selector);
-        if (!anchor || anchor.querySelector('.retro-delta')) continue;
+        if (!anchor) continue;
+        const existing = anchor.querySelector('.retro-delta');
+        if (existing) {
+          if (existing.dataset?.deltaId === item.id) continue;
+          existing.remove();
+        }
         const badge = document.createElement('span');
         badge.className = 'retro-delta ' + (item.positive ? 'is-pos' : 'is-neg');
         badge.setAttribute('aria-hidden', 'true');
+        if (badge.dataset) badge.dataset.deltaId = item.id;
         badge.textContent = item.text;
         anchor.append(badge);
         if (typeof setTimeout === 'function') {
@@ -1330,32 +1345,38 @@
             segs[i].className = i < lit ? 'on' : '';
           }
         }
+        const numOrNull = value => (value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
+        const curCash = numOrNull(me.cash);
+        const curHealth = numOrNull(me.health);
+        const curEnergy = numOrNull(me.energy);
+        const curNerve = numOrNull(me.nerve);
+        const curHeat = numOrNull(me.heat);
         if (prevVitals && prevVitals.id === me.id) {
-          const cashDiff = Number(me.cash) - prevVitals.cash;
-          const hpDiff = Number(me.health) - prevVitals.health;
-          const enrDiff = Number(me.energy) - prevVitals.energy;
-          const nrvDiff = Number(me.nerve) - prevVitals.nerve;
-          const heatDiff = Number(me.heat) - prevVitals.heat;
-          if (Number.isFinite(cashDiff) && cashDiff !== 0) {
-            const fmtCash = (cashDiff > 0 ? '+$' : '-$') + Math.abs(Math.round(cashDiff)).toLocaleString('en-US');
+          const cashDiff = curCash !== null && prevVitals.cash !== null ? Math.round(curCash - prevVitals.cash) : 0;
+          const hpDiff = curHealth !== null && prevVitals.health !== null ? Math.round(curHealth - prevVitals.health) : 0;
+          const enrDiff = curEnergy !== null && prevVitals.energy !== null ? Math.round(curEnergy - prevVitals.energy) : 0;
+          const nrvDiff = curNerve !== null && prevVitals.nerve !== null ? Math.round(curNerve - prevVitals.nerve) : 0;
+          const heatDiff = curHeat !== null && prevVitals.heat !== null ? Math.round(curHeat - prevVitals.heat) : 0;
+          if (cashDiff !== 0) {
+            const fmtCash = (cashDiff > 0 ? '+$' : '-$') + Math.abs(cashDiff).toLocaleString('en-US');
             recordDelta('cash', fmtCash, cashDiff > 0);
             if (cashDiff > 0) retroSfx('chime');
           }
-          if (Number.isFinite(hpDiff) && hpDiff !== 0) recordDelta('health', (hpDiff > 0 ? '+' : '') + hpDiff + 'hp', hpDiff > 0);
-          if (Number.isFinite(enrDiff) && enrDiff !== 0) recordDelta('energy', (enrDiff > 0 ? '+' : '') + enrDiff + 'nrg', enrDiff > 0);
-          if (Number.isFinite(nrvDiff) && nrvDiff !== 0) recordDelta('nerve', (nrvDiff > 0 ? '+' : '') + nrvDiff + 'nrv', nrvDiff > 0);
-          if (Number.isFinite(heatDiff) && heatDiff !== 0) recordDelta('heat', (heatDiff > 0 ? '+' : '') + heatDiff + 'h', heatDiff < 0);
+          if (hpDiff !== 0) recordDelta('health', (hpDiff > 0 ? '+' : '') + hpDiff + 'hp', hpDiff > 0);
+          if (enrDiff !== 0) recordDelta('energy', (enrDiff > 0 ? '+' : '') + enrDiff + 'nrg', enrDiff > 0);
+          if (nrvDiff !== 0) recordDelta('nerve', (nrvDiff > 0 ? '+' : '') + nrvDiff + 'nrv', nrvDiff > 0);
+          if (heatDiff !== 0) recordDelta('heat', (heatDiff > 0 ? '+' : '') + heatDiff + 'h', heatDiff < 0);
         } else {
           activeDeltas.clear();
         }
         mountActiveDeltas(vitals);
         prevVitals = {
           id: me.id,
-          cash: Number(me.cash) || 0,
-          health: Number(me.health) || 0,
-          energy: Number(me.energy) || 0,
-          nerve: Number(me.nerve) || 0,
-          heat: Number(me.heat) || 0,
+          cash: curCash,
+          health: curHealth,
+          energy: curEnergy,
+          nerve: curNerve,
+          heat: curHeat,
         };
       } finally {
         syncingVitals = false;
@@ -1838,6 +1859,7 @@
         delete screen.dataset.retroSurface;
         if (directory) { directory.open = false; directory.hidden = true; }
         if (commandDock) commandDock.hidden = true;
+        if (keysDialog && !keysDialog.classList.contains('hidden')) toggleKeysDialog(false);
         return;
       }
       screen.dataset.retroSurface = currentTab || 'start';

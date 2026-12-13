@@ -26,15 +26,16 @@
         return {ready:true,qty,gross,debit:gross,net:null,after:cash-gross,reason:''};
       }
       if (!me.cargo || known(me.cargo[l.good] ?? 0) < qty) return fail('Not enough goods in your trunk.');
-      const bps=known(fees.takeBps), fee=bps !== null && bps <= 10000 ? Math.ceil(gross*bps/10000) : null;
+      const bps=known(fees?.takeBps), fee=bps !== null && bps <= 10000 ? Math.ceil(gross*bps/10000) : null;
       const net=fee===null?null:gross-fee, cash=known(me.cash);
       return {ready:true,qty,gross,fee,net,after:cash===null||net===null?null:cash+net,reason:''};
     },
     marketListings(listings, filters = {}) {
-      return listings.filter(l=>(!filters.direction || filters.direction==='all' || (filters.direction==='sell' ? l.kind==='order' : l.kind!=='order'))
-        && (!filters.kind || filters.kind==='all' || l.kind===filters.kind)
-        && (!filters.district || l.district===filters.district)).slice().sort((a,b)=>{
-          if (filters.sort==='expiry') {
+      const f = filters || {};
+      return (Array.isArray(listings) ? listings : []).filter(l=>(!f.direction || f.direction==='all' || (f.direction==='sell' ? l.kind==='order' : l.kind!=='order'))
+        && (!f.kind || f.kind==='all' || l.kind===f.kind)
+        && (!f.district || l.district===f.district)).slice().sort((a,b)=>{
+          if (f.sort==='expiry') {
             const ta = Date.parse(a.expiresAt), tb = Date.parse(b.expiresAt);
             const va = Number.isFinite(ta) ? ta : Infinity, vb = Number.isFinite(tb) ? tb : Infinity;
             return va === vb ? 0 : va < vb ? -1 : 1;
@@ -70,7 +71,7 @@
       const tabs={larceny:'streets',commerce:'market',wetwork:'pvp',chemistry:'kitchen',wheels:'garage',seamanship:'port',gambling:'den',muscle:'life',scores:'scores',fists:'boxing'};
       return tracks.map(t=>({...t,tab:tabs[t.id] || 'life',remaining:known(t.xp)===null||known(t.nextAt)===null?null:Math.max(0,Number(t.nextAt)-Number(t.xp))}));
     },
-    crew(c, cap) {const members=known(c.members),capacity=known(cap);return {members,capacity,open:members===null||capacity===null?null:Math.max(0,capacity-members)};},
+    crew(c, cap) {const members=known(c?.members),capacity=known(cap);return {members,capacity,open:members===null||capacity===null?null:Math.max(0,capacity-members)};},
     activityReceipts(receipts, actor, tab) {return receipts.filter(r=>r.actor===actor && r.tab===tab && (!r.isCurrent || r.isCurrent()));},
     access(me, required) {
       return known(me?.level)===null||known(required)===null?'Refresh to load the access requirement.':Number(me.level)<Number(required)?`Requires level ${required}. You are level ${me.level}.`:'';

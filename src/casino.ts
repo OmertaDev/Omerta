@@ -170,13 +170,22 @@ export async function playDice(ch: CharacterRecord, amount: DomainValue, client:
     win, net: win ? amt : -amt };
 }
 
+function parseOptionalLimit(limit: DomainValue): number | null {
+  if (limit == null) return null;
+  if (typeof limit === 'boolean' || typeof limit === 'object') return Number.NaN;
+  if (typeof limit === 'string' && !limit.trim()) return Number.NaN;
+  const n = Number(limit);
+  if (!Number.isFinite(n)) return Number.NaN;
+  return n === 0 ? null : Math.floor(n);
+}
+
 // ── BACK-ROOM DICE (PvP, runs under withTwoCharacters) ──
 export async function setFadeLimit(ch: CharacterRecord, limit: DomainValue, client?: Queryable) {
   const velvetActive = client
     ? await hasVelvetPass(client, ch.account_id)
     : (velvetPassCache.get(String(ch.account_id)) || 0) > Date.now();
   const maxCap = velvetActive ? CASINO.HIGH_MAX : CASINO.MAX_BET;
-  const v = limit == null || Number(limit) === 0 ? null : Math.floor(Number(limit));
+  const v = parseOptionalLimit(limit);
   if (v != null && !(v >= CASINO.MIN_BET && v <= maxCap))
     throw new GameError('limit', `Fade limits run ${usd(CASINO.MIN_BET)}–${usd(maxCap)} (0 clears).`);
   ch.fade_limit = v;
@@ -960,7 +969,7 @@ export async function setPokerLimit(ch: CharacterRecord, limit: DomainValue, cli
     ? await hasVelvetPass(client, ch.account_id)
     : (velvetPassCache.get(String(ch.account_id)) || 0) > Date.now();
   const maxCap = velvetActive ? CASINO.HIGH_MAX : CASINO.MAX_BET;
-  const v = limit == null || Number(limit) === 0 ? null : Math.floor(Number(limit));
+  const v = parseOptionalLimit(limit);
   if (v != null && !(v >= CASINO.POKER_MIN && v <= maxCap))
     throw new GameError('limit', `Poker limits run ${usd(CASINO.POKER_MIN)}–${usd(maxCap)} (0 clears).`);
   ch.poker_limit = v;

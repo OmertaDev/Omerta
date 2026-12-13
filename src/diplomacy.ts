@@ -155,7 +155,7 @@ export async function acceptPact(ch: CharacterRecord, targetGangId: DomainValue,
   if (active(r)) throw new GameError('already', 'The treaty already stands.');
   const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
   await client.query('UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2', [id1, id2, until]);
-  bus.emit('streets', { type: 'pact_signed', a: h.owned.gangName, b: targetGangId });
+  bus.emit('streets', { type: 'pact_signed', a: us.name, b: them.name });
   return { ok: true, until, with: them?.name || null };
 }
 

@@ -70,7 +70,7 @@ export async function streakBoard(ch: CharacterRecord, client: PoolClientLike) {
   return {
     streak: run,
     claimedToday,
-    atRisk: !claimedToday && run >= 1 && lastDay === today - 1,
+    atRisk: !claimedToday && run >= 1 && (lastDay === today - 1 || (lastDay === today - 2 && freezes > 0)),
     streakFreezes: freezes,
     freezeMax: STREAK.FREEZE_MAX,
     todayReward: claimedToday ? 0 : streakReward(nextRun),

@@ -302,7 +302,7 @@
           const label = document.createElement('span'); label.className = 'noir-panel-title';
           const chevron = document.createElement('span'); chevron.className = 'noir-panel-chevron'; chevron.textContent = '+'; chevron.setAttribute('aria-hidden', 'true');
           button.append(label, chevron); root.prepend(button);
-          button.onclick = () => { const open = root.dataset.noirOpen !== 'true'; savePanel(key, open); setFold(root, open, button); };
+          button.onclick = () => { const open = root.dataset.noirOpen !== 'true'; savePanel(root.dataset.noirPanelKey || foldKey(root), open); setFold(root, open, button); };
         }
         root.classList.add('noir-foldable'); root.dataset.noirPanelKey = key;
         text(button.querySelector('.noir-panel-title'), title);

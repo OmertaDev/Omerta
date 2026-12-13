@@ -7,13 +7,13 @@ import { GameError, cleanText, ledger, bus as gameBus, withCharacter } from './g
 import {
   CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
   SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
-  effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
+  activeGearOf, bloodlineDoctrineOf, effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
   CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait, loanOwed,
 } from './rules.ts';
 import { esc } from './cards.ts';
 import { businessesOf, sweepSafeBusinesses, decayedScrutiny, upkeepOwed, rowPadCount } from './business.ts';
-import { collectTerritory } from './territory.ts';
+import { collectTerritory, activeDistrictRacketAura } from './territory.ts';
 import { repayHouseLoan } from './loans.ts';
 import { marriedPartnerAccount, activeDynastyConsigliereOf } from './dynasty.ts';
 
@@ -654,7 +654,8 @@ export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClient
 
 async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: DomainValue) {
   const sources: DomainValue[] = [];
-  const cunning = effStat(Number(ch.cunning || 0), 'cunning', owned?.assets || [], owned?.gear || []);
+  const equippedGear = Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], ch.gear_loadout, 3);
+  const cunning = effStat(Number(ch.cunning || 0), 'cunning', owned?.assets || [], equippedGear);
   if (cunning >= 25) sources.push('cunning');
   if (wireActive(ch)) sources.push('wire');
   const innerDistricts = await innerCircleDistrictsOf(db, ch);
@@ -1065,32 +1066,32 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
     const nowMs = Date.now();
     if (dutyId === 'patrol_turf') {
       const empBiz = (await client.query(
-        'SELECT id, scrutiny, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
+        'SELECT id, scrutiny, scrutiny_at, spec, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
         [empCh.id],
       )).rows;
       const capMs = nowMs + 48 * 3600_000;
       for (const b of empBiz) {
         const base = Math.max(nowMs, b.torch_shield_until ? +new Date(b.torch_shield_until) : 0);
         const shieldUntil = new Date(Math.min(capMs, base + 6 * 3600_000));
-        const nextScr = Math.max(0, Number(b.scrutiny || 0) - 15);
+        const nextScr = Math.max(0, decayedScrutiny(b, nowMs) - 15);
         await client.query(
-          'UPDATE businesses SET torch_shield_until = $2, scrutiny = $3 WHERE id = $1',
+          'UPDATE businesses SET torch_shield_until = $2, scrutiny = $3, scrutiny_at = now() WHERE id = $1',
           [b.id, shieldUntil, nextScr],
         );
       }
       employerEffect = '6h anti-arson front shield + −15 Bureau heat';
     } else if (dutyId === 'run_rounds') {
       const empBiz = (await client.query(
-        'SELECT id, scrutiny, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
+        'SELECT id, scrutiny, scrutiny_at, spec, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
         [empCh.id],
       )).rows;
       const capMs = nowMs + 24 * 3600_000;
       for (const b of empBiz) {
         const baseUp = b.upkeep_at ? +new Date(b.upkeep_at) : nowMs;
         const nextUp = new Date(Math.min(capMs, baseUp + 4 * 3600_000));
-        const nextScr = Math.max(0, Number(b.scrutiny || 0) - 20);
+        const nextScr = Math.max(0, decayedScrutiny(b, nowMs) - 20);
         await client.query(
-          'UPDATE businesses SET upkeep_at = $2, scrutiny = $3 WHERE id = $1',
+          'UPDATE businesses SET upkeep_at = $2, scrutiny = $3, scrutiny_at = now() WHERE id = $1',
           [b.id, nextUp, nextScr],
         );
       }
@@ -2291,11 +2292,47 @@ export async function sweepCapoDirectives(pool: DbPool) {
       }
 
       if (dir.auto_pad_upkeep) {
-        const bizRows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
+        const bizRows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
         const nowMs = Date.now();
+        const ownerLvl = levelOf(Number(ch.respect));
+        const discountByDist = new Map<string, number>();
+        const discountFor = async (dist: string) => {
+          if (discountByDist.has(dist)) return discountByDist.get(dist)!;
+          let mult = 1;
+          if (ch.account_id) {
+            const curWeek = weekOf();
+            const wardConc = (await client.query(
+              `SELECT 1 FROM municipal_concessions
+                WHERE holder_account=$1 AND kind='ward_boss' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+                LIMIT 1`,
+              [ch.account_id, curWeek, curWeek - 1],
+            )).rows[0];
+            if (wardConc) mult *= 0.85;
+            const ks = (await client.query(
+              `SELECT 1 FROM item_instances
+                WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+                  AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+                LIMIT 1`,
+              [ch.account_id, ch.id, `item:district_${dist}_keepsake`],
+            )).rows[0];
+            if (ks) mult *= 0.90;
+          }
+          const gangId = h?.owned?.gangId;
+          if (gangId) {
+            const aura = await activeDistrictRacketAura(client, gangId, dist);
+            mult *= aura.upkeepMult;
+          }
+          const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
+          const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
+          mult *= docUpkeepMult;
+          discountByDist.set(dist, mult);
+          return mult;
+        };
         for (const b of bizRows) {
-          const owed = upkeepOwed(b, rowPadCount(b, bizRows), nowMs);
-          if (owed <= 0) continue;
+          const rawOwed = upkeepOwed(b, rowPadCount(b, bizRows), nowMs, ownerLvl);
+          if (rawOwed <= 0) continue;
+          const discountMult = await discountFor(String(b.district || ch.loc || 'docks'));
+          const owed = discountMult !== 1 ? Math.max(1, Math.floor(rawOwed * discountMult)) : rawOwed;
           if (spentToday + owed > spendCap || Number(ch.cash) - owed < cashReserve) continue;
           ch.cash = Number(ch.cash) - owed;
           spentToday += owed;

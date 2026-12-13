@@ -257,29 +257,38 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
     try {
       await client.query('BEGIN');
       const winner = await activeDecree(client, week + 1);
-      const rows = (await client.query(
-        "SELECT p.week, p.gang_id, p.decree, p.deposit, p.proposer_account FROM commission_proposals p WHERE p.status='open' AND p.week=$1", [week])).rows;
+      const preRows = (await client.query(
+        "SELECT p.gang_id FROM commission_proposals p WHERE p.status='open' AND p.week=$1 ORDER BY p.gang_id", [week])).rows;
+      if (!preRows.length) { await client.query('COMMIT'); continue; }
       const liveGang = new Set<DomainValue>();
-      for (const gid of rows.map((r: DomainValue) => r.gang_id).sort())
+      for (const gid of [...new Set(preRows.map((r: DomainValue) => r.gang_id))].sort())
         if ((await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid])).rows[0]) liveGang.add(gid);
+      const rows = (await client.query(
+        "SELECT p.week, p.gang_id, p.decree, p.deposit, p.proposer_account FROM commission_proposals p WHERE p.status='open' AND p.week=$1 ORDER BY p.gang_id FOR UPDATE", [week])).rows;
+      if (!rows.length) { await client.query('COMMIT'); continue; }
       await client.query('SELECT 1 FROM street_tax WHERE id=1 FOR UPDATE');
+      const weekEnacted: DomainValue[] = [];
+      let weekRefunded = 0, weekForfeited = 0;
       for (const p of rows) {
         const dep = Number(p.deposit);
         const won = liveGang.has(p.gang_id) && winner && p.decree === winner.id;
         if (won) {
           await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [p.gang_id, dep]);
           await ledger(client, { currency: 'cash', amount: dep, reason: 'commission:refund', counterparty: p.gang_id });
-          if (p.proposer_account) enacted.push(p.proposer_account); // political capital, paid post-commit
-          refunded++;
+          if (p.proposer_account) weekEnacted.push(p.proposer_account); // political capital, paid post-commit
+          weekRefunded++;
         } else {
           await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [dep]);
           await ledger(client, { currency: 'cash', amount: -dep, reason: 'commission:forfeit', counterparty: p.gang_id });
-          forfeited++;
+          weekForfeited++;
         }
-        await client.query("UPDATE commission_proposals SET status=$3 WHERE week=$1 AND gang_id=$2",
+        await client.query("UPDATE commission_proposals SET status=$3 WHERE week=$1 AND gang_id=$2 AND status='open'",
           [p.week, p.gang_id, won ? 'refunded' : 'forfeited']);
       }
       await client.query('COMMIT');
+      refunded += weekRefunded;
+      forfeited += weekForfeited;
+      enacted.push(...weekEnacted);
     } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[settleProposals]', week, e?.code || e?.message || e); }
     finally { client.release(); }
   }

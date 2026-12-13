@@ -36,7 +36,16 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
           for (const cid of ids) {
             await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
           }
-          return null;
+          return new Set(ids);
+        },
+        afterAccountLock: async (client: PoolClientLike, _accountId: DomainValue, ch: CharacterRecord, prelocked: DomainValue) => {
+          const brk = (await client.query('SELECT id FROM pen_breaks WHERE id=$1 AND status=$2 FOR UPDATE', [req.params.id, 'planning'])).rows[0];
+          if (!brk) return;
+          const current = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [req.params.id])).rows.map((r: DomainValue) => String(r.character_id));
+          const lockedSet = prelocked instanceof Set ? prelocked : new Set<string>();
+          if (!lockedSet.has(String(ch.id)) || current.some((cid: string) => !lockedSet.has(cid))) {
+            throw new G.GameError('contention', 'The breakout crew shifted while lining up — try again.');
+          }
         },
       }));
     app.post('/v1/pen/shank/:targetId', { preHandler: auth }, async (req: DomainValue) => {

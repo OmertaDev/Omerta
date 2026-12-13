@@ -106,6 +106,8 @@
         cardEl.id = 'ux-city-sleeps';
         cardEl.className = 'card';
         cardEl.style.cssText = 'margin:10px 0;border-color:var(--gold);background:rgba(16,15,20,.92)';
+      }
+      if (!cardEl.isConnected || cardEl.parentElement !== host) {
         host.prepend(cardEl);
       }
       cardEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">

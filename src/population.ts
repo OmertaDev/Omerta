@@ -2,7 +2,7 @@ import type { DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts'
 // THE POPULATION — NPC residents of the city. Design: omerta-npc-population-design.md.
 import crypto from 'node:crypto';
 import { payVig } from './loans.ts';
-import { ledger, notify } from './game.ts';
+import { GameError, ledger, notify } from './game.ts';
 import { wipeFighterAtDeath } from './boxing.ts';
 import { residentEnterTournament, residentNominateFuturity } from './casino.ts';
 import { residentEnterGrandPrix } from './races.ts';
@@ -165,7 +165,7 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
   for (const id of lockIds) {
     if (id === String(charId)) {
       c = (await client.query(
-        'SELECT id, account_id, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
+        'SELECT id, account_id, name, cash, bank, ammo, cb FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [charId])).rows[0];
     } else {
       const cr = (await client.query('SELECT id, account_id, cash, alive, is_npc FROM characters WHERE id=$1 FOR UPDATE', [id])).rows[0];
       lockedChars.set(id, cr || null);
@@ -225,11 +225,10 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
         }
       }
       const posterKey = ts.poster_character ? String(ts.poster_character) : '';
-      const posterRow = posterKey
-        ? (lockedChars.has(posterKey)
-          ? lockedChars.get(posterKey)
-          : (await client.query('SELECT id, alive, is_npc FROM characters WHERE id=$1 FOR UPDATE', [ts.poster_character])).rows[0])
-        : null;
+      if (posterKey && !lockedChars.has(posterKey)) {
+        throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+      }
+      const posterRow = posterKey ? lockedChars.get(posterKey) : null;
       const rew = Math.max(0, Math.floor(Number(ts.reward || 0)));
       await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [ts.id]);
       if (posterRow && posterRow.alive && !posterRow.is_npc) {
@@ -271,9 +270,10 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     const pomr = Math.floor(Number(l.collateral_omr) || 0);
     if (pomr > 0 && l.borrower_character) {
       const bKey = String(l.borrower_character);
-      const bAcct = lockedChars.has(bKey)
-        ? lockedChars.get(bKey)
-        : (await client.query('SELECT id, account_id FROM characters WHERE id=$1 FOR UPDATE', [l.borrower_character])).rows[0];
+      if (!lockedChars.has(bKey)) {
+        throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+      }
+      const bAcct = lockedChars.get(bKey);
       if (bAcct?.account_id) {
         await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [bAcct.account_id]);
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
@@ -290,10 +290,11 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     if (l.collateral_car) await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
     if (l.lender_character && l.lender_character !== 'HOUSE') {
       const lenderKey = String(l.lender_character);
+      if (!lockedChars.has(lenderKey)) {
+        throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+      }
       const cachedLender = lockedChars.get(lenderKey);
-      const lender = lockedChars.has(lenderKey)
-        ? (cachedLender?.alive ? cachedLender : null)
-        : (await client.query('SELECT id, cash FROM characters WHERE id=$1 AND alive FOR UPDATE', [l.lender_character])).rows[0];
+      const lender = cachedLender?.alive ? cachedLender : null;
       if (lender && held > 0) {
         const owed = loanOwed(Math.floor(Number(l.principal || 0)), Number(l.rate || 0));
         const pay = Math.min(held, owed);

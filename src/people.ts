@@ -176,7 +176,7 @@ const formatPaperIncident = (row: DomainValue, nowMs: number) => {
     || (typeof p.kind === 'string' ? (businessOf(p.kind)?.name || cleanIncidentText(p.kind, 32)) : null);
   const distLabel = typeof p.district === 'string' ? districtName(p.district) : cleanIncidentText(p.districtName, 32);
   const stolen = Number(p.stolen || 0);
-  const seized = Number(p.seized || p.forfeited || 0);
+  const seized = Number(p.seized || p.forfeited || p.lost || 0);
   const fine = Number(p.fine || 0);
   const pot = Number(p.share || p.pot || p.stake || p.net || p.refunded || 0);
 
@@ -217,7 +217,9 @@ const formatPaperIncident = (row: DomainValue, nowMs: number) => {
     actionTab = 'law';
     const loss = fine > 0 ? fine : seized;
     summary = t === 'busted'
-      ? 'Pinched by the precinct'
+      ? (targetName && !loss
+        ? `Busted out of lockup by ${targetName}`
+        : `Pinched by the precinct${loss > 0 ? ` ($${Math.floor(loss).toLocaleString()} forfeited)` : ''}`)
       : `Federal docket notice${loss > 0 ? ` ($${Math.floor(loss).toLocaleString()} forfeited)` : ''}`;
   } else if (t.startsWith('heist_') || t.startsWith('convoy_')) {
     actionTab = 'scores';
@@ -287,8 +289,8 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
     .map(([what, total]: DomainValue) => ({ what, total: Math.floor(total) }));
   const spent = [...outFold].sort((a: DomainValue, b: DomainValue) => b[1] - a[1]).slice(0, 6)
     .map(([what, total]: DomainValue) => ({ what, total: Math.floor(total) }));
-  const totalIn = earned.reduce((a: DomainValue, e: DomainValue) => a + e.total, 0);
-  const totalOut = spent.reduce((a: DomainValue, e: DomainValue) => a + e.total, 0);
+  const totalIn = [...inFold.values()].reduce((a: number, v: DomainValue) => a + Math.floor(Number(v)), 0);
+  const totalOut = [...outFold.values()].reduce((a: number, v: DomainValue) => a + Math.floor(Number(v)), 0);
   const awaySeconds = Math.floor((now - since.getTime()) / 1000);
   const pendingBusinesses = Number(bizCountRow?.n || 0);
   const retainersDone = Number(retainerRow?.n || 0);

@@ -12,15 +12,22 @@
     let account = null, character = null, boards = {};
     let milestones = [], sent = new Set(), pending = false;
     const settings = () => {
+      const fromWorkspace = () => {
+        const stored = workspace?.get?.('social', {});
+        return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+      };
       try {
-        const parsed = JSON.parse(localStorage.getItem(`omerta_ux_social_${account}`) || '{}');
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-      } catch { return {}; }
+        const raw = localStorage.getItem(`omerta_ux_social_${account}`);
+        if (raw == null) return fromWorkspace();
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : fromWorkspace();
+      } catch { return fromWorkspace(); }
     };
     const saveSettings = (patch) => {
       if (!account) return;
-      workspace?.set('social', { ...settings(), ...patch });
-      try { localStorage.setItem(`omerta_ux_social_${account}`, JSON.stringify({ ...settings(), ...patch })); } catch { /* private browsing may disable storage */ }
+      const next = { ...settings(), ...patch };
+      workspace?.set('social', next);
+      try { localStorage.setItem(`omerta_ux_social_${account}`, JSON.stringify(next)); } catch { /* private browsing may disable storage */ }
     };
     const clearSocialUi = () => {
       ['ux-crew-welcome', 'ux-crew-payoff', 'ux-circle-highlights', 'ux-mentor-journeys'].forEach((id) => document.getElementById(id)?.remove());

@@ -114,6 +114,7 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     }
     const omrBought = round6(ethToSpend * price);
     if (!(omrBought > 0)) {
+      if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
       await client.query('COMMIT');
       return null;
     }
@@ -241,9 +242,9 @@ export async function chainParity() {
   cmpWei('OmertaFees.mintFee', chain.mintFeeWei, MINT_FEE_ETH);
   cmpWei('OmertaFees.respawnFee', chain.respawnFeeWei, RESPAWN_FEE_ETH);
 
-  if (chain.claimDailyCapWei !== undefined) {
-    const backendCap = String(process.env.DAILY_CAP_OMR || '0');
-    if (BigInt(chain.claimDailyCapWei) !== BigInt(backendCap))
+  if (chain.claimDailyCapWei !== undefined && chain.claimDailyCapWei !== null) {
+    const backendCap = String(process.env.DAILY_CAP_OMR || '0').trim() || '0';
+    if (!/^\d+$/.test(backendCap) || BigInt(chain.claimDailyCapWei) !== BigInt(backendCap))
       mismatches.push({ what: 'VoucherClaim.dailyCapOMR', onchain: String(chain.claimDailyCapWei), backend: backendCap });
   }
 

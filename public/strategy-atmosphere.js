@@ -43,10 +43,12 @@
         }
         library = records;
         if (!destroyed && dialog?.open) {
-          stop();
           const scene = currentScene(), source = library.get(scene.id)?.image;
           if (source) dialog.querySelector('.strategy-art-image').src = source;
-          dialog.querySelector('[data-strategy-art-status]').textContent = '';
+          if (!playing || !availableMotion(scene).some(option => option.id === atmosphere)) {
+            stop();
+            dialog.querySelector('[data-strategy-art-status]').textContent = '';
+          }
           paintAtmospheres();
         }
       }).catch(() => { libraryRequest = null; /* The original ambient clip remains available when the optional library cannot load. */ });

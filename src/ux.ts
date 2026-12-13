@@ -67,6 +67,17 @@ function parseListParam(raw: DomainValue): string[] | null {
   return [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean))].slice(0, 32);
 }
 
+function parseStrictInt(raw: DomainValue): number {
+  if (typeof raw === 'number') return Number.isSafeInteger(raw) ? raw : NaN;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^-?\d+$/.test(trimmed)) return NaN;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) ? parsed : NaN;
+  }
+  return NaN;
+}
+
 export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: ActionContext, query: DomainValue = {}) {
   const ownedAssets: string[] = Array.isArray(h?.owned?.assets) ? h.owned.assets.map(String) : [];
   const ownedGear: string[] = Array.isArray(h?.owned?.gear) ? h.owned.gear.map(String) : [];
@@ -98,7 +109,12 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
   };
 
   const conflicts: string[] = [];
-  const totalBudget = Math.max(0, Math.floor(lvl / Number(SKILLS.LVL_PER_POINT || 4)));
+  const fromLevel = Math.min(20, Math.max(0, Math.floor(lvl / Number(SKILLS.LVL_PER_POINT || 4))));
+  const prestigeBonus = Math.min(
+    Number(SKILLS.PRESTIGE_POINT_MAX || 0),
+    Math.max(0, Math.floor(Number(h?.acct?.prestige || 0) / Number(SKILLS.PRESTIGE_PER_POINT || 1))),
+  );
+  const totalBudget = fromLevel + prestigeBonus;
   let proposedCost = 0;
   for (const sid of proposedSkills) {
     const sk = skillOf(sid);
@@ -109,7 +125,7 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
       conflicts.push(`${sk.name} requires ${parent.name}.`);
     }
   }
-  if (proposedSkills.length > knownSkills.length && proposedCost > totalBudget) {
+  if (reqSkills !== null && proposedCost > totalBudget) {
     conflicts.push(`Proposed skills require ${proposedCost} skill points.`);
   }
 
@@ -428,7 +444,18 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     );
   } else if (type === 'availability') {
     const title = clampStr(body?.title || 'When can we meet?', 100);
-    const slots = Array.isArray(body?.slots) ? body.slots.filter((s: DomainValue) => Number.isFinite(Date.parse(String(s)))).slice(0, 6) : [];
+    const slots = Array.isArray(body?.slots)
+      ? body.slots
+        .map((s: DomainValue) => {
+          if (typeof s !== 'string') return null;
+          const trimmed = s.trim();
+          if (trimmed.length < 8 || /^\d+$/.test(trimmed)) return null;
+          const ms = Date.parse(trimmed);
+          return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+        })
+        .filter((s: string | null): s is string => s !== null)
+        .slice(0, 6)
+      : [];
     if (slots.length < 2) throw new GameError('bad_availability', 'Provide 2 to 6 valid time options.');
     const timezone = clampStr(body?.timezone || 'UTC', 60);
     const closesAt = new Date(Date.now() + 24 * 3600_000).toISOString();
@@ -438,16 +465,56 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, opId, subjectId, ch.account_id, ch.id, ch.name, JSON.stringify({ title, slots, timezone, closesAt })],
     );
   } else if (type === 'handoff' || type === 'debrief' || type === 'clue') {
-    const title = type === 'handoff' ? 'Crew handoff summary' : type === 'debrief' ? 'Operation debrief' : 'Shared lead reference';
+    const operations = await loadCrewOperations(client, ctx);
+    const op = opId ? operations.find((o: DomainValue) => o.id === opId) || null : null;
+    if ((type === 'debrief' || type === 'clue') && !op) {
+      throw new GameError('bad_operation', 'Choose a valid crew operation.');
+    }
+    if (opId && !op) {
+      throw new GameError('bad_operation', 'Choose a valid crew operation.');
+    }
+    let title = type === 'handoff' ? 'Crew handoff summary' : type === 'debrief' ? 'Operation debrief' : 'Shared lead reference';
     const note = clampStr(body?.note, 240);
+    const extra: Record<string, DomainValue> = {};
+    if (type === 'clue') {
+      const nodeId = typeof body?.nodeId === 'string' && body.nodeId.trim() ? body.nodeId.trim() : null;
+      if (nodeId) {
+        const matchedNode = (op?.nodes || []).find((n: DomainValue) => n.id === nodeId);
+        if (!matchedNode || matchedNode.status !== 'completed') {
+          throw new GameError('bad_clue', 'Choose a completed shared lead from this operation.');
+        }
+        title = matchedNode.title || title;
+        extra.nodeId = matchedNode.id;
+      }
+    } else if (type === 'handoff') {
+      const targetCharacterId = typeof body?.targetCharacterId === 'string' && body.targetCharacterId.trim() ? body.targetCharacterId.trim() : null;
+      if (targetCharacterId) {
+        const target = ctx.members.find((m) => m.characterId === targetCharacterId);
+        if (!target) throw new GameError('bad_target', 'Choose a current crewmate for the handoff.');
+        extra.targetCharacterId = target.characterId;
+        extra.targetName = target.name;
+        title = `Crew handoff to ${target.name}`;
+      }
+    } else if (type === 'debrief' && op?.title) {
+      title = `Operation debrief · ${op.title}`;
+    }
+    const payload = {
+      title,
+      note,
+      status: op ? op.status : 'active',
+      contributionCount: op ? Number(op.summary?.contributionCount || 0) : 0,
+      completedSteps: op && Array.isArray(op.summary?.completedSteps) ? op.summary.completedSteps : [],
+      awaitedSteps: op && Array.isArray(op.summary?.awaitedSteps) ? op.summary.awaitedSteps : [],
+      ...extra,
+    };
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9)`,
-      [crypto.randomUUID(), ctx.crew.id, opId, type, subjectId, ch.account_id, ch.id, ch.name, JSON.stringify({ title, note, status: 'active', contributionCount: 0, completedSteps: [], awaitedSteps: [] })],
+      [crypto.randomUUID(), ctx.crew.id, opId, type, subjectId, ch.account_id, ch.id, ch.name, JSON.stringify(payload)],
     );
   } else if (type === 'vote') {
     const noteId = String(body?.noteId || '');
-    const opt = Math.floor(Number(body?.option));
+    const opt = parseStrictInt(body?.option);
     const row = (await client.query(`SELECT * FROM ux_crew_planning WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [noteId, ctx.crew.id])).rows[0];
     if (!row || row.status !== 'open') throw new GameError('poll_closed', 'That planning poll is closed.');
     const data = safeJson<DomainValue>(row.data_json, {});
@@ -460,7 +527,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
   } else if (type === 'close' || type === 'remove') {
     const noteId = String(body?.noteId || '');
     const row = (await client.query(`SELECT * FROM ux_crew_planning WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [noteId, ctx.crew.id])).rows[0];
-    if (!row) throw new GameError('not_found', 'That planning entry could not be found.');
+    if (!row || row.status === 'removed') throw new GameError('not_found', 'That planning entry could not be found.');
     if (row.account_id !== ch.account_id && !ctx.crew.leader) throw new GameError('forbidden', 'Only the author or crew leader can moderate that entry.');
     await client.query(`UPDATE ux_crew_planning SET status=$2, updated_at=now() WHERE id=$1`, [row.id, type === 'close' ? 'closed' : 'removed']);
   } else {
@@ -719,7 +786,7 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
   } else if (type === 'close' || type === 'remove') {
     const entryId = String(body?.entryId || '');
     const row = (await client.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [entryId, ctx.crew.id])).rows[0];
-    if (!row) throw new GameError('not_found', 'That community record could not be found.');
+    if (!row || row.status === 'removed') throw new GameError('not_found', 'That community record could not be found.');
     if (row.account_id !== ch.account_id && !ctx.crew.leader) throw new GameError('forbidden', 'Only the author or crew leader can moderate that record.');
     await client.query(`UPDATE ux_crew_community SET status=$2, updated_at=now() WHERE id=$1`, [row.id, type === 'close' ? 'closed' : 'removed']);
   } else {
@@ -1024,19 +1091,27 @@ export async function storyCaseDetail(db: Queryable, accountId: DomainValue, ch:
 
 export async function storyOverview(db: Queryable, accountId: DomainValue, ch: CharacterRecord) {
   const instRows = (await db.query(
-    `SELECT graph_id, status FROM mystery_instances WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2`,
+    `SELECT graph_id, status FROM mystery_instances WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND status <> 'canceled'`,
     [ch.id, accountId],
   )).rows;
+  const byGraph = new Map<string, string>();
+  for (const r of instRows) {
+    const gid = String(r.graph_id);
+    const prev = byGraph.get(gid);
+    if (!prev || r.status === 'completed' || (r.status === 'active' && prev !== 'completed')) {
+      byGraph.set(gid, String(r.status || ''));
+    }
+  }
   const cases: DomainValue[] = [];
   const castMap = new Map<string, DomainValue>();
-  for (const r of instRows) {
-    const graph = resolveMysteryGraph(r.graph_id);
+  for (const gid of byGraph.keys()) {
+    const graph = resolveMysteryGraph(gid);
     if (!graph) continue;
     const detail = await storyCaseDetail(db, accountId, ch, graph.id);
     cases.push(detail);
     for (const c of detail.cast) castMap.set(c.name, c);
   }
-  const completedCount = instRows.filter((r: DomainValue) => r.status === 'completed').length;
+  const completedCount = [...byGraph.values()].filter((s) => s === 'completed').length;
   return {
     clock: { hour: new Date().getUTCHours() },
     cast: [...castMap.values()],
@@ -1078,8 +1153,16 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
     [accountId, PRACTICE_EXERCISE.id],
   )).rows.length > 0;
 
-  const distinctCases = new Set(completed.map((r: DomainValue) => String(r.graph_id))).size;
-  const districtScenes = completed
+  const uniqueCompleted: DomainValue[] = [];
+  const seenGraphs = new Set<string>();
+  for (const r of completed) {
+    const gid = String(r.graph_id);
+    if (seenGraphs.has(gid)) continue;
+    seenGraphs.add(gid);
+    uniqueCompleted.push(r);
+  }
+  const distinctCases = uniqueCompleted.length;
+  const districtScenes = uniqueCompleted
     .map((r: DomainValue) => {
       const graph = resolveMysteryGraph(r.graph_id);
       const dist = graph?.district || graph?.nodes?.[0]?.district || null;
@@ -1100,8 +1183,8 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
       title: distinctCases >= 5 ? 'Seasoned City Investigator' : distinctCases >= 1 ? 'Filed Caseworker' : 'New Street Reader',
       distinctCases,
       categories: {
-        core_cases: completed.filter((r: DomainValue) => !String(r.graph_id).startsWith('timed-case-')).length,
-        timed_dispatches: completed.filter((r: DomainValue) => String(r.graph_id).startsWith('timed-case-')).length,
+        core_cases: uniqueCompleted.filter((r: DomainValue) => !String(r.graph_id).startsWith('timed-case-')).length,
+        timed_dispatches: uniqueCompleted.filter((r: DomainValue) => String(r.graph_id).startsWith('timed-case-')).length,
       },
     },
     relationships: favors.map((f: DomainValue) => ({
@@ -1317,7 +1400,7 @@ export async function solveCommunityMystery(client: PoolClientLike, accountId: D
 }
 
 export async function rateCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue, body: DomainValue = {}) {
-  const stars = Math.floor(Number(body?.stars));
+  const stars = parseStrictInt(body?.stars);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new GameError('bad_rating', 'Choose a rating between 1 and 5 stars.');
   const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [String(id || '')])).rows[0];
   if (!row) throw new GameError('not_found', 'Published mystery not found.');

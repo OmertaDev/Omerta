@@ -455,7 +455,7 @@ function wire(){
 function commit(redrawLedger=true){
   const active=document.activeElement;
   const focusInfo=ledger.contains(active)?{si:active.dataset.si,pi:active.dataset.pi,f:active.dataset.f,tag:active.tagName,kind:active.classList[0]}:null;
-  save();draw();
+  draw();save();
   if(redrawLedger){
     renderLedger();
     if(focusInfo){
@@ -516,11 +516,12 @@ function draw(){
 
   srcNodes.forEach(sn=>{
     const g=el("g",{class:"flowlink"}); g.dataset.srcnode=sn.s.id;
-    const curVar=sn.s.currency==="eth"?"var(--eth)":sn.s.currency==="omr"?"var(--omr)":"var(--usd)";
+    const cur = ['eth', 'omr', 'usd'].includes(sn.s.currency) ? sn.s.currency : 'eth';
+    const curVar=cur==="eth"?"var(--eth)":cur==="omr"?"var(--omr)":"var(--usd)";
     g.appendChild(el("rect",{x:sn.x,y:sn.y,width:sn.w,height:sn.h,rx:5,fill:"var(--panel)",stroke:curVar,"stroke-width":2}));
     g.appendChild(el("rect",{x:sn.x,y:sn.y,width:5,height:sn.h,fill:curVar}));
     const t=el("text",{x:sn.x+14,y:sn.y+sn.h/2-3,class:"node-label"}); t.textContent=clip(sn.s.name,34); g.appendChild(t);
-    const t2=el("text",{x:sn.x+14,y:sn.y+sn.h/2+13,class:"node-sub"}); t2.textContent=sn.s.currency.toUpperCase()+" · "+sumOf(sn.s).toLocaleString()+" bps"; g.appendChild(t2);
+    const t2=el("text",{x:sn.x+14,y:sn.y+sn.h/2+13,class:"node-sub"}); t2.textContent=cur.toUpperCase()+" · "+sumOf(sn.s).toLocaleString()+" bps"; g.appendChild(t2);
     g.addEventListener("mouseenter",()=>isolate("src",sn.s.id));
     g.addEventListener("mouseleave",clearIso);
     svg.appendChild(g);
@@ -580,7 +581,7 @@ document.getElementById("exp").onclick=()=>{
   document.getElementById('io-error').textContent='';ioText.readOnly=true;
   const json=JSON.stringify({schema:"omerta.fee-structure.v1",exportedAt:new Date().toISOString(),sources:model},null,2);
   const blob=new Blob([json],{type:"application/json"}); const url=URL.createObjectURL(blob);
-  const a=document.createElement("a"); a.href=url; a.download="fee-structure.json"; a.click(); URL.revokeObjectURL(url);
+  const a=document.createElement("a"); a.href=url; a.download="fee-structure.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   document.getElementById("io-h").textContent="Exported: fee-structure.json";
   document.getElementById("io-note").textContent="Your scenario is ready to download. You can also copy the JSON below.";
   const dobtn=document.getElementById("io-do"); dobtn.textContent="Done"; dobtn.onclick=()=>dlg.close();
@@ -591,14 +592,14 @@ document.getElementById("imp").onclick=()=>{
   document.getElementById("io-h").textContent="Import a fee structure";
   document.getElementById("io-note").textContent="Paste a fee-structure.json (or the sources array) and load it.";
   ioText.value=""; const dobtn=document.getElementById("io-do"); dobtn.textContent="Load";
-  dobtn.onclick=()=>{ try{
+  dobtn.onclick=()=>{ const prev=model; try{
     const p=JSON.parse(ioText.value); const arr=Array.isArray(p)?p:p.sources;
     if(!Array.isArray(arr)) throw new Error("no sources array");
     const next=arr.map(sanitizeSource).filter(Boolean);
     if(!next.length) throw new Error("no valid sources");
     model=next;
     commit(); dlg.close();
-  }catch(e){document.getElementById('io-error').textContent='The JSON could not be loaded. Use an exported fee structure or a sources array, then try again.';ioText.focus();} };
+  }catch(e){model=prev;document.getElementById('io-error').textContent='The JSON could not be loaded. Use an exported fee structure or a sources array, then try again.';ioText.focus();} };
   dlg.showModal();
 };
 document.getElementById("io-cancel").onclick=()=>dlg.close();

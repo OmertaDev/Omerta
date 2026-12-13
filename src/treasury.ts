@@ -7,6 +7,7 @@ import { recordCommunityRevenue } from './community.ts';
 import { BONDS, PORTFOLIO, SELL_TAX, TREASURY, COMMUNITY, jailed, safeHoused } from './rules.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
+const floor6 = (n: DomainValue) => Math.floor(n * 1e6) / 1e6;
 
 // ── THE PRICE (the only oracle on the path) ──
 async function ethPrice(db: Queryable) {
@@ -55,13 +56,14 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
   if (!tk) throw new GameError('ticker', 'A fill needs a ticker.');
   const u = Number(units);
   const eth = Number(ethSpent);
-  if (!(Number.isFinite(u) && u > 0)) throw new GameError('amount', 'units must be > 0');
-  if (!(Number.isFinite(eth) && eth > 0)) throw new GameError('amount', 'ethSpent must be > 0');
+  if (!(Number.isFinite(u) && u > 0 && round6(u) > 0)) throw new GameError('amount', 'units must be > 0');
+  if (!(Number.isFinite(eth) && eth > 0 && round6(eth) > 0)) throw new GameError('amount', 'ethSpent must be > 0');
+  const rate = round6(eth / u);
+  if (!(Number.isFinite(rate) && rate > 0)) throw new GameError('price_sanity', 'price per unit must be > 0');
   const real = !!txHash;
   // ── WALL 3 LIVES HERE TOO, for the reason wall 5 does (2026-08-12) ─────────────────────────────
   {
     const jump = Number(process.env.STOCK_MAX_PRICE_JUMP) || 10;
-    const rate = round6(eth / u);
     const ref0 = Number((await pool.query(
       'SELECT price_eth_per_unit p FROM stock_buys WHERE ticker=$1 AND real ORDER BY created_at DESC LIMIT 1',
       [tk])).rows[0]?.p || 0);
@@ -92,7 +94,7 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
     }
     await client.query(
       'INSERT INTO stock_buys (ref, ticker, units, eth_spent, price_eth_per_unit, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-      [key, tk, bookedUnits, bookedEth, round6(eth / u), txHash, real]);
+      [key, tk, bookedUnits, bookedEth, rate, txHash, real]);
     await client.query('COMMIT');
     return { recorded: true, ticker: tk, units: bookedUnits, ethSpent: bookedEth, real };
   } catch (e: DomainValue) {
@@ -105,16 +107,20 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
 const KEEPER_LOCK_CLASS = 0x53544b01;  // 'STK'+1 — the SPEND side; allocateStock's 0x53544b00 is the OWED side
 export async function runStockBuyback(pool: DbPool, opts: DomainValue = {}) {
   let lockConn: DomainValue = null;
-  if (process.env.DATABASE_URL) {
-    lockConn = await pool.connect();
-    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [KEEPER_LOCK_CLASS, 0])).rows[0].ok;
-    if (!got) { lockConn.release(); return { bought: false, reason: 'locked' }; }
-  }
+  let locked = false;
   try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [KEEPER_LOCK_CLASS, 0])).rows[0].ok;
+      if (!got) return { bought: false, reason: 'locked' };
+      locked = true;
+    }
     return await runStockBuybackInner(pool, opts);
   } finally {
     if (lockConn) {
-      await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [KEEPER_LOCK_CLASS, 0]).catch(() => {});
+      if (locked) {
+        await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [KEEPER_LOCK_CLASS, 0]).catch(() => {});
+      }
       lockConn.release();
     }
   }
@@ -203,9 +209,9 @@ export async function recordSellTax(pool: DbPool, { ref, omrTaxed, priceOmrPerEt
         'No prior real print to check this price against. Seed the first episode deliberately with bootstrap:true.');
   }
   const grossEth = round6(omr / price);
-  const devEth = real ? round6(grossEth * SELL_TAX.DEV_BPS / SELL_TAX.BPS) : 0;
-  const rwaEth = real ? round6(grossEth * SELL_TAX.RWA_BPS / SELL_TAX.BPS) : 0;
-  const communityEth = real ? round6(grossEth * COMMUNITY.TAX_BPS() / SELL_TAX.BPS) : 0;
+  const devEth = real ? floor6(grossEth * SELL_TAX.DEV_BPS / SELL_TAX.BPS) : 0;
+  const rwaEth = real ? floor6(grossEth * SELL_TAX.RWA_BPS / SELL_TAX.BPS) : 0;
+  const communityEth = real ? floor6(grossEth * COMMUNITY.TAX_BPS() / SELL_TAX.BPS) : 0;
   const lpEth = real ? round6(grossEth - devEth - rwaEth - communityEth) : 0;
   const client = await pool.connect();
   try {
@@ -237,7 +243,7 @@ export async function recordHarvestFee(pool: DbPool, { ref, asset, amount, payer
   const sym = String(asset || '').trim().toUpperCase();
   if (!sym) throw new GameError('asset', 'A harvest fee needs the asset it was taken in.');
   const amt = Number(amount);
-  if (!(Number.isFinite(amt) && amt > 0)) throw new GameError('amount', 'amount must be > 0');
+  if (!(Number.isFinite(amt) && amt > 0 && round6(amt) > 0)) throw new GameError('amount', 'amount must be > 0');
   const real = !!txHash;
   const client = await pool.connect();
   try {

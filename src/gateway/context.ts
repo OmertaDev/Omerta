@@ -881,7 +881,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'business_upkeep') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'business_upkeep takes no extra parameters.');
           const bizRows = (await pool.query('SELECT * FROM businesses WHERE character_id=$1', [ch.id])).rows;
-          const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row) || 0))), 0);
+          const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, bizRows)) || 0))), 0);
           return { available: bizRows.length > 0, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length, totalUpkeep };
         }
         if (args.action === 'syndicate_rounds') {
@@ -939,8 +939,16 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'business_buy') {
           if (!args.businessKind || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessKind for business_buy.');
           const existing = (await pool.query('SELECT 1 FROM businesses WHERE character_id=$1 AND kind=$2', [ch.id, args.businessKind])).rows[0];
+          const bizDef = businessOf(args.businessKind);
           const cost = Number(businessTierOf(args.businessKind, 1)?.cost || 0);
-          return { available: !existing && cost > 0 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'business_buy', businessKind: args.businessKind, cost };
+          return {
+            available: !existing && Boolean(bizDef) && levelOf(Number(ch.respect)) >= Number(bizDef?.lvl || 1) && cost > 0 && Number(ch.cash) >= cost,
+            action: name,
+            characterId: ch.id,
+            kind: 'business_buy',
+            businessKind: args.businessKind,
+            cost,
+          };
         }
         if (args.action === 'business_upgrade') {
           if (!args.businessId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessId for business_upgrade.');
@@ -954,8 +962,22 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'heist_plan') {
           if (!args.jobId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide jobId for heist_plan.');
+          const job = heistJobOf(args.jobId);
+          const heistCool = !ch?.heist_at ? 0
+            : ch.crew_heist_at ? coolLeft(ch.crew_heist_at)
+            : ch.solo_heist_at ? 0
+            : coolLeft(ch.heist_at);
+          const pulled = Number(acct?.heists_pulled || 0);
           const active = (await pool.query("SELECT 1 FROM crew_heist_members m JOIN crew_heists h ON h.id=m.heist_id WHERE m.character_id=$1 AND h.status='planning'", [ch.id])).rows[0];
-          return { available: !active, action: name, characterId: ch.id, kind: 'heist_plan', jobId: args.jobId, role: args.role || 'wheelman' };
+          const available = Boolean(job)
+            && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
+            && heistCool <= 0
+            && levelOf(Number(ch.respect)) >= job.lvl
+            && (!job.minPulled || pulled >= job.minPulled)
+            && !active
+            && Number(ch.cash) >= Number(job.stake || 0)
+            && (!args.role || job.roles.includes(args.role));
+          return { available, action: name, characterId: ch.id, kind: 'heist_plan', jobId: args.jobId, role: args.role || 'wheelman' };
         }
         if (args.action === 'heist_join') {
           if (!args.heistId || !args.role || args.amount || args.loanId) fail('gateway_bad_input', 'Provide heistId and role for heist_join.');
@@ -1055,9 +1077,9 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           )).rows[0];
           if (!esc) fail();
           const inFlight = !esc.arrives_at || new Date(esc.arrives_at).getTime() > Date.now();
-          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)
+          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
             && esc.status === 'transit' && inFlight && !esc.escort_id && Number(esc.escort_reward) > 0
-            && esc.shipper_id !== ch.id && ch.loc === esc.origin && Number(ch.energy) >= 10;
+            && esc.shipper_id !== ch.id && (ch.loc === esc.origin || ch.loc === esc.destination) && Number(ch.energy) >= 10;
           return { available, action: name, characterId: ch.id, kind: 'convoy_escort', convoyId: esc.convoy_id, from: esc.origin, to: esc.destination, reward: Number(esc.escort_reward) };
         }
         if (args.action === 'city_intel') {

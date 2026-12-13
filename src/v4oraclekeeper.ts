@@ -594,12 +594,13 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
       } catch (error: DomainValue) {
         const next = await readV4OracleSnapshot(config, clients.publicClient).catch(() => null);
         const superseded = next && journalBaseline(next) !== journalBaseline(snapshot);
+        const errMsg = errorMessage(error);
         await markJournal(pool, claimed, { status: superseded ? 'superseded' : 'failed',
-          last_error: superseded ? null : errorMessage(error) });
+          last_error: superseded ? null : errMsg });
+        const journal = superseded ? null : { ...claimed, status: 'failed', last_error: errMsg };
         return { action: superseded ? 'superseded' : 'failed', health: next
-          ? classifyV4OracleHealth({ ...next, keeperConfigured: true })
-          : classifyV4OracleHealth({ ...snapshot, keeperConfigured: true,
-            journal: { ...claimed, status: 'failed', last_error: errorMessage(error) } }) };
+          ? classifyV4OracleHealth({ ...next, keeperConfigured: true, ...(journal ? { journal } : {}) })
+          : classifyV4OracleHealth({ ...snapshot, keeperConfigured: true, journal }) };
       }
 
       const data = encodeFunctionData({ abi: ORACLE_ABI, functionName: 'update' });

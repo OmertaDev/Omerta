@@ -56,6 +56,7 @@ const sig: DomainValue = {
 };
 
 export function validateLiquidityManifest(raw: DomainValue) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw problem('unknown_manifest_field');
   // Clone first: callers cannot mutate approved policy after validation.
   const m = JSON.parse(JSON.stringify(raw));
   exactKeys(m, ['schemaVersion', 'chainId', 'governanceSafe', 'keeper', 'poolId', 'contracts', 'gas', 'jobs', 'genesis', 'indexing', 'bondDailyIssuance']);

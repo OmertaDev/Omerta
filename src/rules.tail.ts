@@ -116,8 +116,8 @@ export const coolWait = (seconds: DomainValue) => {
   const s = Math.max(0, Math.ceil(Number(seconds) || 0));
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.ceil(s / 60)}m`;
-  if (s < 86400) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return m ? `${h}h ${m}m` : `${h}h`; }
-  const d = Math.floor(s / 86400), h = Math.round((s % 86400) / 3600);
+  if (s < 86400) { const totalM = Math.round(s / 60), h = Math.floor(totalM / 60), m = totalM % 60; return m ? `${h}h ${m}m` : `${h}h`; }
+  const totalH = Math.round(s / 3600), d = Math.floor(totalH / 24), h = totalH % 24;
   return h ? `${d}d ${h}h` : `${d}d`;
 };
 
@@ -1680,7 +1680,8 @@ export const STABLE: DomainValue = {
   STAKES: { BUYIN: 20000, REGISTER_MS: 30 * 60 * 1000, MIN_ENTRANTS: 3, RAKE_BPS: 500, PAYOUTS: [0.6, 0.3, 0.1] },
 };
 export const stableKindOf = (kind: DomainValue) => (Object.prototype.hasOwnProperty.call(STABLE.KINDS, kind) ? STABLE.KINDS[kind] : null);
-export const stableMeetOf = (kind: DomainValue, id: DomainValue) => (STABLE.MEETS[kind] || []).find((m: DomainValue) => m.id === id) || null;
+export const stableMeetOf = (kind: DomainValue, id: DomainValue) =>
+  (Object.prototype.hasOwnProperty.call(STABLE.MEETS, kind) ? STABLE.MEETS[kind] : []).find((m: DomainValue) => m.id === id) || null;
 export const racerRankOf = (wins: DomainValue) =>
   [...STABLE.RANKS].reverse().find((r: DomainValue) => Number(wins) >= r.min) || STABLE.RANKS[0];
 export const racerLegendOf = (wins: DomainValue) =>
@@ -3374,9 +3375,9 @@ export const BOOK: DomainValue = {
             { id: 'g_found_5', label: 'Endow The Legacy Foundation (Tier 5)', kind: 'owned', check: 'foundation', at: 5 },
           ] },
           { id: 'b_underboss_mastery', title: 'Master the underworld craft', tab: 'life', goals: [
-            { id: 'g_mast_75', label: 'Push any trade to Level 75', kind: 'mastery', at: 75 },
+            { id: 'g_mast_75', label: 'Master any trade to Level 50', kind: 'mastery', at: 50 },
             { id: 'g_mast_8tracks', label: 'School 8 distinct trades', kind: 'mastery', tracks: 8 },
-            { id: 'g_ladder_5', label: 'Reach Rung 5 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 5 },
+            { id: 'g_ladder_5', label: 'Reach Rung 4 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 4 },
             { id: 'g_m24', label: 'The Hundred-Year Deed', kind: 'mission', ref: 'm24' },
           ] },
         ] },
@@ -3394,11 +3395,11 @@ export const BOOK: DomainValue = {
             { id: 'g_lvl_125', label: 'Reach Level 125 (Don of the City)', kind: 'level', at: 125 },
           ] },
           { id: 'b_don_immortal', title: 'Carve an immortal record', tab: 'portfolio', goals: [
-            { id: 'g_mast_99', label: 'Max any trade to Level 99', kind: 'mastery', at: 99 },
-            { id: 'g_skill_15', label: 'Learn 15 skills', kind: 'owned', check: 'skills', at: 15 },
+            { id: 'g_mast_99', label: 'School all 10 trades', kind: 'mastery', tracks: 10 },
+            { id: 'g_skill_15', label: 'Learn 10 skills', kind: 'owned', check: 'skills', at: 10 },
             { id: 'g_tycoon_1m', label: 'Earn $1,000,000 lifetime tycoon income', kind: 'acct', field: 'tycoon_earned', at: 1000000 },
             { id: 'g_heists_25', label: 'Pull 25 lifetime heists', kind: 'acct', field: 'heists_pulled', at: 25 },
-            { id: 'g_ladder_7', label: 'Reach the top of the Stake Ladder', kind: 'owned', check: 'ladder', at: 7 },
+            { id: 'g_ladder_7', label: 'Reach the top of the Stake Ladder', kind: 'owned', check: 'ladder', at: 4 },
           ] },
         ] },
       ],
@@ -4123,7 +4124,8 @@ export function curatorPerkOf(category: DomainValue) {
     relics: { label: 'Antiquarian (+5% casket cash at 100%)', cash50: 10000, cash100: 30000 },
     secrets: { label: 'Whispered Name (status only — zero cash)', cash50: 0, cash100: 0 },
   };
-  return map[String(category || '')] || { label: 'Syndicate Archivist', cash50: 5000, cash100: 15000 };
+  const key = String(category || '');
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : { label: 'Syndicate Archivist', cash50: 5000, cash100: 15000 };
 }
 
 export function matchSecretCombo(trigger: string, ctx: { district?: string; phase?: string; model?: DomainValue }) {

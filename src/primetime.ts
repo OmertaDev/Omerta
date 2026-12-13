@@ -21,7 +21,7 @@ export function statusNow(now = Date.now()) {
   return {
     pt: w.pt, start: w.start, end: w.end, live,
     secondsToStart: live ? 0 : Math.max(0, Math.round((w.start - now) / 1000)),
-    secondsToEnd: live ? Math.max(60, Math.round((w.end - now) / 1000)) : 0,
+    secondsToEnd: live ? (testLive ? Math.max(60, Math.round((w.end - now) / 1000)) : Math.max(0, Math.round((w.end - now) / 1000))) : 0,
   };
 }
 
@@ -88,7 +88,7 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
   const s = statusNow();
   const day = s.pt.day;
   const forecast = Array.from({ length: PRIME_TIME.FORECAST_DAYS }, (_: DomainValue, i: DomainValue) => {
-    const w = windowOf(dayOf() + i);
+    const w = windowOf(day + i);
     return { day: w.pt.day, mechanic: w.pt.mechanic, mode: w.pt.mode, hour: w.pt.hour, startMs: w.start };
   });
   const happy = s.pt.mechanic === 'happyhour';

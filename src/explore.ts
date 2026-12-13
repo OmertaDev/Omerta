@@ -282,9 +282,11 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     case 'empire': {
       const used = (ctx.owned.rackets || []).length;
       const slots = opSlotsOf(ctx.level, !!ctx.owned.deedSeat);
-      const open = used < slots && RACKETS.filter((racket: DomainValue) => racket.lvl <= ctx.level
+      if (used >= slots) return stop('status');
+      const open = RACKETS.filter((racket: DomainValue) => racket.lvl <= ctx.level
         && !(ctx.owned.rackets || []).includes(racket.id)).sort((a: DomainValue, b: DomainValue) => a.cost - b.cost)[0];
-      return open && cash >= num(open.cost) ? op(`racket:buy:${open.id}`) : stop('resource');
+      if (!open) return stop('status');
+      return gate(cash >= num(open.cost), `racket:buy:${open.id}`);
     }
     case 'convoy': {
       const board = ctx.live.convoyBoard || {};
@@ -357,8 +359,8 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     case 'speakeasy': return !isMade(ctx.acct) || jailed(ctx.ch) ? stop('status')
       : !ctx.live.freeSpeakeasyDistricts.length ? stop('status')
         : gate(cash >= SPEAKEASY.OPEN_COST, 'speakeasy:open');
-    case 'boxing': return jailed(ctx.ch) ? stop('status')
-      : gate((ctx.owned.fighters || []).length < BOXING.STABLE_MAX && cash >= BOXING.RECRUIT_COST, 'boxing:recruit');
+    case 'boxing': return jailed(ctx.ch) || (ctx.owned.fighters || []).length >= BOXING.STABLE_MAX ? stop('status')
+      : gate(cash >= BOXING.RECRUIT_COST, 'boxing:recruit');
     case 'car': {
       if (jailed(ctx.ch) || hospitalized(ctx.ch) || nowActive(ctx.ch.race_at)) return stop('status');
       const tier = RACES.TIERS.filter((race: DomainValue) => race.minLvl <= ctx.level).sort((a: DomainValue, b: DomainValue) => a.fee - b.fee)[0];
@@ -410,10 +412,10 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       if ((board.held || []).some((secret: DomainValue) => secret.exposable !== false)) return op('secret:expose');
       const payable = (board.onMe || []).find((secret: DomainValue) => cash >= num(secret.demand));
       if (payable) return op(`secret:pay:${payable.id}`);
+      if ((board.held || []).length >= num(board.maxHeld ?? SECRETS.MAX_HELD)) return stop('status');
       const cost = intelCost(num(board.digOmr || SECRETS.DIG_OMR), num(ctx.acct.intel_ops));
       const digTarget = socialRows(ctx).find((row: DomainValue) => !row.secretHeld && !row.secretCooling);
-      return gate((board.held || []).length < num(board.maxHeld ?? SECRETS.MAX_HELD)
-        && !!digTarget && omr >= cost, `secret:dig:${targetId(digTarget)}`, digTarget ? 'resource' : 'social');
+      return gate(!!digTarget && omr >= cost, `secret:dig:${targetId(digTarget)}`, digTarget ? 'resource' : 'social');
     }
     case 'skills': {
       const board = skillsBoard(ctx.ch, { acct: ctx.acct, owned: ctx.owned });

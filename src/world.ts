@@ -258,7 +258,7 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
       ? (sameHolder ? Math.max(Number(prevGarrison || 0), WORLD.FRONTIER.ROUT_GARRISON) : WORLD.FRONTIER.ROUT_GARRISON)
       : 0;
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=CASE WHEN held_by_gang=$5 THEN COALESCE(held_since,$6) ELSE $6 END, garrison=$7, tribute_at=CASE WHEN held_by_gang=$5 THEN COALESCE(tribute_at,$8) ELSE $8 END WHERE npc_id=$1',
-      [fixture.id, after, now, newEnraged, heldGang, now, garrison, heldGang ? now : null]);
+      [fixture.id, after, now, newEnraged, heldGang, heldGang ? now : null, garrison, heldGang ? now : null]);
     if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
   } else {
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
@@ -395,7 +395,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
   if (members.length < WORLD.COOP_MIN) throw new GameError('crew_short', `A raid on ${fixture.name} needs at least ${WORLD.COOP_MIN} — you have ${members.length}.`);
   const crewRows = [ch, ...Object.values(others)];
   for (const m of crewRows) {
-    if (jailed(m) || hospitalized(m) || safeHoused(m) || (m.id !== ch.id && cooling(m)))
+    if (jailed(m) || hospitalized(m) || safeHoused(m) || (!hiredIds.has(m.id) && m.id !== ch.id && cooling(m)))
       throw new GameError('crew_not_ready', 'The whole crew shows up clean, healthy, rested, and OUT of hiding — or nobody goes.');
     if (levelOf(Number(m.respect)) < fixture.minLvl) throw new GameError('crew_not_ready', `Every raider needs level ${fixture.minLvl} for ${fixture.name}.`);
     if (!hiredIds.has(m.id) && (Number(m.energy) < WORLD.RAID_ENERGY || Number(m.ammo) < WORLD.RAID_AMMO))
@@ -492,7 +492,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
       ? (sameHolder ? Math.max(Number(prevGarrison || 0), WORLD.FRONTIER.ROUT_GARRISON) : WORLD.FRONTIER.ROUT_GARRISON)
       : 0;
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=CASE WHEN held_by_gang=$5 THEN COALESCE(held_since,$6) ELSE $6 END, garrison=$7, tribute_at=CASE WHEN held_by_gang=$5 THEN COALESCE(tribute_at,$8) ELSE $8 END WHERE npc_id=$1',
-      [fixture.id, after, now, newEnraged, heldGang, now, garrison, heldGang ? now : null]);
+      [fixture.id, after, now, newEnraged, heldGang, heldGang ? now : null, garrison, heldGang ? now : null]);
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name, crew: crewRows.length });
     if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
   } else {
@@ -520,7 +520,7 @@ export async function sweepStaleRaids(pool: DbPool) {
         swept++;
       }
       await client.query('COMMIT');
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepStaleRaids]', id, e?.code || e?.message || e); } finally { client.release(); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepStaleRaids]', id, e?.code || e?.message || e); } finally { client.release(); }
   }
   return { swept };
 }
@@ -535,6 +535,7 @@ export async function collectFrontier(ch: CharacterRecord, client: PoolClientLik
   if (safeHoused(ch)) throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
   const now = new Date();
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
   const held = (await client.query('SELECT npc_id, tribute_at FROM world_npcs WHERE held_by_gang=$1 FOR UPDATE', [h.owned.gangId])).rows;
   let total = 0; const collected: DomainValue[] = [];
   for (const r of held) {
@@ -561,6 +562,7 @@ export async function invadeOutpost(ch: CharacterRecord, npcId: DomainValue, cli
   if (!fixture) throw new GameError('bad_npc', 'No outfit by that name.');
   if (levelOf(Number(ch.respect)) < fixture.minLvl) throw new GameError('level', `Holding ${fixture.name}'s turf takes level ${fixture.minLvl}.`);
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
   const row = (await client.query('SELECT held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [npcId])).rows[0];
   if (!row || !row.held_by_gang) throw new GameError('unheld', `Nobody holds ${fixture.name} — rout it to take the turf.`);
   if (row.held_by_gang === h.owned.gangId) throw new GameError('held', 'Your family already holds that outpost.');
@@ -584,6 +586,7 @@ export async function reinforceOutpost(ch: CharacterRecord, npcId: DomainValue, 
   const amt = Math.floor(Number(amount));
   if (!(Number.isFinite(amt) && amt >= WORLD.UPRISING.REINFORCE_MIN)) throw new GameError('amount', `Reinforcing the garrison takes at least ${usd(WORLD.UPRISING.REINFORCE_MIN)}.`);
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
   const row = (await client.query('SELECT held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [npcId])).rows[0];
   if (!row || row.held_by_gang !== h.owned.gangId) throw new GameError('not_held', "Your family doesn't hold that outpost.");
   if (Number(g.treasury) < amt) throw new GameError('treasury', `That's more than the treasury holds.`);
@@ -648,7 +651,7 @@ export async function sweepUprisings(pool: DbPool) {
   for (const u of due) {
     const client = await pool.connect();
     try { await client.query('BEGIN'); await resolveUprising(client, Number(u.day), u.npc_id); await client.query('COMMIT'); resolved++; }
-    catch (e: DomainValue) { await client.query('ROLLBACK'); console.error(`uprising sweep failed (day ${u.day}, ${u.npc_id}):`, e?.message || e); } // transient → next tick retries; a persistent failure is logged (the sweepAuctions poison-row precedent)
+    catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error(`uprising sweep failed (day ${u.day}, ${u.npc_id}):`, e?.message || e); } // transient → next tick retries; a persistent failure is logged (the sweepAuctions poison-row precedent)
     finally { client.release(); }
   }
   return { resolved, active: up ? up.id : null };

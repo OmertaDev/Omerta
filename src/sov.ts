@@ -41,8 +41,11 @@ export async function razeSov(client: PoolClientLike, districtId: DomainValue) {
   return r.rowCount > 0;
 }
 export async function dissolveSov(client: PoolClientLike, gangId: DomainValue) {
+  await client.query(
+    'DELETE FROM sov_siege_cooldowns WHERE district_id IN (SELECT district_id FROM sov_structures WHERE gang_id=$1) OR gang_id=$1',
+    [gangId],
+  );
   await client.query('DELETE FROM sov_structures WHERE gang_id=$1', [gangId]);
-  await client.query('DELETE FROM sov_siege_cooldowns WHERE gang_id=$1', [gangId]);
 }
 
 export async function buildSov(ch: CharacterRecord, districtId: DomainValue, windowHour: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -54,6 +57,7 @@ export async function buildSov(ch: CharacterRecord, districtId: DomainValue, win
   const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   if (d?.holder_gang !== h.owned.gangId) throw new GameError('not_yours', 'You can only build on turf your family holds.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
   const existing = (await client.query('SELECT 1 FROM sov_structures WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'A stronghold already stands there.');
   const cost = SOV.TIERS[0].cost;
@@ -70,6 +74,7 @@ export async function buildSov(ch: CharacterRecord, districtId: DomainValue, win
 export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || !canCommand(h)) throw new GameError('rank', 'Only the boss or underboss raises walls.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!s || s.gang_id !== h.owned.gangId) throw new GameError('not_yours', 'No stronghold of yours there.');
   if (crumbling(s)) throw new GameError('crumbling', 'The walls are crumbling — settle the upkeep first.');
@@ -79,6 +84,10 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
   const mult = await overextMult(client, g.id);
   const oldUpkeep = upkeepOwed(s, mult);
   const oldIncome = incomeOwed(s);
+  if (oldIncome > 0) {
+    if (safeHoused(ch)) throw new GameError('safe', "You can't run the family's books from a safehouse.");
+    if (witproActive(ch)) throw new GameError('witpro', "You can't run the family's books from witness protection.");
+  }
   const treasuryAfterSettle = Number(g.treasury) + oldIncome - oldUpkeep;
   if (treasuryAfterSettle < cost) {
     throw new GameError('treasury', `${art(SOV.TIERS[tier].name, 'A')} takes ${usd(cost)} from the treasury (after settling ${usd(oldUpkeep)} upkeep).`);
@@ -96,6 +105,7 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
 export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || !canCommand(h)) throw new GameError('rank', 'Only the boss or underboss settles the pad.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
   const rows = (await client.query('SELECT * FROM sov_structures WHERE gang_id=$1 ORDER BY district_id FOR UPDATE', [g.id])).rows;
   if (!rows.length) throw new GameError('nothing', 'No walls to keep.');
   const mult = await overextMult(client, g.id);
@@ -119,6 +129,7 @@ export async function collectSov(ch: CharacterRecord, client: PoolClientLike, h:
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the family's books from a safehouse."); // D2
   if (witproActive(ch)) throw new GameError('witpro', "You can't run the family's books from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
   const rows = (await client.query('SELECT * FROM sov_structures WHERE gang_id=$1 ORDER BY district_id FOR UPDATE', [g.id])).rows;
   if (!rows.length) throw new GameError('nothing', 'No strongholds to draw tribute from.');
   let total = 0; const banked: DomainValue[] = [];
@@ -146,6 +157,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   if (witproActive(ch)) throw new GameError('witpro', "You can't run a siege from witness protection.");
   if (ch.loc !== districtId) throw new GameError('district', 'You lead a siege from their block, not from a barstool.', { district: districtId });
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!s) throw new GameError('no_structure', 'Nothing stands there to tear down.');
   if (s.gang_id === h.owned.gangId) throw new GameError('own', 'Those are YOUR walls.');

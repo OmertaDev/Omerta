@@ -56,6 +56,11 @@ export async function prepareGenesisAuctionOperations(options) {
   catch { fail('state_unavailable', 'The operation snapshot could not be rechecked; no calls are released.'); }
   if (!same(final?.hash, state.snapshot.blockHash) || Number(chain) !== 4663)
     fail('state_unavailable', 'The operation snapshot changed; no calls are released.');
+  const maxAge = manifest.maxSnapshotAgeSeconds ?? 120;
+  const nowMs = options.nowMs ?? Date.now();
+  const age = nowMs / 1000 - Number(state.snapshot.timestamp);
+  if (!Number.isFinite(age) || age < -30 || age > maxAge)
+    fail('state_unavailable', 'The operation snapshot is stale; no calls are released.');
   return { sourceOnly: true, execution: 'unsigned-human-operator', phase, snapshot: state.snapshot,
     policy: state.policy, auction: state.auction, migration: state.migration, ethSurplus,
     gates, transactions, nextInvocationRequired: transactions.length > 0 };

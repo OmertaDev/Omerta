@@ -93,7 +93,7 @@ export async function releaseExpiredBondQuotes(pool: DbPool, {
     }
     await client.query('COMMIT');
   } catch (error: DomainValue) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally { client.release(); }
   return { examined: candidates.length, released, held: candidates.length - released };

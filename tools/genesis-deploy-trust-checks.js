@@ -12,10 +12,13 @@ export function compilerSourceSha256(rawBytes, compilerInputKeccak256) {
 
 export function firstDifference(actual, expected, path = '$') {
   if (Object.is(actual, expected)) return null;
-  if (actual === null || expected === null || typeof actual !== 'object' || typeof expected !== 'object')
+  if (actual === null || expected === null || typeof actual !== 'object' || typeof expected !== 'object'
+    || Array.isArray(actual) !== Array.isArray(expected))
     return { path, actual, expected };
   const keys = [...new Set([...Object.keys(actual), ...Object.keys(expected)])].sort();
   for (const key of keys) {
+    if (Object.hasOwn(actual, key) !== Object.hasOwn(expected, key))
+      return { path: `${path}.${key}`, actual: actual[key], expected: expected[key] };
     const diff = firstDifference(actual[key], expected[key], `${path}.${key}`);
     if (diff) return diff;
   }

@@ -24,6 +24,8 @@ import {
 } from './v4oraclekeeper.ts';
 
 const uid = () => crypto.randomUUID();
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+const isNonZeroAddress = (a: DomainValue) => Boolean(a && isAddress(a) && getAddress(a) !== ZERO_ADDRESS);
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
 const rawRpcTimeout = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
 const CHAIN_HTTP_TIMEOUT_MS = Number.isFinite(rawRpcTimeout) && rawRpcTimeout > 0 ? rawRpcTimeout : 15_000;
@@ -302,7 +304,7 @@ export async function requestWithdraw(pool: DbPool, accountId: DomainValue, amou
     if (!acct) throw new GameError('no_account', 'No such account.');
     if (!acct.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before withdrawing OMR.');
     const to = toAddress || acct.wallet_address;
-    if (!to || !isAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
     if (Number(acct.omr) < amt) throw new GameError('omr', 'Not that much $OMR.');
 
     // the flat exit toll + THE EARLY-EXIT SURCHARGE (anti-dump): $OMR younger than the fresh
@@ -402,7 +404,7 @@ export async function requestGearWithdraw(pool: DbPool, accountId: DomainValue, 
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct?.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before extracting gear.');
     const to = toAddress || acct?.wallet_address;
-    if (!to || !isAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
     const g = (await client.query('SELECT * FROM account_gear WHERE account_id=$1 AND gear_id=$2 FOR UPDATE', [accountId, gearId])).rows[0];
     if (!g) throw new GameError('no_gear', "You don't own that gear.");
     if (g.minted_onchain) throw new GameError('already', 'That gear is already on-chain.');
@@ -443,7 +445,7 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct?.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before extracting property.');
     const to = toAddress || acct?.wallet_address;
-    if (!to || !isAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
     // Two flat queries rather than a locking JOIN: `FOR UPDATE OF` is not parseable by pg-mem (the
     // /v1/gangs precedent), and the lock we need is on the ITEM row anyway. Order is
     // account_persistent (held above) -> the leaf item row, so nothing new enters the lock graph.
@@ -1217,7 +1219,7 @@ export async function requestDeedWithdraw(pool: DbPool, accountId: DomainValue, 
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct?.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before extracting a Street Deed.');
     const to = toAddress || acct?.wallet_address;
-    if (!to || !isAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
     const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!deed) throw new GameError('no_deed', "You don't hold a street to take on-chain.");
     if (deed.onchain_token_id) throw new GameError('already', "It's already on-chain (or an extraction is pending).");

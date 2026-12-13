@@ -48,8 +48,8 @@ export async function setDigestPrefs(pool: DbPool, accountId: DomainValue, { ema
   if (addr !== undefined && addr !== '' && !EMAIL_RE.test(addr)) throw new GameError('bad_email', "That doesn't look like an email address.");
   const cur = (await pool.query(
     'SELECT email, email_verified FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
-  if (on && (addr === undefined || addr === '')) {
-    if (!cur.email) throw new GameError('no_email', 'Add an email address to turn on the digest.');
+  if (on && (addr === '' || (addr === undefined && !cur.email))) {
+    throw new GameError('no_email', 'Add an email address to turn on the digest.');
   }
   if (addr !== undefined && addr !== '' && addr !== cur.email) {
     const taken = (await pool.query(
@@ -185,7 +185,7 @@ const HEAD: DomainValue = {
   extortion: "you're being extorted", npc_aggression: 'a family opened hostilities', first_blood: 'someone called you out',
   loan_defaulted: 'a debt came due', protege_attacked: 'your protégé was attacked', made: 'you got made',
 };
-const headLine = (t: DomainValue) => HEAD[t] || String(t).replace(/_/g, ' ');
+const headLine = (t: DomainValue) => (Object.hasOwn(HEAD, t) ? HEAD[t] : String(t).replace(/_/g, ' '));
 const money = (n: DomainValue) => '$' + Number(n || 0).toLocaleString('en-US');
 
 function renderEmail(name: DomainValue, d: DomainValue, accountId: DomainValue) {

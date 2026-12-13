@@ -1244,6 +1244,8 @@ export async function buildServer() {
           return reply.code(422).send({ error: 'idempotency_key_reuse', message: 'This Idempotency-Key was used with a different request.' });
         if (existing.status === 0)
           return reply.code(409).header('retry-after', 1).send({ error: 'in_progress', message: 'A request with this key is still processing.' });
+        if (existing.status === 204)
+          return reply.code(204).header('x-idempotent-replay', 'true').send();
         return reply.code(existing.status).header('x-idempotent-replay', 'true').type('application/json').send(existing.response);
       }
     }
@@ -1280,6 +1282,8 @@ export async function buildServer() {
         }
         if (row.status === 0)
           return reply.code(409).header('retry-after', 1).send({ error: 'in_progress', message: 'A request with this key is still processing.' });
+        if (row.status === 204)
+          return reply.code(204).header('x-idempotent-replay', 'true').send();
         return reply.code(row.status).header('x-idempotent-replay', 'true').type('application/json').send(row.response);
       }
       return reply.code(409).header('retry-after', 1).send({ error: 'in_progress', message: 'Key contention — retry.' });
@@ -1292,9 +1296,13 @@ export async function buildServer() {
     if (reply.statusCode >= 200 && reply.statusCode < 300) {
       let storedPayload: DomainValue;
       try {
-        storedPayload = /\bgzip\b/i.test(String(reply.getHeader('content-encoding') || ''))
-          ? zlib.gunzipSync(payload).toString('utf8')
-          : (Buffer.isBuffer(payload) ? payload.toString('utf8') : String(payload));
+        if (reply.statusCode === 204 || payload == null) {
+          storedPayload = '';
+        } else {
+          storedPayload = /\bgzip\b/i.test(String(reply.getHeader('content-encoding') || ''))
+            ? zlib.gunzipSync(payload).toString('utf8')
+            : (Buffer.isBuffer(payload) ? payload.toString('utf8') : String(payload));
+        }
       } catch (e: DomainValue) {
         console.error('idempotency: response decode failed — key left in-progress, value may have committed', e?.message);
         return payload;
@@ -1927,7 +1935,7 @@ export async function buildServer() {
         Exchange.redeemGangStipend(ch, ch, req.body?.amount, client, h));
     }
     return G.withTwoCharacters(pool, req.user.sub, targetId, (ch: CharacterRecord, recipient: DomainValue, client: PoolClientLike, h: ActionContext) =>
-      Exchange.redeemGangStipend(ch, recipient, req.body?.amount, client, h), { requireKnown: false });
+      Exchange.redeemGangStipend(ch, recipient, req.body?.amount, client, h), { meet: false, requireKnown: false });
   });
   app.post('/v1/gangs/war/truce', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -4053,7 +4061,7 @@ export async function buildServer() {
     Chain.requestGearWithdraw(pool, req.user.sub, req.params.id, req.body?.address));
   app.get('/v1/nft', { preHandler: auth }, async (req: DomainValue) => G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => nftBoard(ch, client, h)));
   app.post('/v1/nft/:kind/:id/upgrade', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => upgradeRarity(ch, req.params.kind, req.params.id, client, h), req));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => upgradeRarity(ch, req.params.kind, req.params.id, client, h)));
   app.post('/v1/nft/:kind/:id/withdraw', { preHandler: auth }, async (req: DomainValue) =>
     Chain.requestItemWithdraw(pool, req.user.sub, req.params.kind, req.params.id, req.body?.address));
   app.post('/v1/deeds/upgrade', { preHandler: auth }, async (req: DomainValue) =>

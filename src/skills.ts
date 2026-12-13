@@ -59,12 +59,12 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
     if (t2Cool)
       throw new GameError('cooldown', `You need ${coolWait(t2Cool)} to catch your breath before the next tactical move.`, { cooldownSeconds: t2Cool });
     if (abilityId === 'field_stitch') {
-      ch.energy = Math.max(Number(ch.energy || 0), Math.min(energyMax, Math.floor(Number(ch.energy)) + Math.ceil(energyMax * 0.5)));
+      ch.energy = Math.max(Number(ch.energy || 0), Math.min(energyMax, Math.floor(Number(ch.energy || 0)) + Math.ceil(energyMax * 0.5)));
       if (!hospitalized(ch)) ch.health = Math.min(100, Number(ch.health) + 25);
       result.energy = Math.floor(Number(ch.energy));
       result.health = Math.floor(Number(ch.health));
     } else if (abilityId === 'calm_nerves') {
-      ch.nerve = Math.max(Number(ch.nerve || 0), Math.min(nerveMax, Math.floor(Number(ch.nerve)) + Math.ceil(nerveMax * 0.5)));
+      ch.nerve = Math.max(Number(ch.nerve || 0), Math.min(nerveMax, Math.floor(Number(ch.nerve || 0)) + Math.ceil(nerveMax * 0.5)));
       ch.heat = Math.max(0, Number(ch.heat || 0) - 8);
       result.nerve = Math.floor(Number(ch.nerve));
       result.heat = Math.round(Number(ch.heat));

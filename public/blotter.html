@@ -230,7 +230,12 @@
       var d = await res.json();
       applySnapshot(d, 'Updated');
     } catch (_e) {
-      $('wire-status').textContent = 'Wire temporarily unreachable — showing last received dispatches.';
+      if (!items.length) {
+        $('wire').innerHTML = '<div class="empty">Wire temporarily unreachable — click Refresh or wait for reconnection.</div>';
+        $('wire-status').textContent = 'Wire temporarily unreachable — retrying…';
+      } else {
+        $('wire-status').textContent = 'Wire temporarily unreachable — showing last received dispatches.';
+      }
     } finally {
       $('refresh-wire').disabled = false;
       loading = false;

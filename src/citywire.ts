@@ -4,30 +4,50 @@ import type { DomainValue } from './types.ts';
 import { art } from './rules.ts';
 import { isRemoteBusEvent } from './cluster.ts';
 
+const hasStr = (v: DomainValue) => typeof v === 'string' && v.trim().length > 0;
+const hasVal = (v: DomainValue) => v !== null && v !== undefined && !(typeof v === 'number' && Number.isNaN(v)) && String(v).trim().length > 0;
+
 const WIRE: DomainValue = {
-  kill: (e: DomainValue) => e.by && e.by.startsWith('a ') ? `☠️ **${e.victim}** was found dead in the gutter — ${e.by} did the job.`
-    : `☠️ **${e.by}** put **${e.victim}** in the ground.`,
-  sacked: (e: DomainValue) => `🏢 **${e.by}** whacked **${e.on}** and seized their ${e.front}.`,
-  scandal: (e: DomainValue) => `🔪 **${e.killer}** murdered their own in-law, **${e.victim}** — the families will not forget it.`,
-  vendetta_settled: (e: DomainValue) => `🩸 **${e.by}** settled the blood feud, avenging **${e.for}** on **${e.on}**.`,
-  family_war_declared: (e: DomainValue) => `⚔️ **${e.who}** declared WAR on the **${e.family}** family.`,
-  family_war_won: (e: DomainValue) => `🏴 **${e.who}** crushed the **${e.family}** family and took the spoils.`,
-  ticker_ballot: (e: DomainValue) => e.ticker ? (e.decidedBy === 'chamber'
-    ? `📈 The Commission set the day's buy: **${e.ticker}** (${e.votes} ${e.votes === 1 ? 'family' : 'families'} voted).`
+  kill: (e: DomainValue) => (hasStr(e.by) && hasStr(e.victim))
+    ? (e.by.startsWith('a ') ? `☠️ **${e.victim}** was found dead in the gutter — ${e.by} did the job.`
+      : `☠️ **${e.by}** put **${e.victim}** in the ground.`)
+    : null,
+  sacked: (e: DomainValue) => (hasStr(e.by) && hasStr(e.on) && hasStr(e.front))
+    ? `🏢 **${e.by}** whacked **${e.on}** and seized their ${e.front}.` : null,
+  scandal: (e: DomainValue) => (hasStr(e.killer) && hasStr(e.victim))
+    ? `🔪 **${e.killer}** murdered their own in-law, **${e.victim}** — the families will not forget it.` : null,
+  vendetta_settled: (e: DomainValue) => (hasStr(e.by) && hasStr(e.for) && hasStr(e.on))
+    ? `🩸 **${e.by}** settled the blood feud, avenging **${e.for}** on **${e.on}**.` : null,
+  family_war_declared: (e: DomainValue) => (hasStr(e.who) && hasStr(e.family))
+    ? `⚔️ **${e.who}** declared WAR on the **${e.family}** family.` : null,
+  family_war_won: (e: DomainValue) => (hasStr(e.who) && hasStr(e.family))
+    ? `🏴 **${e.who}** crushed the **${e.family}** family and took the spoils.` : null,
+  ticker_ballot: (e: DomainValue) => hasStr(e.ticker) ? (e.decidedBy === 'chamber'
+    ? (hasVal(e.votes) ? `📈 The Commission set the day's buy: **${e.ticker}** (${e.votes} ${e.votes === 1 ? 'family' : 'families'} voted).` : null)
     : `📈 The chamber was silent — the day's buy defaults to **${e.ticker}**.`) : null,
-  frontier_seized: (e: DomainValue) => e.gang ? `🌆 The **${e.gang}** family routed ${art(e.npc)} and planted their flag.`
-    : `🌆 ${art(e.npc, 'The')} was routed on the frontier.`,
-  megaproject_complete: (e: DomainValue) => `🏛️ The city raised **${e.monument}** — its architect: **${e.architect}**. It stands forever.`,
-  first_claimed: (e: DomainValue) => e.first ? `🏆 **${e.who}** is the FIRST in this city to earn *${e.first}* — nobody can take it now.` : null,
-  limited_run: (e: DomainValue) => (e.name || e.run) ? `🚗 **${e.who}** boosted *${e.name || e.run}* — number ${e.serial} of ${e.cap}. Only ${e.cap} will ever exist.` : null,
-  run_melted: (e: DomainValue) => (e.name || e.run) ? `🔥 *${e.name || e.run}*${e.serial != null ? ` number ${e.serial}` : ''} went to the smelter. ${e.cap - 1 >= 0 ? 'One fewer in the world, forever.' : ''}` : null,
-  commissioned: (e: DomainValue) => e.piece ? `✦ **${e.who}** had *${e.piece}* made — number ${e.serial}.` : null,
-  shipment_gone: (e: DomainValue) => e.district ? `📦 The day's shipment is gone. **${e.who}** took the last of it off the ${e.district}.` : null,
-  sov_built: (e: DomainValue) => `🏰 The **${e.gang}** family raised a stronghold over ${e.district}.`,
-  breakout: (e: DomainValue) => e.crew > 1 ? `🚨 ${e.crew} inmates went over the wall together — a jailbreak.`
+  frontier_seized: (e: DomainValue) => hasStr(e.npc)
+    ? (hasStr(e.gang) ? `🌆 The **${e.gang}** family routed ${art(e.npc)} and planted their flag.`
+      : `🌆 ${art(e.npc, 'The')} was routed on the frontier.`)
+    : null,
+  megaproject_complete: (e: DomainValue) => (hasStr(e.monument) && hasStr(e.architect))
+    ? `🏛️ The city raised **${e.monument}** — its architect: **${e.architect}**. It stands forever.` : null,
+  first_claimed: (e: DomainValue) => (hasStr(e.first) && hasStr(e.who))
+    ? `🏆 **${e.who}** is the FIRST in this city to earn *${e.first}* — nobody can take it now.` : null,
+  limited_run: (e: DomainValue) => (hasStr(e.name || e.run) && hasStr(e.who) && hasVal(e.serial) && hasVal(e.cap))
+    ? `🚗 **${e.who}** boosted *${e.name || e.run}* — number ${e.serial} of ${e.cap}. Only ${e.cap} will ever exist.` : null,
+  run_melted: (e: DomainValue) => (hasStr(e.name || e.run) && (e.serial == null || hasVal(e.serial)))
+    ? `🔥 *${e.name || e.run}*${e.serial != null ? ` number ${e.serial}` : ''} went to the smelter. ${e.cap - 1 >= 0 ? 'One fewer in the world, forever.' : ''}` : null,
+  commissioned: (e: DomainValue) => (hasStr(e.piece) && hasStr(e.who) && hasVal(e.serial))
+    ? `✦ **${e.who}** had *${e.piece}* made — number ${e.serial}.` : null,
+  shipment_gone: (e: DomainValue) => (hasStr(e.district) && hasStr(e.who))
+    ? `📦 The day's shipment is gone. **${e.who}** took the last of it off the ${e.district}.` : null,
+  sov_built: (e: DomainValue) => (hasStr(e.gang) && hasStr(e.district))
+    ? `🏰 The **${e.gang}** family raised a stronghold over ${e.district}.` : null,
+  breakout: (e: DomainValue) => (hasVal(e.crew) && e.crew > 1) ? `🚨 ${e.crew} inmates went over the wall together — a jailbreak.`
     : `🚨 Somebody went over the wall — a prison break.`,
-  boxing_title_fight: (e: DomainValue) => `🥊 Title fight announced: **${e.card}**.`,
-  immortal_loot: (e: DomainValue) => e.item ? `🔥 **${e.who}** went loud and pulled an IMMORTAL drop: *${e.item}* — permanent street legend.` : null,
+  boxing_title_fight: (e: DomainValue) => hasStr(e.card) ? `🥊 Title fight announced: **${e.card}**.` : null,
+  immortal_loot: (e: DomainValue) => (hasStr(e.item) && hasStr(e.who))
+    ? `🔥 **${e.who}** went loud and pulled an IMMORTAL drop: *${e.item}* — permanent street legend.` : null,
 };
 
 const MAX_PER_WINDOW = 20;      // at most 20 posts …
@@ -48,7 +68,6 @@ export function cityWireLine(ev: DomainValue) {
   try {
     const line = fmt(ev.payload || ev);
     if (typeof line !== 'string' || !line.trim()) return null;
-    if (/\b(undefined|null|NaN)\b/.test(line)) return null;
     return line;
   } catch { return null; }
 }

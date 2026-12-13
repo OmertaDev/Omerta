@@ -80,6 +80,7 @@ export async function preflightPlayerGenesis(input, client, { phase = 'predeploy
   same('deployer latest nonce', latestNonce, nonce); same('deployer pending nonce', pendingNonce, nonce);
   const arbSys = '0x0000000000000000000000000000000000000064';
   const arbCode = await client.getBytecode({ address: arbSys, blockNumber });
+  if (plan.chainId === 4663) requireTrue('ArbSys precompile code required on mainnet', Boolean(arbCode && arbCode !== '0x'));
   const clock = arbCode && arbCode !== '0x'
     ? await read(arbSys, 'function arbBlockNumber() view returns (uint256)', 'arbBlockNumber') : block.number;
   same('native auction clock', clock, input.snapshot.auctionClock);
@@ -178,6 +179,8 @@ export async function preflightPlayerGenesis(input, client, { phase = 'predeploy
     same('canonical pool must remain uninitialized', await read(manager, 'function extsload(bytes32) view returns (bytes32)', 'extsload', [poolSlot]), `0x${'00'.repeat(32)}`);
   }
   const finalTip = await client.getBlock();
+  requireTrue('Final RPC tip block missing', Boolean(finalTip && typeof finalTip.number === 'bigint' && typeof finalTip.timestamp === 'bigint'));
+  requireTrue('Snapshot lost required confirmations during preflight', finalTip.number >= blockNumber + BigInt(confirmations));
   requireTrue('Snapshot became stale during preflight', finalTip.timestamp >= block.timestamp
     && finalTip.timestamp - block.timestamp <= BigInt(input.snapshot.maxAgeSeconds));
   const latestClock = phase === 'prepared'

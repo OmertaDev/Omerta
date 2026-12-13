@@ -225,6 +225,10 @@ const medic = setInterval(() => {
       jail_until = NULL WHERE id = $1`, [id]).catch(() => {});
 }, 400);
 
+let ops = 0, elapsed = 0, drifted = 0, fives = 0, dbDown = 0, dl = 0;
+
+try {
+
 // ── the §10.4 baseline + the deadlock counter ───────────────────────────────────────────────────
 const driftOf = async () => {
   // alert:false — this harness seeds by SQL, so its baseline drift is non-zero by construction and it
@@ -254,7 +258,6 @@ const statsBefore = await dbStats();
 // Everyone shares one small pool of targets on purpose. Spreading PvP across 30 players makes
 // collisions rare; the interesting case is many attackers converging on the same rows.
 const deadline = Date.now() + SECONDS * 1000;
-let ops = 0;
 const roll = () => Math.random() * 10000;
 
 async function virtualPlayer(me, idx) {
@@ -286,7 +289,7 @@ async function virtualPlayer(me, idx) {
 process.stdout.write(`  storm running (${SECONDS}s)… `);
 const t0 = performance.now();
 await Promise.all(players.map((p, i) => virtualPlayer(p, i)));
-const elapsed = (performance.now() - t0) / 1000;
+elapsed = (performance.now() - t0) / 1000;
 clearInterval(medic);
 console.log(`done — ${ops} operations in ${elapsed.toFixed(1)}s`);
 
@@ -303,7 +306,7 @@ console.log(`   box. The RATIOS between classes are the signal, and so is the sh
 console.log(`  ${'class'.padEnd(14)} ${'n'.padStart(6)} ${'p50'.padStart(7)} ${'p95'.padStart(7)} ${'p99'.padStart(7)} ${'max'.padStart(7)}`);
 for (const [cls, xs] of [...stats.byClass].sort())
   console.log(`  ${cls.padEnd(14)} ${String(xs.length).padStart(6)} ${pct(xs, 0.5).toFixed(0).padStart(7)} `
-    + `${pct(xs, 0.95).toFixed(0).padStart(7)} ${pct(xs, 0.99).toFixed(0).padStart(7)} ${Math.max(...xs).toFixed(0).padStart(7)}`);
+    + `${pct(xs, 0.95).toFixed(0).padStart(7)} ${pct(xs, 0.99).toFixed(0).padStart(7)} ${xs.reduce((m, x) => (x > m ? x : m), 0).toFixed(0).padStart(7)}`);
 
 console.log(`\nOUTCOMES`);
 const statusList = [...stats.statuses].sort((a, b) => b[1] - a[1]);
@@ -317,11 +320,11 @@ if (sorted.length) {
 } else console.log('\n  no errors at all');
 
 const contention = stats.errors.get('contention') || 0;
-const fives = statusList.filter(([c]) => c >= 500).reduce((s, [, n]) => s + n, 0);
-const dbDown = stats.errors.get('db_down') || 0;
+fives = statusList.filter(([c]) => c >= 500).reduce((s, [, n]) => s + n, 0);
+dbDown = stats.errors.get('db_down') || 0;
 
 console.log(`\nCONTENTION, measured at the database`);
-const dl = Number(statsAfter.deadlocks || 0) - Number(statsBefore.deadlocks || 0);
+dl = Number(statsAfter.deadlocks || 0) - Number(statsBefore.deadlocks || 0);
 const rb = Number(statsAfter.xact_rollback || 0) - Number(statsBefore.xact_rollback || 0);
 console.log(`  real deadlocks (pg_stat_database):        ${dl}`);
 // Rollbacks track REFUSED ACTIONS, not failures: every GameError (no nerve, wrong district, target in
@@ -338,7 +341,6 @@ if (dl > 0 && contention === 0)
 
 // ── the headline: did concurrency move the ledger? ──────────────────────────────────────────────
 console.log(`\n§10.4 UNDER CONCURRENCY — the delta must be zero`);
-let drifted = 0;
 for (const [name, d0] of before) {
   const d1 = after.get(name) ?? 0;
   const delta = d1 - d0;
@@ -348,8 +350,10 @@ for (const [name, d0] of before) {
   }
 }
 if (!drifted) console.log(`  ✓ all ${before.size} checks unmoved by ${ops} concurrent operations`);
-
-await app.close();
+} finally {
+  clearInterval(medic);
+  await app.close();
+}
 
 // ── the verdict ─────────────────────────────────────────────────────────────────────────────────
 const problems = [];

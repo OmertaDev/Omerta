@@ -115,15 +115,19 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/worldgraph/mysteries/:graphId/cancel', mut, async (req: DomainValue) => {
+    const instanceId = typeof req.body?.instanceId === 'string' ? req.body.instanceId.trim() : '';
+    if (!instanceId) {
+      throw new G.GameError('mystery_unavailable', 'That mystery instance is unavailable.');
+    }
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const res = await cancelMysteryInstance(client, req.user.sub, req.params.graphId, String(req.body?.instanceId || ''));
+      const res = await cancelMysteryInstance(client, req.user.sub, req.params.graphId, instanceId);
       await client.query('COMMIT');
       return res;
     } catch (e: DomainValue) {
       await client.query('ROLLBACK').catch(() => {});
-      throw e;
+      throw G.deadlockToRetry(e);
     } finally {
       client.release();
     }

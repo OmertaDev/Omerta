@@ -331,7 +331,9 @@ async function synthSegment(text, outBase, mode) {
   const j = await r.json().catch(() => ({}));
   const url = j?.audio?.url || j?.audio_url || j?.url;
   if (!r.ok || !url) throw new Error(`fal TTS: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
-  fs.writeFileSync(out, Buffer.from(await (await fetch(url)).arrayBuffer()));
+  const dl = await fetch(url);
+  if (!dl.ok) throw new Error(`download ${url}: HTTP ${dl.status}`);
+  fs.writeFileSync(out, Buffer.from(await dl.arrayBuffer()));
   fs.writeFileSync(meta, JSON.stringify({ text, model: FAL_TTS_MODEL, voice: FAL_TTS_VOICE }));
   return out;
 }
@@ -536,6 +538,7 @@ async function falRun() {
   const key = process.env.FAL_KEY;
   if (!key) throw new Error('FAL_KEY not set — the --fal path needs a fal.ai key + a budget.');
   const cap = Number(opt('--cap', '150'));
+  if (!Number.isFinite(cap) || cap <= 0) throw new Error('Invalid --cap value');
   const H = { Authorization: `Key ${key}`, 'Content-Type': 'application/json' };
   fs.mkdirSync(LIB, { recursive: true });
   const ledger = path.join(LIB, 'hype-manifest.json');
@@ -553,7 +556,7 @@ async function falRun() {
     const body = { image_url: `${PUBLIC}/art/${c.plate}.jpg`, prompt: LIBRARY[c.plate] || `slow cinematic camera move, ${NOIR}`,
       resolution: FAL_RES, aspect_ratio: c.ar, duration: '5', generate_audio: false };
     const r = await fetch(`https://queue.fal.run/${FAL_VIDEO_MODEL}`, { method: 'POST', headers: H, body: JSON.stringify(body) });
-    const j = await r.json();
+    const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.request_id) throw new Error(`fal submit ${c.plate}/${c.ar}: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
     jobs.push({ c, id: j.request_id, done: false });
     console.log(`  queued ${c.plate} ${c.ar} (${j.request_id})`);
@@ -565,10 +568,12 @@ async function falRun() {
       if (job.done) continue;
       const rr = await fetch(`https://queue.fal.run/${FAL_BASE}/requests/${job.id}`, { headers: H });
       if (rr.status === 200) {
-        const j = await rr.json();
+        const j = await rr.json().catch(() => ({}));
         const url = j?.video?.url || j?.videos?.[0]?.url;
         if (url) {
-          fs.writeFileSync(clipFile(job.c.plate, job.c.ar), Buffer.from(await (await fetch(url)).arrayBuffer()));
+          const dl = await fetch(url);
+          if (!dl.ok) throw new Error(`download ${url}: HTTP ${dl.status}`);
+          fs.writeFileSync(clipFile(job.c.plate, job.c.ar), Buffer.from(await dl.arrayBuffer()));
           man.spentUsd += EST_PER; man.clips.push({ plate: job.c.plate, ar: job.c.ar, url, est: EST_PER });
           fs.writeFileSync(ledger, JSON.stringify(man, null, 2));
           job.done = true; pending--;
@@ -590,6 +595,8 @@ async function falBespoke() {
   const key = process.env.FAL_KEY;
   if (!key) throw new Error('FAL_KEY not set — --bespoke needs a funded fal.ai key.');
   const cap = Number(opt('--cap', '150'));
+  if (!Number.isFinite(cap) || cap <= 0) throw new Error('Invalid --cap value');
+  const t2vBase = FAL_T2V_MODEL.split('/').slice(0, 2).join('/');
   const H = { Authorization: `Key ${key}`, 'Content-Type': 'application/json' };
   fs.mkdirSync(LIB, { recursive: true });
   const ledger = path.join(LIB, 'hype-manifest.json');
@@ -612,7 +619,7 @@ async function falBespoke() {
     let accepted = false;
     for (let a = 0; a < 8 && !accepted; a++) {
       const r = await fetch(`https://queue.fal.run/${FAL_T2V_MODEL}`, { method: 'POST', headers: H, body: JSON.stringify(body) });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
       if (r.ok && j.request_id) {
         jobs.push({ p, id: j.request_id, done: false });
         console.log(`  queued ${p} (${j.request_id})`);
@@ -628,12 +635,14 @@ async function falBespoke() {
     await sleep(15000);
     for (const job of jobs) {
       if (job.done) continue;
-      const rr = await fetch(`https://queue.fal.run/${FAL_BASE}/requests/${job.id}`, { headers: H });
+      const rr = await fetch(`https://queue.fal.run/${t2vBase}/requests/${job.id}`, { headers: H });
       if (rr.status === 200) {
-        const j = await rr.json();
+        const j = await rr.json().catch(() => ({}));
         const url = j?.video?.url || j?.videos?.[0]?.url;
         if (url) {
-          fs.writeFileSync(clipFile(job.p, '16:9'), Buffer.from(await (await fetch(url)).arrayBuffer()));
+          const dl = await fetch(url);
+          if (!dl.ok) throw new Error(`download ${url}: HTTP ${dl.status}`);
+          fs.writeFileSync(clipFile(job.p, '16:9'), Buffer.from(await dl.arrayBuffer()));
           man.spentUsd += EST_PER; man.clips.push({ plate: job.p, ar: '16:9', t2v: true, url, est: EST_PER });
           fs.writeFileSync(ledger, JSON.stringify(man, null, 2));
           job.done = true; pending--;

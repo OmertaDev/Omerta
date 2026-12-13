@@ -183,6 +183,8 @@ export async function doMission(ch: CharacterRecord, missionId: DomainValue, cli
   const puzzleFeedback = missionPuzzle(missionId)
     ? await consumeTaskPuzzle(ch, await taskPuzzleContext(ch, { scope: 'mission', targetId: missionId }, client), puzzle, client) : null;
   await client.query('INSERT INTO missions_done (character_id, mission_id) VALUES ($1,$2)', [ch.id, missionId]);
+  if (h.owned?.missionsDone instanceof Set) h.owned.missionsDone.add(missionId);
+  else if (Array.isArray(h.owned?.missionsDone) && !h.owned.missionsDone.includes(missionId)) h.owned.missionsDone.push(missionId);
   const missionAt = new Date(Date.now() + missionCd);
   await client.query('UPDATE characters SET mission_at=$2 WHERE id=$1', [ch.id, missionAt]);
   ch.mission_at = missionAt;
@@ -310,7 +312,7 @@ export async function claimDaily(ch: CharacterRecord, jobId: DomainValue, client
   else await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed, board) VALUES ($1,$2,$3,$4,$5)', [ch.id, day, '{}', JSON.stringify(storedClaims), boardJson]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: `daily:${jobId}` });
   const unclaimed = board.filter((j: DomainValue) => !claimed.has(j.id));
-  const outOfReach = unclaimed.some((j: DomainValue) => !!dailyBlockedFor(j, { gangId: h.owned.gangId }));
+  const outOfReach = unclaimed.some((j: DomainValue) => !!dailyBlockedFor(j, { gangId: ctx.gangId }));
   return { ok: true, payout, rep, all, omrBonus,
     ...(all ? { energyRefilled: true } : {}),
     ...(all || outOfReach ? {} : { remaining: unclaimed.length, allBonus: { cash: 500 * lvl, rep: 15 * lvl, omr: M4.DAILY_ALL_OMR } }),

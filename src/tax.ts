@@ -53,5 +53,5 @@ export async function creditTollBuckets(client: PoolClientLike, devCut: DomainVa
 
 export const splitToll = (toll: DomainValue) => {
   const devCut = flo6(Number(toll) * TAX.DEV_BPS / 10000);
-  return { devCut, buyCut: flo6(Number(toll) - devCut) };
+  return { devCut, buyCut: Math.round((Number(toll) - devCut) * 1e6) / 1e6 };
 };

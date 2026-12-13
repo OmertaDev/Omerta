@@ -3,7 +3,7 @@
   const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
   const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
   window.createOmertaWorkspace = ({ getState, read, write, notify, onHydrate }) => {
-    let account = '', revision = 0, values = {}, dirty = {}, hydrated = false, syncing = false, timer = null, state = 'local', pending = null, epoch = 0, legacySeeds = new Set(), changesLog = [], changeSequence = 0;
+    let account = '', revision = 0, values = {}, dirty = {}, hydrated = false, syncing = false, rehydrateAfterSync = false, timer = null, state = 'local', pending = null, epoch = 0, legacySeeds = new Set(), changesLog = [], changeSequence = 0;
     const listeners = new Set();
     const localKey = () => `omerta_workspace:${account}`;
     const oldKeys = () => ({ navigation: `omerta_ux_navigation:${account}`, navigationTour: `omerta_ux_navigation:${account}:tour`, progression: `omerta_progression_v1:${account}`, social: `omerta_ux_social_${account}` });
@@ -22,7 +22,7 @@
     function scope() {
       const next = String(getState().session?.accountId || '');
       if (next === account) return !!next;
-      account = next; revision = 0; dirty = {}; values = {}; changesLog = []; hydrated = false; state = 'local'; syncing = false; pending = null; epoch++;
+      account = next; revision = 0; dirty = {}; values = {}; changesLog = []; hydrated = false; state = 'local'; syncing = false; rehydrateAfterSync = false; pending = null; epoch++;
       clearTimeout(timer);
       legacySeeds = new Set();
       if (account) {
@@ -47,10 +47,10 @@
     }
     function schedule() { clearTimeout(timer); state = 'pending'; timer = setTimeout(flush, 1200); emit(); }
     async function hydrate() {
-      if (!scope() || hydrated || pending) return pending;
+      if (!scope() || hydrated || pending || syncing || state === 'conflict') return pending;
       const requested = account, requestedEpoch = epoch;
       const request = Promise.resolve(read('/v1/ux/workspace')).then(reply => {
-        if (requested !== account || requestedEpoch !== epoch) return;
+        if (requested !== account || requestedEpoch !== epoch || syncing || state === 'conflict') return;
         if (reply.code !== 200) { state = 'offline'; emit(); return; }
         capture();
         const remote = reply.body.values || {};
@@ -103,7 +103,15 @@
         for (const [key, value] of Object.entries(changes)) if (same(dirty[key], value)) delete dirty[key];
         state = Object.keys(dirty).length ? 'pending' : 'saved'; persist(); emit();
       } catch { if (requested === account && requestedEpoch === epoch) { state = 'offline'; emit(); } }
-      finally { if (requested === account && requestedEpoch === epoch) { syncing = false; if (state === 'pending') schedule(); } }
+      finally {
+        if (requested === account && requestedEpoch === epoch) {
+          syncing = false;
+          const shouldRehydrate = rehydrateAfterSync;
+          rehydrateAfterSync = false;
+          if (shouldRehydrate && state !== 'conflict' && !pending) { hydrated = false; hydrate(); }
+          else if (state === 'pending') schedule();
+        }
+      }
     }
     function resolveConflict(useLocal) {
       const remote = pending?.remote;
@@ -138,11 +146,12 @@
     for (const name of ['change', 'click']) document.addEventListener(name, () => queueMicrotask(() => capture(true)));
     window.addEventListener('online', () => {
       if (state === 'conflict') return;
+      if (syncing) { rehydrateAfterSync = true; return; }
       if (pending && typeof pending.then === 'function') {
         const inflight = pending;
         const requestedEpoch = epoch;
         inflight.finally(() => {
-          if (requestedEpoch === epoch && state !== 'conflict' && !pending) { hydrated = false; hydrate(); }
+          if (requestedEpoch === epoch && state !== 'conflict' && !pending && !syncing) { hydrated = false; hydrate(); }
         });
         return;
       }

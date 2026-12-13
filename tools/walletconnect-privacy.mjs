@@ -7,7 +7,11 @@ export function disableModalTracking(source) {
   const impressionEnd = source.indexOf('    _transformPendingEventsForBatch', impressionStart);
   const submitStart = source.indexOf('    _submitPendingEvents() {');
   const submitEnd = source.indexOf('    subscribeToFlushTriggers() {', submitStart);
-  if ([eventStart, eventEnd, impressionStart, impressionEnd, submitStart, submitEnd].some(index => index < 0) || !source.includes('MANDATORY_EVENTS'))
+  if (
+    [eventStart, eventEnd, impressionStart, impressionEnd, submitStart, submitEnd].some(index => index < 0)
+    || !(eventStart < eventEnd && eventEnd <= impressionStart && impressionStart < impressionEnd && impressionEnd <= submitStart && submitStart < submitEnd)
+    || !source.includes('MANDATORY_EVENTS')
+  )
     throw new Error('Wallet modal tracking adapter changed; review it before building.');
   return source.slice(0, eventStart) + '    sendEvent() {},\n' + source.slice(eventEnd, impressionStart)
     + '    sendWalletImpressionEvent() {},\n' + source.slice(impressionEnd, submitStart)

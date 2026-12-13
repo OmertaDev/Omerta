@@ -302,9 +302,10 @@ export async function deskBoard(pool: DbPool, now = Date.now()) {
     await (await import('./liquiditypolicy.ts')).refreshLiquidityObservation(pool);
   const genesis = genesisLaunchStatus();
   const d = await deskInventory(pool);
+  const since = new Date(now - 24 * 3600000);
   const recycledToday = Number((await pool.query(
-    `SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE currency='omr' AND reason=$1 AND at >= now() - interval '1 day'`,
-    [DESK_RECYCLE_REASON])).rows[0].s);
+    `SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE currency='omr' AND reason=$1 AND at >= $2`,
+    [DESK_RECYCLE_REASON, since])).rows[0].s);
   const band = await bandAnchor(pool, now);
   const a = await liveAuction(pool, now);
   const auction = a ? {

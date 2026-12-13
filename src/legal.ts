@@ -24,9 +24,9 @@ export function legalReadiness() {
 export function legalPage(kind: DomainValue) {
   const c = legalConfig();
   const contact = c.privacy ? `<a href="mailto:${esc(c.privacy)}">${esc(c.privacy)}</a>` : null;
-  const ready = kind === 'privacy' || kind === 'resources' || (c.name && c.address && contact &&
+  const ready = Boolean(kind === 'privacy' || kind === 'resources' || (c.name && c.address && contact &&
     (kind !== 'dmca' || (c.agent && c.agentEmail && c.agentAddress && c.agentPhone && c.agentRegistered)) &&
-    (kind !== 'terms' || c.refunds));
+    (kind !== 'terms' || c.refunds)));
   const titles: Record<string, string> = {
     privacy: 'Privacy policy',
     terms: 'Payment terms',

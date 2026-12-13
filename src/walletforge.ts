@@ -201,6 +201,6 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
       tiers,                                       // the BANDS only — the raw features never leave
       spentCredit: !free,
     };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw deadlockToRetry(e); }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw deadlockToRetry(e); }
   finally { client.release(); }
 }

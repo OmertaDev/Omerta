@@ -31,7 +31,7 @@ export async function verifyX(accessToken: DomainValue) {
   const res = await xApiFetch('https://api.x.com/2/users/me', {
     headers: { authorization: `Bearer ${accessToken}` } });
   if (!res.ok) throw new GameError('auth_failed', 'X rejected that token.');
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!data?.data?.id) throw new GameError('auth_failed', 'X returned no identity.');
   return { provider: 'x', subject: String(data.data.id) };
 }
@@ -49,8 +49,17 @@ async function fetchJwks(appId: DomainValue) {
     throw new GameError('provider_unavailable', 'Privy JWKS unavailable.');
   }
   if (!res.ok) throw new GameError('provider_unavailable', 'Privy JWKS unavailable.');
+  let jwks: DomainValue;
+  try {
+    jwks = await res.json();
+  } catch {
+    throw new GameError('provider_unavailable', 'Privy JWKS unavailable.');
+  }
+  if (!jwks || !Array.isArray(jwks.keys)) {
+    throw new GameError('provider_unavailable', 'Privy JWKS unavailable.');
+  }
   privyJwksFetchedAt = Date.now();
-  return res.json();
+  return jwks;
 }
 export async function verifyPrivy(token: DomainValue) {
   const appId = process.env.PRIVY_APP_ID;
@@ -74,10 +83,10 @@ export async function verifyPrivy(token: DomainValue) {
   if (typeof header.kid !== 'string' || !header.kid) throw new GameError('auth_failed', 'Malformed Privy token.');
   const findKey = async () => {
     if (!privyJwks) privyJwks = await fetchJwks(appId);
-    let jwk = (privyJwks.keys || []).find((k: DomainValue) => k && typeof k.kid === 'string' && k.kid === header.kid);
+    let jwk = (Array.isArray(privyJwks?.keys) ? privyJwks.keys : []).find((k: DomainValue) => k && typeof k.kid === 'string' && k.kid === header.kid);
     if (!jwk && Date.now() - privyJwksFetchedAt >= JWKS_REFRESH_COOLDOWN_MS) {
       privyJwks = await fetchJwks(appId);
-      jwk = (privyJwks.keys || []).find((k: DomainValue) => k && typeof k.kid === 'string' && k.kid === header.kid);
+      jwk = (Array.isArray(privyJwks?.keys) ? privyJwks.keys : []).find((k: DomainValue) => k && typeof k.kid === 'string' && k.kid === header.kid);
     }
     return jwk;
   };
@@ -283,8 +292,8 @@ export async function invalidatePendingAuthFlows(db: DomainValue, accountId: Dom
   await db.query(
     'UPDATE email_auth_codes SET consumed_at=now() WHERE account_id=$1 AND consumed_at IS NULL',
     [accountId],
-  ).catch(() => {});
-  await db.query('DELETE FROM oauth_states WHERE account_id=$1', [accountId]).catch(() => {});
+  );
+  await db.query('DELETE FROM oauth_states WHERE account_id=$1', [accountId]);
 }
 
 export async function upgradeAccount(

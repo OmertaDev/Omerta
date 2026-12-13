@@ -28,7 +28,14 @@ async function population(pool: DbPool) {
 
 function scoreAll(rows: DomainValue) {
   const colMax: DomainRow = {};
-  for (const col of ALL_COLS) colMax[col] = Math.max(0, ...rows.map((r: DomainValue) => num(r[col])));
+  for (const col of ALL_COLS) {
+    let max = 0;
+    for (const r of rows) {
+      const v = num(r[col]);
+      if (v > max) max = v;
+    }
+    colMax[col] = max;
+  }
   return rows.map((r: DomainValue) => {
     const pillars: DomainRow = {};
     let total = 0;
@@ -160,6 +167,21 @@ export async function seasonStanding(pool: DbPool, season: number, limit = 25) {
     return out;
   });
   const scored = scoreAll(deltaRows);
+  const lmRows = (await pool.query(
+    'SELECT holder_account FROM landmarks WHERE holder_account IS NOT NULL',
+  )).rows;
+  if (lmRows.length) {
+    const lmCounts = new Map<string, number>();
+    for (const r of lmRows) {
+      const id = String(r.holder_account);
+      lmCounts.set(id, (lmCounts.get(id) || 0) + 1);
+    }
+    for (const r of scored) {
+      const held = lmCounts.get(String(r.accountId)) || 0;
+      if (held > 0) r.standing += held * 15;
+    }
+    scored.sort((a: DomainValue, b: DomainValue) => b.standing - a.standing);
+  }
   return scored.slice(0, limit).map((r: DomainValue, i: DomainValue) => ({
     rank: i + 1, accountId: r.accountId, name: r.name, level: r.level, standing: r.standing,
     title: rankTitle(r.standing), pillars: r.pillars,

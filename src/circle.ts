@@ -60,5 +60,5 @@ export async function circleBoard(client: PoolClientLike, ch: CharacterRecord, o
       other: killerIn ? k.victim_name : (k.killer_name || 'someone'),
     };
   });
-  return { people, feed, highlights: await circleHighlights(client, ch) };
+  return { people, feed, highlights: await circleHighlights(client, ch, accts) };
 }

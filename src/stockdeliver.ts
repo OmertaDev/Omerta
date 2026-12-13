@@ -440,7 +440,7 @@ async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accou
     const chain = { id: chainId || liveChainId, name: 'omerta-chain',
       nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
       rpcUrls: { default: { http: [rpc] } } };
-    const account = privateKeyToAccount(pk);
+    const account = privateKeyToAccount((pk.startsWith('0x') ? pk : `0x${pk}`) as `0x${string}`);
     const wallet = createWalletClient({ account, chain, transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
     const signerKey = account.address.toLowerCase();
     const pendingNonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }));

@@ -77,16 +77,19 @@ redis.call('PEXPIRE', KEYS[1], ttl_ms)
 return { ok, retry_ms }
 `;
 async function takeRedis(key: DomainValue, ratePerSec: DomainValue, burst: DomainValue) {
-  const ttlMs = Math.max(5000, Math.ceil((burst / ratePerSec) * 1000 * 2));
+  const safeRate = Number.isFinite(Number(ratePerSec)) && Number(ratePerSec) > 0 ? Number(ratePerSec) : 1;
+  const safeBurst = Number.isFinite(Number(burst)) && Number(burst) > 0 ? Number(burst) : 1;
+  const ttlMs = Math.max(5000, Math.ceil((safeBurst / safeRate) * 1000 * 2));
   try {
-    const res = await redis.eval(REDIS_TOKEN_BUCKET_LUA, 1, `rl:${key}`, String(ratePerSec), String(burst), String(Date.now()), String(ttlMs));
+    const res = await redis.eval(REDIS_TOKEN_BUCKET_LUA, 1, `rl:${key}`, String(safeRate), String(safeBurst), String(Date.now()), String(ttlMs));
     const ok = Number(Array.isArray(res) ? res[0] : 0) === 1;
-    const retryMs = Math.max(1000, Number(Array.isArray(res) ? res[1] : 1000));
+    const rawRetry = Number(Array.isArray(res) ? res[1] : 1000);
+    const retryMs = Number.isFinite(rawRetry) ? Math.max(1000, rawRetry) : 1000;
     if (ok) return { ok: true };
     return { ok: false, retryAfter: Math.max(1, Math.ceil(retryMs / 1000)) };
   } catch (err: DomainValue) {
     console.warn('[ratelimit] redis fallback to local memory bucket:', err?.message || err);
-    return takeMemory(key, ratePerSec, burst);
+    return takeMemory(key, safeRate, safeBurst);
   }
 }
 
@@ -109,6 +112,11 @@ export function rateLimitsEnabled() {
 
 export async function initRateLimiter() {
   if (process.env.REDIS_URL) {
+    if (redis) {
+      const prev = redis;
+      redis = null;
+      try { await prev.quit(); } catch { try { prev.disconnect(); } catch { /* ignore */ } }
+    }
     const ioredisMod: DomainValue = await import('ioredis');
     const Redis = ioredisMod.default || ioredisMod;
     redis = new Redis(process.env.REDIS_URL, {
@@ -169,13 +177,13 @@ export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0,
       : agentRead
         ? `a:read:${accountId}`
         : `a:${accountId}`;
-  const main = agent
-    ? await take(agentKey, agentRate, AGENT_BURST)
-    : await take(`h:${accountId}`, humanRate, humanBurst);
-  if (!main.ok) return { retryAfter: main.retryAfter };
   if (path === '/v1/swap' || /^\/v1\/business\/[^/]+\/launder$/.test(path)) {
     const swap = await take(`s:${accountId}`, SWAP_RATE, SWAP_BURST);
     if (!swap.ok) return { retryAfter: swap.retryAfter };
   }
+  const main = agent
+    ? await take(agentKey, agentRate, AGENT_BURST)
+    : await take(`h:${accountId}`, humanRate, humanBurst);
+  if (!main.ok) return { retryAfter: main.retryAfter };
   return null;
 }

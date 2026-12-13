@@ -380,8 +380,8 @@ const OPERATION_CONTRACTS: DomainValue = {
     requestSchema: { type: 'object', additionalProperties: false, required: ['qty', 'price'], properties: {
       district: { type: 'string', maxLength: 24 },
       itemKind: { type: 'string', maxLength: 32 },
-      qty: { type: 'integer', minimum: 1, maximum: 50 },
-      price: { type: 'integer', minimum: 1000, maximum: 5000000 },
+      qty: { type: 'integer', minimum: 5, maximum: 50 },
+      price: { type: 'integer', minimum: 1000, maximum: 500000 },
     } },
   },
   'POST /v1/business/b2b/:id/fill': {
@@ -556,6 +556,7 @@ const OPERATION_CONTRACTS: DomainValue = {
         district: { type: 'string', maxLength: 24 },
         reward: { type: 'integer', minimum: 5000, maximum: 500000 },
         batches: { type: 'integer', minimum: 1, maximum: 3 },
+        targetAgent: { type: 'string', maxLength: 64 },
       },
     },
   },

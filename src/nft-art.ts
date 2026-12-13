@@ -90,9 +90,10 @@ export function paintedPortraitSvg(s: DomainValue, px = 300) {
   const tone = ['#d5b17b', '#9cb9b3', '#c69385', '#adabbc'][parseInt(digest.slice(8, 10), 16) % 4];
   const zoom = 1.02 + parseInt(digest.slice(10, 12), 16) / 255 * 0.06;
   const pan = (parseInt(digest.slice(12, 14), 16) / 255 - 0.5) * 2 * Math.min(7, (544 * zoom - 544) / 2);
-  const depth = Math.min(4, 1 + Math.floor(Math.log2(Math.max(1, s.generation))));
+  const gen = Math.max(1, Math.floor(Number(s.generation) || 1));
+  const depth = Math.min(4, 1 + Math.floor(Math.log2(gen)));
   const rankDepth = Math.max(1, Math.min(10, s.rankIdx + 1));
-  const roman = s.generation <= 10 ? ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][s.generation] : String(s.generation);
+  const roman = gen <= 10 ? ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][gen] : String(gen);
   const lineage = clamp([s.dynasty, s.tag ? `[${s.tag}]` : null].filter(Boolean).join(' · '), 38);
   const rankMarks = Array.from({ length: rankDepth }, (_: DomainValue, i: DomainValue) => `<path d="M${39 + i * 12} 740l4 -4 4 4 -4 4Z"/>`).join('');
   const colors = s.colors ? `<g transform="translate(114 295) scale(3)"><title>${esc(s.colors.name)}</title><circle cx="36" cy="79" r="2.4" fill="${s.colors.color}"/><circle cx="36" cy="79" r="3.8" fill="none" stroke="${s.colors.color}" stroke-width="0.7"/></g>` : '';
@@ -100,7 +101,7 @@ export function paintedPortraitSvg(s: DomainValue, px = 300) {
     + (s.wanted ? `<g transform="rotate(-9 300 156)"><rect x="156" y="127" width="288" height="53" fill="#1b1110" fill-opacity="0.6" stroke="#cd7060" stroke-width="2"/><text x="300" y="164" text-anchor="middle" font-family="Georgia,serif" font-size="31" letter-spacing="10" fill="#e1967d">WANTED</text></g>` : '')
     + (s.welsher ? `<path d="M61 577L539 91" stroke="#9c3e34" stroke-width="9" opacity="0.8"/><text x="300" y="588" text-anchor="middle" font-family="Georgia,serif" font-size="22" letter-spacing="7" fill="#e29982">WELSHER</text>` : '')
     + (!s.alive ? `<rect x="28" y="70" width="544" height="552" fill="#090c0d" opacity="0.52"/><path d="M48 91l44 44m-44 -44v44m0 -44h44" stroke="#d7c8a8" stroke-width="5" fill="none"/><text x="300" y="600" text-anchor="middle" font-family="Georgia,serif" font-size="20" letter-spacing="8" fill="#ded1b8">IN MEMORIAM</text>` : '');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${Math.round(px * 4 / 3)}" viewBox="0 0 600 800" role="img" aria-label="Noir portrait of ${esc(s.name)}, ${esc(s.rank)}, generation ${s.generation}">`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${Math.round(px * 4 / 3)}" viewBox="0 0 600 800" role="img" aria-label="Noir portrait of ${esc(s.name)}, ${esc(s.rank)}, generation ${gen}">`
     + `<title>${esc(s.name)} — OMERTÀ bloodline</title><desc>Painted noir collectible with a deterministic identity cipher. ${esc(art.label)}; a library painting may appear on more than one identity.</desc>`
     + `<defs><clipPath id="w${uid}"><rect x="28" y="70" width="544" height="552"/></clipPath><linearGradient id="v${uid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c1010" stop-opacity="0.07"/><stop offset="0.58" stop-color="#0c1010" stop-opacity="0"/><stop offset="1" stop-color="#0c1010" stop-opacity="0.9"/></linearGradient><linearGradient id="l${uid}"><stop stop-color="${tone}" stop-opacity="0.16"/><stop offset="0.7" stop-color="${tone}" stop-opacity="0"/></linearGradient></defs>`
     + `<rect width="600" height="800" fill="${s.frame.wood}"/><rect x="7" y="7" width="586" height="786" fill="#0c1010" stroke="${s.frame.trim}" stroke-width="2"/><rect x="23" y="23" width="554" height="754" fill="none" stroke="${s.frame.trim}" stroke-opacity="0.75"/>`

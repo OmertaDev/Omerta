@@ -328,8 +328,7 @@ const TIMED_CASE_ROTATION = Object.freeze([
   },
 ]);
 
-export function activeTimedWorldGraphs(now = Date.now()) {
-  const slot = Math.floor(now / TIMED_CASE_WINDOW_MS);
+function timedWorldGraphForSlot(slot: number) {
   const idx = ((slot % TIMED_CASE_ROTATION.length) + TIMED_CASE_ROTATION.length) % TIMED_CASE_ROTATION.length;
   const tpl = TIMED_CASE_ROTATION[idx];
   const graphId = `timed-case-${slot}`;
@@ -337,52 +336,64 @@ export function activeTimedWorldGraphs(now = Date.now()) {
   const closeId = `mystery:timed-${slot}-close`;
   const startsAt = new Date(slot * TIMED_CASE_WINDOW_MS).toISOString();
   const endsAt = new Date((slot + 1) * TIMED_CASE_WINDOW_MS).toISOString();
-  return [
-    {
-      id: graphId,
-      version: 1,
-      season: 'timed',
-      district: tpl.district,
-      timedSlot: slot,
-      startsAt,
-      endsAt,
-      title: tpl.title,
-      description: `Six-hour rotating ${tpl.district} dispatch. Complete before the window closes for intel, salvage parts, and local resident favor.`,
-      nodes: [
-        {
-          id: leadId,
-          type: 'mystery_step',
-          visibility: 'public',
-          district: tpl.district,
-          minLevel: 5,
-          interactionId: `timed_lead_${slot}`,
-          title: tpl.leadTitle,
-          description: `Open the active six-hour ${tpl.district} watch inquiry before the shift rotates.`,
-          requires: [],
-          discovers: [closeId],
-        },
-        {
-          id: closeId,
-          type: 'mystery_step',
-          visibility: 'discovered',
-          district: tpl.district,
-          minLevel: 5,
-          interactionId: `timed_close_${slot}`,
-          terminal: true,
-          title: tpl.closeTitle,
-          description: `Verify the ${tpl.district} watch findings with a local resident and close the timed dispatch.`,
-          requires: [leadId],
-          discovers: [],
-        },
-      ],
-    },
-  ];
+  return {
+    id: graphId,
+    version: 1,
+    season: 'timed',
+    district: tpl.district,
+    timedSlot: slot,
+    startsAt,
+    endsAt,
+    title: tpl.title,
+    description: `Six-hour rotating ${tpl.district} dispatch. Complete before the window closes for intel, salvage parts, and local resident favor.`,
+    nodes: [
+      {
+        id: leadId,
+        type: 'mystery_step',
+        visibility: 'public',
+        district: tpl.district,
+        minLevel: 5,
+        interactionId: `timed_lead_${slot}`,
+        title: tpl.leadTitle,
+        description: `Open the active six-hour ${tpl.district} watch inquiry before the shift rotates.`,
+        requires: [],
+        discovers: [closeId],
+      },
+      {
+        id: closeId,
+        type: 'mystery_step',
+        visibility: 'discovered',
+        district: tpl.district,
+        minLevel: 5,
+        interactionId: `timed_close_${slot}`,
+        terminal: true,
+        title: tpl.closeTitle,
+        description: `Verify the ${tpl.district} watch findings with a local resident and close the timed dispatch.`,
+        requires: [leadId],
+        discovers: [],
+      },
+    ],
+  };
 }
 
-export function resolveMysteryGraph(graphId: DomainValue, now = Date.now()) {
+export function activeTimedWorldGraphs(now = Date.now()) {
+  const slot = Math.floor(now / TIMED_CASE_WINDOW_MS);
+  return [timedWorldGraphForSlot(slot)];
+}
+
+export function resolveMysteryGraph(graphId: DomainValue, now = Date.now(), { allowHistoricalTimed = false }: { allowHistoricalTimed?: boolean } = {}) {
   const key = String(graphId || '');
   if (Object.hasOwn(MYSTERY_GRAPHS, key)) return MYSTERY_GRAPHS[key];
-  return activeTimedWorldGraphs(now).find((g: DomainValue) => g.id === key) || null;
+  const active = activeTimedWorldGraphs(now).find((g: DomainValue) => g.id === key);
+  if (active) return active;
+  if (allowHistoricalTimed) {
+    const match = /^timed-case-(\d+)$/.exec(key);
+    if (match) {
+      const slot = Number(match[1]);
+      if (Number.isSafeInteger(slot)) return timedWorldGraphForSlot(slot);
+    }
+  }
+  return null;
 }
 
 async function grantDistrictResidentFavor(client: PoolClientLike, ch: CharacterRecord, district: DomainValue) {
@@ -462,9 +473,10 @@ export function decorateInventory(board: DomainValue, { assignable = false }: Do
   };
 }
 
-export function recipeCatalogView(ch: CharacterRecord, owned: OwnedState, accountInventory: DomainValue) {
+export function recipeCatalogView(ch: CharacterRecord, owned: OwnedState, accountInventory: DomainValue, heirloomCarId: DomainValue = null) {
   const stackMap = new Map(accountInventory.stacks.map((s: DomainValue) => [s.templateId, s.qty]));
-  const eligibleCars = (owned?.cars || []).filter((c: DomainValue) => !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip);
+  const lockedHeirloomId = heirloomCarId ?? owned?.heirloomCarId ?? owned?.heirloom_car_id ?? null;
+  const eligibleCars = (owned?.cars || []).filter((c: DomainValue) => !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip && (!lockedHeirloomId || String(c.id) !== String(lockedHeirloomId)));
 
   return RECIPES.map((r: DomainValue) => {
     const blockedBy: DomainValue[] = [];
@@ -526,13 +538,25 @@ export async function mysteryCatalogForCharacter(q: Queryable, accountId: Domain
     [ch.id, accountId],
   )).rows;
   const byId = new Map(rows.map((r: DomainValue) => [r.graph_id, r]));
-  const allGraphs = [...Object.values(MYSTERY_GRAPHS), ...activeTimedWorldGraphs()];
+  const allGraphs: DomainValue[] = [...Object.values(MYSTERY_GRAPHS), ...activeTimedWorldGraphs()];
+  const knownIds = new Set(allGraphs.map((g: DomainValue) => g.id));
+  for (const r of rows) {
+    if (r.status === 'active' && !knownIds.has(r.graph_id)) {
+      const historical = resolveMysteryGraph(r.graph_id, Date.now(), { allowHistoricalTimed: true });
+      if (historical) {
+        allGraphs.push(historical);
+        knownIds.add(historical.id);
+      }
+    }
+  }
   return allGraphs.map((g: DomainValue) => formatCatalogMystery(g, byId.get(g.id)));
 }
 
 export async function loadMysteryProjection(q: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
-  const graph = resolveMysteryGraph(graphId);
+  const nowMs = Date.now();
+  const graph = resolveMysteryGraph(graphId, nowMs, { allowHistoricalTimed: true });
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
+  const expiredTimed = graph.season === 'timed' && Boolean(graph.endsAt) && Date.parse(graph.endsAt) <= nowMs;
   const inst = (await q.query(
     `SELECT * FROM mystery_instances
       WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4`,
@@ -555,6 +579,7 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
     const status = st?.state === 'completed' ? 'completed' : 'available';
     const blockedBy: DomainValue[] = [];
     if (inst.status === 'active' && status !== 'completed') {
+      if (expiredTimed) blockedBy.push({ code: 'expired', endsAt: graph.endsAt });
       for (const reqId of node.requires) {
         if (stateMap.get(reqId)?.state !== 'completed') blockedBy.push({ code: 'graph_dependency', required: reqId });
       }
@@ -792,7 +817,8 @@ export async function cityOpportunitiesBoard(db: Queryable, ch: CharacterRecord,
   const rawAccountInv = await inventoryBoard(db, { scope: 'account', id: accountId });
   const rawCharInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
   const mysteries = await mysteryCatalogForCharacter(db, accountId, ch);
-  const recipes = recipeCatalogView(ch, owned, rawAccountInv);
+  const hl = (await db.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
+  const recipes = recipeCatalogView(ch, owned, rawAccountInv, hl?.heirloom_car_id || null);
   const unclaimedIntelCount = await unclaimedCityIntelCountOf(db, accountId, ch);
   const accountInv = decorateInventory(rawAccountInv, { assignable: true });
   const characterInv = decorateInventory(rawCharInv);
@@ -880,7 +906,7 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
           LIMIT 1`,
         [other.name_lc, other.home_authority_token || '', ch.account_id],
       )).rows[0];
-      if (invited || other.district === ch.loc) deed = other;
+      if (other.account_id === ch.account_id || invited || other.district === ch.loc) deed = other;
     }
   }
   const mine = Boolean(deed && deed.account_id === ch.account_id);
@@ -1007,16 +1033,25 @@ export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, c
     throw new GameError('bad_layout', 'Choose 1 to 6 furnishings for your deed room.');
   }
   const allowed = new Set<string>(HOME_FURNISHINGS);
+  const seen = new Set<string>();
   const furnishings: string[] = [];
   for (const item of raw) {
     const s = typeof item === 'string' ? item.trim() : '';
     if (!allowed.has(s)) throw new GameError('bad_layout', `Unknown room furnishing: ${s || 'empty'}.`);
+    if (seen.has(s)) continue;
+    seen.add(s);
     furnishings.push(s);
   }
-  const deed = (await client.query(
-    'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
-    [ch.account_id],
-  )).rows[0];
+  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  const deed = wantedKey
+    ? (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
+        [ch.account_id, wantedKey],
+      )).rows[0]
+    : (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+        [ch.account_id],
+      )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const room = (await client.query(
@@ -1049,10 +1084,16 @@ export async function hostHomeActivity(ch: CharacterRecord, body: DomainValue, c
   if (!HOME_PUZZLE_IDS.includes(puzzleId as typeof HOME_PUZZLE_IDS[number])) {
     throw new GameError('bad_puzzle', "Choose 'evening-notebook', 'lights-out', or 'visitor-welcome'.");
   }
-  const deed = (await client.query(
-    'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
-    [ch.account_id],
-  )).rows[0];
+  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  const deed = wantedKey
+    ? (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
+        [ch.account_id, wantedKey],
+      )).rows[0]
+    : (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+        [ch.account_id],
+      )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const room = (await client.query(
@@ -1105,7 +1146,8 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
        FROM city_home_activities a
        JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.home_authority_token = a.authority_token AND sd.onchain_token_id IS NULL
        JOIN characters hc ON hc.id = a.host_character_id AND hc.alive
-      WHERE a.id=$1`,
+      WHERE a.id=$1
+      FOR UPDATE OF a`,
     [actId],
   )).rows[0];
   if (!act || act.status !== 'open') throw new GameError('activity_closed', 'That hosted room puzzle is no longer open.');
@@ -1456,17 +1498,25 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
 
 async function listDistrictContacts(db: Queryable, ch: CharacterRecord) {
   const liveNpcs = (await db.query(
-    'SELECT id, name, loc, generation FROM characters WHERE alive AND is_npc AND loc=$1 ORDER BY id LIMIT 6',
-    [ch.loc],
+    'SELECT id, name, loc, generation FROM characters WHERE alive AND is_npc AND id<>$1 ORDER BY id',
+    [ch.id],
   )).rows;
   const favorRows = (await db.query(
-    'SELECT npc_character_id, favor FROM city_npc_favors WHERE owner_character_id=$1 AND owner_generation=$2',
+    'SELECT npc_character_id, npc_generation, favor FROM city_npc_favors WHERE owner_character_id=$1 AND owner_generation=$2',
     [ch.id, Math.max(1, Math.floor(Number(ch.generation || 1)))],
   )).rows;
-  const favorMap = new Map(favorRows.map((r: DomainValue) => [String(r.npc_character_id), Number(r.favor || 0)]));
+  const favorMap = new Map(
+    favorRows.map((r: DomainValue) => [
+      `${String(r.npc_character_id)}:${Math.max(1, Math.floor(Number(r.npc_generation || 1)))}`,
+      Number(r.favor || 0),
+    ]),
+  );
   const contacts = DISTRICT_CONTACTS.map((c) => {
     const localLive = liveNpcs.find((n: DomainValue) => n.loc === c.district);
-    const favor = localLive ? (favorMap.get(String(localLive.id)) || 0) : 0;
+    const favorKey = localLive
+      ? `${String(localLive.id)}:${Math.max(1, Math.floor(Number(localLive.generation || 1)))}`
+      : null;
+    const favor = favorKey ? (favorMap.get(favorKey) || 0) : 0;
     return {
       id: c.id,
       name: c.name,
@@ -1536,11 +1586,17 @@ export async function listCityHomes(db: Queryable, ch: CharacterRecord, rawDistr
   return { district, myHome, homes: homes.filter((h: DomainValue) => h.district === district || h.mine), total: homes.length };
 }
 
-export async function getHomeInvitations(db: Queryable, ch: CharacterRecord) {
-  const ownDeed = (await db.query(
-    'SELECT name_lc, home_authority_token FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1',
-    [ch.account_id],
-  )).rows[0] || null;
+export async function getHomeInvitations(db: Queryable, ch: CharacterRecord, rawHomeKey?: DomainValue) {
+  const wantedKey = typeof rawHomeKey === 'string' && rawHomeKey.trim() ? rawHomeKey.trim().toLowerCase() : null;
+  const ownDeed = wantedKey
+    ? (await db.query(
+        'SELECT name_lc, home_authority_token FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL LIMIT 1',
+        [ch.account_id, wantedKey],
+      )).rows[0] || null
+    : (await db.query(
+        'SELECT name_lc, home_authority_token FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1',
+        [ch.account_id],
+      )).rows[0] || null;
   const incoming = (await db.query(
     `SELECT i.*, sd.name AS street_name, sd.district,
             (SELECT c.name FROM characters c WHERE c.account_id=i.owner_account_id AND c.alive LIMIT 1) AS host_name
@@ -1581,18 +1637,24 @@ export async function getHomeInvitations(db: Queryable, ch: CharacterRecord) {
 }
 
 export async function createHomeInvitation(client: PoolClientLike, ch: CharacterRecord, body: DomainValue) {
-  const deed = (await client.query(
-    'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
-    [ch.account_id],
-  )).rows[0];
+  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  const deed = wantedKey
+    ? (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
+        [ch.account_id, wantedKey],
+      )).rows[0]
+    : (await client.query(
+        'SELECT * FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL ORDER BY claimed_at LIMIT 1 FOR UPDATE',
+        [ch.account_id],
+      )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior before inviting guests.');
   const targetId = String(body?.guestCharacterId || '').trim();
   const targetName = String(body?.guestName || '').trim();
   if (!targetId && !targetName) throw new GameError('bad_guest', 'Choose a living street player to invite.');
   const guest = targetId
-    ? (await client.query('SELECT id, account_id, name FROM characters WHERE id=$1 AND alive', [targetId])).rows[0]
-    : (await client.query('SELECT id, account_id, name FROM characters WHERE LOWER(name)=LOWER($1) AND alive LIMIT 1', [targetName])).rows[0];
+    ? (await client.query('SELECT id, account_id, name FROM characters WHERE id=$1 AND alive AND NOT is_npc', [targetId])).rows[0]
+    : (await client.query('SELECT id, account_id, name FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND NOT is_npc LIMIT 1', [targetName])).rows[0];
   if (!guest) throw new GameError('no_target', 'No living player with that name was found.');
   if (guest.account_id === ch.account_id) throw new GameError('self_invite', 'You already own this deed room.');
   const existing = (await client.query(

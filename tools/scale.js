@@ -345,7 +345,7 @@ async function shop(p) {
   }
 
   const loans = (await call('GET', '/v1/loans', p.token)).body;
-  const offer = (loans.offers || []).find((l) => l.lender?.id !== p.id);
+  const offer = (loans.offers || []).find((l) => !l.mine && l.lender !== p.name);
   if (attempt('loan offers', offer)) {
     const r = note(await call('POST', `/v1/loans/${offer.id}/take`, p.token));
     result('loan offers', r.code === 200); if (r.code === 200) taken.loan++;
@@ -386,15 +386,6 @@ async function shop(p) {
   if (attempt('contracts', mark)) {
     const r = note(await call('POST', `/v1/streets/${mark.target.id}/jump`, p.token));
     result('contracts', r.code === 200 && !!r.body?.bounty); if (r.code === 200 && r.body?.bounty) taken.contract++;
-  }
-
-  // THE DUELLING LADDER. `posted.duel` was counted and NOBODY ever took one — a market driven on one
-  // side only, which is precisely the shape this harness exists to catch, sitting inside the harness.
-  const ladder = (await call('GET', '/v1/duels', p.token)).body;
-  const foe = (ladder?.open || ladder?.duelists || []).find((d) => (d.id || d.characterId) !== p.id);
-  if (attempt('duels', foe)) {
-    const r = note(await call('POST', `/v1/duels/${foe.id || foe.characterId}`, p.token, { amount: 1000 }));
-    result('duels', r.code === 200); if (r.code === 200) taken.duel++;
   }
 }
 

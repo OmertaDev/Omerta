@@ -262,7 +262,8 @@
         method: 'POST', body: { nonce: preparation.nonce, digest: preparation.digest },
       });
       showReceipt(result);
-      await refresh();
+      try { await refresh(); }
+      catch (refreshError) { status(refreshError.message, true); }
     } catch (error) {
       $('approval-result').textContent = error.message;
       // Fetch the current proposal before another attempt; never reuse an uncertain confirmation blindly.
@@ -283,7 +284,10 @@
   });
   addEventListener('pagehide', clearToken);
   if (!token) { $('signed-out').hidden = false; status(''); return; }
-  (async () => {
+  let retryButton = null;
+  async function startWorkspace() {
+    if (retryButton) retryButton.hidden = true;
+    status('Loading your connections…');
     try {
       showScopes(await api('/scopes'));
       await refresh();
@@ -291,6 +295,19 @@
       status('Connections and activity loaded.');
       const id = new URLSearchParams(location.search).get('preparation');
       if (id) await loadPreparation(id);
-    } catch (error) { status(error.message, true); }
-  })();
+    } catch (error) {
+      status(error.message, true);
+      if ($('signed-out').hidden && $('workspace').hidden) {
+        if (!retryButton) {
+          retryButton = element('button', 'Retry', 'secondary');
+          retryButton.type = 'button';
+          retryButton.id = 'retry-load';
+          retryButton.addEventListener('click', () => startWorkspace());
+          $('status').insertAdjacentElement('afterend', retryButton);
+        }
+        retryButton.hidden = false;
+      }
+    }
+  }
+  startWorkspace();
 })();
