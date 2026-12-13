@@ -6243,7 +6243,7 @@
       atIso: new Date().toISOString(), method, path,
     };
     if (failed) receipt.recovery = operationRecovery(result, { label, method, path, body, idempotencyKey, beforeDispatch, isCurrent, onReceipt, onResult });
-    if (!failed && Number(after?.cash || 0) > Number(before?.cash || 0)) window.__omertaSound?.play?.('cash');
+    if (!failed && Number(after?.cash || 0) > Number(before?.cash || 0)) globalThis.__omertaSound?.play?.('cash');
     feedbackUX?.enrich(receipt, before, after, result);
     operationReceipts.unshift(receipt);
     operationReceipts.splice(6);
@@ -12087,7 +12087,7 @@ async function renderStart() {
             <span class="t" style="color:var(--gold)">⚡ Your First Job — Pickpocket a Tourist</span>
             <div class="d" style="margin-top:3px">Pull your first street job right here in one click (2 nerve · $40–$120 · no lockup at Level 1).</div>
           </div>
-          <button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(me?.streetActionSeconds > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>
+          <button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>
         </div>
       </div>` : '';
     const bk = hm.book || me?.book || {};
