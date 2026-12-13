@@ -14,6 +14,8 @@ const JOBS = [
   { source: 'hero-poster.jpg', widths: [640, 960, 1440, 1920], quality: PHOTO_QUALITY },
   { source: 'landing-break.jpg', widths: [640, 960, 1440], quality: PHOTO_QUALITY },
   { source: 'district-cathedral.jpg', widths: [480, 960], quality: PHOTO_QUALITY },
+  { source: 'district-brick.jpg', widths: [480, 960], quality: PHOTO_QUALITY },
+  { source: 'district-canal.jpg', widths: [480, 960], quality: PHOTO_QUALITY },
   { source: 'pill-legacy.jpg', widths: [480, 960], quality: PHOTO_QUALITY },
   { source: 'district-foundry.jpg', widths: [480, 960], quality: PHOTO_QUALITY },
   { source: 'interior-kitchen.jpg', widths: [480, 960], quality: PHOTO_QUALITY },
