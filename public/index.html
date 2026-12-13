@@ -5529,7 +5529,7 @@
   const projections = createProjectionRefresh({
     worldPath: '/v1/commands',
     request: (path, ticket) => path === '/v1/projections/player'
-      ? (!me?.id ? Promise.resolve({ code: 404, body: { error: 'no_character' } }) : api('GET', '/v1/projections/player', undefined, { isCurrent: ticket.isCurrent }))
+      ? (!token ? Promise.resolve({ code: 404, body: { error: 'no_character' } }) : api('GET', '/v1/projections/player', undefined, { isCurrent: ticket.isCurrent }))
       : api('GET', '/v1/commands' + path.slice('/v1/commands'.length), undefined, { isCurrent: ticket.isCurrent }),
     clear: (kind) => {
       if (['session', 'character', 'player'].includes(kind)) {
@@ -11990,7 +11990,7 @@ async function renderStart() {
             <span class="t" style="color:var(--gold)">⚡ Your First Job — Pickpocket a Tourist</span>
             <div class="d" style="margin-top:3px">Pull your first street job right here in one click (2 nerve · $40–$120 · no lockup at Level 1).</div>
           </div>
-          <button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(me?.streetActionSeconds > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>
+          <button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>
         </div>
       </div>` : '';
     const bk = hm.book || me?.book || {};
