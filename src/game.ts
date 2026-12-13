@@ -247,6 +247,10 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     UNION ALL SELECT 'hl', id, item_id, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, NULL::numeric, expires_at
       FROM character_hot_loot
       WHERE character_id=$1 AND NOT consumed AND equipped AND (expires_at IS NULL OR expires_at > now())
+    UNION ALL SELECT 'hlinv', kind, NULL::text, COUNT(*)::numeric, NULL::numeric, NULL::timestamptz
+      FROM character_hot_loot
+      WHERE character_id=$1 AND NOT consumed AND NOT equipped AND (expires_at IS NULL OR expires_at > now())
+      GROUP BY kind
     UNION ALL SELECT 'rms', NULL::text, NULL::text, level_req::numeric, NULL::numeric, claimed_at
       FROM character_road_milestones WHERE character_id=$1
     UNION ALL SELECT 'tac', COALESCE(buzz_kind, ''),
@@ -302,6 +306,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const refx = of('refx', (r: DomainValue) => ({ respect: Number(r.n) }));
   const mdone = of('mdone', (r: DomainValue) => ({ mission_id: r.k }));
   const hotLootEquipped = of('hl', (r: DomainValue) => ({ id: r.k, item_id: r.k2, equipped: Number(r.n) === 1, consumed: false, expires_at: r.ts })).rows;
+  const hotLootUnequipped = Object.fromEntries(of('hlinv', (r: DomainValue) => [r.k, Number(r.n || 0)]).rows);
   const roadMilestonesClaimed = new Set(of('rms', (r: DomainValue) => Number(r.n)).rows);
   const tacRow = grp.get('tac')?.[0] || null;
   const tactical: DomainValue = (() => {
@@ -430,6 +435,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   return {
     catchupMult,
     hotLootEquipped,
+    hotLootUnequipped,
     hotLootFx,
     roadMilestonesClaimed,
     businesses,
@@ -1475,6 +1481,10 @@ const COACH_RULES = [
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && ['Still running solo', 'A family gives you access to shared turf, tribute, wars, and backup. You can also keep playing solo.', 'family'],
   (s: DomainValue) => !s.ch.will_business_kind && (s.lvl >= 6 || Number(s.ch.cash) + Number(s.ch.bank) >= 25000 || (s.owned.businesses || []).length > 0) && ['Seal your Underworld Will', 'Seal a Bloodline Trust (30% bank shielded up to $250k) or name an owned front in your Will on My Profile or Streets so your heir starts ahead.', 'profile'],
   (s: DomainValue) => !s.ch.getaway_car_id && s.lvl >= 8 && (s.owned.cars || []).some((c: DomainValue) => !c.listed && !c.pledged && Number(c.dmg || 0) < 90) && ['Stage a getaway car', 'Assign a clean garage car as your staged getaway car in The Garage to boost street crime odds and cut bust time.', 'garage'],
+  (s: DomainValue) => s.roadMilestoneReady && [`Claim Road to 30 reward (L${s.roadMilestoneReady.level})`, `${s.roadMilestoneReady.title} is unlocked — ${s.roadMilestoneReady.rewardLabel}. Open Hot Loot & Milestones on Streets to claim it.`, 'streets'],
+  (s: DomainValue) => s.pityNearFull && ['Tip-Off Gauge is almost full', `You are at ${s.hotLootPity}/${HOT_LOOT_CONFIG.PITY_MAX} on your Tip-Off Gauge — your next Go Loud win guarantees a Hot Loot drop.`, 'streets'],
+  (s: DomainValue) => s.unequippedHotGear && ['Equip your Hot Gear', 'You have an open Hot Slot and Hot Gear cooling in your stash. Equip it on Streets before the clock runs down.', 'streets'],
+  (s: DomainValue) => s.unusedHotBurner && ['Activate a Hot Burner', 'You are carrying an unused timed or Crew Burner from Go Loud. Pop it on Streets before a run to boost odds or buff your crew.', 'streets'],
 ];
 
 const parseOnboard = (raw: DomainValue) => {
@@ -1565,6 +1575,14 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
       );
       return ch.loc === fp.districtId && fpWorked && Number(ch.flashpoint_claimed_slot || 0) < fp.slot;
     })(),
+    roadMilestoneReady: ROAD_TO_30_MILESTONES.find((m) =>
+      lvl >= m.level && !(owned.roadMilestonesClaimed instanceof Set && owned.roadMilestonesClaimed.has(m.level)),
+    ) || null,
+    hotLootPity: Number(owned.tactical?.hotLootPity || 0),
+    pityNearFull: Number(owned.tactical?.hotLootPity || 0) >= HOT_LOOT_CONFIG.PITY_MAX - 1,
+    unequippedHotGear: Number(owned.hotLootUnequipped?.gear || 0) > 0
+      && (owned.hotLootEquipped || []).length < hotLootSlotsOf(lvl),
+    unusedHotBurner: Number(owned.hotLootUnequipped?.burner || 0) > 0,
   };
   const rungs: DomainValue[] = [];
   for (const rule of COACH_RULES) {
@@ -2137,7 +2155,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         }
       }
       await h.rngLog(client, ch.id, `crime:${c.id}`, roll, favorApplies ? `success favor+${favorSuccessBonus}` : 'success');
-      await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: true });
+      await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: true, approach: ap.id });
       await h.bumpDaily(client, ch.id, 'crime');
       await bumpFamilyTask(client, h, 'crime', 1);
       await bumpMastery(client, h, ch, 'larceny', 'crime'); // THE TRADES — a pulled job is the larceny grind
@@ -2311,7 +2329,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     }
     if (jailS > 0) ch.jail_until = new Date(Date.now() + jailS * 1000);
     await h.rngLog(client, ch.id, `crime:${c.id}`, roll, favorApplies ? `fail favor+${favorSuccessBonus}` : 'fail');
-    await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: false });
+    await h.track(client, ch.account_id, 'crime_attempt', { id: c.id, success: false, approach: ap.id });
     const soldier = second ? await soldierResult(client, h, ch, second, { success: false, cause: 'busted on a job' }) : null;
     let hotLootFailPity: DomainValue = null;
     if (ap.id === 'loud') {

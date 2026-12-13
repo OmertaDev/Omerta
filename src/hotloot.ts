@@ -2,10 +2,13 @@ import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 import { GameError, notify } from './game.ts';
 import { postCityWire } from './citywire.ts';
+import { logCollect } from './collection.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 import {
   HOT_LOOT_CONFIG,
   HOT_LOOT_TIERS,
   ROAD_TO_30_MILESTONES,
+  dayOf,
   hotLootDropChanceOf,
   hotLootItemOf,
   hotLootSlotsOf,
@@ -219,7 +222,9 @@ export async function rollLoudHotLoot(
   if (h.owned?.tactical) h.owned.tactical.hotLootPity = 0;
 
   await h.rngLog(client, ch.id, 'crime:hot_loot', roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
+  await h.track(client, ch.account_id, 'hot_loot_drop', { tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady });
   if (drop.tier === 'immortal') {
+    await logCollect(client, ch.account_id, 'immortals', drop.itemId);
     await notify(client, ch.id, 'hot_loot_immortal', {
       itemId: drop.itemId,
       name: drop.name,
@@ -352,6 +357,7 @@ export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, cli
     await client.query('UPDATE character_hot_loot SET equipped=false WHERE id=$1', [toDrop.id]);
   }
   await client.query('UPDATE character_hot_loot SET equipped=true WHERE id=$1', [row.id]);
+  await h.track(client, ch.account_id, 'hot_loot_equip', { tier: row.tier, itemId: row.item_id });
   return {
     ok: true,
     equippedId: row.id,
@@ -453,6 +459,7 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
     }
   }
 
+  await h.track(client, ch.account_id, 'hot_loot_activate', { tier: row.tier, itemId: def.id, crew: Boolean(def.crew), crewBuffedCount });
   return {
     ok: true,
     activated: def.id,
@@ -522,10 +529,33 @@ export async function claimRoadMilestone(ch: CharacterRecord, levelReq: DomainVa
       granted.push(await grantHotLootItem(client, ch, bonusDef, { source: `road_l${milestone.level}` }));
     }
   }
+  await h.track(client, ch.account_id, 'road_milestone_claim', { level: milestone.level });
   return {
     ok: true,
     milestone: { level: milestone.level, title: milestone.title, rewardLabel: milestone.rewardLabel },
     granted,
     board: await getHotLootBoard(ch, client, h),
   };
+}
+
+export async function awardCrewHeistLoot(client: PoolClientLike, member: DomainValue) {
+  const pityGain = 2;
+  const tacRes = await client.query(
+    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+     VALUES ($1, LEAST($3::int, $2::int))
+     ON CONFLICT (actor_id) DO UPDATE
+       SET hot_loot_pity = LEAST($3::int, character_tactical_state.hot_loot_pity + $2::int)
+     RETURNING hot_loot_pity`,
+    [String(member.id), pityGain, HOT_LOOT_CONFIG.PITY_MAX],
+  );
+  const pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  let burner: DomainValue = null;
+  const firstToday = await takeAccountDailyClaim(client, member.account_id, dayOf(), 'heist_loot', 'crew_burner');
+  if (firstToday) {
+    const def = hotLootItemOf('hl_crewrye');
+    if (def) {
+      burner = await grantHotLootItem(client, member, def, { source: 'crew_heist' });
+    }
+  }
+  return { pityGain, pity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, burner };
 }

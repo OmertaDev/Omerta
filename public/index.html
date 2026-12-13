@@ -6324,11 +6324,11 @@
             playVignette({ art: `/v1/art/crime/${cm[1]}`, good: r.body.success,
               stamp: r.body.success
                 ? (r.body.hotLootDrop
-                  ? `${String(r.body.hotLootDrop.tierName || r.body.hotLootDrop.tier || 'HOT').toUpperCase()} LOOT DROP`
+                  ? `${r.body.hotLootDrop.tier === 'immortal' ? '★ ' : r.body.hotLootDrop.tier === 'epic' ? '◆ ' : ''}${String(r.body.hotLootDrop.tierName || r.body.hotLootDrop.tier || 'HOT').toUpperCase()} LOOT DROP`
                   : r.body.fatEnvelope ? 'FAT ENVELOPE · 2× CASH' : r.body.hotHand ? `HOT HAND · ${r.body.crimeStreak}×` : 'CLEAN JOB')
                 : (r.body.alleySlip ? 'SLIPPED THE ALLEY' : 'BUSTED'),
               sub: (r.body.success
-                ? `+$${fmt(r.body.take || 0)}${r.body.rep ? ` · +${r.body.rep} respect` : ''}${r.body.crates ? ` · +${r.body.crates} crate${r.body.crates > 1 ? 's' : ''}` : ''}${r.body.starterDrop ? ' · +1 Hip Flask' : ''}${r.body.hotLootDrop ? ` · 🎁 ${r.body.hotLootDrop.name}` : ''}`
+                ? `+$${fmt(r.body.take || 0)}${r.body.rep ? ` · +${r.body.rep} respect` : ''}${r.body.crates ? ` · +${r.body.crates} crate${r.body.crates > 1 ? 's' : ''}` : ''}${r.body.starterDrop ? ' · +1 Hip Flask' : ''}${r.body.hotLootDrop ? ` · 🎁 ${r.body.hotLootDrop.name}${r.body.hotLootDrop.permanent ? ' (PERMANENT)' : ''}` : ''}`
                 : (r.body.alleySlip ? 'No lockup (rookie grace · +3 heat)' : r.body.jailSeconds ? `${minsTxt(r.body.jailSeconds)} in lockup` : 'it went sideways')) + mk + (flavorLine ? ` · ${flavorLine}` : '') });
           } else {
             // no cinematic: still let a gain LAND somewhere, rather than only in a corner toast

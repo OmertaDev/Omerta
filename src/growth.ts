@@ -369,7 +369,9 @@ const CHECKS: DomainValue = {
 export async function funnelStats(pool: DbPool) {
   const l5 = PACING.LEVEL_DIVISOR * 4 * 4;
   const l10 = PACING.LEVEL_DIVISOR * 9 * 9;
+  const l15 = PACING.LEVEL_DIVISOR * 14 * 14;
   const l20 = PACING.LEVEL_DIVISOR * 19 * 19;
+  const l30 = PACING.LEVEL_DIVISOR * 29 * 29;
   const [
     charRow,
     gangMemberRow,
@@ -382,6 +384,8 @@ export async function funnelStats(pool: DbPool) {
     careerRows,
     careerCashRow,
     scRows,
+    hotLootTelemetryRows,
+    crimeApproachRows,
   ] = await Promise.all([
     pool.query(
       `SELECT COUNT(*) AS total,
@@ -389,13 +393,17 @@ export async function funnelStats(pool: DbPool) {
               COUNT(*) FILTER (WHERE NOT alive) AS dead,
               COUNT(*) FILTER (WHERE alive AND respect < $1) AS lvl_1_4,
               COUNT(*) FILTER (WHERE alive AND respect >= $1 AND respect < $2) AS lvl_5_9,
-              COUNT(*) FILTER (WHERE alive AND respect >= $2 AND respect < $3) AS lvl_10_19,
-              COUNT(*) FILTER (WHERE alive AND respect >= $3) AS lvl_20_plus,
+              COUNT(*) FILTER (WHERE alive AND respect >= $2 AND respect < $3) AS lvl_10_14,
+              COUNT(*) FILTER (WHERE alive AND respect >= $3 AND respect < $4) AS lvl_15_19,
+              COUNT(*) FILTER (WHERE alive AND respect >= $2 AND respect < $4) AS lvl_10_19,
+              COUNT(*) FILTER (WHERE alive AND respect >= $4 AND respect < $5) AS lvl_20_29,
+              COUNT(*) FILTER (WHERE alive AND respect >= $5) AS lvl_30_plus,
+              COUNT(*) FILTER (WHERE alive AND respect >= $4) AS lvl_20_plus,
               COUNT(*) FILTER (WHERE alive AND lc_crime > 0) AS pulled_a_job,
               COUNT(*) FILTER (WHERE alive AND path IS NOT NULL) AS declared_path
          FROM characters
         WHERE NOT is_npc`,
-      [l5, l10, l20],
+      [l5, l10, l15, l20, l30],
     ),
     pool.query('SELECT COUNT(DISTINCT character_id) AS n FROM gang_members'),
     pool.query(
@@ -429,6 +437,8 @@ export async function funnelStats(pool: DbPool) {
     pool.query('SELECT account_id, task_id FROM career_claims'),
     pool.query("SELECT COALESCE(SUM(amount),0) AS n FROM transactions WHERE reason LIKE 'career:%'"),
     pool.query("SELECT account_id, props FROM telemetry WHERE event='screen_open' ORDER BY at DESC LIMIT 50000"),
+    pool.query("SELECT event, props FROM telemetry WHERE event IN ('hot_loot_drop','hot_loot_equip','hot_loot_activate','road_milestone_claim') ORDER BY at DESC LIMIT 50000"),
+    pool.query("SELECT props FROM telemetry WHERE event='crime_attempt' ORDER BY at DESC LIMIT 50000"),
   ]);
 
   const cr = charRow.rows[0] || {};
@@ -442,7 +452,11 @@ export async function funnelStats(pool: DbPool) {
   const levels = {
     lvl_1_4: Number(cr.lvl_1_4 || 0),
     lvl_5_9: Number(cr.lvl_5_9 || 0),
+    lvl_10_14: Number(cr.lvl_10_14 || 0),
+    lvl_15_19: Number(cr.lvl_15_19 || 0),
     lvl_10_19: Number(cr.lvl_10_19 || 0),
+    lvl_20_29: Number(cr.lvl_20_29 || 0),
+    lvl_30_plus: Number(cr.lvl_30_plus || 0),
     lvl_20_plus: Number(cr.lvl_20_plus || 0),
   };
   const progression = {
@@ -527,7 +541,35 @@ export async function funnelStats(pool: DbPool) {
   for (const [s, n] of Object.entries(screens.opens as Record<string, number>)) {
     screens.reach[s] = screens.reporters ? Math.round((n / screens.reporters) * 100) : 0;
   }
-  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens };
+  const hotLoot: DomainValue = {
+    drops: 0,
+    dropsByTier: { common: 0, uncommon: 0, rare: 0, epic: 0, immortal: 0 },
+    equips: 0,
+    burnerActivations: 0,
+    crewBurnerActivations: 0,
+    milestoneClaims: 0,
+    approachSplit: { quiet: 0, standard: 0, loud: 0 },
+  };
+  for (const r of hotLootTelemetryRows.rows) {
+    const p = parseTelemetryProps(r.props);
+    if (r.event === 'hot_loot_drop') {
+      hotLoot.drops++;
+      if (p.tier && hotLoot.dropsByTier[p.tier] !== undefined) hotLoot.dropsByTier[p.tier]++;
+    } else if (r.event === 'hot_loot_equip') {
+      hotLoot.equips++;
+    } else if (r.event === 'hot_loot_activate') {
+      hotLoot.burnerActivations++;
+      if (p.crew) hotLoot.crewBurnerActivations++;
+    } else if (r.event === 'road_milestone_claim') {
+      hotLoot.milestoneClaims++;
+    }
+  }
+  for (const r of crimeApproachRows.rows) {
+    const p = parseTelemetryProps(r.props);
+    const ap = p.approach === 'quiet' || p.approach === 'loud' ? p.approach : 'standard';
+    hotLoot.approachSplit[ap]++;
+  }
+  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot };
 }
 
 // ── THE RECRUITERS (§7.13 status boards — organic-growth hall of fame) ──
