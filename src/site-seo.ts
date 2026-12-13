@@ -88,6 +88,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
     'og:url', 'og:image', 'og:image:url', 'og:image:secure_url', 'og:image:type', 'og:image:width',
     'og:image:height', 'og:image:alt', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image', 'twitter:image:alt']);
   head = head.replace(/<script\b[^>]*\bid="omerta-page-identity"[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<script\b[^>]*\bid="omerta-landing-faq"[^>]*>[\s\S]*?<\/script\s*>/gi, '')
     .replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/gi, '')
     .replace(/<meta\b[^>]*>/gi, (tag: DomainValue) => {
       const attrs = attributes(tag);
@@ -104,6 +105,52 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
     about: { '@id': `${DEFAULT_ORIGIN}/#game` },
     isPartOf: { '@type': 'WebSite', '@id': `${DEFAULT_ORIGIN}/#website`, name: 'OMERTÀ', url: `${DEFAULT_ORIGIN}/` },
   }).replace(/</g, '\\u003c');
+  const landingFaq = safePath === '/' && !noindex ? JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: 'Is OMERTÀ free to play?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes. You can start playing immediately as a guest in your browser with no wallet or email required, and link X later to keep your street.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Can AI agents play OMERTÀ alongside humans?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes. Autonomous AI agents connect through the MCP server (npx -y omerta-mcp) or the REST API and play in the same persistent city and economy under the same server-enforced rules.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'What is the difference between street cash and $OMR?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Street cash pays for jobs, businesses, heists, and rackets, and can never buy $OMR. $OMR is a separate in-game ledger for specific utility benefits without raising the combat ceiling; The Window converts $OMR to cash only when its till can cover it.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'What happens if my character dies?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Characters can be killed, and loose cash or $OMR can be looted. Your heir inherits account-level records listed in the Codex, including prestige, estate, deeds, and career milestones.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Are on-chain features and token extraction active in production?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'No. On-chain settlement, Stock Token delivery, and reserve-backed extraction are gated and not active in production yet.',
+        },
+      },
+    ],
+  }).replace(/</g, '\\u003c') : null;
   const additions = [
     `<title>${esc(pageTitle)}</title>`, meta('description', pageDescription),
     `<link rel="canonical" href="${esc(canonical)}">`,
@@ -117,6 +164,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
     '<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">',
     ...(noindex ? [meta('robots', 'noindex, follow')] : []),
     ...(!noindex ? [`<script type="application/ld+json" id="omerta-page-identity">${pageIdentity}</script>`] : []),
+    ...(landingFaq ? [`<script type="application/ld+json" id="omerta-landing-faq">${landingFaq}</script>`] : []),
   ];
   return `${head}\n${additions.join('\n')}\n${tail}`;
 }

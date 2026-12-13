@@ -2,12 +2,12 @@ import type { DomainValue } from './types.ts';
 import { checkPublicRateLimit, rateLimitsEnabled } from './ratelimit.ts';
 
 export const SITE_ANALYTICS_PAGES = Object.freeze([
-  '/', '/wiki', '/arena', '/play', '/sale', '/path', '/defi', '/fee-flows', '/guides/getting-started',
+  '/', '/wiki', '/arena', '/blotter', '/paper', '/play', '/sale', '/path', '/defi', '/fee-flows', '/guides/getting-started',
   '/privacy', '/terms', '/dmca', '/resources',
   ...['gun', 'ledger', 'kitchen', 'wheel', 'shadow', 'ring'].map((id: DomainValue) => `/path/${id}`),
 ]);
 const pages = SITE_ANALYTICS_PAGES;
-const targets = Object.freeze(['/', '/wiki', '/arena', '/play', '/sale', '/path', '/agents', '/defi', '/fee-flows', '/guides/getting-started', 'guest_start']);
+const targets = Object.freeze(['/', '/wiki', '/arena', '/blotter', '/paper', '/play', '/sale', '/path', '/agents', '/defi', '/fee-flows', '/guides/getting-started', 'guest_start']);
 const completionTargets = Object.freeze(['signup_success', 'first_job_completed']);
 export const SITE_ANALYTICS_RETENTION_DAYS = 90;
 const counterPrefix = 'website_count:';

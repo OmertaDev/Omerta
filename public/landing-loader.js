@@ -4,14 +4,31 @@ export function landingLoader() {
   /* OMERTA_LANDING_LANGUAGES */
   /* OMERTA_LANDING_SCENES */
   /* OMERTA_PUBLIC_LANDING */
-  if (new URLSearchParams(location.search).get('ui') !== 'classic') {
-    document.documentElement.dataset.omertaSkin = 'retro';
+  const uiParam = new URLSearchParams(location.search).get('ui');
+  const applySkin = mode => {
+    const root = document.documentElement;
+    if (mode === 'classic') {
+      delete root.dataset.omertaSkin;
+      delete root.dataset.retroTheme;
+      return 'classic';
+    }
+    root.dataset.omertaSkin = 'retro';
+    const theme = (mode === 'winamp' || mode === 'amber') ? mode : 'xbox';
+    if (theme === 'xbox') delete root.dataset.retroTheme;
+    else root.dataset.retroTheme = theme;
+    return theme;
+  };
+  let initialSkin = 'xbox';
+  if (uiParam === 'classic') {
+    initialSkin = applySkin('classic');
+  } else {
+    let savedMode = null, savedTheme = null;
     try {
-      const savedTheme = localStorage.getItem('omerta_retro_theme');
-      if (savedTheme === 'xbox' || savedTheme === 'winamp' || savedTheme === 'amber') {
-        document.documentElement.dataset.retroTheme = savedTheme;
-      }
+      savedMode = localStorage.getItem('omerta_ui_mode');
+      savedTheme = localStorage.getItem('omerta_retro_theme');
     } catch { /* Storage is optional in restricted contexts. */ }
+    if (savedMode === 'classic' && uiParam !== 'retro') initialSkin = applySkin('classic');
+    else initialSkin = applySkin(savedTheme || 'xbox');
   }
   const $ = selector => document.querySelector(selector);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -68,18 +85,37 @@ export function landingLoader() {
     document.documentElement.dir = I18N[lang]?.rtl ? 'rtl' : 'ltr';
     for (const node of document.querySelectorAll('#screen-auth [data-i18n]'))
       node.textContent = I18N[lang][node.dataset.i18n] || I18N.en[node.dataset.i18n] || node.textContent;
-    const picker = document.createElement('span'); picker.id = 'landing-language-controls';
-    const label = document.createElement('label'); label.className = 'visually-hidden'; label.htmlFor = 'landing-language';
-    label.textContent = 'Language — menus only (the game text stays English)';
-    const select = document.createElement('select'); select.id = 'landing-language'; select.className = 'langpick'; select.title = label.textContent;
+    const skinWrap = document.createElement('span'); skinWrap.id = 'landing-skin-controls'; skinWrap.className = 'lfoot-control';
+    const skinLabel = document.createElement('label'); skinLabel.htmlFor = 'landing-skin'; skinLabel.textContent = 'Skin';
+    const skinSelect = document.createElement('select'); skinSelect.id = 'landing-skin'; skinSelect.className = 'langpick';
+    skinSelect.setAttribute('aria-label', 'Visual skin and theme');
+    for (const [val, text] of [['xbox', 'Retro Phosphor'], ['winamp', 'Winamp Steel'], ['amber', 'CRT Amber'], ['classic', 'Classic Noir']]) {
+      const opt = document.createElement('option'); opt.value = val; opt.textContent = text; opt.selected = val === initialSkin; skinSelect.append(opt);
+    }
+    listen(skinSelect, 'change', () => {
+      initialSkin = applySkin(skinSelect.value);
+      try {
+        localStorage.setItem('omerta_ui_mode', initialSkin === 'classic' ? 'classic' : 'retro');
+        if (initialSkin !== 'classic') localStorage.setItem('omerta_retro_theme', initialSkin);
+      } catch { /* preferences cannot persist */ }
+    });
+    skinWrap.append(skinLabel, skinSelect);
+
+    const picker = document.createElement('span'); picker.id = 'landing-language-controls'; picker.className = 'lfoot-control';
+    const label = document.createElement('label'); label.htmlFor = 'landing-language';
+    label.textContent = 'Game UI';
+    const select = document.createElement('select'); select.id = 'landing-language'; select.className = 'langpick';
+    select.title = 'In-game menu language (landing prose stays English)';
+    select.setAttribute('aria-label', 'In-game menu language');
     for (const [key, value] of Object.entries(I18N)) {
       const option = document.createElement('option'); option.value = key;
-      option.textContent = value.name + (key === 'en' ? '' : ' (menus)'); option.selected = key === lang; select.append(option);
+      option.textContent = value.name + (key === 'en' ? '' : ' (in-game menus)'); option.selected = key === lang; select.append(option);
     }
     listen(select, 'change', () => { try { localStorage.setItem('omerta_lang', select.value); location.reload(); } catch { /* preferences cannot persist */ } });
     picker.append(label, select);
-    ($('#screen-auth .lfoot-utility') || $('#screen-auth .lfoot'))?.append(picker);
-    cleanup.push(() => picker.remove());
+    const utilHost = $('#screen-auth .lfoot-utility') || $('#screen-auth .lfoot');
+    utilHost?.append(skinWrap, picker);
+    cleanup.push(() => { skinWrap.remove(); picker.remove(); });
 
     const reveal = node => {
       if (!node || node.dataset.artLoaded) return;

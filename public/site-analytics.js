@@ -1,9 +1,9 @@
 (() => {
   'use strict';
   const key = 'omerta_site_analytics';
-  const pages = new Set(['/', '/wiki', '/arena', '/play', '/sale', '/path', '/defi', '/fee-flows', '/guides/getting-started', '/privacy', '/terms', '/dmca', '/resources',
+  const pages = new Set(['/', '/wiki', '/arena', '/blotter', '/paper', '/play', '/sale', '/path', '/defi', '/fee-flows', '/guides/getting-started', '/privacy', '/terms', '/dmca', '/resources',
     ...['gun', 'ledger', 'kitchen', 'wheel', 'shadow', 'ring'].map(id => `/path/${id}`)]);
-  const targets = new Set(['/', '/wiki', '/arena', '/play', '/sale', '/path', '/agents', '/defi', '/fee-flows', '/guides/getting-started']);
+  const targets = new Set(['/', '/wiki', '/arena', '/blotter', '/paper', '/play', '/sale', '/path', '/agents', '/defi', '/fee-flows', '/guides/getting-started']);
   const page = location.pathname;
   if (!pages.has(page)) return;
   const blocked = () => navigator.globalPrivacyControl === true || navigator.doNotTrack === '1' || window.doNotTrack === '1';
@@ -40,9 +40,9 @@
   controls.id = 'site-analytics-choices';
   controls.innerHTML = '<summary>Analytics choices</summary><div><p>Help improve OMERTÀ with optional counts of page views, public link clicks and confirmed onboarding milestones. No tracking cookies, account details or visitor identifiers.</p><p><a href="/privacy">Privacy policy</a></p><p class="site-analytics-actions"><button type="button" data-choice="accepted">Allow counts</button><button type="button" data-choice="declined">Decline</button></p><p role="status" class="site-analytics-status"></p></div>';
   const style = document.createElement('style');
-  style.textContent = '#site-analytics-choices{position:relative;margin:12px;width:max-content;max-width:min(340px,calc(100vw - 24px));font:13px/1.5 system-ui,sans-serif;color:#e6dfd2;background:#141214;border:1px solid #695c44;border-radius:6px;box-shadow:0 4px 16px #0005}#site-analytics-choices summary{cursor:pointer;padding:8px 12px;font-size:12px}#site-analytics-choices>div{padding:0 12px 10px}#site-analytics-choices p{margin:8px 0}#site-analytics-choices a{color:#e0bd72}#site-analytics-choices .site-analytics-actions{display:flex;gap:8px}#site-analytics-choices button{flex:1;min-height:44px;cursor:pointer;border:1px solid #86734e;border-radius:4px;background:#242024;color:#eee7dc;font:inherit;padding:8px}#site-analytics-choices button:focus-visible,#site-analytics-choices summary:focus-visible{outline:2px solid #e0bd72;outline-offset:2px}#site-analytics-choices button:disabled{opacity:.65;cursor:default}';
+  style.textContent = '#site-analytics-choices{position:relative;margin:12px;width:max-content;max-width:min(340px,calc(100vw - 24px));font:13px/1.5 system-ui,sans-serif;color:var(--land-ink,var(--om-text-primary,#e6dfd2));background:var(--land-surface,var(--om-surface-panel,#141214));border:1px solid var(--land-line-strong,var(--om-border-strong,#695c44));border-radius:6px;box-shadow:0 4px 16px #0005}#site-analytics-choices summary{cursor:pointer;padding:8px 12px;font-size:12px}#site-analytics-choices>div{padding:0 12px 10px}#site-analytics-choices p{margin:8px 0}#site-analytics-choices a{color:var(--land-accent-bright,var(--om-action-primary-hover,#e0bd72))}#site-analytics-choices .site-analytics-actions{display:flex;gap:8px}#site-analytics-choices button{flex:1;min-height:44px;cursor:pointer;border:1px solid var(--land-line-strong,var(--om-border-strong,#86734e));border-radius:4px;background:var(--land-well,var(--om-surface-raised,#242024));color:var(--land-ink,var(--om-text-primary,#eee7dc));font:inherit;padding:8px}#site-analytics-choices button:focus-visible,#site-analytics-choices summary:focus-visible{outline:2px solid var(--land-focus,var(--om-action-primary-hover,#e0bd72));outline-offset:2px}#site-analytics-choices button:disabled{opacity:.65;cursor:default}';
   document.head.append(style);
-  (document.querySelector('.lfoot') || document.querySelector('footer') || document.body).append(controls);
+  (document.querySelector('.lfoot-utility') || document.querySelector('.lfoot') || document.querySelector('footer') || document.body).append(controls);
   const update = () => {
     controls.querySelector('.site-analytics-status').textContent = blocked() ? 'Your browser privacy signal has disabled optional counts.'
       : preference === 'accepted' ? 'Optional counts are on. You can decline at any time.' : 'Optional counts are off.';
