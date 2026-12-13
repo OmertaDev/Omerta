@@ -74,7 +74,8 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
   }
 
   if (h.owned.gangId) {
-    const canPay = ['boss', 'underboss'].includes(h.owned.gangRole);
+    const canPaySov = ['boss', 'underboss'].includes(h.owned.gangRole);
+    const canPayTerritory = ['boss', 'underboss', 'capo'].includes(h.owned.gangRole);
     if (ops.length) {
       const owed = ops.reduce((a: DomainValue, o: DomainValue) => a + num(o.upkeepOwed), 0);
       const coldN = ops.filter((o: DomainValue) => o.cold).length;
@@ -83,15 +84,16 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
         flavor: 'upkeep', tab: 'family', currency: 'treasury',
         perHr: ops.reduce((a: DomainValue, o: DomainValue) => a + num(o.upkeepPerHr), 0), perDay: null, owed,
         cold: coldN > 0, coldCount: coldN, coldSeconds: null, coldWord: 'gone cold',
-        pay: 'POST /v1/territory/upkeep', how: 'from the family treasury (boss/underboss)', canPay,
+        pay: 'POST /v1/territory/upkeep', how: 'from the family treasury (boss/underboss/capo)', canPay: canPayTerritory,
       });
     }
-    const mine = (sov.structures || []).filter((s: DomainValue) => s.mine && num(s.upkeepOwed) > 0);
+    const mine = (sov.structures || []).filter((s: DomainValue) => s.mine && (num(s.upkeepOwed) > 0 || s.crumbling));
+    const crumblingN = mine.filter((s: DomainValue) => s.crumbling).length;
     if (mine.length) items.push({
       id: 'sov', label: `The strongholds (${mine.length})`, flavor: 'upkeep', tab: 'family', currency: 'treasury',
       perHr: null, perDay: null, owed: mine.reduce((a: DomainValue, s: DomainValue) => a + num(s.upkeepOwed), 0),
-      cold: false, coldCount: 0, coldSeconds: null, coldWord: 'crumbling',
-      pay: 'POST /v1/sov/upkeep', how: 'from the family treasury (boss/underboss)', canPay,
+      cold: crumblingN > 0, coldCount: crumblingN, coldSeconds: null, coldWord: 'crumbling',
+      pay: 'POST /v1/sov/upkeep', how: 'from the family treasury (boss/underboss)', canPay: canPaySov,
     });
   }
 

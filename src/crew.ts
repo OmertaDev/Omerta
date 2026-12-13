@@ -11,6 +11,11 @@ export async function crewIdOf(client: Queryable, accountId: DomainValue) {
   return (await client.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [accountId])).rows[0]?.crew_id || null;
 }
 
+async function clearPendingCrewOffers(client: PoolClientLike, accountId: DomainValue) {
+  await client.query('DELETE FROM crew_invites WHERE account_id=$1', [accountId]);
+  await client.query('DELETE FROM crew_requests WHERE account_id=$1', [accountId]);
+}
+
 export const CREW_FIRST_CHARACTER_LOCKS = Object.freeze({
   async beforeCharacterLock(client: PoolClientLike, accountId: DomainValue) {
     const snapshot = (await client.query(
@@ -50,6 +55,7 @@ export async function createCrew(ch: CharacterRecord, name: DomainValue, client:
   const id = uid();
   await client.query('INSERT INTO crews (id, name, leader_account) VALUES ($1,$2,$3)', [id, name, ch.account_id]);
   await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [id, ch.account_id, ch.name]);
+  await clearPendingCrewOffers(client, ch.account_id);
   return { ok: true, crew: 'formed', id, name, members: 1, max: CREW.MAX_MEMBERS };
 }
 
@@ -85,7 +91,7 @@ export async function acceptInvite(ch: CharacterRecord, crewId: DomainValue, cli
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
   if (n >= CREW.MAX_MEMBERS) throw new GameError('full', 'That crew filled up.');
   await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [crewId, ch.account_id, ch.name]);
-  await client.query('DELETE FROM crew_invites WHERE account_id=$1', [ch.account_id]);   // one crew — drop all my offers
+  await clearPendingCrewOffers(client, ch.account_id);   // one crew — drop all my offers and requests
   bus.emit(`crew:${crewId}`, { type: 'crew_joined', who: ch.name });
   return { ok: true, crew: 'joined', name: crew.name, members: n + 1, max: CREW.MAX_MEMBERS };
 }
@@ -112,6 +118,7 @@ export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainV
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss of the crew can cut a man loose.');
   const t = (await client.query('SELECT id, name, account_id FROM characters WHERE id=$1', [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_target', 'No such member.');
@@ -128,6 +135,7 @@ export async function setRecruiting(ch: CharacterRecord, on: DomainValue, client
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss opens the crew to new blood.');
   const flag = !!on;
   await client.query('UPDATE crews SET recruiting=$2, recruiting_at = CASE WHEN $2 THEN now() ELSE recruiting_at END WHERE id=$1', [crewId, flag]);
@@ -153,6 +161,7 @@ export async function acceptRequest(ch: CharacterRecord, targetCharacterId: Doma
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss lets a man in.');
   const t = (await client.query('SELECT id, name, account_id FROM characters WHERE id=$1', [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_request', 'No such player.');
@@ -162,7 +171,7 @@ export async function acceptRequest(ch: CharacterRecord, targetCharacterId: Doma
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
   if (n >= CREW.MAX_MEMBERS) throw new GameError('full', 'Your crew is full.');
   await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [crewId, t.account_id, t.name]);
-  await client.query('DELETE FROM crew_requests WHERE account_id=$1', [t.account_id]);   // one crew — drop all their asks
+  await clearPendingCrewOffers(client, t.account_id);   // one crew — drop all their asks and invites
   await notify(client, t.id, 'crew_accepted', { crew: crew.name }).catch(() => {});
   bus.emit(`crew:${crewId}`, { type: 'crew_joined', who: t.name });
   return { ok: true, crew: 'took_in', who: t.name };
@@ -172,6 +181,7 @@ export async function declineRequest(ch: CharacterRecord, targetCharacterId: Dom
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss turns a man away.');
   const t = (await client.query('SELECT account_id FROM characters WHERE id=$1', [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_request', 'No such player.');
@@ -221,6 +231,8 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
     ...(bounded ? { truncated } : {}) };
 
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1', [crewId])).rows[0];
+  if (!crew) return { crew: null, invites, autoinvite, aiStarterAvailable: !ch.is_npc, maxMembers: CREW.MAX_MEMBERS, minLevel: CREW.MIN_LEVEL, nameMax: CREW.NAME_MAX, bringOne: CREW.BRING_ONE,
+    ...(bounded ? { truncated } : {}) };
   const objectivesDone = Number((await client.query(
     'SELECT COUNT(*) n FROM crew_objectives WHERE crew_id=$1 AND done', [crewId],
   )).rows[0].n);
@@ -238,12 +250,19 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
       WHERE cm.crew_id=$1 ORDER BY cm.joined_at, cm.account_id`
       + (bounded ? ' LIMIT $2' : ''), bounded ? [crewId, limit + 1] : [crewId])).rows;
   if (bounded) { truncated.members = mem.length > limit; mem = mem.slice(0, limit); }
+  const fallbackCharIds = new Map<DomainValue, DomainValue>();
+  for (const m of mem) {
+    if (!m.char_id) {
+      const dead = (await client.query('SELECT id FROM characters WHERE account_id=$1 ORDER BY id DESC LIMIT 1', [m.account_id])).rows[0];
+      if (dead) fallbackCharIds.set(m.account_id, dead.id);
+    }
+  }
   const members = mem.map((m: DomainValue) => {
     const isMe = m.account_id === ch.account_id;
     const seen: DomainValue = intel.get(m.char_id);
     const loc = isMe ? ch.loc : seen?.loc;
     return {
-      characterId: m.char_id || null,
+      characterId: m.char_id || fallbackCharIds.get(m.account_id) || null,
       name: isMe ? ch.name : seen?.name || m.name || m.snap,
       level: isMe ? levelOf(Number(ch.respect)) : seen?.level ?? null,
       district: loc || null, districtName: loc ? districtName(loc) : null,
@@ -283,6 +302,7 @@ export async function setCrewTarget(ch: CharacterRecord, name: DomainValue, kind
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss of the crew calls the target.');
   const k = kind == null ? 'kill' : String(kind).trim();
   if (!BKINDS.has(k)) throw new GameError('kind', "A hit is 'kill' or 'hospitalize'.");
@@ -304,6 +324,7 @@ export async function clearCrewTarget(ch: CharacterRecord, client: PoolClientLik
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss calls it off.');
   await client.query('DELETE FROM crew_targets WHERE crew_id=$1', [crewId]);
   return { ok: true, crew: 'target_cleared' };
@@ -612,23 +633,29 @@ export async function joinAiStarterCrew(ch: CharacterRecord, client: PoolClientL
       WHERE c.alive AND ap.agent_flag AND NOT c.is_npc
         AND NOT EXISTS (SELECT 1 FROM crew_members cm WHERE cm.account_id = c.account_id)
       ORDER BY c.respect ASC
-      LIMIT 2`,
+      LIMIT 2
+      FOR UPDATE OF c SKIP LOCKED`,
   )).rows;
+  let aiMembers = 0;
   for (const ag of agents) {
-    await client.query(
+    const ins = await client.query(
       'INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
       [id, ag.account_id, ag.name],
     );
+    if (ins.rowCount) {
+      aiMembers += 1;
+      await clearPendingCrewOffers(client, ag.account_id);
+    }
   }
-  await client.query('DELETE FROM crew_invites WHERE account_id=$1', [ch.account_id]);
+  await clearPendingCrewOffers(client, ch.account_id);
   return {
     ok: true,
     op: 'ai_starter_crew',
     id,
     name,
     isAiStarter: true,
-    members: 1 + agents.length,
-    aiMembers: agents.length,
+    members: 1 + aiMembers,
+    aiMembers,
     max: CREW.MAX_MEMBERS,
   };
 }

@@ -21,6 +21,11 @@ async function xApiFetch(url: DomainValue, opts: DomainValue = {}) {
 
 export async function verifyX(accessToken: DomainValue) {
   if (!accessToken) throw new GameError('token', 'Missing X access token.');
+  if (typeof accessToken !== 'string') throw new GameError('token', 'Invalid X access token.');
+  for (let i = 0; i < accessToken.length; i++) {
+    const c = accessToken.charCodeAt(i);
+    if (c < 0x20 || c >= 0x7f) throw new GameError('token', 'Invalid X access token.');
+  }
   if ((process.env.X_TRUST_USER_TOKEN || 'off') !== 'on')
     throw new GameError('provider_unavailable', 'X sign-in is not enabled on this server.');
   const res = await xApiFetch('https://api.x.com/2/users/me', {
@@ -51,7 +56,9 @@ export async function verifyPrivy(token: DomainValue) {
   const appId = process.env.PRIVY_APP_ID;
   if (!appId) throw new GameError('provider_unavailable', 'Privy sign-in is not configured on this server.');
   if (!token) throw new GameError('token', 'Missing Privy token.');
-  const [h, p, sig] = String(token).split('.');
+  const parts = typeof token === 'string' ? token.split('.') : [];
+  if (parts.length !== 3) throw new GameError('auth_failed', 'Malformed Privy token.');
+  const [h, p, sig] = parts;
   if (!h || !p || !sig) throw new GameError('auth_failed', 'Malformed Privy token.');
   const dec = (seg: DomainValue) => {
     try {
@@ -64,20 +71,26 @@ export async function verifyPrivy(token: DomainValue) {
   };
   const header = dec(h);
   if (header.alg !== 'ES256') throw new GameError('auth_failed', 'Unexpected Privy token algorithm.');
+  if (typeof header.kid !== 'string' || !header.kid) throw new GameError('auth_failed', 'Malformed Privy token.');
   const findKey = async () => {
     if (!privyJwks) privyJwks = await fetchJwks(appId);
-    let jwk = (privyJwks.keys || []).find((k: DomainValue) => k.kid === header.kid);
+    let jwk = (privyJwks.keys || []).find((k: DomainValue) => k && typeof k.kid === 'string' && k.kid === header.kid);
     if (!jwk && Date.now() - privyJwksFetchedAt >= JWKS_REFRESH_COOLDOWN_MS) {
       privyJwks = await fetchJwks(appId);
-      jwk = (privyJwks.keys || []).find((k: DomainValue) => k.kid === header.kid);
+      jwk = (privyJwks.keys || []).find((k: DomainValue) => k && typeof k.kid === 'string' && k.kid === header.kid);
     }
     return jwk;
   };
   const jwk = await findKey();
   if (!jwk) throw new GameError('auth_failed', 'No matching Privy signing key.'); // no blind keys[0] fallback
-  const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
-  const okSig = crypto.verify('sha256', Buffer.from(`${h}.${p}`),
-    { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'));
+  let okSig = false;
+  try {
+    const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    okSig = crypto.verify('sha256', Buffer.from(`${h}.${p}`),
+      { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'));
+  } catch {
+    throw new GameError('auth_failed', 'Privy signature check failed.');
+  }
   if (!okSig) throw new GameError('auth_failed', 'Privy signature check failed.');
   const claims = dec(p);
   const audOk = Array.isArray(claims.aud) ? claims.aud.includes(appId) : claims.aud === appId;
@@ -112,7 +125,7 @@ export async function accountForIdentity(pool: DbPool, { provider, subject }: Do
     await client.query('COMMIT');
     return { accountId: id, created: true };
   } catch (e: DomainValue) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     const row = (await pool.query('SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2', [provider, subject])).rows[0];
     if (row) { // lost the create race — adopt the winner's row
       if (row.status === 'banned') throw new GameError('banned', 'This account is banned.');
@@ -138,7 +151,7 @@ export async function createGuestAccount(pool: DbPool, ip: DomainValue, invite: 
     await client.query('COMMIT');
     return id;
   } catch (error: DomainValue) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally { client.release(); }
 }
@@ -193,7 +206,7 @@ async function recoverCommittedGuestBootstrap(pool: DbPool, recoveryHash: Domain
     await client.query('COMMIT');
     return { accountId: row.id, created: false, tokenVersion: Number(originalVersion) };
   } catch (error: DomainValue) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
     client.release();
@@ -244,7 +257,7 @@ async function accountForBootstrap(pool: DbPool, recoverySecret: DomainValue, ip
       await client.query('COMMIT');
       return { accountId: id, created: true, tokenVersion };
     } catch (error: DomainValue) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       failure = error;
     } finally {
       client.release();
@@ -296,8 +309,11 @@ export async function upgradeAccount(
        RETURNING token_version`,
       [accountId, provider, subject],
     );
-  } catch { // lost the race to another upgrade/sign-in for the same identity
-    throw new GameError('linked_elsewhere', 'That identity already has an account.');
+  } catch (e: DomainValue) { // lost the race to another upgrade/sign-in for the same identity
+    if (e?.code === '23505') {
+      throw new GameError('linked_elsewhere', 'That identity already has an account.');
+    }
+    throw e;
   }
   if (upd.rowCount !== 1) {
     const cur = (await pool.query('SELECT auth_provider, status FROM accounts WHERE id=$1', [accountId])).rows[0];
@@ -349,10 +365,16 @@ export async function xOAuthStart(pool: DbPool, { accountId = null, invite = nul
 
 export async function xOAuthCallback(pool: DbPool, { code, state }: DomainValue) {
   if (!xOAuthConfigured()) throw new GameError('oauth_unconfigured', 'Not configured.');
+  if (typeof state !== 'string' || !state) {
+    throw new GameError('oauth_state', 'Sign-in expired or already used — try again.');
+  }
   const st = (await pool.query(
     'DELETE FROM oauth_states WHERE state=$1 AND created_at > $2 RETURNING verifier, purpose, account_id, invite, token_version',
-    [String(code ? state : ''), new Date(Date.now() - 15 * 60000)])).rows[0];
+    [state, new Date(Date.now() - 15 * 60000)])).rows[0];
   if (!st) throw new GameError('oauth_state', 'Sign-in expired or already used — try again.');
+  if (typeof code !== 'string' || !code) {
+    throw new GameError('oauth_exchange', 'X refused the sign-in — try again.');
+  }
   if (st.purpose === 'upgrade' && st.account_id) {
     const cur = (await pool.query('SELECT auth_provider, status, token_version FROM accounts WHERE id=$1', [st.account_id])).rows[0];
     if (!cur || cur.status === 'banned' || cur.auth_provider !== 'guest'
@@ -361,7 +383,7 @@ export async function xOAuthCallback(pool: DbPool, { code, state }: DomainValue)
     }
   }
   const form = new URLSearchParams({
-    grant_type: 'authorization_code', code: String(code),
+    grant_type: 'authorization_code', code,
     client_id: String(process.env.X_CLIENT_ID || ''), redirect_uri: xRedirectUri(), code_verifier: st.verifier,
   });
   const headers: DomainValue = { 'content-type': 'application/x-www-form-urlencoded' };
@@ -613,7 +635,12 @@ export async function startEmailAuth(
         <p style="font-family:monospace;font-size:11px;color:#6f675d">Single-use code. If you didn't request this, ignore this message.</p>
       </div></body></html>`;
     const text = `Your OMERTÀ ${purpose === 'upgrade' ? 'account upgrade' : 'sign-in'} code is: ${code}\n\nOr open: ${magicLink}\n\nExpires in 15 minutes.`;
-    const delivered = await sendTransactionalEmail({ to: addr, subject, html, text, idempotencyKey: `email-auth:${id}` });
+    let delivered = false;
+    try {
+      delivered = await sendTransactionalEmail({ to: addr, subject, html, text, idempotencyKey: `email-auth:${id}` }) === true;
+    } catch {
+      delivered = false;
+    }
     if (!delivered) {
       await pool.query('DELETE FROM email_auth_codes WHERE id=$1', [id]).catch(() => {});
       throw new GameError('email_failed', 'Could not deliver the sign-in email right now — try again shortly.');
@@ -686,16 +713,32 @@ export async function verifyEmailAuth(
         await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [existing.id, ip]);
         loginResult = { accountId: existing.id, created: false };
       } else {
-        await consumeInvite(client, row.invite_code);
-        const newId = crypto.randomUUID();
-        await client.query(
-          `INSERT INTO accounts
-             (id, auth_provider, auth_subject, created_ip, last_ip, created_ip_authority)
-           VALUES ($1,$2,$3,$4,$4,$5)`,
-          [newId, 'email', addr, ip, normalizeClientIpAuthority(createdIpAuthority)],
-        );
-        await client.query('INSERT INTO account_persistent (account_id) VALUES ($1)', [newId]);
-        loginResult = { accountId: newId, created: true };
+        await client.query('SAVEPOINT email_account_create');
+        try {
+          await consumeInvite(client, row.invite_code);
+          const newId = crypto.randomUUID();
+          await client.query(
+            `INSERT INTO accounts
+               (id, auth_provider, auth_subject, created_ip, last_ip, created_ip_authority)
+             VALUES ($1,$2,$3,$4,$4,$5)`,
+            [newId, 'email', addr, ip, normalizeClientIpAuthority(createdIpAuthority)],
+          );
+          await client.query('INSERT INTO account_persistent (account_id) VALUES ($1)', [newId]);
+          await client.query('RELEASE SAVEPOINT email_account_create');
+          loginResult = { accountId: newId, created: true };
+        } catch (err: DomainValue) {
+          if (err?.code !== '23505') throw err;
+          await client.query('ROLLBACK TO SAVEPOINT email_account_create');
+          await client.query('RELEASE SAVEPOINT email_account_create');
+          const winner = (await client.query(
+            'SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2',
+            ['email', addr],
+          )).rows[0];
+          if (!winner) throw err;
+          if (winner.status === 'banned') throw new GameError('banned', 'This account is banned.');
+          await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [winner.id, ip]);
+          loginResult = { accountId: winner.id, created: false };
+        }
       }
       // Only mark email_verified=true when the stored address is empty or matches the verified login address.
       await client.query(

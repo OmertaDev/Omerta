@@ -63,7 +63,8 @@
   };
 
   function line(kind, ctx = {}) {
-    const list = VARIANTS[String(kind || '')];
+    const k = String(kind || '');
+    const list = Object.hasOwn(VARIANTS, k) ? VARIANTS[k] : null;
     if (!list || !list.length) return '';
     const safeCtx = {
       crimeId: clean(ctx && ctx.crimeId),

@@ -380,8 +380,9 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
 export async function planMarketV2(input: DomainValue, clients: DomainValue, { completedJobKeys = [], now }: DomainValue = {}) {
   const m = validateMarketV2Manifest(input); const pub = clients.publicClient;
   const currentTime = typeof now === 'function' ? now : () => now ?? Math.floor(Date.now() / 1000);
-  const fresh = (b: DomainValue) => b.hash && b.number !== null && b.number !== undefined
-    && b.timestamp <= BigInt(currentTime()) + 5n && BigInt(currentTime()) - b.timestamp <= BigInt(m.gas.maxSnapshotAgeSeconds);
+  const fresh = (b: DomainValue) => Boolean(b && b.hash && b.number !== null && b.number !== undefined
+    && typeof b.timestamp === 'bigint'
+    && b.timestamp <= BigInt(currentTime()) + 5n && BigInt(currentTime()) - b.timestamp <= BigInt(m.gas.maxSnapshotAgeSeconds));
   if (Number(await pub.getChainId()) !== m.chainId) throw fail('wrong_chain');
   const block = await pub.getBlock({ blockTag: 'latest' });
   if (!fresh(block)) throw fail('stale_block');
@@ -411,7 +412,7 @@ export async function planMarketV2(input: DomainValue, clients: DomainValue, { c
     } catch { blocked.push({ jobId: j.id, reason: 'read_or_simulation_rejected' }); }
   }
   const same = await pub.getBlock({ blockNumber: block.number });
-  if (same.hash !== block.hash) throw fail('snapshot_reorg');
+  if (!same || same.hash !== block.hash) throw fail('snapshot_reorg');
   if (!fresh(block)) throw fail('stale_block');
   return { chainId: m.chainId, blockNumber: String(block.number), blockHash: block.hash, actions, blocked };
 }

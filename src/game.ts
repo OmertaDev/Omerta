@@ -20,7 +20,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          REGIMEN, disciplineLvlOf, energyCapOf, nerveCapOf, BUSINESSES, WIRE, RIVALS, CORNER, cornerTasksOf,
          KITCHENS, labModuleCost, recyclesToDesk, DESK_RECYCLE_REASON, isMade, madeSeconds,
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
-         ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
+         ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, resolveDailyBoard, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
          CRIME_FAVOR, RANK_LAP, HOT_CRIME, hotCrimeOf, REST, restedCapOf, restedPreviewOf,
          SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
@@ -229,6 +229,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     -- $3 is TODAY (int) — bound separately so its type is inferred from the day columns alone.
     -- (No backticks in here: this whole query is a JS template literal, and one would end it.)
     UNION ALL SELECT 'daily', counters, claimed, NULL::numeric, NULL::numeric, NULL::timestamptz FROM daily_progress WHERE character_id=$1 AND day=$3
+    UNION ALL SELECT 'dailyb', board, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM daily_progress WHERE character_id=$1 AND day=$3
     UNION ALL SELECT 'hustle', NULL::text, NULL::text, step::numeric, NULL::numeric, NULL::timestamptz FROM hustles WHERE character_id=$1 AND day=$3
     UNION ALL SELECT 'corner', district, NULL::text, slot::numeric, CASE WHEN claimed THEN 1 ELSE 0 END::numeric, NULL::timestamptz FROM corner_jobs WHERE character_id=$1 AND day=$3
     UNION ALL SELECT 'drill', npc, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM npc_drills WHERE character_id=$1 AND day=$3
@@ -350,11 +351,19 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const accountCheckinClaimed = accountDay.some((r: DomainValue) => r.scope === 'checkin' && r.claimId === 'claim');
   const accountDinerUsed = accountDay.filter((r: DomainValue) => r.scope === 'diner').length;
   const accountSecondWindClaimed = accountDay.some((r: DomainValue) => r.scope === 'second_wind' && r.claimId === 'claim');
+  const dailyBoardRaw = grp.get('dailyb')?.[0]?.k ?? null;
+  const dailyBoardJobs = resolveDailyBoard(dailyBoardRaw, today, {
+    lvl: levelOf(Number(ch.respect)),
+    gangId: gm.rows[0]?.gang_id || null,
+    hasLab: !!ch.lab,
+    accountId: ch.account_id,
+  });
   const work = {
+    dailyBoard: dailyBoardRaw,
     dailyClaimedIds: (() => {
       let local: DomainValue[] = [];
       try { local = JSON.parse(grp.get('daily')?.[0]?.k2 || '[]'); } catch { local = []; }
-      return [...resolvedBoundedClaimIds(dailyJobsOf(today).map((job: DomainValue) => job.id), local, accountDailyRows)];
+      return [...resolvedBoundedClaimIds(dailyBoardJobs.map((job: DomainValue) => job.id), local, accountDailyRows)];
     })(),
     dailyCounters: (() => { try { return JSON.parse(grp.get('daily')?.[0]?.k || '{}'); } catch { return {}; } })(),
     hustleStep: accountHustlePaid ? 3
@@ -563,7 +572,7 @@ export async function bumpStanding(client: PoolClientLike, h: ActionContext, ch:
     h.owned.npc[npcId] = next;
     if (next >= 25) await logCollect(client, ch.account_id, 'fixtures', npcId); // THE COLLECTION — befriended (tier 1)
   } else if (origPositive) {
-    await client.query('UPDATE npc_standing SET touched_at=now() WHERE character_id=$1 AND npc_id=$2', [ch.id, npcId]);
+    await client.query('UPDATE npc_standing SET standing=$3, touched_at=now() WHERE character_id=$1 AND npc_id=$2', [ch.id, npcId, next]);
   }
   if (lead) await notify(client, ch.id, 'lead_done', { npc: npcId, bonus, streak });
   if (action) await advanceCampaignsInline(client, ch, action);
@@ -1478,13 +1487,18 @@ const COACH_RULES = [
   (s: DomainValue) => s.unusedHotBurner && ['Activate a Hot Burner', 'You are carrying an unused timed or Crew Burner from Go Loud. Pop it on Streets before a run to boost odds or buff your crew.', 'streets'],
 ];
 
+const parseOnboard = (raw: DomainValue) => {
+  if (typeof raw !== 'string') return raw || {};
+  try { return JSON.parse(raw || '{}'); } catch { return {}; }
+};
+
 function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState) {
   const lvl = levelOf(Number(ch.respect));
   const now = Date.now();
   const future = (t: DomainValue) => Boolean(t && new Date(t).getTime() > now);
   const inSocialBand = (from: DomainValue) => !M3.COACH_SOCIAL_BAND_LVLS || lvl <= from + M3.COACH_SOCIAL_BAND_LVLS;
   const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy'));
-  const onboard = typeof acct.onboard === 'string' ? JSON.parse(acct.onboard || '{}') : (acct.onboard || {});
+  const onboard = parseOnboard(acct.onboard);
   const obGameplay = ONBOARD_TASKS.filter((t: DomainValue) => !t.social && t.id !== 'ob_wallet' && t.id !== 'ob_family');
   const obGameplayDone = obGameplay.filter((t: DomainValue) => onboard[t.id]).length;
   const skillSet = owned.skills instanceof Set ? owned.skills : new Set(owned.skills || []);
@@ -1498,7 +1512,13 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
     && effStat(ch.cunning, 'cunning', owned.assets || [], equippedGear) >= (freeMintMission.req?.cunning || 0)
     && (GUNS.find((g: DomainValue) => g.id === ch.gun)?.fp || 0) >= (freeMintMission.req?.fp || 0));
   const work = owned.work || {};
-  const dailyJobs = dailyLiveFor(work.dailyClaimedIds || [], { gangId: owned.gangId });
+  const dailyJobs = dailyLiveFor(work.dailyClaimedIds || [], {
+    board: work.dailyBoard,
+    lvl,
+    gangId: owned.gangId,
+    hasLab: !!ch.lab,
+    accountId: ch.account_id,
+  });
   const dailyJob = dailyJobs.find((j: DomainValue) => Number(work.dailyCounters?.[j.k] || 0) >= j.n) || dailyJobs[0];
   const state = {
     ch, acct, owned, lvl, future, inSocialBand, maxEnergy, onboard,
@@ -1815,7 +1835,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     mintCredits: Number(acct.mint_credits || 0),
     hitmanRep: Number(acct.hitman_rep || 0), kills: Number(acct.kills || 0), seasonKills: Number(ch.season_kills || 0),
     hitmanTitle: hitmanRankOf(Number(acct.hitman_rep || 0)).title,
-    onboard: typeof acct.onboard === 'string' ? JSON.parse(acct.onboard || '{}') : (acct.onboard || {}),
+    onboard: parseOnboard(acct.onboard),
     book: bookProgress(ch, acct, owned),
     bookGated: isBookGated(ch, acct),
     ...(() => { const plan = coachLadder(ch, acct, owned); return { coach: plan[0] || null, coachPlan: plan }; })(),
@@ -2880,7 +2900,7 @@ export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: Domai
     return agentRecruiter
       ? { qualified: true, bringOne, recruiterProfile: 'agent', agentCash: recruiterCash }
       : { qualified: true, bringOne };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -2947,7 +2967,7 @@ export async function maybeSparkReferral(pool: DbPool, recruitAccountId: DomainV
     await track(client, recruitAccountId, 'referral_spark', { recruiter: recruiterAccountId });
     await client.query('COMMIT');
     return { sparked: true };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -3008,7 +3028,7 @@ export async function maybeGrandReferral(pool: DbPool, r2AccountId: DomainValue)
     await track(client, aAccountId, 'referral_tier2', { via: rAccountId, grandrecruit: r2AccountId });
     await client.query('COMMIT');
     return { tier2: true, amt: bonus };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 

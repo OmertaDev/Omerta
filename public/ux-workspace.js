@@ -49,7 +49,7 @@
     async function hydrate() {
       if (!scope() || hydrated || pending) return pending;
       const requested = account, requestedEpoch = epoch;
-      pending = Promise.resolve(read('/v1/ux/workspace')).then(reply => {
+      const request = Promise.resolve(read('/v1/ux/workspace')).then(reply => {
         if (requested !== account || requestedEpoch !== epoch) return;
         if (reply.code !== 200) { state = 'offline'; emit(); return; }
         capture();
@@ -81,8 +81,9 @@
         revision = Number(reply.body.revision || 0); hydrated = true;
         applyOld(values); persist(); state = Object.keys(dirty).length ? 'pending' : 'saved';
         onHydrate?.(); emit(); if (Object.keys(dirty).length) schedule();
-      }).catch(() => { if (requested === account && requestedEpoch === epoch) { state = 'offline'; emit(); } }).finally(() => { if (requested === account && requestedEpoch === epoch && state !== 'conflict') pending = null; });
-      return pending;
+      }).catch(() => { if (requested === account && requestedEpoch === epoch) { state = 'offline'; emit(); } }).finally(() => { if (requested === account && requestedEpoch === epoch && state !== 'conflict' && pending === request) pending = null; });
+      pending = request;
+      return request;
     }
     async function flush() {
       if (!scope() || syncing || state === 'conflict') return;
@@ -135,7 +136,20 @@
       observe(path) { if (path === '/v1/session') queueMicrotask(() => { scope(); hydrate(); }); },
     };
     for (const name of ['change', 'click']) document.addEventListener(name, () => queueMicrotask(() => capture(true)));
-    window.addEventListener('online', () => { if (state !== 'conflict') { hydrated = false; pending = null; hydrate(); } });
+    window.addEventListener('online', () => {
+      if (state === 'conflict') return;
+      if (pending && typeof pending.then === 'function') {
+        const inflight = pending;
+        const requestedEpoch = epoch;
+        inflight.finally(() => {
+          if (requestedEpoch === epoch && state !== 'conflict' && !pending) { hydrated = false; hydrate(); }
+        });
+        return;
+      }
+      hydrated = false;
+      pending = null;
+      hydrate();
+    });
     return service;
   };
 })();

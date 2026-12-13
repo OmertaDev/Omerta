@@ -67,7 +67,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/worldgraph/items/:itemId/assign-current-character', mut, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
       const row = (await client.query(
-        `SELECT template_id FROM item_instances WHERE id=$1 AND owner_scope='account' AND owner_id=$2 AND state='active'`,
+        `SELECT template_id FROM item_instances
+          WHERE id=$1 AND owner_scope='account' AND owner_id=$2 AND state='active'
+            AND NOT EXISTS (SELECT 1 FROM operation_escrow e WHERE e.item_id = item_instances.id)
+          FOR UPDATE`,
         [req.params.itemId, req.user.sub],
       )).rows[0];
       if (!row || !ITEM_TEMPLATES[row.template_id]?.characterAssignable) {

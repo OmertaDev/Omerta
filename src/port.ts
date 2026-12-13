@@ -149,6 +149,7 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
   assertAfloat(boat);
   if (boat.listed) throw new GameError('listed', "She's on the Black Market block — cancel the listing first.");
+  if (boat.rendezvous) throw new GameError('rendezvous', "She's holding a rendezvous beacon — cancel the rendezvous offer first.");
   if (atSea(boat)) throw new GameError('busy', "She's already out — she can only run one at a time.");
   const route = portRouteOf(routeId);
   if (!route) throw new GameError('bad_route', 'No such route on the charts.');
@@ -326,7 +327,18 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
   ch.heat_exposure = Number(ch.heat_exposure || 0) + PORT.STEP5.BUST_EXPOSURE;
   const boatLost = process.env.PORT_SINK != null ? process.env.PORT_SINK === '1' : Math.random() < PORT.SINK_P;
   await clearIntercepts(client, boat.id);
-  if (boatLost) await client.query('DELETE FROM boats WHERE id=$1', [boat.id]);
+  if (boatLost) {
+    const rvOffer = (await client.query('SELECT fee FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [boat.id])).rows[0];
+    const rvRefund = Math.floor(Number(rvOffer?.fee || 0));
+    if (rvOffer) {
+      await client.query('DELETE FROM port_rendezvous_offers WHERE boat_id=$1', [boat.id]);
+      if (rvRefund > 0) {
+        ch.cash = Number(ch.cash) + rvRefund;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: rvRefund, reason: 'port:rendezvous:refund', counterparty: boat.id });
+      }
+    }
+    await client.query('DELETE FROM boats WHERE id=$1', [boat.id]);
+  }
   else await client.query('UPDATE boats SET run_until=NULL, run_route=NULL, run_hold=0, run_cost=0, run_escort=false WHERE id=$1', [boat.id]);
   await h.notify(client, ch.id, 'port_bust', { route: route.id, routeName: route.name, fine, sunk: boatLost });
   await h.track(client, ch.account_id, 'port', { act: 'bust', route: route.id, fine, sunk: boatLost });

@@ -2,7 +2,7 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainVal
 // ═══ DYNASTIC MARRIAGES & THE CONSIGLIERE (CK3 — omerta-marriage-soldiers-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bus, cleanText, notify } from './game.ts';
-import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, levelOf, bloodlineDoctrineOf, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
+import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, levelOf, bloodlineDoctrineOf, bloodlineDoctrinesList, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
 
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
@@ -17,7 +17,8 @@ function catalogDoctrines(): DomainValue[] {
   const raw = (BLOODLINE as DomainValue)?.DOCTRINES;
   if (Array.isArray(raw)) return raw;
   if (raw && typeof raw === 'object') return Object.values(raw);
-  const probeIds = ['butcher', 'kingpin', 'shark', 'wheelman', 'consigliere', 'shadow', 'iron'];
+  if (Array.isArray(bloodlineDoctrinesList) && bloodlineDoctrinesList.length) return [...bloodlineDoctrinesList];
+  const probeIds = ['butcher', 'kingpin', 'shark', 'driver', 'consigliere', 'shadow', 'iron'];
   const out: DomainValue[] = [];
   for (const id of probeIds) {
     const d: DomainValue = bloodlineDoctrineOf(id);
@@ -34,6 +35,7 @@ export function isDoctrineEarned(doc: DomainValue, acct: DomainValue, ancestors:
   const reqPrestige = Number(doc.reqPrestige || 5);
   if (reqKills > 0 && ancestors.some((g: DomainValue) => Number(g.kills || 0) >= reqKills)) return true;
   if (reqLevel > 0 && ancestors.some((g: DomainValue) => Number(g.level || 0) >= reqLevel)) return true;
+  if (reqLevel > 0 && levelOf(Number(ch?.respect || 0)) >= reqLevel) return true;
   const acctKills = Math.max(Number(acct?.kills || 0), Number(ch?.season_kills || 0));
   if (reqKills > 0 && acctKills >= reqKills) return true;
   if (acctKills >= 3) return true;
@@ -122,8 +124,9 @@ const writeTombstone = async (client: PoolClientLike, a: DomainValue, b: DomainV
 
 async function accountOfCharacter(client: PoolClientLike, characterId: DomainValue) {
   const r = (await client.query(
-    'SELECT id, account_id, name FROM characters WHERE id=$1 AND alive', [characterId])).rows[0];
+    'SELECT id, account_id, name, is_npc FROM characters WHERE id=$1 AND alive', [characterId])).rows[0];
   if (!r) throw new GameError('gone', 'No such soul in the city.');
+  if (r.is_npc) throw new GameError('npc', 'NPC residents do not enter dynastic arrangements.');
   return r;
 }
 
@@ -202,7 +205,13 @@ export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainV
     [ch.account_id, fromAccountId]);
   const spouse = (await client.query(
     'SELECT id, name FROM characters WHERE account_id=$1 AND alive', [fromAccountId])).rows[0];
-  if (spouse) await notify(client, spouse.id, 'marriage_sealed', { with: ch.name });
+  if (spouse) {
+    await client.query(
+      'DELETE FROM searches WHERE (hunter=$1 AND target=$2) OR (hunter=$2 AND target=$1)',
+      [ch.id, spouse.id],
+    );
+    await notify(client, spouse.id, 'marriage_sealed', { with: ch.name });
+  }
   bus.emit('streets', { type: 'wedding', a: ch.name, b: spouse?.name || 'a quiet house' });
   return { ok: true, with: spouse?.name || null, cost: MARRIAGE.ACCEPT_COST, dynasty: 'wed' };
 }
@@ -413,6 +422,9 @@ export async function buyVaultAnnex(ch: CharacterRecord, client: PoolClientLike,
 }
 
 export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot manage family heirlooms from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Cannot manage family heirlooms from a safehouse.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot manage family heirlooms under marshal protection.');
   const status = await heirloomVaultStatus(client, ch.account_id);
   if (!status.unlocked) {
     throw new GameError('locked', `Unlock the Estate Vault, Trophy Room, or the ${usd(VAULT_ANNEX_CASH_COST)} Family Vault Annex first.`);

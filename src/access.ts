@@ -14,7 +14,12 @@ export function cookieValue(req: DomainValue, name: DomainValue) {
 }
 
 export function accessCookie(accountId: DomainValue, tokenVersion: DomainValue) {
-  const payload = Buffer.from(JSON.stringify({ sub: accountId, tv: Number(tokenVersion),
+  const tv = typeof tokenVersion === 'number' ? tokenVersion
+    : (typeof tokenVersion === 'string' && tokenVersion.trim() !== '' ? Number(tokenVersion) : NaN);
+  if (typeof accountId !== 'string' || !accountId || !Number.isInteger(tv) || tv < 0) {
+    throw new Error('Invalid access cookie claims');
+  }
+  const payload = Buffer.from(JSON.stringify({ sub: accountId, tv,
     exp: Math.floor(Date.now() / 1000) + TTL })).toString('base64url');
   return `${ACCESS_COOKIE}=${payload}.${signature(payload)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${TTL}`
     + (process.env.NODE_ENV === 'production' ? '; Secure' : '');

@@ -198,6 +198,13 @@ export async function declareNpcWar(ch: CharacterRecord, gangId: DomainValue, cl
   }
   const us = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', "You're not in a family.");
+  const liveRole = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [h.owned.gangId, ch.id],
+  )).rows[0]?.role;
+  if (liveRole !== 'boss' && liveRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss declares a family war.');
+  }
   const active = (await client.query(
     'SELECT npc_gang FROM npc_wars WHERE attacker_gang=$1 AND NOT resolved AND ends_at > now()', [h.owned.gangId])).rows;
   if (active.some((r: DomainValue) => r.npc_gang === gangId)) throw new GameError('at_war', "You're already at war with that outfit.");
@@ -229,7 +236,7 @@ export async function sweepNpcWars(pool: DbPool) {
         [w.attacker_gang, w.npc_gang])).rows[0];
       if (row) { await client.query('UPDATE npc_wars SET resolved=true WHERE attacker_gang=$1 AND npc_gang=$2', [w.attacker_gang, w.npc_gang]); lapsed++; }
       await client.query('COMMIT');
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepNpcWars]', w.attacker_gang, e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcWars]', w.attacker_gang, e?.message || e); }
     finally { client.release(); }
   }
   return { lapsed, due: due.length };
@@ -292,7 +299,10 @@ export async function sweepFamilyAggro(pool: DbPool) {
       await client.query('BEGIN');
       const g = (await client.query('SELECT name FROM gangs WHERE id=$1 AND npc_flag', [a.gang_id])).rows[0];
       const t = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [a.target_character])).rows[0];
-      const claimed = await client.query('DELETE FROM family_aggro WHERE gang_id=$1 RETURNING gang_id', [a.gang_id]); // one shot — hit or lost trail
+      const claimed = await client.query(
+        'DELETE FROM family_aggro WHERE gang_id=$1 AND target_character=$2 AND scheduled_at <= now() RETURNING gang_id',
+        [a.gang_id, a.target_character],
+      ); // one shot — hit or lost trail
       if (claimed.rowCount && g && t) {
         const reachable = !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t) && !penSafe(t) && !inHole(t);
         const hit = reachable && (process.env.FAMILY_RETAL_P != null ? Number(process.env.FAMILY_RETAL_P) >= 1 : Math.random() < FAMILY_WAR.RETAL_P);
@@ -304,7 +314,7 @@ export async function sweepFamilyAggro(pool: DbPool) {
         }
       }
       await client.query('COMMIT');
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepFamilyAggro]', a.gang_id, e?.message || e); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepFamilyAggro]', a.gang_id, e?.message || e); }
     finally { client.release(); } // see sweepNpcWars — the same leak, the same permanent consequence
   }
   return { struck, due: due.length };
@@ -334,13 +344,21 @@ const NPCWAR_LOCK_CLASS = 0x4e57;  // 'NW' — a session advisory lock so the OF
 
 export async function sweepNpcAggression(pool: DbPool) {
   let lockConn: DomainValue = null;
-  if (process.env.DATABASE_URL) {
-    lockConn = await pool.connect();
-    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [NPCWAR_LOCK_CLASS, 0])).rows[0].ok;
-    if (!got) { lockConn.release(); return { opened: 0, struck: 0, lapsed: 0, skipped: 'locked' }; }
+  let locked = false;
+  try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [NPCWAR_LOCK_CLASS, 0])).rows[0].ok;
+      if (!got) return { opened: 0, struck: 0, lapsed: 0, skipped: 'locked' };
+      locked = true;
+    }
+    return await sweepNpcAggressionInner(pool);
+  } finally {
+    if (lockConn) {
+      if (locked) await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [NPCWAR_LOCK_CLASS, 0]).catch(() => {});
+      lockConn.release();
+    }
   }
-  try { return await sweepNpcAggressionInner(pool); }
-  finally { if (lockConn) { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [NPCWAR_LOCK_CLASS, 0]).catch(() => {}); lockConn.release(); } }
 }
 async function sweepNpcAggressionInner(pool: DbPool) {
   const A = FAMILY_WAR.AGGRESSION;
@@ -349,7 +367,7 @@ async function sweepNpcAggressionInner(pool: DbPool) {
 
   { const c = await pool.connect();
     try { await c.query('BEGIN'); const r = await c.query('DELETE FROM npc_aggression WHERE ends_at <= now()'); lapsed = r.rowCount || 0; await c.query('COMMIT'); }
-    catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcAggression lapse]', e?.message || e); } finally { c.release(); } }
+    catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcAggression lapse]', e?.message || e); } finally { c.release(); } }
 
   const due = (await pool.query('SELECT npc_gang, target_gang FROM npc_aggression WHERE next_strike_at <= now() AND ends_at > now()')).rows;
   for (const ag of due) {
@@ -366,8 +384,11 @@ async function sweepNpcAggressionInner(pool: DbPool) {
       const pending = Number((await c.query('SELECT COUNT(*) n FROM family_aggro WHERE gang_id=$1', [ag.npc_gang])).rows[0].n) > 0;
       const mark = shuffle(live)[0];
       if (mark && !pending) {
-        await c.query('INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now())', [ag.npc_gang, mark.id]);
-        struck++;
+        const ins = await c.query(
+          'INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now()) ON CONFLICT (gang_id) DO NOTHING',
+          [ag.npc_gang, mark.id],
+        );
+        if (ins.rowCount) struck++;
       }
       if (heldDistricts.length >= 3) {
         const weakest = heldDistricts[0];
@@ -387,14 +408,17 @@ async function sweepNpcAggressionInner(pool: DbPool) {
           if (Number((await c.query('SELECT COUNT(*) n FROM family_aggro WHERE gang_id=$1', [allyId])).rows[0].n) > 0) continue; // busy hunting elsewhere
           const mk = shuffle(live.slice())[0];
           if (!mk) break;
-          await c.query('INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now())', [allyId, mk.id]);
-          joined++; struck++;
+          const ins = await c.query(
+            'INSERT INTO family_aggro (gang_id, target_character, scheduled_at) VALUES ($1,$2,now()) ON CONFLICT (gang_id) DO NOTHING',
+            [allyId, mk.id],
+          );
+          if (ins.rowCount) { joined++; struck++; }
         }
       }
       await c.query('UPDATE npc_aggression SET next_strike_at=$2 WHERE npc_gang=$1',
         [ag.npc_gang, new Date(Date.now() + A.STRIKE_EVERY_MS)]);
       await c.query('COMMIT');
-    } catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcAggression strike]', ag.npc_gang, e?.message || e); } finally { c.release(); }
+    } catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcAggression strike]', ag.npc_gang, e?.message || e); } finally { c.release(); }
   }
 
   const liveAg = (await pool.query('SELECT npc_gang, target_gang FROM npc_aggression WHERE ends_at > now()')).rows;
@@ -436,7 +460,7 @@ async function sweepNpcAggressionInner(pool: DbPool) {
         opened++;
       }
       await c.query('COMMIT');
-    } catch (e: DomainValue) { await c.query('ROLLBACK'); console.error('[sweepNpcAggression open]', e?.message || e); } finally { c.release(); }
+    } catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcAggression open]', e?.message || e); } finally { c.release(); }
   }
   return { opened, struck, lapsed };
 }

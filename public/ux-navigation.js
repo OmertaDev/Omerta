@@ -46,7 +46,7 @@
   ];
 
   window.createOmertaNavigation = function ({ getState, navigate, notify = () => {}, workspace }) {
-    let account = '', key = '', favorites = [], resume = null, lastActivity = null, previousTab = '', lastMe = null;
+    let account = '', characterId = '', key = '', favorites = [], resume = null, lastActivity = null, previousTab = '', lastMe = null;
     let clocks = [], snapshot = null, mobilePocket = null, activeInterest = '', tourStep = 0;
     let discoveries = [], tipsEnabled = true, tipTab = '', tipFinished = false, tipObserver = null, observedPanel = null, tipFrame = null;
     const dirty = new WeakSet(), delivered = new Set(), mountedTools = new WeakSet();
@@ -59,8 +59,17 @@
     const ensureAccount = () => {
       const me = state().me;
       const next = me ? String(me.accountId || me.id || me.name || '') : '';
-      if (next === account) return;
-      restorePocket(); account = next; key = `omerta_ux_navigation:${next}`;
+      const nextChar = me ? String(me.id || '') : '';
+      if (next === account) {
+        if (nextChar !== characterId) {
+          characterId = nextChar;
+          lastMe = null;
+          clocks = [];
+          delivered.clear();
+        }
+        return;
+      }
+      restorePocket(); account = next; characterId = nextChar; key = `omerta_ux_navigation:${next}`;
       const saved = readStore(key, {});
       favorites = list(saved.favorites).filter((id) => typeof id === 'string').slice(0, 5);
       window.__omertaPinnedTabs = [...favorites];

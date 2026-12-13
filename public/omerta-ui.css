@@ -131,7 +131,7 @@
   --gold: var(--om-action-primary);
   --blood: var(--om-color-blood-600);
   --bad: var(--om-status-danger);
-  --warn: var(--om-status-danger);
+  --warn: var(--om-status-warning);
   --ok: var(--om-status-success);
   --cold: var(--om-status-info);
   --mach: var(--om-color-machine-400);

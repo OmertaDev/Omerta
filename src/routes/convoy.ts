@@ -3,15 +3,43 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 import * as Convoy from '../convoy.ts';
 import * as G from '../game.ts';
 
+function parsePositiveQty(raw: DomainValue): number {
+    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) return raw;
+    if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+      const n = Number(raw.trim());
+      if (Number.isSafeInteger(n) && n > 0) return n;
+    }
+    throw new G.GameError('bad_qty', 'Quantity must be a positive integer.');
+}
+
+function parseEscortReward(raw: DomainValue): number | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return raw;
+    if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+      const n = Number(raw.trim());
+      if (Number.isSafeInteger(n) && n >= 0) return n;
+    }
+    throw new G.GameError('amount', 'Escort reward must be a non-negative integer.');
+}
+
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
-    app.post('/v1/convoy', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.openConvoy(ch, req.body?.to, req.body?.goodId, req.body?.qty, client, h,
-        { cargoKind: req.body?.cargoKind, drugId: req.body?.drugId })));
-    app.post('/v1/convoy/load', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.loadConvoy(ch, req.body?.goodId, req.body?.qty, client, h)));
-    app.post('/v1/convoy/depart', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.departConvoy(ch, req.body?.guards, !!req.body?.insure, client, h,
-        { leadCarId: req.body?.leadCarId, escortReward: req.body?.escortReward })));
+    app.post('/v1/convoy', { preHandler: auth }, async (req: DomainValue) => {
+      const qty = parsePositiveQty(req.body?.qty);
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.openConvoy(ch, req.body?.to, req.body?.goodId, qty, client, h,
+        { cargoKind: req.body?.cargoKind, drugId: req.body?.drugId }));
+    });
+    app.post('/v1/convoy/load', { preHandler: auth }, async (req: DomainValue) => {
+      const qty = parsePositiveQty(req.body?.qty);
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.loadConvoy(ch, req.body?.goodId, qty, client, h));
+    });
+    app.post('/v1/convoy/depart', { preHandler: auth }, async (req: DomainValue) => {
+      if (req.body?.insure !== undefined && typeof req.body.insure !== 'boolean') {
+        throw new G.GameError('bad_request', 'insure must be a boolean.');
+      }
+      const escortReward = parseEscortReward(req.body?.escortReward);
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.departConvoy(ch, req.body?.guards, req.body?.insure === true, client, h,
+        { leadCarId: req.body?.leadCarId, escortReward }));
+    });
     app.post('/v1/convoy/:id/escort', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.claimConvoyEscort(ch, req.params.id, client, h)));
     app.post('/v1/convoy/cancel', { preHandler: auth }, async (req: DomainValue) =>

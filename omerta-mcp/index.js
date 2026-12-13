@@ -668,7 +668,10 @@ async function runAutopilotCli(argv) {
       await new Promise((r) => setTimeout(r, backoffMs));
       continue;
     }
-    if (actWrap.status !== 200 && actWrap.status !== 409) break;
+    if (actWrap.status !== 200 && actWrap.status !== 409) {
+      process.exitCode = 1;
+      return;
+    }
   }
   process.stdout.write(`${JSON.stringify({ ok: true, phase: 'complete', executed, maxActions })}\n`);
 }

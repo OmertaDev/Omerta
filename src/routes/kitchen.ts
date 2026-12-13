@@ -4,20 +4,40 @@ import * as G from '../game.ts';
 import * as K from '../kitchen.ts';
 import { M4 } from '../rules.ts';
 
+function parseKitchenQty(raw: DomainValue, required: boolean): number | undefined {
+  if (raw === undefined || raw === null) {
+    if (required) throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
+    return undefined;
+  }
+  if (typeof raw === 'boolean' || (typeof raw === 'string' && !raw.trim()) || (typeof raw !== 'number' && typeof raw !== 'string')) {
+    throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
+  }
+  return n;
+}
+
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     // ── M4: the Kitchen (§5.3, §7.10) ──
-    app.post('/v1/kitchen/makings/:drugId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.buyMakings(ch, req.params.drugId, req.body?.qty, client, h)));
+    app.post('/v1/kitchen/makings/:drugId', { preHandler: auth }, async (req: DomainValue) => {
+      const qty = parseKitchenQty(req.body?.qty, true);
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.buyMakings(ch, req.params.drugId, qty, client, h));
+    });
     app.post('/v1/kitchen/lab/upgrade', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.upgradeLab(ch, client, h)));
-    app.post('/v1/kitchen/cook', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.cook(ch, req.body?.drugId, req.body?.qty, client, h)));
+    app.post('/v1/kitchen/cook', { preHandler: auth }, async (req: DomainValue) => {
+      const qty = parseKitchenQty(req.body?.qty, false);
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.cook(ch, req.body?.drugId, qty, client, h));
+    });
     app.post('/v1/kitchen/collect', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.collect(ch, client, h)));
     app.post('/v1/kitchen/deal', { preHandler: auth }, async (req: DomainValue) => {
+      const qty = parseKitchenQty(req.body?.qty, true);
       const rawPlay = req.body?.play;
       const play = typeof rawPlay === 'string' && Object.hasOwn(M4.DEAL_PLAYS, rawPlay) ? rawPlay : 'standard';
-      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.deal(ch, req.body?.drugId, req.body?.qty, client, h, play));
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.deal(ch, req.body?.drugId, qty, client, h, play));
     });
     app.post('/v1/kitchen/crew/hire', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => K.hireCrew(ch, client, h)));

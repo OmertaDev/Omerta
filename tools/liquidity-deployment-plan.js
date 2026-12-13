@@ -144,6 +144,8 @@ function validateInput(input) {
   equal('Safe address', roles.safe, core.safe.address); equal('claim address', roles.claim, core.claim.address);
   if (Object.values(core).some((c) => [roles.keeper, roles.deployer, roles.guardian, roles.bondSigner, roles.voucherSigner].includes(c.address)))
     throw new Error('Operational keys cannot be core contract addresses');
+  if (Object.entries(core).some(([name, c]) => name !== 'safe' && [roles.dev, roles.treasury, roles.communityCustody].includes(c.address)))
+    throw new Error('Fee revenue recipients cannot be core contract addresses');
   const b = object('bindings', i.bindings);
   for (const target of ['fees', 'bond', 'hook', 'claim']) equal(`${target}.owner`, addr(`${target}.owner`, b[target]?.owner), roles.safe);
   equal('positionManager.poolManager', b.positionManager?.poolManager, core.poolManager.address);

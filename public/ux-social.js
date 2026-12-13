@@ -9,7 +9,7 @@
   const GROWTH = { mastery_up: 'mastery advances', protege_milestone: 'protégé milestones', protege_graduated: 'protégé graduations', mentor_accepted: 'new mentorships', crew_objective_done: 'crew objectives completed', crew_joined: 'crew arrivals', vouch: 'new votes of confidence' };
 
   window.createOmertaSocial = ({ getState, read, navigate, notify, action, workspace }) => {
-    let account = null, boards = {};
+    let account = null, character = null, boards = {};
     let milestones = [], sent = new Set(), pending = false;
     const settings = () => {
       try {
@@ -29,16 +29,18 @@
     const sync = () => {
       const me = getState().me;
       const next = me?.accountId || me?.id;
+      const nextChar = me?.id || null;
       if (!next) {
-        account = null; boards = {}; milestones = []; sent = new Set(); pending = false;
+        account = null; character = null; boards = {}; milestones = []; sent = new Set(); pending = false;
         clearSocialUi();
         return null;
       }
-      if (account && account !== next) {
+      if (account && (account !== next || character !== nextChar)) {
         boards = {}; milestones = []; sent = new Set(); pending = false;
         clearSocialUi();
       }
       account = next;
+      character = nextChar;
       return me;
     };
     const put = (id, parent, html, where = 'append') => {
@@ -59,22 +61,23 @@
     const sendToCrew = async (button, text) => {
       if (pending || !crew()) return;
       const requestedAccount = account;
+      const requestedCharacter = character;
       pending = true; button.disabled = true;
       try {
         const result = await action('POST', '/v1/crew/chat', { text });
-        if (account !== requestedAccount) return;
+        if (account !== requestedAccount || character !== requestedCharacter) return;
         if (!result || number(result.code) < 200 || number(result.code) >= 300 || result.body?.error) {
           notify(result?.body?.message || 'The note could not be sent.', true);
           return;
         }
         sent.add(text); notify('Your note is in the Crew Room.');
         const reply = await read('/v1/circle');
-        if (account !== requestedAccount) return;
+        if (account !== requestedAccount || character !== requestedCharacter) return;
         if (reply?.code < 400) boards.circle = reply.body;
       } catch {
-        if (account === requestedAccount) notify('The note could not be sent. Try again from the Crew Room.', true);
+        if (account === requestedAccount && character === requestedCharacter) notify('The note could not be sent. Try again from the Crew Room.', true);
       } finally {
-        if (account === requestedAccount) { pending = false; button.disabled = false; render(); }
+        if (account === requestedAccount && character === requestedCharacter) { pending = false; button.disabled = false; render(); }
       }
     };
 
@@ -130,10 +133,15 @@
     function renderPaper() {
       const paper = boards.paper, card = document.getElementById('paper-fold')?.closest('.card');
       if (!card || !paper?.fresh) return;
-      const growth = (paper.headlines || []).filter((h) => GROWTH[h.type]);
+      const growth = (paper.headlines || []).filter((h) => h && Object.hasOwn(GROWTH, h.type));
       if (!growth.length) return;
       let node = card.querySelector('.ux-paper-growth');
-      if (!node) { node = document.createElement('div'); node.className = 'ux-paper-growth'; card.querySelector('.row')?.before(node); }
+      if (!node) {
+        node = document.createElement('div');
+        node.className = 'ux-paper-growth';
+        const row = card.querySelector('.row');
+        if (row) row.before(node); else card.append(node);
+      }
       node.innerHTML = `<strong>More than the books</strong><ul>${growth.map((h) => `<li>${fmt(h.n)} ${esc(GROWTH[h.type])}</li>`).join('')}</ul>`;
     }
 
@@ -185,9 +193,11 @@
 
     function recordOperation(receipt, before, after, result) {
       if (!sync() || !result || number(result.code) < 200 || number(result.code) >= 300 || result.body?.error) return;
-      if (number(after?.level) > number(before?.level)) queueMilestone(`Reached level ${fmt(after.level)}`);
-      const oldTrades = tradesOf(before);
-      for (const [id, trade] of tradesOf(after)) if (number(trade.lvl) > number(oldTrades.get(id)?.lvl)) queueMilestone(`${trade.name || id} reached ${trade.rank || `level ${fmt(trade.lvl)}`}`);
+      if (before?.id && before.id === after?.id) {
+        if (number(after?.level) > number(before?.level)) queueMilestone(`Reached level ${fmt(after.level)}`);
+        const oldTrades = tradesOf(before);
+        for (const [id, trade] of tradesOf(after)) if (number(trade.lvl) > number(oldTrades.get(id)?.lvl)) queueMilestone(`${trade.name || id} reached ${trade.rank || `level ${fmt(trade.lvl)}`}`);
+      }
       const body = result.body || {};
       if (body.graduated === true) queueMilestone('Graduated from my mentorship');
       if (body.status === 'completed' && (body.node?.status === 'completed' || body.graph?.title || Array.isArray(body.nodes))) {

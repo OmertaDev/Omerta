@@ -12,11 +12,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/port/boat/:boatId/sell', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.sellBoat(ch, req.params.boatId, client, h)));
     app.post('/v1/port/run/:boatId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.launchRun(ch, req.params.boatId, req.body?.route, !!req.body?.escort, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.launchRun(ch, req.params.boatId, req.body?.route, req.body?.escort === true, client, h)));
     app.post('/v1/port/collect/:boatId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.collectRun(
         ch, req.params.boatId,
-        req.body?.precursors ? { precursors: true } : !!req.body?.warehouse,
+        req.body?.precursors === true ? { precursors: true } : req.body?.warehouse === true,
         client, h,
       )));
     app.post('/v1/port/fence', { preHandler: auth }, async (req: DomainValue) =>                    // step four: fence warehoused contraband
@@ -27,13 +27,18 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.upgradeBoat(ch, req.params.boatId, req.body?.part, client, h)));
     app.post('/v1/port/intercept/:boatId', { preHandler: auth }, async (req: DomainValue) =>        // step two: PIRACY — run down a rival at sea
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.interceptRun(ch, req.params.boatId, client, h)));
-    app.post('/v1/port/boat/:boatId/rendezvous', { preHandler: auth }, async (req: DomainValue) =>  // step two: flag a docked boat open to a handoff
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.setRendezvous(ch, req.params.boatId, req.body?.open !== false, client, h, {
+    app.post('/v1/port/boat/:boatId/rendezvous', { preHandler: auth }, async (req: DomainValue) => {  // step two: flag a docked boat open to a handoff
+      if (req.body?.open !== undefined && typeof req.body.open !== 'boolean') {
+        throw new G.GameError('bad_request', 'open must be a boolean.');
+      }
+      const open = req.body?.open === undefined ? true : req.body.open;
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.setRendezvous(ch, req.params.boatId, open, client, h, {
         fee: req.body?.fee,
-        minHold: req.body?.minHold,
+        minHold: req.body?.minHold ?? req.body?.min_hold,
         route: req.body?.route,
-        targetCharacter: req.body?.targetCharacter,
-      })));
+        targetCharacter: req.body?.targetCharacter ?? req.body?.target_character,
+      }));
+    });
     app.post('/v1/port/rendezvous/:boatId', { preHandler: auth }, async (req: DomainValue) => { // step two: hand your run to a partner's boat
       const partnerBoatId = req.body?.to ? String(req.body.to) : null;
       return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Port.rendezvous(ch, req.params.boatId, partnerBoatId, client, h), {

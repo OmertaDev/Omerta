@@ -41,14 +41,21 @@
     const sameScope = (account, character, generation) => { const current = identity(); return account === current[0] && character === current[1] && epoch === generation && !destroyed; };
     function schedule() { if (queued || destroyed) return; queued = true; queueMicrotask(() => { queued = false; render(); }); }
 
-    async function request(path) {
+    async function request(path, { silent = false } = {}) {
       if (pending.has(path)) return pending.get(path);
       const account = owner, character = actor, generation = epoch;
       const promise = Promise.resolve(read(path)).then(reply => {
         if (!sameScope(account, character, generation)) return null;
-        if (!reply || reply.code < 200 || reply.code >= 300) { error = reply?.body?.message || 'The case file could not be read. Refresh to try again.'; return null; }
-        error = ''; return reply.body;
-      }).catch(() => { if (sameScope(account, character, generation)) error = 'The case file did not answer. Refresh to try again.'; return null; })
+        if (!reply || reply.code < 200 || reply.code >= 300) {
+          if (!silent) error = reply?.body?.message || 'The case file could not be read. Refresh to try again.';
+          return null;
+        }
+        if (!silent) error = '';
+        return reply.body;
+      }).catch(() => {
+        if (!silent && sameScope(account, character, generation)) error = 'The case file did not answer. Refresh to try again.';
+        return null;
+      })
         .finally(() => { if (sameScope(account, character, generation)) pending.delete(path); });
       pending.set(path, promise); return promise;
     }
@@ -199,7 +206,7 @@
       const now = Date.now();
       if ((legacy && now - legacyReadAt < 60000) || pending.has('/v1/questing') || now - districtAttemptAt < 60000) return;
       districtAttemptAt = now; const account = owner, character = actor, generation = epoch;
-      const value = await request('/v1/questing');
+      const value = await request('/v1/questing', { silent: true });
       if (!sameScope(account, character, generation)) return;
       if (value) { legacy = value; legacyReadAt = Date.now(); }
       paintDistrictAftermath();
@@ -382,8 +389,23 @@
       root.append(section('workshop:mine', 'Your mysteries · ' + list(workshop.mine).length, own));
       const published = el('div', 'quest-community-grid');
       for (const record of list(workshop.published)) {
-        const card = el('article', 'quest-community-card'); card.append(el('h4', '', record.title), el('p', '', 'By ' + record.authorCredit), el('p', 'quest-muted', (record.solved ? 'Solved · ' : '') + (Number(record.ratings) ? Number(record.rating).toFixed(1) + ' / 5 · ' + record.ratings + ' ratings' : 'No ratings yet')),
-          button('Investigate ' + record.title, async () => { const value = await request('/v1/quest-workshop/' + encode(record.id)); if (value?.mystery) { mystery = value.mystery; paint(); } })); published.append(card);
+        const card = el('article', 'quest-community-card');
+        const investigate = button('Investigate ' + record.title, async () => {
+          if (investigate.disabled || busy) return;
+          const account = owner, character = actor, generation = epoch;
+          investigate.disabled = true;
+          try {
+            const value = await request('/v1/quest-workshop/' + encode(record.id));
+            if (!sameScope(account, character, generation)) return;
+            if (value?.mystery) mystery = value.mystery;
+          } finally {
+            if (investigate.isConnected) investigate.disabled = false;
+            if (sameScope(account, character, generation)) paint();
+          }
+        });
+        investigate.disabled = busy;
+        card.append(el('h4', '', record.title), el('p', '', 'By ' + record.authorCredit), el('p', 'quest-muted', (record.solved ? 'Solved · ' : '') + (Number(record.ratings) ? Number(record.rating).toFixed(1) + ' / 5 · ' + record.ratings + ' ratings' : 'No ratings yet')), investigate);
+        published.append(card);
       }
       if (!published.childNodes.length) published.append(el('p', 'quest-muted', 'No community mysteries have been published yet.'));
       root.append(el('h3', '', 'Community cases'), published);

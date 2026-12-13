@@ -9,11 +9,11 @@ const sqlBatches = (values: DomainValue) => Array.from({ length: Math.ceil(value
   return [...batch, ...Array(SQL_BATCH - batch.length).fill(null)];
 });
 
-async function resolveTarget(client: PoolClientLike, charId: DomainValue) {
+async function resolveTarget(client: PoolClientLike, charId: DomainValue, includeDead = false) {
   const r = (await client.query(
     `SELECT c.account_id, c.name, c.is_npc, a.agent_flag
        FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
-      WHERE c.id=$1 AND c.alive`, [charId])).rows[0];
+      WHERE c.id=$1${includeDead ? '' : ' AND c.alive'}`, [charId])).rows[0];
   return r ? { account_id: r.account_id, name: r.name, human: !r.is_npc && !r.agent_flag } : null;
 }
 
@@ -36,7 +36,7 @@ export async function giveVouch(ch: CharacterRecord, targetCharId: DomainValue, 
 }
 
 export async function revokeVouch(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike) {
-  const t = await resolveTarget(client, targetCharId);
+  const t = await resolveTarget(client, targetCharId, true);
   if (!t) throw new GameError('gone', 'That street is gone.');
   const d = await client.query('DELETE FROM vouches WHERE voucher_account=$1 AND target_account=$2 RETURNING 1', [ch.account_id, t.account_id]);
   if (!d.rowCount) throw new GameError('not_vouched', `You don't vouch for ${t.name}.`);
@@ -44,17 +44,35 @@ export async function revokeVouch(ch: CharacterRecord, targetCharId: DomainValue
 }
 
 export async function vouchBoard(client: Queryable, ch: CharacterRecord) {
-  const out = (await client.query(
-    `SELECT v.target_account, c.id, c.name FROM vouches v
-       JOIN characters c ON c.account_id=v.target_account AND c.alive
-      WHERE v.voucher_account=$1 ORDER BY v.at DESC`, [ch.account_id])).rows;
+  const outVouches = (await client.query(
+    'SELECT v.target_account FROM vouches v WHERE v.voucher_account=$1 ORDER BY v.at DESC', [ch.account_id])).rows;
+  const outTargets = outVouches.map((r: DomainValue) => r.target_account);
+  const outChars = new Map<DomainValue, { id: DomainValue; name: DomainValue; alive: boolean }>();
+  if (outTargets.length) {
+    const charRows = (await client.query(
+      `SELECT id, account_id, name, alive
+         FROM characters
+        WHERE account_id = ANY($1)
+        ORDER BY alive DESC, created_at DESC`, [outTargets])).rows;
+    for (const c of charRows) {
+      if (!outChars.has(c.account_id)) {
+        outChars.set(c.account_id, { id: c.id, name: c.name, alive: Boolean(c.alive) });
+      }
+    }
+  }
+  const out = outVouches
+    .map((r: DomainValue) => {
+      const c = outChars.get(r.target_account);
+      return c ? { target_account: r.target_account, id: c.id, name: c.name, alive: c.alive } : null;
+    })
+    .filter(Boolean);
   const inn = (await client.query(
     `SELECT v.voucher_account, c.id, c.name FROM vouches v
        JOIN characters c ON c.account_id=v.voucher_account AND c.alive
       WHERE v.target_account=$1 ORDER BY v.at DESC`, [ch.account_id])).rows;
   const outSet = new Set(out.map((r: DomainValue) => r.target_account));
   const inSet = new Set(inn.map((r: DomainValue) => r.voucher_account));
-  const mutuals = out.filter((r: DomainValue) => inSet.has(r.target_account)).map((r: DomainValue) => ({ id: r.id, name: r.name }));
+  const mutuals = out.filter((r: DomainValue) => r.alive && inSet.has(r.target_account)).map((r: DomainValue) => ({ id: r.id, name: r.name }));
   const vouchedBy = await client.query('SELECT COUNT(*) n FROM vouches WHERE target_account=$1', [ch.account_id]);
   const vouched = await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [ch.account_id]);
   const inboundCount = Number(vouchedBy.rows[0].n);
@@ -62,7 +80,7 @@ export async function vouchBoard(client: Queryable, ch: CharacterRecord) {
   return {
     vouchedBy: inboundCount, rank: vouchRankOf(inboundCount).name, cap: VOUCH.MAX_OUT,
     slotsLeft: Math.max(0, VOUCH.MAX_OUT - outboundCount),
-    given: out.map((r: DomainValue) => ({ id: r.id, name: r.name, mutual: inSet.has(r.target_account) })),
+    given: out.map((r: DomainValue) => ({ id: r.id, name: r.name, alive: r.alive, mutual: inSet.has(r.target_account) })),
     vouchers: inn.map((r: DomainValue) => ({ id: r.id, name: r.name, mutual: outSet.has(r.voucher_account) })),
     mutuals,
   };

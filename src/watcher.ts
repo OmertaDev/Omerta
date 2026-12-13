@@ -18,7 +18,13 @@ import { recordHarvestFee } from './treasury.ts';
 import { confirmStockDelivered } from './stockdeliver.ts';
 import { markClaimed, reimportItem, markDeedExtracted, reimportDeed, recordDeedTransfer, recordDynastyMint, recordDynastyTransfer, recordOmrDeposit } from './chain.ts';
 
-export const DEFAULT_CONFIRMATIONS = Number(process.env.CHAIN_CONFIRMATIONS || 5);
+const rawDefaultConfirmations = process.env.CHAIN_CONFIRMATIONS;
+const parsedDefaultConfirmations = rawDefaultConfirmations == null || String(rawDefaultConfirmations).trim() === ''
+  ? 5
+  : Number(rawDefaultConfirmations);
+export const DEFAULT_CONFIRMATIONS = Number.isSafeInteger(parsedDefaultConfirmations) && parsedDefaultConfirmations >= 0
+  ? parsedDefaultConfirmations
+  : 5;
 
 // (red-team R14 F2) Per-log isolation. recordFeePayment throws on a DETERMINISTIC data fault
 // (bad_fee_kind / bad_payer / bad_nonce) BEFORE its idempotency txn — a single malformed log
@@ -103,7 +109,11 @@ async function setCursor(pool: DbPool, stream: DomainValue, block: DomainValue) 
 const MAX_LOG_CHUNK = Math.max(1, Number(process.env.WATCHER_MAX_LOG_CHUNK || 2000));
 async function windowFor(pool: DbPool, source: DomainValue, stream: DomainValue, confirmations: DomainValue, startBlock: DomainValue, maxChunk = MAX_LOG_CHUNK) {
   const head = Number(await source.head());
-  const safeHead = head - Number(confirmations || 0);
+  const conf = confirmations == null
+    ? 0
+    : (typeof confirmations === 'string' && confirmations.trim() === '' ? NaN : Number(confirmations));
+  if (!Number.isSafeInteger(conf) || conf < 0) return null;
+  const safeHead = head - conf;
   if (!Number.isFinite(safeHead) || safeHead < 0) return null;
   // first run with no cursor: seed at startBlock when configured (scanning from startBlock + 1),
   // or at safeHead when unset so a fresh deploy starts from chain tip.

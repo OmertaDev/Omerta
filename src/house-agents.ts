@@ -19,6 +19,7 @@ import * as Port from './port.ts';
 import * as Races from './races.ts';
 import * as Ring from './ring.ts';
 import * as S from './social/defense.ts';
+import { rescue } from './social/combat.ts';
 import * as Skills from './skills.ts';
 import * as Speakeasy from './speakeasy.ts';
 import * as Stable from './stable.ts';
@@ -40,6 +41,63 @@ const SKIP_KINDS = new Set([
   'depot_restock', 'depot_receive', 'depot_travel',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
 ]);
+
+function houseActionLockHooks(actionId: string) {
+  const crewHooks = Crew.agentActionLockHooks(actionId);
+  if (crewHooks) return crewHooks;
+  const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
+  if (b2bFillMatch) {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [b2bFillMatch[1]])).rows[0];
+        const buyerRow = ordRow?.buyer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    };
+  }
+  const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
+  if (retainerFillMatch) {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerFillMatch[1]])).rows[0];
+        const empRow = retRow?.employer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    };
+  }
+  if (actionId === 'bank:deposit') {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+        const me = (await client.query('SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+        if (!me || !(Number(me.welsher_debt || 0) > 0) || !me.welsher_lender || me.welsher_lender === me.id) return null;
+        for (const cid of [String(me.id), String(me.welsher_lender)].sort()) {
+          await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+        }
+        return null;
+      },
+    };
+  }
+  return null;
+}
+
+function requiresCounterpartyLock(action: DomainValue) {
+  const id = String(action?.id || '');
+  if (id.startsWith('organization:crew:')) return true;
+  if (/^b2b:fill:([^:]+)$/.test(id)) return true;
+  if (/^retainer:fulfill:([^:]+)$/.test(id)) return true;
+  if (id === 'bank:deposit') return true;
+  if (action?.kind === 'ally_rescue' || /^rescue:([^:]+)$/.test(id)) return true;
+  if (action?.kind === 'loan_repay' && action?.path !== '/v1/loans/house/repay') return true;
+  return false;
+}
 
 async function executeHouseAction(action: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, policy: DomainValue) {
   const tail = (prefix: DomainValue) => action.path.startsWith(prefix) ? action.path.slice(prefix.length) : '';
@@ -833,6 +891,22 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
         a.executable === true && !SKIP_KINDS.has(a.kind),
       );
       if (!candidate) continue;
+      if (candidate.kind === 'ally_rescue') {
+        const rescueMatch = /^rescue:([^:]+)$/.exec(String(candidate.id || ''));
+        const targetId = rescueMatch?.[1] || candidate.path?.slice('/v1/streets/'.length).replace(/\/rescue$/, '');
+        if (targetId) {
+          const rescued = await G.withTwoCharacters(pool, accountId, targetId, async (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+            await rescue(ch, ally, client, h);
+            return { kind: 'ally_rescue' };
+          }, { meet: false }).catch(() => null);
+          if (rescued?.kind) {
+            out.acted += 1;
+            out.actions.ally_rescue = (out.actions.ally_rescue || 0) + 1;
+            continue;
+          }
+        }
+        continue;
+      }
       if (candidate.kind === 'loan_repay' && candidate.path !== '/v1/loans/house/repay') {
         const loanId = candidate.path.slice('/v1/loans/'.length).replace(/\/repay$/, '');
         const lenderRow = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanId])).rows[0];
@@ -849,14 +923,14 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
         }
         continue;
       }
-      const locks = Crew.agentActionLockHooks(candidate.id);
+      const locks = houseActionLockHooks(String(candidate.id || ''));
       const ran = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
         const fresh = await agentTurn(client, ch, h.acct, h.owned);
         const action = (fresh.actions || []).find((a: DomainValue) =>
           a.id === candidate.id && a.executable === true && !SKIP_KINDS.has(a.kind),
         ) || (fresh.actions || []).find((a: DomainValue) =>
           a.executable === true && !SKIP_KINDS.has(a.kind)
-          && !String(a.id || '').startsWith('organization:crew:'),
+          && !requiresCounterpartyLock(a),
         );
         if (!action) return null;
         const res = await executeHouseAction(action, ch, client, h, fresh.policy);

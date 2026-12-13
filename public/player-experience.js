@@ -44,8 +44,9 @@
         });
     },
     bank(me) {
-      const total=known(me.bank), transit=known(me.bankInTransit);
-      return {pocket:known(me.cash),total,transit,cleared:total===null||transit===null||transit>total?null:total-transit,seconds:known(me.bankClearSeconds)};
+      const m = me || {};
+      const total=known(m.bank), transit=known(m.bankInTransit);
+      return {pocket:known(m.cash),total,transit,cleared:total===null||transit===null||transit>total?null:total-transit,seconds:known(m.bankClearSeconds)};
     },
     travel(me, cost, destination, energyCost = 3) {
       cost=known(cost); const cash=known(me?.cash); const energy=known(me?.energy);
@@ -60,9 +61,10 @@
       return {ready:!reason,reason,cost,after:cash===null||cost===null?null:cash-cost};
     },
     defence(me) {
-      return [me.gun===undefined?'Gun status unknown.':!me.gun?'No gun carried.':`Gun: ${me.gun.name || me.gun}.`,
-        me.vest===undefined?'Protection status unknown.':!me.vest?'No protection worn.':`Protection: ${me.vest.name || me.vest}.`,
-        known(me.ammo)===null?'Ammunition unknown.':`Ammunition: ${me.ammo}.`];
+      const m = me || {};
+      return [m.gun===undefined?'Gun status unknown.':!m.gun?'No gun carried.':`Gun: ${m.gun.name || m.gun}.`,
+        m.vest===undefined?'Protection status unknown.':!m.vest?'No protection worn.':`Protection: ${m.vest.name || m.vest}.`,
+        known(m.ammo)===null?'Ammunition unknown.':`Ammunition: ${m.ammo}.`];
     },
     progress(tracks) {
       const tabs={larceny:'streets',commerce:'market',wetwork:'pvp',chemistry:'kitchen',wheels:'garage',seamanship:'port',gambling:'den',muscle:'life',scores:'scores',fists:'boxing'};
@@ -80,17 +82,18 @@
       return { level: Number(next[0].lvl), names: next.filter(c=>Number(c.lvl)===Number(next[0].lvl)).map(c=>c.name) };
     },
     recovery(me) {
+      const m = me || {};
       const flavor = globalThis.OmertaFlavor;
       const jailLine = flavor && typeof flavor.line === 'function'
-        ? flavor.line('jail', { seed: me?.id || me?.jailSeconds || 0 })
+        ? flavor.line('jail', { seed: m.id || m.jailSeconds || 0 })
         : '';
       const hospLine = flavor && typeof flavor.line === 'function'
-        ? flavor.line('hospital', { seed: me?.id || me?.hospSeconds || 0 })
+        ? flavor.line('hospital', { seed: m.id || m.hospSeconds || 0 })
         : '';
       return [
-        number(me.jailSeconds)>0 && { label: jailLine || 'Review prison work and escape options', tab:'pen', seconds:number(me.jailSeconds) },
-        number(me.hospSeconds)>0 && { label: hospLine || 'Review recovery at the Doc', tab:'life', seconds:number(me.hospSeconds) },
-        number(me.safeSeconds)>0 && { label:'Review your safehouse before returning to the street', tab:'pvp', seconds:number(me.safeSeconds) },
+        number(m.jailSeconds)>0 && { label: jailLine || 'Review prison work and escape options', tab:'pen', seconds:number(m.jailSeconds) },
+        number(m.hospSeconds)>0 && { label: hospLine || 'Review recovery at the Doc', tab:'life', seconds:number(m.hospSeconds) },
+        number(m.safeSeconds)>0 && { label:'Review your safehouse before returning to the street', tab:'pvp', seconds:number(m.safeSeconds) },
       ].filter(Boolean);
     },
     actionReadiness(me, snapshotAt, now = Date.now()) {

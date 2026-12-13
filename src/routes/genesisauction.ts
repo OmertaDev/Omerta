@@ -34,8 +34,13 @@ export function register(app: DomainValue, { auth, env = process.env, client = n
     let account: DomainValue;
     try { account = getAddress(req.query?.account); } catch { return reply.code(400).send({ error: 'invalid_account' }); }
     try { return await readGenesisAuction({ manifest: pinned, account, client: publicClient, bidId: req.query?.bidId }); }
-    catch { return reply.code(503).send({ error: 'genesis_verification_failed',
-      message: 'Live auction state could not be verified. No payment has been prepared.' }); }
+    catch (error: DomainValue) {
+      if (error instanceof GenesisAuctionError && error.code === 'invalid_input') {
+        return reply.code(400).send({ error: error.code, message: error.message });
+      }
+      return reply.code(503).send({ error: 'genesis_verification_failed',
+        message: 'Live auction state could not be verified. No payment has been prepared.' });
+    }
   });
 
   app.post('/v1/genesis-auction/tx', options, async (req: DomainValue, reply: DomainValue) => {

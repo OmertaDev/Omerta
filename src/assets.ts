@@ -100,7 +100,8 @@ function carArt(c: DomainValue) {
 const BOAT_FORM: DomainValue = { dinghy: 'dinghy', skiff: 'skiff', trawler: 'trawler', cutter: 'cutter', freighter: 'freighter', cigarette: 'runner' };
 function boatArt(b: DomainValue) {
   const hold = Number(b.hold) || 40, speed = Number(b.speed) || 30;
-  const form = BOAT_FORM[b.id] || (speed >= 90 ? 'runner' : hold >= 100 ? 'freighter' : hold >= 60 ? 'trawler' : 'skiff');
+  const form = (typeof b?.id === 'string' && Object.hasOwn(BOAT_FORM, b.id) ? BOAT_FORM[b.id] : null)
+    || (speed >= 90 ? 'runner' : hold >= 100 ? 'freighter' : hold >= 60 ? 'trawler' : 'skiff');
   const D = 102, P: DomainValue[] = [];
   P.push(`<path d="M6 116 Q40 110 74 116 T138 116 T202 116 T236 114" stroke="#3a6f68" stroke-width="1.6"/>`);
   P.push(`<path d="M18 126 Q52 121 86 126 T150 126 T214 126" stroke="#26433f" stroke-width="1.4"/>`);
@@ -144,7 +145,8 @@ const DRUG_FORM: DomainValue = { glass: 'vial', ambrosia: 'ampoule', nocturne: '
 function drugArt(d: DomainValue) {
   const h = hashId(d.id), tier = Number(d.unlock) || 0, base = Number(d.base) || 100;
   const acc = tier >= 3 ? TEAL : GOLD, gid = 'dg' + (h % 89);
-  const form = DRUG_FORM[d.id] || pick(h, ['vial', 'brick', 'pills', 'baggie', 'powder', 'ampoule', 'blotter', 'jar']);
+  const form = (typeof d?.id === 'string' && Object.hasOwn(DRUG_FORM, d.id) ? DRUG_FORM[d.id] : null)
+    || pick(h, ['vial', 'brick', 'pills', 'baggie', 'powder', 'ampoule', 'blotter', 'jar']);
   const stamp = `<circle cx="120" cy="108" r="9" stroke="#9b2f2f" stroke-width="1.6" opacity="0.9"/>`;
   const parts = [shadow(120, 40, tier >= 3)];
   if (form === 'ampoule') {
@@ -286,7 +288,7 @@ function goodArt(g: DomainValue) {
 const GEN: DomainValue = { car: carArt, boat: boatArt, drug: drugArt, gun: gunArt, vest: vestArt, good: goodArt };
 
 export function itemArt(kind: DomainValue, item: DomainValue) {
-  const gen = GEN[kind];
+  const gen = typeof kind === 'string' && Object.hasOwn(GEN, kind) ? GEN[kind] : null;
   if (gen && item) { try { return gen(item); } catch { /* fall through to emblem */ } }
   return svg(`<circle cx="120" cy="86" r="34" stroke="${DIM}"/><path d="M104 86 L136 86 M120 70 L120 102" stroke="${GOLD}"/>`);
 }

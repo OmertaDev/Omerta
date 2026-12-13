@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, activeGearOf, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
 import { bumpHonor } from './honor.ts';
@@ -21,6 +21,8 @@ import { grantMaterial, mintItem } from './items.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
+const combatGearOf = (owned: DomainValue, actor: DomainValue) =>
+  Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear, actor?.gear_loadout, 3);
 
 export const isTorched = (row: DomainValue, now = Date.now()) =>
   !!(row?.torched_until && new Date(row.torched_until).getTime() > now);
@@ -210,22 +212,34 @@ async function settleDistrictProtectionPads(
   const dRows = (await client.query('SELECT id, holder_gang, protection_bps FROM districts')).rows;
   const distMap = new Map<string, DomainValue>(dRows.map((d: DomainValue) => [String(d.id), d]));
   let protectionPaid = 0;
-  for (const { row: b, rawInc } of collectedRows) {
-    const d = distMap.get(String(b.district || 'docks'));
-    const holderGang = d?.holder_gang || null;
-    const bps = Number(d?.protection_bps || 0);
-    if (holderGang && holderGang !== h.owned?.gangId && bps > 0 && !b.refuse_protection) {
-      const frontNet = Math.floor(rawInc * pathFx(ch, 'frontIncome'));
-      const rawPad = Math.floor(frontNet * bps / 10000);
-      const pad = Math.min(rawPad, Math.max(0, Math.floor(Number(ch.cash))));
-      if (pad > 0) {
-        const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id = $1', [holderGang, pad]);
-        if (upd.rowCount) {
-          ch.cash = Number(ch.cash) - pad;
-          await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pad, reason: 'protection:pad', counterparty: holderGang });
-          await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch);
-          protectionPaid += pad;
-        }
+  const padEntries = collectedRows
+    .map(({ row: b, rawInc }) => {
+      const d = distMap.get(String(b.district || 'docks'));
+      return {
+        b,
+        rawInc,
+        holderGang: d?.holder_gang || null,
+        bps: Number(d?.protection_bps || 0),
+      };
+    })
+    .filter((entry) => entry.holderGang && entry.holderGang !== h.owned?.gangId && entry.bps > 0 && !entry.b.refuse_protection)
+    .sort((a, b) => {
+      const ga = String(a.holderGang), gb = String(b.holderGang);
+      if (ga !== gb) return ga < gb ? -1 : 1;
+      const ba = String(a.b.id), bb = String(b.b.id);
+      return ba < bb ? -1 : ba > bb ? 1 : 0;
+    });
+  for (const { rawInc, holderGang, bps } of padEntries) {
+    const frontNet = Math.floor(rawInc * pathFx(ch, 'frontIncome'));
+    const rawPad = Math.floor(frontNet * bps / 10000);
+    const pad = Math.min(rawPad, Math.max(0, Math.floor(Number(ch.cash))));
+    if (pad > 0) {
+      const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id = $1', [holderGang, pad]);
+      if (upd.rowCount) {
+        ch.cash = Number(ch.cash) - pad;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pad, reason: 'protection:pad', counterparty: holderGang });
+        await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch);
+        protectionPaid += pad;
       }
     }
   }
@@ -311,7 +325,7 @@ export async function setBusinessDefiance(ch: CharacterRecord, bizId: DomainValu
 export async function collectBusiness(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
-  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
+  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
   if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
   let total = 0, rakeback = 0; const raids: DomainValue[] = [];
@@ -364,7 +378,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
   const safeOnly = !opts || opts.safeOnly !== false;
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
-  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
+  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
   if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
   let total = 0, skippedHot = 0, cold = 0; const raids: DomainValue[] = [];
@@ -505,7 +519,7 @@ export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientL
   if (limits && (!Number.isSafeInteger(limits.maxCash) || limits.maxCash < 0
       || !Number.isSafeInteger(limits.minimumReserve) || limits.minimumReserve < 0))
     throw new GameError('business_budget', 'Use bounded upkeep spending limits.');
-  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 FOR UPDATE', [ch.id])).rows;
+  const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   if (!rows.length) throw new GameError('none', 'You run no fronts — no pad to pay.');
   const { paid, settled, stillOwed } = await settlePad(ch, rows, client, h, limits);
   if (paid <= 0 && stillOwed <= 0) return { ok: true, upkeep: 'business', paid: 0, message: 'The pad is square.' };
@@ -595,6 +609,7 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
   if (Number(ch.health) < M3.JUMP_MIN_HEALTH) throw new GameError('health', "You're in no shape to lean on anyone.");
   if (Number(ch.energy) < energy) throw new GameError('energy', `Need ${energy} energy for that.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
+  if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (rob && levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
     throw new GameError('rookie', 'Nothing worth taking off a corner kid — pick a made mark.');
@@ -624,8 +639,10 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     ch.inside_tip_until = null;
   }
   const tipM = usedTip ? CRIME_SYNERGY.INSIDE_TIP_EXTORT_ATK_MULT : 1;
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
-  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const myGear = combatGearOf(h.owned, ch);
+  const victimGear = combatGearOf(h.victimOwned, victim);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
+  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, victimGear);
   const rawAtk = (rob
     ? eff('cunning') + eff('speed') * 0.5 + Math.random() * 25
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
@@ -688,6 +705,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   if (Number(ch.nerve) < TORCH_NERVE) throw new GameError('nerve', `Arson takes ${TORCH_NERVE} nerve.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care.");
   if (safeHoused(victim)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
@@ -710,8 +728,10 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   ch.heat = Math.min(100, Number(ch.heat || 0) + TORCH_HEAT);
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -torchAmmo, reason: 'business:torch' });
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -torchCash, reason: 'business:torch' });
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
-  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const myGear = combatGearOf(h.owned, ch);
+  const victimGear = combatGearOf(h.victimOwned, victim);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
+  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, victimGear);
   const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
   const atk = eff('cunning') * 0.8 + eff('muscle') * 0.6 + Math.random() * 25;
   const def = vEff('muscle') * 0.7 + vEff('cunning') * 0.6 + Math.random() * 25 + vDefDelta;
@@ -766,7 +786,7 @@ export async function repairTorchedBusiness(ch: CharacterRecord, businessId: Dom
 }
 
 export async function specializeBusiness(ch: CharacterRecord, businessId: DomainValue, spec: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (!Object.hasOwn(BUSINESS_EMPIRE.SPECS, spec))
+  if (typeof spec !== 'string' || !Object.hasOwn(BUSINESS_EMPIRE.SPECS, spec))
     throw new GameError('bad_spec', `Pick one — ${Object.values(BUSINESS_EMPIRE.SPECS).map((s: DomainValue) => s.name).join(', ')}.`);
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
@@ -948,6 +968,9 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
     safe: "Can't run a takeover from a safehouse — a shield, not a bunker.",
     hosp: 'No muscle from a hospital bed.' } });
   if (levelOf(ch.respect) < BUSINESS_EMPIRE.TAKEOVER.MIN_LEVEL) throw new GameError('level', `Takeovers open at level ${BUSINESS_EMPIRE.TAKEOVER.MIN_LEVEL}.`);
+  if (hospitalized(owner)) throw new GameError('hosp', "They're under the Doc's care.");
+  if (safeHoused(owner)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (witproActive(owner)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== owner.id) throw new GameError('bad_business', 'No such front on them.');
@@ -972,8 +995,10 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   await client.query('UPDATE businesses SET takeover_cd_until=$2 WHERE id=$1',
     [businessId, new Date(Date.now() + BUSINESS_EMPIRE.TAKEOVER.CD_MS)]);
 
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
-  const vEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const myGear = combatGearOf(h.owned, ch);
+  const ownerGear = combatGearOf(h.victimOwned, owner);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
+  const vEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, ownerGear);
   const atk = (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT);
   const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId, r.district || owner.loc || 'docks')); // THE FORTRESS + Wave 7 guards/turf
   const def = vEff('muscle') + vEff('cunning') * 0.5 + defBonus;

@@ -69,9 +69,11 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
   const rawOgImage = metadata.get('og:image') || '';
   const customPngPath = (() => {
     if (!rawOgImage) return null;
-    if (/^\/path\/(?:gun|ledger|kitchen|wheel|shadow|ring)$/.test(safePath)) return rawOgImage;
     try {
       const parsed = new URL(rawOgImage, origin);
+      if (/^\/path\/(?:gun|ledger|kitchen|wheel|shadow|ring)$/.test(safePath)) {
+        return parsed.pathname + parsed.search;
+      }
       if (parsed.pathname.endsWith('.png') && (/-1200x630\.png$/i.test(parsed.pathname) || (hasResvg && parsed.pathname.startsWith('/card/')))) {
         return parsed.pathname + parsed.search;
       }

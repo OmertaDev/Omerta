@@ -444,7 +444,7 @@ assert(vocab.ok, `family:raid rides the 'family' prefix (${JSON.stringify(vocab.
 // path (struck==1, row cleared) and the shield-honouring miss (struck==0) are behaviorally covered above.
 {
   const warSrc = _readSrc(new URL('../src/npcwar.ts', import.meta.url), 'utf8');
-  assert(/DELETE FROM family_aggro WHERE gang_id=\$1 RETURNING gang_id/.test(warSrc), 'sweepFamilyAggro DELETE claims the row (RETURNING)');
+  assert(/DELETE FROM family_aggro WHERE gang_id=\$1(?:\s+AND[\s\S]*?)?\s+RETURNING gang_id/.test(warSrc), 'sweepFamilyAggro DELETE claims the row (RETURNING)');
   assert(/if \(claimed\.rowCount && g && t\)/.test(warSrc), 'the strike is guarded by the claim rowCount (one worker only)');
   // (red-team R28 #3/#6) the OFFENSIVE + NPC-diplomacy sweeps are single-writer under a deploy overlap — a
   // session advisory lock (the runPopulation discipline) so two worker replicas can't double-enqueue a

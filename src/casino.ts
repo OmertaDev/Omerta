@@ -94,7 +94,6 @@ export async function buyVelvetRopePass(ch: CharacterRecord, client: PoolClientL
      ON CONFLICT (account_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, updated_at = now()`,
     [ch.account_id, expiresAt],
   );
-  velvetPassCache.set(String(ch.account_id), expiresAt.getTime());
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -VELVET_PASS_COST, reason: 'casino:velvet' });
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(VELVET_PASS_COST * 0.5)]);
   return {
@@ -494,7 +493,7 @@ export async function sweepTrackEntries(pool: DbPool) {
       }
       await client.query('UPDATE track_entries SET settled=true WHERE day=$1 AND race=$2', [g.day, g.race]);
       await client.query('COMMIT'); settled += entries.length;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepTrackEntries]', g.day, g.race, e?.code || e?.message || e); } // transient → next tick retries; a PERSISTENT throw freezes this card's payouts → log it (the sweepAuctions poison-row precedent)
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepTrackEntries]', g.day, g.race, e?.code || e?.message || e); } // transient → next tick retries; a PERSISTENT throw freezes this card's payouts → log it (the sweepAuctions poison-row precedent)
     finally { client.release(); }
   }
   return { settled };
@@ -587,11 +586,19 @@ export async function resolveFuturity(client: PoolClientLike, futurityId: Domain
   const runnerChars = (await client.query('SELECT character_id FROM futurity_runners WHERE futurity_id=$1', [futurityId])).rows.map((r: DomainValue) => r.character_id);
   const betChars = (await client.query('SELECT bettor_char FROM futurity_bets WHERE futurity_id=$1', [futurityId])).rows.map((r: DomainValue) => r.bettor_char);
   const chars = [...new Set([...runnerChars, ...betChars])].sort();
+  const lockedChars = new Set<string>(chars.map(String));
   for (const cid of chars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   await client.query('SELECT current FROM futurity_state WHERE id=1 FOR UPDATE');
   const g = (await client.query("SELECT * FROM futurities WHERE id=$1 AND status='open' FOR UPDATE", [futurityId])).rows[0];
   if (!g) return null;
   const clearCurrent = async () => { await client.query('UPDATE futurity_state SET current=NULL WHERE id=1 AND current=$1', [futurityId]); };
+  const lateRunnerChars = (await client.query('SELECT character_id FROM futurity_runners WHERE futurity_id=$1', [futurityId])).rows.map((r: DomainValue) => String(r.character_id));
+  const lateBetChars = (await client.query('SELECT bettor_char FROM futurity_bets WHERE futurity_id=$1', [futurityId])).rows.map((r: DomainValue) => String(r.bettor_char));
+  const extraChars = [...new Set([...lateRunnerChars, ...lateBetChars])].filter((cid) => !lockedChars.has(cid)).sort();
+  for (const cid of extraChars) {
+    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    lockedChars.add(cid);
+  }
   const runners = (await client.query(
     'SELECT r.racer_id, r.character_id, r.racer_name, r.form, c.alive FROM futurity_runners r LEFT JOIN characters c ON c.id=r.character_id WHERE r.futurity_id=$1', [futurityId])).rows;
   const live = runners.filter((r: DomainValue) => r.alive); // a dead owner's stable is gone — that runner scratches
@@ -688,7 +695,7 @@ export async function sweepFuturity(pool: DbPool) {
   for (const { id } of due) {
     const client = await pool.connect();
     try { await client.query('BEGIN'); await resolveFuturity(client, id); await client.query('COMMIT'); resolved++; }
-    catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepFuturity]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this futurity's escrow → log it (the sweepAuctions poison-row precedent)
+    catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepFuturity]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this futurity's escrow → log it (the sweepAuctions poison-row precedent)
     finally { client.release(); }
   }
   return { resolved };
@@ -888,6 +895,7 @@ export async function blackjackDouble(ch: CharacterRecord, client: PoolClientLik
   if (Number(ch.cash) < bet) throw new GameError('cash', 'Not enough in pocket to double.');
   ch.cash = Number(ch.cash) - bet;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -bet, reason: 'casino:bet:blackjack' });
+  await client.query('UPDATE blackjack_hands SET dbl=true WHERE character_id=$1', [ch.id]);
   await bumpProfit(client, bet);
   await bumpVolume(client, bet);
   await takeHouse(client, h, Math.ceil(bet * 0.01), bet);
@@ -1164,10 +1172,18 @@ export async function resolveTournament(client: PoolClientLike, tid: DomainValue
   const t0 = (await client.query('SELECT * FROM poker_tournaments WHERE id=$1', [tid])).rows[0];
   if (!t0 || t0.status !== 'open') return null;
   const entChars = (await client.query('SELECT character_id FROM poker_entries WHERE tournament_id=$1', [tid])).rows.map((r: DomainValue) => r.character_id).sort();
+  const lockedChars = new Set<string>(entChars.map(String));
   for (const cid of entChars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   await client.query('SELECT current FROM poker_state WHERE id=1 FOR UPDATE');
   const t = (await client.query("SELECT * FROM poker_tournaments WHERE id=$1 AND status='open' FOR UPDATE", [tid])).rows[0];
   if (!t) return null;
+  const extraChars = [...new Set(
+    (await client.query('SELECT character_id FROM poker_entries WHERE tournament_id=$1', [tid])).rows.map((r: DomainValue) => String(r.character_id)),
+  )].filter((cid) => !lockedChars.has(cid)).sort();
+  for (const cid of extraChars) {
+    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    lockedChars.add(cid);
+  }
   const pool = Number(t.pool);
   const entries = (await client.query(
     'SELECT e.character_id, e.buyin, e.eliminated, c.alive, c.name FROM poker_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.tournament_id=$1', [tid])).rows;
@@ -1236,7 +1252,7 @@ export async function sweepTournaments(pool: DbPool) {
   for (const { id } of due) {
     const client = await pool.connect();
     try { await client.query('BEGIN'); await resolveTournament(client, id); await client.query('COMMIT'); resolved++; }
-    catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepTournaments]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this tournament's escrow → log it (the sweepAuctions poison-row precedent)
+    catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepTournaments]', id, e?.code || e?.message || e); } // 40P01 / transient → next tick retries; a PERSISTENT throw freezes this tournament's escrow → log it (the sweepAuctions poison-row precedent)
     finally { client.release(); }
   }
   return { resolved };

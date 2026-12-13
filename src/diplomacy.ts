@@ -115,6 +115,10 @@ export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
   if (oathbroken(us)) throw new GameError('oathbreaker', 'Your family\'s word is mud right now — the mark has to fade first.');
+  if (gangsAtWar(us, them)) throw new GameError('at_war', "You can't propose a peace treaty while actively at war.");
+  if (await opposingCoalition(client, us.id, them.id)) {
+    throw new GameError('coalition', "You can't propose a pact while standing in an opposing coalition.");
+  }
   const existing = await relationBetween(client, us.id, them.id);
   if (active(existing)) throw new GameError('already', 'A treaty already stands between the families.');
   if (existing && !existing.accepted) {
@@ -352,6 +356,13 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
+      const [id1, id2] = pair(r.gang_a, r.gang_b);
+      const g1 = (await c.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+      const g2 = (await c.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+      if (!g1 || !g2 || oathbroken(g1) || oathbroken(g2) || gangsAtWar(g1, g2) || await opposingCoalition(c, g1.id, g2.id)) {
+        await c.query('ROLLBACK');
+        continue;
+      }
       const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
       const up = await c.query(
         'UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2 AND NOT accepted',

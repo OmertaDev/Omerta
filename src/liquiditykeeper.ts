@@ -197,7 +197,7 @@ export async function readLiquiditySnapshot(manifest: DomainValue, clients: Doma
   const readAt = Date.now();
   if (Number(await pub.getChainId()) !== m.chainId) throw problem('wrong_chain');
   const block = await pub.getBlock({ blockTag: 'latest' });
-  if (block.number == null || !HASH.test(block.hash || '')) throw problem('invalid_snapshot_block');
+  if (!block || block.number == null || block.timestamp == null || !HASH.test(block.hash || '')) throw problem('invalid_snapshot_block');
   const now = BigInt(block.timestamp), day = now / 86400n;
   const wallNow=BigInt(Math.floor(readAt/1000));
   if (now>wallNow+15n || wallNow>now+BigInt(m.gas.maxSnapshotAgeSeconds)) throw problem('stale_chain_head');
@@ -285,7 +285,8 @@ export async function readLiquiditySnapshot(manifest: DomainValue, clients: Doma
           const [balance, perAction, perDay, spent, next] = await Promise.all([nativeBalance(m.contracts[j.target].address), r('perAction() view returns (uint256)'), r('perDay() view returns (uint256)'), r('spentInDay(uint256) view returns (uint256)', [day]), r('nextExecutionAt() view returns (uint256)')]);
           const remaining = BigInt(perDay) > BigInt(spent) ? BigInt(perDay) - BigInt(spent) : 0n;
           const amount = min(BigInt(balance), BigInt(perAction), remaining, nat(j.maxAmount));
-          Object.assign(s, { ready: s.ready && health && now >= BigInt(next), amount: String(amount), next: String(next), perAction: String(perAction), perDay: String(perDay), spent: String(spent), minOut: amount ? String(await r('quoteFloor(uint256) view returns (uint256)', [amount])) : '0' });
+          const buybackReady = s.ready && health && now >= BigInt(next);
+          Object.assign(s, { ready: buybackReady, amount: String(amount), next: String(next), perAction: String(perAction), perDay: String(perDay), spent: String(spent), minOut: buybackReady && oracle && amount > 0n ? String(await r('quoteFloor(uint256) view returns (uint256)', [amount])) : '0' });
         }
       } else if (j.kind.startsWith('pol_')) {
         const [paused, emergency, keeper, omr, manager, pool, oracleAddress, position] = await Promise.all([
@@ -319,7 +320,7 @@ export async function readLiquiditySnapshot(manifest: DomainValue, clients: Doma
           }
           else {
             const omrMax = min(BigInt(budget[1]),BigInt(omrAmount),nat(j.maxOmr)); s.omrMax = String(omrMax);
-            s.liquidity = nativeMax && omrMax ? String(await r('quoteLiquidity(uint128,uint128) view returns (uint128)',[nativeMax,omrMax])) : '0';
+            s.liquidity = s.ready && oracle && nativeMax && omrMax ? String(await r('quoteLiquidity(uint128,uint128) view returns (uint128)',[nativeMax,omrMax])) : '0';
           }
         }
       } else if (j.kind === 'gas_topup') {
@@ -380,7 +381,7 @@ export async function readLiquiditySnapshot(manifest: DomainValue, clients: Doma
   }
   // A reorg during the reads invalidates the whole observation; it cannot authorize a send.
   const canonical = await pub.getBlock({ blockNumber:block.number });
-  if (lower(canonical.hash) !== lower(block.hash)) throw problem('snapshot_reorged');
+  if (!canonical || lower(canonical.hash) !== lower(block.hash)) throw problem('snapshot_reorged');
   return { chainId:m.chainId,blockNumber:String(block.number),blockHash:lower(block.hash),timestamp:String(now),readAt,keeperBalance:String(keeperBalance),health:!!health,
     emergencyLatched:!!emergencyLatched,genesisPhase:genesis?.phase??null,genesis,bond,oracle,jobs };
 }

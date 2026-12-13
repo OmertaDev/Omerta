@@ -95,8 +95,9 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
+  if (p.status !== 'building' || need <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   const give = Math.min(amt, Math.ceil(need));
-  if (p.status !== 'building' || give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
+  if (give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   if (Number(ch.cash) < give) throw new GameError('cash', 'Not enough pocket cash.');
   ch.cash = Number(ch.cash) - give;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
@@ -117,6 +118,7 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
   if (!g) throw new GameError('no_gang', 'The family is gone.');
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
+  if (p.status !== 'building' || need <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   const give = Math.min(amt, Math.ceil(need));
   if (give < MEGAPROJECT.MIN_CASH && give < Math.ceil(need))
     throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
@@ -164,9 +166,12 @@ export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: 
   if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
-  const give = Math.min(amt, round6(Math.ceil(need) / MEGAPROJECT.OMR_RATE)); // clamp at the rate
+  if (p.status !== 'building' || need <= 0) throw new GameError('amount', 'This monument already has its bricks.');
+  const maxOmr = Math.ceil((need / MEGAPROJECT.OMR_RATE) * 1e6) / 1e6;
+  const give = Math.min(amt, maxOmr); // clamp at the rate without Math.ceil(need) overshoot
+  if (give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   await spendOmr(client, h, give, 'megaproject:omr'); // the audited burn primitive (balance-gated)
-  const value = Math.min(round6(give * MEGAPROJECT.OMR_RATE), Math.ceil(need));
+  const value = Math.min(round6(give * MEGAPROJECT.OMR_RATE), need);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'omr', omr: give, value });
   return { ...(await credit(client, ch, p, value, gangId)), omr: give };
 }

@@ -244,35 +244,44 @@ export async function sweepDispatch(pool: DbPool) {
   const activeSince = new Date(now - cfg.maxLapseDays() * day);   // not gone TOO long
   const lapsedBefore = new Date(now - cfg.lapseDays() * day);     // gone at least this long
 
-  const cands = (await pool.query(
-    `SELECT ap.account_id, ap.email, c.id char_id, c.name
-       FROM account_persistent ap
-       JOIN characters c ON c.account_id = ap.account_id AND c.alive AND NOT c.is_npc
-       JOIN accounts a ON a.id = ap.account_id AND a.status <> 'banned'
-      WHERE ap.digest_optin AND ap.email IS NOT NULL AND ap.email_verified
-        AND NOT ap.agent_flag AND NOT ap.npc_flag
-        AND (ap.digest_at IS NULL OR ap.digest_at < $1)
-      LIMIT 500`, [cooldownBefore])).rows;
-  if (!cands.length) return 0;
-
-  const candIds = cands.map((c: DomainValue) => c.account_id);
-  const acts = await pool.query('SELECT account_id, MAX(at) last FROM telemetry WHERE account_id = ANY($1::text[]) GROUP BY account_id', [candIds]);
-  const lastActive = new Map(acts.rows.map((r: DomainValue) => [r.account_id, new Date(r.last).getTime()]));
-
+  const PAGE_SIZE = 500;
   let sent = 0;
-  for (const c of cands) {
-    const la = lastActive.get(c.account_id);
-    if (!la || la > lapsedBefore.getTime() || la < activeSince.getTime()) continue;
-    const claim = await pool.query(
-      'UPDATE account_persistent SET digest_at=now() WHERE account_id=$1 AND digest_optin AND email_verified AND (digest_at IS NULL OR digest_at < $2)',
-      [c.account_id, cooldownBefore]);
-    if (!claim.rowCount) continue;
-    const since = new Date(Math.max(la, activeSince.getTime()));
-    const d = await digestFor(pool, c.char_id, since);
-    if (!d.worth) continue;   // nothing happened worth an email (the cooldown stamp stands — no empty nag)
-    const { subject, html, text } = renderEmail(c.name, d, c.account_id);
-    try { if (await sender(c.email, subject, html, text)) sent++; }
-    catch { /* a bad address never stalls the sweep (the stamp stands — no retry-storm) */ }
+  let cursor = '';
+  for (;;) {
+    const cands = (await pool.query(
+      `SELECT ap.account_id, ap.email, c.id char_id, c.name
+         FROM account_persistent ap
+         JOIN characters c ON c.account_id = ap.account_id AND c.alive AND NOT c.is_npc
+         JOIN accounts a ON a.id = ap.account_id AND a.status <> 'banned'
+        WHERE ap.digest_optin AND ap.email IS NOT NULL AND ap.email_verified
+          AND NOT ap.agent_flag AND NOT ap.npc_flag
+          AND (ap.digest_at IS NULL OR ap.digest_at < $1)
+          AND ap.account_id > $2
+        ORDER BY ap.account_id
+        LIMIT 500`, [cooldownBefore, cursor])).rows;
+    if (!cands.length) break;
+    cursor = String(cands[cands.length - 1].account_id);
+
+    const candIds = cands.map((c: DomainValue) => c.account_id);
+    const acts = await pool.query('SELECT account_id, MAX(at) last FROM telemetry WHERE account_id = ANY($1::text[]) GROUP BY account_id', [candIds]);
+    const lastActive = new Map(acts.rows.map((r: DomainValue) => [r.account_id, new Date(r.last).getTime()]));
+
+    for (const c of cands) {
+      if (sent >= PAGE_SIZE) break;
+      const la = lastActive.get(c.account_id);
+      if (!la || la > lapsedBefore.getTime() || la < activeSince.getTime()) continue;
+      const claim = await pool.query(
+        'UPDATE account_persistent SET digest_at=now() WHERE account_id=$1 AND digest_optin AND email_verified AND (digest_at IS NULL OR digest_at < $2)',
+        [c.account_id, cooldownBefore]);
+      if (!claim.rowCount) continue;
+      const since = new Date(Math.max(la, activeSince.getTime()));
+      const d = await digestFor(pool, c.char_id, since);
+      if (!d.worth) continue;   // nothing happened worth an email (the cooldown stamp stands — no empty nag)
+      const { subject, html, text } = renderEmail(c.name, d, c.account_id);
+      try { if (await sender(c.email, subject, html, text)) sent++; }
+      catch { /* a bad address never stalls the sweep (the stamp stands — no retry-storm) */ }
+    }
+    if (sent >= PAGE_SIZE || cands.length < PAGE_SIZE) break;
   }
   return sent;
 }

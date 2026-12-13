@@ -76,7 +76,7 @@ export async function withWorkerJobLease(
               if (typeof onTimeout === 'function') {
                 try { onTimeout(name, Number(timeoutMs)); } catch { /* ignore observer error */ }
               }
-              void work.finally(() => cleanup(true));
+              void work.finally(() => cleanup(true)).catch(() => {});
               reject(new Error(`worker job '${name}' timed out after ${Number(timeoutMs)}ms`));
             }, Number(timeoutMs));
             timer.unref?.();

@@ -32,7 +32,7 @@
       catch { data = {}; }
     }
     if (!response.ok) {
-      if (response.status === 401) {
+      if (response.status === 401 || (response.status === 403 && (data?.error === 'player_confirmation_required' || $('workspace').hidden))) {
         $('workspace').hidden = true;
         $('signed-out').hidden = false;
       }
@@ -154,7 +154,7 @@
     $('approval-payload-label').textContent = 'Action arguments';
     $('approval-payload').open = false;
     const target = $('approval-details');
-    target.replaceChildren(element('h3', preparation.capability.replaceAll('_', ' ')));
+    target.replaceChildren(element('h3', (preparation.capability || 'Proposed action').replaceAll('_', ' ')));
     target.append(element('p', typeof preparation.summary === 'string' ? preparation.summary : JSON.stringify(preparation.summary)));
     const meta = element('p', `Expires ${new Date(preparation.expiresAt).toLocaleString()} · ${preparation.state}`, 'meta');
     meta.id = 'approval-state';

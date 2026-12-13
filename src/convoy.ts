@@ -313,6 +313,8 @@ export async function claimConvoyEscort(ch: CharacterRecord, convoyId: DomainVal
     throw new GameError('no_bounty', 'That convoy has no open escort bounty posted.');
   }
   if (contract.escort_id) throw new GameError('taken', 'Another outrider already claimed that escort contract.');
+  const ambushedByMe = (await client.query('SELECT 1 FROM convoy_ambushes WHERE convoy_id=$1 AND character_id=$2', [c.id, ch.id])).rows[0];
+  if (ambushedByMe) throw new GameError('ambusher', "You already ambushed this convoy — you can't ride shotgun on it.");
   ch.energy = Number(ch.energy) - ESCORT_ENERGY;
   const defBoost = 18 + Math.floor((Number(ch.muscle || 0) + Number(ch.speed || 0)) / 6);
   const nextGuards = Math.floor(Number(c.guards || 0)) + defBoost;
@@ -456,7 +458,7 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
   if (isStash) {
     const stashQty = Math.floor(Number(contract.drug_qty || 0));
     if (stashQty > 0) {
-      const landedQ = Math.min(1.6, Number(contract.drug_quality || 100) / 100);
+      const landedQ = Math.min(1.8, Number(contract.drug_quality || 100) / 100);
       const cur = (h.owned.stash || []).find((s: DomainValue) => s.drug_id === contract.drug_id);
       if (cur) {
         const tot = Number(cur.qty) + stashQty;
@@ -632,7 +634,7 @@ export async function spawnNpcConvoys(pool: DbPool) {
         [id, origin, destination, def, now, arrives]);
       await client.query('INSERT INTO convoy_cargo (convoy_id, good_id, qty) VALUES ($1,$2,$3)', [id, good, qty]);
       await client.query('COMMIT'); spawned++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[spawnNpcConvoys]', e?.code || e?.message || e); } finally { client.release(); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[spawnNpcConvoys]', e?.code || e?.message || e); } finally { client.release(); }
   }
   return { spawned };
 }
@@ -647,7 +649,7 @@ export async function despawnArrivedNpc(pool: DbPool) {
       await client.query('DELETE FROM convoy_ambushes WHERE convoy_id=$1', [id]);
       await client.query('DELETE FROM convoys WHERE id=$1', [id]);
       await client.query('COMMIT'); despawned++;
-    } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[despawnArrivedNpc]', id, e?.code || e?.message || e); } finally { client.release(); }
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[despawnArrivedNpc]', id, e?.code || e?.message || e); } finally { client.release(); }
   }
   return { despawned };
 }

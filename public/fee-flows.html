@@ -335,15 +335,16 @@ function safeDest(raw) {
 }
 function sanitizeSource(s) {
   if (!s || typeof s !== 'object') return null;
+  const splits = Array.isArray(s.splits) ? s.splits.filter(x => x && typeof x === 'object').map(x => {
+    const sp = { dest: safeDest(x.dest), bps: Math.max(0, Math.min(10000, Math.round(+x.bps || 0))) };
+    if (Object.hasOwn(x, 'lands')) sp.lands = String(x.lands || '');
+    if (Object.hasOwn(x, 'implicit')) sp.implicit = !!x.implicit;
+    return sp;
+  }) : [];
   const out = {
     id: String(s.id || ('src' + Math.random().toString(36).slice(2, 6))),
     name: String(s.name || 'Untitled'),
-    splits: Array.isArray(s.splits) ? s.splits.filter(x => x && typeof x === 'object').map(x => {
-      const sp = { dest: safeDest(x.dest), bps: Math.max(0, Math.min(10000, Math.round(+x.bps || 0))) };
-      if (Object.hasOwn(x, 'lands')) sp.lands = String(x.lands || '');
-      if (Object.hasOwn(x, 'implicit')) sp.implicit = !!x.implicit;
-      return sp;
-    }) : [],
+    splits,
   };
   if (Object.hasOwn(s, 'currency')) out.currency = ['eth', 'omr', 'usd'].includes(s.currency) ? s.currency : 'eth';
   if (Object.hasOwn(s, 'retired')) out.retired = !!s.retired;
@@ -499,14 +500,15 @@ function draw(){
   srcNodes.forEach(sn=>{
     const sum=sumOf(sn.s)||1; let cy=sn.y;
     sn.s.splits.forEach(sp=>{
-      const frac=sp.bps/sum; const bandH=frac*sn.h; const dn=dstMap[sp.dest]; if(!dn) return;
+      const d=safeDest(sp.dest);
+      const frac=sp.bps/sum; const bandH=frac*sn.h; const dn=dstMap[d]; if(!dn) return;
       // this source's share of the destination band, in destination-height units:
-      const dFracH=(sp.bps/sum)/ (destTotals[sp.dest]||1) * dn.h;
+      const dFracH=(sp.bps/sum)/ (destTotals[d]||1) * dn.h;
       const dyi=dn.y+dn.cursorIn; dn.cursorIn+=dFracH;
       const x0=sn.x+sn.w, x1=dn.x, mx=(x0+x1)/2;
       const path=`M${x0},${cy} C${mx},${cy} ${mx},${dyi} ${x1},${dyi} L${x1},${dyi+dFracH} C${mx},${dyi+dFracH} ${mx},${cy+bandH} ${x0},${cy+bandH} Z`;
-      const p=el("path",{d:path, fill:destColor(sp.dest), opacity:.34, class:"flowlink"});
-      p.dataset.src=sn.s.id; p.dataset.dest=sp.dest;
+      const p=el("path",{d:path, fill:destColor(d), opacity:.34, class:"flowlink"});
+      p.dataset.src=sn.s.id; p.dataset.dest=d;
       linkG.appendChild(p);
       cy+=bandH;
     });
@@ -592,9 +594,9 @@ document.getElementById("imp").onclick=()=>{
   dobtn.onclick=()=>{ try{
     const p=JSON.parse(ioText.value); const arr=Array.isArray(p)?p:p.sources;
     if(!Array.isArray(arr)) throw new Error("no sources array");
-    model=arr.map(s=>({id:String(s.id||("src"+Math.random().toString(36).slice(2,6))),name:String(s.name||"Untitled"),
-      currency:["eth","omr","usd"].includes(s.currency)?s.currency:"eth",retired:!!s.retired,
-      splits:(s.splits||[]).map(x=>({dest:safeDest(x.dest),bps:Math.max(0,Math.min(10000,Math.round(+x.bps||0))),lands:String(x.lands||""),implicit:!!x.implicit}))}));
+    const next=arr.map(sanitizeSource).filter(Boolean);
+    if(!next.length) throw new Error("no valid sources");
+    model=next;
     commit(); dlg.close();
   }catch(e){document.getElementById('io-error').textContent='The JSON could not be loaded. Use an exported fee structure or a sources array, then try again.';ioText.focus();} };
   dlg.showModal();

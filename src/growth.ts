@@ -497,7 +497,7 @@ export async function funnelStats(pool: DbPool) {
   };
   referral.kFactor = accounts ? Math.round((referral.totalRecruits / accounts) * 100) / 100 : 0;
   referral.sparkToQualified = referral.sparked ? Math.round((referral.qualified / referral.sparked) * 100) / 100 : 0;
-  const broadcast: DomainValue = { shares: 0, byKind: {} };
+  const broadcast: DomainValue = { shares: 0, byKind: Object.create(null) };
   for (const r of shRows.rows) {
     const p = parseTelemetryProps(r.props);
     broadcast.shares++;
@@ -525,7 +525,7 @@ export async function funnelStats(pool: DbPool) {
     }
   }
   career.cashPaid = Number(careerCashRow.rows[0]?.n || 0);
-  const screens: DomainValue = { reporters: 0, opens: {} };
+  const screens: DomainValue = { reporters: 0, opens: Object.create(null) };
   const byScreenAccount = new Map<DomainValue, DomainValue>();
   const sc = scRows.rows;
   for (const r of sc) {
@@ -537,7 +537,7 @@ export async function funnelStats(pool: DbPool) {
   }
   screens.reporters = byScreenAccount.size;
   for (const set of byScreenAccount.values()) for (const s of set) screens.opens[s] = (screens.opens[s] || 0) + 1;
-  screens.reach = {};
+  screens.reach = Object.create(null);
   for (const [s, n] of Object.entries(screens.opens as Record<string, number>)) {
     screens.reach[s] = screens.reporters ? Math.round((n / screens.reporters) * 100) : 0;
   }
@@ -1028,6 +1028,7 @@ export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, p
     if (await socialProofWasUsed(client, normalized)) {
       throw new GameError('proof_used', 'That X post has already earned a social reward.');
     }
+    await requireLinkedXIdentity({ client, accountId: h.accountId });
     await throttleXCheck(client, h.accountId, 'post', h.pool);
     const refCode = h.acct?.ref_code || deterministicRefCode(h.accountId);
     await verifyGrowthTweet(cleanProof, {
@@ -1076,10 +1077,10 @@ export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proo
     const normalized = live
       ? (legacyBridge ? normalizeLegacySocialPostProof(settlementProof) : normalizeSocialPostProof(settlementProof))
       : null;
+    if (live && !normalized)
+      throw new GameError('need_proof', 'Register the share with a link to your post so it can be verified.');
     if (live && await socialProofWasUsed(client, normalized))
       throw new GameError('proof_used', 'That X post has already earned a social reward.');
-    if (live)
-      await throttleXCheck(client, h.accountId, 'post', h.pool);    // the retry loop, not the happy path
     let storedContract: DomainValue = null;
     if (pend.proof_contract) {
       try { storedContract = JSON.parse(pend.proof_contract); }
@@ -1088,6 +1089,8 @@ export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proo
           || typeof storedContract.url !== 'string')
         throw new GameError('proof_mismatch', 'That share registration has an invalid proof contract. Register it again.');
     }
+    if (live)
+      await throttleXCheck(client, h.accountId, 'post', h.pool);    // the retry loop, not the happy path
     const legacyIntent: DomainValue = storedContract ? null : new URL(socialShareUrl(t.kind, ''));
     await (legacyBridge ? verifyLegacyPostUp : verifyPostUp)(settlementProof,
       { client, accountId: h.accountId, proofContract: {

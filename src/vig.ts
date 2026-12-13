@@ -70,6 +70,13 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
   const normTxHash = txHash ? String(txHash).trim() : null;
   const real = !!normTxHash;
   if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'A buyback needs a positive $OMR/ETH price.');
+  let maxEthCap: number | null = null;
+  if (maxEth != null) {
+    maxEthCap = Number(maxEth);
+    if (!Number.isFinite(maxEthCap) || maxEthCap <= 0) {
+      throw new GameError('max_eth', 'maxEth must be a positive finite number.');
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -99,13 +106,17 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     const revenueIn = await sumEth(client, 'vig_revenue', 'vig_eth');
     const alreadySpent = await sumEth(client, 'vig_buyback', 'eth_spent', 'WHERE real');
     let ethToSpend = round6(revenueIn - alreadySpent);           // only ever spend money that came in
-    if (maxEth != null) ethToSpend = Math.min(ethToSpend, Number(maxEth));
+    if (maxEthCap != null) ethToSpend = round6(Math.min(ethToSpend, maxEthCap));
     if (!(ethToSpend > 0)) {
       if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
       await client.query('COMMIT');
       return null;
     }
     const omrBought = round6(ethToSpend * price);
+    if (!(omrBought > 0)) {
+      await client.query('COMMIT');
+      return null;
+    }
     const toReserve = round6(omrBought * RESERVE_BPS / 10000);
     const toPrize = round6(omrBought - toReserve);
     const spentBooked = real ? ethToSpend : 0;
@@ -121,7 +132,7 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     await client.query('COMMIT');
     if (reserveBooked > 0) await drainQueue(pool);
     return { ethSpent: spentBooked, omrBought: boughtBooked, toReserve: reserveBooked, toPrize: prizeBooked, real };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -129,12 +140,15 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
 // ── season prize payout (from the prize pool, through the withdrawal rail) ──
 export async function payPrizes(pool: DbPool, winners: DomainValue) {
   const client = await pool.connect();
-  let paid = 0, toReserve = 0;
+  let paid = 0, toReserve = 0, paidWinners = 0;
   try {
     await client.query('BEGIN');
     const pp = (await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE')).rows[0];
-    let balance = num(pp.balance);
-    for (const w of winners || []) {
+    let balance = num(pp?.balance);
+    const orderedWinners = [...(winners || [])].sort((a: DomainValue, b: DomainValue) =>
+      String(a?.accountId || '').localeCompare(String(b?.accountId || '')));
+    for (const w of orderedWinners) {
+      if (!w?.accountId) continue;
       const omr = round6(Number(w.omr));
       if (!(omr > 0) || omr > balance) continue;              // never overpay the pool
       const acct = (await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [w.accountId])).rows[0];
@@ -143,13 +157,14 @@ export async function payPrizes(pool: DbPool, winners: DomainValue) {
       await ledger(client, { accountId: w.accountId, currency: 'omr', amount: omr, reason: 'prize:omr' }); // in-game faucet, backed below
       balance = round6(balance - omr);
       paid = round6(paid + omr); toReserve = round6(toReserve + omr);
+      paidWinners++;
     }
     await client.query('UPDATE vig_prize_pool SET balance=$1, paid_total = paid_total + $2 WHERE id=1', [balance, paid]);
     if (toReserve > 0) await fundReserveInTx(client, toReserve);
     await client.query('COMMIT');
     if (toReserve > 0) await drainQueue(pool); // drain queued withdrawals once funded_omr commits
-    return { paid, winners: (winners || []).length };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+    return { paid, winners: paidWinners };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 
@@ -172,7 +187,7 @@ export async function fundEventPoolFromPrizes(pool: DbPool, maxOmr = M4.EVENT_FU
     await client.query('COMMIT');
     await drainQueue(pool);
     return { moved };
-  } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
 

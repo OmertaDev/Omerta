@@ -205,15 +205,21 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
       'INSERT INTO season_records (season, mod_id, crowned, duel_champion_awarded) VALUES ($1, $2, false, false) ON CONFLICT (season) DO NOTHING',
       [current, seasonModOf(current).id],
     );
-    const champLatch = await pool.query(
-      'UPDATE season_records SET duel_champion_awarded=true WHERE season=$1 AND NOT duel_champion_awarded RETURNING season',
+    const champRec = (await pool.query(
+      'SELECT duel_champion_awarded FROM season_records WHERE season=$1',
       [current],
-    );
-    if (champLatch.rowCount) {
+    )).rows[0];
+    if (champRec && !champRec.duel_champion_awarded) {
       const champ = (await pool.query(
         `SELECT id FROM characters WHERE alive AND NOT is_npc AND season < $1 AND duel_limit IS NOT NULL
           ORDER BY duel_elo DESC, id ASC LIMIT 1`, [current])).rows[0];
       champId = champ ? champ.id : null;
+      if (champId === null) {
+        await pool.query(
+          'UPDATE season_records SET duel_champion_awarded=true WHERE season=$1 AND NOT duel_champion_awarded',
+          [current],
+        );
+      }
     }
   }
   for (const { id } of rows) {
@@ -229,9 +235,15 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
          VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (account_id, season) DO NOTHING`,
         [ch.account_id, current - 1, seasonLevel, Number(ch.season_kills || 0), legacy, recapTitleOf(seasonLevel)]);
       if (id === champId) {
-        await client.query('UPDATE account_persistent SET duel_titles = duel_titles + 1 WHERE account_id=$1', [ch.account_id]);
-        await client.query('INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
-          [crypto.randomUUID(), id, 'duel_champion', JSON.stringify({ season: Math.max(0, current - 1), elo: Number(ch.duel_elo) })]);
+        const champLatch = await client.query(
+          'UPDATE season_records SET duel_champion_awarded=true WHERE season=$1 AND NOT duel_champion_awarded RETURNING season',
+          [current],
+        );
+        if (champLatch.rowCount) {
+          await client.query('UPDATE account_persistent SET duel_titles = duel_titles + 1 WHERE account_id=$1', [ch.account_id]);
+          await client.query('INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
+            [crypto.randomUUID(), id, 'duel_champion', JSON.stringify({ season: Math.max(0, current - 1), elo: Number(ch.duel_elo) })]);
+        }
       }
       await client.query('UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, season=$2 WHERE id=$1', [id, current, DUELS.ELO_START]);
       await client.query('UPDATE account_persistent SET season_sunk=0, season_revives_used=0 WHERE account_id=$1', [ch.account_id]);

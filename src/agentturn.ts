@@ -162,6 +162,7 @@ function marketActions(ch: CharacterRecord, owned: OwnedState, opportunities: Do
 
 function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState, niches: DomainValue, policy: DomainValue = POLICY, isAgent = false) {
   if (jailed(ch)) return { plans: [], actions: [] };
+  const canTravel = !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
   const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
   const minProfit = Number(policy?.minArbitrageProfit ?? POLICY.minArbitrageProfit);
   const humanReserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
@@ -193,7 +194,7 @@ function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedSta
           { kind: 'travel', district: edge.sellIn }, { kind: 'sell', good: edge.good, quantity: held },
         ],
       });
-      if (atSeller || (Number(ch.cash) >= CONSTANTS.TRAVEL_COST && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)) {
+      if (atSeller || (canTravel && Number(ch.cash) >= CONSTANTS.TRAVEL_COST && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)) {
         actions.push(valued({
           id: nextActionId, planId: id, kind: atSeller ? 'arbitrage_sell' : 'arbitrage_travel',
           label: atSeller ? `Sell ${held} ${edge.name}` : `Travel to ${edge.sellIn} to sell ${edge.name}`,
@@ -234,7 +235,7 @@ function arbitragePlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedSta
         { kind: 'travel', district: edge.sellIn }, { kind: 'sell', good: edge.good, quantity },
       ],
     });
-    if (atSupplier || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
+    if (atSupplier || (canTravel && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY)) {
       actions.push(valued({
         id: nextActionId, planId: id, kind: atSupplier ? 'arbitrage_buy' : 'arbitrage_travel',
         label: atSupplier ? `Buy ${quantity} ${edge.name}` : `Travel to ${edge.buyIn} for ${edge.name}`,
@@ -372,7 +373,7 @@ function kitchenPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState
 
 function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState, board: DomainValue) {
   const convoy = board.mine;
-  if (jailed(ch) || safeHoused(ch))
+  if (jailed(ch) || safeHoused(ch) || witproActive(ch))
     return { plans: [], actions: [], blockedActions: [] };
   if (!convoy) {
     const minUnits = Number(board.minUnits || CONVOY?.MIN_QTY || 20);
@@ -491,7 +492,8 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
     refreshAfterStep: true,
     route: [{ kind: 'travel', district: convoy.to }, { kind: 'collect', path: `/v1/convoy/${convoy.id}/collect` }],
   };
-  const action = (atDestination || Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) ? valued({
+  const canTravel = !hospitalized(ch) && Number(ch.cash) >= destinationTravel && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY;
+  const action = (atDestination || canTravel) ? valued({
     id: actionId, planId: id, kind: atDestination ? 'convoy_collect' : 'convoy_travel',
     label: atDestination ? 'Collect arrived convoy' : `Travel to ${convoy.to} for arrived convoy`,
     method: 'POST', path: atDestination ? `/v1/convoy/${convoy.id}/collect` : `/v1/travel/${convoy.to}`,
@@ -505,7 +507,7 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
 }
 
 async function businessActions(db: Queryable, ch: CharacterRecord, policy: DomainValue = POLICY) {
-  if (safeHoused(ch)) return { actions: [], safeFrontPending: 0, hotFrontCount: 0 };
+  if (safeHoused(ch) || witproActive(ch)) return { actions: [], safeFrontPending: 0, hotFrontCount: 0 };
   const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
   const owned = await businessesOf(db, ch.id);
   const actions: DomainValue[] = [];
@@ -568,7 +570,7 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
 }
 
 async function territoryActions(db: Queryable, ch: CharacterRecord, owned: OwnedState) {
-  if (!owned.gangId || safeHoused(ch)) return { actions: [], safeTerritoryPending: 0 };
+  if (!owned.gangId || safeHoused(ch) || witproActive(ch)) return { actions: [], safeTerritoryPending: 0 };
   const allOps = await territoryOf(db, owned.gangId);
   const actions: DomainValue[] = [];
   if (!jailed(ch) && (owned.gangRole === 'boss' || owned.gangRole === 'underboss')) {
@@ -793,7 +795,8 @@ async function progressionActions(
     }, { liability: Math.max(2500, Math.floor((cash + Number(ch.bank || 0)) * 0.15)), respect: 1.5, confidence: 1,
       basis: 'Seals your estate into a Family Trust at zero cash cost so an unexpected death preserves maximum heir legacy.' }));
   }
-  if (lvl >= 5 && Number(ch.health) >= 40 && coolLeft(ch.solo_heist_at ?? ch.heist_at) <= 0) {
+  const soloHeistCd = ch.solo_heist_at ? coolLeft(ch.solo_heist_at) : ch.crew_heist_at ? 0 : coolLeft(ch.heist_at);
+  if (lvl >= 5 && Number(ch.health) >= 40 && soloHeistCd <= 0) {
     const estScore = Math.max(800, lvl * 320);
     out.push(valued({
       id: 'score:solo', kind: 'empire_growth', label: 'Pull your solo daily Score',
@@ -1037,7 +1040,7 @@ async function progressionActions(
           cost: {}, reward: needCrates ? { cratesAndPrecursors: true } : { contrabandLanding: true }, risk: { level: 'medium' },
         }, { cash: needCrates ? 4500 : 8500, respect: 2, confidence: 0.85,
           basis: needCrates ? 'Replenishes scarce contraband crates and Kitchen precursors from an arrived boat.' : 'Collects completed maritime smuggling run at the Docks.' }));
-      } else if (cash - CONSTANTS.TRAVEL_COST >= reserve && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
+      } else if (!witproActive(ch) && cash - CONSTANTS.TRAVEL_COST >= reserve && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
         out.push(valued({
           id: `port:travel:collect:${arrivedBoat.id}`, kind: 'arbitrage_travel',
           label: 'Travel to the Docks to collect arrived boat',
@@ -1062,7 +1065,7 @@ async function progressionActions(
             cost: { cash: dinghy.cost }, reward: { hold: dinghy.hold, speed: dinghy.speed }, risk: { level: 'low' },
           }, { cash: -dinghy.cost, inventory: Math.floor(dinghy.cost * 0.75), respect: 3, confidence: 0.9,
             basis: 'Opens maritime smuggling and contraband crate supply at the Docks.' }));
-        } else if (policy?.archetype === 'quartermaster_smuggler' && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
+        } else if (!witproActive(ch) && policy?.archetype === 'quartermaster_smuggler' && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY) {
           out.push(valued({
             id: 'port:travel:buy', kind: 'arbitrage_travel', label: 'Travel to the Docks to commission a boat',
             method: 'POST', path: `/v1/travel/${PORT.DISTRICT}`, body: {}, executable: true,
@@ -1120,6 +1123,7 @@ async function progressionActions(
       }, { cash: surgeCash, confidence: 1,
         basis: 'Guaranteed once-per-2h-window Flashpoint surge payout after working a street job in the active district.' }));
     } else if (ch.loc !== fp.districtId
+      && !witproActive(ch)
       && Number(ch.nerve) >= 2
       && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY
       && cash - CONSTANTS.TRAVEL_COST >= reserve
@@ -1358,6 +1362,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           cost: { energy: 10 }, reward: { cash: { gross: reward, net: reward } }, risk: { level: 'low' },
         }, { cash: reward, confidence: 0.95, basis: 'Escrowed player-to-agent cash retainer in your current district.' }));
       } else if (r.district !== ch.loc
+        && !witproActive(ch)
         && Number(ch.energy) >= 10 + CONSTANTS.TRAVEL_ENERGY
         && Number(ch.cash) - CONSTANTS.TRAVEL_COST >= (policy?.cashReserve || 0)
         && reward > CONSTANTS.TRAVEL_COST * 2) {
@@ -1370,7 +1375,8 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         }, { cash: Math.round((reward - CONSTANTS.TRAVEL_COST) * 0.5), confidence: 0.75, basis: 'Two-step travel toward escrowed agent retainer; refresh before fulfilling.' }));
       }
     }
-    if (coolLeft(ch.crew_heist_at ?? ch.heist_at) <= 0) {
+    const crewHeistCd = ch.crew_heist_at ? coolLeft(ch.crew_heist_at) : ch.solo_heist_at ? 0 : coolLeft(ch.heist_at);
+    if (crewHeistCd <= 0) {
       const activeHeist = (await db.query(
         `SELECT h.id, h.job, h.created_at, m.role, m.committed_until
            FROM crew_heist_members m

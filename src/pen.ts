@@ -322,8 +322,9 @@ export async function leaveBreak(ch: CharacterRecord, breakId: DomainValue, clie
 
 export async function ratBreak(ch: CharacterRecord, breakId: DomainValue, client: PoolClientLike, h: ActionContext) {
   insideOnly(ch); // you tip the guards from inside the yard (consistency with every other break action)
-  const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning'", [breakId])).rows[0];
+  const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning' FOR UPDATE", [breakId])).rows[0];
   if (!row) throw new GameError('no_break', 'That break is gone.');
+  if (coopStale(row)) throw new GameError('stale', 'That plan went cold.');
   const upd = await client.query('UPDATE pen_break_members SET ratted=true WHERE break_id=$1 AND character_id=$2', [breakId, ch.id]);
   if (!upd.rowCount) throw new GameError('not_crew', "You're not on that break.");
   await h.track(client, ch.account_id, 'pen_break_rat', {});
@@ -462,7 +463,7 @@ export async function sweepStaleBreaks(pool: DbPool) {
         await client.query('DELETE FROM pen_break_members WHERE break_id=$1', [s.id]);
         await client.query('COMMIT');
         swept++;
-      } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('[sweepStaleBreaks] break', s.id, e?.message || e); } // per-row isolation (AUDIT-full-system-v2 I-LOW): a poison break no longer aborts the rest of the tick
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('[sweepStaleBreaks] break', s.id, e?.message || e); } // per-row isolation (AUDIT-full-system-v2 I-LOW): a poison break no longer aborts the rest of the tick
     }
     return { swept };
   } finally { client.release(); }

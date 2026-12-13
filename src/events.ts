@@ -33,10 +33,10 @@ export async function resultsBoard(client: Queryable, limit = 12) {
 
 export async function cityEventBoard(client: Queryable) {
   const events: DomainValue[] = [];
-  const isPoolClient = typeof (client as DomainValue)?.release === 'function';
+  let canSavepoint = typeof (client as DomainValue)?.connect !== 'function';
   let savepointSeq = 0;
   const runOptional = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
-    if (!isPoolClient) {
+    if (!canSavepoint) {
       try { return await fn(); } catch { return fallback; }
     }
     const sp = `sp_city_evt_${++savepointSeq}`;
@@ -45,7 +45,8 @@ export async function cityEventBoard(client: Queryable) {
       await client.query(`SAVEPOINT ${sp}`);
       hasSp = true;
     } catch {
-      // Not inside a transaction block (25P01) or savepoints unsupported; fall back to direct query.
+      // Not inside a transaction block (25P01) or savepoints unsupported; fall back to direct queries.
+      canSavepoint = false;
     }
     try {
       const res = await fn();
@@ -127,7 +128,7 @@ export async function cityEventBoard(client: Queryable) {
       pct: Math.round((progress / target) * 100), tab: 'city' });
   }
 
-  const jp = Math.floor(Number((await client.query('SELECT jackpot FROM den_volume WHERE id=1')).rows[0]?.jackpot || 0));
+  const jp = Math.floor(Number((await q('SELECT jackpot FROM den_volume WHERE id=1'))[0]?.jackpot || 0));
   const daily = [
     { kind: 'numbers', icon: '🔢', title: 'The Numbers', jackpot: jp,
       subtitle: `pick 0–999, pays 600:1 — one ticket a day${jp > 0 ? ` · THE VIG POT rides at $${jp.toLocaleString('en-US')}` : ''}`, tab: 'den' },

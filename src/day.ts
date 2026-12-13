@@ -13,7 +13,7 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, ROAD_TO_30_MILESTONES, dailyLiveFor, flashpointOf, hotLootItemOf, levelOf, pathFx, usd } from './rules.ts';
+import { CONSTANTS, ROAD_TO_30_MILESTONES, dailyLiveFor, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 
@@ -138,6 +138,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   // Wave 7 — Unified 1-Click Operations & Alerts Triage strip on /v1/home & /v1/day.
   const alerts: DomainValue[] = [];
   const nowMs = Date.now();
+  const canActOnStreet = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
   if (activeHunts > 0) {
     alerts.push({
       id: 'manhunt', severity: 'critical', icon: '🎯',
@@ -177,34 +178,36 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         label: `${coldN > 0 ? `${coldN} cold front${coldN === 1 ? '' : 's'}` : ''}${coldN > 0 && torchedN > 0 ? ' · ' : ''}${torchedN > 0 ? `${torchedN} torched` : ''}`,
         cta: 'Triage Empire', tab: 'empire',
       });
-    } else {
-      const coolingN = bizRows.filter((b: DomainValue) => {
-        if (!b.upkeep_at || isCold(b, nowMs) || isTorched(b, nowMs)) return false;
-        const ageMs = nowMs - new Date(b.upkeep_at).getTime();
-        return ageMs >= 48 * 3600 * 1000 && ageMs < 72 * 3600 * 1000;
-      }).length;
-      if (coolingN > 0) {
-        alerts.push({
-          id: 'fronts_cooling', severity: 'warn', icon: '⏳',
-          label: `${coolingN} front${coolingN === 1 ? '' : 's'} going cold within 24h — pay upkeep`,
-          cta: 'Pay Upkeep', tab: 'empire',
-        });
-      }
-      const safeRows = bizRows.filter((b: DomainValue) =>
-        !isCold(b, nowMs)
-        && !isTorched(b, nowMs)
-        && Number(b.scrutiny || 0) < CONSTANTS.BUSINESS_RAID_THRESHOLD
-        && decayedScrutiny(b, nowMs) < CONSTANTS.BUSINESS_RAID_THRESHOLD);
-      const safePending = Math.floor(
-        safeRows.reduce((sum: number, b: DomainValue) => sum + accrued(b, levelOf(Number(ch.respect))), 0) * pathFx(ch, 'frontIncome'),
-      );
-      if (safePending >= 100) {
-        alerts.push({
-          id: 'fronts_sweep', severity: 'ready', icon: '💼',
-          label: `${safeRows.length} front${safeRows.length === 1 ? '' : 's'} banking ${usd(safePending)} safe take`,
-          cta: 'Sweep Safe Fronts', tab: 'empire', actionMethod: 'POST', actionPath: '/v1/business/sweep', actionBody: {},
-        });
-      }
+    }
+    const coolingN = bizRows.filter((b: DomainValue) => {
+      if (!b.upkeep_at || isCold(b, nowMs) || isTorched(b, nowMs)) return false;
+      const ageMs = nowMs - new Date(b.upkeep_at).getTime();
+      return ageMs >= 48 * 3600 * 1000 && ageMs < 72 * 3600 * 1000;
+    }).length;
+    if (coolingN > 0) {
+      alerts.push({
+        id: 'fronts_cooling', severity: 'warn', icon: '⏳',
+        label: `${coolingN} front${coolingN === 1 ? '' : 's'} going cold within 24h — pay upkeep`,
+        cta: 'Pay Upkeep', tab: 'empire',
+      });
+    }
+    const safeRows = bizRows.filter((b: DomainValue) =>
+      !isCold(b, nowMs)
+      && !isTorched(b, nowMs)
+      && Number(b.scrutiny || 0) < CONSTANTS.BUSINESS_RAID_THRESHOLD
+      && decayedScrutiny(b, nowMs) < CONSTANTS.BUSINESS_RAID_THRESHOLD);
+    const safePending = Math.floor(
+      safeRows.reduce((sum: number, b: DomainValue) => sum + accrued(b, levelOf(Number(ch.respect))), 0) * pathFx(ch, 'frontIncome'),
+    );
+    if (safePending >= 100) {
+      alerts.push({
+        id: 'fronts_sweep', severity: 'ready', icon: '💼',
+        label: `${safeRows.length} front${safeRows.length === 1 ? '' : 's'} banking ${usd(safePending)} safe take`,
+        cta: 'Sweep Safe Fronts', tab: 'empire',
+        ...(canActOnStreet && !ch.indicted_at
+          ? { actionMethod: 'POST', actionPath: '/v1/business/sweep', actionBody: {} }
+          : {}),
+      });
     }
   }
   if (readyBatches > 0) {
@@ -254,7 +257,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       label: `District Flashpoint live in ${fp.districtName} (+surge crime cash & tip odds)`,
       cta: ch.loc === fp.districtId ? 'Work Flashpoint' : `Travel to ${fp.districtName}`,
       tab: 'streets',
-      ...(ch.loc !== fp.districtId ? { actionMethod: 'POST', actionPath: `/v1/travel/${fp.districtId}`, actionBody: {} } : {}),
+      ...(ch.loc !== fp.districtId && canActOnStreet ? { actionMethod: 'POST', actionPath: `/v1/travel/${fp.districtId}`, actionBody: {} } : {}),
     });
   }
   const equippedHot = Array.isArray(h?.owned?.hotLootEquipped) ? h.owned.hotLootEquipped : [];

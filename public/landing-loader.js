@@ -19,7 +19,7 @@ export function landingLoader() {
   const status = $('#guest-status');
   const pendingAssets = new Map();
   let loading = null, ready = false, partial = false, lastTarget = null, unmount = () => {};
-  const announce = text => { status.hidden = !text; status.textContent = text; };
+  const announce = text => { if (!status) return; status.hidden = !text; status.textContent = text; };
   const setBusy = on => document.querySelectorAll(entries).forEach(button => {
     button.disabled = on;
     if (on) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
@@ -268,8 +268,12 @@ export function landingLoader() {
       });
       listen(document, 'visibilitychange', () => { if (document.hidden) pause(); });
       listen(reduced, 'change', () => { if (reduced.matches) { pause(); motion.classList.add('hidden'); } });
-      const observer = new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) pause(); }); observer.observe(hero);
-      cleanup.push(() => { observer.disconnect(); video?.pause(); video?.remove(); });
+      let observer = null;
+      if ('IntersectionObserver' in window) {
+        observer = new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) pause(); });
+        observer.observe(hero);
+      }
+      cleanup.push(() => { observer?.disconnect(); video?.pause(); video?.remove(); });
     }
     return () => { events.abort(); cleanup.forEach(fn => fn()); };
   }
@@ -280,7 +284,7 @@ export function landingLoader() {
     }
     announce(partial ? 'The city could not start. Reload the page to try again.' : 'The city could not load. Check your connection, then try again.');
     let retry = $('#city-load-retry');
-    if (!retry) { retry = document.createElement('button'); retry.id = 'city-load-retry'; retry.className = 'act'; retry.type = 'button'; status.after(retry); }
+    if (!retry) { retry = document.createElement('button'); retry.id = 'city-load-retry'; retry.className = 'act'; retry.type = 'button'; if (status) status.after(retry); else $('#screen-auth')?.append(retry); }
     retry.textContent = partial ? 'Reload the page' : 'Try loading again';
     retry.onclick = () => partial ? location.reload() : openCity(lastTarget);
     console.warn('City client unavailable', error.message);

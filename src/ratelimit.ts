@@ -35,7 +35,13 @@ function takeMemory(key: DomainValue, ratePerSec: DomainValue, burst: DomainValu
   const elapsedSec = Math.max(0, (now - b.updatedAt) / 1000);
   b.tokens = Math.min(burst, b.tokens + elapsedSec * ratePerSec);
   b.updatedAt = now;
-  if (b.tokens >= 1) { b.tokens -= 1; buckets.set(key, b); return { ok: true }; }
+  if (b.tokens >= 1) {
+    b.tokens -= 1;
+    buckets.delete(key);
+    buckets.set(key, b);
+    return { ok: true };
+  }
+  buckets.delete(key);
   buckets.set(key, b);
   return { ok: false, retryAfter: Math.max(1, Math.ceil((1 - b.tokens) / ratePerSec)) };
 }

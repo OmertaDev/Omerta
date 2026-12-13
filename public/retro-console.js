@@ -183,19 +183,15 @@
       retroSfx('click');
       if (opts?.focusSelector) pendingFocus = { tab: id, selector: opts.focusSelector, at: Date.now() };
       else pendingFocus = null;
+      if (!opts?.keepFocus) lastFocus = { tab: '', id: '', at: 0 };
       navigate(id);
-      if (opts?.focusSelector && typeof document.querySelector === 'function') {
-        const panel = typeof document.getElementById === 'function' ? document.getElementById('tab-' + id) : null;
-        if (panel) applyPendingFocus(panel);
-      } else if (!opts?.keepFocus) {
+      if (!opts?.focusSelector && !opts?.keepFocus) {
         if (typeof document.querySelector === 'function') {
           const focusScreen = () => {
             if (lastFocus.id) return;
             const active = document.activeElement;
             if (active && active !== document.body && active.closest?.(`#tab-${id}`)) return;
-            const target = id === 'bank'
-              ? document.querySelector('#bank-amt')
-              : (document.querySelector(`#tab-${id} h2, #noir-screen-heading h2`) || directory?.querySelector?.('summary'));
+            const target = document.querySelector(`#tab-${id} h2, #noir-screen-heading h2`) || directory?.querySelector?.('summary');
             if (target && typeof target.focus === 'function') {
               if (!target.hasAttribute?.('tabindex') && !/^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY|A)$/i.test(target.tagName || '')) {
                 target.setAttribute?.('tabindex', '-1');
@@ -973,12 +969,14 @@
         +'<div><dt>Counsel</dt><dd data-retro-law-counsel></dd></div></dl>'
         +'<div class="retro-dossier-meter"><label for="retro-law-exposure">Case exposure</label>'
         +'<meter id="retro-law-exposure" min="0"></meter><span></span></div>';
-      const meter=body.querySelector('meter'),limit=record.thresholds.indict,exposure=record.exposure;
-      body.querySelector('[data-retro-law-stage]').textContent=record.stage;
-      body.querySelector('[data-retro-law-counsel]').textContent=record.retainer.active?'On retainer':'Not on retainer';
+      const numOr=(v,fb)=>(v!=null&&v!==''&&Number.isFinite(Number(v)))?Number(v):fb;
+      const thresholds=record?.thresholds||{};
+      const meter=body.querySelector('meter'),limit=numOr(thresholds.indict,100),exposure=numOr(record?.exposure,0);
+      body.querySelector('[data-retro-law-stage]').textContent=record?.stage??'Unknown';
+      body.querySelector('[data-retro-law-counsel]').textContent=record?.retainer?.active?'On retainer':'Not on retainer';
       meter.max=Math.max(1,limit,exposure);
-      meter.low=record.thresholds.watched;
-      meter.high=record.thresholds.investigation;
+      meter.low=numOr(thresholds.watched,0);
+      meter.high=numOr(thresholds.investigation,limit);
       meter.optimum=0;meter.value=exposure;
       meter.setAttribute('aria-valuetext',exposure+' exposure; indictment threshold '+limit);
       body.querySelector('.retro-dossier-meter span').textContent=exposure+' exposure · indictment at '+limit;

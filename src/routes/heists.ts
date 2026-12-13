@@ -4,12 +4,37 @@ import * as G from '../game.ts';
 import * as Heists from '../heists.ts';
 import * as Syndicate from '../syndicate.ts';
 
-const sanitizeAutoExecution = (autoRes: DomainValue) => {
+function parseOptionalBoolean(val: DomainValue, field: string): boolean | undefined {
+  if (val === undefined) return undefined;
+  if (typeof val !== 'boolean') throw new G.GameError('invalid_input', `${field} must be a boolean.`);
+  return val;
+}
+
+const sanitizeAutoExecution = (autoRes: DomainValue, callerCharacterId?: DomainValue) => {
   if (!autoRes || typeof autoRes !== 'object') return autoRes;
+  const isLeader = Boolean(
+    callerCharacterId && autoRes.character?.id && String(autoRes.character.id) === String(callerCharacterId),
+  );
   const safeAutoRes = { ...autoRes };
   delete safeAutoRes.character;
+  if (!isLeader) {
+    delete safeAutoRes.share;
+    delete safeAutoRes.hot;
+    delete safeAutoRes.stakeRebate;
+  }
   return safeAutoRes;
 };
+
+async function withAutoExecution(pool: DomainValue, accountId: DomainValue, heistId: DomainValue, res: DomainValue) {
+  const autoRes = await Heists.maybeAutoExecuteHeist(pool, heistId).catch(() => null);
+  if (!autoRes?.ok) return res;
+  const refreshed = await G.readCharacter(pool, accountId, () => ({})).catch(() => null);
+  const callerCharacterId = refreshed?.character?.id ?? res?.character?.id;
+  const nextRes = { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes, callerCharacterId) };
+  if (refreshed?.character) nextRes.character = refreshed.character;
+  else delete nextRes.character;
+  return nextRes;
+}
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.get('/v1/heists', { preHandler: auth }, async (req: DomainValue) => {
@@ -18,11 +43,16 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       return Heists.heistBoard(pool, cid);
     });
     app.post('/v1/heists/plan', { preHandler: auth }, async (req: DomainValue) => {
+      const fence = parseOptionalBoolean(req.body?.fence, 'fence');
+      const openToAgents = parseOptionalBoolean(req.body?.openToAgents, 'openToAgents');
+      const autoGoWhenReady = parseOptionalBoolean(req.body?.autoGoWhenReady, 'autoGoWhenReady');
+      const commit = parseOptionalBoolean(req.body?.commit, 'commit');
+      const asyncWindow = parseOptionalBoolean(req.body?.asyncWindow, 'asyncWindow');
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Heists.planHeist(ch, req.body?.job, {
-          role: req.body?.role, businessId: req.body?.businessId, fence: req.body?.fence,
-          openToAgents: req.body?.openToAgents, autoGoWhenReady: req.body?.autoGoWhenReady, commit: req.body?.commit,
-          asyncWindow: req.body?.asyncWindow,
+          role: req.body?.role, businessId: req.body?.businessId, fence,
+          openToAgents, autoGoWhenReady, commit,
+          asyncWindow,
         }, client, h));
       if (res?.openToAgents === true) {
         await Syndicate.emitAgentWakeup(pool, {
@@ -33,11 +63,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       return res;
     });
     app.post('/v1/heists/:id/join', { preHandler: auth }, async (req: DomainValue) => {
+      const commit = parseOptionalBoolean(req.body?.commit, 'commit');
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Heists.joinHeist(ch, req.params.id, req.body?.role, client, h, { commit: req.body?.commit }));
-      if (res?.ok && req.body?.commit) {
-        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
+        Heists.joinHeist(ch, req.params.id, req.body?.role, client, h, { commit }));
+      if (res?.ok && commit === true) {
+        return withAutoExecution(pool, req.user.sub, req.params.id, res);
       }
       return res;
     });
@@ -46,15 +76,16 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/heists/:id/fill', { preHandler: auth }, async (req: DomainValue) => {
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h));
       if (res?.ok) {
-        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
+        return withAutoExecution(pool, req.user.sub, req.params.id, res);
       }
       return res;
     });
     app.post('/v1/heists/:id/standin', { preHandler: auth }, async (req: DomainValue) => {
+      const openToAgents = parseOptionalBoolean(req.body?.openToAgents, 'openToAgents');
+      const autoGoWhenReady = parseOptionalBoolean(req.body?.autoGoWhenReady, 'autoGoWhenReady');
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Heists.standInHeist(ch, req.params.id, {
-          role: req.body?.role, openToAgents: req.body?.openToAgents, autoGoWhenReady: req.body?.autoGoWhenReady,
+          role: req.body?.role, openToAgents, autoGoWhenReady,
         }, client, h));
       if (res?.openToAgents === true) {
         await Syndicate.emitAgentWakeup(pool, {
@@ -63,8 +94,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         }, G.bus).catch(() => {});
       }
       if (res?.ok) {
-        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
+        return withAutoExecution(pool, req.user.sub, req.params.id, res);
       }
       return res;
     });
@@ -73,8 +103,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req: DomainValue) => {
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.commitHeistRole(ch, req.params.id, client, h));
       if (res?.ok) {
-        const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
+        return withAutoExecution(pool, req.user.sub, req.params.id, res);
       }
       return res;
     });

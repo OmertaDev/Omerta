@@ -30,7 +30,7 @@
   }
   function create({ getState, read, navigate, notify = () => {}, workspace }) {
     let owner = '', character = '', data = {}, inventory = {}, inventoryRead = false, custody = [], recipes = [], tactics = null, cases = new Map(), loading = false, sequence = 0;
-    let dialog = null, view = 'inventory', query = '', nameDrafts = {}, selection = {}, compare = [], comparison = null, message = '', currentContext = null, pendingBookmark = null, formDrafts = new Map();
+    let dialog = null, view = 'inventory', query = '', nameDrafts = {}, selection = {}, compare = [], comparison = null, message = '', currentContext = null, pendingBookmark = null, pendingFieldworkNav = null, formDrafts = new Map();
     const state = () => getState() || {};
     const account = () => String(state().session?.accountId || state().me?.accountId || '');
     const root = () => document.getElementById(`tab-${state().currentTab}`);
@@ -38,7 +38,7 @@
     function scope() {
       const next = account(), nextCharacter = String(state().me?.id || '');
       if (owner === next && character === nextCharacter) return !!owner;
-      owner = next; character = nextCharacter; sequence++; inventory = {}; inventoryRead = false; custody = []; recipes = []; tactics = null; cases = new Map(); currentContext = null; comparison = null; loading = false; selection = {}; nameDrafts = {}; pendingBookmark = null; formDrafts.clear(); dialog?.close();
+      owner = next; character = nextCharacter; sequence++; inventory = {}; inventoryRead = false; custody = []; recipes = []; tactics = null; cases = new Map(); currentContext = null; comparison = null; loading = false; selection = {}; nameDrafts = {}; pendingBookmark = null; pendingFieldworkNav = null; formDrafts.clear(); dialog?.close();
       data = storage() || {}; return !!owner;
     }
     const save = label => workspace?.set?.('tools', data, { label });
@@ -50,11 +50,27 @@
     }
     async function load() {
       scope(); const requested = owner, actor = character, seq = ++sequence; loading = true; paint();
-      const responses = await Promise.allSettled(['/v1/worldgraph/inventory', '/v1/worldgraph/recipes', '/v1/ux/investigation-items', '/v1/ux/tactics'].map(path => read(path).then(reply => ({ path, reply }))));
-      if (requested !== account() || actor !== String(state().me?.id || '') || seq !== sequence) return;
       const failures = [];
-      for (const response of responses) { if (response.status !== 'fulfilled') { failures.push('A current record could not be read.'); continue; } const { path, reply } = response.value; if (reply?.code >= 400) failures.push(reply.body?.message || `Could not read ${path.split('/').at(-1)}.`); else observe(path, reply.body); }
-      loading = false; message = failures.join(' '); paint();
+      try {
+        const responses = await Promise.allSettled(['/v1/worldgraph/inventory', '/v1/worldgraph/recipes', '/v1/ux/investigation-items', '/v1/ux/tactics'].map(path => read(path).then(reply => ({ path, reply }))));
+        if (requested !== account() || actor !== String(state().me?.id || '') || seq !== sequence) return;
+        for (const response of responses) { if (response.status !== 'fulfilled') { failures.push('A current record could not be read.'); continue; } const { path, reply } = response.value; if (!reply || reply.code >= 400) failures.push(reply?.body?.message || `Could not read ${path.split('/').at(-1)}.`); else observe(path, reply.body); }
+      } finally {
+        if (requested === account() && actor === String(state().me?.id || '') && seq === sequence) {
+          loading = false; message = failures.join(' '); paint();
+        }
+      }
+    }
+    function goFieldwork(detail) {
+      dialog.close();
+      if (document.querySelector('#tab-fieldwork .world-fieldwork')) {
+        pendingFieldworkNav = null;
+        navigate('fieldwork');
+        setTimeout(() => document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail })), 0);
+      } else {
+        pendingFieldworkNav = detail;
+        navigate('fieldwork');
+      }
     }
     function open(next = 'inventory') { if (!scope()) return; view = next; ensureDialog(); paint(); dialog.showModal(); load(); }
     function inventoryMarkup() {
@@ -110,10 +126,10 @@
         nameDrafts[view] = ''; paint();
       } else if (button.dataset.toolsDeleteBuild) { data.builds = list(data.builds).filter(build => build.id !== button.dataset.toolsDeleteBuild); compare = compare.filter(id => id !== button.dataset.toolsDeleteBuild); comparison = null; save('Delete saved build'); paint(); }
       else if (button.hasAttribute('data-tools-compare-builds')) compareBuilds();
-      else if (button.dataset.toolsGo) { dialog.close(); navigate('fieldwork'); setTimeout(() => document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: button.dataset.toolsGo } })), 0); }
+      else if (button.dataset.toolsGo) { goFieldwork({ view: button.dataset.toolsGo }); }
       else if (button.dataset.toolsUndo) { if (workspace?.undo?.(button.dataset.toolsUndo)) { data = storage() || {}; paint(); renderTray(); } }
       else if (button.dataset.toolsBookmarkDelete) { data.bookmarks = list(data.bookmarks).filter(mark => mark.id !== button.dataset.toolsBookmarkDelete); save('Remove passage bookmark'); paint(); }
-      else if (button.dataset.toolsBookmarkOpen) { pendingBookmark = list(data.bookmarks).find(mark => mark.id === button.dataset.toolsBookmarkOpen && mark.characterId === character); if (!pendingBookmark) return; dialog.close(); navigate('fieldwork'); const graphId = pendingBookmark.graphId; setTimeout(() => document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: 'mysteries', graphId } })), 0); }
+      else if (button.dataset.toolsBookmarkOpen) { pendingBookmark = list(data.bookmarks).find(mark => mark.id === button.dataset.toolsBookmarkOpen && mark.characterId === character); if (!pendingBookmark) return; goFieldwork({ view: 'mysteries', graphId: pendingBookmark.graphId }); }
     }
     function onChange(event) {
       const input = event.target;
@@ -177,7 +193,7 @@
     document.addEventListener('input', event => { if (scope() && event.target.closest('form') && !event.target.closest('dialog')) rememberForm(event.target.closest('form')); }, sig);
     document.addEventListener('invalid', event => { if (!scope() || !root()?.contains(event.target)) return; rememberForm(event.target.form); event.target.setAttribute('aria-invalid', 'true'); queueMicrotask(() => event.target.form?.querySelector(':invalid')?.focus()); }, ac ? { capture: true, signal: ac.signal } : true);
     document.addEventListener('keydown', event => { if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'k') { event.preventDefault(); palette(); } }, sig);
-    document.addEventListener('omerta:fieldwork-rendered', event => { scope(); currentContext = event.detail; if (event.detail.boards?.inventory) { inventory = event.detail.boards.inventory; inventoryRead = true; } if (event.detail.boards?.recipes) recipes = list(event.detail.boards.recipes.recipes); bookmarkControls(event.detail); renderTray(); }, sig);
+    document.addEventListener('omerta:fieldwork-rendered', event => { scope(); currentContext = event.detail; if (event.detail.boards?.inventory) { inventory = event.detail.boards.inventory; inventoryRead = true; } if (event.detail.boards?.recipes) recipes = list(event.detail.boards.recipes.recipes); if (pendingFieldworkNav) { const nav = pendingFieldworkNav; pendingFieldworkNav = null; document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: nav })); } bookmarkControls(event.detail); renderTray(); }, sig);
     document.addEventListener('omerta:story-rendered', event => bookmarkControls(event.detail), sig);
     document.addEventListener('omerta:workspace-undo', () => { scope(); data = storage() || {}; renderTray(); if (dialog?.open) paint(); }, sig);
     function observe(path, body) { if (!scope()) return; if (path === '/v1/worldgraph/inventory') { inventory = body || {}; inventoryRead = true; } else if (path === '/v1/worldgraph/recipes') recipes = list(body?.recipes); else if (path === '/v1/ux/investigation-items') custody = list(body?.items); else if (path === '/v1/ux/tactics' && body?.tactics?.characterId === character) tactics = body.tactics; renderTray(); }

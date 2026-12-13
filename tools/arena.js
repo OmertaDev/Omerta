@@ -366,9 +366,9 @@ const retaliate = async (p, c) => {
   for (const n of notes) {
     if (n.type !== 'vendetta' || !n.payload?.against) continue;
     if (syn.hitNames.has(n.payload.against)) continue;
-    syn.hitNames.add(n.payload.against);
     const k = (await roster(p)).find((m) => m.name === n.payload.against);
     if (!k) continue;
+    syn.hitNames.add(n.payload.against);
     syn.hits.add(k.id);
   }
   // THE TOWN'S PRICE: every prey puts $100k on every killer it knows of, once per killer. The vendetta notice
@@ -379,7 +379,7 @@ const retaliate = async (p, c) => {
     if (kid === p.id || (p.st.posted ||= new Set()).has(kid)) continue;
     if (c.cash < 150000 && (c.bank || 0) >= 200000) {
       const w = note(p, await call('POST', '/v1/bank/withdraw', p.token, { amount: 200000 }));
-      if (w.code === 200) c.cash += 200000;
+      if (w.code === 200) { c.cash += 200000; c.bank = Math.max(0, (c.bank || 0) - 200000); }
     }
     if (c.cash < 150000) break;
     const r = note(p, await call('POST', `/v1/streets/${kid}/bounty`, p.token, { amount: 100000, kind: 'kill', reason: 'the town remembers', hours: 168 }));
@@ -410,7 +410,7 @@ const hireContractor = async (p, c) => {
     let cash = c.cash;
     if (cash < tiers[tiers.length - 1].cost && (c.bank || 0) >= 200000) {
       const w = note(p, await call('POST', '/v1/bank/withdraw', p.token, { amount: 200000 }));
-      if (w.code === 200) { c.cash += 200000; cash = c.cash; }
+      if (w.code === 200) { c.cash += 200000; c.bank = Math.max(0, (c.bank || 0) - 200000); cash = c.cash; }
     }
     const tier = tiers.find((t) => t.cost <= cash);
     if (!tier) return;

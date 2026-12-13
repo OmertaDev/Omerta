@@ -122,8 +122,10 @@ async function readOraclePrice() {
 async function freshPrice() {
   const { price, updatedAt } = await _readPrice();
   if (!(Number.isFinite(price) && price > 0)) throw new GameError('no_price', 'The oracle has no usable reading.');
+  const maxAge = maxTwapAgeS();
+  if (!Number.isFinite(maxAge) || maxAge <= 0) throw new GameError('stale_price', 'Invalid DEX_TWAP_MAX_AGE_S configuration.');
   const ageS = Math.floor(Date.now() / 1000) - Number(updatedAt || 0);
-  if (ageS > maxTwapAgeS()) throw new GameError('stale_price', `The oracle's reading is ${ageS}s old (max ${maxTwapAgeS()}s) — a dead feed is not a price.`);
+  if (ageS > maxAge) throw new GameError('stale_price', `The oracle's reading is ${ageS}s old (max ${maxAge}s) — a dead feed is not a price.`);
   return price;
 }
 
@@ -267,7 +269,10 @@ export async function runPolPairing(pool: DbPool, opts: DomainValue = {}) {
   if (!seamed && !polPairingReady()) return { dormant: true };
   // Serialize on DEXBOT_LOCK_CLASS whenever both bots share the same signer key (preventing
   // concurrent nonce collisions and corrupted balance deltas on the shared EOA).
-  const dedicatedPolKey = Boolean(process.env.POL_BOT_PK && process.env.POL_BOT_PK !== process.env.DEX_BOT_PK);
+  const normPk = (pk?: string) => (pk || '').trim().toLowerCase().replace(/^0x/, '');
+  const polPk = normPk(process.env.POL_BOT_PK);
+  const dexPk = normPk(process.env.DEX_BOT_PK);
+  const dedicatedPolKey = Boolean(polPk && polPk !== dexPk);
   const lockClass = dedicatedPolKey ? POL_LOCK_CLASS : DEXBOT_LOCK_CLASS;
   return singleWriter(pool, lockClass, () => runPolPairingInner(pool, opts),
     { dormant: false, skipped: [{ why: 'locked' }] });
@@ -462,9 +467,20 @@ export async function readLpPositions() {
   const modifyEv = parseAbiItem(
     'event ModifyLiquidity(bytes32 indexed id, address indexed sender, int24 tickLower, int24 tickUpper, int256 liquidityDelta, bytes32 salt)');
   const head = await client.getBlockNumber();
-  const chunk = BigInt(process.env.LP_LOG_CHUNK || 50000);
+  const rawChunk = (process.env.LP_LOG_CHUNK || '').trim();
+  let chunk: bigint;
+  try { chunk = rawChunk ? BigInt(rawChunk) : 50000n; } catch {
+    throw new Error('lp reader: invalid LP_LOG_CHUNK configuration');
+  }
+  if (chunk < 1n) throw new Error('lp reader: LP_LOG_CHUNK must be >= 1');
+  const rawFrom = (process.env.DEX_POOL_FROM_BLOCK || '').trim();
+  let fromBlock: bigint;
+  try { fromBlock = rawFrom ? BigInt(rawFrom) : 0n; } catch {
+    throw new Error('lp reader: invalid DEX_POOL_FROM_BLOCK configuration');
+  }
+  if (fromBlock < 0n) throw new Error('lp reader: DEX_POOL_FROM_BLOCK must be >= 0');
   const ranges = new Map<DomainValue, DomainValue>(); // tokenId → { tickLower, tickUpper }
-  for (let from = BigInt(process.env.DEX_POOL_FROM_BLOCK || 0); from <= head; from += chunk) {
+  for (let from = fromBlock; from <= head; from += chunk) {
     const to = from + chunk - 1n > head ? head : from + chunk - 1n;
     // Filter sender=PositionManager so arbitrary contracts cannot emit spoofed ModifyLiquidity
     // events with another player's salt/tokenId to overwrite tick ranges.
@@ -643,6 +659,7 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
         outputs: [{ type: 'uint160' }, { type: 'int24' }, { type: 'uint24' }, { type: 'uint24' }] }],
       functionName: 'getSlot0', args: [poolId] });
     const sqrtP = BigInt(slot0[0]);
+    if (sqrtP <= 0n) throw new Error('addLiquidityOnchain: pool uninitialized (sqrtPriceX96=0)');
     const Q96 = 1n << 96n;
     const l0 = (amountEth * sqrtP) / Q96;       // ETH-side liquidity at ~full range
     const l1 = (amountOmr * Q96) / sqrtP;       // OMR-side liquidity at ~full range

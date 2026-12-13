@@ -169,11 +169,18 @@ export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, c
 }
 
 export async function alertMentor(client: PoolClientLike, protegeAccount: DomainValue, protegeName: DomainValue, aggressorName: DomainValue, what: DomainValue) {
-  try {
+  const run = async () => {
     const m = (await client.query(
       `SELECT c.id FROM mentorships ms JOIN characters c ON c.account_id=ms.mentor_account AND c.alive
         WHERE ms.protege_account=$1`, [protegeAccount])).rows[0];
     if (m) await notify(client, m.id, 'protege_attacked', { protege: protegeName, from: aggressorName, what });
+  };
+  try {
+    let sp = true;
+    try { await client.query('SAVEPOINT mentor_alert'); } catch { sp = false; }
+    if (!sp) { await run(); return; }
+    try { await run(); await client.query('RELEASE SAVEPOINT mentor_alert'); }
+    catch { await client.query('ROLLBACK TO SAVEPOINT mentor_alert').catch(() => {}); }
   } catch { /* an alert must never break the strike */ }
 }
 
