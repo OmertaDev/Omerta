@@ -3028,6 +3028,8 @@ export async function buildServer() {
         return ok({ kind: 'crew_recruiting', on: Boolean(action.body?.on) });
       case 'crew_accept':
         return ok({ kind: 'crew_accept', requestId: tail('/v1/crew/request/').replace(/\/accept$/, '') });
+      case 'ally_rescue':
+        return ok({ kind: 'ally_rescue', targetId: tail('/v1/streets/').replace(/\/rescue$/, '') });
       default:
         return err('unsupported_agent_action', 'That issued action is not supported by the turn executor. Refresh the turn.');
     }
@@ -3126,6 +3128,9 @@ export async function buildServer() {
       case 'concession_refund': return Syndicate.claimConcessionRefund(ch, client, h);
       case 'race_npc': return Races.raceNpc(ch, cmd.carId, cmd.tier, cmd.nos, client, h);
       case 'favor_run': return Favors.runFavor(ch, cmd.favorId, client, h);
+      case 'ally_rescue':
+        if (!lender) throw new G.GameError('no_target', 'That ally is no longer on the streets.');
+        return S.rescue(ch, lender, client, h);
       default:
         return assertNever(cmd);
     }
@@ -3166,7 +3171,11 @@ export async function buildServer() {
     let result: DomainValue;
     try {
       const loanMatch = /^loan:([^:]+):repay$/.exec(actionId);
-      if (loanMatch && loanMatch[1] !== 'house') {
+      const rescueMatch = /^rescue:([^:]+)$/.exec(actionId);
+      if (rescueMatch) {
+        result = await G.withTwoCharacters(pool, req.user.sub, rescueMatch[1], async (ch: CharacterRecord, victim: DomainValue, client: PoolClientLike, h: ActionContext) =>
+          executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame), { meet: false });
+      } else if (loanMatch && loanMatch[1] !== 'house') {
         const lenderId = (await pool.query(
           "SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanMatch[1]])).rows[0]?.lender_character;
         if (lenderId) {

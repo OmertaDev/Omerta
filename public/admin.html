@@ -596,10 +596,18 @@
         const pct = Math.round(100 * ch.reached / total);
         return `<div class="row"><span class="k">Ch ${i + 1} · ${esc(ch.name)}</span><span class="v">${fmt(ch.current)} now · ${fmt(ch.reached)} reached (${pct}%)</span></div><div class="bar"><i style="width:${pct}%"></i></div>`;
       }).join('') : '';
+    const kp = c.kpis;
+    const kpiHtml = kp ? `<div class="note" style="margin-top:10px;padding-top:8px;border-top:1px solid #222"><b>Safety, Async &amp; Sink KPIs (7d)</b></div>`
+      + `<div class="row"><span class="k">Bleed-out rescues</span><span class="v">${fmt(kp.bleedOuts?.rescued)} rescued / ${fmt(kp.bleedOuts?.died)} died (${kp.bleedOuts?.rescueRatePct || 0}% saved${kp.bleedOuts?.active ? ` · ${fmt(kp.bleedOuts.active)} live` : ''})</span></div>`
+      + `<div class="row"><span class="k">Off-the-Clock sleeps (7d)</span><span class="v">${fmt(kp.sleepWindows7d)}</span></div>`
+      + `<div class="row"><span class="k">48h async heists / family favors (7d)</span><span class="v">${fmt(kp.asyncHeists7d)} heists · ${fmt(kp.familyFavors7d)} favors</span></div>`
+      + `<div class="row"><span class="k">Dynasty Crowns (all-time)</span><span class="v">${fmt(kp.dynastyCrowns?.count)} crowned · $${fmt(kp.dynastyCrowns?.cashBurned)} burned</span></div>`
+      : '';
     $('#p-coach').querySelector('.body').innerHTML =
       `<div class="note">${fmt(c.surveyed)} active players surveyed (last ${c.activeWindowDays}d) · ${fmt(c.silent)} with a quiet coach</div>`
       + (rows || '<div class="note">No players were active during this window.</div>')
-      + bookHtml;
+      + bookHtml
+      + kpiHtml;
   }
   function renderSiteAnalytics(response) {
     const panel = $('#p-site-analytics .body');

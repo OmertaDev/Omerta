@@ -13,6 +13,7 @@ import { territoryOf } from './territory.ts';
 import { convoyBoard } from './convoy.ts';
 import { loanBoard } from './loans.ts';
 import { crewBoard } from './crew.ts';
+import { marriedPartnerAccount } from './dynasty.ts';
 import { getDaily, missionReadiness, onboardBoard } from './growth.ts';
 import { careerBoard } from './career.ts';
 import { exploreBoard } from './explore.ts';
@@ -1554,6 +1555,49 @@ function careerRewardActions(career: DomainValue) {
     }) : []);
 }
 
+async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedState) {
+  if (jailed(ch) || hospitalized(ch) || safeHoused(ch)) return [];
+  if (ch.witpro_until && new Date(ch.witpro_until).getTime() > Date.now()) return [];
+  const spouseAcct = await marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null);
+  const rows = (await db.query(
+    `SELECT b.victim_id, b.expires_at, c.name AS victim_name
+       FROM bleed_outs b
+       JOIN characters c ON c.id = b.victim_id AND c.alive
+      WHERE b.status = 'bleeding'
+        AND b.expires_at > now()
+        AND b.victim_account <> $1
+        AND b.killer_account <> $1
+        AND (
+          ($2::text IS NOT NULL AND EXISTS (SELECT 1 FROM gang_members gm WHERE gm.gang_id = $2 AND gm.character_id = b.victim_id))
+          OR ($3::text IS NOT NULL AND EXISTS (SELECT 1 FROM crew_members cm WHERE cm.crew_id = $3 AND cm.account_id = b.victim_account))
+          OR ($4::text IS NOT NULL AND b.victim_account = $4)
+          OR (c.guarded_by = $5 AND c.guarded_until > now())
+        )
+      ORDER BY b.expires_at ASC
+      LIMIT 3`,
+    [ch.account_id, owned?.gangId || null, owned?.crewId || null, spouseAcct || null, ch.id],
+  )).rows;
+  return rows.map((row: DomainValue) => {
+    const secs = Math.max(1, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / 1000));
+    return valued({
+      id: `rescue:${row.victim_id}`,
+      kind: 'ally_rescue',
+      label: `Rescue bleeding ally ${row.victim_name} (${secs}s left)`,
+      method: 'POST',
+      path: `/v1/streets/${row.victim_id}/rescue`,
+      body: {},
+      executable: true,
+      cost: {},
+      reward: { honor: true },
+      risk: { level: 'none' },
+    }, {
+      cash: 50_000,
+      confidence: 1,
+      basis: 'Urgent free 90-second ally rescue saves a crewmate, family member, or spouse from estate death.',
+    });
+  });
+}
+
 async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState) {
   const h = { accountId: ch.account_id, acct, owned };
   const onboard = await onboardBoard(ch, h, db);
@@ -1574,6 +1618,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const loanBoardState = await loanBoard(db, ch);
   const crewBoardState = await crewBoard(ch, db);
   const rewards = await rewardActions(db, ch, acct, owned);
+  const rescues = await rescueActions(db, ch, owned);
   const exploration = await exploreBoard(db, ch, acct, owned, { onlineAccounts });
   const tactics = await tacticalBridgesOf(db, ch, owned);
   const crime = crimePlan(ch, owned);
@@ -1596,7 +1641,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   });
   const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
   const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop);
-  const actions = rankActions([...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
+  const actions = rankActions([...rescues, ...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, crime]
     .filter((action: DomainValue) => action?.executable));

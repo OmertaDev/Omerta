@@ -253,6 +253,34 @@ export async function opsCoach(pool: DbPool) {
     r.count++;
     if (r.players.length < 5) r.players.push(slot.name);
   }
+  const [bleedRow, sleepRow, crownRow, asyncHeistRow, famFavorRow] = await Promise.all([
+    pool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status='rescued') AS rescued,
+         COUNT(*) FILTER (WHERE status='dead') AS died,
+         COUNT(*) FILTER (WHERE status='bleeding' AND expires_at > now()) AS active
+         FROM bleed_outs
+        WHERE started_at > now() - interval '7 days'`,
+    ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
+    pool.query(
+      `SELECT COUNT(*) AS n FROM telemetry WHERE event='sleep_window' AND at > now() - interval '7 days'`,
+    ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
+    pool.query(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(-amount), 0) AS burned
+         FROM transactions WHERE reason='dynasty:crown' AND currency='cash'`,
+    ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
+    pool.query(
+      `SELECT COUNT(*) AS n FROM heists
+        WHERE created_at > now() - interval '7 days' AND expires_at - created_at > interval '12 hours'`,
+    ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
+    pool.query(
+      `SELECT COUNT(*) AS n FROM family_favors ff JOIN favors f ON f.id = ff.favor_id
+        WHERE f.created_at > now() - interval '7 days'`,
+    ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
+  ]);
+  const rescued = Number(bleedRow.rescued || 0);
+  const died = Number(bleedRow.died || 0);
+  const resolved = rescued + died;
   return {
     surveyed, silent, activeWindowDays: 7,
     rungs: [...rungs.values()].sort((a: DomainValue, b: DomainValue) => b.count - a.count || String(a.label).localeCompare(String(b.label))),
@@ -260,6 +288,21 @@ export async function opsCoach(pool: DbPool) {
       withMission,
       pctWithMission: surveyed ? Math.round((100 * withMission) / surveyed) : 0,
       chapters: chapterCounts,
+    },
+    kpis: {
+      bleedOuts: {
+        rescued,
+        died,
+        active: Number(bleedRow.active || 0),
+        rescueRatePct: resolved ? Math.round((100 * rescued) / resolved) : 0,
+      },
+      sleepWindows7d: Number(sleepRow.n || 0),
+      asyncHeists7d: Number(asyncHeistRow.n || 0),
+      familyFavors7d: Number(famFavorRow.n || 0),
+      dynastyCrowns: {
+        count: Number(crownRow.n || 0),
+        cashBurned: Number(crownRow.burned || 0),
+      },
     },
   };
 }

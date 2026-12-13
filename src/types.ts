@@ -267,4 +267,5 @@ export type AgentDispatchCommand =
   | { readonly kind: 'concession_bid'; readonly concessionId: string; readonly amount: number }
   | { readonly kind: 'concession_refund' }
   | { readonly kind: 'race_npc'; readonly carId: string; readonly tier: string; readonly nos: boolean }
-  | { readonly kind: 'favor_run'; readonly favorId: string };
+  | { readonly kind: 'favor_run'; readonly favorId: string }
+  | { readonly kind: 'ally_rescue'; readonly targetId: string };

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
 import { recordPlayerIntel } from '../src/playerintel.ts';
+import { opsCoach } from '../src/ops.ts';
 import { SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost } from '../src/rules.ts';
 
 const app = await buildServer();
@@ -124,6 +125,50 @@ const acctOf = async (id) => (await pool.query('SELECT account_id a FROM charact
   assert(html.includes('id="fv-family"') && html.includes('>FAMILY<'), 'Family-only favor checkbox and badge wired');
   assert(html.includes('data-mwelcome=') && html.includes("'/v1/mentor/welcome/'"), 'Mentor welcome envelope button wired');
   assert(html.includes('id="crew-autoinvite"') && html.includes("'/v1/crew/autoinvite'"), 'Starter crew autoinvite toggle wired');
+  const adminHtml = readFileSync(new URL('../public/admin.html', import.meta.url), 'utf8');
+  assert(adminHtml.includes('Safety, Async &amp; Sink KPIs'), 'admin ops coach renders Garon KPIs');
+}
+
+// ════════════ 6 · AGENT TURN ALLY RESCUE & OPS KPI READOUT ════════════
+{
+  const ally = await mk('AgentMedic');
+  const victim = await mk('DownedMate');
+  const killer = await mk('ColdTrigger');
+  await seed(ally.id, 'respect=500, cash=50000, energy=100, health=100');
+  await seed(victim.id, 'respect=500, cash=50000, energy=100, health=100');
+  // Put ally & victim in the same crew
+  const cr = await call('POST', '/v1/crew', { token: ally.token, body: { name: 'MedicCrew' } });
+  assert.equal(cr.code, 200);
+  await call('POST', '/v1/crew/invite', { token: ally.token, body: { name: victim.name } });
+  await call('POST', `/v1/crew/accept/${cr.body.id}`, { token: victim.token });
+  // Put victim into active bleeding-out state
+  const victimAcct = await acctOf(victim.id);
+  const killerAcct = await acctOf(killer.id);
+  await pool.query(
+    `INSERT INTO bleed_outs (victim_id, victim_account, killer_id, killer_account, killer_name, ctx, status, started_at, expires_at)
+     VALUES ($1,$2,$3,$4,$5,'{}'::jsonb,'bleeding',now(),now() + interval '90 seconds')`,
+    [victim.id, victimAcct, killer.id, killerAcct, killer.name],
+  );
+  // Agent turn should surface rescue:<victim.id> as an executable action
+  const turnRes = await call('GET', '/v1/agent/turn', { token: ally.token });
+  assert.equal(turnRes.code, 200);
+  const rescueAct = turnRes.body.actions.find((a) => a.id === `rescue:${victim.id}`);
+  assert(rescueAct, 'agent turn surfaces urgent ally_rescue action');
+  assert.equal(rescueAct.kind, 'ally_rescue');
+  // Executing via POST /v1/agent/act rescues the ally
+  const actRes = await call('POST', '/v1/agent/act', {
+    token: ally.token,
+    body: { turnId: turnRes.body.turnId, actionId: rescueAct.id },
+  });
+  assert.equal(actRes.code, 200, `agent rescue failed: ${JSON.stringify(actRes.body)}`);
+  assert.equal(actRes.body.result.rescued, true);
+
+  // Ops coach KPI readout reflects sleep window, dynasty crown, and bleed-out rescue
+  const coach = await opsCoach(pool);
+  assert(coach.kpis, 'opsCoach exposes kpis');
+  assert(coach.kpis.bleedOuts.rescued >= 1, 'opsCoach counts rescued bleed-outs');
+  assert(coach.kpis.sleepWindows7d >= 1, 'opsCoach counts 7d sleep windows');
+  assert(coach.kpis.dynastyCrowns.count >= 1 && coach.kpis.dynastyCrowns.cashBurned >= dynastyCrownCost(0), 'opsCoach counts dynasty crown burns');
 }
 
 // Ledger invariants check (non-seeded checks)
