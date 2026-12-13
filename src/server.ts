@@ -439,6 +439,10 @@ export async function buildServer() {
   try { blotterHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'blotter.html'), 'utf8'); } catch { /* headless */ }
   app.get('/blotter', servePage(blotterHtml, {}, '/blotter'));
 
+  let paperHtml = '<!doctype html><title>Tonight in the City | OMERTA</title><p>Paper file missing (public/paper.html).</p>';
+  try { paperHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'paper.html'), 'utf8'); } catch { /* headless */ }
+  app.get('/paper', servePage(paperHtml, {}, '/paper'));
+
   let playHtml = '<!doctype html><title>Play OMERTA with Claude</title><p>Walkthrough file missing (public/play.html).</p>';
   try { playHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'play.html'), 'utf8'); } catch { /* headless */ }
   app.get('/play', servePage(playHtml, {}, '/play'));

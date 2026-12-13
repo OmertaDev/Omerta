@@ -47,6 +47,17 @@ envVarGroups:
       # unavailable until complete; marketing still requires a postal address.
       - key: LEGAL_PROFILE_DEFER
         value: 'off'
+      # Legacy V1 sell-tax is disabled (0 bps) on-chain; keep backend parity explicit so worker logs stay signal-only.
+      - key: SELL_TAX_BPS
+        value: '0'
+      - key: SELL_TAX_DEV_BPS
+        value: '0'
+      - key: SELL_TAX_RWA_BPS
+        value: '0'
+      - key: SELL_TAX_LP_BPS
+        value: '0'
+      - key: SELL_TAX_COMMUNITY_BPS
+        value: '0'
       # Required legal profile. Supply real operator details; registration happens
       # with the Copyright Office before setting DMCA_AGENT_REGISTERED=true.
       - key: LEGAL_OPERATOR_NAME
