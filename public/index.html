@@ -15606,24 +15606,30 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${my.leader ? `<button class="act" data-heistdo="execute:${my.id}" ${my.crewReady ? '' : 'disabled'}>EXECUTE</button>
             <button class="act" data-heistdo="leave:${my.id}">disband</button>` : `<button class="act" data-heistdo="execute:${my.id}" ${my.crewReady ? '' : 'disabled'} title="Committed deputy can trigger if leader is away 15m">deputy GO</button> <button class="act" data-heistdo="leave:${my.id}">walk away</button>`}
           <button class="act" data-heistdo="rat:${my.id}" style="opacity:.55">…talk to the badges</button></div>` : `
-        <div class="d" style="color:var(--dim);font-size:13.5px;margin-bottom:4px">plan one (you front the stake) or crew up off the board:</div>
-        <img id="hj-preview" class="ico wide" alt="" src="/v1/art/heist/${(hb.jobs || [])[0]?.id || ''}" style="max-width:420px">
-        <select id="hj-job">${(hb.jobs || []).map((jb) => { const lvlOk = (me?.level || 0) >= jb.lvl;
-          // TWO gates, not one. `locked` is the notoriety soft-gate; `lvl` is the level wall the server
-          // enforces in planHeist — and reading a requirement into the LABEL is not enforcing it. Every
-          // sibling picker in the client (races tiers, convoy routes and rigs, port lanes) disables on
-          // level with a 🔒; this one stated "lvl 4" beside a live option, so a level-1 player picked
-          // The Corner Store, pressed plan it, and got refused. A control that looks live and only
-          // refuses once pressed is the game withholding its own rule.
-          return `<option value="${jb.id}"${jb.locked || !lvlOk ? ' disabled' : ''}>${lvlOk ? '' : '🔒 '}${esc(jb.name)} — ${jb.crew} crew, lvl ${jb.lvl}, stake $${fmt(jb.stake)}${jb.locked ? ` (needs ${jb.minPulled} scores)` : ''}</option>`; }).join('')}</select>
-        <select id="hj-role">${(hb.jobs?.[0]?.roles || []).map((ro) => `<option>${ro}</option>`).join('')}</select>
-        <input id="hj-biz" placeholder="mark's business id (inside job)" size="24" style="display:none">
-        <label id="hj-fencelbl" style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-fence"> 🔥 take it HOT (fence later — a gamble, loot-able)</label>
-        <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-autogo" checked> ⚡ auto-go when crew commits</label>
-        <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-async"> 🕒 48h async window (timezone-friendly)</label>
-        <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="hj-openagents" checked> 🤖 open seats to AI agents</label>
-        <button class="act" id="hj-plan">plan it</button>
-        <div class="d" style="font-size:11.5px;margin-top:2px">🏆 <a href="#" id="hj-lb">the most notorious crews →</a></div>`}
+        <div class="card" style="margin-top:6px">
+          <div class="d" style="color:var(--dim);font-size:13.5px;margin-bottom:8px">plan one (you front the stake) or crew up off the board:</div>
+          ${(hb.jobs || [])[0]?.id ? `<img id="hj-preview" class="ico wide" alt="" src="/v1/art/heist/${(hb.jobs || [])[0]?.id}" onerror="this.style.display='none'" style="max-width:420px;margin-bottom:8px">` : ''}
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <select id="hj-job" style="flex:1 1 200px;min-width:0;max-width:100%">${(hb.jobs || []).map((jb) => { const lvlOk = (me?.level || 0) >= jb.lvl;
+              // TWO gates, not one. `locked` is the notoriety soft-gate; `lvl` is the level wall the server
+              // enforces in planHeist — and reading a requirement into the LABEL is not enforcing it. Every
+              // sibling picker in the client (races tiers, convoy routes and rigs, port lanes) disables on
+              // level with a 🔒; this one stated "lvl 4" beside a live option, so a level-1 player picked
+              // The Corner Store, pressed plan it, and got refused. A control that looks live and only
+              // refuses once pressed is the game withholding its own rule.
+              return `<option value="${jb.id}"${jb.locked || !lvlOk ? ' disabled' : ''}>${lvlOk ? '' : '🔒 '}${esc(jb.name)} — ${jb.crew} crew, lvl ${jb.lvl}, stake $${fmt(jb.stake)}${jb.locked ? ` (needs ${jb.minPulled} scores)` : ''}</option>`; }).join('')}</select>
+            <select id="hj-role" style="min-width:110px;max-width:100%">${(hb.jobs?.[0]?.roles || []).map((ro) => `<option>${ro}</option>`).join('')}</select>
+            <input id="hj-biz" placeholder="mark's business id (inside job)" size="24" style="display:none;min-width:0;max-width:100%">
+            <button class="act prime" id="hj-plan">plan it</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:8px">
+            <label id="hj-fencelbl" style="font-size:12.5px;color:var(--dim);display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="hj-fence"> 🔥 take it HOT (fence later — a gamble, loot-able)</label>
+            <label style="font-size:12.5px;color:var(--dim);display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="hj-autogo" checked> ⚡ auto-go when crew commits</label>
+            <label style="font-size:12.5px;color:var(--dim);display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="hj-async"> 🕒 48h async window (timezone-friendly)</label>
+            <label style="font-size:12.5px;color:var(--dim);display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="hj-openagents" checked> 🤖 open seats to AI agents</label>
+          </div>
+          <div class="d" style="font-size:11.5px;margin-top:6px">🏆 <a href="#" id="hj-lb">the most notorious crews →</a></div>
+        </div>`}
       ${(hb.open || []).length ? `<div class="grid" style="margin-top:6px">${[...hb.open].sort((a,b)=>Number(b.canJoin)-Number(a.canJoin)||a.crewNeeded-b.crewNeeded).map((o) => { const lvlOk = (me?.level || 0) >= o.lvl;
         // Same wall as the picker above, on the other way in: joinHeist enforces the job's level, so a
         // rookie who reads "lvl 4+" on somebody's open job and presses crew up gets refused. State it
@@ -16780,7 +16786,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <span class="t" style="color:var(--gold);font-size:12.5px">👑 Voluntary Elder Retirement (Level 40+)</span>
           <div class="d">Step down peacefully with a clean sheet (not jailed, hospitalized, WANTED, or indicted) to pass 65% of cleared bank + pocket cash, 35% Regimen echoes, 0% $OMR death duty, +5 prestige, and an Elder Counselor seat to your named heir:</div>
           <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <input id="elder-heir-name" placeholder="heir street name (2–24 chars)" maxlength="24" size="22">
+            <input id="elder-heir-name" placeholder="heir street name (2–24 chars)" maxlength="24" size="26" style="min-width:230px;max-width:100%">
             <button class="act prime" id="elder-retire-go"${(me.level || 0) >= 40 && !me.wanted && !me.law?.indicted && !(me.jailSeconds > 0) && !(me.hospSeconds > 0) ? '' : ' disabled'}>${(me.level || 0) >= 40 ? 'retire as Elder' : '🔒 lvl 40+ to retire'}</button>
           </div>
         </div>
@@ -16802,11 +16808,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           : `${(dyn.proposals || []).map((p) => p.mine
               ? `<div class="d">💍 your proposal sits with <b>${esc(p.steward || p.dynasty || '?')}</b> <button class="act" data-do="POST /v1/dynasty/divorce" style="font-size:11px;padding:2px 6px">withdraw</button></div>`
               : `<div class="d">💍 <b>${esc(p.steward || p.dynasty || '?')}</b> proposes an alliance <button class="act" data-dynaccept="${p.accountId}">accept ($${fmt(rules?.marriage?.acceptCost || 25000)})</button></div>`).join('')}
-            <div style="margin-top:4px"><select id="dyn-target"></select> <button class="act" id="dyn-propose">propose marriage ($${fmt(rules?.marriage?.proposeCost || 25000)})</button></div>`}
+            <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><select id="dyn-target" style="min-width:190px;max-width:100%"></select> <button class="act" id="dyn-propose">propose marriage ($${fmt(rules?.marriage?.proposeCost || 25000)})</button></div>`}
         <div style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px">
           ${dyn.consigliere ? `<div class="d">🎩 consigliere: <b>${esc(dyn.consigliere.steward || '?')}</b>${dyn.consigliere.accepted ? '' : ' <span class="chip">awaiting answer</span>'}
               <button class="act" data-do="DELETE /v1/dynasty/consigliere" style="font-size:11px;padding:2px 6px">dismiss</button></div>`
-            : `<div class="d"><select id="cons-target"></select> <button class="act" id="cons-name">name a consigliere ($${fmt(rules?.marriage?.consigliereCost || 10000)})</button></div>`}
+            : `<div class="d" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><select id="cons-target" style="min-width:190px;max-width:100%"></select> <button class="act" id="cons-name">name a consigliere ($${fmt(rules?.marriage?.consigliereCost || 10000)})</button></div>`}
           ${(dyn.consigliereOffers || []).map((o) => `<div class="d">🎩 <b>${esc(o.steward || '?')}</b> asks for your counsel <button class="act" data-consaccept="${esc(o.accountId)}">take the chair</button></div>`).join('')}
           ${(dyn.advising || []).length ? `<div class="d" style="color:var(--dim)">you counsel: ${dyn.advising.map((x) => esc(x.dynasty || `the house of ${x.steward || '?'}`)).join(' · ')}
             <button class="act" data-do="DELETE /v1/dynasty/consigliere?role=adviser" style="font-size:11px;padding:2px 6px">walk away</button></div>` : ''}
@@ -16816,7 +16822,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">Vanity <span class="d" style="font-size:11px">(pure cosmetics — a $OMR flex · on hand: ${fmt(Math.floor(me.omr || 0))} $OMR)</span></h2>
       <div class="card">
         <div><input id="van-name" placeholder="new street name" size="16" maxlength="24"> <button class="act" id="van-name-go">rename yourself (${rules?.vanity?.nameOmr ?? ''} $OMR)</button></div>
-        <div style="margin-top:4px"><input id="van-title" placeholder="custom title (blank clears it, free)" size="20" maxlength="24"> <button class="act" id="van-title-go">set title (${rules?.vanity?.titleOmr ?? ''} $OMR)</button></div>
+        <div style="margin-top:4px"><input id="van-title" placeholder="custom title (blank clears it, free)" size="28" maxlength="24" style="min-width:250px;max-width:100%"> <button class="act" id="van-title-go">set title (${rules?.vanity?.titleOmr ?? ''} $OMR)</button></div>
         ${(me.cars || []).filter((c) => !c.listed && !c.pledged).length
           ? `<div style="margin-top:4px"><select id="van-car">${(me.cars || []).filter((c) => !c.listed && !c.pledged).map((c) => `<option value="${esc(c.id)}">${esc(c.model)}${c.trim ? ' ' + esc(c.trim) : ''}${c.plate ? ` [${esc(c.plate)}]` : ''}</option>`).join('')}</select>
              <input id="van-plate" placeholder="PLATE" size="7" maxlength="8"> <button class="act" id="van-plate-go">plate it (${rules?.vanity?.plateOmr ?? ''} $OMR)</button></div>`
@@ -16888,7 +16894,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     {
       const fillPicker = async (sel) => { if (!sel) return;
         const streets = (await api('GET', '/v1/streets')).body?.streets || [];
-        sel.innerHTML = streets.filter((x) => x.id !== me.id && x.name).map((x) => `<option value="${x.id}">${esc(x.name)}${x.level != null ? ` (last known level ${x.level})` : ''}</option>`).join(''); };
+        const opts = streets.filter((x) => x.id !== me.id && x.name).map((x) => `<option value="${x.id}">${esc(x.name)}${x.level != null ? ` (last known level ${x.level})` : ''}</option>`).join('');
+        sel.innerHTML = opts || '<option value="">no contacts on the streets yet</option>'; };
       fillPicker($('#dyn-target')); fillPicker($('#cons-target'));
       const dp = $('#dyn-propose'); if (dp) dp.onclick = () => { const v = $('#dyn-target')?.value; if (v) act('POST', `/v1/dynasty/propose/${v}`, {}).then(() => renderLife()); };
       const cn = $('#cons-name'); if (cn) cn.onclick = () => { const v = $('#cons-target')?.value; if (v) act('POST', `/v1/dynasty/consigliere/${v}`, {}).then(() => renderLife()); };
