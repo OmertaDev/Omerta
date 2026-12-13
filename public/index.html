@@ -5529,7 +5529,7 @@
   const projections = createProjectionRefresh({
     worldPath: '/v1/commands',
     request: (path, ticket) => path === '/v1/projections/player'
-      ? (!token ? Promise.resolve({ code: 404, body: { error: 'no_character' } }) : api('GET', '/v1/projections/player', undefined, { isCurrent: ticket.isCurrent }))
+      ? api('GET', '/v1/projections/player', undefined, { isCurrent: ticket.isCurrent })
       : api('GET', '/v1/commands' + path.slice('/v1/commands'.length), undefined, { isCurrent: ticket.isCurrent }),
     clear: (kind) => {
       if (['session', 'character', 'player'].includes(kind)) {
@@ -6188,6 +6188,7 @@
       atIso: new Date().toISOString(), method, path,
     };
     if (failed) receipt.recovery = operationRecovery(result, { label, method, path, body, idempotencyKey, beforeDispatch, isCurrent, onReceipt, onResult });
+    if (!failed && Number(after?.cash || 0) > Number(before?.cash || 0)) window.__omertaSound?.play?.('cash');
     feedbackUX?.enrich(receipt, before, after, result);
     operationReceipts.unshift(receipt);
     operationReceipts.splice(6);
@@ -7179,6 +7180,41 @@
   // SCENES FROM THE CITY — editorial flavor, not an authoritative activity feed. It is marked as
   // editorial in the DOM and never announced as live system status. Motion-sensitive visitors get
   // a manual next control; everyone else can pause the rotation.
+  // Zero-asset synthesized Web-Audio noir micro-SFX (muted by default; toggled via Screen tools).
+  window.__omertaSound = (() => {
+    let ctx = null;
+    const enabled = () => localStorage.getItem('omerta_sfx') === '1';
+    const play = (kind) => {
+      if (!enabled()) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = ctx || new AC();
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        const now = ctx.currentTime;
+        const tone = (freq, dur, type, gainVal, delay = 0) => {
+          const osc = ctx.createOscillator(), g = ctx.createGain();
+          osc.type = type; osc.frequency.setValueAtTime(freq, now + delay);
+          g.gain.setValueAtTime(0.0001, now + delay);
+          g.gain.exponentialRampToValueAtTime(gainVal, now + delay + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+          osc.connect(g); g.connect(ctx.destination);
+          osc.start(now + delay); osc.stop(now + delay + dur + 0.02);
+        };
+        if (kind === 'cash') { tone(880, 0.08, 'triangle', 0.045, 0); tone(1320, 0.11, 'triangle', 0.04, 0.055); }
+        else if (kind === 'chapter') { tone(523.25, 0.12, 'sine', 0.05, 0); tone(659.25, 0.12, 'sine', 0.05, 0.09); tone(783.99, 0.18, 'sine', 0.055, 0.18); }
+        else if (kind === 'alert') { tone(196, 0.16, 'sawtooth', 0.04, 0); tone(164.8, 0.22, 'sawtooth', 0.04, 0.14); }
+      } catch { /* audio unavailable */ }
+    };
+    const toggle = () => {
+      const next = !enabled();
+      try { localStorage.setItem('omerta_sfx', next ? '1' : '0'); } catch {}
+      if (next) play('cash');
+      return next;
+    };
+    return { enabled, toggle, play };
+  })();
+
   (function wireTicker() {
     const el = $('#wire-line'), toggle = $('#wire-toggle'); if (!el || !toggle) return;
     const LINES = [
@@ -7198,6 +7234,11 @@
       'a heist crew cracked the fed train; one of them talked',
       'a pink slip changed hands on the strip — somebody walked home',
     ];
+    fetch('/v1/blotter?limit=5').then((r) => (r.ok ? r.json() : null)).then((data) => {
+      const live = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.dispatches) ? data.dispatches : []);
+      const fresh = live.map((it) => String(it.text || it.headline || it.line || '').trim()).filter(Boolean).slice(0, 5);
+      if (fresh.length) { LINES.splice(0, LINES.length, ...fresh); i = 0; el.textContent = LINES[0]; }
+    }).catch(() => {});
     let i = Math.floor((Date.now() / 1000)) % LINES.length;
     el.textContent = LINES[i];
     const advance = () => {
@@ -8510,6 +8551,7 @@
     const prev = Number(prevRaw);
     if (chIdx > prev) {
       localStorage.setItem(key, String(chIdx));
+      window.__omertaSound?.play?.('chapter');
       const openedIds = Object.entries(TAB_CHAPTER).filter(([, c]) => c > prev && c <= chIdx).map(([id]) => id);
       const openedNames = openedIds.map((id) => TABS[id] || id);
       const beat = me.book.chapter.beat || 'New doors just opened across the city.';
@@ -17807,6 +17849,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       revenge_window: () => `${d.from} punched ${d.gap || 'way'} levels down — you have ${minsTxt(d.windowSeconds ?? (d.windowMinutes != null ? Number(d.windowMinutes) * 60 : 1800))} of free revenge`,
       front_cooling: () => `Your ${d.kind || 'front'} goes cold in under 24h — pay upkeep to keep it running`,
       crew_idle_wages: () => `Your Kitchen crew (${d.crew || 1}) is draining wages with an empty stash`,
+      sunday_wire: () => `Sunday Wire — the city kept moving while you were away${d.fronts ? ` (${d.fronts} front${d.fronts === 1 ? '' : 's'} waiting)` : ''}`,
       attack: () => `${d.from} jumped you${d.stolen ? ` — took ${$c(d.stolen)}` : ''}${d.cb ? ` and ${d.cb} crates` : ''}`,
       attempt: () => (d.soldier ? `${d.from} came for your life — your guard soldier ${d.soldier} intercepted the shot${d.kia ? ' and fell in the line of duty' : ''}`
         : d.criticalWound ? `${d.from} shot you — CRITICAL WOUND (${d.dmg} dmg, ${minsTxt(d.hospSeconds || 1200)} in hospital)`
@@ -17851,6 +17894,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     'protege_attacked']);
   function showAllyBleedingBanner(d = {}) {
     if (!d?.victimId) return;
+    window.__omertaSound?.play?.('alert');
     const host = $('#screen-main') || document.body;
     let bar = $('#ally-bleed-banner');
     if (!bar) {
