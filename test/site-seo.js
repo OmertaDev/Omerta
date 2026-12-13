@@ -62,6 +62,13 @@ for (const preview of ['http://localhost:8787', 'https://preview.example.test', 
   assert.ok(enhancePage(input, { baseUrl: preview }).includes(`rel="canonical" href="${preview}/"`), 'preview origins are preserved');
 assert.equal((enhancePage(normalized, { baseUrl }).match(/id="omerta-page-identity"/g) || []).length, 1,
   'repeated metadata enhancement does not duplicate the page identity');
+assert.equal((enhancePage(normalized, { baseUrl }).match(/id="omerta-landing-faq"/g) || []).length, 1,
+  'repeated metadata enhancement emits one landing FAQPage JSON-LD block');
+const faq = JSON.parse(enhancePage(normalized, { baseUrl }).match(/id="omerta-landing-faq">([\s\S]*?)<\/script>/)[1]);
+assert.equal(faq['@type'], 'FAQPage');
+assert.ok(Array.isArray(faq.mainEntity) && faq.mainEntity.length >= 5);
+assert.equal(enhancePage(normalized, { baseUrl, path: '/wiki' }).includes('omerta-landing-faq'), false,
+  'non-landing routes omit the landing FAQPage schema');
 for (const path of ['/admin', '/consigliere']) assert.ok(enhancePage(input, { path }).includes('content="noindex, follow"'));
 assert.ok(enhancePage(input, { indexable: false }).includes('content="noindex, follow"'));
 

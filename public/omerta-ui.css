@@ -79,6 +79,73 @@
   --om-shadow-raised: 0 18px 48px -28px rgb(0 0 0 / 90%);
   --om-focus-ring: 0 0 0 2px var(--om-surface-canvas), 0 0 0 4px var(--om-action-primary-hover);
   --om-target-min: 44px;
+}
+
+/* Dual-skin harmony for secondary public entry pages (/play, /sale, /arena, /guides/getting-started, /blotter, /paper). */
+html[data-omerta-skin="retro"] .public-page {
+  --om-surface-canvas: #080d09;
+  --om-surface-sunken: #09100a;
+  --om-surface-panel: #131c14;
+  --om-surface-raised: #19241a;
+  --om-border-subtle: rgba(140, 124, 98, 0.34);
+  --om-border-strong: rgba(209, 246, 155, 0.36);
+  --om-text-primary: #f1ecdf;
+  --om-text-secondary: #c4ccb9;
+  --om-text-muted: #9ea994;
+  --om-action-primary: #d1f69b;
+  --om-action-primary-hover: #e3f9bc;
+}
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] .public-page {
+  --om-surface-canvas: #0b0f15;
+  --om-surface-sunken: #090d13;
+  --om-surface-panel: #151d28;
+  --om-surface-raised: #1c2634;
+  --om-border-subtle: rgba(138, 162, 194, 0.28);
+  --om-border-strong: rgba(182, 214, 248, 0.44);
+  --om-text-secondary: #cdd7e3;
+  --om-text-muted: #9eb0c6;
+  --om-action-primary: #8dc5f5;
+  --om-action-primary-hover: #b8dcff;
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] .public-page {
+  --om-surface-canvas: #100c08;
+  --om-surface-sunken: #0d0906;
+  --om-surface-panel: #1e1710;
+  --om-surface-raised: #261e15;
+  --om-border-subtle: rgba(214, 164, 98, 0.28);
+  --om-border-strong: rgba(245, 196, 118, 0.48);
+  --om-text-secondary: #d8c8b4;
+  --om-text-muted: #b59f84;
+  --om-action-primary: #f2bc68;
+  --om-action-primary-hover: #ffd999;
+}
+html[data-omerta-skin="retro"] .public-page .public-nav {
+  background: color-mix(in srgb, var(--om-surface-canvas) 92%, transparent);
+  border-bottom-color: var(--om-border-subtle);
+}
+html[data-omerta-skin="retro"] .public-page .public-nav__brand {
+  color: var(--om-action-primary-hover);
+}
+html[data-omerta-skin="retro"] .public-page .public-nav__links .public-nav__cta {
+  background: linear-gradient(180deg, #e3f9bc, #acd57c 65%, #8cb75d);
+  border-color: #d9efae;
+  color: #15210e;
+  font-weight: 700;
+}
+html[data-omerta-skin="retro"][data-retro-theme="winamp"] .public-page .public-nav__links .public-nav__cta {
+  background: linear-gradient(180deg, #d7f0ff, #8fc8f2 65%, #67a5d6);
+  border-color: #b8dcff;
+  color: #0b141f;
+}
+html[data-omerta-skin="retro"][data-retro-theme="amber"] .public-page .public-nav__links .public-nav__cta {
+  background: linear-gradient(180deg, #ffe6b3, #e6b35e 65%, #c98f3a);
+  border-color: #ffd999;
+  color: #1a1207;
+}
+
+:root {
+  --om-focus-ring: 0 0 0 2px var(--om-surface-canvas), 0 0 0 4px var(--om-action-primary-hover);
+  --om-target-min: 44px;
   --om-duration-fast: 120ms;
   --om-duration-base: 180ms;
   --om-ease-out: cubic-bezier(.2, .8, .2, 1);
