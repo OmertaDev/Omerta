@@ -424,7 +424,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('mentor offer sweep', () => sweepMentorOffers(pool));
     const pt = await safe('prime time settle', () => settlePrimeTime(pool));  // pay closed value-rally nights at final turnout
     if (pt?.paid > 0) console.log(`🌃 prime time: paid ${pt.paid} answerer(s) the turnout-scaled rally reward`);
-    await safe('web push sweep', () => sweepPush(pool));  // push URGENT undelivered notifications to away players (dormant unless VAPID configured)
+    await safe('web push', () => sweepPush(pool));  // push URGENT undelivered notifications to away players (dormant unless VAPID configured)
     await safe('daily cash reminders', () => sendDailyCashReminders(pool));
     await safe('payment receipt sweep', () => sweepPaymentReceipts(pool));
     await safe('email digest sweep', () => sweepDispatch(pool));  // THE DISPATCH — email lapsed opted-in players a "while you were gone" digest (dormant unless EMAIL_API_KEY configured)

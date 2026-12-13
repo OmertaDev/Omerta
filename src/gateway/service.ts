@@ -4,6 +4,15 @@ import crypto from 'node:crypto';
 import { GatewayError, canonical, fail, hash, identifier, validate, object } from './security.ts';
 import { actionTarget } from './actions.ts';
 
+function safeDecodePathname(rawUrl: string): string {
+  const pathname = String(rawUrl || '').split('?')[0];
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
 function resolveGatewayTarget(name: DomainValue, args: DomainValue): { url: string; body: DomainRow } {
   if (name === 'prepare_transaction' && args && typeof args === 'object') {
     const enc = encodeURIComponent;
@@ -127,7 +136,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       const row = await loadPreparation(accountId, preparationId);
       if (row.state === 'completed') return previewView(row, true);
       const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
-      const expectedBodyHash = hash('POST\n' + target.url + '\n' + JSON.stringify(target.body ?? null));
+      const expectedBodyHash = hash('POST\n' + safeDecodePathname(target.url) + '\n' + JSON.stringify(target.body ?? null));
       if (resolveReceipt) {
         const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: 'gateway-' + row.id, bodyHash: expectedBodyHash });
         if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {

@@ -14,6 +14,15 @@ import { postPower, rosterBoard, rosterEffects } from '../roster.ts';
 import { openWarBookPool, settleWarBookPool } from '../casino.ts';
 
 // ═══════════════════ GANGS (§5.5) ═══════════════════
+async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
+  if (!gangId) return null;
+  const row = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, characterId],
+  )).rows[0];
+  return row ? String(row.role) : null;
+}
+
 export async function createGang(ch: DomainValue, name: DomainValue, tag: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangId) throw new GameError('in_gang', 'You already have a family.');
   if (levelOf(Number(ch.respect)) < M3.GANG_FOUND_LEVEL) throw new GameError('level', `Level ${M3.GANG_FOUND_LEVEL} to found a family.`);
@@ -78,6 +87,9 @@ export async function setGangRecruiting(ch: CharacterRecord, openJoin: DomainVal
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss sets the family door policy.');
   if (typeof openJoin !== 'boolean') throw new GameError('bad_request', 'Pass openJoin as true or false.');
   await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const liveRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (liveRole !== 'boss' && liveRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss sets the family door policy.');
   await client.query('UPDATE gangs SET open_join=$2 WHERE id=$1', [h.owned.gangId, openJoin]);
   let probationJoin: boolean;
   if (typeof opts?.probationJoin === 'boolean') {
@@ -107,6 +119,9 @@ export async function inviteGangMember(ch: CharacterRecord, target: DomainValue,
   if (!row) throw new GameError('no_target', 'No living player goes by that name.');
   if (row.id === ch.id) throw new GameError('self', 'You are already in the family.');
   await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const liveRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (!liveRole || !['boss', 'underboss', 'capo'].includes(liveRole))
+    throw new GameError('rank', 'Only the boss, underboss or capo sends family invitations.');
   const existing = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [row.id])).rows[0];
   if (existing?.gang_id === h.owned.gangId) throw new GameError('in_gang', `${row.name} is already made in your family.`);
   let vouchedMember = false;
@@ -217,6 +232,10 @@ export async function leaveGang(ch: CharacterRecord, client: PoolClientLike, h: 
 export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss kicks members.');
   if (targetCharacterId === ch.id) throw new GameError('self', 'Use leave for that.');
+  await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss kicks members.');
   const m = (await client.query(`SELECT gm.role, c.name FROM gang_members gm
       JOIN characters c ON c.id = gm.character_id
      WHERE gm.gang_id=$1 AND gm.character_id=$2`, [h.owned.gangId, targetCharacterId])).rows[0];
@@ -228,14 +247,15 @@ export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainV
 
 export async function promoteMember(ch: CharacterRecord, targetCharacterId: DomainValue, role: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!['underboss', 'capo', 'soldier', 'associate'].includes(role)) throw new GameError('bad_role', 'Roles: underboss, capo, soldier, associate.');
-  if (h.owned.gangRole !== 'boss') {
-    const gRow = h.owned.gangId
-      ? (await client.query('SELECT npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
-      : null;
-    if (gRow?.npc_flag && targetCharacterId === ch.id && role === 'underboss' && levelOf(Number(ch.respect)) >= 10) {
+  const gRow = h.owned.gangId
+    ? (await client.query('SELECT npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
+    : null;
+  const callerRole = gRow ? await liveGangRole(client, h.owned.gangId, ch.id) : null;
+  if (callerRole !== 'boss') {
+    if (gRow?.npc_flag && callerRole && targetCharacterId === ch.id && role === 'underboss' && levelOf(Number(ch.respect)) >= 10) {
       const existing = (await client.query("SELECT character_id FROM gang_members WHERE gang_id=$1 AND role='underboss'", [h.owned.gangId])).rows[0];
       if (existing && existing.character_id !== ch.id) throw new GameError('underboss', 'A family has exactly one underboss.');
-      const was = h.owned.gangRole || 'soldier';
+      const was = callerRole;
       await client.query('UPDATE gang_members SET role=$3 WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id, 'underboss']);
       h.owned.gangRole = 'underboss';
       return { ok: true, op: 'promote', name: ch.name, role: 'underboss', was };
@@ -262,6 +282,9 @@ export async function assignPost(ch: CharacterRecord, targetCharacterId: DomainV
   if (!post) throw new GameError('bad_post', `Posts: ${ROSTER_POSTS.map((p: DomainValue) => p.id).join(', ')}.`);
   const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss hands out posts.');
   const m = (await client.query(
     `SELECT m.post, m.post_at, c.name, c.respect, c.alive FROM gang_members m JOIN characters c ON c.id = m.character_id
      WHERE m.gang_id=$1 AND m.character_id=$2`, [h.owned.gangId, targetCharacterId])).rows[0];
@@ -284,6 +307,11 @@ export async function vacatePost(ch: CharacterRecord, postId: DomainValue, clien
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss hands out posts.');
   const post = rosterPostOf(postId);
   if (!post) throw new GameError('bad_post', `Posts: ${ROSTER_POSTS.map((p: DomainValue) => p.id).join(', ')}.`);
+  const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss hands out posts.');
   const r = await client.query('UPDATE gang_members SET post=NULL WHERE gang_id=$1 AND post=$2', [h.owned.gangId, postId]);
   if (!r.rowCount) throw new GameError('empty', 'Nobody holds that post.');
   return { ok: true, post: postId, postName: post.name, vacated: true };
@@ -344,6 +372,9 @@ export async function distributeCashStipend(ch: CharacterRecord, recipient: Char
     throw new GameError('amount', `A family cash stipend runs ${usd(1000)} to ${usd(500000)}.`);
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss pays family stipends.');
   const mem = (await client.query(
     'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2',
     [h.owned.gangId, recipient.id],
@@ -377,6 +408,11 @@ export async function drawArmory(ch: CharacterRecord, rounds: DomainValue, clien
   if (qty < 5 || qty > 500) throw new GameError('amount', 'Draw between 5 and 500 rounds from the family armory.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (!callerRole) throw new GameError('no_gang', "You're not in a family.");
+  if (callerRole === 'associate') {
+    throw new GameError('probation', 'Probationary associates cannot draw from the family armory until made soldier (pay $25,000 tribute or earn promotion).');
+  }
   const bank = Math.floor(Number(g.ammo_bank || 0));
   if (bank < qty) throw new GameError('ammo_bank', `The family armory holds ${bank} rounds — short of ${qty}.`);
   const nextBank = bank - qty;
@@ -478,7 +514,10 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
-  if (!them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss declares war.');
   if (us?.npc_flag || them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
   if (warActive(us) || warActive(them)) throw new GameError('at_war', 'One of you is already at war.');
   const coalition = await coalitionDiscountActive(client, us.id, them.id);
@@ -530,6 +569,9 @@ export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolC
   const them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!us || !them || !warActive(us) || us.war_with !== them.id)
     throw new GameError('not_at_war', 'Your family is not currently at war.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss negotiates a war truce.');
   const wid = warPairId(id1, id2);
   await client.query(
     `INSERT INTO family_war_ops (war_id, mode, pts_a, pts_b, updated_at)
@@ -592,6 +634,10 @@ export async function setWatch(ch: CharacterRecord, districtId: DomainValue, hou
   const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!d) throw new GameError('bad_district', 'No such district.');
   if (d.holder_gang !== h.owned.gangId) throw new GameError('not_held', "You don't hold that district.");
+  await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (!callerRole || !['boss', 'underboss', 'capo'].includes(callerRole))
+    throw new GameError('rank', 'Only the boss, underboss or capo sets the watch.');
   if (contestLive(d)) throw new GameError('contested', 'Not with a contest running on it — the watch is what you committed to.');
   await client.query('UPDATE districts SET watch_hour=$2 WHERE id=$1', [districtId, hr]);
   return { ok: true, district: districtId, watchHour: hr, windowH: watchWindowH(),
@@ -605,6 +651,8 @@ export async function chooseCharter(ch: CharacterRecord, charterId: DomainValue,
   if (!pick) throw new GameError('bad_charter', 'No such charter.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('gang', 'No family to charter.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss') throw new GameError('rank', 'Only the boss says what the family is.');
   if (g.charter === pick.id) throw new GameError('already', `The family already runs as ${pick.name}.`);
   const first = !g.charter;
   let cost = 0;
@@ -708,6 +756,10 @@ export async function seizeDistrict(ch: CharacterRecord, districtId: DomainValue
     throw new GameError('contested', 'A contest is already running on that district — stake a claim.');
   const { occupied, base, premium, cost } = await turfQuote(client, ch, d, h.owned.gangId);
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss seizes turf.');
   if (Number(g.treasury) < cost)
     throw new GameError('treasury', occupied
       ? `Liberating that district from ${worldNpcOf(d.npc_holder)?.name || 'the occupiers'} takes ${usd(cost)} from the treasury (beat the outfit down to cheapen it).`
@@ -759,6 +811,10 @@ export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, a
   if (total <= prior) throw new GameError('raise', `You already have ${usd(Math.floor(prior))} on that district. A stake only goes up.`);
   const delta = total - prior;
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss stakes a claim.');
   if (Number(g.treasury) < delta) throw new GameError('treasury', `Raising that stake takes ${usd(delta)} more from the treasury.`);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, delta]);
   if (prior) await client.query('UPDATE district_bids SET amount=$3, at=$4 WHERE district_id=$1 AND gang_id=$2', [districtId, gangId, total, now()]);
@@ -826,6 +882,9 @@ export async function contributeCoalitionTurf(
   const allyGang = gangRows.find((g: DomainValue) => g.id === allyGangId);
   const leadGang = gangRows.find((g: DomainValue) => g.id === leadGangId);
   if (!allyGang || !leadGang) throw new GameError('no_gang', 'Coalition family no longer exists.');
+  const callerRole = await liveGangRole(client, allyGangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
   if (Number(allyGang.treasury) < amount) {
     throw new GameError('treasury', `Your family treasury holds ${usd(Math.floor(Number(allyGang.treasury)))} — short of ${usd(amount)}.`);
   }
@@ -1089,6 +1148,9 @@ export async function issueWarBond(ch: CharacterRecord, body: DomainValue, clien
   }
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss issues family war bonds.');
   const liveCount = Number((await client.query(
     "SELECT COUNT(*) n FROM gang_war_bonds WHERE gang_id=$1 AND status IN ('open', 'active')",
     [h.owned.gangId],
@@ -1176,6 +1238,9 @@ export async function repayWarBond(
   const targetId = String(typeof bondId === 'object' && bondId !== null ? (bondId.bondId ?? bondId.id ?? '') : (bondId ?? '')).trim();
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss repays family war bonds.');
   const bond = (await client.query('SELECT * FROM gang_war_bonds WHERE id=$1 FOR UPDATE', [targetId])).rows[0];
   if (!bond || bond.gang_id !== h.owned.gangId) throw new GameError('no_bond', 'No such war bond on your family books.');
   if (bond.status !== 'active') throw new GameError('not_active', 'Only an active funded war bond can be repaid.');

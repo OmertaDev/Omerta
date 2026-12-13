@@ -536,12 +536,18 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
             if (!unblockedState && Number.isFinite(sentAgeMs) && sentAgeMs >= config.leaseMs
               && typeof clients.publicClient?.getTransaction === 'function') {
               try {
-                const mempoolTx = await clients.publicClient.getTransaction({ hash: open.tx_hash }).catch(() => null);
+                const mempoolTx = await clients.publicClient.getTransaction({ hash: open.tx_hash });
                 if (!mempoolTx) {
                   unblockedState = 'failed';
                   unblockedReason = 'submitted update transaction was evicted from the mempool before confirmation';
                 }
-              } catch { /* keep pending if RPC failed */ }
+              } catch (err: DomainValue) {
+                if (err?.name === 'TransactionNotFoundError') {
+                  unblockedState = 'failed';
+                  unblockedReason = 'submitted update transaction was evicted from the mempool before confirmation';
+                }
+                /* otherwise keep pending if RPC failed */
+              }
             }
             if (unblockedState) {
               await markJournal(pool, open, { status: unblockedState, last_error: unblockedReason });

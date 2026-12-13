@@ -37,13 +37,18 @@ async function harborToll(client: PoolClientLike, h: ActionContext, ch: Characte
       }
     }
   }
-  const toll = Math.min(Math.floor(sale * tollBps / 10000 * tollMult), Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
+  const rawToll = Math.max(0, Math.floor(sale * tollBps / 10000 * tollMult));
+  const fromPocket = Math.min(rawToll, Math.max(0, Math.floor(Number(ch.cash))));
+  const fromBank = Math.min(rawToll - fromPocket, Math.max(0, Math.floor(Number(ch.bank))));
+  const toll = fromPocket + fromBank;
   if (toll <= 0) return 0;
   const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [holder, toll]);
   if (!upd.rowCount) return 0;   // holder dissolved between the read and the credit — no charge, no orphan
-  const fromPocket = Math.min(toll, Math.max(0, Math.floor(Number(ch.cash))));
   ch.cash = Number(ch.cash) - fromPocket;
-  ch.bank = Number(ch.bank) - (toll - fromPocket);
+  ch.bank = Number(ch.bank) - fromBank;
+  if (ch.bank_intransit != null) {
+    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Math.max(0, Number(ch.bank)));
+  }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -toll, reason: 'port:toll' });
   return toll;
 }
@@ -307,10 +312,15 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     const escortSpent = boat.run_escort ? PORT.ESCORT_COST : 0;
     return { ok: true, interdicted: false, landed: sale, cost: Number(boat.run_cost), escortCost: escortSpent, net: sale - Number(boat.run_cost) - escortSpent - toll, toll, route: route.id, routeName: route.name };
   }
-  const fine = Math.min(Math.floor(Number(boat.run_cost) * PORT.FINE_RATE), Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
-  const fromPocket = Math.min(fine, Math.max(0, Math.floor(Number(ch.cash))));
+  const rawFine = Math.max(0, Math.floor(Number(boat.run_cost) * PORT.FINE_RATE));
+  const fromPocket = Math.min(rawFine, Math.max(0, Math.floor(Number(ch.cash))));
+  const fromBank = Math.min(rawFine - fromPocket, Math.max(0, Math.floor(Number(ch.bank))));
+  const fine = fromPocket + fromBank;
   ch.cash = Number(ch.cash) - fromPocket;
-  ch.bank = Number(ch.bank) - (fine - fromPocket);
+  ch.bank = Number(ch.bank) - fromBank;
+  if (ch.bank_intransit != null) {
+    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Math.max(0, Number(ch.bank)));
+  }
   if (fine > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fine, reason: 'port:fine' });
   ch.heat = Math.min(100, Number(ch.heat || 0) + PORT.BUST_HEAT);
   ch.heat_exposure = Number(ch.heat_exposure || 0) + PORT.STEP5.BUST_EXPOSURE;
@@ -433,7 +443,14 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
     }
   }
   let fee = 0;
-  const minHold = Math.max(0, Math.floor(Number(opts?.minHold ?? opts?.min_hold ?? 0) || 0));
+  const rawMinHold = opts?.minHold ?? opts?.min_hold;
+  let minHold = 0;
+  if (open && rawMinHold != null && rawMinHold !== '') {
+    minHold = Math.floor(Number(rawMinHold));
+    if (!Number.isSafeInteger(minHold) || minHold < 0 || minHold > 2147483647) {
+      throw new GameError('amount', 'Minimum cargo hold must be a non-negative integer within range.');
+    }
+  }
   const routeFilter = opts?.route ? String(opts.route).trim() : null;
   if (open && routeFilter && !portRouteOf(routeFilter)) {
     throw new GameError('bad_route', 'No such smuggling route filter.');
@@ -558,7 +575,7 @@ const valueBand = (v: DomainValue) => v >= 1000000 ? 'a fortune' : v >= 300000 ?
 
 export async function portBoard(ch: CharacterRecord, client: Queryable, h: DomainValue) {
   const now = Date.now();
-  const rows = (await client.query('SELECT * FROM boats WHERE character_id=$1 ORDER BY created_at', [ch.id])).rows;
+  const rows = (await client.query('SELECT * FROM boats WHERE character_id=$1 AND NOT minted_onchain ORDER BY created_at', [ch.id])).rows;
   const patrolMod = cityHourOf(now).patrol ? 15 : -10;
   const smuggled = Number((await client.query('SELECT smuggled FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.smuggled || 0);
   const rep = smuggleRepPerks(smugglerTierOf(smuggled));

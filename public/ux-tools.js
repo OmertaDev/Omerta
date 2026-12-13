@@ -113,7 +113,7 @@
       else if (button.dataset.toolsGo) { dialog.close(); navigate('fieldwork'); setTimeout(() => document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: button.dataset.toolsGo } })), 0); }
       else if (button.dataset.toolsUndo) { if (workspace?.undo?.(button.dataset.toolsUndo)) { data = storage() || {}; paint(); renderTray(); } }
       else if (button.dataset.toolsBookmarkDelete) { data.bookmarks = list(data.bookmarks).filter(mark => mark.id !== button.dataset.toolsBookmarkDelete); save('Remove passage bookmark'); paint(); }
-      else if (button.dataset.toolsBookmarkOpen) { pendingBookmark = list(data.bookmarks).find(mark => mark.id === button.dataset.toolsBookmarkOpen && mark.characterId === character); if (!pendingBookmark) return; dialog.close(); navigate('fieldwork'); document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: 'mysteries', graphId: pendingBookmark.graphId } })); }
+      else if (button.dataset.toolsBookmarkOpen) { pendingBookmark = list(data.bookmarks).find(mark => mark.id === button.dataset.toolsBookmarkOpen && mark.characterId === character); if (!pendingBookmark) return; dialog.close(); navigate('fieldwork'); const graphId = pendingBookmark.graphId; setTimeout(() => document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: 'mysteries', graphId } })), 0); }
     }
     function onChange(event) {
       const input = event.target;
@@ -131,7 +131,7 @@
     }
     function passages(node) {
       const dialogue = typeof node.dialogue === 'string' ? [node.dialogue] : list(node.dialogue).map(line => typeof line === 'string' ? line : line.text);
-      return [...dialogue, node.description, node.prompt].filter(text => typeof text === 'string' && text.trim());
+      return [...dialogue, node.text, node.description, node.prompt].filter(text => typeof text === 'string' && text.trim());
     }
     function bookmarkControls(detail) {
       if (!scope() || !detail?.root) return;
@@ -148,7 +148,7 @@
         const mark = pendingBookmark; pendingBookmark = null;
         const node = nodes.find(node => node.id === mark.nodeId), texts = node ? passages(node) : [];
         if (texts[mark.index] !== mark.text) { notify('That exact passage is unavailable or has changed. Your bookmark remains saved.'); return; }
-        const card = [...detail.root.querySelectorAll('[data-fieldwork-node]')].find(el => el.dataset.fieldworkNode === mark.nodeId); if (!card) return;
+        const card = [...detail.root.querySelectorAll('[data-fieldwork-node],[data-story-document],[data-story-transcript]')].find(el => el.dataset.fieldworkNode === mark.nodeId || el.dataset.storyDocument === mark.nodeId || el.dataset.storyTranscript === mark.nodeId); if (!card) return;
         const target = [...card.querySelectorAll('p')].find(el => el.textContent === mark.text) || card; target.tabIndex = -1; target.scrollIntoView({ block: 'center', behavior: 'instant' }); target.focus({ preventScroll: true }); target.classList.add('ux-tools-bookmarked'); setTimeout(() => target.classList.remove('ux-tools-bookmarked'), 2200); notify(`Returned to ${mark.title}, passage ${mark.index + 1}.`);
       }
     }

@@ -212,7 +212,7 @@ ${sessionScript()}
   pathTrack({event:'start',source:source}).catch(function(){});
   function node(tag,className,text){var element=document.createElement(tag);if(className)element.className=className;if(text)element.textContent=text;return element}
   function render(moveFocus){
-    var question=questions[index];host.replaceChildren();label.textContent='Decision '+(index+1)+' of '+questions.length;fill.style.setProperty('--quiz-progress',(index+1)/questions.length);back.hidden=index===0||busy;
+    var question=questions[index];host.replaceChildren();label.textContent='Decision '+(index+1)+' of '+questions.length;fill.style.setProperty('--quiz-progress',(index+1)/questions.length);back.hidden=index===0||busy;back.disabled=busy;
     var eyebrow=node('p','quiz-eyebrow',question.eyebrow),heading=node('h2','quiz-prompt',question.prompt);heading.id='quiz-question';heading.tabIndex=-1;host.append(eyebrow,heading);
     var choices=node('div','quiz-options');choices.setAttribute('role','group');choices.setAttribute('aria-labelledby',heading.id);
     question.options.forEach(function(option){var button=node('button','quiz-option',option.label);button.type='button';button.dataset.option=option.id;button.setAttribute('aria-pressed',String(answers[question.id]===option.id));button.addEventListener('click',function(){choose(question,option,button)});choices.append(button)});host.append(choices);if(moveFocus)heading.focus();
@@ -357,7 +357,7 @@ ${sessionScript()}
   })});
   var share=document.querySelector('[data-share-result]');share.addEventListener('click',function(){
     var payload={title:document.title,text:data.shareLine,url:data.canonical};var done;
-    if(navigator.share)done=navigator.share(payload);else done=navigator.clipboard.writeText(data.shareLine+' '+data.canonical).then(function(){share.textContent='Result link copied'});
+    if(navigator.share)done=navigator.share(payload);else if(navigator.clipboard&&navigator.clipboard.writeText)done=navigator.clipboard.writeText(data.shareLine+' '+data.canonical).then(function(){share.textContent='Result link copied'});else return;
     Promise.resolve(done).then(function(){return pathTrack({event:'share',path:data.id,channel:navigator.share?'native':'clipboard',source:'result'})}).catch(function(){});
   });
 })();

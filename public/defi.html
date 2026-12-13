@@ -942,7 +942,7 @@
 
   function renderWalletOptions() {
     const options = providerOptions();
-    const focusedName = document.activeElement.closest?.('#wallet-options .wallet-option')?.dataset.walletName;
+    const focusedName = document.activeElement?.closest?.('#wallet-options .wallet-option')?.dataset.walletName;
     $('wallet-options').innerHTML = '';
     if (!options.length) $('wallet-options').innerHTML = '<p class="wallet-dialog-feedback">No wallet detected. Open your wallet browser, or get a wallet below.</p>';
     options.forEach((option) => {

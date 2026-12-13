@@ -15,13 +15,14 @@ function integer(label: DomainValue, value: DomainValue, { min = 0, max = Number
 }
 
 function uint(label: DomainValue, value: DomainValue) {
-  try {
-    const parsed = BigInt(value);
-    if (parsed < 0n) throw new Error();
-    return parsed;
-  } catch {
-    throw new Error(`${label} must be an unsigned integer`);
+  if (typeof value === 'bigint') {
+    if (value >= 0n) return value;
+  } else if (typeof value === 'number') {
+    if (Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  } else if (typeof value === 'string' && /^(?:0|[1-9][0-9]*)$/.test(value)) {
+    return BigInt(value);
   }
+  throw new Error(`${label} must be an unsigned integer`);
 }
 
 function isoTimestamp(label: DomainValue, value: DomainValue) {

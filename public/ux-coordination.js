@@ -184,10 +184,11 @@
       root.querySelectorAll('[data-coord-compose]').forEach((b) => { b.onclick = () => {
         focusPlanning(root, `form[data-coord-form="${b.dataset.coordCompose}"] input,form[data-coord-form="${b.dataset.coordCompose}"] select`);
       }; });
-      root.querySelector('[data-coord-review-debrief]')?.addEventListener('click', () => {
+      const reviewDebrief = root.querySelector('[data-coord-review-debrief]');
+      if (reviewDebrief) reviewDebrief.onclick = () => {
         const filed = '.ux-coord-note[data-coord-note-kind="debrief"] h4';
         focusPlanning(root, root.querySelector(filed) ? filed : '[data-coord-debrief]');
-      });
+      };
       root.querySelectorAll('[data-coord-retry]').forEach((b) => { b.onclick = () => { loadedAt = 0; render(); }; });
       root.querySelectorAll('[data-coord-form]').forEach((f) => { f.onsubmit = (event) => {
         event.preventDefault(); const values = Object.fromEntries(new FormData(f)), type = f.dataset.coordForm;
@@ -215,14 +216,18 @@
       for (const type of ['close', 'remove']) root.querySelectorAll(`[data-coord-${type}]`).forEach((b) => { b.onclick = () => submit({ type, noteId: b.dataset[type === 'close' ? 'coordClose' : 'coordRemove'] }, b); });
       root.querySelectorAll('[data-coord-share]').forEach((b) => { b.onclick = async () => {
         if (busy) return; busy = true; b.disabled = true;
+        const requested = context();
         try {
           const r = await action('POST', '/v1/crew/chat', { text: b.dataset.coordShare }, { label: 'Send crew planning message' });
-          if (r?.code >= 200 && r.code < 300) { b.textContent = 'Sent to the Crew Room'; notify('Your previewed message is in the Crew Room.'); }
+          if (!current(requested)) return;
+          if (r?.code >= 200 && r.code < 300) { if (b.isConnected) b.textContent = 'Sent to the Crew Room'; notify('Your previewed message is in the Crew Room.'); }
           else if (b.isConnected) b.disabled = false;
         } catch {
-          notify('Could not send the crew planning message.', true);
-          if (b.isConnected) b.disabled = false;
-        } finally { busy = false; }
+          if (current(requested)) {
+            notify('Could not send the crew planning message.', true);
+            if (b.isConnected) b.disabled = false;
+          }
+        } finally { if (current(requested)) busy = false; }
       }; });
     }
     async function render() {

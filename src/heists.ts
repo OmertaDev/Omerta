@@ -267,7 +267,19 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
   if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader manages crew stand-ins.');
   if (stale(row)) throw new GameError('stale', 'That plan went cold.');
   const job = heistJobOf(row.job);
-  if (body?.autoGoWhenReady !== undefined) {
+  const hasAutoGo = body?.autoGoWhenReady !== undefined;
+  const hasOpenToAgents = body?.openToAgents !== undefined;
+  const wantsHire = body?.role !== undefined || (!hasAutoGo && !hasOpenToAgents);
+  const settingsResult: DomainRow = {};
+  if (hasOpenToAgents) {
+    const openNext = Boolean(body.openToAgents);
+    if (openNext && job.rateBps) {
+      throw new GameError('inside_human_only', 'Inside jobs target a player front and stay restricted to human crews.');
+    }
+    await client.query('UPDATE crew_heists SET open_to_agents=$2 WHERE id=$1', [heistId, openNext]);
+    settingsResult.openToAgents = openNext;
+  }
+  if (hasAutoGo) {
     const autoNext = Boolean(body.autoGoWhenReady);
     await client.query(
       `INSERT INTO heist_automation (heist_id, auto_go, ready_since)
@@ -275,30 +287,18 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
        ON CONFLICT (heist_id) DO UPDATE SET auto_go = $2`,
       [heistId, autoNext],
     );
-    const sync = await syncHeistReadyClock(client, heistId, job);
-    return {
-      ok: true,
-      op: 'heist_standin',
-      id: heistId,
-      job: job.id,
-      name: job.name,
-      autoGoWhenReady: autoNext,
-      ...(sync.allReady && autoNext ? { autoGoPending: true } : {}),
-    };
+    settingsResult.autoGoWhenReady = autoNext;
   }
-  if (body?.openToAgents !== undefined) {
-    const openNext = Boolean(body.openToAgents);
-    if (openNext && job.rateBps) {
-      throw new GameError('inside_human_only', 'Inside jobs target a player front and stay restricted to human crews.');
-    }
-    await client.query('UPDATE crew_heists SET open_to_agents=$2 WHERE id=$1', [heistId, openNext]);
+  if (!wantsHire) {
+    const sync = hasAutoGo ? await syncHeistReadyClock(client, heistId, job) : null;
     return {
       ok: true,
       op: 'heist_standin',
       id: heistId,
       job: job.id,
       name: job.name,
-      openToAgents: openNext,
+      ...settingsResult,
+      ...(sync?.allReady && settingsResult.autoGoWhenReady ? { autoGoPending: true } : {}),
     };
   }
   const members = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
@@ -325,6 +325,7 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
     id: heistId,
     job: job.id,
     name: job.name,
+    ...settingsResult,
     role,
     standinHired: true,
     fee,
@@ -404,8 +405,9 @@ export async function kickHeistMember(ch: CharacterRecord, heistId: DomainValue,
 }
 
 export async function ratHeist(ch: CharacterRecord, heistId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning'", [heistId])).rows[0];
+  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
   if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
   const upd = await client.query('UPDATE crew_heist_members SET ratted=true WHERE heist_id=$1 AND character_id=$2', [heistId, ch.id]);
   if (!upd.rowCount) throw new GameError('not_crew', "You're not on that job.");
   await h.track(client, ch.account_id, 'heist_rat', { job: row.job });
@@ -771,7 +773,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
   }
   const meRow = (await pool.query(
     `SELECT c.heist_loot, c.respect, c.muscle, c.cunning, c.speed, c.jail_until, c.hosp_until, c.safe_until, c.heist_at, c.crew_heist_at, c.solo_heist_at,
-            ap.heists_pulled
+            ap.heists_pulled, ap.agent_flag
        FROM characters c JOIN account_persistent ap ON ap.account_id=c.account_id WHERE c.id=$1`, [characterId])).rows[0] || {};
   const pulled = Number(meRow.heists_pulled || 0);
   const actorOpen = !mine && !jailed(meRow) && !hospitalized(meRow) && !safeHoused(meRow) && !cooling(meRow);
@@ -787,7 +789,8 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
         recommendedRole: recommendHeistRole(rolesOpen, HEIST_ROLES, meRow),
         canJoin: actorOpen && actorLevel >= j.lvl && (!j.minPulled || pulled >= j.minPulled)
           && taken.length < j.crew && rolesOpen.length > 0
-          && (!r.target_business || r.target_character !== characterId) };
+          && (!r.target_business || r.target_character !== characterId)
+          && (!meRow.agent_flag || (!!r.open_to_agents && !r.target_business && !j.rateBps)) };
     });
   return { jobs: HEIST_JOBS.map((j: DomainValue) => ({ id: j.id, name: j.name, crew: j.crew, lvl: j.lvl, stake: j.stake,
     base: j.base, takePerLvl: j.takePerLvl || null, rateBps: j.rateBps || null, roles: j.roles, jailS: j.jailS, minPulled: j.minPulled || 0,
@@ -801,14 +804,14 @@ export async function heistExactAvailability(pool: DomainValue, ch: CharacterRec
   const none = { canJoin: false, policyJoinOnly: false };
   if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || cooling(ch)) return none;
   const rows = (await pool.query(
-    `SELECT ch.job, ch.created_at, ch.async_window, COUNT(m.character_id) AS crew
+    `SELECT ch.job, ch.created_at, ch.async_window, ch.open_to_agents, ch.target_business, COUNT(m.character_id) AS crew
        FROM crew_heists ch
        LEFT JOIN crew_heist_members m ON m.heist_id=ch.id
        LEFT JOIN businesses b ON b.id=ch.target_business
       WHERE ch.status='planning' AND ch.created_at >= $2
         AND ch.id NOT IN (SELECT mine.heist_id FROM crew_heist_members mine WHERE mine.character_id=$1)
         AND (b.character_id IS NULL OR b.character_id <> $1)
-      GROUP BY ch.id, ch.job, ch.created_at, ch.async_window`,
+      GROUP BY ch.id, ch.job, ch.created_at, ch.async_window, ch.open_to_agents, ch.target_business`,
     [ch.id, new Date(Date.now() - Math.max(HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS))])).rows;
   const level = levelOf(Number(ch.respect || 0));
   const eligible = rows.filter((row: DomainValue) => {
@@ -817,8 +820,9 @@ export async function heistExactAvailability(pool: DomainValue, ch: CharacterRec
     return job && level >= job.lvl && (!job.minPulled || Number(pulled) >= job.minPulled)
       && Number(row.crew) < job.crew;
   });
-  const canJoin = eligible.some((row: DomainValue) => !agent || !heistJobOf(row.job).rateBps);
-  const policyJoinOnly = agent && !canJoin && eligible.some((row: DomainValue) => heistJobOf(row.job).rateBps);
+  const agentBlocked = (row: DomainValue) => Boolean(heistJobOf(row.job).rateBps || row.target_business || !row.open_to_agents);
+  const canJoin = eligible.some((row: DomainValue) => !agent || !agentBlocked(row));
+  const policyJoinOnly = agent && !canJoin && eligible.some((row: DomainValue) => agentBlocked(row));
   return { canJoin, policyJoinOnly };
 }
 
@@ -832,13 +836,14 @@ export function heistAvailability(ch: CharacterRecord, board: DomainValue = {}, 
     && !(Number(job.minPulled || 0) > Number(board.you?.pulled || 0)) && !job.locked;
   const canPlan = jobs.some((job: DomainValue) => eligible(job) && !job.rateBps && Number(ch.cash || 0) >= Number(job.stake || 0));
   const byId = new Map(jobs.map((job: DomainValue) => [job.id, job]));
-  const joinable = (board.open || []).filter((plan: DomainValue) => plan.canJoin !== false
-    && eligible(byId.get(plan.job) || plan)
+  const openEligible = (board.open || []).filter((plan: DomainValue) => eligible(byId.get(plan.job) || plan)
     && Number(plan.crewNeeded || 0) > 0 && (plan.rolesOpen || []).length > 0);
+  const joinable = openEligible.filter((plan: DomainValue) => plan.canJoin !== false);
+  const planAgentBlocked = (plan: DomainValue) => Boolean((byId.get(plan.job) || plan).rateBps || plan.openToAgents === false);
   const canJoin = exact && Object.hasOwn(exact, 'canJoin') ? !!exact.canJoin
-    : joinable.some((plan: DomainValue) => !agent || !(byId.get(plan.job) || plan).rateBps);
+    : joinable.some((plan: DomainValue) => !agent || !planAgentBlocked(plan));
   const policyBlocked = agent && !canPlan && (exact && Object.hasOwn(exact, 'policyJoinOnly')
-    ? !!exact.policyJoinOnly : joinable.some((plan: DomainValue) => (byId.get(plan.job) || plan).rateBps));
+    ? !!exact.policyJoinOnly : openEligible.some((plan: DomainValue) => planAgentBlocked(plan)));
   const ready = canPlan || canJoin;
   return { ready, blocker: ready ? null : policyBlocked ? 'policy' : 'resource', canLeave: false, canPlan, canJoin };
 }

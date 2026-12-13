@@ -354,8 +354,8 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
     }
   } else if (action === 'raise' || action === 'bet') {
     const liveSeats = inHand(seats);
-    const activeBettingSeats = liveSeats.filter((s: DomainValue) => Number(s.stack) > 0 || Number(s.bet_street) > 0);
-    const capPool = activeBettingSeats.length >= 2 ? activeBettingSeats : liveSeats;
+    const withChips = liveSeats.filter((s: DomainValue) => Number(s.stack) > 0);
+    const capPool = withChips.length >= 2 ? withChips : liveSeats;
     const cap = Math.min(...capPool.map((s: DomainValue) => Number(s.bet_street) + Number(s.stack)));
     let target = Math.floor(Number(body?.amount) || 0);
     target = Math.min(target, cap);

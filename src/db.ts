@@ -591,8 +591,8 @@ export async function createPglitePool(): Promise<DbPool> {
     if (txOwner === caller) {
       txOwner = null;
       oobWrites = [];
-      const next = txWaiters.shift();
-      if (next) next();
+      const waiters = txWaiters.splice(0, txWaiters.length);
+      for (const next of waiters) next();
     }
   }
 

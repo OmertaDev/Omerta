@@ -2036,8 +2036,10 @@ async function seedLists() {
   // directly rather than driven through the withdrawal, which needs a minted account, a linked
   // wallet and a configured signing chain — none of which this fixture has and none of which the
   // mirror is checking. What has to be non-empty is the LIST.
-  await trySeed('an on-chain trophy', () => q(
-    "UPDATE boats SET minted_onchain=true WHERE character_id=$1", [charId]));
+  await trySeed('an on-chain trophy', async () => {
+    await q("UPDATE boats SET minted_onchain=true WHERE character_id=$1", [charId]);
+    await si('POST', '/v1/port/boat/dinghy', token, {});
+  });
   await trySeed('estate staff', async () => {
     const cat = (await si('GET', '/v1/estate', token)).body?.household?.catalog || [];
     const s = cat.find((x) => !x.locked);

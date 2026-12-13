@@ -1,7 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, activeGearOf, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { bumpHonor } from '../honor.ts';
 import { recordRival, revengeOwed, revengeWindowOpen } from '../rivals.ts';
@@ -18,6 +19,12 @@ import { hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielde
 import { activeGuardSoldier } from '../soldiers.ts';
 import { checkpointCasinoRakeback } from '../casinorakeback.ts';
 import { marriedPartnerAccount } from '../dynasty.ts';
+
+const resolvingBleed = new AsyncLocalStorage<Set<string>>();
+
+function equippedGearOf(owned: DomainValue, ch: CharacterRecord) {
+  return Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], ch?.gear_loadout, 3);
+}
 
 function buildJumpBreakdown(atk: number, def: number, modifiers: string[]) {
   const atkScore = Math.round(atk * 100) / 100;
@@ -179,8 +186,10 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   const war = warActive(myGang) && myGang.war_with === h.victimOwned.gangId;
 
   const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
-  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const myGear = equippedGearOf(h.owned, ch);
+  const victimGear = equippedGearOf(h.victimOwned, victim);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
+  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, victimGear);
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const atkTac = await tacticalModifiersOf(client, ch.id);
   const vicTac = await tacticalModifiersOf(client, victim.id);
@@ -645,7 +654,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     }
     // ── THE KILL ──
     const killResult = await executeKill(ch, victim, client, h, killCtx);
-    return { ok: true, kill: true, ...killResult };
+    return { ...killResult, ok: true, kill: true };
   }
   // ── CRITICAL WOUND / KNEECAPPED BAND ([0.65 * btk, btk) or soldier shield save) ──
   if (effective >= Math.ceil(btk * 0.65) || soldierIntercept) {
@@ -937,8 +946,9 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
   ch.heat = Math.min(100, Number(ch.heat || 0) + T.HEAT);
   ch.gta_at = new Date(); // the attempt burns the window win or lose, exactly like a street boost
   const val = carVal(car.model_id, car.trim_id);
-  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
-  const spd = effStat(ch.speed, 'speed', h.owned.assets, h.owned.gear);
+  const myGear = equippedGearOf(h.owned, ch);
+  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, myGear);
+  const spd = effStat(ch.speed, 'speed', h.owned.assets, myGear);
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const p = Number(process.env.CAR_THEFT_P
     ?? Math.min(T.MAX_P, Math.max(T.MIN_P, (T.BASE_P + (cun + spd / 2) / T.STAT_SCALE - Math.sqrt(Math.max(0, val)) / T.ALARM_DIV)
@@ -977,8 +987,10 @@ function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, h: Acti
 }
 
 function stealthContest(ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, revenge = false) {
-  const eff = (st: DomainValue) => effStat(ch[st], st, h.owned.assets, h.owned.gear);
-  const vEff = (st: DomainValue) => effStat(victim[st], st, h.victimOwned.assets, h.victimOwned.gear);
+  const myGear = equippedGearOf(h.owned, ch);
+  const victimGear = equippedGearOf(h.victimOwned, victim);
+  const eff = (st: DomainValue) => effStat(ch[st], st, h.owned.assets, myGear);
+  const vEff = (st: DomainValue) => effStat(victim[st], st, h.victimOwned.assets, victimGear);
   return { atk: (eff('cunning') + eff('speed') * 0.5 + Math.random() * 25) * (revenge ? RIVALS.REVENGE_ATK_MULT : 1),
            def: vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25 };
 }
@@ -1045,8 +1057,9 @@ export async function stealBoat(ch: CharacterRecord, victim: CharacterRecord, cl
   ch.heat = Math.min(100, Number(ch.heat || 0) + BT.HEAT);
   ch.gta_at = new Date(); // the attempt burns the GTA window win or lose — the stealCar rule
   const spec = boatOf(boat.kind);
-  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
-  const spd = effStat(ch.speed, 'speed', h.owned.assets, h.owned.gear);
+  const myGear = equippedGearOf(h.owned, ch);
+  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, myGear);
+  const spd = effStat(ch.speed, 'speed', h.owned.assets, myGear);
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const p = Number(process.env.CAR_THEFT_P
     ?? Math.min(C.MAX_P, Math.max(C.MIN_P, (C.BASE_P + (cun + spd / 2) / C.STAT_SCALE - Math.sqrt(Math.max(0, spec?.cost || 0)) / C.ALARM_DIV)
@@ -1324,72 +1337,87 @@ export async function rescue(ch: CharacterRecord, victim: CharacterRecord, clien
 }
 
 export async function resolveBleedOut(pool: DbPool, victimId: string) {
-  const row = (await pool.query(
-    "SELECT * FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at <= now()",
-    [victimId],
-  )).rows[0];
-  if (!row) return { resolved: false };
-  const killerAlive = (await pool.query(
-    'SELECT id FROM characters WHERE id=$1 AND alive', [row.killer_id],
-  )).rows[0];
-
-  if (killerAlive) {
-    let resolved = false;
-    try {
-      await withTwoCharacters(pool, row.killer_account, row.victim_id, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-        const claimed = (await client.query(
-          "UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding' AND expires_at <= now() RETURNING *",
-          [victim.id],
-        )).rows[0];
-        if (!claimed) return { ok: true, resolved: false };
-        resolved = true;
-        let ctx: DomainValue = {};
-        try { ctx = JSON.parse(String(claimed.ctx || '{}')); } catch { ctx = {}; }
-        const res = await executeKill(ch, victim, client, h, ctx);
-        try {
-          await h.notify(client, ch.id, 'bled_out', { victim: victim.name });
-        } catch { /* non-fatal */ }
-        return res;
-      }, { meet: false, allowBleeding: true });
-    } catch {
-      return { resolved: false };
-    }
-    return { resolved };
-  }
-
-  // Killer died before bleed expired: single-victim estate resolution (no loot, bounties burned)
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const vRes = await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [row.victim_id]);
-    if (!vRes.rows.length) {
-      await client.query("UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'", [row.victim_id]);
-      await client.query('COMMIT');
-      return { resolved: false };
-    }
-    const victim = vRes.rows[0];
-    const victimAcct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [victim.account_id])).rows[0];
-    const claimed = (await client.query(
-      "UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding' AND expires_at <= now() RETURNING *",
-      [victim.id],
+  const active = resolvingBleed.getStore();
+  if (active?.has(victimId)) return { resolved: false };
+  const nextActive = new Set(active || []);
+  nextActive.add(victimId);
+  return resolvingBleed.run(nextActive, async () => {
+    const row = (await pool.query(
+      "SELECT * FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at <= now()",
+      [victimId],
     )).rows[0];
-    if (!claimed) {
-      await client.query('COMMIT');
-      return { resolved: false };
+    if (!row) return { resolved: false };
+    const killerAlive = (await pool.query(
+      'SELECT id FROM characters WHERE id=$1 AND alive', [row.killer_id],
+    )).rows[0];
+
+    if (killerAlive) {
+      let resolved = false;
+      let fallthroughToEstate = false;
+      try {
+        await withTwoCharacters(pool, row.killer_account, row.victim_id, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+          if (String(ch.id) !== String(row.killer_id)) {
+            fallthroughToEstate = true;
+            return { ok: true, resolved: false };
+          }
+          const claimed = (await client.query(
+            "UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding' AND expires_at <= now() RETURNING *",
+            [victim.id],
+          )).rows[0];
+          if (!claimed) return { ok: true, resolved: false };
+          resolved = true;
+          let ctx: DomainValue = {};
+          try { ctx = JSON.parse(String(claimed.ctx || '{}')); } catch { ctx = {}; }
+          const res = await executeKill(ch, victim, client, h, ctx);
+          try {
+            await h.notify(client, ch.id, 'bled_out', { victim: victim.name });
+          } catch { /* non-fatal */ }
+          return res;
+        }, { meet: false, allowBleeding: true });
+      } catch (e: DomainValue) {
+        if (e instanceof GameError && e.code === 'no_character') {
+          fallthroughToEstate = true;
+        } else {
+          return { resolved: false };
+        }
+      }
+      if (!fallthroughToEstate) return { resolved };
     }
-    const victimOwned = await loadOwned(client, victim);
-    await accrueAndLedger(client, victim, victimAcct, victimOwned);
-    const h: DomainValue = { ledger, notify, track, rngLog, bumpDaily, accountId: victim.account_id, acct: victimAcct, owned: victimOwned, victimAcct, victimOwned };
-    await runEstate(client, h, victim, row.killer_name || 'the streets', { vendetta: false, loot: false });
-    await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
-    await client.query('COMMIT');
-    return { resolved: true };
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
+
+    // Killer died before bleed expired: single-victim estate resolution (no loot, bounties burned)
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const vRes = await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [row.victim_id]);
+      if (!vRes.rows.length) {
+        await client.query("UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'", [row.victim_id]);
+        await client.query('COMMIT');
+        return { resolved: false };
+      }
+      const victim = vRes.rows[0];
+      const victimAcct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [victim.account_id])).rows[0];
+      const claimed = (await client.query(
+        "UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding' AND expires_at <= now() RETURNING *",
+        [victim.id],
+      )).rows[0];
+      if (!claimed) {
+        await client.query('COMMIT');
+        return { resolved: false };
+      }
+      const victimOwned = await loadOwned(client, victim);
+      await accrueAndLedger(client, victim, victimAcct, victimOwned);
+      const h: DomainValue = { ledger, notify, track, rngLog, bumpDaily, accountId: victim.account_id, acct: victimAcct, owned: victimOwned, victimAcct, victimOwned };
+      await runEstate(client, h, victim, row.killer_name || 'the streets', { vendetta: false, loot: false });
+      await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
+      await client.query('COMMIT');
+      return { resolved: true };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
 }
 
 export async function sweepBleedOuts(pool: DbPool) {

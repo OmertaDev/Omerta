@@ -256,15 +256,12 @@ export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClie
   if (safeHoused(ch)) throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — collection waits until you leave marshal cover.");
   const now = new Date();
-  const gangIds = (await client.query(
-    'SELECT id FROM gangs WHERE id=$1 OR (held_by_gang=$1 AND npc_flag) ORDER BY id',
+  const lockedGangs = (await client.query(
+    'SELECT id, name, tribute_at, treasury, held_by_gang, npc_flag FROM gangs WHERE id=$1 OR (held_by_gang=$1 AND npc_flag) ORDER BY id FOR UPDATE',
     [h.owned.gangId],
-  )).rows.map((r: DomainValue) => String(r.id));
-  for (const gid of gangIds) {
-    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
-  }
-  const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
-  const held = (await client.query('SELECT id, name, tribute_at FROM gangs WHERE held_by_gang=$1 AND npc_flag ORDER BY id', [h.owned.gangId])).rows;
+  )).rows;
+  const g = lockedGangs.find((r: DomainValue) => String(r.id) === String(h.owned.gangId));
+  const held = lockedGangs.filter((r: DomainValue) => String(r.held_by_gang) === String(h.owned.gangId) && r.npc_flag);
   let total = 0; const collected: DomainValue[] = [];
   for (const r of held) {
     const owed = familyTribute(r.tribute_at, now.getTime());
@@ -276,7 +273,7 @@ export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClie
   if (total <= 0) return { ok: true, collect: 'vassals', collected: 0, vassals: held.length };
   await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [h.owned.gangId, total]);
   await h.ledger(client, { currency: 'cash', amount: total, reason: 'family:tribute', counterparty: h.owned.gangId });
-  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + total;
+  if (h.owned.gang && g) h.owned.gang.treasury = Number(g.treasury) + total;
   return { ok: true, collect: 'vassals', collected: total, tributes: collected };
 }
 

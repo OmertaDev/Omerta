@@ -214,12 +214,14 @@ export async function runMarketV2Solver(pool: DbPool, input: DomainValue, client
     allowedTargets: { [target.address]: target.runtimeHash } });
   if (pending.state !== 'idle') return pending;
   let record: DomainValue;
+  let freshlyQuoted = false;
   if (fs.existsSync(planFile)) record = loadMarketV2SolverPlan(planFile, m);
   else {
     if (phase !== 'commit') throw fail('persisted_plan_required');
     const quoted = await quoteMarketV2Solver(m, clients, { now });
     if (quoted.state !== 'quoted') return quoted;
-    record = persistMarketV2SolverPlan(planFile, m, quoted.record);
+    record = validateMarketV2SolverPlan(m, quoted.record);
+    freshlyQuoted = true;
   }
   const jobKey = `marketv2:solver:${phase}:${record.planHash}`;
   const existing = await keeperTransactionStatus(pool, { chainId: m.upkeep.chainId, wallet: m.upkeep.keeper, jobKeys: [jobKey] });
@@ -232,5 +234,23 @@ export async function runMarketV2Solver(pool: DbPool, input: DomainValue, client
         value: phase === 'execute' ? record.plan.amount : '0' } });
   }
   const action = await prepareMarketV2SolverAction(m, record, clients, phase, { now });
-  return runKeeperTransaction(pool, { ...action, clients });
+  if (freshlyQuoted) record = persistMarketV2SolverPlan(planFile, m, record);
+  try {
+    const out = await runKeeperTransaction(pool, { ...action, clients });
+    if (freshlyQuoted && out?.state === 'blocked') {
+      const journaled = await keeperTransactionStatus(pool, { chainId: m.upkeep.chainId, wallet: m.upkeep.keeper, jobKeys: [jobKey] });
+      if (!journaled.length) {
+        try { fs.unlinkSync(planFile); } catch { /* best-effort cleanup */ }
+      }
+    }
+    return out;
+  } catch (err) {
+    if (freshlyQuoted) {
+      const journaled = await keeperTransactionStatus(pool, { chainId: m.upkeep.chainId, wallet: m.upkeep.keeper, jobKeys: [jobKey] }).catch(() => [true]);
+      if (!journaled.length) {
+        try { fs.unlinkSync(planFile); } catch { /* best-effort cleanup */ }
+      }
+    }
+    throw err;
+  }
 }

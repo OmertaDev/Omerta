@@ -633,8 +633,8 @@ export async function verifyEmailAuth(
   }
   const wantHash = hashEmailCode(addr, cleanCode);
   const client = await pool.connect();
-  let matched: DomainValue = null;
   let upgradedAccountId: DomainValue = null;
+  let loginResult: { accountId: DomainValue; created: boolean } | null = null;
   try {
     await client.query('BEGIN');
     const row = (await client.query(
@@ -675,10 +675,39 @@ export async function verifyEmailAuth(
         [row.account_id, addr],
       );
       upgradedAccountId = row.account_id;
+    } else {
+      // Validate invite and create/resolve the email account atomically before consuming the one-time code.
+      const existing = (await client.query(
+        'SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2',
+        ['email', addr],
+      )).rows[0];
+      if (existing) {
+        if (existing.status === 'banned') throw new GameError('banned', 'This account is banned.');
+        await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [existing.id, ip]);
+        loginResult = { accountId: existing.id, created: false };
+      } else {
+        await consumeInvite(client, row.invite_code);
+        const newId = crypto.randomUUID();
+        await client.query(
+          `INSERT INTO accounts
+             (id, auth_provider, auth_subject, created_ip, last_ip, created_ip_authority)
+           VALUES ($1,$2,$3,$4,$4,$5)`,
+          [newId, 'email', addr, ip, normalizeClientIpAuthority(createdIpAuthority)],
+        );
+        await client.query('INSERT INTO account_persistent (account_id) VALUES ($1)', [newId]);
+        loginResult = { accountId: newId, created: true };
+      }
+      // Only mark email_verified=true when the stored address is empty or matches the verified login address.
+      await client.query(
+        `UPDATE account_persistent
+            SET email = COALESCE(email, $2),
+                email_verified = CASE WHEN email IS NULL OR email = $2 THEN true ELSE email_verified END
+          WHERE account_id = $1`,
+        [loginResult.accountId, addr],
+      );
     }
     await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
     await client.query('COMMIT');
-    matched = row;
   } catch (e: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});
     throw e;
@@ -689,20 +718,5 @@ export async function verifyEmailAuth(
   if (upgradedAccountId) {
     return { ok: true, accountId: upgradedAccountId, created: false, upgraded: true, email: addr };
   }
-  const { accountId, created } = await accountForIdentity(
-    pool,
-    { provider: 'email', subject: addr },
-    ip,
-    matched.invite_code,
-    createdIpAuthority,
-  );
-  // Only mark email_verified=true when the stored address is empty or matches the verified login address.
-  await pool.query(
-    `UPDATE account_persistent
-        SET email = COALESCE(email, $2),
-            email_verified = CASE WHEN email IS NULL OR email = $2 THEN true ELSE email_verified END
-      WHERE account_id = $1`,
-    [accountId, addr],
-  ).catch(() => {});
-  return { ok: true, accountId, created, upgraded: false, email: addr };
+  return { ok: true, accountId: loginResult!.accountId, created: loginResult!.created, upgraded: false, email: addr };
 }

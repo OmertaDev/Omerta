@@ -12,16 +12,19 @@ async function completedCount(client: PoolClientLike) {
 }
 
 async function lockProject(client: PoolClientLike) {
-  const cur = (await client.query(`SELECT * FROM megaprojects WHERE status='building' FOR UPDATE`)).rows[0];
-  if (cur) return cur;
-  const seq = await completedCount(client);
-  const mon = megaMonumentAt(seq);
-  if (!mon) throw new GameError('skyline_complete', 'The skyline is finished — the city rests. For now.');
-  const id = `${mon.id}:${seq}`;
-  await client.query(
-    'INSERT INTO megaprojects (id, monument, seq, target) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING',
-    [id, mon.id, seq, mon.target]);
-  return (await client.query('SELECT * FROM megaprojects WHERE id=$1 FOR UPDATE', [id])).rows[0];
+  for (;;) {
+    const cur = (await client.query(`SELECT * FROM megaprojects WHERE status='building' FOR UPDATE`)).rows[0];
+    if (cur) return cur;
+    const seq = await completedCount(client);
+    const mon = megaMonumentAt(seq);
+    if (!mon) throw new GameError('skyline_complete', 'The skyline is finished — the city rests. For now.');
+    const id = `${mon.id}:${seq}`;
+    await client.query(
+      'INSERT INTO megaprojects (id, monument, seq, target) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING',
+      [id, mon.id, seq, mon.target]);
+    const row = (await client.query('SELECT * FROM megaprojects WHERE id=$1 FOR UPDATE', [id])).rows[0];
+    if (row && row.status === 'building') return row;
+  }
 }
 
 async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValue, value: DomainValue, gangId: DomainValue) {
@@ -93,6 +96,7 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
   const give = Math.min(amt, Math.ceil(need));
+  if (p.status !== 'building' || give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   if (Number(ch.cash) < give) throw new GameError('cash', 'Not enough pocket cash.');
   ch.cash = Number(ch.cash) - give;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
@@ -139,7 +143,9 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
   const need = Number(p.target) - Number(p.progress);
   n = Math.min(n, Math.max(1, Math.ceil(need / g.base))); // the fewest units that cover the wall
   const value = Math.min(n * g.base, Math.ceil(need));    // credit never overshoots the target
-  if (value < MEGAPROJECT.MIN_CASH)
+  if (p.status !== 'building' || value <= 0)
+    throw new GameError('amount', 'This monument already has its bricks.');
+  if (value < MEGAPROJECT.MIN_CASH && value < Math.ceil(need))
     throw new GameError('amount', `That freight is worth ${usd(value)} — the smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
   const left = have - n;
   h.owned.cargo[goodId] = left;

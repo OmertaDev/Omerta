@@ -294,7 +294,8 @@ export async function claimDaily(ch: CharacterRecord, jobId: DomainValue, client
   gainRespect(h, ch, rep);
   let omrBonus = 0;
   if (all) { // full envelope: energy refill + a little extra if the event fund covers it
-    ch.energy = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+    const cap = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+    ch.energy = Math.max(Number(ch.energy || 0), cap);
     const fund = (await client.query('SELECT * FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
     if (Number(fund.fund) >= M4.DAILY_ALL_OMR) {
       omrBonus = M4.DAILY_ALL_OMR;
@@ -450,11 +451,21 @@ export async function funnelStats(pool: DbPool) {
     in_a_family: Number(gangMemberRow.rows[0]?.n || 0),
     linked_wallet: Number(ar.linked_wallet || 0),
   };
+  const parseTelemetryProps = (raw: DomainValue): DomainRow => {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    if (typeof raw !== 'string' || !raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
   const firstWeek: DomainRow = {};
   let capstone = 0;
   for (const t of ONBOARD_TASKS) firstWeek[t.id] = 0;
   for (const r of fwRows.rows) {
-    const p = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
+    const p = parseTelemetryProps(r.props);
     if (p.task && firstWeek[p.task] !== undefined) firstWeek[p.task]++;
     if (p.capstone) capstone++;
   }
@@ -474,7 +485,7 @@ export async function funnelStats(pool: DbPool) {
   referral.sparkToQualified = referral.sparked ? Math.round((referral.qualified / referral.sparked) * 100) / 100 : 0;
   const broadcast: DomainValue = { shares: 0, byKind: {} };
   for (const r of shRows.rows) {
-    const p = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
+    const p = parseTelemetryProps(r.props);
     broadcast.shares++;
     const k = p.kind || 'dossier';
     broadcast.byKind[k] = (broadcast.byKind[k] || 0) + 1;
@@ -504,7 +515,7 @@ export async function funnelStats(pool: DbPool) {
   const byScreenAccount = new Map<DomainValue, DomainValue>();
   const sc = scRows.rows;
   for (const r of sc) {
-    const p = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
+    const p = parseTelemetryProps(r.props);
     if (!Array.isArray(p.screens)) continue;
     let set = byScreenAccount.get(r.account_id);
     if (!set) { set = new Set(); byScreenAccount.set(r.account_id, set); }
@@ -777,13 +788,10 @@ export async function claimReferral(ch: CharacterRecord, code: DomainValue, clie
     throw new GameError('self', "You can't have sent yourself.");
   const rec = await resolveReferralCode(client, name, h.accountId);
   if (!rec) throw new GameError('unknown_code', `Nobody on the streets goes by "${name}". Check the spelling with them.`);
-  // Lock both accounts in sorted order before walking ancestor links to prevent concurrent 2-cycle races (A->B + B->A).
-  const pairIds = [String(h.accountId), String(rec.accountId)].sort();
-  for (const acctId of pairIds) {
-    if (acctId !== String(h.accountId)) {
-      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
-    }
-  }
+  // Serialize referral-graph mutations on the singleton street_tax row (locked strictly after
+  // account_persistent, which withCharacter already holds for h.accountId) so concurrent 2-cycles
+  // (A->B + B->A) and multi-hop cycles (A->B->C->A) cannot deadlock or race past the ancestor walk.
+  await client.query('SELECT id FROM street_tax WHERE id=1 FOR UPDATE');
   const freshMe = (await client.query('SELECT referred_by FROM account_persistent WHERE account_id=$1', [h.accountId])).rows[0];
   if (freshMe?.referred_by) throw new GameError('already_referred', 'Your referrer is already on record.');
   // Prevent referral cycles (A->B->A, A->B->C->A, etc.) by walking ancestor links from the proposed recruiter.
@@ -837,7 +845,8 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   const lvl = levelOf(Number(ch.respect));
   ch.cash = Number(ch.cash) + cash;
   ch.cb = Number(ch.cb || 0) + cb;
-  ch.energy = Math.min(energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')), Number(ch.energy) + en);
+  const energyCap = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  ch.energy = Math.max(Number(ch.energy || 0), Math.min(energyCap, Number(ch.energy || 0) + en));
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: `onboard:${taskId}` });
   if (cb > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cb, reason: `onboard:${taskId}` });
   await h.track(client, h.accountId, 'first_week_step', { task: taskId, capstone: capstoneNow });

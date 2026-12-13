@@ -23,6 +23,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     // ── CONVOYS → Tier 4 ──
     app.post('/v1/convoy/rig/:kind', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.buyRig(ch, req.params.kind, client, h)));
-    app.post('/v1/convoy/rig/upgrade', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.upgradeRig(ch, req.body?.track, client, h)));
+    app.post('/v1/convoy/rig/upgrade', { preHandler: auth }, async (req: DomainValue) => {
+      const track = req.body?.track;
+      if (track !== 'engine' && track !== 'armor') {
+        throw new G.GameError('bad_track', "Upgrade 'engine' or 'armor'.");
+      }
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.upgradeRig(ch, track, client, h));
+    });
 }

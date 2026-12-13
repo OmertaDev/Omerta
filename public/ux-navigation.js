@@ -35,7 +35,7 @@
   const icon = (kind) => PATHS[kind] ? `<svg class="ux-resource-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[kind]}</svg>` : '';
   const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const writeStore = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Private browsing remains usable. */ } };
-  const fieldKey = (el, index) => `${el.tagName}:${el.type || ''}:${el.id || el.name || index}`;
+  const fieldKey = (el, index) => `${el.tagName}:${el.type || ''}:${el.id || (['checkbox', 'radio'].includes(el.type) ? `${el.name || ''}:${index}` : el.name || index)}`;
   const safeField = (el) => !el.disabled && !el.readOnly && !['password', 'hidden', 'file'].includes(el.type)
     && !/token|secret|password|provider|credential/i.test(`${el.id} ${el.name}`);
   const TOOL_TIPS = [
@@ -389,8 +389,8 @@
         for (let i = 0; i < fields.length; i++) {
           const el = fields[i], saved = snapshot.fields.find((v) => v.key === fieldKey(el, i));
           if (!saved?.dirty) continue;
-          if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === saved.value)) el.value = saved.value;
           if (['checkbox', 'radio'].includes(el.type)) el.checked = saved.checked;
+          else if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === saved.value)) el.value = saved.value;
           dirty.add(el);
           if (saved.focus) { el.focus({ preventScroll: true }); if (saved.start != null && typeof el.setSelectionRange === 'function') try { el.setSelectionRange(saved.start, saved.end); } catch { /* Numeric fields have no selection. */ } }
         }

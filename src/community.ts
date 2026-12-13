@@ -26,12 +26,25 @@ export async function recordCommunityRevenue(client: PoolClientLike, { source, r
 export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOmr, maxSpend, txHash = null, bootstrap = false }: DomainValue = {}) {
   const price = Number(priceOmr);
   if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'A family buyback needs a positive $OMR price per unit.');
+  let maxSpendCap: number | null = null;
+  if (maxSpend != null) {
+    maxSpendCap = Number(maxSpend);
+    if (!(Number.isFinite(maxSpendCap) && maxSpendCap > 0)) throw new GameError('max_spend', 'maxSpend must be a positive finite number.');
+  }
   let ccy = String(currency || 'eth').trim();
-  const real = !!txHash;
+  const txRef = txHash == null ? null : String(txHash).trim() || null;
+  const real = !!txRef;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT balance FROM family_yield_pool WHERE id=1 FOR UPDATE');
+    if (txRef) {
+      const dup = (await client.query(
+        'SELECT 1 FROM family_buybacks WHERE lower(tx_hash) = lower($1) LIMIT 1',
+        [txRef],
+      )).rows[0];
+      if (dup) throw new GameError('duplicate_tx', 'That buyback transaction has already been booked.');
+    }
     const known = (await client.query('SELECT DISTINCT currency FROM community_revenue')).rows.map((r: DomainValue) => r.currency);
     ccy = known.find((k: DomainValue) => String(k).toLowerCase() === ccy.toLowerCase()) || ccy;
     const rev = num((await client.query(
@@ -39,7 +52,7 @@ export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOm
     const spent = num((await client.query(
       'SELECT COALESCE(SUM(spent),0) s FROM family_buybacks WHERE currency=$1', [ccy])).rows[0].s);
     let toSpend = round6(rev - spent);
-    if (maxSpend != null) toSpend = Math.min(toSpend, Number(maxSpend));
+    if (maxSpendCap != null) toSpend = round6(Math.min(toSpend, maxSpendCap));
     if (!(toSpend > 0)) {
       await client.query('COMMIT');
       return { currency: ccy, spent: 0, omrBought: 0, real, bought: false,
@@ -61,11 +74,16 @@ export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOm
       throw new GameError('price_unanchored',
         `No prior real buy in ${ccy} and no canonical price to check ${price} against — pass bootstrap:true to seed the reference deliberately.`);
     const omrNotional = round6(toSpend * price);
+    if (!(omrNotional > 0)) {
+      await client.query('COMMIT');
+      return { currency: ccy, spent: 0, omrBought: 0, real, bought: false,
+        reason: 'dust', revenue: rev, alreadySpent: spent, currencies: known };
+    }
     const spentBooked = real ? toSpend : 0;
     const boughtBooked = real ? omrNotional : 0;
     await client.query(
       'INSERT INTO family_buybacks (id, currency, spent, price_omr, omr_bought, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-      [crypto.randomUUID(), ccy, spentBooked, price, boughtBooked, txHash, real]);
+      [crypto.randomUUID(), ccy, spentBooked, price, boughtBooked, txRef, real]);
     if (real && boughtBooked > 0) {
       await fundFamilyYield(client, boughtBooked);
       await client.query(

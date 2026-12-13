@@ -65,7 +65,16 @@ async function findSignal(pool: DbPool, pre: DomainValue, source: string): Promi
         'SELECT id, account_id, name, loc FROM characters WHERE id=$1 AND alive AND is_npc',
         [pre.aha_rival],
       )).rows[0];
-      if (npc) return { npc };
+      if (npc) {
+        return {
+          npc: {
+            id: String(npc.id),
+            account_id: String(npc.account_id),
+            name: String(npc.name),
+            loc: String(npc.loc),
+          },
+        };
+      }
     }
     return { npc: null };
   }
@@ -174,6 +183,7 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
       : { district: tipDist.id, districtName: districtName(tipDist.id) }),
   };
 
+  const notifId = uid();
   try {
     await client.query('BEGIN');
     const me = (await client.query(
@@ -196,7 +206,7 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
 
     await client.query(
       'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
-      [uid(), me.id, 'callback', JSON.stringify(payload)],
+      [notifId, me.id, 'callback', JSON.stringify(payload)],
     );
     await client.query('COMMIT');
   } catch (e: DomainValue) {
@@ -219,6 +229,10 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
       payload.reward = 'tip';
       payload.district = tipDist.id;
       payload.districtName = districtName(tipDist.id);
+      await pool.query(
+        'UPDATE notifications SET payload=$2 WHERE id=$1',
+        [notifId, JSON.stringify(payload)],
+      ).catch(() => {});
     }
   }
 

@@ -148,7 +148,7 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);
   if (!s || Number(s.qty) < 1) throw new GameError('stash', `No ${d.name} in the stash.`);
   const n = Math.max(1, Math.min(Math.floor(Number(qty) || 0) || 1, Number(s.qty)));
-  const pl = M4.DEAL_PLAYS[play] || M4.DEAL_PLAYS.standard;
+  const pl = (typeof play === 'string' && Object.hasOwn(M4.DEAL_PLAYS, play)) ? M4.DEAL_PLAYS[play] : M4.DEAL_PLAYS.standard;
   const nerveCost = Math.max(1, Math.ceil(n / 10 * pl.nerveMult));
   if (Number(ch.nerve) < nerveCost) throw new GameError('nerve', `Moving ${n} units ${pl.id === 'careful' ? 'quietly ' : ''}takes ${nerveCost} nerve.`);
   if (Number(ch.energy) < M4.DEAL_ENERGY)

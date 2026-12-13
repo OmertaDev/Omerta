@@ -525,14 +525,18 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
       }
     }
     const tollMult = (await haulerRep(client, ch.account_id)).tollMult;
-    toll = Math.min(Math.floor(collectedValue * effTollBps / 10000 * tollMult),
-      Math.max(0, Math.floor(Number(ch.cash) + Number(ch.bank))));
+    const availCash = Math.max(0, Math.floor(Number(ch.cash)));
+    const availBank = Math.max(0, Math.floor(Number(ch.bank)));
+    const rawToll = Math.min(Math.floor(collectedValue * effTollBps / 10000 * tollMult), availCash + availBank);
+    const fromPocket = Math.min(rawToll, availCash);
+    const fromBank = Math.min(rawToll - fromPocket, availBank);
+    toll = fromPocket + fromBank;
     if (toll > 0) {
       const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [holder, toll]);
       if (upd.rowCount) {
-        const fromPocket = Math.min(toll, Math.max(0, Math.floor(Number(ch.cash))));
         ch.cash = Number(ch.cash) - fromPocket;
-        ch.bank = Number(ch.bank) - (toll - fromPocket);
+        ch.bank = Number(ch.bank) - fromBank;
+        ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Math.max(0, Number(ch.bank)));
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -toll, reason: 'convoy:toll' });
       } else toll = 0;
     }
@@ -757,7 +761,18 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
   let my: DomainValue = null;
   if (mine) {
     const m = (byConvoy[mine.id]) || (await pool.query('SELECT good_id, qty FROM convoy_cargo WHERE convoy_id=$1 AND qty > 0', [mine.id])).rows;
+    const contract = (await pool.query(
+      'SELECT cargo_kind, drug_id, drug_qty, drug_quality FROM convoy_contracts WHERE convoy_id=$1',
+      [mine.id],
+    )).rows[0] || null;
+    const cargoKind = contract?.cargo_kind || 'goods';
     my = { id: mine.id, status: arrived(mine) ? 'arrived' : mine.status, from: mine.origin, to: mine.destination,
+      cargoKind,
+      ...(cargoKind === 'stash' ? {
+        drug: contract?.drug_id || null,
+        units: Number(contract?.drug_qty || 0),
+        drugQuality: Number(contract?.drug_quality || 100),
+      } : {}),
       manifest: m.map((x: DomainValue) => ({ good: x.good_id, qty: Number(x.qty) })), ambushed: mine.ambushed,
       ambushes: Number(mine.ambushes || 0), insured: mine.insured,
       insuranceDue: mine.insured ? Math.floor(Number(mine.insured_loss || 0) * CONVOY.INSURE_PAYOUT_BPS / 10000) : 0,

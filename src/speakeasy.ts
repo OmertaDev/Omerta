@@ -46,6 +46,7 @@ async function resolveRaid(ch: CharacterRecord, row: DomainValue, client: PoolCl
       const fromPocket = Math.min(fine, Math.max(0, Math.floor(Number(ch.cash))));
       ch.cash = Number(ch.cash) - fromPocket;
       ch.bank = Number(ch.bank) - (fine - fromPocket);
+      ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank));
       const shut = new Date(now + SPEAKEASY.RAID_SHUT_MS);
       row.notoriety = 0; row.notoriety_at = new Date(now); row.income_at = shut; row.shut_until = shut;
       await client.query('UPDATE speakeasies SET notoriety=0, notoriety_at=now(), income_at=$2, shut_until=$2 WHERE district_id=$1', [row.district_id, shut]);
@@ -173,8 +174,8 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   if (!row || row.owner_character !== owner.id) throw new GameError('gone', 'The club changed hands — try again.');
   if (isShut(row)) throw new GameError('shut', 'The place is dark — the Prohibition boys shut it down. Come back later.');
   if (Number(ch.cash) < round.cost) throw new GameError('cash', `That round runs ${usd(round.cost)}.`);
-  const prior = (await client.query('SELECT last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2', [districtId, ch.id])).rows[0];
-  const roundCool = prior ? coolLeft(new Date(prior.last_at).getTime() + SPEAKEASY.VISIT_CD_MS) : 0;
+  const prior = (await client.query('SELECT visits, last_at FROM speakeasy_patrons WHERE district_id=$1 AND character_id=$2', [districtId, ch.id])).rows[0];
+  const roundCool = prior && Number(prior.visits) > 0 ? coolLeft(new Date(prior.last_at).getTime() + SPEAKEASY.VISIT_CD_MS) : 0;
   if (roundCool)
     throw new GameError('cooldown', `You were just here — give the room ${coolWait(roundCool)}.`, { cooldownSeconds: roundCool });
   const fee = Math.ceil(round.cost * 0.01), tax = Math.ceil(round.cost * 0.01);
@@ -244,6 +245,7 @@ export async function bottleService(ch: CharacterRecord, districtId: DomainValue
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there first.");
   const row = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!row) throw new GameError('no_club', "There's no club in that district.");
+  if (isShut(row)) throw new GameError('shut', 'The place is dark — the Prohibition boys shut it down. Come back later.');
   await spendOmr(client, h, bottle.omr, 'vanity:speakeasy'); // a $OMR burn (rides vanity:%)
   const p = await bumpPatron(client, districtId, ch.id, { omr: bottle.omr });
   await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [districtId, bottle.prestige]);

@@ -139,7 +139,7 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   for (const a of accounts) {
     if (a.npc) { npcIds.add(a.id); continue; }
     if (a.agent) { agents++; agentIds.add(a.id); continue; }
-    human.set(a.id, { created: a.created_at, days: new Set() });
+    human.set(a.id, { created: a.created_at, days: new Set(), lastActiveAt: -Infinity });
   }
 
   const rows = (await pool.query(
@@ -167,7 +167,8 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   for (const r of rows) {
     let props: DomainRow = {};
     if (r.event.startsWith('path_') || r.event === 'agent_turn_action') try {
-      props = typeof r.props === 'string' ? JSON.parse(r.props) : (r.props || {});
+      const parsed = typeof r.props === 'string' ? JSON.parse(r.props) : r.props;
+      props = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     } catch { /* old malformed Path row */ }
     const session = typeof props.session === 'string' ? props.session : null;
     if (session && r.event === 'path_quiz_start') pathQuiz.startSessions.add(session);
@@ -186,7 +187,11 @@ export async function opsEngagement(pool: DbPool, days = 14) {
     } else if (session && r.event === 'path_share') pathQuiz.shares++;
 
     const h = human.get(r.account_id);
-    if (h) h.days.add(dayKey(r.at));    // activity day, for DAU + retention
+    if (h) {
+      h.days.add(dayKey(r.at));    // activity day, for DAU + retention
+      const atMs = new Date(r.at).getTime();
+      if (Number.isFinite(atMs) && atMs > h.lastActiveAt) h.lastActiveAt = atMs;
+    }
     if (r.event === 'agent_turn_action' && agentIds.has(r.account_id)) {
       const actionKind = typeof props.actionKind === 'string' ? props.actionKind : null;
       if (actionKind) {
@@ -256,9 +261,7 @@ export async function opsEngagement(pool: DbPool, days = 14) {
   let wau = 0;
   const wauCutoff = now - 7 * 864e5;
   for (const [, h] of human) {
-    for (const d of h.days) {
-      if (new Date(d).getTime() >= wauCutoff) { wau++; break; }
-    }
+    if (h.lastActiveAt >= wauCutoff) wau++;
   }
 
   const daily: DomainValue[] = [];

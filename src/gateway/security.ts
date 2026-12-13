@@ -16,9 +16,16 @@ export class GatewayError extends Error {
 export const fail = (code: string, status = 400): never => { throw new GatewayError(code, status); };
 export const hash = (value: DomainValue) => crypto.createHash('sha256').update(value).digest('hex');
 export function canonical(value: DomainValue): DomainValue {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
-    .map((key: DomainValue): DomainValue => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  if (Array.isArray(value)) {
+    return '[' + value.map((entry: DomainValue) =>
+      entry === undefined || typeof entry === 'function' || typeof entry === 'symbol' ? 'null' : canonical(entry)
+    ).join(',') + ']';
+  }
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort()
+      .filter((key: DomainValue) => value[key] !== undefined && typeof value[key] !== 'function' && typeof value[key] !== 'symbol')
+      .map((key: DomainValue): DomainValue => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  }
   return JSON.stringify(value);
 }
 
@@ -92,27 +99,48 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
   const MAX_ACTIVE_CONNECTIONS = 20;
   async function create(accountId: DomainValue, input: DomainValue) {
     validate(input, connectionInput);
-    const account = (await pool.query(
-      `SELECT a.status, a.token_version, COALESCE(ap.agent_flag,false) AS agent_flag
-         FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id
-        WHERE a.id=$1`, [accountId])).rows[0];
-    if (!account || account.status !== 'active') fail('account_unavailable', 403);
-    if (account.agent_flag === true) fail('player_confirmation_required', 403);
-    const nowIso = new Date(now()).toISOString();
-    const activeCount = Number((await pool.query(
-      `SELECT COUNT(*)::int AS n FROM agent_gateway_connections
-        WHERE account_id=$1 AND revoked_at IS NULL AND expires_at > $2`,
-      [accountId, nowIso],
-    )).rows[0]?.n || 0);
-    if (activeCount >= MAX_ACTIVE_CONNECTIONS) fail('too_many_connections', 409);
-    const id = crypto.randomUUID(), token = 'ogw_' + crypto.randomBytes(32).toString('base64url');
-    const expiresAt = new Date(now() + (input.expiresInSeconds || 86400) * 1000).toISOString();
-    const createdAt = nowIso;
-    await pool.query(`INSERT INTO agent_gateway_connections
-      (id,account_id,provider,label,scopes_json,token_hash,token_version,created_at,expires_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [id, accountId, input.provider, input.label, JSON.stringify(input.scopes), hash(token), account.token_version, createdAt, expiresAt]);
-    return { connection: { id, provider: input.provider, label: input.label, scopes: input.scopes, createdAt, expiresAt, revokedAt: null }, token };
+    const run = async (db: DomainValue, locked: boolean) => {
+      const account = (await db.query(
+        locked
+          ? `SELECT a.status, a.token_version, COALESCE(ap.agent_flag,false) AS agent_flag
+               FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id
+              WHERE a.id=$1 FOR UPDATE OF a`
+          : `SELECT a.status, a.token_version, COALESCE(ap.agent_flag,false) AS agent_flag
+               FROM accounts a LEFT JOIN account_persistent ap ON ap.account_id=a.id
+              WHERE a.id=$1`,
+        [accountId],
+      )).rows[0];
+      if (!account || account.status !== 'active') fail('account_unavailable', 403);
+      if (account.agent_flag === true) fail('player_confirmation_required', 403);
+      const nowIso = new Date(now()).toISOString();
+      const activeCount = Number((await db.query(
+        `SELECT COUNT(*)::int AS n FROM agent_gateway_connections
+          WHERE account_id=$1 AND revoked_at IS NULL AND expires_at > $2`,
+        [accountId, nowIso],
+      )).rows[0]?.n || 0);
+      if (activeCount >= MAX_ACTIVE_CONNECTIONS) fail('too_many_connections', 409);
+      const id = crypto.randomUUID(), token = 'ogw_' + crypto.randomBytes(32).toString('base64url');
+      const expiresAt = new Date(now() + (input.expiresInSeconds || 86400) * 1000).toISOString();
+      const createdAt = nowIso;
+      await db.query(`INSERT INTO agent_gateway_connections
+        (id,account_id,provider,label,scopes_json,token_hash,token_version,created_at,expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [id, accountId, input.provider, input.label, JSON.stringify(input.scopes), hash(token), account.token_version, createdAt, expiresAt]);
+      return { connection: { id, provider: input.provider, label: input.label, scopes: input.scopes, createdAt, expiresAt, revokedAt: null }, token };
+    };
+    if (typeof pool.connect !== 'function') return run(pool, false);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await run(client, true);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
   async function list(accountId: DomainValue) {
     const nowIso = new Date(now()).toISOString();

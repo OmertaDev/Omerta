@@ -45,11 +45,11 @@ export async function recordBankBuy(pool: DbPool, { ref, asset = 'USDC', spent, 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const pool0 = await poolRow(client);
     if ((await client.query('SELECT 1 FROM bank_buys WHERE ref=$1', [ref])).rows[0]) {
       await client.query('COMMIT');
       return { already: true, ref };
     }
-    const pool0 = await poolRow(client);
     if (real) {
       const rev = (await revenueByAsset(client))[asset] || 0;
       const already = (await spentByAsset(client))[asset] || 0;
@@ -75,9 +75,13 @@ export async function recordBankBuy(pool: DbPool, { ref, asset = 'USDC', spent, 
       }
     }
     const booked = real ? round6(got) : 0;
-    await client.query(
-      'INSERT INTO bank_buys (ref, asset, spent, omr_bought, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6)',
+    const ins = await client.query(
+      'INSERT INTO bank_buys (ref, asset, spent, omr_bought, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (ref) DO NOTHING RETURNING ref',
       [ref, asset, real ? sp : 0, booked, txHash, real]);
+    if (!ins.rowCount) {
+      await client.query('COMMIT');
+      return { already: true, ref };
+    }
     const p = pool0; // already locked above — re-reading would drop the row lock's whole point
     await client.query(
       'UPDATE bank_city_pool SET balance = $1, bought_total = $2 WHERE id=1',

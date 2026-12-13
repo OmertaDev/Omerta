@@ -98,19 +98,58 @@ export async function sendConfirmation(pool: DbPool, accountId: DomainValue, ema
       <p style="font-family:monospace;font-size:11px;color:#6f675d">You are not subscribed until you click.</p>
     </div></body></html>`;
   const text = `Somebody asked us to send the OMERTÀ digest to this address.\n\nIf that was you, confirm: ${link}\n\nIf it wasn't, ignore this — nothing is sent until you do, and you won't hear from us again.`;
-  try { return !!(await sender(addr, subject, html, text)); } catch { return false; }
+  let sent = false;
+  try { sent = !!(await sender(addr, subject, html, text)); } catch { sent = false; }
+  if (!sent) {
+    await pool.query('DELETE FROM email_confirm_sent WHERE email=$1', [addr]).catch(() => {});
+  }
+  return sent;
 }
+
+const EMAIL_CONFIRM_LOCK_CLASS = 0x4543; // 'EC'
 
 export async function confirmEmail(pool: DbPool, accountId: DomainValue, email: DomainValue, token: DomainValue) {
   const addr = String(email || '').trim().toLowerCase();
   if (!accountId || !addr || !verifyConfirm(accountId, addr, token)) return { ok: false };
-  const taken = (await pool.query(
-    'SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2 LIMIT 1',
-    [addr, accountId])).rowCount;
-  if (taken) return { ok: false };
-  const upd = await pool.query(
-    'UPDATE account_persistent SET email_verified=true WHERE account_id=$1 AND email=$2', [accountId, addr]);
-  return { ok: !!upd.rowCount };
+  if (typeof pool.connect !== 'function') {
+    const taken = (await pool.query(
+      'SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+      [addr, accountId])).rowCount;
+    if (taken) return { ok: false };
+    try {
+      const upd = await pool.query(
+        'UPDATE account_persistent SET email_verified=true WHERE account_id=$1 AND email=$2', [accountId, addr]);
+      return { ok: !!upd.rowCount };
+    } catch (e: DomainValue) {
+      if (e?.code === '23505') return { ok: false };
+      throw e;
+    }
+  }
+  const lockKey = crypto.createHash('sha256').update(addr).digest().readInt32BE(0);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (process.env.DATABASE_URL) {
+      await client.query('SELECT pg_advisory_xact_lock($1, $2)', [EMAIL_CONFIRM_LOCK_CLASS, lockKey]);
+    }
+    const taken = (await client.query(
+      'SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+      [addr, accountId])).rowCount;
+    if (taken) {
+      await client.query('ROLLBACK');
+      return { ok: false };
+    }
+    const upd = await client.query(
+      'UPDATE account_persistent SET email_verified=true WHERE account_id=$1 AND email=$2', [accountId, addr]);
+    await client.query('COMMIT');
+    return { ok: !!upd.rowCount };
+  } catch (e: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') return { ok: false };
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 // ── the unsubscribe landing (public, keyless — the link in every email) ──

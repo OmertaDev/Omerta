@@ -12,21 +12,31 @@
     let account = null, boards = {};
     let milestones = [], sent = new Set(), pending = false;
     const settings = () => {
-      try { return JSON.parse(localStorage.getItem(`omerta_ux_social_${account}`) || '{}'); } catch { return {}; }
+      try {
+        const parsed = JSON.parse(localStorage.getItem(`omerta_ux_social_${account}`) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch { return {}; }
     };
     const saveSettings = (patch) => {
       if (!account) return;
       workspace?.set('social', { ...settings(), ...patch });
       try { localStorage.setItem(`omerta_ux_social_${account}`, JSON.stringify({ ...settings(), ...patch })); } catch { /* private browsing may disable storage */ }
     };
+    const clearSocialUi = () => {
+      ['ux-crew-welcome', 'ux-crew-payoff', 'ux-circle-highlights', 'ux-mentor-journeys'].forEach((id) => document.getElementById(id)?.remove());
+      document.querySelectorAll('.ux-paper-growth').forEach((node) => node.remove());
+    };
     const sync = () => {
       const me = getState().me;
       const next = me?.accountId || me?.id;
-      if (!next) return null;
+      if (!next) {
+        account = null; boards = {}; milestones = []; sent = new Set(); pending = false;
+        clearSocialUi();
+        return null;
+      }
       if (account && account !== next) {
-        boards = {}; milestones = []; sent = new Set();
-        ['ux-crew-welcome', 'ux-crew-payoff', 'ux-circle-highlights', 'ux-mentor-journeys'].forEach((id) => document.getElementById(id)?.remove());
-        document.querySelectorAll('.ux-paper-growth').forEach((node) => node.remove());
+        boards = {}; milestones = []; sent = new Set(); pending = false;
+        clearSocialUi();
       }
       account = next;
       return me;
@@ -48,15 +58,24 @@
     };
     const sendToCrew = async (button, text) => {
       if (pending || !crew()) return;
+      const requestedAccount = account;
       pending = true; button.disabled = true;
       try {
         const result = await action('POST', '/v1/crew/chat', { text });
-        if (!result || number(result.code) < 200 || number(result.code) >= 300 || result.body?.error) return;
+        if (account !== requestedAccount) return;
+        if (!result || number(result.code) < 200 || number(result.code) >= 300 || result.body?.error) {
+          notify(result?.body?.message || 'The note could not be sent.', true);
+          return;
+        }
         sent.add(text); notify('Your note is in the Crew Room.');
         const reply = await read('/v1/circle');
+        if (account !== requestedAccount) return;
         if (reply?.code < 400) boards.circle = reply.body;
-      } catch { notify('The note could not be sent. Try again from the Crew Room.'); }
-      finally { pending = false; button.disabled = false; render(); }
+      } catch {
+        if (account === requestedAccount) notify('The note could not be sent. Try again from the Crew Room.', true);
+      } finally {
+        if (account === requestedAccount) { pending = false; button.disabled = false; render(); }
+      }
     };
 
     function renderCrew(me) {
@@ -77,6 +96,8 @@
         const contributors = (o.contributions || []).filter((p) => number(p.n) > 0);
         const payoff = put('ux-crew-payoff', tab, `<div class="ux-social-eyebrow">${o.done ? 'You did this together' : 'Your part in the job'}</div><h3>${o.done ? 'Objective complete' : esc(o.label)}</h3><p class="ux-contribution">You supplied <strong>${amount(o.mine)}</strong> of the crew's <strong>${amount(o.progress)}</strong>.</p><p>${amount(o.progress)} / ${amount(o.target)} · ${o.done ? 'Completed' : `${fmt(o.pct)}% complete`}</p><div class="ux-contributors">${contributors.map((p) => `<div><span>${esc(p.name)}${p.name === me.name ? ' · you' : ''}</span><b>${amount(p.n)}</b><progress max="${Math.max(1, number(o.progress))}" value="${number(p.n)}" aria-label="${esc(p.name)} contribution"></progress></div>`).join('') || '<p>Your next contribution starts the story.</p>'}</div>${o.done ? `<p>${number(o.mine) > 0 ? (o.claimed ? 'Your cut has been collected.' : `Your contribution earned a $${fmt(o.reward)} cut. Collect it from this week's job below.`) : 'Your crew finished the job. Contribute to the next one to earn a cut.'}</p>` : `<p>Every member's qualifying play moves this objective forward.</p>`}`);
         if (welcome.nextElementSibling !== payoff) welcome.after(payoff);
+      } else {
+        document.getElementById('ux-crew-payoff')?.remove();
       }
       renderHighlights(me, tab);
     }
@@ -95,7 +116,10 @@
 
     function renderMentor() {
       const tab = document.getElementById('tab-discover'), board = boards.mentor;
-      if (!tab || !board || (!board.mentor && !board.proteges?.length)) return;
+      if (!tab || !board || (!board.mentor && !board.proteges?.length)) {
+        document.getElementById('ux-mentor-journeys')?.remove();
+        return;
+      }
       const milestones = board.milestones || [];
       const journey = (name, level, graduated) => `<div class="ux-mentor-journey"><h4>${esc(name)}${graduated ? ' · graduated' : ''}</h4><ol class="ux-mentor-timeline">${milestones.map((m) => `<li class="${number(level) >= number(m.lvl) ? 'reached' : ''}"><span aria-hidden="true">${number(level) >= number(m.lvl) ? '✓' : '○'}</span><b>Level ${fmt(m.lvl)}</b><small>${m.graduate ? (graduated ? 'Graduated' : number(level) >= number(m.lvl) ? 'Ready to graduate' : 'Graduation') : number(level) >= number(m.lvl) ? 'Reached' : 'Ahead'} · $${fmt(m.cash)}</small></li>`).join('')}</ol></div>`;
       const own = board.mentor ? journey(`Your journey with ${board.mentor.name}`, board.me?.level, board.mentor.graduated) : '';
@@ -175,11 +199,12 @@
     }
 
     function decorateFeed(line, { channel, ev, mine }) {
+      sync();
       line.dataset.uxWho = String(ev?.who || ev?.payload?.from || ev?.from || '');
       line.dataset.uxPersonal = String(!!mine || channel === 'gang' || channel === 'crew');
       const prefs = settings();
-      const people = (boards.circle?.people || crew()?.members || []).map((p) => p.name);
-      const personal = mine || channel === 'gang' || channel === 'crew' || people.includes(line.dataset.uxWho);
+      const people = new Set((boards.circle?.people || crew()?.members || []).map((p) => p.name?.toLowerCase()).filter(Boolean));
+      const personal = mine || channel === 'gang' || channel === 'crew' || people.has(line.dataset.uxWho.toLowerCase());
       line.classList.toggle('ux-feed-hidden', !line.classList.contains('urgent') && ((!personal && prefs.feedScope === 'circle') || (!mine && (prefs.mutedInterests || []).includes(groupOf(line.dataset.cat)))));
     }
 

@@ -54,7 +54,7 @@ export async function claimPass(ch: CharacterRecord, client: PoolClientLike, h: 
   if (r.respawnTokens) { a.respawn_tokens = Number(a.respawn_tokens || 0) + r.respawnTokens; granted.respawnTokens = r.respawnTokens; } // account (persistAccount commits)
   if (r.energy) {                                                                          // consumable (not §10.4)
     const maxE = energyCapOf(levelOf(Number(ch.respect)), assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(a, 'energy'));
-    ch.energy = maxE; granted.energy = maxE;
+    ch.energy = Math.max(Number(ch.energy || 0), maxE); granted.energy = ch.energy;
   }
   const owe = r.omr || 0, nt = tier + 1;
   await client.query('UPDATE account_persistent SET pass_tier=$2, pass_at=$3, pass_owed = pass_owed + $4 WHERE account_id=$1',
@@ -68,10 +68,11 @@ export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const pp = (await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE')).rows[0];
     const acct = (await client.query('SELECT pass_owed FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct) { await client.query('COMMIT'); return { paid: 0, owed: 0 }; }
     const owed = round6(Number(acct.pass_owed || 0));
+    if (!(owed > 0)) { await client.query('COMMIT'); return { paid: 0, owed }; }
+    const pp = (await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE')).rows[0];
     const pay = round6(Math.min(owed, round6(Number(pp?.balance || 0))));
     if (!(pay > 0)) { await client.query('COMMIT'); return { paid: 0, owed }; } // nothing owed, or the pool is dry — try again when it funds
     await client.query('UPDATE account_persistent SET omr = omr + $2, pass_owed = pass_owed - $2 WHERE account_id=$1', [accountId, pay]);
@@ -88,6 +89,12 @@ export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
 export async function sweepPassStipends(pool: DbPool) {
   const rows = (await pool.query('SELECT account_id FROM account_persistent WHERE pass_owed > 0')).rows;
   let paid = 0;
-  for (const r of rows) paid = round6(paid + (await settlePassStipend(pool, r.account_id)).paid);
+  for (const r of rows) {
+    try {
+      paid = round6(paid + (await settlePassStipend(pool, r.account_id)).paid);
+    } catch (e: DomainValue) {
+      console.error('[sweepPassStipends]', r.account_id, e?.code || e?.message || e);
+    }
+  }
   return { paid, accounts: rows.length };
 }

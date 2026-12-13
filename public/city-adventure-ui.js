@@ -99,7 +99,7 @@
           row.style.marginTop = '6px';
           row.append(
             el('strong', '', `${d.title}${d.completed ? ' · ✓ Completed' : ''}`),
-            el('div', 'd', `${d.district.toUpperCase()} · ${d.enemyName} (${d.enemyRole}) — ${d.summary}`),
+            el('div', 'd', `${String(d.district || 'city').toUpperCase()} · ${d.enemyName} (${d.enemyRole}) — ${d.summary}`),
           );
           const action = list(d.actions)[0];
           if (action) {
@@ -129,7 +129,7 @@
         card.style.marginTop = '6px';
         card.append(
           el('strong', '', `${npc.name} · ${npc.role}`),
-          el('div', 'd', `${npc.district.toUpperCase()} · Resident Favor ${Number(npc.favor || 0)}/3`),
+          el('div', 'd', `${String(npc.district || 'city').toUpperCase()} · Resident Favor ${Number(npc.favor || 0)}/3`),
         );
         const bar = el('div', 'row');
         bar.style.marginTop = '6px';

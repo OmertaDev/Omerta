@@ -211,7 +211,8 @@ export async function wearItemDurability(
       WHERE i.owner_scope = $1 AND i.owner_id = $2 AND i.template_id = $3
         AND i.state = 'active' AND COALESCE(s.remaining, $5) >= $4
       ORDER BY CASE WHEN COALESCE(s.remaining, $5) >= $6 THEN 0 ELSE 1 END, i.created_at ASC, i.id ASC
-      LIMIT 1`,
+      LIMIT 1
+      FOR UPDATE OF i`,
     [o.scope, o.id, templateId, minUsable, init, Math.max(1, w)],
   )).rows[0];
   if (!row) return { worn: false, remaining: null };
@@ -222,21 +223,27 @@ export async function wearItemDurability(
     )).rows[0];
     if (!ev) return { worn: false, remaining: init };
     const nextRem = Math.max(0, Math.min(150, init - w));
-    await client.query(
-      `INSERT INTO item_durability_states (item_id, creation_event, remaining, revision) VALUES ($1, $2, $3, 1)`,
-      [row.id, ev.id, nextRem],
+    const ins = await client.query(
+      `INSERT INTO item_durability_states (item_id, creation_event, remaining, revision)
+       VALUES ($1, $2, $3, 1)
+       ON CONFLICT (item_id) DO UPDATE
+         SET remaining = CASE WHEN item_durability_states.remaining > $4 THEN item_durability_states.remaining - $4 ELSE 0 END,
+             revision = item_durability_states.revision + 1
+       RETURNING remaining`,
+      [row.id, ev.id, nextRem, w],
     );
-    return { worn: true, remaining: nextRem };
+    return { worn: true, remaining: Number(ins.rows[0]?.remaining ?? nextRem) };
   }
   const nextRem = Math.max(0, Math.min(150, Number(row.remaining) - w));
-  await client.query(
+  const upd = await client.query(
     `UPDATE item_durability_states
         SET remaining = CASE WHEN remaining > $2 THEN remaining - $2 ELSE 0 END,
             revision = revision + 1
-      WHERE item_id = $1`,
+      WHERE item_id = $1
+      RETURNING remaining`,
     [row.id, w],
   );
-  return { worn: true, remaining: nextRem };
+  return { worn: true, remaining: Number(upd.rows[0]?.remaining ?? nextRem) };
 }
 
 export async function transferItem(

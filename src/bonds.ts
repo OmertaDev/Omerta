@@ -50,7 +50,7 @@ export async function bondQuoteBudgetUsage(db: Queryable, { excludeNonce }: Doma
     if (excludeNonce != null && String(row.nonce) === String(excludeNonce)) { excludedQuoteUnits = budget; continue; }
     if (row.settled_payout == null) outstanding += budget;
     else {
-      const delta = budget - parseUnits(String(row.settled_payout), 6);
+      const delta = budget - parseUnits(fixedDecimal(row.settled_payout, 6), 6);
       if (delta > 0n) settledAdjustment += delta;
     }
   }
@@ -84,7 +84,7 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
   const addr = payer == null ? null : norm(payer);
   if (payer != null && !addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
   const eth = num(principalEth);
-  if (!(eth >= BONDS.MIN_PRINCIPAL_ETH)) throw new GameError('min', `A bond takes at least ${BONDS.MIN_PRINCIPAL_ETH} ETH.`);
+  if (!Number.isFinite(eth) || !(eth >= BONDS.MIN_PRINCIPAL_ETH)) throw new GameError('min', `A bond takes at least ${BONDS.MIN_PRINCIPAL_ETH} ETH.`);
   // THE ON-CHAIN (WATCHER) PATH vs THE MOD/SIMULATE PATH. The `Bonded` event carries the AUTHORITATIVE
   // payout + POL/Vig split the contract already computed from the signed quote — but it does NOT re-emit
   // the quote's price/discount. So when `onchainPayout` is set (the watcher), BOOK the event's values
@@ -92,12 +92,12 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
   // the record. The mod/simulate path (no onchainPayout) re-derives payout from an explicit price+discount.
   const onchain = onchainPayout != null;
   const price = onchain ? (eth > 0 ? round6(num(onchainPayout) / eth) : 0) : num(priceOmrPerEth);
-  if (!onchain && !(price > 0)) throw new GameError('price', 'A bond needs a live OMR-ETH price.');
+  if (!onchain && (!Number.isFinite(price) || !(price > 0))) throw new GameError('price', 'A bond needs a live OMR-ETH price.');
   const disc = discountBps == null ? (onchain ? 0 : BONDS.DISCOUNT_BPS) : Number(discountBps);
   if (!(Number.isFinite(disc) && disc >= 0 && disc <= BONDS.MAX_DISCOUNT_BPS))
     throw new GameError('discount', `The discount runs 0–${BONDS.MAX_DISCOUNT_BPS} bps.`);
   const payout = onchain ? round6(num(onchainPayout)) : bondPayout(eth, price, disc);
-  if (!(payout > 0)) throw new GameError('payout', 'A bond payout must be positive.');
+  if (!Number.isFinite(payout) || !(payout > 0)) throw new GameError('payout', 'A bond payout must be positive.');
   const vestMs = BONDS.VEST_HOURS * 3600000;
   const client = await pool.connect();
   try {
@@ -114,9 +114,9 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
     // rejecting it here would stall the watcher. The contract has no lifetime signing-budget cap.
     if (!onchain) {
       const budget = await bondQuoteBudgetUsage(client, { excludeNonce: n });
-      const payoutUnits = parseUnits(String(payout), 6);
+      const payoutUnits = parseUnits(fixedDecimal(payout, 6), 6);
       const incoming = budget.excludedQuoteUnits > payoutUnits ? budget.excludedQuoteUnits : payoutUnits;
-      if (parseUnits(String(res.committed_omr), 6) + budget.outstanding + budget.settledAdjustment + incoming > parseUnits(String(res.capacity_omr), 6))
+      if (parseUnits(fixedDecimal(res.committed_omr, 6), 6) + budget.outstanding + budget.settledAdjustment + incoming > parseUnits(fixedDecimal(res.capacity_omr, 6), 6))
         throw new GameError('over_capacity', 'The lifetime bond budget is allocated to bonds and pending quotes.');
     }
     // attribute: an explicit accountId (mod/test) wins; else resolve the payer wallet → account (null = parked
@@ -139,10 +139,10 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
     // on-chain path every slice comes from the event (the contract is the source of truth); off-chain
     // the remainder rule sits on the VIG slice so the four sum to the principal exactly, no dust.
     const real = !!txHash;
-    const polEth = onchain ? round6(num(onchainPol)) : (real ? round6(eth * BONDS.POL_BPS / 10000) : 0);
+    const polEth = onchain ? round6(num(onchainPol) || 0) : (real ? round6(eth * BONDS.POL_BPS / 10000) : 0);
     const devEth = onchain ? round6(num(onchainDev) || 0) : (real ? round6(eth * BONDS.DEV_BPS / 10000) : 0);
     const rwaEth = onchain ? round6(num(onchainRwa) || 0) : (real ? round6(eth * BONDS.RWA_BPS / 10000) : 0);
-    const vigEth = onchain ? round6(num(onchainVig)) : (real ? round6(eth - polEth - devEth - rwaEth) : 0);
+    const vigEth = onchain ? round6(num(onchainVig) || 0) : (real ? round6(eth - polEth - devEth - rwaEth) : 0);
     // THE QUOTE-SIGNER ENRICHMENT: the Bonded event omits the quote's price/discount (it emits only the
     // resolved payout + POL/Vig split), so the watcher's effective values (payout/eth, disc 0) are a
     // fallback. If the server-signed quote is on file (chain.js:quoteBond persisted it by nonce), recover

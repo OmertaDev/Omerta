@@ -1084,7 +1084,7 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
         );
       } catch (e: DomainValue) { console.error('crew objectives_total sync (post-commit, non-fatal)', e?.code || e); }
     }
-    if (acct.referred_by && !acct.ref_paid && !acct.agent_flag && acct.referral_same_ip_hold !== true) {
+    if (acct?.referred_by && !acct.ref_paid && !acct.agent_flag && acct.referral_same_ip_hold !== true) {
       try { await maybeSparkReferral(pool, accountId); }
       catch (e: DomainValue) { console.error('referral spark (post-commit, non-fatal)', e?.code || e); }
       try { await maybeQualifyReferral(pool, accountId); }
@@ -1185,7 +1185,7 @@ function readOnlyClient(client: PoolClientLike) {
 export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: DomainValue) {
   await settleBleedIfDue(pool, accountId);
   const fast = await withCharacterRead(pool, accountId, fn);
-  return fast !== null ? fast : withCharacter(pool, accountId, fn, { allowBleeding: true });
+  return fast !== null ? fast : withCharacter(pool, accountId, fn, { allowBleeding: true, keepSleep: true });
 }
 
 // ═══ THE PERSIST COLUMN LISTS — named columns, never positions ═══════════════════════════════════
@@ -1336,7 +1336,7 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
         );
       } catch (e: DomainValue) { console.error('crew objectives_total sync (post-commit, non-fatal)', e?.code || e); }
     }
-    if (acct.referred_by && !acct.ref_paid && !acct.agent_flag && acct.referral_same_ip_hold !== true) {
+    if (acct?.referred_by && !acct.ref_paid && !acct.agent_flag && acct.referral_same_ip_hold !== true) {
       try { await maybeSparkReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral spark (post-commit, non-fatal)', e?.code || e); }
       try { await maybeQualifyReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral qualification (post-commit, non-fatal)', e?.code || e); }
       try { await maybeGrandReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral tier-2 (post-commit, non-fatal)', e?.code || e); }
@@ -1789,7 +1789,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const streetCool = coolLeft(ch.street_action_at);
   if (streetCool) throw new GameError('cooldown', `Let the street settle. Next job or deal in ${coolWait(streetCool)}.`, { cooldownSeconds: streetCool });
   const nowMs = Date.now();
-  let minigameResult: DomainValue = minigame;
+  let minigameResult: DomainValue = (minigame && typeof minigame === 'object' && !('token' in minigame)) ? minigame : null;
   let crackedPattern = false;
   if (crimeRequiresMinigame(c)) {
     const lockToolRows = (await client.query(

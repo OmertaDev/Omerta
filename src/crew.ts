@@ -56,6 +56,9 @@ export async function createCrew(ch: CharacterRecord, name: DomainValue, client:
 export async function inviteToCrew(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
+  const crew = (await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
+  if (!crew) throw new GameError('no_crew', "You're not in a crew.");
+  if (await crewIdOf(client, ch.account_id) !== crewId) throw new GameError('no_crew', "You're not in a crew.");
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
   if (n >= CREW.MAX_MEMBERS) throw new GameError('full', `Your crew is full (${CREW.MAX_MEMBERS}).`);
   const who = String(name || '').trim();
@@ -133,7 +136,7 @@ export async function setRecruiting(ch: CharacterRecord, on: DomainValue, client
 
 export async function requestJoin(ch: CharacterRecord, crewId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (await crewIdOf(client, ch.account_id)) throw new GameError('in_crew', 'Leave your current crew first.');
-  const crew = (await client.query('SELECT id, name, leader_account, recruiting FROM crews WHERE id=$1', [crewId])).rows[0];
+  const crew = (await client.query('SELECT id, name, leader_account, recruiting FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
   if (!crew) throw new GameError('gone', 'That crew no longer exists.');
   if (!crew.recruiting) throw new GameError('closed', "That crew isn't taking requests.");
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [crewId])).rows[0].n);
@@ -281,7 +284,7 @@ export async function setCrewTarget(ch: CharacterRecord, name: DomainValue, kind
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss of the crew calls the target.');
-  const k = kind === 'hospitalize' ? 'hospitalize' : 'kill';
+  const k = kind == null ? 'kill' : String(kind).trim();
   if (!BKINDS.has(k)) throw new GameError('kind', "A hit is 'kill' or 'hospitalize'.");
   const who = String(name || '').trim();
   if (!who) throw new GameError('name', 'Name the mark.');

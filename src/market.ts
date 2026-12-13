@@ -70,11 +70,11 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     if (car.listed) throw new GameError('listed', "It's already on the block.");
     if (car.pledged) throw new GameError('pledged', "That car's pledged as loan collateral — square the debt first."); // Loan step 2
     const minBid = Math.floor(Number(opts.minBid) || 0);
-    if (minBid < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    if (!Number.isSafeInteger(minBid) || minBid < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
     const buyNow = opts.buyNow != null ? Math.floor(Number(opts.buyNow)) : null;
-    if (buyNow != null && buyNow < minBid) throw new GameError('bad_buy_now', 'Buy-now under the minimum bid makes no sense.');
+    if (buyNow != null && (!Number.isSafeInteger(buyNow) || buyNow < minBid)) throw new GameError('bad_buy_now', 'Buy-now under the minimum bid makes no sense.');
     const reserve = opts.reserve != null ? Math.floor(Number(opts.reserve)) : null;
-    if (reserve != null && (reserve < minBid || (buyNow != null && reserve > buyNow)))
+    if (reserve != null && (!Number.isSafeInteger(reserve) || reserve < minBid || (buyNow != null && reserve > buyNow)))
       throw new GameError('bad_reserve', 'A reserve sits between the minimum bid and buy-now.');
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(buyNow ?? reserve ?? minBid) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h))); // BROKER (skills) + TRADES + SHARK doctrine stack; the floor re-asserts
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
@@ -359,7 +359,7 @@ export async function claimOrder(ch: CharacterRecord, listingId: DomainValue, cl
   await setCargo(client, ch.id, l.good_id, h.owned.cargo[l.good_id]);
   const left = avail - n;
   await client.query('UPDATE market_listings SET filled_qty=$2 WHERE id=$1', [listingId, left]);
-  if (l.status === 'live' && Number(l.qty) === 0 && left === 0)
+  if ((l.status === 'live' || l.status === 'expired') && Number(l.qty) === 0 && left === 0)
     await client.query("UPDATE market_listings SET status='sold' WHERE id=$1", [listingId]);
   return { ok: true, claimed: n, awaiting: left, good: l.good_id };
 }
@@ -541,6 +541,7 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
   const l = (await client.query(
     "SELECT * FROM market_listings WHERE id=$1 AND status IN ('live','expired') FOR UPDATE", [listingId])).rows[0];
   if (!l || l.seller_character !== ch.id) throw new GameError('no_listing', 'Not your listing.');
+  if ((l.bidder || null) !== (pre?.bidder || null)) throw new GameError('again', 'The board moved — try again.');
   const belowUnmetReserve = l.kind === 'car' && l.reserve != null && l.bidder && Number(l.bid) < Number(l.reserve);
   if (l.bidder && !belowUnmetReserve) throw new GameError('bid_standing', 'Someone holds a bid that can take it — the hammer decides now.');
   if (l.kind === 'car') {

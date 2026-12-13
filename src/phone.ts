@@ -131,10 +131,20 @@ export async function phoneBoard(pool: DbPool, accountId: DomainValue) {
   }
   let inbox: DomainValue[] = [], unreadInbox = 0;
   if (me) {
+    const parsePayload = (raw: DomainValue): Record<string, DomainValue> => {
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+      if (typeof raw !== 'string' || !raw) return {};
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        return {};
+      }
+    };
     const ns = (await pool.query(
       'SELECT id, type, payload, delivered, created_at FROM notifications WHERE character_id=$1 ORDER BY created_at DESC LIMIT 30',
       [me.id])).rows;
-    inbox = ns.map((n: DomainValue) => ({ id: n.id, type: n.type, payload: JSON.parse(n.payload), unread: !n.delivered, at: n.created_at }));
+    inbox = ns.map((n: DomainValue) => ({ id: n.id, type: n.type, payload: parsePayload(n.payload), unread: !n.delivered, at: n.created_at }));
     unreadInbox = inbox.filter((n: DomainValue) => n.unread).length;
   }
   const blocks = await blockList(pool, accountId);

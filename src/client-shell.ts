@@ -27,15 +27,16 @@ export function prepareClientShell(source: DomainValue, readAsset: DomainValue =
     .filter((line: DomainValue) => /\.ux-(?:practice|landing-details)\b|^\.ux-kicker\b/.test(line)).join('\n') || '';
   const dependency = (url: DomainValue) => tagged(url, version(readAsset(url.split('?')[0]) || html));
   const config = { runtime: `/game-runtime.js?v=${revision}`, scripts: scripts.map(dependency), styles: styles.map(dependency) };
-  const loader = `(${landingLoader.toString().replaceAll('\r\n', '\n')})();`.replace('/* OMERTA_LANDING_CONFIG */', `const CONFIG = ${JSON.stringify(config)};`)
-    .replace('/* OMERTA_LANDING_LANGUAGES */', runtime.slice(languageStart, languageEnd))
-    .replace('/* OMERTA_LANDING_SCENES */', `const scenes = ${scenes};`)
-    .replace('/* OMERTA_PUBLIC_LANDING */', publicLanding || 'function landing() {}');
+  const loader = `(${landingLoader.toString().replaceAll('\r\n', '\n')})();`
+    .replace('/* OMERTA_LANDING_CONFIG */', () => `const CONFIG = ${JSON.stringify(config)};`)
+    .replace('/* OMERTA_LANDING_LANGUAGES */', () => runtime.slice(languageStart, languageEnd))
+    .replace('/* OMERTA_LANDING_SCENES */', () => `const scenes = ${scenes};`)
+    .replace('/* OMERTA_PUBLIC_LANDING */', () => publicLanding || 'function landing() {}');
   let landing = html.replace(`<script>\n${runtime}\n</script>`, '')
     .replace(/<script src="[^"]+"[^>]*><\/script>/g, '')
     .replace(/<link rel="stylesheet" href="([^"]+)"[^>]*>/g, (tag: DomainValue, url: DomainValue) => styles.includes(url) ? '' : tag)
     .replace('id="screen-auth" class="landing hidden"', 'id="screen-auth" class="landing"');
-  if (publicStyles) landing = landing.replace('</head>', `<style id="omerta-public-navigation">${publicStyles}</style>\n</head>`);
+  if (publicStyles) landing = landing.replace('</head>', () => `<style id="omerta-public-navigation">${publicStyles}</style>\n</head>`);
   landing = landing.replace(/(<p id="guest-status"[^>]*><\/p>)/,
     '$1<p id="client-load-failure" class="ctahint" role="alert" hidden>The city could not load. Check your connection, then <button class="act" type="button" onclick="location.reload()">reload the page</button>.</p>');
   const transport = '<script>(()=>{const failure=document.getElementById("client-load-failure");const timer=setTimeout(()=>{failure.hidden=false},15000);window.OmertaLandingTransport={failed(){clearTimeout(timer);failure.hidden=false},loaded(){clearTimeout(timer);failure.hidden=window.OmertaLandingReady===true}}})();</script>';

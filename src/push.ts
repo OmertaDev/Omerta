@@ -104,21 +104,50 @@ export async function endpointAllowed(endpoint: DomainValue) {
 
 const MAX_PUSH_SUBS_PER_ACCOUNT = 5;
 export async function saveSubscription(pool: DbPool, accountId: DomainValue, sub: DomainValue) {
-  if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
+  const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint.trim() : '';
+  const p256dh = typeof sub?.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
+  const auth = typeof sub?.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
+  if (!endpoint || endpoint.length > 2048 || !p256dh || p256dh.length > 512 || !auth || auth.length > 512) {
     throw new GameError('bad_sub', 'Invalid push subscription.');
   }
-  if (!(await endpointAllowed(sub.endpoint))) throw new GameError('bad_sub', 'Invalid push subscription.');
-  const existing = (await pool.query(
-    'SELECT endpoint FROM push_subscriptions WHERE account_id=$1',
-    [accountId],
-  )).rows;
-  if (existing.length >= MAX_PUSH_SUBS_PER_ACCOUNT && !existing.some((r: DomainValue) => r.endpoint === sub.endpoint)) {
-    throw new GameError('max_subs', `You can keep at most ${MAX_PUSH_SUBS_PER_ACCOUNT} push devices per account.`);
+  if (!(await endpointAllowed(endpoint))) throw new GameError('bad_sub', 'Invalid push subscription.');
+  const run = async (db: DomainValue, inTx: boolean) => {
+    if (inTx) {
+      await db.query("SELECT pg_advisory_xact_lock(hashtext('push_sub:' || $1::text))", [accountId]);
+    }
+    const existing = (await db.query(
+      'SELECT endpoint FROM push_subscriptions WHERE account_id=$1',
+      [accountId],
+    )).rows;
+    if (existing.length >= MAX_PUSH_SUBS_PER_ACCOUNT && !existing.some((r: DomainValue) => r.endpoint === endpoint)) {
+      throw new GameError('max_subs', `You can keep at most ${MAX_PUSH_SUBS_PER_ACCOUNT} push devices per account.`);
+    }
+    const saved = (await db.query(
+      `INSERT INTO push_subscriptions (id, account_id, endpoint, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (endpoint) DO UPDATE SET p256dh=$4, auth=$5
+         WHERE push_subscriptions.account_id=$2
+         RETURNING id`,
+      [uid(), accountId, endpoint, p256dh, auth],
+    )).rows;
+    if (!saved.length) {
+      throw new GameError('bad_sub', 'Invalid push subscription.');
+    }
+  };
+  if (typeof (pool as DomainValue).connect === 'function') {
+    const client = await (pool as DomainValue).connect();
+    try {
+      await client.query('BEGIN');
+      await run(client, true);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  } else {
+    await run(pool, false);
   }
-  await pool.query(
-    `INSERT INTO push_subscriptions (id, account_id, endpoint, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (endpoint) DO UPDATE SET account_id=$2, p256dh=$4, auth=$5`,
-    [uid(), accountId, sub.endpoint, sub.keys.p256dh, sub.keys.auth]);
   return { ok: true, subscribed: true };
 }
 export async function removeSubscription(pool: DbPool, accountId: DomainValue, endpoint: DomainValue) {
@@ -214,7 +243,7 @@ let deliverChannel = async (pool: DbPool, channel: DomainValue, title: string, b
     const text = `**OMERTÀ — ${title}**\n${body}`;
     const payload = channel.kind === 'telegram'
       ? { chat_id: channel.target, text: `OMERTÀ — ${title}\n${body}`, disable_web_page_preview: true }
-      : { content: text };
+      : { content: text, allowed_mentions: { parse: [] } };
     const res = await fetch(channel.endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

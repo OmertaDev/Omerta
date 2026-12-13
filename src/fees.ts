@@ -44,8 +44,11 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
   if (kind !== 'mint' && kind !== 'respawn' && kind !== 'reroll') throw new GameError('bad_fee_kind', `Unknown fee kind: ${kind}`);
   const addr = norm(payer);
   if (!addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
-  const n = Number(nonce);
-  if (!Number.isInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad payment nonce.');
+  const validNonceType = typeof nonce === 'number'
+    || typeof nonce === 'bigint'
+    || (typeof nonce === 'string' && nonce.trim() !== '');
+  const n = validNonceType ? Number(nonce) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad payment nonce.');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

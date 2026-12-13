@@ -1,7 +1,7 @@
 // Read-only presentation helpers. They never submit actions or grant game authority.
 (() => {
   const number = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
-  const known = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null;
+  const known = v => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null;
   window.PlayerExperience = Object.freeze({
     marketQuote(l, input, me, fees = {}, now = Date.now()) {
       const qty = /^\d+$/.test(String(input)) ? Number(input) : NaN;
@@ -33,8 +33,15 @@
     marketListings(listings, filters = {}) {
       return listings.filter(l=>(!filters.direction || filters.direction==='all' || (filters.direction==='sell' ? l.kind==='order' : l.kind!=='order'))
         && (!filters.kind || filters.kind==='all' || l.kind===filters.kind)
-        && (!filters.district || l.district===filters.district)).slice().sort((a,b)=>filters.sort==='expiry'
-          ? Date.parse(a.expiresAt)-Date.parse(b.expiresAt) : (known(a.unitPrice)??Infinity)-(known(b.unitPrice)??Infinity));
+        && (!filters.district || l.district===filters.district)).slice().sort((a,b)=>{
+          if (filters.sort==='expiry') {
+            const ta = Date.parse(a.expiresAt), tb = Date.parse(b.expiresAt);
+            const va = Number.isFinite(ta) ? ta : Infinity, vb = Number.isFinite(tb) ? tb : Infinity;
+            return va === vb ? 0 : va < vb ? -1 : 1;
+          }
+          const pa = known(a.unitPrice) ?? Infinity, pb = known(b.unitPrice) ?? Infinity;
+          return pa === pb ? 0 : pa < pb ? -1 : 1;
+        });
     },
     bank(me) {
       const total=known(me.bank), transit=known(me.bankInTransit);
@@ -67,7 +74,7 @@
       return known(me?.level)===null||known(required)===null?'Refresh to load the access requirement.':Number(me.level)<Number(required)?`Requires level ${required}. You are level ${me.level}.`:'';
     },
     nextUnlock(me, crimes) {
-      const next = crimes.filter(c => Number.isFinite(Number(c.lvl)) && Number(c.lvl) > number(me.level))
+      const next = crimes.filter(c => Number.isFinite(Number(c.lvl)) && Number(c.lvl) > number(me?.level))
         .sort((a,b) => a.lvl-b.lvl);
       if (!next.length) return null;
       return { level: Number(next[0].lvl), names: next.filter(c=>Number(c.lvl)===Number(next[0].lvl)).map(c=>c.name) };
@@ -106,13 +113,14 @@
       });
     },
     waiting(me) {
+      const m = me || {};
       const clocks = [['gtaSeconds','Car theft'],['heistSeconds','Heists'],['trainSeconds','Training'],['missionSeconds','Missions']]
-        .filter(([key])=>number(me[key])>0).map(([key,label])=>({label,seconds:number(me[key])}));
+        .filter(([key])=>number(m[key])>0).map(([key,label])=>({label,seconds:number(m[key])}));
       const destinations = [];
-      if (!number(me.jailSeconds) && !number(me.hospSeconds) && !number(me.safeSeconds)) {
+      if (!number(m.jailSeconds) && !number(m.hospSeconds) && !number(m.safeSeconds)) {
         destinations.push({ tab:'streets',label:'Review crime and trade options' });
-        if (!number(me.gtaSeconds)) destinations.push({ tab:'garage',label:'Review car theft' });
-        if (!number(me.heistSeconds)) destinations.push({ tab:'scores',label:'Look for a heist role' });
+        if (!number(m.gtaSeconds)) destinations.push({ tab:'garage',label:'Review car theft' });
+        if (!number(m.heistSeconds)) destinations.push({ tab:'scores',label:'Look for a heist role' });
       }
       destinations.push({ tab:'family',label:'Review Family goals' });
       return { clocks, destinations:destinations.slice(0,3) };
@@ -129,7 +137,7 @@
       if (number(seconds)<=0) return 'Expired report. Refresh before use.';
       return kind==='informant' ? 'Informant report: bypasses disinformation.' : 'Wiretap report: disinformation can affect these facts.';
     },
-    roleLabel(role,stats) { return `${role} (${stats[role] || 'role skill'})`; },
+    roleLabel(role,stats) { return `${role} (${stats?.[role] || 'role skill'})`; },
     blockerLabel(code) { return ({jailed:'in jail',hospitalized:'in hospital',safehouse:'in hiding',cooldown:'resting',dead:'dead',attempts:'no rescue attempts left',free:'already free'})[code] || 'not ready'; },
     skylineWeenies(me, weenies) {
       const lvl = number(me?.level || 1);

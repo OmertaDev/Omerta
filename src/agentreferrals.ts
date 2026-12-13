@@ -132,12 +132,13 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
   const qCash = Math.floor(Number(qualifiedCash));
   const rCash = Math.floor(Number(retainedCash));
   const maxR = Math.floor(Number(maxRecruits));
-  if (!(qCash > 0 && rCash >= 0 && maxR > 0)) {
-    const err: DomainValue = new Error('qualifiedCash > 0, retainedCash >= 0, and maxRecruits > 0 are required.');
+  const reserve = (qCash + rCash) * maxR;
+  if (!(Number.isSafeInteger(qCash) && Number.isSafeInteger(rCash) && Number.isSafeInteger(maxR)
+      && qCash > 0 && rCash >= 0 && maxR > 0 && Number.isSafeInteger(reserve) && reserve > 0)) {
+    const err: DomainValue = new Error('qualifiedCash > 0, retainedCash >= 0, and maxRecruits > 0 must be finite safe integers.');
     err.code = 'bad_budget';
     throw err;
   }
-  const reserve = (qCash + rCash) * maxR;
   const budgetId = String(id || `${campaignId}:${epochKey}`).slice(0, 80);
   const client = await pool.connect();
   let effectiveReserved = reserve;
@@ -160,6 +161,11 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
     effectiveMaxRecruits = Math.max(maxR, qPaid, rPaid);
     const worstCase = (qCash + rCash) * effectiveMaxRecruits;
     effectiveReserved = Math.max(paid, worstCase);
+    if (!Number.isSafeInteger(worstCase) || !Number.isSafeInteger(effectiveReserved) || effectiveReserved <= 0) {
+      const err: DomainValue = new Error('Budget reserve exceeds safe integer bounds.');
+      err.code = 'bad_budget';
+      throw err;
+    }
     await client.query(
       `INSERT INTO agent_acquisition_budgets
          (id, campaign_id, epoch_key, liability_cap, reserved, paid, qualified_cash,

@@ -175,7 +175,8 @@ export async function bookConfirmedLiquidityBuyback(q: Queryable, row: DomainVal
     await q.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE');
     if (!direct) {
       const prior = (await q.query('SELECT price_omr_per_eth FROM vig_buyback WHERE real AND created_at <= $1 ORDER BY created_at DESC LIMIT 1', [at])).rows[0];
-      const jump = Number(process.env.VIG_MAX_PRICE_JUMP) || 10;
+      const rawJump = process.env.VIG_MAX_PRICE_JUMP;
+      const jump = rawJump == null || rawJump === '' ? 10 : Number(rawJump);
       if (!Number.isFinite(jump) || jump < 1) fail('Invalid Vig price continuity policy');
       if (prior) {
         const lastWei = scaledDecimal(prior.price_omr_per_eth), jumpWei = scaledDecimal(String(jump));
@@ -185,8 +186,10 @@ export async function bookConfirmedLiquidityBuyback(q: Queryable, row: DomainVal
       const revenue = await scalarWei(q, 'SELECT COALESCE(SUM(vig_eth),0) s FROM vig_revenue');
       const spent = await scalarWei(q, 'SELECT COALESCE(SUM(eth_spent),0) s FROM vig_buyback WHERE real', true);
       if (event.ethSpent > revenue - spent) fail('Confirmed Vig spend exceeds recorded revenue; hold until inflow indexing catches up');
+      const sameTx = (await q.query('SELECT 1 FROM vig_buyback WHERE lower(tx_hash) = lower($1) LIMIT 1', [event.txHash])).rows[0];
+      const buybackTxRef = sameTx ? `${event.txHash}:${event.sequence}` : event.txHash;
       await q.query('INSERT INTO vig_buyback (id,eth_spent,omr_bought,price_omr_per_eth,to_reserve,to_prize,tx_hash,real,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8)',
-        [id, eth, bought, price, primary, secondary, event.txHash, at]);
+        [id, eth, bought, price, primary, secondary, buybackTxRef, at]);
       await q.query('INSERT INTO dex_swaps (ref,eth_spent,omr_received,price_omr_per_eth,real,booked,created_at) VALUES ($1,$2,$3,$4,true,true,$5)',
         [ref, eth, bought, price, at]);
     }
@@ -303,7 +306,9 @@ export async function bookConfirmedLiquidityAction(q: Queryable, row: DomainValu
       kind = e.succeeded ? 'genesis_migrated' : 'genesis_failed';
     } else if (meta.kind === 'genesis_sweep_unsold' && parsed.eventName === 'UnsoldReturned') {
       kind = 'genesis_unsold'; gross = e.amount; currency = lower(meta.omr);
-      if (meta.treasury) exactDeliveries(segment, currency, row.target, [[meta.treasury, e.amount]]);
+      const treasury = meta.treasuryRecipient || meta.treasury;
+      if (!treasury) fail('Unsold-token sweep receipt missing approved treasury metadata');
+      exactDeliveries(segment, currency, row.target, [[treasury, e.amount]]);
     } else continue;
     await q.query('INSERT INTO liquidity_flow_receipts (id,chain_id,contract_address,tx_hash,log_index,kind,currency,gross_wei,details_json,block_number,block_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
       [id, chainId, lower(log.address), lower(receipt.transactionHash), logIndex, kind, currency, gross.toString(),

@@ -93,10 +93,11 @@ export function validateLiquidityManifest(raw: DomainValue) {
   integer(m.gas.confirmations, 100); integer(m.gas.maxSnapshotAgeSeconds, 300);
   if (!Array.isArray(m.jobs) || m.jobs.length > 32) throw problem('invalid_jobs');
   const ids = new Set<DomainValue>(), lanes = new Set<DomainValue>();
+  const hasContract = (key: DomainValue) => typeof key === 'string' && Object.hasOwn(m.contracts, key);
   for (const j of m.jobs) {
-    if (!JOB_KEYS[j.kind]) throw problem('unsupported_job_kind');
+    if (typeof j.kind !== 'string' || !Object.hasOwn(JOB_KEYS, j.kind)) throw problem('unsupported_job_kind');
     exactKeys(j, ['id', 'kind', 'target', 'intervalSeconds', 'minNativeValue', ...JOB_KEYS[j.kind]]);
-    if (!/^[a-zA-Z0-9_-]{1,50}$/.test(j.id || '') || ids.has(j.id) || !m.contracts[j.target]) throw problem('invalid_job_identity');
+    if (!/^[a-zA-Z0-9_-]{1,50}$/.test(j.id || '') || ids.has(j.id) || !hasContract(j.target)) throw problem('invalid_job_identity');
     ids.add(j.id); integer(j.intervalSeconds);
     if (!serviceJob(j.kind)) {
       j.minNativeValue = String(nat(j.minNativeValue));
@@ -110,7 +111,7 @@ export function validateLiquidityManifest(raw: DomainValue) {
       if (!['native', 'omr'].includes(j.asset)) throw problem('invalid_hook_asset');
       exactKeys(j.recipients, ['dev', 'rwa', 'community', 'lp']);
       for (const name of ['dev', 'rwa', 'community', 'lp']) j.recipients[name] = addr(j.recipients[name]);
-      if (j.initializer && !m.contracts[j.initializer]) throw problem('unknown_hook_initializer');
+      if (j.initializer && !hasContract(j.initializer)) throw problem('unknown_hook_initializer');
     }
     if (['buyback', 'token_revenue'].includes(j.kind)) {
       if (![0, 1, 2, 3].includes(j.stream)) throw problem('invalid_revenue_stream');
@@ -122,14 +123,14 @@ export function validateLiquidityManifest(raw: DomainValue) {
       if (j.stream === 3 && j.primaryRecipient !== m.contracts.polVault.address) throw problem('invalid_pol_custody');
     }
     if (j.kind === 'pol_collect') { j.deskRecipient = addr(j.deskRecipient); j.vigRecipient = addr(j.vigRecipient); }
-    if (j.kind === 'pol_fund_inventory' && !m.contracts[j.executor]) throw problem('unknown_inventory_executor');
+    if (j.kind === 'pol_fund_inventory' && !hasContract(j.executor)) throw problem('unknown_inventory_executor');
     if (j.kind === 'gas_topup') {
       j.recipient = addr(j.recipient);
       // This journal controls exactly one funded wallet. Oracle/other gas wallets need separate explicit policy.
       if (j.recipient !== m.keeper) throw problem('undeclared_keeper_recipient');
     }
     if (j.kind.startsWith('bank_')) {
-      for (const ref of (j.kind==='bank_fund_buffer'?['asset','transmuter','debtToken']:['asset','vault','transmuter','debtToken'])) if (!m.contracts[j[ref]]) throw problem('missing_bank_dependency_pin');
+      for (const ref of (j.kind==='bank_fund_buffer'?['asset','transmuter','debtToken']:['asset','vault','transmuter','debtToken'])) if (!hasContract(j[ref])) throw problem('missing_bank_dependency_pin');
       if (!Number.isSafeInteger(j.assetDecimals) || j.assetDecimals<0 || j.assetDecimals>18) throw problem('invalid_bank_asset_decimals');
       j.minAssetAmount=String(nat(j.minAssetAmount));
       if (j.kind!=='bank_fund_buffer') j.feeRecipient=addr(j.feeRecipient);
@@ -160,8 +161,13 @@ export function liquidityKeeperConfig(env = process.env) {
   if (createHash('sha256').update(bytes).digest('hex') !== lower(env.LIQUIDITY_AUTOMATION_MANIFEST_SHA256)) throw problem('manifest_digest_mismatch');
   const manifest = validateLiquidityManifest(JSON.parse(bytes));
   if (Number(env.CHAIN_ID) !== manifest.chainId) throw problem('wrong_chain');
-  const rpcUrls = [...new Set([env.CHAIN_RPC_URL || '', ...(env.LIQUIDITY_RPC_URLS || '').split(',').filter(Boolean)].map((value: DomainValue) => {
-    const url = new URL(value.trim());
+  const rawRpcUrls = [env.CHAIN_RPC_URL, ...(env.LIQUIDITY_RPC_URLS || '').split(',')]
+    .map((value: DomainValue) => String(value || '').trim())
+    .filter(Boolean);
+  if (!rawRpcUrls.length) throw problem('invalid_rpc_transport');
+  const rpcUrls = [...new Set(rawRpcUrls.map((value: DomainValue) => {
+    let url: URL;
+    try { url = new URL(value); } catch { throw problem('invalid_rpc_transport'); }
     if (url.protocol !== 'https:' && !(env.NODE_ENV !== 'production' && url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw problem('invalid_rpc_transport');
     return url.href;
   }))];
@@ -495,7 +501,7 @@ export async function runLiquidityKeeper(pool: DbPool, { config, clients, onConf
     const plan=planLiquidityActions(m,snapshot,{completedJobKeys:current.map((r: DomainValue)=>r.jobKey),planningContext:resolvedContext,lastAttemptByJob});
     if (dryRun) return {state:'planned',alert:false,plan};
     const action=plan.actions[0];
-    if (!action) return {state:'idle',alert:plan.blocked.some((b: DomainValue)=>!['interval_already_attempted','below_economic_threshold','job_not_ready'].includes(b.reason)),plan};
+    if (!action) return {state:'idle',alert:plan.blocked.some((b: DomainValue)=>!['interval_already_attempted','below_economic_threshold','job_not_ready','genesis_job_not_due','bank_below_asset_threshold','buyback_not_ready','pol_inventory_or_quote_unavailable','desk_band_strategy_required'].includes(b.reason)),plan};
     if (action.accountingRequired && !onConfirmed) return {state:'blocked',reason:'accounting_handler_required',alert:true,plan};
     // One newly signed transaction per invocation; pending receipt reconciliation always runs first.
     return await runKeeperTransaction(pool,{...action,chainId:m.chainId,wallet:m.keeper,clients,onConfirmed,preSettlement:verifyReceipt,

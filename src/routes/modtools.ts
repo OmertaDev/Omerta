@@ -35,25 +35,47 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       Loans.fundLoanHouse(pool, req.body?.amount));
     app.post('/v1/mod/ban', { preHandler: modAuth }, async (req: DomainValue) => {
       const { accountId, reason } = req.body || {};
-      if (!accountId) throw new G.GameError('args', 'accountId required.');
-      await pool.query("UPDATE accounts SET status='banned' WHERE id=$1", [accountId]);
-      await A.invalidatePendingAuthFlows(pool, accountId);
-      await pool.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
-      await pool.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
-        [accountId, 'ban', reason || null, 'mod']);
+      if (typeof accountId !== 'string' || !accountId.trim()) throw new G.GameError('args', 'accountId required.');
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const updated = await client.query("UPDATE accounts SET status='banned' WHERE id=$1", [accountId]);
+        if (!updated.rowCount) throw new G.GameError('not_found', 'No such account.');
+        await A.invalidatePendingAuthFlows(client, accountId);
+        await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
+        await client.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
+          [accountId, 'ban', reason || null, 'mod']);
+        await client.query('COMMIT');
+      } catch (e: DomainValue) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw G.deadlockToRetry(e);
+      } finally {
+        client.release();
+      }
       closeAccountSockets(accountId, 4003, 'banned'); // red-team R4 F1: cut the live intel feed now, not at their leisure
       return { ok: true };
     });
     app.post('/v1/mod/revoke', { preHandler: modAuth }, async (req: DomainValue) => {
       const { accountId } = req.body || {};
-      if (!accountId) throw new G.GameError('args', 'accountId required.');
-      await pool.query(
-        `UPDATE accounts SET token_version=token_version+1,
-           guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
-        [accountId],
-      );
-      await A.invalidatePendingAuthFlows(pool, accountId);
-      await pool.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
+      if (typeof accountId !== 'string' || !accountId.trim()) throw new G.GameError('args', 'accountId required.');
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const updated = await client.query(
+          `UPDATE accounts SET token_version=token_version+1,
+             guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
+          [accountId],
+        );
+        if (!updated.rowCount) throw new G.GameError('not_found', 'No such account.');
+        await A.invalidatePendingAuthFlows(client, accountId);
+        await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
+        await client.query('COMMIT');
+      } catch (e: DomainValue) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw G.deadlockToRetry(e);
+      } finally {
+        client.release();
+      }
       closeAccountSockets(accountId, 4008, 'token_revoked'); // cut any live socket too
       return { ok: true };
     });
@@ -90,14 +112,17 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         const pocket = Math.max(0, Math.floor(Number(ch.cash)));
         let want: DomainValue;
         if (amount === undefined || amount === null || amount === '') want = pocket; // "confiscate all"
-        else { const n = Number(amount); want = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0; }
+        else {
+          const n = Number(amount);
+          want = typeof amount !== 'boolean' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+        }
         const amt = Math.max(0, Math.min(want, pocket));
         await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [characterId, amt]);
         await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [amt]);
         await G.ledger(client, { characterId, currency: 'cash', amount: -amt, reason: 'mod:confiscate' });
         await client.query('COMMIT');
         return { ok: true, confiscated: amt };
-      } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; }
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw G.deadlockToRetry(e); }
       finally { client.release(); }
     });
     app.post('/v1/mod/invites', { preHandler: modAuth }, async (req: DomainValue) => {
@@ -174,8 +199,16 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       Bank.recordBankBuy(pool, { ref: req.body?.ref, asset: req.body?.asset,
         spent: req.body?.spent, omrBought: req.body?.omr,
         bootstrap: req.body?.bootstrap === true, txHash: modRealTxHash(req) }));
-    app.post('/v1/mod/bank/epoch', { preHandler: modAuth }, async (req: DomainValue) =>
-      Bank.runCityLeg(pool, { ...(req.body?.endDay != null ? { endDay: Number(req.body.endDay) } : {}) }));
+    app.post('/v1/mod/bank/epoch', { preHandler: modAuth }, async (req: DomainValue) => {
+      const raw = req.body?.endDay;
+      if (raw == null) return Bank.runCityLeg(pool, {});
+      if (typeof raw === 'boolean' || (typeof raw === 'string' && !raw.trim())) {
+        throw new G.GameError('args', 'endDay must be a non-negative integer.');
+      }
+      const n = Number(raw);
+      if (!Number.isSafeInteger(n) || n < 0) throw new G.GameError('args', 'endDay must be a non-negative integer.');
+      return Bank.runCityLeg(pool, { endDay: n });
+    });
     // ── THE FAMILY BUYBACK (the treasury→family split's keeper, src/community.js) ───────────────
     app.get('/v1/mod/community', { preHandler: modAuth }, async () => Community.runFamilyBuybackInvariants(pool));
     app.post('/v1/mod/community/buy', { preHandler: modAuth }, async (req: DomainValue) =>
@@ -201,7 +234,15 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       Bonds.recordBond(pool, { nonce: req.body?.nonce, accountId: req.body?.account, payer: req.body?.payer, principalEth: req.body?.principalEth, priceOmrPerEth: req.body?.price, discountBps: req.body?.discountBps, txHash: modRealTxHash(req) }));
     app.post('/v1/mod/reserve/fund', { preHandler: modAuth }, async (req: DomainValue) => Chain.fundReserve(pool, req.body?.amount));
     app.get('/v1/mod/reserve', { preHandler: modAuth }, async () => Chain.reserveStatus(pool));
-    app.post('/v1/mod/reserve/claimed', { preHandler: modAuth }, async (req: DomainValue) => Chain.markClaimed(pool, Number(req.body?.nonce)));
+    app.post('/v1/mod/reserve/claimed', { preHandler: modAuth }, async (req: DomainValue) => {
+      const raw = req.body?.nonce;
+      if (raw == null || typeof raw === 'boolean' || (typeof raw === 'string' && !raw.trim())) {
+        throw new G.GameError('args', 'nonce must be a non-negative integer.');
+      }
+      const n = Number(raw);
+      if (!Number.isSafeInteger(n) || n < 0) throw new G.GameError('args', 'nonce must be a non-negative integer.');
+      return Chain.markClaimed(pool, n);
+    });
     app.get('/v1/mod/deeds/stranded', { preHandler: modAuth }, async () => Chain.strandedDeeds(pool));
     app.get('/v1/mod/items/stranded', { preHandler: modAuth }, async () => Chain.strandedItems(pool));
     app.post('/v1/mod/deeds/recover', { preHandler: modAuth }, async (req: DomainValue) =>
@@ -265,16 +306,17 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     });
     app.post('/v1/mod/emission/fund', { preHandler: modAuth }, async (req: DomainValue) => {
       const amt = Number(req.body?.amount);
-      if (!(amt > 0)) throw new G.GameError('amount', 'Positive amounts only.');
+      if (!Number.isFinite(amt) || amt <= 0) throw new G.GameError('amount', 'Positive amounts only.');
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         const f = (await client.query('SELECT fund FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
+        if (!f) throw new G.GameError('fund', 'Event fund record unavailable.');
         if (Number(f.fund) < amt) throw new G.GameError('fund', `The event fund holds ${Math.floor(Number(f.fund))} $OMR — not ${amt}.`);
         await client.query('UPDATE street_tax SET fund = fund - $1 WHERE id=1', [amt]);
         await client.query('UPDATE stake_pool SET balance = balance + $1, lifetime_funded = lifetime_funded + $1 WHERE id=1', [amt]);
         await client.query('COMMIT');
         return { ok: true, funded: amt, fromEventFund: true };
-      } catch (e: DomainValue) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw G.deadlockToRetry(e); } finally { client.release(); }
     });
 }

@@ -1,4 +1,5 @@
 import type { DomainValue } from './types.ts';
+import { createHash } from 'node:crypto';
 // ── src/cardpng.js — rasterize a BROADCAST card SVG → PNG for social unfurls ──
 
 let _render: DomainValue = null;       // an async SVG→PNG renderer (svg, opts) → Promise<Buffer>, once loaded
@@ -15,10 +16,8 @@ async function loadResvg() {
   return _render;
 }
 
-function keyOf(svg: DomainValue) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < svg.length; i++) { h ^= svg.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  return (h >>> 0).toString(36);
+function keyOf(svg: string) {
+  return createHash('sha256').update(svg).digest('hex');
 }
 
 const CACHE = new Map<DomainValue, DomainValue>();          // key → { png: Buffer, at: ms }
@@ -26,6 +25,7 @@ const TTL_MS = 5 * 60 * 1000;     // an OG re-crawl within 5 min serves the cach
 const CAP = 256;                  // bounded — evict oldest
 
 export async function renderPng(svg: DomainValue) {
+  if (typeof svg !== 'string' || !svg) return null;
   const now = Date.now();
   const key = keyOf(svg);
   const hit = CACHE.get(key);
@@ -36,6 +36,7 @@ export async function renderPng(svg: DomainValue) {
   try {
     png = await render(svg, { fitTo: { mode: 'width', value: 1200 }, font: { loadSystemFonts: true } });
   } catch { return null; }        // a malformed SVG must never crash the route
+  CACHE.delete(key);
   CACHE.set(key, { png, at: now });
   if (CACHE.size > CAP) CACHE.delete(CACHE.keys().next().value);   // evict oldest
   return png;

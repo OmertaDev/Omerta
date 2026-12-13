@@ -4,11 +4,28 @@ import * as Casino from '../casino.ts';
 import * as G from '../game.ts';
 import * as Ring from '../ring.ts';
 
+function parseStrictInt(v: DomainValue, code: string, msg: string): number {
+  if (typeof v === 'number') {
+    if (Number.isSafeInteger(v)) return v;
+    throw new G.GameError(code, msg);
+  }
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new G.GameError(code, msg);
+}
+
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/casino/dice', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.playDice(ch, req.body?.amount, client, h)));
-    app.post('/v1/casino/numbers', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.playNumbers(ch, req.body?.pick, req.body?.amount, client, h)));
+    app.post('/v1/casino/numbers', { preHandler: auth }, async (req: DomainValue) => {
+      const pick = parseStrictInt(req.body?.pick, 'pick', 'Pick a number between 000 and 999.');
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.playNumbers(ch, pick, req.body?.amount, client, h));
+    });
     app.post('/v1/casino/numbers/claim', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimNumbers(ch, client, h)));
     app.post('/v1/casino/fade', { preHandler: auth }, async (req: DomainValue) =>
@@ -25,8 +42,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimFight(ch, client, h)));
     app.post('/v1/casino/fight/fix', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.fixFight(ch, req.body?.winner, client, h)));
-    app.post('/v1/casino/track', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.betTrack(ch, req.body?.race, req.body?.runner, req.body?.amount, client, h)));
+    app.post('/v1/casino/track', { preHandler: auth }, async (req: DomainValue) => {
+      const runner = parseStrictInt(req.body?.runner, 'runner', 'Pick a valid runner.');
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.betTrack(ch, req.body?.race, runner, req.body?.amount, client, h));
+    });
     app.post('/v1/casino/track/claim', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.claimTrack(ch, client, h)));
     app.post('/v1/casino/track/enter/:racerId', { preHandler: auth }, async (req: DomainValue) =>

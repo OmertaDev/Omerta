@@ -143,11 +143,14 @@ export async function proposeMarriage(ch: CharacterRecord, targetCharacterId: Do
     throw new GameError('cooling', 'The ink on that annulment is still wet — the houses need time.');
   if (Number(ch.cash) < MARRIAGE.PROPOSE_COST)
     throw new GameError('cash', `The envoy, the flowers, the sit-down — ${usd(MARRIAGE.PROPOSE_COST)}.`);
+  const [a, b] = pair(ch.account_id, target.account_id);
+  const ins = await client.query(
+    'INSERT INTO dynasty_marriages (account_a, account_b, proposed_by) VALUES ($1,$2,$3) ON CONFLICT (account_a, account_b) DO NOTHING RETURNING account_a',
+    [a, b, ch.account_id],
+  );
+  if (!ins.rowCount) throw new GameError('pending', 'A proposal between these houses is already on the table.');
   ch.cash = Number(ch.cash) - MARRIAGE.PROPOSE_COST;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -MARRIAGE.PROPOSE_COST, reason: 'dynasty:ceremony' });
-  const [a, b] = pair(ch.account_id, target.account_id);
-  await client.query(
-    'INSERT INTO dynasty_marriages (account_a, account_b, proposed_by) VALUES ($1,$2,$3)', [a, b, ch.account_id]);
   await notify(client, target.id, 'marriage_proposed', { from: ch.name });
   return { ok: true, to: target.name, cost: MARRIAGE.PROPOSE_COST, dynasty: 'proposed' };
 }
@@ -207,8 +210,8 @@ export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainV
 export async function divorceMarriage(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const rows = (await client.query(
     `SELECT * FROM dynasty_marriages WHERE account_a=$1 OR account_b=$1
-      ORDER BY accepted DESC, account_a, account_b FOR UPDATE`, [ch.account_id])).rows;
-  const m = rows[0];
+      ORDER BY account_a, account_b FOR UPDATE`, [ch.account_id])).rows;
+  const m = rows.find((r: DomainValue) => r.accepted) || rows[0];
   if (!m) throw new GameError('single', 'Your house has no ties to cut.');
   await client.query('DELETE FROM dynasty_marriages WHERE account_a=$1 AND account_b=$2', [m.account_a, m.account_b]);
   const other = m.account_a === ch.account_id ? m.account_b : m.account_a;
@@ -434,7 +437,7 @@ export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, clien
     } else {
       const cid = String(body.carId).trim();
       const car = (await client.query(
-        'SELECT id, listed, pledged, minted_onchain, race_limit, pink_slip FROM cars WHERE id=$1 AND character_id=$2',
+        'SELECT id, listed, pledged, minted_onchain, race_limit, pink_slip FROM cars WHERE id=$1 AND character_id=$2 FOR UPDATE',
         [cid, ch.id],
       )).rows[0];
       if (!car || car.minted_onchain) throw new GameError('no_car', 'Pick an in-play garage car you own.');

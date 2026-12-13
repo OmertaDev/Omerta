@@ -74,28 +74,38 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
   );
   assertCurrentBlock();
   const prior = (await client.query(
-    'SELECT price_block, bought, sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2',
+    'SELECT price_block, bought, sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2 FOR UPDATE',
     [good, district],
   )).rows[0];
   if (prior && Number(prior.price_block) === block && prior.updated_at) {
     const decBought = decayedGoodsCount(prior.bought, prior.updated_at, nowMs);
     const decSold = decayedGoodsCount(prior.sold, prior.updated_at, nowMs);
     if (decBought < Number(prior.bought) || decSold < Number(prior.sold)) {
+      const priorMs = new Date(prior.updated_at).getTime();
+      const unitMs = 3600000 / GOODS_MARKET.REGEN_PER_HOUR;
+      const recovered = Math.floor(Math.max(0, nowMs - priorMs) / unitMs);
+      const nextUpdatedAt = (decBought === 0 && decSold === 0)
+        ? nowDate
+        : new Date(priorMs + recovered * unitMs);
       await client.query(
         `UPDATE goods_market_liquidity SET bought=$3, sold=$4, updated_at=$5
            WHERE good_id=$1 AND district=$2 AND price_block=$6 AND updated_at=$7`,
-        [good, district, decBought, decSold, nowDate, block, prior.updated_at],
+        [good, district, decBought, decSold, nextUpdatedAt, block, prior.updated_at],
       );
     }
   }
   assertCurrentBlock();
   const taken = qty <= limit ? (side === 'buy' ? await client.query(
-    `UPDATE goods_market_liquidity SET bought=bought+$4, updated_at=$6
+    `UPDATE goods_market_liquidity
+        SET bought=bought+$4,
+            updated_at=CASE WHEN bought=0 AND sold=0 THEN $6 ELSE updated_at END
        WHERE good_id=$1 AND district=$2 AND price_block=$3 AND bought+$4<=$5
        RETURNING price_block, bought, sold, updated_at`,
     [...key, qty, limit, nowDate],
   ) : await client.query(
-    `UPDATE goods_market_liquidity SET sold=sold+$4, updated_at=$6
+    `UPDATE goods_market_liquidity
+        SET sold=sold+$4,
+            updated_at=CASE WHEN bought=0 AND sold=0 THEN $6 ELSE updated_at END
        WHERE good_id=$1 AND district=$2 AND price_block=$3 AND sold+$4<=$5
        RETURNING price_block, bought, sold, updated_at`,
     [...key, qty, limit, nowDate],

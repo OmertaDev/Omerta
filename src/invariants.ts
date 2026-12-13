@@ -307,7 +307,12 @@ async function collectLedgerChecks(pool: DomainValue) {
   const melts = txGroups.reduce((n, g) => n + (g.currency === 'ammo' && g.reason === 'melt' && g.hasChar ? g.cnt : 0), 0);
   const fences = txGroups.reduce((n, g) => n + (g.reason === 'fence' ? g.cnt : 0), 0);
   const deaths = (await pool.query("SELECT props FROM telemetry WHERE event='death'")).rows;
-  const deathCars = deaths.reduce((a: DomainValue, r: DomainValue) => a + (JSON.parse(r.props).cars || 0), 0);
+  const parseProps = (raw: DomainValue) => {
+    if (!raw) return {};
+    if (typeof raw === 'object') return raw;
+    try { return JSON.parse(String(raw)) || {}; } catch { return {}; }
+  };
+  const deathCars = deaths.reduce((a: DomainValue, r: DomainValue) => a + Number(parseProps(r.props).cars || 0), 0);
   const npcCarGrants = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='grant'");
   const npcCarRetires = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='retire'");
   const salvageCarSinks = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='worldgraph:salvage' AND outcome='salvage'");
@@ -600,6 +605,9 @@ async function collectLedgerChecks(pool: DomainValue) {
   for (const [k, ev] of eventSummary.entries()) {
     const held = stackMap.get(k) ?? 0;
     if (held !== ev.lastAfter || (ev.firstBefore === 0 && held !== ev.netDelta)) stackEventMismatches++;
+  }
+  for (const [k, qty] of stackMap.entries()) {
+    if (qty > 0 && !eventSummary.has(k)) stackEventMismatches++;
   }
   push('world graph stack conservation', negativeStacks + stackEventMismatches, 0, 0, { negativeStacks, stackEventMismatches });
 

@@ -314,13 +314,14 @@ export const deliveryKeeperReady = () =>
 export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {}) {
   const seamed = _sendDeliver !== sendDeliverOnchain;
   if (!seamed && !deliveryKeeperReady()) return { dormant: true };
-  let lockConn: DomainValue = null;
-  if (process.env.DATABASE_URL) {
-    lockConn = await pool.connect();
-    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [STOCK_KEEPER_LOCK_CLASS, 0])).rows[0].ok;
-    if (!got) { lockConn.release(); return { dormant: false, sent: [], skipped: [{ why: 'locked' }] }; }
-  }
+  let lockConn: DomainValue = null, acquisitionKnown = false, acquired = false;
   try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      acquired = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [STOCK_KEEPER_LOCK_CLASS, 0])).rows[0].ok;
+      acquisitionKnown = true;
+      if (!acquired) return { dormant: false, sent: [], skipped: [{ why: 'locked' }] };
+    }
     const tokens = opts.tokens || await approvedStockTokenAddressMap(pool);
     const plan = await planStockDeliveries(pool);
     const out: DomainRow = { dormant: false, sent: [], skipped: [] };
@@ -358,14 +359,19 @@ export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {
     return out;
   } finally {
     if (lockConn) {
-      await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [STOCK_KEEPER_LOCK_CLASS, 0]).catch(() => {});
-      lockConn.release();
+      let discard = !acquisitionKnown;
+      if (acquired) {
+        try { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [STOCK_KEEPER_LOCK_CLASS, 0]); }
+        catch { discard = true; }
+      }
+      lockConn.release(discard || undefined);
     }
   }
 }
 
+const NONCE_CACHE_TTL_MS = 15_000;
 let _deliverQueue: Promise<unknown> = Promise.resolve();
-const _nextNonceBySigner = new Map<string, number>();
+const _nextNonceBySigner = new Map<string, { nonce: number; basePending: number; since: number }>();
 function serializeDelivery<T>(fn: () => Promise<T>): Promise<T> {
   const run = _deliverQueue.then(fn, fn);
   _deliverQueue = run.then(() => {}, () => {});
@@ -393,49 +399,70 @@ async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accou
     const wallet = createWalletClient({ account, chain, transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
     const signerKey = account.address.toLowerCase();
     const pendingNonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }));
-    const cachedNonce = _nextNonceBySigner.get(signerKey);
-    const nonce = cachedNonce != null && cachedNonce > pendingNonce ? cachedNonce : pendingNonce;
+    const now = Date.now();
+    const cached = _nextNonceBySigner.get(signerKey);
+    let nonce = pendingNonce;
+    let basePending = pendingNonce;
+    let since = now;
+    if (cached && cached.nonce > pendingNonce) {
+      if (pendingNonce > cached.basePending) {
+        nonce = cached.nonce;
+        basePending = pendingNonce;
+        since = now;
+      } else if (now - cached.since < NONCE_CACHE_TTL_MS) {
+        nonce = cached.nonce;
+        basePending = cached.basePending;
+        since = cached.since;
+      } else {
+        _nextNonceBySigner.delete(signerKey);
+      }
+    }
     const flooredStr = floorDecimalForToken(units, decimals);
     const rawUnits = parseUnits(flooredStr, decimals);
     if (rawUnits <= 0n) throw new Error(`delivery keeper: floored units ${flooredStr} rounds to zero for ${decimals}-decimal token`);
     const allocationPk = process.env.STOCK_ALLOCATION_SIGNER_PK;
     let txHash: DomainValue;
-    if (allocationPk) {
-      const rawTtl = Number(process.env.STOCK_AUTH_TTL_SEC ?? 900);
-      // Cap at 3540s (60s skew headroom below StockVault.MAX_AUTH_TTL = 3600s) and reject NaN.
-      const ttl = Math.min(3540, Math.max(60, Number.isFinite(rawTtl) ? Math.floor(rawTtl) : 900));
-      const message = deliveryAuthorizationMessage({
-        deliveryId, epochId, accountId, token, to, units: rawUnits,
-        deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
-      });
-      const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
-        .signTypedData({
-          domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
-            verifyingContract: getAddress(vault) },
-          types: DELIVERY_AUTHORIZATION_TYPES,
-          primaryType: 'DeliveryAuthorization',
-          message,
+    try {
+      if (allocationPk) {
+        const rawTtl = Number(process.env.STOCK_AUTH_TTL_SEC ?? 900);
+        // Cap at 3540s (60s skew headroom below StockVault.MAX_AUTH_TTL = 3600s) and reject NaN.
+        const ttl = Math.min(3540, Math.max(60, Number.isFinite(rawTtl) ? Math.floor(rawTtl) : 900));
+        const message = deliveryAuthorizationMessage({
+          deliveryId, epochId, accountId, token, to, units: rawUnits,
+          deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
         });
-      const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
-        inputs: [
-          { name: 'auth', type: 'tuple', components: [
-            { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
-            { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
-            { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
-            { name: 'deadline', type: 'uint256' },
-          ] },
-          { name: 'signature', type: 'bytes' },
-        ], outputs: [] }];
-      txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
-        args: [message, signature], nonce });
-    } else {
-      const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
-        inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
-          { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
-      txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
-        args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits], nonce });
+        const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
+          .signTypedData({
+            domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
+              verifyingContract: getAddress(vault) },
+            types: DELIVERY_AUTHORIZATION_TYPES,
+            primaryType: 'DeliveryAuthorization',
+            message,
+          });
+        const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
+          inputs: [
+            { name: 'auth', type: 'tuple', components: [
+              { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
+              { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
+              { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
+              { name: 'deadline', type: 'uint256' },
+            ] },
+            { name: 'signature', type: 'bytes' },
+          ], outputs: [] }];
+        txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
+          args: [message, signature], nonce });
+      } else {
+        const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
+          inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
+            { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
+        txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
+          args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits], nonce });
+      }
+    } catch (e: DomainValue) {
+      _nextNonceBySigner.delete(signerKey);
+      throw e;
     }
-    _nextNonceBySigner.set(signerKey, nonce + 1);
+    _nextNonceBySigner.set(signerKey, { nonce: nonce + 1, basePending, since });
     return txHash;
   });
 }

@@ -4,25 +4,30 @@ import { collectionCatalog, curatorPerkOf } from './rules.ts';
 import { claimFirst, firstTaken } from './firsts.ts';
 import { GameError } from './game.ts';
 
-let savepointsWork: DomainValue = null; // null = unprobed
 export async function logCollect(client: PoolClientLike, accountId: DomainValue, category: DomainValue, itemId: DomainValue) {
   if (!accountId || !itemId) return;
   const insert = () => client.query(
     `INSERT INTO collection_log (account_id, category, item_id) VALUES ($1,$2,$3)
        ON CONFLICT (account_id, category, item_id) DO NOTHING`, [accountId, String(category), String(itemId)]);
   try {
-    if (savepointsWork === null) {
-      try { await client.query('SAVEPOINT collect_probe'); await client.query('RELEASE SAVEPOINT collect_probe'); savepointsWork = true; }
-      catch { savepointsWork = false; }
-    }
-    let landed = false;
-    if (!savepointsWork) { landed = (await insert()).rowCount > 0; }
-    else {
+    let useSavepoint = false;
+    try {
       await client.query('SAVEPOINT collect_log');
-      try { landed = (await insert()).rowCount > 0; await client.query('RELEASE SAVEPOINT collect_log'); }
-      catch { await client.query('ROLLBACK TO SAVEPOINT collect_log').catch(() => {}); }
+      useSavepoint = true;
+    } catch { useSavepoint = false; }
+    if (!useSavepoint) {
+      const landed = (await insert()).rowCount > 0;
+      if (landed) await maybeCompleteCategory(client, accountId, String(category));
+      return;
     }
-    if (landed) await maybeCompleteCategory(client, accountId, String(category));
+    try {
+      const landed = (await insert()).rowCount > 0;
+      if (landed) await maybeCompleteCategory(client, accountId, String(category));
+      await client.query('RELEASE SAVEPOINT collect_log');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT collect_log').catch(() => {});
+      await client.query('RELEASE SAVEPOINT collect_log').catch(() => {});
+    }
   } catch { /* the ledger of flexes never blocks the flex */ }
 }
 

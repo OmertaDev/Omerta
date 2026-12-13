@@ -146,7 +146,15 @@ export async function ensureDailyBondOffering(pool: DbPool, { dailyOmr, now = Da
     const remaining = remainingMicros > 0n ? remainingMicros / 1_000_000n : 0n;
     const amount = remaining <= 0n ? 0 : Number(remaining < BigInt(cappedLimit) ? remaining : BigInt(cappedLimit));
     if (!amount) { await q.query('COMMIT'); return { created: false, reason: 'lifetime_capacity_exhausted' }; }
-    await q.query('INSERT INTO bond_offerings (day,offered_omr) VALUES ($1,$2)', [day, amount]);
+    const ins = await q.query(
+      'INSERT INTO bond_offerings (day,offered_omr) VALUES ($1,$2) ON CONFLICT (day) DO NOTHING RETURNING offered_omr',
+      [day, amount],
+    );
+    if (ins.rowCount === 0 || (ins.rowCount == null && !ins.rows?.length)) {
+      const winner = (await q.query('SELECT offered_omr FROM bond_offerings WHERE day=$1', [day])).rows[0];
+      await q.query('COMMIT');
+      return { created: false, reason: 'already_defined', offeredOmr: Number(winner?.offered_omr || 0) };
+    }
     await q.query('COMMIT');
     return { created: true, day, offeredOmr: amount };
   } catch (e: DomainValue) { await q.query('ROLLBACK'); throw e; } finally { q.release(); }

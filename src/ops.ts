@@ -270,12 +270,12 @@ export async function opsCoach(pool: DbPool) {
          FROM transactions WHERE reason='dynasty:crown' AND currency='cash'`,
     ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
     pool.query(
-      `SELECT COUNT(*) AS n FROM heists
-        WHERE created_at > now() - interval '7 days' AND expires_at - created_at > interval '12 hours'`,
+      `SELECT COUNT(*) AS n FROM crew_heists
+        WHERE created_at > now() - interval '7 days' AND COALESCE(async_window, FALSE)`,
     ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
     pool.query(
       `SELECT COUNT(*) AS n FROM family_favors ff JOIN favors f ON f.id = ff.favor_id
-        WHERE f.created_at > now() - interval '7 days'`,
+        WHERE f.posted_at > now() - interval '7 days'`,
     ).then((r: DomainValue) => r.rows[0] || {}).catch(() => ({})),
   ]);
   const rescued = Number(bleedRow.rescued || 0);

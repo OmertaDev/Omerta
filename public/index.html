@@ -2917,6 +2917,17 @@
     return `${a === 'a' && /^[aeiou]/i.test(v) ? 'an' : a} ${v}`;
   };
   function describe(body, code) {
+    // PLAIN TEXT, not HTML. Every consumer of describe() is toast(), which assigns to textContent —
+    // injection-proof by construction — so HTML-escaping here protects nothing and CORRUPTS the very
+    // strings that most need to read right: 94 catalog names carry an apostrophe or ampersand
+    // (Motorcycle 'Wasp', A Dead Don's Watch, The Doc's Friend) and the street-name charset guard
+    // allows both, so a player named O'Malley was toasted as O&#39;Malley on every line that named
+    // them. Deliberately NOT the module-scope esc(): that one is right for the ~100 innerHTML
+    // renderers and wrong here, and naming them apart is what stops the next reader mixing them up.
+    const txt = (s) => String(s == null ? '' : s);
+    // district ids are what the wire speaks; a player reads NAMES. The typeof guard keeps this
+    // callable before /v1/rules has landed (and from a probe that hosts describe() on its own).
+    const $dist = (id) => ((typeof rules !== 'undefined' && rules && rules.districts) || []).find((x) => x.id === id)?.name || String(id);
     if (!body?.error && body?.rookieBail)
       return 'The rookie fixer pulled strings — you walk out of lockup free (one-time grace used).';
     if (!body?.error && body?.kind === 'social_boost' && body?.boost) {
@@ -2938,14 +2949,6 @@
     if (!body?.error && body?.deedName && body.level != null && body.costOmr != null && body.bonusBps != null)
       return `${body.deedName} upgraded to level ${body.level} — ${fmt(body.costOmr)} $OMR spent; +${body.bonusBps / 100}% weight for future full reward windows from ${new Date(Number(body.effectiveFromDay) * 86400000).toISOString().slice(0,10)} UTC. Already earned allocations are unchanged.`;
     if (body?.inviteIssued) return `Invitation ready. ${Number(body.remaining)} launch invites left — copy the link from your crew.`;
-    // PLAIN TEXT, not HTML. Every consumer of describe() is toast(), which assigns to textContent —
-    // injection-proof by construction — so HTML-escaping here protects nothing and CORRUPTS the very
-    // strings that most need to read right: 94 catalog names carry an apostrophe or ampersand
-    // (Motorcycle 'Wasp', A Dead Don's Watch, The Doc's Friend) and the street-name charset guard
-    // allows both, so a player named O'Malley was toasted as O&#39;Malley on every line that named
-    // them. Deliberately NOT the module-scope esc(): that one is right for the ~100 innerHTML
-    // renderers and wrong here, and naming them apart is what stops the next reader mixing them up.
-    const txt = (s) => String(s == null ? '' : s);
     if (!body?.error && body?.ok === true && body?.intel && body?.encounteredActor)
       return `Intel recorded from ${txt(body.encounteredActor.name || 'your district contact')}: ${txt(body.intel.title || body.intel.text || 'a clue in your private journal')}.`;
     if (!body?.error && body?.ok === true && body?.homeKey && body?.authorityToken !== undefined && typeof body?.message === 'string')
@@ -3377,13 +3380,6 @@
     // THE CHARTER — the toast says BOTH halves, because a charter announced as an upgrade is a lie
     if (body && body.charter && body.charter.good)
       return `\u{1F4DC} the family runs as ${body.charter.name} — ${body.charter.good}, but ${body.charter.bad}${body.free ? ' (free — the first is on the house)' : ` (${body.cost} $OMR)`}`;
-    // district ids are what the wire speaks; a player reads NAMES. The typeof guard keeps this
-    // callable before /v1/rules has landed (and from a probe that hosts describe() on its own).
-    // DECLARED HERE, above every use: it sat BELOW the sealed-bid branch, so that branch was in the
-    // TDZ and could not have called it — which is why one line printed a raw id while three
-    // siblings printed names. A helper declared after its first would-be caller is a helper that
-    // silently is not available to it.
-    const $dist = (id) => ((typeof rules !== 'undefined' && rules && rules.districts) || []).find((x) => x.id === id)?.name || String(id);
     // THE SEALED BID — a stake is secret, so the toast reports YOUR number and nobody else's.
     // WAVE 72 — the line was fluent and left the load-bearing terms off: the money is the family's
     // TREASURY (the wave-55 pocket-vs-treasury class), a LOSING stake forfeits `lossBps` — the one
@@ -6579,7 +6575,7 @@
     try {
       if (!['read', 'pending', 'bid', 'exitBid', 'claimBid'].includes(action)) throw Error('Unsupported genesis action.');
       playerGenesisStatus('Opening your wallet connection…');
-      const provider = await characterCheckoutStep(() => pickWalletProvider(), 'Open and unlock MetaMask to connect.');
+      const provider = await characterCheckoutStep(() => pickProvider(), 'Open and unlock MetaMask to connect.');
       if (!provider) throw Error('Choose your wallet to continue.');
       const accounts = await characterCheckoutStep(() => provider.request({ method: 'eth_requestAccounts' }), 'Approve the account connection in your wallet.');
       const from = accounts?.[0];
@@ -12429,7 +12425,7 @@ async function renderStart() {
             { id: 'top', label: 'Top 25' },
           ];
           const switcher = `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${tabs.map((tb) =>
-            `<button type="button" class="btn${mode === tb.id ? ' pri' : ''}" data-standing-mode="${tb.id}" style="padding:4px 10px;font-size:11.5px">${tb.label}</button>`
+            `<button type="button" class="act${mode === tb.id ? ' prime' : ''}" data-standing-mode="${tb.id}" style="padding:4px 10px;font-size:11.5px">${tb.label}</button>`
           ).join('')}</div>`;
           const cards = rows.map((b, i) =>
             `<div class="card"${b.isMe ? ' style="border-color:var(--neon)"' : ''}><span class="t">${b.rank ?? (i + 1)}. ${esc(b.name)}${b.isMe ? ' <span class="chip" style="border-color:var(--neon);color:var(--neon)">YOU</span>' : ''} <span class="chip">${esc(b.title)}</span></span>
@@ -12641,7 +12637,7 @@ async function renderStart() {
           <div class="d" style="margin-top:8px;line-height:1.5">Made men can take the portrait on-chain as a
           tradeable trophy — one per bloodline, ever. It carries <b>no power</b>: your standing stays with the
           account and never travels with the token.</div>
-          <button class="btn" style="margin-top:6px" data-character-open>Mint your character NFT</button>
+          <button class="act" style="margin-top:6px" data-character-open>Mint your character NFT</button>
           <div class="d">Link your wallet first. Confirmed paid accounts claim without another fee. Payments and claims appear after chain confirmation.</div>
         </div>
         <div class="msp-h">General</div>
@@ -13938,7 +13934,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // so the way out of the contradiction was the thing that had stopped rendering. localStorage
     // survives as the fallback for a client older than the field, and still carries the mark's name
     // when the server has no living street to name.
-    const stored = JSON.parse(localStorage.getItem(huntKey()) || 'null');
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(huntKey()) || 'null'); } catch { stored = null; }
     const hunt = me.hunt
       ? { targetId: me.hunt.targetId,
           name: me.hunt.name || (stored && stored.targetId === me.hunt.targetId ? stored.name : null) || 'a mark',
@@ -15214,8 +15211,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">${esc(distName(mine.district))} · ${esc(mine.tierName)} · prestige ${mine.prestige} · $${fmt(mine.incomePerHr)}/hr · pending $${fmt(mine.pending)} · notoriety ${mine.notoriety}</div>
         <button class="act" data-do="POST /v1/speakeasy/collect" style="border-color:var(--neon)"${groundOff('The bar take')}>collect the bar take</button>
         ${mine.nextTier ? `<button class="act" id="sp-up">redo the decor → ${esc(mine.nextTier.name)} ($${fmt(mine.nextTier.cost)})</button>` : '<span class="chip good">The Cathedral — finest room in the city</span>'}
-        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="d">Stock cellar (5 trunk units → +25% bar revenue):</span>
-          <select id="sp-cellar-good"><option value="gin">bathtub gin</option><option value="shine">moonshine</option><option value="cigars">Havana cigars</option></select>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="d">Stock cellar (5 trunk units → +50% round prestige):</span>
+          <select id="sp-cellar-good"><option value="gin">bathtub gin</option><option value="shine">moonshine</option></select>
           <button class="act" id="sp-stock-go">stock cellar</button>
         </div>
         <div style="margin-top:6px"><input id="sp-name" placeholder="${mine.name ? 'rename the club' : 'name the club'}" size="18" maxlength="24">
@@ -15622,6 +15619,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const hb = (await api('GET', '/v1/heists')).body || {};
     const cb = (await api('GET', '/v1/convoys')).body || {};
     const my = hb.mine, cv = cb.mine;
+    const stashQty = (drugId) => Number((Array.isArray(me?.stash) ? me.stash.find((s) => s.drug === drugId)?.qty : me?.stash?.[drugId]) || 0);
     t.innerHTML = `
       <h2 data-retro-scores-target="solo">The Solo Score</h2>
       <div class="card"><div class="d">a one-man job — quick cash, shared cooldown with crew work</div>
@@ -15715,7 +15713,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <select id="cv-to">${(rules?.districts || []).filter((d) => (d.id || d) !== me.loc).map((d) => `<option value="${d.id || d}">${esc(d.name || d.id || d)}</option>`).join('')}</select>
         <select id="cv-cargokind"><option value="goods">trunk goods</option><option value="stash">cooked lab stash</option></select>
         <select id="cv-good0">${Object.entries(me.cargo || {}).filter(([, q]) => q > 0).map(([id, q]) => `<option value="${id}">${esc(goodName(id))} (${q})</option>`).join('')}</select>
-        <select id="cv-drug0">${(rules?.drugs || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)} (${Number(me?.stash?.[d.id] || 0)})</option>`).join('')}</select>
+        <select id="cv-drug0">${(rules?.drugs || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)} (${stashQty(d.id)})</option>`).join('')}</select>
         <input id="cv-qty0" placeholder="qty" size="5">
         <button type="button" class="act" id="cv-max0">max</button>
         <button class="act" id="cv-open">open a shipment</button>
@@ -15777,7 +15775,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', '/v1/convoy/load', { goodId: t.querySelector('#cv-good').value, qty: Number(t.querySelector('#cv-qty').value) || 1 }).then(() => renderScores());
     { const cm0 = t.querySelector('#cv-max0'); if (cm0) cm0.onclick = () => {
       const ck = t.querySelector('#cv-cargokind')?.value || 'goods';
-      const maxQ = ck === 'stash' ? Number((me.stash || {})[t.querySelector('#cv-drug0')?.value] || 0) : Number((me.cargo || {})[t.querySelector('#cv-good0')?.value] || 0);
+      const maxQ = ck === 'stash' ? stashQty(t.querySelector('#cv-drug0')?.value) : Number((me.cargo || {})[t.querySelector('#cv-good0')?.value] || 0);
       t.querySelector('#cv-qty0').value = String(Math.max(1, maxQ));
     }; }
     { const cm = t.querySelector('#cv-max'); if (cm) cm.onclick = () => {
@@ -17390,7 +17388,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       order_filled: () => `somebody filled ${d.qty} × ${goodName(d.good)} against your order`,
       order_expired: () => `your buy order lapsed — ${$c(d.refunded)} back${d.awaiting ? `, ${d.awaiting} still waiting in the warehouse` : ''}`,
       // ── the auction block
-      outbid: () => `${$c(d.by)} on ${art(d.name)} — you're no longer top bid`,
+      outbid: () => `${fmt(d.by)} $OMR on ${art(d.name)} — you're no longer top bid`,
       auction_won: () => `${d.name} (${d.serial}) is yours — ${$c(d.price)} burned`,
       consign_won: () => `you took ${d.name} (${d.serial}) off the block — ${$c(d.price)}`,
       consign_sold: () => `your ${d.name} sold at the block — ${$c(d.net)} after the house`,
@@ -17949,8 +17947,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (!renderBody) return;
     const host = $('#consigliere-main');
     if (!host) return;
-    if (r.code >= 400) {
-      host.innerHTML = '<div class="d">Consigliere proposals are available for player sessions only.</div>';
+    if (r.code >= 400 || r.code === 0) {
+      const msg = r.code === 429
+        ? 'Rate limited — wait a moment and retry.'
+        : (r.code === 401 || r.code === 403)
+          ? 'Consigliere proposals are available for player sessions only.'
+          : 'Temporarily unable to load Consigliere proposals — try again.';
+      if ((r.code === 429 || r.code >= 500 || r.code === 0) && host.querySelector('[data-consigliere-approve]')) {
+        toast(msg, true);
+        return;
+      }
+      host.innerHTML = `<div class="d">${esc(msg)}</div>`;
       return;
     }
     if (!preps.length) {
@@ -17968,14 +17975,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       btn.onclick = async () => {
         const pid = btn.dataset.consigliereApprove;
         btn.disabled = true;
-        const full = (await api('GET', `/v1/gateway/preparations/${pid}`)).body || {};
-        if (!full.nonce || !full.digest) {
-          toast('Proposal expired or unavailable — refresh proposals.', true);
+        try {
+          const full = (await api('GET', `/v1/gateway/preparations/${pid}`)).body || {};
+          if (!full.nonce || !full.digest) {
+            toast('Proposal expired or unavailable — refresh proposals.', true);
+            await refreshConsigliereDrawer(true);
+            return;
+          }
+          await act('POST', `/v1/gateway/preparations/${pid}/confirm`, { nonce: full.nonce, digest: full.digest });
           await refreshConsigliereDrawer(true);
-          return;
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
         }
-        await act('POST', `/v1/gateway/preparations/${pid}/confirm`, { nonce: full.nonce, digest: full.digest });
-        await refreshConsigliereDrawer(true);
       };
     });
   }

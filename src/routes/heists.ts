@@ -4,6 +4,13 @@ import * as G from '../game.ts';
 import * as Heists from '../heists.ts';
 import * as Syndicate from '../syndicate.ts';
 
+const sanitizeAutoExecution = (autoRes: DomainValue) => {
+  if (!autoRes || typeof autoRes !== 'object') return autoRes;
+  const safeAutoRes = { ...autoRes };
+  delete safeAutoRes.character;
+  return safeAutoRes;
+};
+
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.get('/v1/heists', { preHandler: auth }, async (req: DomainValue) => {
       const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
@@ -30,7 +37,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         Heists.joinHeist(ch, req.params.id, req.body?.role, client, h, { commit: req.body?.commit }));
       if (res?.ok && req.body?.commit) {
         const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
       }
       return res;
     });
@@ -40,7 +47,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.fillHeist(ch, req.params.id, req.body?.role, client, h));
       if (res?.ok) {
         const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
       }
       return res;
     });
@@ -57,7 +64,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       }
       if (res?.ok) {
         const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
       }
       return res;
     });
@@ -67,7 +74,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.commitHeistRole(ch, req.params.id, client, h));
       if (res?.ok) {
         const autoRes = await Heists.maybeAutoExecuteHeist(pool, req.params.id).catch(() => null);
-        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: autoRes };
+        if (autoRes?.ok) return { ...res, autoExecuted: true, execution: sanitizeAutoExecution(autoRes) };
       }
       return res;
     });

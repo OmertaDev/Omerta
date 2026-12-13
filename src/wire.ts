@@ -389,6 +389,16 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
       try {
         await client.query('BEGIN');
         const acct = (await client.query('SELECT omr, intel_ops FROM account_persistent WHERE account_id=$1 FOR UPDATE', [w.account_id])).rows[0];
+        const watch = (await client.query(
+          `SELECT wa.watcher_character
+             FROM wire_watches wa
+             JOIN characters wc ON wc.id = wa.watcher_character AND wc.alive AND wc.wire_until > now()
+             JOIN characters t  ON t.id  = wa.target_character  AND t.alive
+            WHERE wa.watcher_character=$1 AND wa.target_character=$2
+            FOR UPDATE OF wa`,
+          [w.id, r.target],
+        )).rows[0];
+        if (!watch) { await client.query('ROLLBACK'); continue; }
         const cost = intelCost(WIRE.TAP_OMR, Number(acct?.intel_ops || 0));
         const tap = (await client.query('SELECT expires_at FROM wiretaps WHERE watcher_character=$1 AND target_character=$2', [w.id, r.target])).rows[0];
         if (tap && new Date(tap.expires_at).getTime() - Date.now() > renewWithinMs) { await client.query('ROLLBACK'); continue; }
@@ -401,7 +411,7 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
         await client.query('UPDATE account_persistent SET intel_ops = intel_ops + 1 WHERE account_id=$1', [w.account_id]);
         await client.query('COMMIT');
         renewed++;
-      } catch (e: DomainValue) { await client.query('ROLLBACK'); console.error('sweepStandingWatches', w.id, r.target, e.message); }
+      } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepStandingWatches', w.id, r.target, e?.message || e); }
       finally { client.release(); }
     }
   }
