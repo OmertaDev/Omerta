@@ -1344,7 +1344,7 @@
   <nav class="public-nav" aria-label="Primary">
     <a class="public-nav__brand" href="/" aria-current="page">OMERTÀ</a>
     <details class="public-nav__menu"><summary>Explore</summary><div class="public-nav__menu-list">
-      <a href="/" aria-current="page">The city</a><a href="#city-guide">Explore the gameplay</a><a href="/path">Find your Path</a><a href="/wiki">The Codex</a><a href="/arena">The Arena</a><a href="/play">Connect an AI</a><a href="/sale">Token sale &amp; Deeds</a><a href="#omr-economy">Understand $OMR</a>
+      <a href="/" aria-current="page">The city</a><a href="#city-guide">Explore the gameplay</a><a href="/path">Find your Path</a><a href="/paper">Tonight in the City</a><a href="/wiki">The Codex</a><a href="/arena">The Arena</a><a href="/play">Connect an AI</a><a href="/sale">Token sale &amp; Deeds</a><a href="#omr-economy">Understand $OMR</a>
     </div></details>
     <div class="public-nav__links">
       <a href="/wiki">Codex</a>
@@ -8528,12 +8528,20 @@
         ${openedNames.length ? `<div class="d" style="margin-bottom:10px">Unlocked: ${openedNames.slice(0, 6).map((n) => `<span class="chip good">${esc(n)}</span>`).join(' ')}</div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="act prime" id="ch-unlock-go">Explore ${esc(firstTabName)} →</button>
+          <button type="button" class="act" id="ch-unlock-share">📣 Share ↗</button>
           <button type="button" class="act" id="ch-unlock-close">Dismiss</button>
         </div>
       </div>`;
       document.body.appendChild(dlg);
       dlg.querySelector('#ch-unlock-close').onclick = () => dlg.remove();
       dlg.querySelector('#ch-unlock-go').onclick = () => { dlg.remove(); setTab(firstTab); };
+      dlg.querySelector('#ch-unlock-share').onclick = () => {
+        const chName = me.book.chapter.name || `Chapter ${chIdx + 1}`;
+        const link = me?.name ? shareUrl(me.name) : (rules?.share?.gameUrl || location.origin);
+        const handle = (rules?.share?.xHandle || '').replace(/^@/, '');
+        const tweet = `Just unlocked Chapter ${chIdx + 1} (${chName}) in OMERTÀ — a persistent noir mafia RPG.${handle ? ` @${handle}` : ''}`;
+        window.open(xIntent(tweet, link), '_blank', 'noopener,noreferrer');
+      };
     }
   }
   function applyTabVisibility() {
