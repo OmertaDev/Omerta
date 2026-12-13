@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { bumpHonor } from '../honor.ts';
 import { recordRival, revengeOwed, revengeWindowOpen } from '../rivals.ts';
@@ -14,7 +14,7 @@ import { awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot 
 import { bodyguardAbsorbs } from './defense.ts';
 import { bearGrudges, runEstate } from './estate.ts';
 import { resolveWarIfDue } from './gangs.ts';
-import { hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielded, safeHoused, warActive } from './shared.ts';
+import { hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielded, safeHoused, sleepWindowActive, warActive } from './shared.ts';
 import { activeGuardSoldier } from '../soldiers.ts';
 import { checkpointCasinoRakeback } from '../casinorakeback.ts';
 import { marriedPartnerAccount } from '../dynasty.ts';
@@ -425,6 +425,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   if (hospitalized(victim) && hospLeftMs > M3.JUMP_HOSP_MS)
     throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't place them.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(victim)) throw new GameError('witpro', "The marshals have them. That one's untouchable for now.");
   if (penSafe(victim)) throw new GameError('protected', "They're covered inside — you can't get to them in the yard.");
   if (inHole(victim)) throw new GameError('segregated', "They're in the hole — nobody reaches them there.");
@@ -730,6 +731,7 @@ export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, clien
   if (vicLvl < M3.NPC_MIN_TARGET_LVL) throw new GameError('newbie', "The Commission doesn't sanction hits on nobodies.");
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "The contractor can't find them — they've gone to ground.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — no contractor hits a sleeping block.");
   if (penSafe(victim)) throw new GameError('protected', "They're covered inside — no contractor gets to them.");
   if (inHole(victim)) throw new GameError('segregated', "They're in the hole — nobody reaches them there.");
   if (witproActive(victim)) throw new GameError('witpro', "The marshals have them locked away — no contractor gets near.");
@@ -1402,4 +1404,21 @@ export async function sweepBleedOuts(pool: DbPool) {
     } catch { /* per-row isolation */ }
   }
   return { swept: resolved };
+}
+
+export async function enterSleepWindow(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (h.acct?.agent_flag) throw new GameError('agent', 'Autonomous agents do not sleep.');
+  if (jailed(ch)) throw new GameError('jailed', 'You are already locked down in the Pen.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're already under the Doc's care.");
+  if (isWanted(ch)) throw new GameError('wanted', 'WANTED defaulters get no quiet home block.');
+  if (h.acct?.rat) throw new GameError('rat', 'Rats do not get a quiet home block.');
+  const today = dayOf();
+  if (Number(ch.sleep_used_day || 0) === today) {
+    throw new GameError('used', 'You already used your free Off the Clock window today.');
+  }
+  const until = new Date(Date.now() + SLEEP_WINDOW.MS);
+  ch.sleep_until = until;
+  ch.sleep_used_day = today;
+  await h.track(client, ch.account_id, 'sleep_window', { hours: Math.round(SLEEP_WINDOW.MS / 3600000) });
+  return { ok: true, sleeping: true, sleepSeconds: Math.round(SLEEP_WINDOW.MS / 1000) };
 }

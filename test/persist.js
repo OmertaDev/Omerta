@@ -35,7 +35,7 @@ for (const [label, cols] of [['ACCOUNT', AC], ['CHARACTER', CC]]) {
 }
 // The counts are pinned so a column cannot be DROPPED from a list without a deliberate edit here —
 // a dropped column is not an error anywhere else, it is a field that silently stops persisting.
-assert.equal(CC.length, 70, 'CHARACTER_PERSIST_COLUMNS holds the original columns plus crew work carry and pacing clocks (rank_lap_until, rested_at, rested_respect)');
+assert.equal(CC.length, 72, 'CHARACTER_PERSIST_COLUMNS holds the original columns plus crew work carry, pacing clocks, and sleep window');
 assert.equal(AC.length, 21, 'ACCOUNT_PERSIST_COLUMNS includes account-level check-in mirrors and season_revives_used');
 
 // (2) every listed column exists on the live schema (SELECT … LIMIT 0 is a parse + resolve, no rows)

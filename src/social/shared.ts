@@ -11,6 +11,15 @@ export { jailed, safeHoused, hospitalized } from '../rules.ts';
 
 export const isWanted = (ch: DomainValue) => ch && ch.wanted_until && new Date(ch.wanted_until) > new Date(); // LOAN step 4: a WANTED defaulter forfeits omertà (the rat precedent)
 
+export const sleepWindowActive = (ch: DomainValue, acct?: DomainValue) =>
+  Boolean(
+    ch
+    && ch.sleep_until
+    && new Date(ch.sleep_until).getTime() > Date.now()
+    && !isWanted(ch)
+    && !acct?.rat,
+  );
+
 export const rookieShielded = (victim: DomainValue, victimAcct?: DomainValue) =>
   Boolean(
     victim

@@ -4179,3 +4179,34 @@ export function restedPreviewOf(ch: DomainValue, acct: DomainValue = {}, lvl = l
   }
   return Math.floor(pool);
 }
+
+// ── FAIRNESS, LATE-SEASON CATCH-UP & ENDGAME CASH SINK ─────────────────────────────────────────
+export const SLEEP_WINDOW = { MS: 8 * 3600 * 1000 };
+
+export const CATCHUP = {
+  MIN_SEASON_DAY: 14,
+  GAP_LEVELS: 10,
+  PER_LEVEL_STEP: 0.05,
+  MAX_MULT: 2.0,
+};
+export function catchupMultOf(lvl: DomainValue, medianLvl: DomainValue, seasonDay = seasonDayOf()) {
+  if (Number(seasonDay) < CATCHUP.MIN_SEASON_DAY) return 1;
+  const gap = Math.floor(Number(medianLvl || 1) - Number(lvl || 1));
+  if (gap <= CATCHUP.GAP_LEVELS) return 1;
+  const extra = (gap - CATCHUP.GAP_LEVELS) * CATCHUP.PER_LEVEL_STEP;
+  return Math.round(Math.min(CATCHUP.MAX_MULT, 1 + extra) * 100) / 100;
+}
+
+export const DYNASTY_CROWN = {
+  MIN_LVL: 40,
+  BASE_COST: 5_000_000,
+  MULT: 2.5,
+  PRESTIGE_GAIN: 25,
+  MAX_TIER: 10,
+  TITLES: [
+    'Patriarch', 'Godfather', 'Capo di Tutti Capi', 'The Old Man', 'Shadow Monarch',
+    'Living Legend', 'The Dynasty', 'Untouchable', 'Architect of the City', 'Immortal Don',
+  ],
+};
+export const dynastyCrownCost = (currentTier: DomainValue = 0) =>
+  Math.round(DYNASTY_CROWN.BASE_COST * Math.pow(DYNASTY_CROWN.MULT, Math.max(0, Number(currentTier) || 0)));

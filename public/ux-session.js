@@ -77,11 +77,13 @@
       if (goBtn) goBtn.onclick = () => { if (typeof navigate === 'function') navigate(next.tab); };
     }
 
-    return {
+    const api = {
       name: 'session',
       recordOutcome,
       onState: () => maybeRender(),
     };
+    window.__omertaSession = api;
+    return api;
   }
   window.createOmertaSession = create;
 })();

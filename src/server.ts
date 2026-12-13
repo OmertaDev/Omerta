@@ -185,6 +185,7 @@ import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          TAX, withdrawTaxBps,
          HONOR, DIPLOMACY, SOV, CAMPAIGNS, CAMPAIGN_MIN_STANDING, MARRIAGE, SOLDIERS, SECRETS, KITCHEN, RACKET_EMPIRE, OPERATIONS, BUSINESS_EMPIRE, PACING, MASTERY,
          PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, PATH_STARTER_KIT, REGIMEN, HUSTLE, CAREER, BOOK, RIVALS,
+         SLEEP_WINDOW, CATCHUP, DYNASTY_CROWN,
          FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS,
          CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, jailed, hospitalized, GOODS_MIN_LVL } from './rules.ts';
 import { readFileSync, readdirSync, createReadStream, statSync } from 'node:fs';
@@ -2003,6 +2004,12 @@ export async function buildServer() {
       levelGapMax: M3.LEVEL_GAP_MAX,
       revengeWindowMinutes: Math.round(M3.REVENGE_WINDOW_MS / 60000),
       bleedOutSeconds: Math.round(M3.BLEED_OUT_MS / 1000),
+      sleepWindowHours: Math.round(SLEEP_WINDOW.MS / 3600000),
+    },
+    catchup: {
+      minSeasonDay: CATCHUP.MIN_SEASON_DAY,
+      gapLevels: CATCHUP.GAP_LEVELS,
+      maxMult: CATCHUP.MAX_MULT,
     },
     dealPlays: Object.values(M4.DEAL_PLAYS).map((p: DomainValue) => ({ id: p.id, name: p.name,
       heatMult: p.heatMult, nerveMult: p.nerveMult, repMult: p.repMult })),
@@ -3381,6 +3388,8 @@ export async function buildServer() {
   });
   app.post('/v1/streets/:targetId/rescue', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.rescue(ch, victim, client, h), { meet: false }));
+  app.post('/v1/streets/sleep', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.enterSleepWindow(ch, client, h), { keepSleep: true }));
   app.post('/v1/streets/:targetId/bust', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.bust(ch, victim, client, h), { requireKnown: true }));
 
@@ -3850,6 +3859,8 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.acceptMarriage(ch, req.params.accountId, client, h)));
   app.post('/v1/dynasty/divorce', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.divorceMarriage(ch, client, h)));
+  app.post('/v1/dynasty/crown', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.crownDynasty(ch, client, h)));
   app.post('/v1/dynasty/consigliere/:characterId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.nameConsigliere(ch, req.params.characterId, client, h)));
   app.post('/v1/dynasty/consigliere/accept/:accountId', { preHandler: auth }, async (req: DomainValue) =>

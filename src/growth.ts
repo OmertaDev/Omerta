@@ -739,12 +739,16 @@ async function signInIdentity(client: Queryable, accountId: DomainValue) {
   return (await client.query('SELECT auth_provider, auth_subject FROM accounts WHERE id=$1', [accountId])).rows[0] || null;
 }
 
+const CORE_ONBOARD_TASKS = (onboard: DomainValue, ident: DomainValue) =>
+  offeredTasks(onboard, ident).filter((t: DomainValue) => t.id !== 'ob_wallet');
+
 export async function onboardBoard(ch: CharacterRecord, h: DomainValue, client: Queryable) {
   const onboard = typeof h.acct.onboard === 'string' ? JSON.parse(h.acct.onboard || '{}') : (h.acct.onboard || {});
   const ident = client ? await signInIdentity(client, h.accountId) : null;
   const tasks = offeredTasks(onboard, ident)
     .map((t: DomainValue) => ({
       id: t.id, name: t.name, desc: t.desc, reward: t.reward, social: SOCIAL_LINKS[t.id] || t.social || null,
+      optional: t.id === 'ob_wallet',
       claimed: !!onboard[t.id],
       ready: t.social ? true : !!(CHECKS[t.id] && CHECKS[t.id](ch, h)), // social tasks verify at claim time
     }));
@@ -754,9 +758,11 @@ export async function onboardBoard(ch: CharacterRecord, h: DomainValue, client: 
     const left = born ? new Date(born.created_at).getTime() + M4.REF_CLAIM_WINDOW_MS - Date.now() : 0;
     if (left > 0) referral = { referred: false, canClaim: true, windowSeconds: Math.ceil(left / 1000) };
   }
+  const core = CORE_ONBOARD_TASKS(onboard, ident);
   return { tasks, claimed: tasks.filter((t: DomainValue) => t.claimed).length, total: tasks.length,
     gameplayDone: GAMEPLAY_ONBOARD_TASK_IDS.every((taskId: DomainValue) => !!onboard[taskId]),
-    allDone: tasks.every((t: DomainValue) => t.claimed), capstone: CONSTANTS.ONBOARD_CAPSTONE, referral };
+    allDone: Boolean(onboard.__capstone) || core.every((t: DomainValue) => !!onboard[t.id]),
+    capstone: CONSTANTS.ONBOARD_CAPSTONE, referral };
 }
 
 export async function claimReferral(ch: CharacterRecord, code: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -820,20 +826,23 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   if (t.social) await verifySocial(taskId, ident);          // §4: verifies once
   else if (!Object.hasOwn(CHECKS, taskId) || !CHECKS[taskId](ch, h)) throw new GameError('unfinished', 'Complete this task before claiming its reward.');
   onboard[taskId] = true;
+  const coreDone = CORE_ONBOARD_TASKS(onboard, ident).every((x: DomainValue) => onboard[x.id]);
+  const capstoneNow = coreDone && !onboard.__capstone;
+  if (capstoneNow) onboard.__capstone = true;
   h.acct.onboard = JSON.stringify(onboard);
-  const allDone = offeredTasks(onboard, ident).every((x: DomainValue) => onboard[x.id]);
-  const cash = (t.reward.cash || 0) + (allDone ? CONSTANTS.ONBOARD_CAPSTONE.cash : 0);
-  const cb = (t.reward.cb || 0) + (allDone ? CONSTANTS.ONBOARD_CAPSTONE.cb : 0);
-  const en = (t.reward.en || 0) + (allDone ? CONSTANTS.ONBOARD_CAPSTONE.en : 0);
+  const allDone = Boolean(onboard.__capstone) || coreDone;
+  const cash = (t.reward.cash || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.cash : 0);
+  const cb = (t.reward.cb || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.cb : 0);
+  const en = (t.reward.en || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.en : 0);
   const lvl = levelOf(Number(ch.respect));
   ch.cash = Number(ch.cash) + cash;
   ch.cb = Number(ch.cb || 0) + cb;
   ch.energy = Math.min(energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')), Number(ch.energy) + en);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: `onboard:${taskId}` });
   if (cb > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cb, reason: `onboard:${taskId}` });
-  await h.track(client, h.accountId, 'first_week_step', { task: taskId, capstone: allDone });
+  await h.track(client, h.accountId, 'first_week_step', { task: taskId, capstone: capstoneNow });
   const offered = offeredTasks(onboard, ident);
-  return { ok: true, task: taskId, taskName: t.name, cash, cb, en, capstone: allDone,
+  return { ok: true, task: taskId, taskName: t.name, cash, cb, en, capstone: capstoneNow,
     weekDone: offered.filter((x: DomainValue) => onboard[x.id]).length, weekOf: offered.length };
 }
 

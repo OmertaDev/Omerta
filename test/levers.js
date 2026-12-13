@@ -713,6 +713,16 @@ const SIGNED = [
   ['REST.RATE_PER_HR', 15],
   ['REST.CAP_BASE', 150],
   ['REST.CAP_PER_LVL', 10],
+  ['SLEEP_WINDOW.MS', 28800000],
+  ['CATCHUP.MIN_SEASON_DAY', 14],
+  ['CATCHUP.GAP_LEVELS', 10],
+  ['CATCHUP.PER_LEVEL_STEP', 0.05],
+  ['CATCHUP.MAX_MULT', 2.0],
+  ['DYNASTY_CROWN.MIN_LVL', 40],
+  ['DYNASTY_CROWN.BASE_COST', 5000000],
+  ['DYNASTY_CROWN.MULT', 2.5],
+  ['DYNASTY_CROWN.PRESTIGE_GAIN', 25],
+  ['DYNASTY_CROWN.MAX_TIER', 10],
   ['STREAK.RANKS', [{ at: 0, name: 'Drifter' }, { at: 3, name: 'A Regular' }, { at: 7, name: 'A Face' }, { at: 14, name: 'A Fixture' }, { at: 30, name: 'The Neighborhood' }, { at: 90, name: 'A Made Institution' }]],
   // THE MILESTONES — the run-unlock ladder (title + bonus). Whole-array pin (bracket-accessed bonuses
   // are invisible to the reader check, so the PARENT is the pin — the RIVALS whole-map precedent).

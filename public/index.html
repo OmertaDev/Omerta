@@ -4435,6 +4435,8 @@
     if (body.hospitalized && !body.kill) bits.push('they went down — hospital job');
     if (body.bleeding) bits.push(`THEY'RE DOWN — bleeding out (${body.bleedSeconds || 90}s for an ally to pull them out)`);
     if (body.rescued) bits.push(`pulled ${txt(body.victim || 'your ally')} off the pavement — ${minsTxt(body.hospSeconds || 1200)} in hospital`);
+    if (body.sleeping) bits.push(`off the clock in your home block — ${minsTxt(body.sleepSeconds || 28800)} of lethal-hit cover (ends if you act)`);
+    if (body.op === 'dynasty_crown') bits.push(`crowned Dynasty Tier ${body.tier} (${txt(body.title || '')}) for $${fmt(body.cost)} — +${fmt(body.prestigeGained)} prestige`);
     // The two SHIELD outcomes: the shot resolved, so it cost the search, the rounds and the trigger
     // exactly like a miss — and both read as a bare event with none of that on it.
     if (body.absorbed) bits.push(`their cover took the hit${body.shootCdSeconds ? ` · your search is burned and the trigger cools ${minsTxt(body.shootCdSeconds)}` : ''}`);
@@ -6276,6 +6278,7 @@
       toast(describe(r.body, r.code), r.code >= 400,
         goHere ? { label: 'go there →', run: () => travelTo(r.body.district) } : null);
       if (r.code < 400) {
+        window.__omertaSession?.recordOutcome?.(r.body);
         // THE BEAT. cineFor() returns null for almost everything — a pickpocket is a toast. When it
         // does fire, the overlay goes up and the refresh runs BEHIND it, so the cinematic never
         // costs the player a frame of responsiveness.
@@ -7915,7 +7918,7 @@
         const misLine = mis
           ? `<button type="button" class="cstep" data-ctab="${esc(mis.tab || 'start')}" style="margin-top:4px"><b>${fmt(mis.done)}/${fmt(mis.of)}</b> ${esc(mis.title)}</button>`
           : `<span class="d">Chapter complete — push to Level ${fmt(ch.nextLvl || ch.lvl)} for the next chapter.</span>`;
-        road5 = `<div class="c5"><span class="c5t">CHAPTER ${fmt(Number(ch.idx || 0) + 1)} · ${esc(ch.name || 'STREET THUG')}</span>
+        road5 = `<div class="c5"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="c5t">CHAPTER ${fmt(Number(ch.idx || 0) + 1)} · ${esc(ch.name || 'STREET THUG')}</span><button type="button" class="act" id="btn-open-book" style="padding:2px 8px;font-size:11px">Open The Book</button></div>
           ${bar('lvl', pct, 100)}
           ${misLine}</div>`;
       } else {
@@ -7962,6 +7965,7 @@
       });
       { const tg = $('#cplan-tg'); if (tg) tg.onclick = () => { const open = tg.parentElement.classList.toggle('open'); tg.setAttribute('aria-expanded', String(open)); }; }
       { const go = $('#coach-go'); if (go) go.onclick = () => { setTab(order.tab); spotlight(SPOT[order.tab]); }; }
+      { const ob = $('#btn-open-book'); if (ob) ob.onclick = () => openBookDrawer(); }
       bindOperationDesk();
     }
     // …and its nav pulse: the button the coach points at breathes, so the destination is visible
@@ -12730,10 +12734,22 @@ async function renderStart() {
       const { terms, choices } = coreCrimeMarkup(c);
       const lockMinLvl = rules?.crimeMinigameMinLevel || 35;
       const modeLabel = c.lvl >= lockMinLvl ? 'Required lock minigame' : 'Direct street job';
-      return `<article class="card noir-job-card">${aart('crime', c.id)}<div class="noir-job-content">
-        <div class="noir-job-eyebrow">Street job · Level ${c.lvl} · ${modeLabel}</div><span class="t">${esc(c.name)}</span>
+      const isHot = me?.hotCrime && me.hotCrime.id === c.id;
+      const badges = [
+        isHot ? `<span class="chip good" style="border-color:var(--gold)">🔥 ${me.hotCrime.mult || 2}× HOT TODAY</span>` : '',
+        me?.fixerFavor && (me.fixerFavor.maxLvl == null || c.lvl <= me.fixerFavor.maxLvl) ? `<span class="chip">⚖️ FIXER'S FAVOR +${Math.round((me.fixerFavor.bonus || 0.08) * 100)}% (${me.fixerFavor.jobsLeft} left)</span>` : '',
+        Number(me?.rankLapSeconds || 0) > 0 && c.lvl < (me?.level || 1) ? `<span class="chip good">🏆 RANK LAP · 1.5× · NO JAIL</span>` : '',
+      ].filter(Boolean).join(' ');
+      return `<article class="card noir-job-card"${isHot ? ' style="border-color:var(--gold)"' : ''}>${aart('crime', c.id)}<div class="noir-job-content">
+        <div class="noir-job-eyebrow">Street job · Level ${c.lvl} · ${modeLabel}${badges ? ` · ${badges}` : ''}</div><span class="t">${esc(c.name)}</span>
         ${terms}<div class="verbrow">${choices}</div></div></article>`;
     };
+    const pacingBadges = [
+      Number(me?.restedRespect || 0) > 0 ? `<span class="chip good">🌙 RESTED · ${fmt(me.restedRespect)} 2× respect banked</span>` : '',
+      Number(me?.catchupMult || 1) > 1 ? `<span class="chip good">⚡ CATCH-UP · ${me.catchupMult}× respect</span>` : '',
+      Number(me?.sleepSeconds || 0) > 0 ? `<span class="chip">🏠 OFF THE CLOCK · ${mins(me.sleepSeconds)} left</span>` : '',
+      me?.sleepReady ? `<button type="button" class="act" data-do="POST /v1/streets/sleep" title="8h free lethal-hit cover while offline; ends if you act">🏠 Go Off the Clock (8h free)</button>` : '',
+    ].filter(Boolean).join(' ');
     const allCrimes = [...(rules?.crimes || [])].sort((a, b) => a.lvl - b.lvl);
     const lvl = me?.level || 1;
     const unlocked = allCrimes.filter((c) => c.lvl <= lvl);
@@ -12742,7 +12758,7 @@ async function renderStart() {
     // strongest one you can pull, and "your best jobs" should read best-first anyway)
     const best = unlocked.slice(-8).reverse();
     const rest = allCrimes.filter((c) => !best.includes(c));
-    const crimes = best.map(crimeCard).join('');
+    const crimes = (pacingBadges ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">${pacingBadges}</div>` : '') + best.map(crimeCard).join('');
     const restCrimes = rest.map(crimeCard).join('');
     const travel = (rules?.districts || []).map((d) =>
       `<button class="act" data-do="POST /v1/travel/${d.id || d}">${esc(d.name || d.id || d)}</button>`).join('');
@@ -17397,6 +17413,71 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     'family_retaliation', 'robbed', 'car_stolen', 'trunk_robbed', 'boat_stolen', 'sabotaged',
     'inside_job', 'loan_defaulted', 'loan_forfeited', 'vendetta', 'exposed', 'whacked', 'pact_broken',
     'protege_attacked']);
+  function showAllyBleedingBanner(d = {}) {
+    if (!d?.victimId) return;
+    const host = $('#screen-main') || document.body;
+    let bar = $('#ally-bleed-banner');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'ally-bleed-banner';
+      bar.style.cssText = 'position:sticky;top:0;z-index:60;background:#4a0e14;border-bottom:2px solid var(--bad);padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+      host.prepend(bar);
+    }
+    const sec = Math.max(10, Number(d.bleedSeconds || 90));
+    bar.innerHTML = `<span style="font-weight:700;color:#fff">🩸 ${esc(d.victim || 'Your ally')} IS BLEEDING OUT after ${esc(d.from || 'a hit')} (~${sec}s left)</span>
+      <span style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="act prime" id="btn-bleed-rescue">PULL THEM OUT →</button>
+        <button type="button" class="act" id="btn-bleed-dismiss">Dismiss</button>
+      </span>`;
+    const rBtn = bar.querySelector('#btn-bleed-rescue');
+    if (rBtn) rBtn.onclick = async () => {
+      const res = await act('POST', `/v1/streets/${d.victimId}/rescue`, {});
+      if (res && res.code < 400) bar.remove();
+    };
+    const dBtn = bar.querySelector('#btn-bleed-dismiss');
+    if (dBtn) dBtn.onclick = () => bar.remove();
+  }
+
+  async function openBookDrawer() {
+    const r = await api('GET', '/v1/book');
+    if (!r || r.code >= 400) return toast(describe(r?.body, r?.code || 500), true);
+    const bk = r.body || {};
+    let dlg = $('#book-drawer-modal');
+    if (dlg) dlg.remove();
+    dlg = document.createElement('div');
+    dlg.id = 'book-drawer-modal';
+    dlg.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(8,7,10,.86);display:flex;align-items:center;justify-content:center;padding:16px';
+    const chapters = (bk.chapters || []).map((ch, idx) => `
+      <details${idx === Number(bk.chapter?.idx || 0) ? ' open' : ''} style="border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;background:var(--panel)">
+        <summary style="cursor:pointer;font-weight:700">Chapter ${idx + 1}: ${esc(ch.name)} <span class="chip">${fmt(ch.done)}/${fmt(ch.total)} · L${fmt(ch.lvl)}+</span></summary>
+        <div style="margin-top:8px">${(ch.milestones || []).map((ms) => `
+          <div style="margin-bottom:8px;padding-left:8px;border-left:2px solid var(--line2)">
+            <div style="font-weight:600;font-size:13px">${esc(ms.name)}</div>
+            ${(ms.missions || []).map((m) => `
+              <div style="margin:4px 0;font-size:12px">
+                <button type="button" class="act" data-book-tab="${esc(m.tab || 'start')}" style="padding:1px 6px;font-size:11px;margin-right:6px">Go →</button>
+                <b>${esc(m.title)}</b> (${fmt(m.done)}/${fmt(m.of)})
+                <div class="d" style="margin-left:14px">${(m.goals || []).map((g) => `<div>${g.done ? '✓' : '○'} ${esc(g.label || g.id)}</div>`).join('')}</div>
+              </div>`).join('')}
+          </div>`).join('')}</div>
+      </details>`).join('');
+    dlg.innerHTML = `<div class="card" style="max-width:720px;width:100%;max-height:85vh;overflow:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <span class="t">📖 THE BOOK — Nine Chapters of the City</span>
+        <button type="button" class="act" id="btn-close-book">Close</button>
+      </div>
+      ${chapters}
+    </div>`;
+    document.body.appendChild(dlg);
+    dlg.querySelector('#btn-close-book').onclick = () => dlg.remove();
+    dlg.onclick = (e) => { if (e.target === dlg) dlg.remove(); };
+    dlg.querySelectorAll('[data-book-tab]').forEach((b) => b.onclick = () => {
+      const tab = b.dataset.bookTab;
+      dlg.remove();
+      setTab(tab);
+    });
+  }
+
   function feedLine(channel, ev) {
     if (channel === 'hello') { statusLine('— you are on the wire —'); return; }
     // (F2) the estate report flows through here on death (backfill on load, or the gen-bump re-backfill)
@@ -17404,6 +17485,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (channel === 'me' && ev && ev.type === 'estate') showDeath(ev);
     // THE AHA MOMENT — the scripted first rival's move (live or backfilled) → the cinematic beat.
     if (channel === 'me' && ev && ev.type === 'first_blood') showFirstBlood(ev.payload || {});
+    if (channel === 'me' && ev && ev.type === 'ally_bleeding') showAllyBleedingBanner(ev.payload || ev);
     // THE RESULTS SHOW — a marquee event you staked on resolved. A WIN gets the payoff beat (the win
     // sting + a celebratory toast); a loss/scratch just rides the feed line below. No modal — the wire
     // + the toast are the moment, so a backfill of several results can't stack into modal fatigue.

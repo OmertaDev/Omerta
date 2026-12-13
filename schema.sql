@@ -5656,3 +5656,8 @@ CREATE TABLE IF NOT EXISTS bleed_outs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bleed_outs_status_exp ON bleed_outs (status, expires_at);
+
+-- Track F (Fairness, Catch-Up & Endgame Cash Sink): free offline sleep window + dynasty crown sink.
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS sleep_until TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS sleep_used_day INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS dynasty_crown INT NOT NULL DEFAULT 0;

@@ -2,7 +2,7 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainVal
 // ═══ DYNASTIC MARRIAGES & THE CONSIGLIERE (CK3 — omerta-marriage-soldiers-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bus, cleanText, notify } from './game.ts';
-import { BLOODLINE, MARRIAGE, bloodlineDoctrineOf, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
+import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, levelOf, bloodlineDoctrineOf, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
 
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
@@ -590,5 +590,45 @@ export async function unmaskVendetta(
     patronDistrict: patron?.loc || null,
     cost: UNMASK_VENDETTA_CASH,
     energy: UNMASK_VENDETTA_ENERGY,
+  };
+}
+
+// ── VOLUNTARY ENDGAME PRESTIGE CASH SINK (burns scaling cash for permanent bloodline prestige & title) ──
+export async function crownDynasty(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'You cannot crown a dynasty from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before moving dynasty cash.');
+  const lvl = levelOf(Number(ch.respect || 0));
+  if (lvl < DYNASTY_CROWN.MIN_LVL) {
+    throw new GameError('level', `Crowning a dynasty requires level ${DYNASTY_CROWN.MIN_LVL}.`);
+  }
+  const curTier = Math.max(0, Number(h.acct?.dynasty_crown || 0));
+  if (curTier >= DYNASTY_CROWN.MAX_TIER) {
+    throw new GameError('max_tier', 'Your bloodline already holds the highest crown in the city.');
+  }
+  const cost = dynastyCrownCost(curTier);
+  if (Number(ch.cash || 0) < cost) {
+    throw new GameError('cash', `Crowning tier ${curTier + 1} costs ${usd(cost)} in pocket cash.`);
+  }
+  const nextTier = curTier + 1;
+  const title = DYNASTY_CROWN.TITLES[nextTier - 1] || `Dynasty Tier ${nextTier}`;
+  ch.cash = Number(ch.cash) - cost;
+  ch.title = title;
+  h.acct.dynasty_crown = nextTier;
+  h.acct.prestige = Number(h.acct.prestige || 0) + DYNASTY_CROWN.PRESTIGE_GAIN;
+  await client.query(
+    'UPDATE account_persistent SET dynasty_crown=$2, prestige=COALESCE(prestige,0)+$3 WHERE account_id=$1',
+    [ch.account_id, nextTier, DYNASTY_CROWN.PRESTIGE_GAIN],
+  );
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'dynasty:crown' });
+  await h.track(client, ch.account_id, 'dynasty_crown', { tier: nextTier, cost, title });
+  bus.emit('streets', { type: 'dynasty_crown', who: ch.name, tier: nextTier, title });
+  return {
+    ok: true,
+    op: 'dynasty_crown',
+    tier: nextTier,
+    title,
+    cost,
+    prestigeGained: DYNASTY_CROWN.PRESTIGE_GAIN,
+    nextCost: nextTier < DYNASTY_CROWN.MAX_TIER ? dynastyCrownCost(nextTier) : null,
   };
 }

@@ -6970,4 +6970,12 @@ Retention and session-cadence hooks (all server-authoritative, §10.4 ledger-con
 - **B5 Rested Respect Bonus (`REST.MIN_IDLE_MS` `7200000`, `REST.RATE_PER_HR` `15`, `REST.CAP_BASE` `150`, `REST.CAP_PER_LVL` `10`):** human players idle `>= 2h` accrue rested respect at `15/hr` up to `150 + 10*lvl`, spent at `2×` respect (`rep + min(pool, rep)`) on crime wins.
 - **B7 Earned Streak Freeze (`STREAK.FREEZE_MAX` `2`):** crossing the day-7 streak milestone grants `+1` freeze (capped at `2`), preserving a 1-day miss (`lastDay === today - 2`) across both `checkin` and `claimStreak`.
 
+---
+
+### 2026-12-12 — Fairness, Catch-Up & Endgame Cash Sink (signed)
+
+- **Free Offline Sleep Window (`SLEEP_WINDOW.MS` `8h` / `28,800,000 ms`):** once per UTC day (`characters.sleep_used_day`), a human character who is not WANTED, not a rat, and not jailed/hospitalized/bleeding may go "Off the Clock" (`POST /v1/streets/sleep`) for up to 8 hours of lethal-hit immunity (`fire` and `npcHit` refuse with `sleeping`). Taking any active action automatically ends the sleep window.
+- **Late-Season Respect Catch-Up (`CATCHUP.MIN_SEASON_DAY` `14`, `CATCHUP.GAP_LEVELS` `10`, `CATCHUP.PER_LEVEL_STEP` `0.05`, `CATCHUP.MAX_MULT` `2.0`):** from season day 14 onward, human players more than 10 levels below the living human median level receive a scaling respect-only multiplier up to `2.0×` (never touches cash, `$OMR`, or casino odds).
+- **Dynasty Crown Endgame Cash Sink (`DYNASTY_CROWN.MIN_LVL` `40`, `DYNASTY_CROWN.BASE_COST` `5,000,000`, `DYNASTY_CROWN.MULT` `2.5`, `DYNASTY_CROWN.PRESTIGE_GAIN` `25`, `DYNASTY_CROWN.MAX_TIER` `10`):** voluntary prestige cash burn (`POST /v1/dynasty/crown`, ledgered `dynasty:crown`) awarding permanent bloodline prestige and a dynasty title with zero `$OMR` inflation.
+
 

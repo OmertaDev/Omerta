@@ -22,6 +22,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsOf, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
          CRIME_FAVOR, RANK_LAP, HOT_CRIME, hotCrimeOf, REST, restedCapOf, restedPreviewOf,
+         SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip } from './rules.ts';
 import { accrue } from './accrual.ts';
@@ -384,7 +385,10 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     pay: Math.floor(Number(openCallRow.pay || 0)),
     expiresAt: new Date(openCallRow.expires_at).toISOString(),
   } : null;
+  const medianLvl = seasonDayOf() >= CATCHUP.MIN_SEASON_DAY ? await cityMedianLevel(client) : 1;
+  const catchupMult = catchupMultOf(levelOf(Number(ch.respect || 0)), medianLvl, seasonDayOf());
   return {
+    catchupMult,
     businesses,
     speakeasy,
     fighters,
@@ -896,10 +900,31 @@ export function dailyCounterAdvanced(current: DomainValue, baseline = 0) {
   return Number(current || 0) - Number(baseline || 0) >= 1 - 1e-9;
 }
 
+let _medianCache: { at: number; lvl: number } = { at: 0, lvl: 1 };
+export async function cityMedianLevel(q: Queryable): Promise<number> {
+  if (Date.now() - _medianCache.at < 60_000) return _medianCache.lvl;
+  try {
+    const rows = (await q.query(
+      `SELECT c.respect FROM characters c
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.agent_flag, false)
+        ORDER BY c.respect ASC LIMIT 500`,
+    )).rows;
+    if (!rows.length) { _medianCache = { at: Date.now(), lvl: 1 }; return 1; }
+    const mid = rows[Math.floor(rows.length / 2)];
+    const lvl = levelOf(Number(mid?.respect || 0));
+    _medianCache = { at: Date.now(), lvl };
+    return lvl;
+  } catch {
+    return _medianCache.lvl;
+  }
+}
+
 // ── THE CREW BONUS applied (M4.REF_XP, founder-directed 2026-07-31) ──────────────────────────────
 export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainValue) {
   const bonus = Number(h?.owned?.refBonus) || 0;
-  const gained = bonus > 0 ? Math.round(Number(rep) * (1 + bonus)) : Number(rep);
+  const catchup = !h?.acct?.agent_flag ? Math.max(1, Number(h?.owned?.catchupMult || 1)) : 1;
+  const gained = Math.round(Number(rep) * (1 + bonus) * catchup);
   const before = levelOf(Number(ch.respect));
   ch.respect = Number(ch.respect) + gained;
   const after = levelOf(Number(ch.respect));
@@ -1024,6 +1049,9 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
           [ch.id],
         )).rows[0];
         if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+      }
+      if (!lockHooks?.keepSleep && ch.sleep_until && new Date(ch.sleep_until).getTime() > Date.now()) {
+        ch.sleep_until = null;
       }
       acct = (await client.query('SELECT * FROM account_persistent WHERE account_id = $1 FOR UPDATE', [accountId])).rows[0];
       if (lockHooks?.afterAccountLock) {
@@ -1182,6 +1210,7 @@ export const CHARACTER_PERSIST_COLUMNS = [
   ['safehouse_used', 0], ['safehouse_at', null], ['refill_used', 0], ['refill_at', null], ['family_raid_at', null],
   ['shipment', 0], ['crew_sale_credit_ms', 0],
   ['rank_lap_until', null], ['rested_at', null], ['rested_respect', 0],
+  ['sleep_until', null], ['sleep_used_day', 0],
 ];
 export const ESTATE_ACCOUNT_FIELDS = [
   'prestige', 'deaths', 'omr', 'unbonding', 'checkin_day', 'checkin_streak',
@@ -1253,6 +1282,9 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
           [ch.id],
         )).rows[0];
         if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+      }
+      if (!allowBleeding && ch.sleep_until && new Date(ch.sleep_until).getTime() > Date.now()) {
+        ch.sleep_until = null;
       }
       if (requireKnown && (victim.loc !== ch.loc || !meet)) await requireKnownPlayer(client, ch, victim.id);
 
@@ -1668,6 +1700,17 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       const fixerFavor = favLeft > 0
         ? { jobsLeft: favLeft, bonus: Number(owned.tactical?.favorBonus || CRIME_FAVOR.BONUS), maxLvl: owned.tactical?.favorMaxLvl ?? null }
         : null;
+      const sleepSeconds = ch.sleep_until ? Math.max(0, Math.ceil((new Date(ch.sleep_until).getTime() - now) / 1000)) : 0;
+      const sleepReady = !acct.agent_flag && sleepSeconds === 0 && Number(ch.sleep_used_day || 0) !== dayOf();
+      const catchupMult = !acct.agent_flag ? Math.max(1, Number(owned.catchupMult || 1)) : 1;
+      const crownTier = Math.max(0, Number(acct.dynasty_crown || 0));
+      const dynastyCrown = {
+        tier: crownTier,
+        maxTier: DYNASTY_CROWN.MAX_TIER,
+        title: crownTier > 0 ? (DYNASTY_CROWN.TITLES[crownTier - 1] || null) : null,
+        nextCost: crownTier < DYNASTY_CROWN.MAX_TIER ? dynastyCrownCost(crownTier) : null,
+        minLvl: DYNASTY_CROWN.MIN_LVL,
+      };
       return {
         activeBoost: boost,
         crimeStreak: Number(owned.tactical?.crimeStreak || 0),
@@ -1675,6 +1718,10 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
         rankLapSeconds,
         hotCrime: hot ? { id: hot.id, name: hot.name, mult: HOT_CRIME.CASH_MULT } : null,
         restedRespect: restedPreviewOf(ch, acct, lvl, now),
+        sleepSeconds,
+        sleepReady,
+        catchupMult,
+        dynastyCrown,
         rookieBailAvailable: !acct.agent_flag && lvl <= FIRST_SESSION_GRACE.ROOKIE_BAIL_MAX_LVL && !owned.tactical?.rookieBailUsed,
         firstBlood: Number(ch.aha_stage) === 1
           ? { active: true, rivalId: ch.aha_rival || null, rivalName: ch.aha_rival_name || 'a local rival' }
