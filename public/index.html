@@ -16698,7 +16698,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         $('#character-finance').onclick = () => setTab('portfolio');
       } catch (error) {
         if (navigationRevision === revision && seq === renderPortfolio.revision) t.innerHTML = `<p role="status">${esc(error?.message || 'Character checkout could not load. Try opening it again.')}</p>`;
-      } finally { if (navigationRevision === revision && seq === renderPortfolio.revision) t.setAttribute('aria-busy', 'false'); }
+      } finally { if (seq === renderPortfolio.revision) { if (navigationRevision === revision) t.setAttribute('aria-busy', 'false'); } }
       return;
     }
     try {
@@ -17250,7 +17250,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', '/v1/stake/lock', { tier: t.id }).then(() => renderPortfolio());
     }; });
     } finally {
-      if (navigationRevision === revision && seq === renderPortfolio.revision) t.setAttribute('aria-busy', 'false');
+      if (seq === renderPortfolio.revision) { if (navigationRevision === revision) t.setAttribute('aria-busy', 'false'); }
     }
   }
 
