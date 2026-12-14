@@ -19,6 +19,8 @@ import {PoolSwapTest} from "v4-core/test/PoolSwapTest.sol";
 import {PoolModifyLiquidityTest} from "v4-core/test/PoolModifyLiquidityTest.sol";
 import {OmertaRestrictedOMRV2} from "../../src/market-v2/OmertaRestrictedOMRV2.sol";
 import {IOmertaRestrictedOMRV2} from "../../src/market-v2/IOmertaRestrictedOMRV2.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {RestrictedSeedCustodyV2} from "../helpers/RestrictedSeedCustodyV2.sol";
 
 // Keep the non-via-IR manager artifact separate from this via-IR test compilation unit.
 interface OmertaPoolManagerV2 is IPoolManager {
@@ -259,6 +261,7 @@ contract RestrictedPoolManagerV2Test is Test {
     PoolModifyLiquidityTest internal lpRouter;
     RestrictedNettingRouterFixtureV2 internal nettingRouter;
     RestrictedWithdrawalProbeFixtureV2 internal probe;
+    RestrictedSeedCustodyV2 internal seeder;
     RestrictedZeroFeeHookFixtureV2 internal hook;
     RestrictedZeroFeeHookFixtureV2 internal foreignHook;
     RestrictedZeroFeeHookFixtureV2 internal beforeReturnHook;
@@ -297,7 +300,8 @@ contract RestrictedPoolManagerV2Test is Test {
         }
         _registerWallet(rewardsRecipient);
         _registerWallet(address(0x123));
-        _register(address(this), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
+        seeder = new RestrictedSeedCustodyV2(IERC20(address(omr)));
+        _register(address(seeder), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(router), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
         _register(address(lpRouter), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
         _register(address(nettingRouter), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
@@ -305,10 +309,13 @@ contract RestrictedPoolManagerV2Test is Test {
         _register(address(hook), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(foreignHook), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(beforeReturnHook), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
+        _registerExtraOperators();
         omr.bindSettlementManager(address(manager), address(manager).codehash);
         omr.sealPolicy();
 
+        vm.prank(address(seeder));
         manager.initialize(noHookKey, Q96);
+        vm.prank(address(seeder));
         manager.initialize(hookedKey, Q96);
         vm.deal(address(this), 1_000_000 ether);
         omr.approve(address(router), type(uint256).max);
@@ -316,7 +323,8 @@ contract RestrictedPoolManagerV2Test is Test {
         _addLiquidity(noHookKey, int256(uint256(INITIAL_L)));
         _addLiquidity(hookedKey, int256(uint256(INITIAL_L)));
         vm.deal(address(invariantHandler), 1_000_000 ether);
-        omr.transfer(address(invariantHandler), 100_000 ether);
+        omr.approve(address(seeder), type(uint256).max);
+        seeder.distribute(address(this), address(invariantHandler), 100_000 ether);
         bytes4[] memory selectors = new bytes4[](3);
         selectors[0] = RestrictedRevenueInvariantHandlerV2.trade.selector;
         selectors[1] = RestrictedRevenueInvariantHandlerV2.adjustLiquidity.selector;
@@ -324,6 +332,8 @@ contract RestrictedPoolManagerV2Test is Test {
         targetSelector(FuzzSelector({addr: address(invariantHandler), selectors: selectors}));
         targetContract(address(invariantHandler));
     }
+
+    function _registerExtraOperators() internal virtual {}
 
     function _register(address account, IOmertaRestrictedOMRV2.OperatorRole role) internal {
         omr.setOperator(account, role, account.codehash);
@@ -625,9 +635,11 @@ contract RestrictedPoolManagerV2Test is Test {
     function testForeignManagerHookAndCustomBeforeSwapAccountingAreRejected() public {
         PoolKey memory invalid = noHookKey;
         invalid.hooks = IHooks(address(foreignHook));
+        vm.prank(address(seeder));
         vm.expectRevert(OmertaPoolManagerV2.RestrictedHookNotAllowed.selector);
         manager.initialize(invalid, Q96);
         invalid.hooks = IHooks(address(beforeReturnHook));
+        vm.prank(address(seeder));
         vm.expectRevert(OmertaPoolManagerV2.RestrictedHookNotAllowed.selector);
         manager.initialize(invalid, Q96);
     }
@@ -635,12 +647,15 @@ contract RestrictedPoolManagerV2Test is Test {
     function testUnapprovedHookAndForeignCurrenciesAreRejected() public {
         PoolKey memory invalid = noHookKey;
         invalid.hooks = IHooks(address(uint160(0xBEEF0000) | Hooks.AFTER_SWAP_FLAG));
+        vm.prank(address(seeder));
         vm.expectRevert(OmertaPoolManagerV2.RestrictedHookNotAllowed.selector);
         manager.initialize(invalid, Q96);
         invalid = noHookKey;
         invalid.currency1 = Currency.wrap(address(0xBAD));
+        vm.prank(address(seeder));
         vm.expectRevert(OmertaPoolManagerV2.RestrictedPoolNotAllowed.selector);
         manager.initialize(invalid, Q96);
+        vm.prank(address(seeder));
         vm.expectRevert(OmertaPoolManagerV2.RestrictedCurrencyNotAllowed.selector);
         manager.sync(Currency.wrap(address(0xBAD)));
     }
@@ -652,6 +667,7 @@ contract RestrictedPoolManagerV2Test is Test {
         vm.expectRevert(OmertaPoolManagerV2.RestrictedOperatorRequired.selector);
         manager.initialize(another, Q96);
         // Only ProtocolCustody operators may initialize pools on OmertaPoolManagerV2.
+        vm.prank(address(seeder));
         manager.initialize(another, Q96);
         (uint160 sqrtPrice,,,) = manager.getSlot0(another.toId());
         assertEq(sqrtPrice, Q96);
@@ -772,9 +788,11 @@ contract RestrictedPoolManagerV2Test is Test {
 
     function testSyncedTokenWithdrawalIsRejectedUntilNativeResync() public {
         _swap(noHookKey, true, -1 ether, Q96 / 2);
+        vm.prank(address(seeder));
         manager.sync(token);
         vm.expectRevert(bytes4(keccak256("ProtocolFeeCurrencySynced()")));
         revenueManager.sweep(token, 0);
+        vm.prank(address(seeder));
         manager.sync(eth);
         assertGt(revenueManager.sweep(token, 0), 0);
     }

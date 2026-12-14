@@ -36,10 +36,10 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
     uint16 public constant REWARDS_BPS = 50;
     uint16 public constant MAX_SURGE_BPS = 50;
     uint16 public constant MAX_HOOK_BPS = 450;
-    uint16 public constant MAX_OPENING_BLOCKS = 200;
+    uint16 public constant MAX_OPENING_BLOCKS = 2400;
     bytes32 public constant MANAGER_REVENUE_POLICY =
         keccak256("OMERTA_RESTRICTED_LP_REVENUE_V2_350_BASE_50_ETH_STAKERS_BOTH_DIRECTIONS");
-    uint32 public constant PRESSURE_DECAY_SECONDS = 60;
+    uint32 public constant PRESSURE_DECAY_SECONDS = 300;
     uint8 public constant DEV = 0;
     uint8 public constant RWA = 1;
     uint8 public constant COMMUNITY = 2;

@@ -190,6 +190,7 @@ jobs:
           node tools/check-contract-sizes.mjs
           npm run test:market-v2
           node tools/eth-rewards-abi-pack.js --check
+          node tools/market-v2-core-abi-pack.js --check
           npm run test:eth-rewards
           node test/tokenomics-pilot.js
           node test/player-genesis-deployment.js

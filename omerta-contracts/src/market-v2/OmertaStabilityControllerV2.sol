@@ -132,6 +132,7 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
     event Regenerated(Tranche indexed tranche, uint256 nativeAmount, uint256 omrAmount);
     event Retired(Tranche indexed tranche, uint256 nativeAmount, uint256 omrAmount);
     event PauseSet(bool paused);
+    event KeeperSet(address indexed keeper);
     event StressLatched(bool stressed, uint64 indexed epoch);
 
     address public immutable safe;
@@ -159,6 +160,7 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
     Limits[7] private _limits;
     Account[7] private _accounts;
     Position[7] private _positions;
+    address public keeper;
     bool public paused;
     bool public stressed;
     uint64 public lastRegimeEpoch;
@@ -192,6 +194,23 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
                 || c.turfSeasonStart == 0 || c.turfSeasonEnd <= c.turfSeasonStart
                 || c.turfSeasonEnd - c.turfSeasonStart > 366 days
         ) revert BadConfiguration();
+        // When marketState exposes a canonical hook source, verify cadence compatibility and pool binding.
+        (bool okSrc, bytes memory srcData) = address(c.marketState).staticcall(abi.encodeWithSignature("source()"));
+        if (okSrc && srcData.length == 32) {
+            address src = abi.decode(srcData, (address));
+            if (src.code.length != 0) {
+                (bool okDur, bytes memory durData) = src.staticcall(abi.encodeWithSignature("epochDuration()"));
+                if (okDur && durData.length == 32) {
+                    uint256 dur = abi.decode(durData, (uint256));
+                    if (dur != 0 && (c.recoveryInterval < dur || c.maxObservationAge < dur)) revert BadConfiguration();
+                }
+                (bool okKey, bytes memory keyData) = src.staticcall(abi.encodeWithSignature("poolKey()"));
+                if (okKey && keyData.length == 160) {
+                    PoolKey memory srcKey = abi.decode(keyData, (PoolKey));
+                    if (PoolId.unwrap(srcKey.toId()) != PoolId.unwrap(c.key.toId())) revert BadConfiguration();
+                }
+            }
+        }
         safe = c.safe;
         manager = c.manager;
         marketState = c.marketState;
@@ -270,11 +289,23 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         emit PauseSet(value);
     }
 
-    /// @notice Permissionless deterministic placement; caller chooses neither price nor amounts.
+    /// @notice Assign an operational keeper for long-duration Core/Turf tranche deployments.
+    /// @dev Setting keeper to address(0) returns Core/Turf placement to permissionless deterministic mode.
+    function setKeeper(address next) external {
+        if (msg.sender != safe) revert Unauthorized();
+        if (next == safe) revert BadConfiguration();
+        keeper = next;
+        emit KeeperSet(next);
+    }
+
+    /// @notice Deterministic placement; caller chooses neither price nor amounts.
     /// Every placement consumes immutable per-action, per-observation, episode and lifetime limits.
     function deploy(Tranche t, uint64 expectedEpoch) external nonReentrant {
         if (paused) revert Paused();
         if (t == Tranche.WarChest) revert InvalidTranche();
+        if ((t == Tranche.Core || t == Tranche.Turf) && keeper != address(0)) {
+            if (msg.sender != safe && msg.sender != keeper) revert Unauthorized();
+        }
         if (t == Tranche.Turf && (block.timestamp < turfSeasonStart || block.timestamp >= turfSeasonEnd)) {
             revert WrongRegime();
         }

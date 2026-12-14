@@ -75,7 +75,7 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
         EIP712("OmertaVoucherClaim", "1")
         Ownable(safe_)
     {
-        if (signer_ == address(0) || address(omr_).code.length == 0 || address(genesis_).code.length == 0
+        if (signer_ == address(0) || signer_ == safe_ || address(omr_).code.length == 0 || address(genesis_).code.length == 0
             || cap_ == 0 || cap_ % LEDGER_SCALE != 0 || genesis_.omr() != address(omr_)
             || genesis_.treasury() != safe_) revert InvalidConfiguration();
         signer = signer_;
@@ -96,7 +96,7 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
     }
 
     function setSigner(address next) external onlyOwner {
-        if (next == address(0)) revert InvalidConfiguration();
+        if (next == address(0) || next == owner()) revert InvalidConfiguration();
         signer = next;
         emit SignerSet(next);
     }

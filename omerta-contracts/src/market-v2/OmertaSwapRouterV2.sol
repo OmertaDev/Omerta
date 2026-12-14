@@ -70,12 +70,13 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         ) {
             revert PolicyUnavailable();
         }
-        // Buying OMR (zeroForOne) delivers OMR to msg.sender, so register EOA/EIP-7702 wallets and verify recipient policy.
-        // Selling OMR -> ETH (!zeroForOne) sends OMR into the settlement manager and delivers native ETH to msg.sender,
-        // so sell exits are exempt from isRecipient(msg.sender) to guarantee delegated/contract holders can always exit.
+        // Buying OMR (zeroForOne) delivers OMR to msg.sender: auto-register clean EOAs, reject EIP-7702 delegated
+        // buy wrappers, and enforce recipient policy. Selling OMR -> ETH (!zeroForOne) sends OMR into the settlement
+        // manager and delivers native ETH to msg.sender, so sell exits remain unconditionally open for EIP-7702 and
+        // contract holders so existing positions can never be trapped.
         if (params.zeroForOne) {
-            if (msg.sender == tx.origin && _isEoaOrEip7702(msg.sender)) omr.registerWallet(msg.sender);
-            if (!omr.isRecipient(msg.sender)) revert PolicyUnavailable();
+            if (msg.sender == tx.origin && msg.sender.code.length == 0) omr.registerWallet(msg.sender);
+            if (_isEip7702Delegation(msg.sender) || !omr.isRecipient(msg.sender)) revert PolicyUnavailable();
         }
         bytes memory payload = abi.encode(SwapRequest(msg.sender, key, params, minOut, maxInput, msg.value));
         _activePayloadHash = keccak256(payload);
@@ -128,8 +129,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         return abi.encode(delta);
     }
 
-    function _isEoaOrEip7702(address account) private view returns (bool) {
-        if (account.code.length == 0) return true;
+    function _isEip7702Delegation(address account) private view returns (bool) {
         if (account.code.length != 23) return false;
         bytes3 prefix;
         assembly ("memory-safe") {

@@ -304,6 +304,7 @@ contract AuctionCoordinatorV2Test is Test, DeployPermit2 {
         assertLt(constructionGas,15_000_000);
         vm.prank(address(auction)); token.transfer(address(scheduled),SALE); scheduled.onTokensReceived();
         coordinator.bind(ISingleGenesisAuction(address(scheduled)));
+        token.transfer(address(coordinator), LP_RESERVE);
         vm.roll(start); vm.prank(alice);
         uint256 id = scheduled.submitBid{value:50 ether}(Q96/100*100,uint128(50 ether),alice,bytes(""));
         assertFalse(coordinator.playerClaimsOpen());

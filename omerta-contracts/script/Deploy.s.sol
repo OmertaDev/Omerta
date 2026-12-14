@@ -66,6 +66,10 @@ contract Deploy is Script {
     }
 
     function run() external returns (Deployment memory d) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "Deploy: retired V1 script; use script/DeployMarketV2.s.sol (set RETIRED_V1_ALLOW_LEGACY=true only for legacy rehearsal)"
+        );
         Config memory c = _loadConfig();
         _validate(c);
 

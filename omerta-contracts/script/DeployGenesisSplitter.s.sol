@@ -19,6 +19,10 @@ contract DeployGenesisSplitter is Script {
     int24 internal constant POOL_TICK_SPACING = 60;
 
     function run() external returns (GenesisProceedsSplitter splitter) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployGenesisSplitter: retired V1 script; use script/DeployMarketV2.s.sol (set RETIRED_V1_ALLOW_LEGACY=true only for legacy rehearsal)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address poolManager = _requiredContract("V4_POOL_MANAGER");
         address omr = _requiredContract("OMR_ADDRESS");

@@ -159,12 +159,20 @@ contract GenesisPlayerSale is ReentrancyGuard {
         cancelled = true; emit Cancelled();
     }
     function refund() external nonReentrant {
+        _refund(payable(msg.sender));
+    }
+    /// @notice Refund ETH to an explicit recipient (escape hatch if msg.sender cannot receive native ETH).
+    function refundTo(address payable recipient) external nonReentrant {
+        if (recipient == address(0) || recipient == address(this)) revert InvalidEligibility();
+        _refund(recipient);
+    }
+    function _refund(address payable recipient) private {
         if ((!cancelled && !released) || refunded[msg.sender] || requested[msg.sender] == 0) revert WrongPhase();
         refunded[msg.sender] = true;
         uint256 amount = requested[msg.sender] - (cancelled ? 0 : accepted[msg.sender]);
-        (bool ok,) = msg.sender.call{value: amount}("");
+        (bool ok,) = recipient.call{value: amount}("");
         if (!ok) revert TransferFailed();
-        emit Refunded(msg.sender, amount);
+        emit Refunded(recipient, amount);
     }
     function claim() external nonReentrant {
         _claim(msg.sender);

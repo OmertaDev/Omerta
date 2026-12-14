@@ -15,7 +15,10 @@ import {OmertaRestrictedOMRV2} from "../../src/market-v2/OmertaRestrictedOMRV2.s
 import {IOmertaRestrictedOMRV2} from "../../src/market-v2/IOmertaRestrictedOMRV2.sol";
 import {OmertaSwapRouterV2} from "../../src/market-v2/OmertaSwapRouterV2.sol";
 import {OmertaEthStakingV2} from "../../src/market-v2/OmertaEthStakingV2.sol";
+import {OmertaEthRewardsV2} from "../../src/market-v2/OmertaEthRewardsV2.sol";
 import {DeployMarketV2} from "../../script/DeployMarketV2.s.sol";
+import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
+import {GenesisLaunchTreasuryFixture} from "./PlayerGenesisProductionStackV2.t.sol";
 
 contract Eip7702SeedOperator is IUnlockCallback {
     IPoolManager public immutable manager;
@@ -76,7 +79,7 @@ contract Eip7702MockDistributor {
     }
 }
 
-contract Eip7702AndDeployV2Test is Test {
+contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
     uint160 private constant Q96 = 1 << 96;
     address private constant ALICE = address(0xA11CE);
     address private constant DELEGATE = address(0x77027702);
@@ -157,7 +160,29 @@ contract Eip7702AndDeployV2Test is Test {
         staking.withdraw(lockId, 500 ether, ALICE);
         assertEq(omr.balanceOf(ALICE), beforeWithdraw + 500 ether, "EIP-7702 staker withdrew principal");
 
-        // 4. Alice (still EIP-7702 delegated) sells OMR -> ETH via OmertaSwapRouterV2.
+        // 4. Alice (still EIP-7702 delegated) CANNOT buy new OMR or stake anew (blocks EIP-7702 wrappers)...
+        vm.deal(ALICE, 2 ether);
+        vm.prank(ALICE, ALICE);
+        vm.expectRevert(OmertaSwapRouterV2.PolicyUnavailable.selector);
+        router.swap{value: 1 ether}(
+            poolKey,
+            SwapParams({zeroForOne: true, amountSpecified: -1 ether, sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1}),
+            1,
+            1 ether,
+            uint64(block.timestamp + 60)
+        );
+        vm.prank(ALICE, ALICE);
+        vm.expectRevert(OmertaEthStakingV2.ExcludedStaker.selector);
+        staking.stake(10 ether);
+
+        // Fresh EIP-7702 delegated wallet cannot self-register anew.
+        address fresh7702 = address(0x7702BEEF);
+        vm.etch(fresh7702, eip7702Code);
+        vm.prank(fresh7702, fresh7702);
+        vm.expectRevert(OmertaRestrictedOMRV2.UnauthorizedWalletRegistration.selector);
+        omr.registerWallet(fresh7702);
+
+        // 5. ...while Alice (still EIP-7702 delegated) CAN always sell OMR -> ETH via OmertaSwapRouterV2.
         uint256 ethBefore = ALICE.balance;
         vm.startPrank(ALICE, ALICE);
         omr.approve(address(router), 10 ether);
@@ -241,5 +266,68 @@ contract Eip7702AndDeployV2Test is Test {
         assertEq(targets.length, 3);
         assertEq(calldatas.length, 3);
         assertEq(targets[0], dep.omr);
+    }
+
+    function testDeployMarketV2FullCanonicalStackAndSafeBatchExecution() public {
+        DeployMarketV2 script = new DeployMarketV2();
+        GenesisLaunchTreasuryFixture safe = new GenesisLaunchTreasuryFixture();
+        address permit2 = deployPermit2();
+        // Deploy canonical salt-prefix CREATE2 factory bytecode (same as 0x4e59b448... on mainnet).
+        address create2Factory = address(0x4e59b44847b379578588920cA78FbF26c0B4956C);
+        vm.etch(
+            create2Factory,
+            hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
+        );
+
+        DeployMarketV2.FullDeploymentConfig memory cfg = DeployMarketV2.FullDeploymentConfig({
+            expectedChainId: block.chainid,
+            requireSafeContract: true,
+            governanceSafe: address(safe),
+            guardian: address(0x2002),
+            keeper: address(0x3003),
+            developerRecipient: DEV,
+            rwaRecipient: RWA,
+            communityRecipient: COMM,
+            permit2: permit2,
+            create2Factory: create2Factory,
+            poolInitializer: address(safe),
+            weth9: address(0),
+            positionDescriptor: address(0),
+            poolFee: 3000,
+            tickSpacing: 60,
+            surgeFullTicks: 100,
+            epochDuration: 3600,
+            marketStateRequiredLiquidity: 1 ether,
+            marketStateMaxAge: 1 days,
+            marketStateFullStressTicks: 1000,
+            rewardsPolicy: OmertaEthRewardsV2.Policy({
+                maxOmrPerCall: 50_000 ether,
+                maxOmrPerDay: 250_000 ether,
+                maxNativePerCall: 10 ether,
+                maxNativePerDay: 50 ether,
+                maxSlippageBps: 300,
+                maxStressBps: 3500,
+                maxMarketAge: 2 hours,
+                maxDeadlineDelay: 10 minutes,
+                maxHealthLease: 72 hours,
+                recoveryGrace: 10 minutes
+            })
+        });
+
+        DeployMarketV2.FullDeployment memory full = script.deployFull(cfg, address(script));
+        assertTrue(full.omr != address(0) && full.poolManager != address(0) && full.positionManager != address(0));
+        assertTrue(full.swapRouter != address(0) && full.hook != address(0) && full.ethRewards != address(0));
+        assertEq(uint160(full.hook) & 0x3FFF, 0x35C4, "hook permission bits mined cleanly");
+
+        (address[] memory targets, bytes[] memory calldatas) =
+            script.encodeFullSafeSetupBatch(full, permit2, cfg.guardian);
+        assertEq(targets.length, 12);
+        for (uint256 i; i < targets.length; ++i) {
+            safe.execute(targets[i], calldatas[i]);
+        }
+        assertTrue(OmertaRestrictedOMRV2(full.omr).policySealed(), "full Safe batch seals restricted OMR");
+        assertEq(OmertaEthRewardsV2(payable(full.ethRewards)).guardian(), cfg.guardian, "guardian wired");
+        safe.execute(full.ethStaking, abi.encodeCall(OmertaEthStakingV2.activate, ()));
+        assertTrue(OmertaEthStakingV2(full.ethStaking).active(), "ETH staking vault activates cleanly");
     }
 }

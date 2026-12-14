@@ -47,6 +47,7 @@ compilation_restrictions = [
 fs_permissions = [
   { access = "read", path = "./out" },
   { access = "read", path = "./src" },
+  { access = "read", path = "./config" },
 ]
 remappings = [
   "@openzeppelin/=lib/openzeppelin-contracts/",

@@ -14,7 +14,7 @@ const ETHER = 10n ** 18n, Q96 = 1n << 96n, MPS = 10000000n;
 const APPROVED_SUPPLY = 100000000n * ETHER, MINIMUM_RAISE = 10n * ETHER;
 const PRODUCTION_DEPLOYER = '0x5ae54b5555ae5dc9f899e03cb9aac74dccdc4e7e';
 const PRODUCTION_SAFE = '0xbe225658718dcb3865902437887a11830e4a9b10';
-const PRODUCTION_OMR = '0x2e82f8c1cfd5172612b3af56088d7d68d920545d';
+const RETIRED_V1_OMR = '0x2e82f8c1cfd5172612b3af56088d7d68d920545d';
 const PRODUCTION_FOUNDER = '0xa87b7a7eecb6f4c771445f5cba5bb0d4b29e5ced';
 export const GENESIS_AUCTION_ARTIFACTS = Object.freeze({
   OmertaAuctionCoordinatorV2: 'src/market-v2/OmertaAuctionCoordinatorV2.sol',
@@ -191,7 +191,7 @@ export function buildGenesisAuctionDeploymentPlan(input, { contractsRoot = ROOT 
   const e = Object.fromEntries(externalKeys.map(k => { closed(`external.${k}`, input.external[k], ['address', 'runtimeHash']);
     return [k, { address: addr(k, input.external[k].address), runtimeHash: digest(k, input.external[k].runtimeHash) }]; }));
   check(new Set(Object.values(e).map(x => x.address)).size === externalKeys.length, 'External roles must be distinct contracts');
-  if (chainId === 4663) check(e.omr.address.toLowerCase() === PRODUCTION_OMR, 'Production requires the existing approved OMR token');
+  if (chainId === 4663) check(e.omr.address.toLowerCase() !== RETIRED_V1_OMR, 'Production requires a newly deployed Market V2 OmertaRestrictedOMRV2 token, not retired V1 OMR');
   closed('create2', input.create2, ['factory', 'runtimeHash', 'kind', 'saltStart', 'maxAttempts']);
   const factory = addr('factory', input.create2.factory); digest('factory.runtimeHash', input.create2.runtimeHash);
   check(input.create2.kind === 'salt-prefix', 'Only explicitly reviewed salt-prefix factory supported');
@@ -286,9 +286,15 @@ export function buildGenesisAuctionDeploymentPlan(input, { contractsRoot = ROOT 
   const auctionData = deployData('OmertaCharacterGuardedAuction', [e.omr.address, supply, params, deployed.coordinator, e.characterNft.address]);
   const validatorInit = deployData('GenesisCharacterBidValidation', [e.characterNft.address, e.omr.address]);
   const call = (from, to, abi, functionName, args = []) => ({ chainId, from, to, value: '0x0', data: encodeFunctionData({ abi, functionName, args }) });
-  const funding = [[deployed.auction, supply], [deployed.coordinator, reserve]].map(([to, amount]) =>
-    call(r.safe, e.omr.address, parseAbi(['function transfer(address to,uint256 amount) returns(bool)']), 'transfer', [to, amount]));
-  funding.push(call(r.safe, deployed.auction, artifacts.OmertaCharacterGuardedAuction.abi, 'onTokensReceived'));
+  const approveAbi = parseAbi(['function approve(address spender,uint256 amount) returns(bool)']);
+  // Typed sealed-token funding: Safe approves exact inventories and invokes each contract's fundInventory()
+  // without granting the genesis Safe an operator role on OmertaRestrictedOMRV2.
+  const funding = [
+    call(r.safe, e.omr.address, approveAbi, 'approve', [deployed.auction, supply]),
+    call(r.safe, deployed.auction, artifacts.OmertaCharacterGuardedAuction.abi, 'fundInventory'),
+    call(r.safe, e.omr.address, approveAbi, 'approve', [deployed.coordinator, reserve]),
+    call(r.safe, deployed.coordinator, artifacts.OmertaAuctionCoordinatorV2.abi, 'fundInventory'),
+  ];
   const deployments = [
     { role: 'polFunding', nonce: String(nonce), predicted: deployed.polFunding, data: deployData('OmertaReserveFundingV2', [r.safe, e.omr.address, 0]) },
     { role: 'reserveFunding', nonce: String(nonce + 1n), predicted: deployed.reserveFunding, data: deployData('OmertaReserveFundingV2', [r.safe, e.omr.address, 5]) },
@@ -299,8 +305,8 @@ export function buildGenesisAuctionDeploymentPlan(input, { contractsRoot = ROOT 
   const plan = { schemaVersion: 1, kind: 'unsigned-genesis-auction', activationReady: false, signingReady: false,
     strategiesReady: false, fundingAdaptersBound: false, fundingReady: false,
     activationBlockers: [
-      'A reviewed restricted manager/runtime and matching periphery must replace incompatible current production dependencies before readiness.',
-      'Direct Safe OMR transfers are not a sealed restricted-token funding route. Implement and rehearse typed funding without granting the genesis Safe an operator role before signing or activation.',
+      'A reviewed restricted manager/runtime (OmertaPoolManagerV2) and paired OmertaPositionManagerV2 must be deployed and verified on chain 4663 before readiness.',
+      'Rehearse the complete sealed-token typed fundInventory() sequence (auction + coordinator registered as ProtocolCustody before sealPolicy()) on a chain fork before signing or activation.',
     ],
     sourceRevision: input.sourceRevision, workingTreeMatchesRevision: inventory.workingTreeMatchesRevision,
     manifestSha256: sha(JSON.stringify(ordered(input))), evidence: inventory.artifacts, external: e,

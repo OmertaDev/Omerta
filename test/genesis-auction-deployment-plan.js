@@ -29,8 +29,8 @@ const input = {
 };
 const plan = buildGenesisAuctionDeploymentPlan(input);
 assert.equal(plan.activationReady, false); assert.equal(plan.strategiesReady, false); assert.equal(plan.fundingAdaptersBound, false);
-assert.equal(plan.signingReady, false); assert.equal(plan.fundingReady, false); assert.ok(plan.activationBlockers.some(reason => /typed funding.*without granting/.test(reason)));
-assert.equal(plan.deployments.length, 5); assert.equal(plan.safeFundingCalls.length, 3);
+assert.equal(plan.signingReady, false); assert.equal(plan.fundingReady, false); assert.ok(plan.activationBlockers.some(reason => /fundInventory\(\)/.test(reason)));
+assert.equal(plan.deployments.length, 5); assert.equal(plan.safeFundingCalls.length, 4);
 assert.deepEqual(plan.deployments.map(x => x.nonce), ['17', '18', '19', '20', '21']);
 for (const [name, offset] of [['polFunding', 0], ['reserveFunding', 1], ['coordinator', 2], ['auction', 4]])
   assert.equal(plan.addresses[name], getContractAddress({ from: input.roles.deployer, nonce: 17n + BigInt(offset) }));
@@ -90,8 +90,14 @@ assert.deepEqual(Object.keys(plan.finalManifest.contracts).sort(), ['auction','c
 assert.equal(plan.finalManifest.contracts.coordinator.runtimeCodeHash, null, 'Cannot invent constructor-immutable runtime hash before deployment');
 assert.equal(plan.finalManifest.dependencies.hook.runtimeCodeHash, null);
 assert(!JSON.stringify(plan).includes('playerSale'), 'No gameplay tranche is planned');
-const transfer = decodeFunctionData({ abi: parseAbi(['function transfer(address,uint256) returns(bool)']), data: plan.safeFundingCalls[0].data });
-assert.deepEqual(transfer.args, [plan.addresses.auction, 40000000n * E]);
+const approveAuction = decodeFunctionData({ abi: parseAbi(['function approve(address,uint256) returns(bool)']), data: plan.safeFundingCalls[0].data });
+assert.deepEqual(approveAuction.args, [plan.addresses.auction, 40000000n * E]);
+const fundAuction = decodeFunctionData({ abi: loadGenesisAuctionArtifact('OmertaCharacterGuardedAuction').abi, data: plan.safeFundingCalls[1].data });
+assert.equal(fundAuction.functionName, 'fundInventory');
+const approveCoordinator = decodeFunctionData({ abi: parseAbi(['function approve(address,uint256) returns(bool)']), data: plan.safeFundingCalls[2].data });
+assert.deepEqual(approveCoordinator.args, [plan.addresses.coordinator, 20000000n * E]);
+const fundCoordinator = decodeFunctionData({ abi: loadGenesisAuctionArtifact('OmertaAuctionCoordinatorV2').abi, data: plan.safeFundingCalls[3].data });
+assert.equal(fundCoordinator.functionName, 'fundInventory');
 assert(plan.deployments.every(x => x.from === input.roles.deployer && x.value === '0x0'));
 assert(plan.safeFundingCalls.every(x => x.from === input.roles.safe && x.value === '0x0'));
 let negative = 0;
@@ -147,7 +153,9 @@ assert.equal(buildGenesisAuctionDeploymentPlan(arb).nativeClock.currentBlock, '5
 const longerCliff = clone(input); longerCliff.auction.claimBlock = '12000';
 assert.throws(() => buildGenesisAuctionDeploymentPlan(longerCliff), /claims start at closure/);
 const mainnet = clone(input); mainnet.chainId = 4663; mainnet.nativeClock.chainId = 4663;
-mainnet.roles.deployer = '0x5ae54b5555ae5dc9f899e03cb9aac74dccdc4e7e'; mainnet.roles.safe = '0xbe225658718dcb3865902437887a11830e4a9b10'; mainnet.allocation.safeAddress = mainnet.roles.safe; mainnet.roles.hookRecipients[0] = '0xa87b7a7eecb6f4c771445f5cba5bb0d4b29e5ced'; mainnet.external.omr.address = '0x2e82f8c1cfd5172612b3af56088d7d68d920545d';
+mainnet.roles.deployer = '0x5ae54b5555ae5dc9f899e03cb9aac74dccdc4e7e'; mainnet.roles.safe = '0xbe225658718dcb3865902437887a11830e4a9b10'; mainnet.allocation.safeAddress = mainnet.roles.safe; mainnet.roles.hookRecipients[0] = '0xa87b7a7eecb6f4c771445f5cba5bb0d4b29e5ced';
+const legacyV1Mainnet = clone(mainnet); legacyV1Mainnet.external.omr.address = '0x2e82f8c1cfd5172612b3af56088d7d68d920545d';
+assert.throws(() => buildGenesisAuctionDeploymentPlan(legacyV1Mainnet), /retired V1 OMR/);
 assert.equal(buildGenesisAuctionDeploymentPlan(mainnet).deployments[0].chainId, 4663, 'Robinhood Chain is accepted with exact chain-bound clock and artifact inputs');
 mainnet.localRehearsal = false;
 if (inventory.workingTreeMatchesRevision) assert.equal(buildGenesisAuctionDeploymentPlan(mainnet).deployments[0].chainId, 4663);

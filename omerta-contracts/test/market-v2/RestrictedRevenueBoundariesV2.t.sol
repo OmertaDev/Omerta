@@ -45,13 +45,27 @@ contract RestrictedReentrantRecipientFixtureV2 {
     }
 }
 
-contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test, IUnlockCallback {
-    using StateLibrary for IPoolManager;
-    using TransientStateLibrary for IPoolManager;
-    using PoolIdLibrary for PoolKey;
+import {OmertaRestrictedOMRV2} from "../../src/market-v2/OmertaRestrictedOMRV2.sol";
+import {IOmertaRestrictedOMRV2} from "../../src/market-v2/IOmertaRestrictedOMRV2.sol";
 
-    /// @dev This fixture is already a pinned custody operator. Deliberately settle the raw pool
-    ///      deltas and omit only the extra revenue debt, including in internally funded token sales.
+/// @dev Pinned custody operator fixture that settles raw pool deltas and omits only extra revenue debt.
+contract RestrictedUnderpayingLockerFixtureV2 is IUnlockCallback {
+    IPoolManager public immutable manager;
+    OmertaRestrictedOMRV2 public immutable omr;
+    OmertaPoolManagerV2 public immutable revenueManager;
+
+    constructor(IPoolManager manager_, OmertaRestrictedOMRV2 omr_, OmertaPoolManagerV2 revenueManager_) {
+        manager = manager_;
+        omr = omr_;
+        revenueManager = revenueManager_;
+    }
+
+    receive() external payable {}
+
+    function attempt(PoolKey memory key, SwapParams memory params) external {
+        manager.unlock(abi.encode(key, params));
+    }
+
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         require(msg.sender == address(manager));
         (PoolKey memory key, SwapParams memory params) = abi.decode(data, (PoolKey, SwapParams));
@@ -79,23 +93,38 @@ contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test, IUnlo
         if (raw.amount1() > 0) manager.take(key.currency1, address(this), uint256(int256(raw.amount1())));
         return abi.encode(adjusted);
     }
+}
+
+contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test {
+    using StateLibrary for IPoolManager;
+    using TransientStateLibrary for IPoolManager;
+    using PoolIdLibrary for PoolKey;
+
+    RestrictedUnderpayingLockerFixtureV2 private underpayingLocker;
+
+    function _registerExtraOperators() internal override {
+        underpayingLocker = new RestrictedUnderpayingLockerFixtureV2(manager, omr, revenueManager);
+        _register(address(underpayingLocker), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
+    }
 
     function testRawDeltaUnderpaymentRollsBackAllModesAndRevenueLiabilities() public {
+        vm.deal(address(underpayingLocker), 100 ether);
+        seeder.distribute(address(this), address(underpayingLocker), 100 ether);
         uint256 managerNative = address(manager).balance;
         uint256 managerToken = omr.balanceOf(address(manager));
-        uint256 holderNative = address(this).balance;
-        uint256 holderToken = omr.balanceOf(address(this));
+        uint256 holderNative = address(underpayingLocker).balance;
+        uint256 holderToken = omr.balanceOf(address(underpayingLocker));
         (uint160 priceBefore, int24 tickBefore,,) = manager.getSlot0(noHookKey.toId());
         for (uint256 mode; mode < 4; ++mode) {
             bool buy = mode < 2;
             bool exactInput = mode % 2 == 0;
             SwapParams memory params = SwapParams(buy, exactInput ? -int256(1 ether) : int256(1 ether), buy ? Q96 / 2 : Q96 * 2);
             vm.expectRevert(IPoolManager.CurrencyNotSettled.selector);
-            manager.unlock(abi.encode(noHookKey, params));
+            underpayingLocker.attempt(noHookKey, params);
             assertEq(address(manager).balance, managerNative, "failed native settlements roll back");
             assertEq(omr.balanceOf(address(manager)), managerToken, "failed token settlements roll back");
-            assertEq(address(this).balance, holderNative);
-            assertEq(omr.balanceOf(address(this)), holderToken);
+            assertEq(address(underpayingLocker).balance, holderNative);
+            assertEq(omr.balanceOf(address(underpayingLocker)), holderToken);
             assertEq(revenueManager.totalOwed(eth), 0, "failed swap cannot create native liabilities");
             assertEq(revenueManager.totalOwed(token), 0, "failed swap cannot create token liabilities");
             for (uint8 bucket; bucket < 4; ++bucket) {
@@ -115,10 +144,12 @@ contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test, IUnlo
     function testProtocolAndTradeRevenueRemainSeparateThroughBothCurrencyWithdrawals() public {
         _registerWallet(address(0xCAFE));
         _registerWallet(address(0xBEEF));
-        manager.setProtocolFeeController(address(this));
+        manager.setProtocolFeeController(address(seeder));
+        vm.prank(address(seeder));
         manager.setProtocolFee(noHookKey, uint24(1000 | (1000 << 12)));
         _swap(noHookKey, true, -10 ether, Q96 / 2);
         _swap(noHookKey, false, -10 ether, Q96 * 2);
+        vm.prank(address(seeder));
         manager.sync(eth);
         _assertDistinctWithdrawals(eth, address(0xCAFE), true);
         _assertDistinctWithdrawals(token, address(0xBEEF), false);
@@ -168,6 +199,7 @@ contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test, IUnlo
             assertEq(revenueManager.totalOwed(currency), tradeBefore - developerBefore);
         }
 
+        vm.prank(address(seeder));
         assertEq(manager.collectProtocolFees(protocolRecipient, currency, 0), protocolBefore);
         assertEq(manager.protocolFeesAccrued(currency), 0);
         assertEq(

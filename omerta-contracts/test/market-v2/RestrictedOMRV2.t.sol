@@ -74,21 +74,34 @@ contract RestrictedOMRV2Test is Test, IUnlockCallback {
         new RestrictedOMR(address(0));
     }
 
-    function testBeforeSealOnlyOwnerCanDistributeItsOwnBalance() public {
+    function testBeforeSealAllTransfersRevertPolicyNotSealedAndMutualExclusivityHolds() public {
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         token.transfer(alice, 100 ether);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         token.transfer(bob, 1 ether);
         vm.prank(alice, alice);
-        vm.expectRevert(RestrictedOMR.UnauthorizedTransfer.selector);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         token.transfer(bob, 1 ether);
-        vm.prank(alice, alice);
-        token.approve(address(this), 2 ether);
-        vm.expectRevert(RestrictedOMR.UnauthorizedTransfer.selector);
-        token.transferFrom(alice, bob, 1 ether);
         token.approve(address(input), 1 ether);
-        vm.expectRevert(RestrictedOMR.UnauthorizedTransfer.selector);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         input.transferFrom(token, address(this), bob, 1 ether);
         assertEq(token.allowance(address(this), address(input)), 1 ether);
-        assertEq(token.allowance(alice, address(this)), 2 ether);
+        assertEq(token.balanceOf(address(this)), token.SUPPLY());
+
+        // Ownership cannot be renounced.
+        vm.expectRevert(RestrictedOMR.InvalidPolicyUpdate.selector);
+        token.renounceOwnership();
+
+        // Pre-seal operator and contract-holder roles are mutually exclusive, and genesisTreasury cannot be an operator.
+        vm.expectRevert(RestrictedOMR.InvalidOperator.selector);
+        token.setOperator(address(this), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody, address(this).codehash);
+        token.setOperator(address(input), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput, address(input).codehash);
+        vm.expectRevert(RestrictedOMR.InvalidRecipient.selector);
+        token.setContractHolder(address(input), address(input).codehash);
+        token.setOperator(address(input), IOmertaRestrictedOMRV2.OperatorRole.None, bytes32(0));
+        token.setContractHolder(address(input), address(input).codehash);
+        vm.expectRevert(RestrictedOMR.InvalidOperator.selector);
+        token.setOperator(address(input), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput, address(input).codehash);
     }
 
     function testConfigurationRequiresOwnerContractAndMatchingRuntime() public {
@@ -164,14 +177,15 @@ contract RestrictedOMRV2Test is Test, IUnlockCallback {
         token.transfer(bob, 1 ether);
     }
 
-    function testSealRejectsAnyInventoryAlreadyDistributedOutsideOwner() public {
+    function testSealCannotBeBrickedByPreSealTransferAttempt() public {
         _registerOperators();
         token.bindSettlementManager(address(manager), address(manager).codehash);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         token.transfer(alice, 1);
-        vm.expectRevert(RestrictedOMR.InvalidGenesisInventory.selector);
+        assertEq(token.balanceOf(alice), 0);
+        assertEq(token.balanceOf(address(this)), token.SUPPLY());
         token.sealPolicy();
-        assertFalse(token.policySealed());
-        assertEq(token.balanceOf(alice), 1);
+        assertTrue(token.policySealed());
     }
 
     function testNativeForeignManagerCannotBePrefundedBeforeSeal() public {
@@ -180,7 +194,7 @@ contract RestrictedOMRV2Test is Test, IUnlockCallback {
             PoolKey(Currency.wrap(address(0)), Currency.wrap(address(token)), 0, 60, IHooks(address(0)));
         _foreignManager.initialize(foreignKey, 79228162514264337593543950336);
         vm.deal(address(this), 10 ether);
-        vm.expectRevert(RestrictedOMR.InvalidRecipient.selector);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         _foreignManager.unlock(abi.encode(foreignKey));
         assertEq(token.balanceOf(address(_foreignManager)), 0, "foreign manager funding is rejected atomically");
         assertEq(token.balanceOf(address(this)), token.SUPPLY());
@@ -405,9 +419,9 @@ contract RestrictedOMRV2Test is Test, IUnlockCallback {
     function testUnregisteredDeployedAndCounterfactualContractRecipientsAreBlocked() public {
         RestrictedRoleProbeV2 foreign = new RestrictedRoleProbeV2();
         address futureManager = address(0xC0FFEE);
-        vm.expectRevert(RestrictedOMR.InvalidRecipient.selector);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         token.transfer(address(foreign), 1 ether);
-        vm.expectRevert(RestrictedOMR.InvalidRecipient.selector);
+        vm.expectRevert(RestrictedOMR.PolicyNotSealed.selector);
         token.transfer(futureManager, 1 ether);
         _seal();
         vm.expectRevert(RestrictedOMR.InvalidRecipient.selector);

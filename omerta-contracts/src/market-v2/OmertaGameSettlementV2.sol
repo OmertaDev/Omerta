@@ -21,7 +21,7 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
     event LaneArchived(address indexed bridge);
 
     constructor(address safe_, address adjudicator_) {
-        if (safe_ == address(0) || adjudicator_ == address(0)) revert InvalidBinding();
+        if (safe_ == address(0) || adjudicator_ == address(0) || adjudicator_ == safe_) revert InvalidBinding();
         safe = safe_;
         adjudicator = adjudicator_;
     }

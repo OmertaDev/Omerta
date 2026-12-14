@@ -25,7 +25,7 @@ if (JSON.stringify(schema) !== JSON.stringify(['address', 'address', 'address', 
   throw Error('Trusted hook constructor is not the pinned 10-argument, 16-word static schema.');
 const primarySourceHash = (a, source) => compilerSourceSha256(fs.readFileSync(path.join(root, 'omerta-contracts', source)), a.evidence.sources[source].compilerInputKeccak256);
 const hookSource = primarySourceHash(artifact, 'src/market-v2/OmertaHookV2.sol');
-if (hookSource !== '8889128cf45abd76a183f2f535137d29ce40341698d115dd27f3b8bd2d007e7b')
+if (hookSource !== '4d4adbdf6c2d2d1d69be7c5d96d1a495dc64fc7e2776bd5fc5c1b8e4cdb10e8c')
   throw Error('Hook source differs from the pinned fixed-policy release candidate; review before updating this builder pin.');
 const packageRoot = path.dirname(require.resolve('@noble/hashes/sha3'));
 const metadata = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json')));
@@ -58,9 +58,9 @@ const trusted = { schemaVersion: 1, contract: 'OmertaHookV2', constructorSchema:
 const creationDefinitions = {}, reviewed = {
   OmertaReserveFundingV2: { source: 'src/market-v2/OmertaReserveFundingV2.sol', sha256: '37278c312ef02750eb037c7da55f1244faa036bc0e58a90e0f4562b244074559',
     schema: ['address', 'address', 'uint8'] },
-  OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: '212cfff511d3a1cd770daf338a5fdcf77d1f890a9443e5d140317183e1de7961',
+  OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: '176dd1f0131d7ca7c047aa8c3a15697c93371e95094c0b6c59861c35f324b3b9',
     schema: ['address', 'address', 'address', 'address', 'address', 'uint24', 'int24', 'uint128', 'address', 'address'] },
-  OmertaCharacterGuardedAuction: { source: 'src/genesis-auction/OmertaCharacterGuardedAuction.sol', sha256: 'f6d827b66f5dddd538624dacebc28acabc6de619f1f1c2a00328c8be84234dd3',
+  OmertaCharacterGuardedAuction: { source: 'src/genesis-auction/OmertaCharacterGuardedAuction.sol', sha256: '498fb071a753ff676cf3d11666036ac5feb78e19c7caeb87ae39a009510b1abe',
     schema: ['address', 'uint128', 'tuple', 'address', 'address'] },
 };
 for (const [name, pin] of Object.entries(reviewed)) {
