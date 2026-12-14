@@ -207,6 +207,7 @@ export async function bribeGuard(ch: CharacterRecord, seconds: DomainValue, clie
 
 export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   insideOnly(ch);
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're in the infirmary — no going over the wall from a hospital cot.");
   const ev = activeYardEvent();
   if (ev.shankBlock) throw new GameError('lockdown', 'Lockdown — guards on every tier, wall to wall. No wall to go over today.');
   const held = await contrabandOf(client, ch.id);
@@ -261,6 +262,7 @@ async function activeBreak(client: PoolClientLike, chId: DomainValue) {
 
 export async function planBreak(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   insideOnly(ch);
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're in the infirmary — get patched up before running a break.");
   if (await activeBreak(client, ch.id)) throw new GameError('busy', "You're already in on a break.");
   const held = await contrabandOf(client, ch.id);
   if (!(held.cutkit > 0)) throw new GameError('no_kit', 'A crew break needs a hacksaw & rope — see the commissary.');
@@ -274,6 +276,7 @@ export async function planBreak(ch: CharacterRecord, client: PoolClientLike, h: 
 
 export async function joinBreak(ch: CharacterRecord, breakId: DomainValue, client: PoolClientLike, h: ActionContext, body: DomainValue = null) {
   insideOnly(ch);
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're in the infirmary — get patched up before running a break.");
   const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning' FOR UPDATE", [breakId])).rows[0];
   if (!row) throw new GameError('no_break', 'That break is gone.');
   if (coopStale(row)) throw new GameError('stale', 'That plan went cold.');
@@ -325,6 +328,9 @@ export async function ratBreak(ch: CharacterRecord, breakId: DomainValue, client
   const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning' FOR UPDATE", [breakId])).rows[0];
   if (!row) throw new GameError('no_break', 'That break is gone.');
   if (coopStale(row)) throw new GameError('stale', 'That plan went cold.');
+  if (row.leader_character === ch.id) {
+    throw new GameError('leader_rat', 'You planned the break — disband it instead of tipping the guards on your own crew.');
+  }
   const upd = await client.query('UPDATE pen_break_members SET ratted=true WHERE break_id=$1 AND character_id=$2', [breakId, ch.id]);
   if (!upd.rowCount) throw new GameError('not_crew', "You're not on that break.");
   await h.track(client, ch.account_id, 'pen_break_rat', {});

@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // ═══ BLACKMAIL & SECRETS (founder pick #7 — omerta-secrets-collection-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bus, notify, npcTier } from './game.ts';
-import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, safeHoused, usd , coolLeft, coolWait } from './rules.ts';
+import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { requireKnownPlayer } from './playerintel.ts';
 
@@ -36,9 +36,9 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
   if (target.account_id === ch.account_id) throw new GameError('self', 'Same house, same secrets.');
   if (useCash) {
     if (jailed(ch)) throw new GameError('jailed', 'No working a gumshoe trash-run from lockup.');
+    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
     if (safeHoused(ch)) throw new GameError('safe', 'Come out of hiding before working the alleys in person.');
-    if (target.loc !== ch.loc)
-      throw new GameError('local_only', 'Street trash-runs only work when you and the mark share a district — hunt locally or pay $OMR on the Wire.');
+    if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
     if (Number(ch.nerve) < DIG_CASH_NERVE)
       throw new GameError('nerve', `Rifling a mark's alleys in person takes ${DIG_CASH_NERVE} nerve.`);
     if (Number(ch.cash) < DIG_CASH_COST)
@@ -61,6 +61,8 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
     throw new GameError('cooldown', `You just went through their trash — ${coolWait(digCool)} before the next dig.`, { cooldownSeconds: digCool });
   let cost = 0;
   if (useCash) {
+    if (target.loc !== ch.loc || jailed(target) || hospitalized(target) || safeHoused(target) || witproActive(target))
+      throw new GameError('local_only', 'Street trash-runs only work when you and the mark share a district and are reachable on the street — hunt locally or pay $OMR on the Wire.');
     ch.cash = Number(ch.cash) - DIG_CASH_COST;
     ch.nerve = Number(ch.nerve) - DIG_CASH_NERVE;
     ch.heat = Math.min(100, Number(ch.heat || 0) + DIG_CASH_HEAT);
@@ -136,6 +138,7 @@ export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secre
     'SELECT * FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now() FOR UPDATE', [secretId, ch.id])).rows[0];
   if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
   if (s.target_account !== mark.account_id) throw new GameError('wrong_mark', "That dirt isn't on them.");
+  if (witproActive(mark)) throw new GameError('witpro', 'They are under federal protective custody — the Bureau is not taking tips on them.');
   const k = secretKindOf(s.kind);
   if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
   mark.heat_exposure = Number(mark.heat_exposure || 0) + k.exposeHeat;
@@ -229,7 +232,7 @@ export async function sweepSecrets(pool: DbPool) {
       const row = (await client.query('SELECT * FROM secrets WHERE id=$1 FOR UPDATE', [s.id])).rows[0];
       if (!row || !row.extort_deadline || new Date(row.extort_deadline) > new Date()) { await client.query('ROLLBACK'); continue; }
       const k = secretKindOf(row.kind);
-      if (mark && k) {
+      if (mark && k && !witproActive(mark)) {
         const nextExposure = Number(mark.heat_exposure || 0) + k.exposeHeat;
         const nextHeat = Math.min(100, Number(mark.heat || 0) + 20);
         const newlyIndicted = nextExposure >= LAW.INDICT_AT && !mark.indicted_at;

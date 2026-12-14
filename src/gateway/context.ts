@@ -2,6 +2,8 @@ import type { DomainValue, DomainRow } from '../types.ts';
 // Read-only / proposal projection over core game services.
 import * as G from '../game.ts';
 import { CAPABILITY_BY_NAME, validateCapabilityInput } from './capabilities.ts';
+import { isValidIsoDateTime } from './security.ts';
+import { activeOrdinance } from '../commission.ts';
 import { inventoryBoard } from '../items.ts';
 import {
   ITEM_TEMPLATES,
@@ -25,7 +27,7 @@ import { accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } 
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, unclaimedCityIntelCountOf } from '../syndicate.ts';
 import { goodsBuyQuote } from '../goodsquote.ts';
 import { GOODS_MARKET, decayedGoodsCount } from '../goodsmarket.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, M3, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, hospitalized, safeHoused, witproActive, levelOf, heistJobOf, coolLeft, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS } from '../rules.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, LAW, M3, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, inHole, hospitalized, safeHoused, witproActive, levelOf, heistJobOf, coolLeft, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
 
 const cargoCount = (cargo: DomainValue = {}) => Object.values(cargo || {}).reduce((sum: number, qty: DomainValue) => sum + Number(qty || 0), 0);
@@ -33,7 +35,7 @@ const pick = (value: DomainValue, keys: DomainValue) => Object.fromEntries(keys.
 const unavailable = (reason: DomainValue) => ({ available: false, reason });
 function fail(code = 'gateway_unavailable', message = 'That capability or entity is unavailable.'): never {
   const error: DomainValue = new G.GameError(code, message);
-  error.statusCode = code === 'gateway_scope_required' ? 403 : 404;
+  error.statusCode = code === 'gateway_scope_required' ? 403 : code === 'gateway_bad_input' ? 400 : 404;
   throw error;
 }
 const safeNode = (node: DomainValue) => pick(node, ['id', 'type', 'title', 'status', 'available', 'completedAt']);
@@ -128,7 +130,8 @@ export function createContextGateway({ pool }: DomainValue = {}) {
 
     const mystery = (graphId: DomainValue) => once(`mystery:${graphId}`, async () => {
       const known = (await mysteryCatalog()).mysteries.find((row: DomainValue) => row.graphId === graphId);
-      const graphDef = MYSTERY_GRAPHS[graphId] || activeTimedWorldGraphs().find((g: DomainValue) => g.id === graphId);
+      const graphDef = (Object.hasOwn(MYSTERY_GRAPHS, graphId) ? MYSTERY_GRAPHS[graphId] : null)
+        || activeTimedWorldGraphs().find((g: DomainValue) => g.id === graphId);
       if (!known || !graphDef) fail();
       if (!known.started) {
         return {
@@ -291,6 +294,9 @@ export function createContextGateway({ pool }: DomainValue = {}) {
     }));
 
     async function events(args: DomainValue = {}) {
+      if (args.since !== undefined && (typeof args.since !== 'string' || !isValidIsoDateTime(args.since))) {
+        fail('gateway_bad_input', 'Provide a valid ISO-8601 date-time for since.');
+      }
       const { ch } = await snapshot();
       const policy = {
         'player.read': ['attack', 'attempt', 'whacked', 'busted', 'raid'],
@@ -315,6 +321,9 @@ export function createContextGateway({ pool }: DomainValue = {}) {
     }
 
     async function worldEvents(args: DomainValue = {}) {
+      if (args.since !== undefined && (typeof args.since !== 'string' || !isValidIsoDateTime(args.since))) {
+        fail('gateway_bad_input', 'Provide a valid ISO-8601 date-time for since.');
+      }
       return {
         events: (await pool.query('SELECT id,kind,headline,winner_name,resolved_at FROM event_results WHERE resolved_at>$1 ORDER BY resolved_at DESC,id LIMIT $2',
           [args.since || new Date(Date.now() - 7 * 86400000).toISOString(), Math.min(args.limit || 30, 100)],
@@ -483,7 +492,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const found = [...ownItems.items, ...characterItems.items].find((row: DomainValue) => row.id === args.itemId);
           const owned = found ? pick(found, ['id', 'templateId', 'state', 'escrowed', 'createdAt', 'updatedAt']) : null;
           const tplId = owned?.templateId || args.itemId;
-          const tpl = ITEM_TEMPLATES[tplId];
+          const tpl = Object.hasOwn(ITEM_TEMPLATES, tplId) ? ITEM_TEMPLATES[tplId] : null;
           if (!owned && !tpl) fail();
           return {
             ...(owned ? { item: owned } : {}),
@@ -515,6 +524,9 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         case 'get_world_context': case 'get_discovered_world_nodes': return worldPage(args);
         case 'get_related_entities': case 'get_relationship_context': return worldPage(args, args.entityId);
         case 'get_location_context': {
+          if (!args.locationId && !has('player.read')) {
+            fail('gateway_scope_required', 'Provide locationId or grant omerta.player.read to inspect your current district.');
+          }
           const locationId = args.locationId || (await snapshot()).ch.loc;
           const row = (await districts()).territories.find((entry: DomainValue) => entry.id === locationId);
           if (!row) fail();
@@ -585,6 +597,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             'SELECT id, kind, tier, district, scrutiny, scrutiny_at, last_collect_at, upkeep_at, torched_until, launder_at FROM businesses WHERE character_id=$1 ORDER BY acquired_at ASC LIMIT 20',
             [ch.id],
           )).rows;
+          const ownerLvl = levelOf(Number(ch.respect));
           const fronts = bizRows.map((b: DomainValue) => {
             const scr = decayedScrutiny(b, nowMs);
             return {
@@ -593,8 +606,8 @@ export function createContextGateway({ pool }: DomainValue = {}) {
               name: businessOf(b.kind)?.name || b.kind,
               tier: Number(b.tier),
               district: b.district || ch.loc,
-              pendingIncome: accrued(b),
-              padDue: upkeepOwed(b, rowPadCount(b, bizRows), nowMs),
+              pendingIncome: accrued(b, ownerLvl),
+              padDue: upkeepOwed(b, rowPadCount(b, bizRows), nowMs, ownerLvl),
               scrutiny: Math.round(scr),
               padWarm: !isCold(b, nowMs),
               torched: isTorched(b, nowMs),
@@ -655,20 +668,29 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           arbitrage.sort((a: DomainValue, b: DomainValue) => b.spread - a.spread);
 
           const openHeists = (await pool.query(
-            `SELECT h.id, h.job, h.open_to_agents, h.created_at, c.name AS leader_name, c.loc AS district
+            `SELECT h.id, h.job, h.open_to_agents, h.async_window, h.target_business, h.created_at,
+                    c.name AS leader_name, b.character_id AS target_character
                FROM crew_heists h
                JOIN characters c ON c.id = h.leader_character AND c.alive
+               LEFT JOIN businesses b ON b.id = h.target_business
               WHERE h.status = 'planning'
               ORDER BY h.created_at DESC
-              LIMIT 15`,
-          )).rows.map((h: DomainValue) => ({
-            id: h.id,
-            job: h.job,
-            leaderName: h.leader_name,
-            district: h.district,
-            openToAgents: Boolean(h.open_to_agents),
-            createdAt: h.created_at,
-          }));
+              LIMIT 30`,
+          )).rows
+            .filter((h: DomainValue) => {
+              const ttlMs = h.async_window ? HEIST_ASYNC_TTL_MS : HEIST_PLAN_TTL_MS;
+              if (h.created_at && nowMs - new Date(h.created_at).getTime() > ttlMs) return false;
+              if (h.target_business && h.target_character === ch.id) return false;
+              return true;
+            })
+            .slice(0, 15)
+            .map((h: DomainValue) => ({
+              id: h.id,
+              job: h.job,
+              leaderName: h.leader_name,
+              openToAgents: Boolean(h.open_to_agents),
+              createdAt: h.created_at,
+            }));
 
           const localBuyOrders = (await pool.query(
             `SELECT id, good_id, qty, price, district, expires_at
@@ -881,8 +903,10 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'business_upkeep') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'business_upkeep takes no extra parameters.');
           const bizRows = (await pool.query('SELECT * FROM businesses WHERE character_id=$1', [ch.id])).rows;
-          const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, bizRows)) || 0))), 0);
-          return { available: bizRows.length > 0, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length, totalUpkeep };
+          const ownerLevel = levelOf(Number(ch.respect));
+          const nowMs = Date.now();
+          const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, bizRows), nowMs, ownerLevel) || 0))), 0);
+          return { available: bizRows.length > 0 && Number(ch.cash) >= totalUpkeep, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length };
         }
         if (args.action === 'syndicate_rounds') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'syndicate_rounds takes no extra parameters.');
@@ -891,13 +915,23 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'heal') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'heal takes no extra parameters.');
           const cost = G.healCostOf(ch, owned);
-          return { available: Number(ch.health) < 100 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'heal', currentHealth: Number(ch.health), cost };
+          return {
+            available: !inHole(ch) && !safeHoused(ch) && !witproActive(ch) && cost > 0 && Number(ch.cash) >= cost,
+            action: name,
+            characterId: ch.id,
+            kind: 'heal',
+          };
         }
         if (args.action === 'law_bribe') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'law_bribe takes no extra parameters.');
-          const exposure = Math.round(Number(ch.heat_exposure || 0));
-          const cost = bribeCostOf(Number(ch.heat_exposure || 0));
-          return { available: !ch.indicted_at && exposure >= 25 && Number(ch.cash) >= cost, action: name, characterId: ch.id, kind: 'law_bribe', exposure, cost };
+          const exposure = Number(ch.heat_exposure || 0);
+          const cost = bribeCostOf(exposure);
+          return {
+            available: !jailed(ch) && !safeHoused(ch) && !ch.indicted_at && exposure >= LAW.WATCH && Number(ch.cash) >= cost,
+            action: name,
+            characterId: ch.id,
+            kind: 'law_bribe',
+          };
         }
         if (args.action === 'post_retainer') {
           if (!args.duty || !args.amount || args.loanId) fail('gateway_bad_input', 'Provide duty and amount for post_retainer.');
@@ -909,7 +943,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const validBatches = Number.isSafeInteger(batches) && batches >= 1;
           const validReward = Number.isSafeInteger(reward) && reward >= 5000 && reward <= 500000;
           const totalOutlay = (reward + Math.ceil(reward * 0.05)) * batches;
-          const available = !jailed(ch) && !inSafe && validDist && validBatches && validReward && Number(ch.cash) >= totalOutlay;
+          const available = !jailed(ch) && !inSafe && !witproActive(ch) && validDist && validBatches && validReward && Number(ch.cash) >= totalOutlay;
           return { available, action: name, characterId: ch.id, kind: 'post_retainer', duty: args.duty, district, reward, batches, totalOutlay };
         }
         if (args.action === 'safehouse') {
@@ -924,16 +958,22 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           if (!args.district || args.amount || args.loanId) fail('gateway_bad_input', 'Provide district for travel.');
           const validDist = DISTRICTS.find((d: DomainValue) => d.id === args.district);
           if (!validDist) fail();
+          const ord = await activeOrdinance(pool);
+          const hasDistrictCurator = Boolean(owned?.curator100?.has?.('districts')) || (await pool.query(
+            "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
+            [ch.account_id],
+          )).rows.length > 0;
+          const travelFare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
           return {
             available: ch.loc !== validDist.id && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
-              && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && Number(ch.cash) >= CONSTANTS.TRAVEL_COST,
+              && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && Number(ch.cash) >= travelFare,
             action: name,
             characterId: ch.id,
             kind: 'travel',
             from: ch.loc,
             to: validDist.id,
             districtName: validDist.name,
-            cost: CONSTANTS.TRAVEL_COST,
+            cost: travelFare,
           };
         }
         if (args.action === 'business_buy') {
@@ -962,7 +1002,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'heist_plan') {
           if (!args.jobId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide jobId for heist_plan.');
-          const job = heistJobOf(args.jobId);
+          const job: DomainValue = heistJobOf(args.jobId);
           const heistCool = !ch?.heist_at ? 0
             : ch.crew_heist_at ? coolLeft(ch.crew_heist_at)
             : ch.solo_heist_at ? 0
@@ -970,6 +1010,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const pulled = Number(acct?.heists_pulled || 0);
           const active = (await pool.query("SELECT 1 FROM crew_heist_members m JOIN crew_heists h ON h.id=m.heist_id WHERE m.character_id=$1 AND h.status='planning'", [ch.id])).rows[0];
           const available = Boolean(job)
+            && !job.rateBps
             && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
             && heistCool <= 0
             && levelOf(Number(ch.respect)) >= job.lvl
@@ -977,13 +1018,13 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             && !active
             && Number(ch.cash) >= Number(job.stake || 0)
             && (!args.role || job.roles.includes(args.role));
-          return { available, action: name, characterId: ch.id, kind: 'heist_plan', jobId: args.jobId, role: args.role || 'wheelman' };
+          return { available, action: name, characterId: ch.id, kind: 'heist_plan', jobId: args.jobId, role: args.role || job?.roles?.[0] || 'muscle' };
         }
         if (args.action === 'heist_join') {
           if (!args.heistId || !args.role || args.amount || args.loanId) fail('gateway_bad_input', 'Provide heistId and role for heist_join.');
           const plan = (await pool.query("SELECT id, job, created_at, async_window, target_business, open_to_agents FROM crew_heists WHERE id=$1 AND status='planning'", [args.heistId])).rows[0];
           if (!plan) fail();
-          const job = heistJobOf(plan.job);
+          const job: DomainValue = heistJobOf(plan.job);
           const ttlMs = plan.async_window ? HEIST_ASYNC_TTL_MS : HEIST_PLAN_TTL_MS;
           const isStale = Boolean(plan.created_at) && Date.now() - new Date(plan.created_at).getTime() > ttlMs;
           const heistCool = !ch?.heist_at ? 0
@@ -995,7 +1036,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const taken = (await pool.query('SELECT role FROM crew_heist_members WHERE heist_id=$1', [plan.id])).rows.map((r: DomainValue) => r.role);
           const agentOk = !acct?.agent_flag || (!plan.target_business && !job?.rateBps && Boolean(plan.open_to_agents));
           const available = Boolean(job) && !isStale && agentOk
-            && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)
+            && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
             && heistCool <= 0
             && levelOf(Number(ch.respect)) >= job.lvl
             && (!job.minPulled || pulled >= job.minPulled)
@@ -1069,16 +1110,17 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'convoy_escort') {
           if (!args.convoyId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide convoyId for convoy_escort.');
           const esc = (await pool.query(
-            `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cc.escort_id, cv.origin, cv.destination, cv.status, cv.arrives_at
+            `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cc.escort_id, cv.origin, cv.destination, cv.status, cv.arrives_at,
+                    EXISTS (SELECT 1 FROM convoy_ambushes ca WHERE ca.convoy_id = cc.convoy_id AND ca.character_id = $2) AS ambushed_by_me
                FROM convoy_contracts cc
                JOIN convoys cv ON cv.id = cc.convoy_id
               WHERE cc.convoy_id = $1`,
-            [args.convoyId],
+            [args.convoyId, ch.id],
           )).rows[0];
           if (!esc) fail();
           const inFlight = !esc.arrives_at || new Date(esc.arrives_at).getTime() > Date.now();
           const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
-            && esc.status === 'transit' && inFlight && !esc.escort_id && Number(esc.escort_reward) > 0
+            && esc.status === 'transit' && inFlight && !esc.escort_id && !esc.ambushed_by_me && Number(esc.escort_reward) > 0
             && esc.shipper_id !== ch.id && (ch.loc === esc.origin || ch.loc === esc.destination) && Number(ch.energy) >= 10;
           return { available, action: name, characterId: ch.id, kind: 'convoy_escort', convoyId: esc.convoy_id, from: esc.origin, to: esc.destination, reward: Number(esc.escort_reward) };
         }

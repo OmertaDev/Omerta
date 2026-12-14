@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, assignedSoldier, effectiveStat, soldierResult } from './game.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
-import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
+import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const enragedNow = (enragedUntil: DomainValue, now = new Date()) => !!(enragedUntil && new Date(enragedUntil) > now);
@@ -20,6 +20,15 @@ const invadeCost = (garrison: DomainValue, fixtureMax: DomainValue) => Math.max(
   Math.floor(Number(garrison || 0) * WORLD.FRONTIER.INVADE_OUTBID));
 
 const cooling = (ch: CharacterRecord) => coolLeft(ch.world_raid_at);
+
+async function verifiedLiveGang(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<{ id: string; name: string } | null> {
+  if (!gangId) return null;
+  const row = (await client.query(
+    'SELECT g.id, g.name FROM gangs g JOIN gang_members m ON m.gang_id = g.id WHERE g.id=$1 AND m.character_id=$2 FOR SHARE OF g',
+    [gangId, characterId],
+  )).rows[0];
+  return row ? { id: String(row.id), name: String(row.name) } : null;
+}
 
 async function currentStrength(client: PoolClientLike, fixture: DomainValue, now: DomainValue = new Date()) {
   let row = (await client.query(
@@ -75,8 +84,8 @@ export async function worldBoard(pool: DomainValue, ch: DomainValue = null, h: D
     const dmg = Number((await pool.query('SELECT cartel_damage FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.cartel_damage || 0);
     effort = { damage: dmg, rank: worldRankOf(dmg).name };
     const r = (await pool.query(
-      `SELECT r.id, r.npc_id, r.leader_character FROM world_raid_members m JOIN world_raids r ON r.id=m.raid_id
-        WHERE m.character_id=$1 AND r.status='planning'`, [ch.id])).rows[0];
+      `SELECT r.id, r.npc_id, r.leader_character, r.created_at FROM world_raid_members m JOIN world_raids r ON r.id=m.raid_id
+        WHERE m.character_id=$1 AND r.status='planning' ORDER BY r.created_at DESC LIMIT 1`, [ch.id])).rows[0];
     if (r) {
       const mrows = (await pool.query(
         `SELECT m.character_id, m.hired, c.name FROM world_raid_members m JOIN characters c ON c.id=m.character_id
@@ -85,6 +94,7 @@ export async function worldBoard(pool: DomainValue, ch: DomainValue = null, h: D
       const crew = members.length, hired = members.filter((m: DomainValue) => m.hired).length;
       const leader = r.leader_character === ch.id;
       myRaid = { id: r.id, npc: r.npc_id, name: worldNpcOf(r.npc_id)?.name || r.npc_id, leader, crew, hired, members, crewMax: WORLD.COOP_MAX_CREW,
+        expired: staleRaid(r),
         needMore: Math.max(0, WORLD.COOP_MIN - crew),   // how many more bodies before the go is legal
         canHire: leader && crew < WORLD.COOP_MAX_CREW && hired < WORLD.HIRE_MAX, hireFee: WORLD.HIRE_FEE };
     }
@@ -199,6 +209,7 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
   if (jailed(ch)) throw new GameError('jailed', 'No moves from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
   if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.'); // parity with convoy/heist ambush
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running ops under marshal cover.");
   const lvl = levelOf(Number(ch.respect));
   if (lvl < fixture.minLvl) throw new GameError('level', `Hitting ${fixture.name} takes level ${fixture.minLvl}.`);
   const soloCool = coolLeft(ch.world_raid_at);
@@ -208,6 +219,7 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
 
   const now = new Date();
   const patrol = cityHourOf(now.getTime()).patrol;
+  const liveGang = await verifiedLiveGang(client, h.owned.gangId, ch.id);
   const { strength, enragedUntil, heldByGang: prevHeldGang, garrison: prevGarrison } = await currentStrength(client, fixture, now); // regened + row-locked
   const enraged = enragedNow(enragedUntil, now); // a recently-routed cartel defends harder
   const rising = risingNow(fixture); // step six: an outfit mid-uprising defends harder
@@ -254,20 +266,20 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name });
   }
   if (routed) {
-    const heldGang = h.owned.gangId || null;
+    const heldGang = liveGang?.id || null;
     const sameHolder = Boolean(heldGang && prevHeldGang && heldGang === prevHeldGang);
     const garrison = heldGang
       ? (sameHolder ? Math.max(Number(prevGarrison || 0), WORLD.FRONTIER.ROUT_GARRISON) : WORLD.FRONTIER.ROUT_GARRISON)
       : 0;
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=CASE WHEN held_by_gang=$5 THEN COALESCE(held_since,$6) ELSE $6 END, garrison=$7, tribute_at=CASE WHEN held_by_gang=$5 THEN COALESCE(tribute_at,$8) ELSE $8 END WHERE npc_id=$1',
       [fixture.id, after, now, newEnraged, heldGang, heldGang ? now : null, garrison, heldGang ? now : null]);
-    if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
+    if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: liveGang?.name || h.owned.gang?.name, npc: fixture.name });
   } else {
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }
   await h.track(client, ch.account_id, 'world_raid', { npc: fixture.id, success: true, loot, routed });
   const soldier = second ? await soldierResult(client, h, ch, second, { success: true }) : null;
-  return { ok: true, success: true, npc: fixture.id, outfit: fixture.name, loot, routed, routBonus, routUnits, material: routUnits ? SHIPMENT.MATERIAL : null, enraged, frontier: routed && !!h.owned.gangId, strengthPct: Math.round(Math.max(0, after) / fixture.max * 100), soldier };
+  return { ok: true, success: true, npc: fixture.id, outfit: fixture.name, loot, routed, routBonus, routUnits, material: routUnits ? SHIPMENT.MATERIAL : null, enraged, frontier: routed && !!liveGang, strengthPct: Math.round(Math.max(0, after) / fixture.max * 100), soldier };
 }
 
 // ── STEP THREE — CO-OP CREW RAIDS on the apex outfits (the crew-heist machinery) ──
@@ -276,12 +288,15 @@ const staleRaid = (row: DomainValue) => Date.now() - new Date(row.created_at).ge
 async function activeRaidMembership(client: PoolClientLike, characterId: DomainValue) {
   return (await client.query(
     `SELECT m.raid_id FROM world_raid_members m JOIN world_raids r ON r.id = m.raid_id
-      WHERE m.character_id=$1 AND r.status='planning'`, [characterId])).rows[0] || null;
+      WHERE m.character_id=$1 AND r.status='planning' AND r.created_at > $2`,
+    [characterId, new Date(Date.now() - WORLD.COOP_TTL_MS)],
+  )).rows[0] || null;
 }
 function gateRaider(ch: CharacterRecord, fixture: DomainValue) {
   if (jailed(ch)) throw new GameError('jailed', 'No raids from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running ops under marshal cover.");
   const planCool = cooling(ch);
   if (planCool) throw new GameError('cooldown', `Your crew needs ${coolWait(planCool)} to regroup before the next hit.`, { cooldownSeconds: planCool });
   if (levelOf(Number(ch.respect)) < fixture.minLvl) throw new GameError('level', `Hitting ${fixture.name} takes level ${fixture.minLvl}.`);
@@ -318,6 +333,10 @@ export async function joinRaid(ch: CharacterRecord, raidId: DomainValue, client:
 
 export async function hireRaid(ch: CharacterRecord, raidId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (WORLD.HIRE_MAX <= 0) throw new GameError('no_hire', 'The outfits want real crews.');
+  if (jailed(ch)) throw new GameError('jailed', 'No hiring guns from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to hire guns — see the Doc first.');
+  if (safeHoused(ch)) throw new GameError('safe', "You can't hire guns from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running ops under marshal cover.");
   const row = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning' FOR UPDATE", [raidId])).rows[0];
   if (!row) throw new GameError('no_raid', 'That raid is gone.');
   if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader hires the guns.');
@@ -331,15 +350,18 @@ export async function hireRaid(ch: CharacterRecord, raidId: DomainValue, client:
   if (Number(ch.cash) < WORLD.HIRE_FEE) throw new GameError('cash', `A gun wants ${usd(WORLD.HIRE_FEE)} up front — tools and their silence.`);
   const lock = 'FOR UPDATE SKIP LOCKED';
   const minRespect = PACING.LEVEL_DIVISOR * (fixture.minLvl - 1) ** 2;
+  const freshCutoff = new Date(Date.now() - WORLD.COOP_TTL_MS);
   const freeQ = (extra: DomainValue, params: DomainValue) => client.query(
     `SELECT id FROM characters WHERE is_npc AND alive
        AND (jail_until IS NULL OR jail_until < now())
        AND (hosp_until IS NULL OR hosp_until < now())
        AND (safe_until IS NULL OR safe_until < now())
+       AND (witpro_until IS NULL OR witpro_until < now())
        AND respect >= $${params.length + 1}
+       AND id NOT IN (SELECT victim_id FROM bleed_outs WHERE status='bleeding')
        AND id NOT IN (SELECT m.character_id FROM world_raid_members m
-                        JOIN world_raids r2 ON r2.id = m.raid_id WHERE r2.status='planning')
-       ${extra} ORDER BY id LIMIT 1 ${lock}`, [...params, minRespect]);
+                        JOIN world_raids r2 ON r2.id = m.raid_id WHERE r2.status='planning' AND r2.created_at > $${params.length + 2})
+       ${extra} ORDER BY id LIMIT 1 ${lock}`, [...params, minRespect, freshCutoff]);
   const free = (await freeQ('AND loc = $1', [ch.loc])).rows[0] || (await freeQ('', [])).rows[0];
   if (!free) throw new GameError('no_gun', 'Nobody on the street will take a run at that outfit right now.');
   ch.cash = Number(ch.cash) - WORLD.HIRE_FEE;
@@ -353,7 +375,25 @@ export async function dismissGun(ch: CharacterRecord, raidId: DomainValue, clien
   const row = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning' FOR UPDATE", [raidId])).rows[0];
   if (!row) throw new GameError('no_raid', 'That raid is gone.');
   if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader sends the crew home.');
-  const gun = (await client.query('SELECT character_id FROM world_raid_members WHERE raid_id=$1 AND hired LIMIT 1', [raidId])).rows[0];
+  const fixture: DomainValue = worldNpcOf(row.npc_id);
+  const minRespect = fixture ? PACING.LEVEL_DIVISOR * (fixture.minLvl - 1) ** 2 : 0;
+  const gun = (await client.query(
+    `SELECT m.character_id
+       FROM world_raid_members m
+       LEFT JOIN characters c ON c.id = m.character_id
+      WHERE m.raid_id=$1 AND m.hired
+      ORDER BY (
+        c.id IS NULL OR NOT c.alive
+        OR (c.jail_until IS NOT NULL AND c.jail_until > now())
+        OR (c.hosp_until IS NOT NULL AND c.hosp_until > now())
+        OR (c.safe_until IS NOT NULL AND c.safe_until > now())
+        OR (c.witpro_until IS NOT NULL AND c.witpro_until > now())
+        OR COALESCE(c.respect, 0) < $2
+        OR EXISTS (SELECT 1 FROM bleed_outs bo WHERE bo.victim_id = m.character_id AND bo.status = 'bleeding')
+      ) DESC, m.character_id ASC
+      LIMIT 1`,
+    [raidId, minRespect],
+  )).rows[0];
   if (!gun) throw new GameError('no_gun', 'No hired guns on this crew to send home.');
   await client.query('DELETE FROM world_raid_members WHERE raid_id=$1 AND character_id=$2', [raidId, gun.character_id]);
   const crew = Number((await client.query('SELECT COUNT(*) n FROM world_raid_members WHERE raid_id=$1', [raidId])).rows[0].n);
@@ -375,7 +415,10 @@ export async function leaveRaid(ch: CharacterRecord, raidId: DomainValue, client
 }
 
 export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No raids from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running ops under marshal cover.");
   const pre = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning'", [raidId])).rows[0];
   if (!pre) throw new GameError('no_raid', 'That raid is gone.');
   if (pre.leader_character !== ch.id) throw new GameError('not_leader', 'The leader calls the go.');
@@ -396,8 +439,19 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
   if (members.slice().sort().join() !== [...preIds].sort().join()) throw new GameError('crew_changed', 'The crew shifted under you — call the go again.');
   if (members.length < WORLD.COOP_MIN) throw new GameError('crew_short', `A raid on ${fixture.name} needs at least ${WORLD.COOP_MIN} — you have ${members.length}.`);
   const crewRows = [ch, ...Object.values(others)];
+  const crewIds = crewRows.map((m: DomainValue) => m.id);
+  const bleedIn = crewIds.map((_: DomainValue, i: number) => `$${i + 1}`).join(',');
+  const bleedingCrew = (await client.query(
+    `SELECT victim_id FROM bleed_outs WHERE victim_id IN (${bleedIn}) AND status='bleeding' LIMIT 1`,
+    crewIds,
+  )).rows[0];
+  if (bleedingCrew) {
+    throw new GameError('crew_not_ready', 'Someone on the crew is bleeding out on the pavement — patch them up or recrew.');
+  }
+  const checkNow = Date.now();
   for (const m of crewRows) {
-    if (jailed(m) || hospitalized(m) || safeHoused(m) || (!hiredIds.has(m.id) && m.id !== ch.id && cooling(m)))
+    const sleeping = !hiredIds.has(m.id) && m.id !== ch.id && Boolean(m.sleep_until && new Date(m.sleep_until).getTime() > checkNow);
+    if (jailed(m) || hospitalized(m) || safeHoused(m) || witproActive(m) || sleeping || (!hiredIds.has(m.id) && m.id !== ch.id && cooling(m)))
       throw new GameError('crew_not_ready', 'The whole crew shows up clean, healthy, rested, and OUT of hiding — or nobody goes.');
     if (levelOf(Number(m.respect)) < fixture.minLvl) throw new GameError('crew_not_ready', `Every raider needs level ${fixture.minLvl} for ${fixture.name}.`);
     if (!hiredIds.has(m.id) && (Number(m.energy) < WORLD.RAID_ENERGY || Number(m.ammo) < WORLD.RAID_AMMO))
@@ -408,6 +462,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
 
   const now = new Date();
   const patrol = cityHourOf(now.getTime()).patrol;
+  const liveGang = await verifiedLiveGang(client, h.owned.gangId, ch.id);
   const { strength, enragedUntil, heldByGang: prevHeldGang, garrison: prevGarrison } = await currentStrength(client, fixture, now); // regened + row-locked (singleton, last)
   const enraged = enragedNow(enragedUntil, now);
   await client.query("UPDATE world_raids SET status='done' WHERE id=$1", [raidId]);
@@ -466,9 +521,14 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
     else { await setMember(m.id, 'cash=$2', [Number(m.cash) + share]); await h.notify(client, m.id, 'world_raid_score', { npc: fixture.name, share, routed }); }
     if (share > 0) {
       await h.ledger(client, { characterId: m.id, currency: 'cash', amount: share, reason: 'world:raid', counterparty: fixture.id });
-      await ensureWeeklyBulletinSnapshot(client, m.account_id, 'cartel_damage');
-      await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [m.account_id, share]);
     }
+  }
+  const dmgUpdates = [...realCrew]
+    .filter((m: DomainValue) => shares[m.id] > 0 && m.account_id)
+    .sort((a: DomainValue, b: DomainValue) => String(a.account_id).localeCompare(String(b.account_id)));
+  for (const m of dmgUpdates) {
+    await ensureWeeklyBulletinSnapshot(client, m.account_id, 'cartel_damage');
+    await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [m.account_id, shares[m.id]]);
   }
   const routUnits: DomainRow = {};
   if (routed && SHIPMENT.ROUT_UNITS > 0) {
@@ -487,7 +547,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
     }
   }
 
-  const heldGang = routed ? (h.owned.gangId || null) : undefined;
+  const heldGang = routed ? (liveGang?.id || null) : undefined;
   if (routed) {
     const sameHolder = Boolean(heldGang && prevHeldGang && heldGang === prevHeldGang);
     const garrison = heldGang
@@ -496,7 +556,7 @@ export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, clie
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4, held_by_gang=$5, held_since=CASE WHEN held_by_gang=$5 THEN COALESCE(held_since,$6) ELSE $6 END, garrison=$7, tribute_at=CASE WHEN held_by_gang=$5 THEN COALESCE(tribute_at,$8) ELSE $8 END WHERE npc_id=$1',
       [fixture.id, after, now, newEnraged, heldGang, heldGang ? now : null, garrison, heldGang ? now : null]);
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name, crew: crewRows.length });
-    if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: h.owned.gang?.name, npc: fixture.name });
+    if (heldGang && !sameHolder) bus.emit('streets', { type: 'frontier_seized', gang: liveGang?.name || h.owned.gang?.name, npc: fixture.name });
   } else {
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }
@@ -534,10 +594,15 @@ export async function releaseFrontierHolds(client: PoolClientLike, gangId: Domai
 // ── STEP FOUR — THE FRONTIER MADE REAL (productive + contestable outposts) ──
 export async function collectFrontier(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (jailed(ch)) throw new GameError('jailed', 'No collecting frontier tribute from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — collection waits until you leave marshal cover.");
   const now = new Date();
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
+  const liveMember = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0];
+  if (!liveMember) throw new GameError('no_gang', "You're not in a family.");
   const held = (await client.query('SELECT npc_id, tribute_at FROM world_npcs WHERE held_by_gang=$1 FOR UPDATE', [h.owned.gangId])).rows;
   let total = 0; const collected: DomainValue[] = [];
   for (const r of held) {
@@ -560,11 +625,17 @@ export async function collectFrontier(ch: CharacterRecord, client: PoolClientLik
 
 export async function invadeOutpost(ch: CharacterRecord, npcId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss marches on the frontier.');
+  if (jailed(ch)) throw new GameError('jailed', 'No marching on the frontier from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You can't march on the frontier from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no marching on the frontier.");
   const fixture = worldNpcOf(npcId);
   if (!fixture) throw new GameError('bad_npc', 'No outfit by that name.');
   if (levelOf(Number(ch.respect)) < fixture.minLvl) throw new GameError('level', `Holding ${fixture.name}'s turf takes level ${fixture.minLvl}.`);
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
+  const liveRole = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0]?.role;
+  if (liveRole !== 'boss' && liveRole !== 'underboss') throw new GameError('rank', 'Only the boss or underboss marches on the frontier.');
   const row = (await client.query('SELECT held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [npcId])).rows[0];
   if (!row || !row.held_by_gang) throw new GameError('unheld', `Nobody holds ${fixture.name} — rout it to take the turf.`);
   if (row.held_by_gang === h.owned.gangId) throw new GameError('held', 'Your family already holds that outpost.');
@@ -583,12 +654,18 @@ export async function invadeOutpost(ch: CharacterRecord, npcId: DomainValue, cli
 // ── STEP SIX — THE UPRISING (the world pushes back) ──
 export async function reinforceOutpost(ch: CharacterRecord, npcId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss funds the garrison.');
+  if (jailed(ch)) throw new GameError('jailed', 'No reinforcing the frontier from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You can't reinforce the frontier from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no reinforcing the frontier.");
   const fixture = worldNpcOf(npcId);
   if (!fixture) throw new GameError('bad_npc', 'No outfit by that name.');
   const amt = Math.floor(Number(amount));
   if (!(Number.isFinite(amt) && amt >= WORLD.UPRISING.REINFORCE_MIN)) throw new GameError('amount', `Reinforcing the garrison takes at least ${usd(WORLD.UPRISING.REINFORCE_MIN)}.`);
   const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
+  const liveRole = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0]?.role;
+  if (liveRole !== 'boss' && liveRole !== 'underboss') throw new GameError('rank', 'Only the boss or underboss funds the garrison.');
   const row = (await client.query('SELECT held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [npcId])).rows[0];
   if (!row || row.held_by_gang !== h.owned.gangId) throw new GameError('not_held', "Your family doesn't hold that outpost.");
   if (Number(g.treasury) < amt) throw new GameError('treasury', `That's more than the treasury holds.`);

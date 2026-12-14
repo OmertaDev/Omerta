@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Query
 // THE UNDERWORLD (design: omerta-underworld-design.md). Four NAMED fixtures, one per loop —
 import { GameError, npcTier, bumpStanding, bestNpc } from './game.ts';
 import { isBleedingOut } from './social/shared.ts';
-import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, usd } from './rules.ts';
+import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, safeHoused, witproActive, usd } from './rules.ts';
 
 export async function underworldBoard(ch: CharacterRecord, client: Queryable, h: DomainValue) {
   const best = bestNpc(h);
@@ -114,6 +114,8 @@ export async function claimFavor(ch: CharacterRecord, npcId: DomainValue, client
   const n = npcOf(npcId);
   if (!n) throw new GameError('bad_npc', 'Nobody by that name works this town.');
   if (jailed(ch)) throw new GameError('jailed', 'Nobody owes a man in lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're off the street — nobody delivers favors to a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (npcId === 'fixer') throw new GameError('debts', 'Vinnie deals in debts, not gifts.');
   if (npcTier(h, npcId) < 3) throw new GameError('standing', `${n.name} does favors for the inner circle.`);
   const week = weekOf();

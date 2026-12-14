@@ -2,14 +2,15 @@ import type { DomainValue } from './types.ts';
 // THE OPPORTUNITY BOARD — the agent-liquidity feature. One authenticated read that aggregates every open
 import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf } from './rules.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
-import { goodsLiquidityBoard } from './goodsmarket.ts';
+import { goodsLiquidityBoard, GOODS_MARKET } from './goodsmarket.ts';
 import { listContracts, bodyguardBoard } from './social.ts';
 import { loanBoard } from './loans.ts';
 import { convoyBoard } from './convoy.ts';
 import { marketBoard } from './market.ts';
 import { exchangeBoard } from './exchange.ts';
 
-function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {}, owned: DomainValue = {}, limit = 8) {
+function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {}, owned: DomainValue = {}, limit = 8, isAgent = false) {
+  const reserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
   const rows: DomainValue[] = [];
   for (const g of GOODS) {
     let lo: DomainValue = null, hi: DomainValue = null, cheapest: DomainValue = null;
@@ -19,8 +20,8 @@ function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {
       const sellPrice = goodsSellQuote(g.id, d.id, 1, owned, ch, blk).unit;
       const available = liquidity.districts[d.id][g.id];
       if (!cheapest || price < cheapest.price) cheapest = { district: d.id, price, stock: available.stock };
-      if (available.stock > 0 && (!lo || price < lo.price)) lo = { district: d.id, price, stock: available.stock };
-      if (available.buying > 0 && (!hi || sellPrice > hi.price)) hi = { district: d.id, price: sellPrice, buying: available.buying };
+      if (available.stock > reserve && (!lo || price < lo.price)) lo = { district: d.id, price, stock: available.stock };
+      if (available.buying > reserve && (!hi || sellPrice > hi.price)) hi = { district: d.id, price: sellPrice, buying: available.buying };
     }
     if (!lo && held) lo = cheapest;
     if (!lo || !hi) continue;
@@ -30,7 +31,7 @@ function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {
       refreshAt: liquidity.refreshAt, spread, spreadPct: Math.round((spread / lo.price) * 1000) / 10 });
   }
   const ranked = rows.sort((a: DomainValue, b: DomainValue) => b.spread - a.spread);
-  const selected = ranked.filter((row: DomainValue) => row.stock > 0).slice(0, limit);
+  const selected = ranked.filter((row: DomainValue) => row.stock > reserve && row.buying > reserve).slice(0, limit);
   for (const row of ranked) {
     if (Number(owned.cargo?.[row.good] || 0) > 0 && !selected.some((edge: DomainValue) => edge.good === row.good))
       selected.push(row);
@@ -40,6 +41,14 @@ function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {
 
 export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned: DomainValue = {}, opts: DomainValue = {}) {
   const publicView = !!opts.publicView;
+  let isAgent = Boolean(opts?.isAgent);
+  if (!isAgent && !publicView && ch?.account_id) {
+    isAgent = Boolean((await pool.query(
+      'SELECT agent_flag FROM account_persistent WHERE account_id=$1',
+      [ch.account_id],
+    )).rows[0]?.agent_flag);
+  }
+  const arbReserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
   const blk = priceBlock();
   const goodsLiquidity = await goodsLiquidityBoard(pool, blk);
   const window = await exchangeBoard(pool, null);
@@ -273,7 +282,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   opportunities.sort((a: DomainValue, b: DomainValue) => (b.reward || 0) - (a.reward || 0));
 
   const niches = {
-    arbitrage: arbitrage(blk, goodsLiquidity, ch || {}, owned),
+    arbitrage: arbitrage(blk, goodsLiquidity, ch || {}, owned, 8, isAgent),
     redemption: {
       note: 'The window runs ONE WAY: burn $OMR for cash at a published rate (POST /v1/window/redeem), '
         + 'out of a till the street take funds. Cash cannot be turned into $OMR at all — no swap, '
@@ -286,7 +295,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     passiveIncome: { note: 'Buy-once drip: rackets, businesses (/v1/business), territory (gang). Collect on your own clock — never leave income on the table.' },
   };
 
-  const topArb = niches.arbitrage.find((edge: DomainValue) => edge.stock > 0 && edge.buying > 0);
+  const topArb = niches.arbitrage.find((edge: DomainValue) => edge.stock > arbReserve && edge.buying > arbReserve);
   const topDiscrete = opportunities.find((o: DomainValue) => (o.reward || 0) > 0) || null;
   let best: DomainValue = null;
   if (topDiscrete) {

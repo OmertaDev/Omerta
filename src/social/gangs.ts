@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Families — founding, membership, tribute, wars and turf.
 import { GameError, bumpFamilyTask, bus, ledger, cleanText, notify } from '../game.ts';
-import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, usd , coolLeft, coolWait } from '../rules.ts';
+import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, witproActive, usd , coolLeft, coolWait } from '../rules.ts';
 import { seizeTerritoryRackets, releaseTerritoryRackets } from '../territory.ts';
 import { releaseFrontierHolds, outfitStrengthFrac } from '../world.ts';
 import { releaseFamilyHolds } from '../npcwar.ts';
@@ -9,7 +9,7 @@ import { activeDecree } from '../commission.ts';
 import { pactActive, coalitionDiscountActive, dissolveDiplomacy, sharedActiveCoalition } from '../diplomacy.ts';
 import { sovGarrisonBonus, razeSov, dissolveSov, windowOpen } from '../sov.ts';
 import { runEstate } from './estate.ts';
-import { canCommand, canFieldCommand, jailed, now, recordInfrastructureWarPoints, safeHoused, uid, warActive, warPairId } from './shared.ts';
+import { canCommand, canFieldCommand, hospitalized, isBleedingOut, jailed, now, recordInfrastructureWarPoints, safeHoused, uid, warActive, warPairId } from './shared.ts';
 import { postPower, rosterBoard, rosterEffects } from '../roster.ts';
 import { openWarBookPool, settleWarBookPool } from '../casino.ts';
 
@@ -23,6 +23,45 @@ async function liveGangRole(client: PoolClientLike, gangId: DomainValue, charact
   return row ? String(row.role) : null;
 }
 
+function assertGangCommandActor(ch: CharacterRecord, verb: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${verb} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${verb}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Surface from the safehouse before you ${verb}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${verb} under witness protection.`);
+}
+
+async function assertNoPendingTruceOffer(client: PoolClientLike, gangId: DomainValue) {
+  const row = (await client.query(
+    'SELECT truce_bps FROM family_war_ops WHERE truce_by=$1 AND truce_bps > 0 LIMIT 1',
+    [gangId],
+  )).rows[0];
+  if (row) {
+    throw new GameError('truce_pending', 'Withdraw or settle your pending war truce reparations offer before spending treasury cash.');
+  }
+}
+
+async function preLockWarBookBettors(
+  client: PoolClientLike,
+  refId: string,
+  inMemoryActor: CharacterRecord | CharacterRecord[] | null = null,
+) {
+  const actors = Array.isArray(inMemoryActor) ? inMemoryActor : (inMemoryActor ? [inMemoryActor] : []);
+  const actorIds = new Set(actors.filter(Boolean).map((a) => String(a.id)));
+  const bettorIds = (await client.query(
+    `SELECT DISTINCT b.character_id
+       FROM war_book_bets b
+       JOIN war_book_pools p ON p.id = b.pool_id
+      WHERE p.ref_id=$1 AND p.status='open'
+      ORDER BY b.character_id ASC`,
+    [refId],
+  )).rows.map((r: DomainValue) => String(r.character_id));
+  for (const cid of bettorIds) {
+    if (!actorIds.has(cid)) {
+      await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    }
+  }
+}
+
 export async function createGang(ch: DomainValue, name: DomainValue, tag: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangId) throw new GameError('in_gang', 'You already have a family.');
   if (levelOf(Number(ch.respect)) < M3.GANG_FOUND_LEVEL) throw new GameError('level', `Level ${M3.GANG_FOUND_LEVEL} to found a family.`);
@@ -31,7 +70,7 @@ export async function createGang(ch: DomainValue, name: DomainValue, tag: Domain
   if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Family name: letters, numbers and simple punctuation only (no look-alike unicode).');
   if (!/^[A-Z0-9]{2,4}$/.test(tag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
   if (Number(ch.cash) < M3.GANG_FOUND_COST) throw new GameError('cash', `Founding a family costs ${usd(M3.GANG_FOUND_COST)}.`);
-  const clash = await client.query('SELECT id FROM gangs WHERE name=$1 OR tag=$2', [name, tag]);
+  const clash = await client.query('SELECT id FROM gangs WHERE LOWER(name)=LOWER($1) OR LOWER(tag)=LOWER($2)', [name, tag]);
   if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
   ch.cash = Number(ch.cash) - M3.GANG_FOUND_COST;
   const id = uid();
@@ -140,14 +179,26 @@ export async function inviteGangMember(ch: CharacterRecord, target: DomainValue,
   return { ok: true, gangId: h.owned.gangId, characterId: row.id, name: row.name, vouchedMember };
 }
 
-export async function removeMember(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue) {
-  const peek = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [gangId])).rows[0];
-  if (peek?.war_with) {
-    for (const id of [gangId, peek.war_with].sort()) {
+export async function removeMember(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue, opts: DomainValue = {}) {
+  if (!opts?.gangsLocked) {
+    const memberCnt = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [gangId])).rows[0]?.n || 0);
+    if (memberCnt <= 1) {
+      await client.query('SELECT id FROM districts WHERE holder_gang=$1 ORDER BY id ASC FOR UPDATE', [gangId]);
+    }
+    const peek = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [gangId])).rows[0];
+    const lockedIds = [gangId, ...(peek?.war_with ? [peek.war_with] : [])].map(String).sort();
+    for (const id of lockedIds) {
       await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
     }
-  } else {
-    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
+    const recheck = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [gangId])).rows[0];
+    if (recheck?.war_with && !lockedIds.includes(String(recheck.war_with))) {
+      const maxLocked = lockedIds[lockedIds.length - 1];
+      if (String(recheck.war_with) > maxLocked) {
+        await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [recheck.war_with]);
+      } else {
+        throw new GameError('contention', 'Family war state shifted — retry.');
+      }
+    }
   }
   await client.query('DELETE FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, characterId]);
   await client.query('UPDATE territory_rackets SET specialist=NULL, spec_power=0 WHERE specialist=$1', [characterId]);
@@ -156,16 +207,67 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
   if (!left.length) {
     const g = (await client.query('SELECT * FROM gangs WHERE id=$1', [gangId])).rows[0];
     if (g) {
-      if (Number(g.treasury) > 0) await ledger(client, { currency: 'cash', amount: -Number(g.treasury), reason: 'gang:dissolved', counterparty: gangId });
+      let spoils = 0;
+      if (warActive(g) && g.war_with) {
+        const rival = (await client.query('SELECT id FROM gangs WHERE id=$1', [g.war_with])).rows[0];
+        if (rival) {
+          spoils = Math.floor(Number(g.treasury || 0) * M3.WAR_SPOILS);
+          if (spoils > 0) {
+            await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [rival.id, spoils]);
+          }
+          await client.query('UPDATE gangs SET wars_won = wars_won + 1, season_wars = season_wars + 1 WHERE id=$1', [rival.id]);
+        }
+      }
+      const burnCash = Math.max(0, Number(g.treasury || 0) - spoils);
+      if (burnCash > 0) await ledger(client, { currency: 'cash', amount: -burnCash, reason: 'gang:dissolved', counterparty: gangId });
       if (Number(g.omr_reserve) > 0) await ledger(client, { currency: 'omr', amount: -Number(g.omr_reserve), reason: 'gang:dissolved', counterparty: gangId });
       if (Number(g.ammo_bank) > 0) await ledger(client, { currency: 'ammo', amount: -Number(g.ammo_bank), reason: 'gang:dissolved', counterparty: gangId });
       if (g.war_with) await client.query('DELETE FROM family_war_ops WHERE war_id=$1', [warPairId(gangId, g.war_with)]);
     }
     await client.query(
-      'UPDATE districts SET holder_gang=NULL, garrison=0, watch_hour=NULL, protection_bps=0, customs_toll_bps=500, customs_blockade_until=NULL WHERE holder_gang=$1',
+      `UPDATE districts
+          SET holder_gang=NULL, garrison=0, watch_hour=NULL, protection_bps=0, customs_toll_bps=500, customs_blockade_until=NULL,
+              contest_until = CASE WHEN EXISTS (SELECT 1 FROM district_bids db WHERE db.district_id = districts.id) THEN contest_until ELSE NULL END
+        WHERE holder_gang=$1`,
       [gangId],
     );
     await client.query('DELETE FROM bounty_immunities WHERE poster_key=$1', [gangId]);
+    const gangBountyTargets = (await client.query(
+      'SELECT target_character, kind FROM bounty_contributors WHERE contributor=$1 AND funder_gang ORDER BY target_character ASC, kind ASC',
+      [gangId],
+    )).rows;
+    for (const bt of gangBountyTargets) {
+      const pot = (await client.query(
+        'SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE',
+        [bt.target_character, bt.kind],
+      )).rows[0];
+      const contrib = (await client.query(
+        'SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND funder_gang FOR UPDATE',
+        [bt.target_character, bt.kind, gangId],
+      )).rows[0];
+      if (!contrib) continue;
+      const burnAmt = Math.max(0, Math.floor(Number(contrib.amount || 0)));
+      await client.query(
+        'DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND funder_gang',
+        [bt.target_character, bt.kind, gangId],
+      );
+      await client.query(
+        'DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2 AND gang_id=$3',
+        [bt.target_character, bt.kind, gangId],
+      );
+      if (pot) {
+        const rem = Math.max(0, Math.floor(Number(pot.amount || 0)) - burnAmt);
+        if (rem > 0) {
+          await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [bt.target_character, bt.kind, rem]);
+        } else {
+          await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [bt.target_character, bt.kind]);
+          await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2', [bt.target_character, bt.kind]);
+        }
+        if (burnAmt > 0) {
+          await ledger(client, { characterId: null, currency: 'cash', amount: -burnAmt, reason: 'death:bounty', counterparty: bt.target_character });
+        }
+      }
+    }
     await client.query("SELECT 1 FROM sabotage_contracts WHERE status='open' AND poster_gang=$1 FOR UPDATE", [gangId]);
     const sabGangBurn = Number((await client.query(
       "SELECT COALESCE(SUM(reward),0) s FROM sabotage_contracts WHERE status='open' AND poster_gang=$1",
@@ -173,6 +275,7 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
     )).rows[0].s);
     if (sabGangBurn > 0) await ledger(client, { characterId: null, currency: 'cash', amount: -sabGangBurn, reason: 'sabotage:death', counterparty: gangId });
     await client.query("UPDATE sabotage_contracts SET status='dead' WHERE status='open' AND poster_gang=$1", [gangId]);
+    await client.query("DELETE FROM bounty_gang_roster WHERE gang_id=$1 AND kind='sabotage'", [gangId]);
 
     await client.query("SELECT 1 FROM commission_lobby_pots WHERE status='open' AND funder_gang=$1 FOR UPDATE", [gangId]);
     const lobGangBurn = Number((await client.query(
@@ -186,7 +289,11 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
     await releaseFamilyHolds(client, gangId);       // BLOOD WAR conquest: a dead family's NPC vassals go unheld
     await dissolveDiplomacy(client, gangId);       // FIVE PILLARS #2: a dead family's treaties + coalition seats go with it
     await dissolveSov(client, gangId);             // FIVE PILLARS #3: its strongholds are razed (nobody inherits walls)
-    await client.query('UPDATE gangs SET war_with=NULL, war_until=NULL WHERE war_with=$1', [gangId]);
+    if (opts?.preserveRivalWarScore) {
+      await client.query('UPDATE gangs SET war_with=NULL, war_until=NULL WHERE war_with=$1', [gangId]);
+    } else {
+      await client.query('UPDATE gangs SET war_with=NULL, war_until=NULL, war_score_us=0, war_score_them=0 WHERE war_with=$1', [gangId]);
+    }
     await client.query('DELETE FROM commission_votes WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM commission_ticker_votes WHERE gang_id=$1', [gangId]); // the ticker ballot follows the same rule: no ghost governance
     await client.query(
@@ -221,11 +328,19 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
     return { dissolved: true };
   }
   const hasBoss = left.some((m: DomainValue) => m.role === 'boss');
-  if (!hasBoss)
+  if (!hasBoss) {
     await client.query('UPDATE gang_members SET role=$3 WHERE gang_id=$1 AND character_id=$2', [gangId, left[0].character_id, 'boss']);
-  if (!hasBoss) await client.query(
-    `UPDATE gangs SET npc_flag = COALESCE((SELECT c.is_npc FROM characters c WHERE c.id=$2), npc_flag)
-       WHERE id=$1`, [gangId, left[0].character_id]);
+    const prevG = (await client.query('SELECT npc_flag FROM gangs WHERE id=$1', [gangId])).rows[0];
+    const nb = (await client.query('SELECT is_npc FROM characters WHERE id=$1', [left[0].character_id])).rows[0];
+    const nextNpcFlag = nb ? Boolean(nb.is_npc) : Boolean(prevG?.npc_flag);
+    await client.query('UPDATE gangs SET npc_flag=$2 WHERE id=$1', [gangId, nextNpcFlag]);
+    if (prevG?.npc_flag && !nextNpcFlag) {
+      await client.query('DELETE FROM npc_aggression WHERE npc_gang=$1', [gangId]);
+      await client.query('UPDATE npc_wars SET resolved=true WHERE npc_gang=$1 AND NOT resolved', [gangId]);
+      await client.query('DELETE FROM family_aggro WHERE gang_id=$1', [gangId]);
+      await client.query('UPDATE gangs SET held_by_gang=NULL, held_since=NULL, tribute_at=NULL, npc_aggro_until=NULL WHERE id=$1', [gangId]);
+    }
+  }
   return { dissolved: false, newBoss: hasBoss ? null : left[0].character_id };
 }
 
@@ -239,13 +354,22 @@ export async function leaveGang(ch: CharacterRecord, client: PoolClientLike, h: 
 export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss kicks members.');
   if (targetCharacterId === ch.id) throw new GameError('self', 'Use leave for that.');
+  if (await isBleedingOut(client, targetCharacterId)) {
+    throw new GameError('bleeding', "They're bleeding out in the street — cannot kick them mid-rescue.");
+  }
   const peek = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
-  if (peek?.war_with) {
-    for (const id of [h.owned.gangId, peek.war_with].sort()) {
-      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
+  const lockedIds = [h.owned.gangId, ...(peek?.war_with ? [peek.war_with] : [])].map(String).sort();
+  for (const id of lockedIds) {
+    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
+  }
+  const recheck = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+  if (recheck?.war_with && !lockedIds.includes(String(recheck.war_with))) {
+    const maxLocked = lockedIds[lockedIds.length - 1];
+    if (String(recheck.war_with) > maxLocked) {
+      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [recheck.war_with]);
+    } else {
+      throw new GameError('contention', 'Family war state shifted — retry.');
     }
-  } else {
-    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
   }
   const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
@@ -255,7 +379,7 @@ export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainV
      WHERE gm.gang_id=$1 AND gm.character_id=$2`, [h.owned.gangId, targetCharacterId])).rows[0];
   if (!m) throw new GameError('no_member', 'Not one of yours.');
   if (m.role === 'boss') throw new GameError('rank', 'Nobody kicks the boss.');
-  await removeMember(client, h.owned.gangId, targetCharacterId);
+  await removeMember(client, h.owned.gangId, targetCharacterId, { gangsLocked: true });
   return { ok: true, op: 'kick', name: m.name, was: m.role };
 }
 
@@ -286,6 +410,9 @@ export async function promoteMember(ch: CharacterRecord, targetCharacterId: Doma
     if (existing && existing.character_id !== targetCharacterId) throw new GameError('underboss', 'A family has exactly one underboss.');
   }
   await client.query('UPDATE gang_members SET role=$3 WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, targetCharacterId, role]);
+  if (role === 'associate' && m.role !== 'associate') {
+    await notify(client, targetCharacterId, 'gang_demoted', { gangId: h.owned.gangId, from: m.role });
+  }
   return { ok: true, op: 'promote', name: m.name, role, was: m.role };
 }
 
@@ -306,7 +433,15 @@ export async function assignPost(ch: CharacterRecord, targetCharacterId: DomainV
   if (levelOf(Number(m.respect)) < M3.ROSTER_MIN_LEVEL)
     throw new GameError('level', `A man has to make level ${M3.ROSTER_MIN_LEVEL} before he holds a post.`);
   if (m.post === postId) throw new GameError('already', `${m.name} already holds that post.`);
-  if (m.post_at && Date.now() - new Date(m.post_at).getTime() < M3.ROSTER_REASSIGN_CD_MS)
+  let lastPostAt = m.post_at ? new Date(m.post_at).getTime() : 0;
+  if (!lastPostAt) {
+    const prevPost = (await client.query(
+      "SELECT created_at FROM notifications WHERE character_id=$1 AND type='post_given' ORDER BY created_at DESC LIMIT 1",
+      [targetCharacterId],
+    )).rows[0];
+    if (prevPost?.created_at) lastPostAt = new Date(prevPost.created_at).getTime();
+  }
+  if (lastPostAt && Date.now() - lastPostAt < M3.ROSTER_REASSIGN_CD_MS)
     throw new GameError('settled', `${m.name} was only just moved — give him time before you post him again.`);
   await client.query('UPDATE gang_members SET post=NULL WHERE gang_id=$1 AND post=$2', [h.owned.gangId, postId]);
   await client.query('UPDATE gang_members SET post=$3, post_at=$4 WHERE gang_id=$1 AND character_id=$2',
@@ -344,7 +479,11 @@ export async function tribute(ch: CharacterRecord, amount: DomainValue, client: 
   await resolveWarIfDue(client, h.owned.gangId, ch);
   const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
-  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  const memRow = (await client.query(
+    'SELECT role, joined_at FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [h.owned.gangId, ch.id],
+  )).rows[0];
+  const callerRole = memRow ? String(memRow.role) : null;
   if (!callerRole) throw new GameError('no_gang', "You're not in a family.");
   const upd = await client.query('UPDATE gangs SET treasury = treasury + $2, lifetime_tribute = lifetime_tribute + $2, season_tribute = season_tribute + $2 WHERE id=$1', [h.owned.gangId, amt]);
   if (!upd.rowCount) throw new GameError('no_gang', 'That family no longer exists.');
@@ -355,14 +494,24 @@ export async function tribute(ch: CharacterRecord, amount: DomainValue, client: 
   await bumpFamilyTask(client, h, 'tribute', amt);
   let promotedTo: string | null = null;
   if (callerRole === 'associate') {
-    const cumTrib = Number((await client.query(
-      "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE character_id=$1 AND currency='cash' AND reason='gang:tribute' AND counterparty=$2",
-      [ch.id, h.owned.gangId],
-    )).rows[0]?.s || 0);
-    if (amt >= 25000 || cumTrib >= 25000) {
-      await client.query("UPDATE gang_members SET role='soldier' WHERE gang_id=$1 AND character_id=$2 AND role='associate'", [h.owned.gangId, ch.id]);
-      h.owned.gangRole = 'soldier';
-      promotedTo = 'soldier';
+    const joinedAt = memRow.joined_at || new Date(0);
+    const demotes = (await client.query(
+      "SELECT payload FROM notifications WHERE character_id=$1 AND type='gang_demoted' AND created_at >= $2",
+      [ch.id, joinedAt],
+    )).rows;
+    const wasDemoted = demotes.some((r: DomainValue) => {
+      try { return JSON.parse(String(r.payload || '{}'))?.gangId === h.owned.gangId; } catch { return false; }
+    });
+    if (!wasDemoted) {
+      const cumTrib = Number((await client.query(
+        "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE character_id=$1 AND currency='cash' AND reason='gang:tribute' AND counterparty=$2 AND at >= $3",
+        [ch.id, h.owned.gangId, joinedAt],
+      )).rows[0]?.s || 0);
+      if (amt >= 25000 || cumTrib >= 25000) {
+        await client.query("UPDATE gang_members SET role='soldier' WHERE gang_id=$1 AND character_id=$2 AND role='associate'", [h.owned.gangId, ch.id]);
+        h.owned.gangRole = 'soldier';
+        promotedTo = 'soldier';
+      }
     }
   }
   bus.emit(`gang:${h.owned.gangId}`, { type: 'tribute', amount: amt });
@@ -393,6 +542,7 @@ export async function tributeOmr(ch: CharacterRecord, amount: DomainValue, clien
 export async function distributeCashStipend(ch: CharacterRecord, recipient: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss pays family stipends.');
+  assertGangCommandActor(ch, 'pay family stipends');
   const gross = Math.floor(Number(amount) || 0);
   if (gross < 1000 || gross > 500000)
     throw new GameError('amount', `A family cash stipend runs ${usd(1000)} to ${usd(500000)}.`);
@@ -401,6 +551,7 @@ export async function distributeCashStipend(ch: CharacterRecord, recipient: Char
   const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss pays family stipends.');
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const mem = (await client.query(
     'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2',
     [h.owned.gangId, recipient.id],
@@ -410,7 +561,10 @@ export async function distributeCashStipend(ch: CharacterRecord, recipient: Char
     throw new GameError('treasury', `The family treasury holds ${usd(Math.floor(Number(g.treasury)))} — short of ${usd(gross)}.`);
   const vig = Math.ceil(gross * 0.05);
   const net = gross - vig;
-  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, gross]);
+  await client.query(
+    'UPDATE gangs SET treasury = treasury - $2, season_tribute = GREATEST(0, season_tribute - $2), lifetime_tribute = GREATEST(0, lifetime_tribute - $2) WHERE id=$1',
+    [h.owned.gangId, gross],
+  );
   recipient.cash = Number(recipient.cash) + net;
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
   await h.ledger(client, { currency: 'cash', amount: -gross, reason: 'family:stipend', counterparty: h.owned.gangId });
@@ -461,11 +615,12 @@ export async function resolveWarIfDue(
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1', [gangId])).rows[0];
   if (!g || !g.war_with || new Date(g.war_until) > new Date()) return null;
   const [id1, id2] = [g.id, g.war_with].sort();
+  const wid = warPairId(id1, id2);
+  await preLockWarBookBettors(client, wid, inMemoryActor);
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === gangId ? g1 : g2, them = g1?.id === gangId ? g2 : g1;
   if (!us || !us.war_with || new Date(us.war_until) > new Date()) return null; // re-check under lock
-  const wid = warPairId(id1, id2);
   const ops = (await client.query('SELECT * FROM family_war_ops WHERE war_id=$1 FOR UPDATE', [wid])).rows[0];
   const opsUs = us.id === id1 ? Number(ops?.pts_a || 0) : Number(ops?.pts_b || 0);
   const opsThem = us.id === id1 ? Number(ops?.pts_b || 0) : Number(ops?.pts_a || 0);
@@ -506,14 +661,22 @@ export async function settleWars(pool: DbPool) {
   }
   const openPools = (await pool.query("SELECT ref_id, side_a, side_b FROM war_book_pools WHERE status='open' AND event_kind='war'")).rows;
   for (const op of openPools) {
-    const gA = (await pool.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_a])).rows[0];
-    if (!gA || gA.war_with !== op.side_b) {
+    const gA0 = (await pool.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_a])).rows[0];
+    const gB0 = (await pool.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_b])).rows[0];
+    if (!gA0 || !gB0 || gA0.war_with !== op.side_b || gB0.war_with !== op.side_a) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const recheck = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_a])).rows[0];
-        if (!recheck || recheck.war_with !== op.side_b) {
-          await settleWarBookPool(client, op.ref_id, null);
+        await preLockWarBookBettors(client, String(op.ref_id));
+        const pairIds = [String(op.side_a), String(op.side_b)].sort();
+        for (const gid of pairIds) {
+          await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
+        }
+        const gA = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_a])).rows[0];
+        const gB = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [op.side_b])).rows[0];
+        if (!gA || !gB || gA.war_with !== op.side_b || gB.war_with !== op.side_a) {
+          const forfeitWinner = (gA && !gB) ? op.side_a : ((gB && !gA) ? op.side_b : null);
+          await settleWarBookPool(client, op.ref_id, forfeitWinner);
         }
         await client.query('COMMIT');
       } catch (e: DomainValue) {
@@ -529,11 +692,10 @@ export async function settleWars(pool: DbPool) {
 
 export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss declares war.');
+  assertGangCommandActor(ch, 'declare war');
   if (targetGangId === h.owned.gangId) throw new GameError('self', 'A family war with yourself is called Tuesday.');
   if ((await activeDecree(client))?.id === 'pax')
     throw new GameError('pax', 'The Commission has declared the Pax — no new wars this week.');
-  if (await pactActive(client, h.owned.gangId, targetGangId))
-    throw new GameError('pact', 'A sworn treaty stands between the families — break it first (and wear the mark).');
   await resolveWarIfDue(client, h.owned.gangId, ch);
   await resolveWarIfDue(client, targetGangId, ch);
   const [id1, id2] = [h.owned.gangId, targetGangId].sort();
@@ -544,6 +706,12 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
   const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss declares war.');
+  await client.query(
+    'SELECT 1 FROM gang_relations WHERE (gang_a=$1 AND gang_b=$2) OR (gang_a=$2 AND gang_b=$1) FOR UPDATE',
+    [id1, id2],
+  );
+  if (await pactActive(client, h.owned.gangId, targetGangId))
+    throw new GameError('pact', 'A sworn treaty stands between the families — break it first (and wear the mark).');
   if (us?.npc_flag || them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
   if (warActive(us) || warActive(them)) throw new GameError('at_war', 'One of you is already at war.');
   const coalition = await coalitionDiscountActive(client, us.id, them.id);
@@ -586,10 +754,18 @@ export async function declareWar(ch: CharacterRecord, targetGangId: DomainValue,
 export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss negotiates a war truce.');
+  const action = String(opts?.action || '').trim().toLowerCase();
+  if (!['', 'propose', 'accept', 'withdraw', 'decline'].includes(action)) {
+    throw new GameError('bad_request', "Action must be 'propose', 'accept', 'withdraw', or 'decline'.");
+  }
   await resolveWarIfDue(client, h.owned.gangId, ch);
   const g0 = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
   if (!warActive(g0)) throw new GameError('not_at_war', 'Your family is not currently at war.');
   const [id1, id2] = [h.owned.gangId, g0.war_with].sort();
+  const wid = warPairId(id1, id2);
+  if (action === 'accept' || action === '') {
+    await preLockWarBookBettors(client, wid, ch);
+  }
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2;
@@ -599,7 +775,6 @@ export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolC
   const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss negotiates a war truce.');
-  const wid = warPairId(id1, id2);
   await client.query(
     `INSERT INTO family_war_ops (war_id, mode, pts_a, pts_b, updated_at)
      VALUES ($1, 'skirmish', 0, 0, now())
@@ -607,16 +782,24 @@ export async function proposeOrAcceptWarTruce(ch: CharacterRecord, client: PoolC
     [wid],
   );
   const ops = (await client.query('SELECT * FROM family_war_ops WHERE war_id=$1 FOR UPDATE', [wid])).rows[0];
-  const action = String(opts?.action || '').trim().toLowerCase();
   if (action === 'withdraw') {
     if (ops?.truce_by !== us.id) throw new GameError('no_offer', 'Your family has no open truce offer to withdraw.');
     await client.query('UPDATE family_war_ops SET truce_by=NULL, truce_bps=0, updated_at=now() WHERE war_id=$1', [wid]);
     return { ok: true, op: 'war_truce_withdraw', rival: them.name };
   }
+  if (action === 'decline') {
+    if (ops?.truce_by !== them.id) throw new GameError('no_offer', `${them.name} has no open truce offer to decline.`);
+    await client.query('UPDATE family_war_ops SET truce_by=NULL, truce_bps=0, updated_at=now() WHERE war_id=$1', [wid]);
+    bus.emit(`gang:${them.id}`, { type: 'war_truce_declined', by: us.name });
+    return { ok: true, op: 'war_truce_declined', rival: them.name };
+  }
   if (action === 'accept' || (ops?.truce_by === them.id && action !== 'propose')) {
     if (ops?.truce_by !== them.id) throw new GameError('no_offer', `${them.name} has not offered a truce yet.`);
     const bps = Math.max(0, Math.min(2000, Math.floor(Number(ops.truce_bps || 0))));
     const reparations = Math.floor(Number(them.treasury) * bps / 10000);
+    if (bps > 0 && reparations <= 0) {
+      throw new GameError('treasury', 'Their treasury can no longer cover the promised truce reparations.');
+    }
     if (reparations > 0) {
       await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [them.id, reparations]);
       await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [us.id, reparations]);
@@ -656,7 +839,7 @@ export const watchMult = (d: DomainValue, now = Date.now()) => (onWatch(d, now) 
 
 export async function setWatch(ch: CharacterRecord, districtId: DomainValue, hour: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canFieldCommand(h)) throw new GameError('rank', 'Only the boss, underboss or capo sets the watch.');
-  if (hour === null || typeof hour === 'boolean' || (typeof hour === 'string' && !hour.trim())) {
+  if ((typeof hour !== 'number' && typeof hour !== 'string') || (typeof hour === 'string' && !hour.trim())) {
     throw new GameError('bad_hour', 'Pick the hour your family stands ready (0–23 UTC).');
   }
   const hr = Number(hour);
@@ -719,10 +902,12 @@ export async function turfQuote(client: Queryable, ch: DomainValue, d: DomainVal
     base = liberationCost(fixture, frac);
   } else {
     base = d.holder_gang ? Math.max(M3.SEIZE_BASE, Math.floor(Number(d.garrison) * M3.SEIZE_OUTBID)) : M3.SEIZE_BASE;
-    const op = (await client.query('SELECT tier FROM territory_rackets WHERE district_id=$1', [d.id])).rows[0];
-    premium = op ? Math.floor(territoryBuildCost(op.tier) * M3.TERRITORY_SEIZE_BPS / 10000) : 0;
+    if (!defending) {
+      const op = (await client.query('SELECT tier FROM territory_rackets WHERE district_id=$1', [d.id])).rows[0];
+      premium = op ? Math.floor(territoryBuildCost(op.tier) * M3.TERRITORY_SEIZE_BPS / 10000) : 0;
+    }
   }
-  const sovBonus = occupied ? 0 : await sovGarrisonBonus(client, d.id);
+  const sovBonus = (occupied || defending) ? 0 : await sovGarrisonBonus(client, d.id);
   const rawEnforcer = (!occupied && !defending && d.holder_gang)
     ? await postPower(client, d.holder_gang, 'enforcer') * M3.ROSTER_ENFORCER_GARRISON : 0;
   let enforcerDivisor = 1;
@@ -768,8 +953,10 @@ export async function turfQuote(client: Queryable, ch: DomainValue, d: DomainVal
       expansionMult = 1 + 0.20 * (attackerHeld - 2);
     }
   }
-  const cost = Math.floor((base + sovBonus + premium + enforcer)
-    * (coalition ? DIPLOMACY.COALITION_SEIZE_MULT : 1) * surprise * contiguity * foothold * reckoning * charterMult * expansionMult);
+  const cost = defending
+    ? Math.max(M3.SEIZE_BASE, Math.floor(base * DIPLOMACY.COALITION_SEIZE_MULT * MAP.ADJACENT_MULT * charterFx('outfit', 'turfMult') * reckoning))
+    : Math.floor((base + sovBonus + premium + enforcer)
+      * (coalition ? DIPLOMACY.COALITION_SEIZE_MULT : 1) * surprise * contiguity * foothold * reckoning * charterMult * expansionMult);
   return { occupied, defending, base, premium, sovBonus, enforcer, enforcerDivisor, coalition, surprise, contiguity, foothold, reckoning, charterMult, expansionMult, cost };
 }
 
@@ -777,11 +964,13 @@ const contestLive = (d: DomainValue, at = Date.now()) => !!d.contest_until && ne
 
 export async function seizeDistrict(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss seizes turf.');
+  assertGangCommandActor(ch, 'seize turf');
   if (!DISTRICTS.find((d: DomainValue) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
   let d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
+  let settledEmit: DomainValue = null;
   if (d && d.contest_until && !contestLive(d)) {
     const settled = await settleContest(client, districtId);
-    if (settled?.emit) bus.emit('streets', settled.emit);
+    settledEmit = settled?.emit || null;
     d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   }
   if (d.holder_gang === h.owned.gangId) throw new GameError('held', 'You already hold that district.');
@@ -795,17 +984,22 @@ export async function seizeDistrict(ch: CharacterRecord, districtId: DomainValue
   const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss seizes turf.');
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   if (Number(g.treasury) < cost)
     throw new GameError('treasury', occupied
       ? `Liberating that district from ${worldNpcOf(d.npc_holder)?.name || 'the occupiers'} takes ${usd(cost)} from the treasury (beat the outfit down to cheapen it).`
       : `Seizing that district takes ${usd(cost)} from the treasury${premium ? ` (${usd(premium)} of it the war premium on its operation)` : ''}.`);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, cost]);
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - cost;
-  await client.query('UPDATE districts SET holder_gang=$2, npc_holder=NULL, garrison=$3, seized_at=$4, watch_hour=NULL WHERE id=$1', [districtId, h.owned.gangId, base, now()]);
+  await client.query(
+    'UPDATE districts SET holder_gang=$2, npc_holder=NULL, garrison=$3, seized_at=$4, watch_hour=NULL, protection_bps=0, customs_toll_bps=500, customs_blockade_until=NULL WHERE id=$1',
+    [districtId, h.owned.gangId, base, now()],
+  );
   await h.ledger(client, { currency: 'cash', amount: -cost, reason: `turf:seize:${districtId}`, counterparty: h.owned.gangId });
   if (!occupied) await seizeTerritoryRackets(client, districtId, h.owned.gangId);
   const razed = occupied ? false : await razeSov(client, districtId);
   if (!h.owned.held.includes(districtId)) h.owned.held.push(districtId);
+  if (settledEmit) bus.emit('streets', settledEmit);
   bus.emit('streets', occupied ? { type: 'liberated', district: districtId, gang: g.name, npc: worldNpcOf(d.npc_holder)?.name }
     : { type: 'seize', district: districtId, gang: g.name });
   return { ok: true, district: districtId, garrison: base, premium, cost, liberated: occupied, razedStronghold: razed };
@@ -814,19 +1008,27 @@ export async function seizeDistrict(ch: CharacterRecord, districtId: DomainValue
 // ── THE SEALED BID (the strategy package's SIMULTANEOUS DECISION) ──
 export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss stakes a claim.');
+  assertGangCommandActor(ch, 'stake a claim');
   if (!DISTRICTS.find((x: DomainValue) => x.id === districtId)) throw new GameError('bad_district', 'No such district.');
+  if ((typeof amount !== 'number' && typeof amount !== 'string') || (typeof amount === 'string' && !amount.trim())) {
+    throw new GameError('amount', 'Name what you are putting up.');
+  }
   const total = Math.floor(Number(amount));
   if (!Number.isFinite(total) || total <= 0) throw new GameError('amount', 'Name what you are putting up.');
   let d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
+  let settledEmit: DomainValue = null;
   if (d && d.contest_until && !contestLive(d)) {
     const settled = await settleContest(client, districtId);
-    if (settled?.emit) bus.emit('streets', settled.emit);
+    settledEmit = settled?.emit || null;
     d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   }
-  if (!d.holder_gang) throw new GameError('not_contested', d.npc_holder
+  if (!d.holder_gang && !contestLive(d)) throw new GameError('not_contested', d.npc_holder
     ? 'An outfit garrisons that district — you liberate it outright, there is nobody to bargain with.'
     : 'Nobody holds that district. Take it outright.');
   const gangId = h.owned.gangId;
+  if (d.holder_gang && d.holder_gang !== gangId && await pactActive(client, gangId, d.holder_gang)) {
+    throw new GameError('pact', 'A sworn treaty stands between the families — break it first (and wear the mark).');
+  }
   const q = await turfQuote(client, ch, d, gangId);
   const nowMs = Date.now();
   const open = contestLive(d, nowMs);
@@ -841,7 +1043,6 @@ export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, a
   if (total < q.cost) throw new GameError('floor', `A stake on that district starts at ${usd(q.cost)}.`, { floor: q.cost });
   const baseContestMs = standingSov ? Math.max(M3.CONTEST_MS, 4 * 3600 * 1000) : M3.CONTEST_MS;
   const until = open ? new Date(d.contest_until) : new Date(nowMs + Math.round(baseContestMs * seasonFx('contestMsMult')));
-  if (!open) await client.query('UPDATE districts SET contest_until=$2 WHERE id=$1', [districtId, until]);
   const prior = Number((await client.query('SELECT amount FROM district_bids WHERE district_id=$1 AND gang_id=$2',
     [districtId, gangId])).rows[0]?.amount || 0);
   if (total <= prior) throw new GameError('raise', `You already have ${usd(Math.floor(prior))} on that district. A stake only goes up.`);
@@ -851,13 +1052,16 @@ export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, a
   const callerRole = await liveGangRole(client, gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss stakes a claim.');
+  await assertNoPendingTruceOffer(client, gangId);
   if (Number(g.treasury) < delta) throw new GameError('treasury', `Raising that stake takes ${usd(delta)} more from the treasury.`);
+  if (!open) await client.query('UPDATE districts SET contest_until=$2 WHERE id=$1', [districtId, until]);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, delta]);
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - delta;
   if (prior) await client.query('UPDATE district_bids SET amount=$3, at=$4 WHERE district_id=$1 AND gang_id=$2', [districtId, gangId, total, now()]);
   else await client.query('INSERT INTO district_bids (district_id, gang_id, amount, at) VALUES ($1,$2,$3,$4)', [districtId, gangId, total, now()]);
   await h.ledger(client, { currency: 'cash', amount: -delta, reason: 'turf:claim', counterparty: gangId });
   const families = Number((await client.query('SELECT COUNT(*) n FROM district_bids WHERE district_id=$1', [districtId])).rows[0].n);
+  if (settledEmit) bus.emit('streets', settledEmit);
   if (!open) bus.emit('streets', { type: 'contest', district: districtId, holder: (await client.query('SELECT name FROM gangs WHERE id=$1', [d.holder_gang])).rows[0]?.name });
   return { ok: true, district: districtId, staked: total, added: delta, floor: q.cost,
     defending: q.defending, families,
@@ -878,6 +1082,7 @@ export async function contributeCoalitionTurf(
 ) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
+  assertGangCommandActor(ch, 'commit coalition turf funds');
   if (!DISTRICTS.find((x: DomainValue) => x.id === districtId)) throw new GameError('bad_district', 'No such district.');
   const parsedAmt = typeof rawAmount === 'object' && rawAmount !== null ? rawAmount.amount : rawAmount;
   const requestedLead = typeof rawAmount === 'object' && rawAmount !== null && rawAmount.leadGangId
@@ -922,6 +1127,7 @@ export async function contributeCoalitionTurf(
   const callerRole = await liveGangRole(client, allyGangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
+  await assertNoPendingTruceOffer(client, allyGangId);
   if (Number(allyGang.treasury) < amount) {
     throw new GameError('treasury', `Your family treasury holds ${usd(Math.floor(Number(allyGang.treasury)))} — short of ${usd(amount)}.`);
   }
@@ -1099,8 +1305,10 @@ export async function settleContest(client: PoolClientLike, districtId: DomainVa
   const heldGarrison = Math.max(winAmt, Number(d.garrison) || 0);
   if (changed) {
     const oldHolder = d.holder_gang;
-    await client.query('UPDATE districts SET holder_gang=$2, npc_holder=NULL, garrison=$3, seized_at=$4, watch_hour=NULL, contest_until=NULL WHERE id=$1',
-      [districtId, win.gang_id, heldGarrison, now()]);
+    await client.query(
+      'UPDATE districts SET holder_gang=$2, npc_holder=NULL, garrison=$3, seized_at=$4, watch_hour=NULL, contest_until=NULL, protection_bps=0, customs_toll_bps=500, customs_blockade_until=NULL WHERE id=$1',
+      [districtId, win.gang_id, heldGarrison, now()],
+    );
     await seizeTerritoryRackets(client, districtId, win.gang_id);
     await razeSov(client, districtId);
     if (oldHolder) await recordInfrastructureWarPoints(client, win.gang_id, oldHolder, 8);
@@ -1214,6 +1422,8 @@ export async function issueWarBond(ch: CharacterRecord, body: DomainValue, clien
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss issues family war bonds.');
   if (jailed(ch)) throw new GameError('jailed', 'Cannot issue war bonds from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before issuing war bonds.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot issue war bonds under witness protection.');
   const principal = Math.floor(Number(body?.principal ?? body?.amount) || 0);
   if (!Number.isFinite(principal) || principal < 25_000 || principal > 25_000_000) {
     throw new GameError('amount', `War bond principal must run ${usd(25_000)} to ${usd(25_000_000)}.`);
@@ -1263,6 +1473,7 @@ export async function issueWarBond(ch: CharacterRecord, body: DomainValue, clien
 export async function buyWarBond(ch: CharacterRecord, bondId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot buy war bonds from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before subscribing to war bonds.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot buy war bonds under witness protection.');
   const targetId = String(typeof bondId === 'object' && bondId !== null ? (bondId.bondId ?? bondId.id ?? '') : (bondId ?? '')).trim();
   if (!targetId) throw new GameError('no_bond', 'Select a war bond to fund.');
   const pre = (await client.query('SELECT gang_id FROM gang_war_bonds WHERE id=$1', [targetId])).rows[0];
@@ -1284,7 +1495,7 @@ export async function buyWarBond(ch: CharacterRecord, bondId: DomainValue, clien
   ch.cash = Number(ch.cash) - principal;
   await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [bond.gang_id, principal]);
   await client.query(
-    "UPDATE gang_war_bonds SET status='active', holder_character=$2, holder_account=$3 WHERE id=$1",
+    "UPDATE gang_war_bonds SET status='active', holder_character=$2, holder_account=$3, funded_at=now() WHERE id=$1",
     [bond.id, ch.id, ch.account_id],
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -principal, reason: 'bond:buy', counterparty: bond.gang_id });
@@ -1315,18 +1526,22 @@ export async function repayWarBond(
 ) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss repays family war bonds.');
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot repay war bonds from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before repaying war bonds.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot repay war bonds under witness protection.');
   const targetId = String(typeof bondId === 'object' && bondId !== null ? (bondId.bondId ?? bondId.id ?? '') : (bondId ?? '')).trim();
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
   const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss repays family war bonds.');
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const bond = (await client.query('SELECT * FROM gang_war_bonds WHERE id=$1 FOR UPDATE', [targetId])).rows[0];
   if (!bond || bond.gang_id !== h.owned.gangId) throw new GameError('no_bond', 'No such war bond on your family books.');
   if (bond.status !== 'active') throw new GameError('not_active', 'Only an active funded war bond can be repaid.');
   const remaining = Math.max(0, Math.floor(Number(bond.repay_cap) - Number(bond.repaid || 0)));
   if (remaining <= 0) {
-    await client.query("UPDATE gang_war_bonds SET status='repaid' WHERE id=$1", [bond.id]);
+    await client.query("UPDATE gang_war_bonds SET status='repaid', settled_at=now() WHERE id=$1", [bond.id]);
     return { ok: true, op: 'war_bond_repay', bondId: bond.id, paid: 0, bondRemaining: 0, status: 'repaid' };
   }
   const parsed = typeof rawAmount === 'object' && rawAmount !== null ? rawAmount.amount : rawAmount;
@@ -1353,30 +1568,44 @@ export async function repayWarBond(
   if (holderMember?.gang_id === bond.gang_id) {
     throw new GameError('own_family', 'Cannot repay a family war bond to a current member of the issuing family.');
   }
-  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, payAmt]);
-  if (holderChar.id === ch.id) {
-    ch.cash = Number(ch.cash) + payAmt;
-  } else if (lockedHolder && lockedHolder.id === holderChar.id) {
-    lockedHolder.cash = Number(lockedHolder.cash) + payAmt;
+  const vig = Math.ceil(payAmt * 0.05);
+  const net = payAmt - vig;
+  const prevRepaid = Math.floor(Number(bond.repaid || 0));
+  const principalAmt = Math.floor(Number(bond.principal || 0));
+  const nextRepaid = prevRepaid + payAmt;
+  const yieldPaid = Math.max(0, nextRepaid - Math.max(prevRepaid, principalAmt));
+  await client.query(
+    'UPDATE gangs SET treasury = treasury - $2, season_tribute = GREATEST(0, season_tribute - $3), lifetime_tribute = GREATEST(0, lifetime_tribute - $3) WHERE id=$1',
+    [h.owned.gangId, payAmt, yieldPaid],
+  );
+  if (lockedHolder && lockedHolder.id === holderChar.id) {
+    lockedHolder.cash = Number(lockedHolder.cash) + net;
   } else {
-    await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [holderChar.id, payAmt]);
+    await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [holderChar.id, net]);
   }
-  const nextRepaid = Math.floor(Number(bond.repaid || 0)) + payAmt;
+  if (vig > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
+  }
   const nextStatus = nextRepaid >= Number(bond.repay_cap) ? 'repaid' : 'active';
   await client.query(
-    'UPDATE gang_war_bonds SET repaid=$2, status=$3, holder_character=$4 WHERE id=$1',
+    "UPDATE gang_war_bonds SET repaid=$2, status=$3, holder_character=$4, settled_at=CASE WHEN $3='repaid' THEN now() ELSE settled_at END WHERE id=$1",
     [bond.id, nextRepaid, nextStatus, holderChar.id],
   );
-  await h.ledger(client, { characterId: holderChar.id, currency: 'cash', amount: payAmt, reason: 'bond:redeem', counterparty: h.owned.gangId });
+  await h.ledger(client, { characterId: holderChar.id, currency: 'cash', amount: net, reason: 'bond:redeem', counterparty: h.owned.gangId });
+  if (vig > 0) {
+    await h.ledger(client, { characterId: null, currency: 'cash', amount: vig, reason: 'bond:redeem', counterparty: h.owned.gangId });
+  }
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - payAmt;
   if (holderChar.id !== ch.id) {
-    await notify(client, holderChar.id, 'war_bond_paid', { gang: g.name, paid: payAmt, status: nextStatus });
+    await notify(client, holderChar.id, 'war_bond_paid', { gang: g.name, paid: net, gross: payAmt, vig, status: nextStatus });
   }
   return {
     ok: true,
     op: 'war_bond_repay',
     bondId: bond.id,
     paid: payAmt,
+    netPaid: net,
+    vig,
     repaid: nextRepaid,
     repayCap: Number(bond.repay_cap),
     bondRemaining: Math.max(0, Number(bond.repay_cap) - nextRepaid),
@@ -1399,31 +1628,46 @@ export async function serviceGangWarBonds(
     [gangId],
   )).rows;
   if (!bonds.length) return 0;
+  const holderIdsToLock = new Set<string>();
+  const resolvedHolderByBond = new Map<string, string>();
+  for (const b of bonds) {
+    const hRow = b.holder_character
+      ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [b.holder_character])).rows[0]
+      : (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [b.holder_account])).rows[0];
+    if (hRow?.id) {
+      const hid = String(hRow.id);
+      resolvedHolderByBond.set(String(b.id), hid);
+      if (!inMemoryActor || hid !== String(inMemoryActor.id)) {
+        holderIdsToLock.add(hid);
+      }
+    }
+  }
+  for (const hid of [...holderIdsToLock].sort()) {
+    await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [hid]);
+  }
   let availTreasury = Math.max(0, Math.floor(Number(g.treasury)));
   let totalDiverted = 0;
   for (const b of bonds) {
     if (availTreasury <= 0) break;
     const rem = Math.max(0, Math.floor(Number(b.repay_cap) - Number(b.repaid || 0)));
     if (rem <= 0) {
-      await client.query("UPDATE gang_war_bonds SET status='repaid' WHERE id=$1", [b.id]);
+      await client.query("UPDATE gang_war_bonds SET status='repaid', settled_at=now() WHERE id=$1", [b.id]);
       continue;
     }
     const share = Math.floor(grossInflow * Number(b.rev_share_bps || 0) / 10000);
     const coupon = Math.min(share, rem, availTreasury);
     if (coupon <= 0) continue;
-    const holderChar = b.holder_character
-      ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [b.holder_character])).rows[0]
-      : (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [b.holder_account])).rows[0];
-    if (!holderChar) {
+    const holderId = resolvedHolderByBond.get(String(b.id));
+    if (!holderId) {
       await client.query("UPDATE gang_war_bonds SET status='voided' WHERE id=$1", [b.id]);
       continue;
     }
-    const holderMember = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [holderChar.id])).rows[0];
+    const holderMember = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [holderId])).rows[0];
     if (holderMember?.gang_id === gangId) continue;
-    if (inMemoryActor && holderChar.id === inMemoryActor.id) {
+    if (inMemoryActor && holderId === String(inMemoryActor.id)) {
       inMemoryActor.cash = Number(inMemoryActor.cash) + coupon;
     } else {
-      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [holderChar.id, coupon]);
+      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [holderId, coupon]);
       if (!paid.rowCount) {
         await client.query("UPDATE gang_war_bonds SET status='voided' WHERE id=$1", [b.id]);
         continue;
@@ -1434,10 +1678,10 @@ export async function serviceGangWarBonds(
     const nextRepaid = Math.floor(Number(b.repaid || 0)) + coupon;
     const nextStatus = nextRepaid >= Number(b.repay_cap) ? 'repaid' : 'active';
     await client.query(
-      'UPDATE gang_war_bonds SET repaid=$2, status=$3, holder_character=$4 WHERE id=$1',
-      [b.id, nextRepaid, nextStatus, holderChar.id],
+      "UPDATE gang_war_bonds SET repaid=$2, status=$3, holder_character=$4, settled_at=CASE WHEN $3='repaid' THEN now() ELSE settled_at END WHERE id=$1",
+      [b.id, nextRepaid, nextStatus, holderId],
     );
-    await ledgerFn(client, { characterId: holderChar.id, currency: 'cash', amount: coupon, reason: 'bond:redeem', counterparty: gangId });
+    await ledgerFn(client, { characterId: holderId, currency: 'cash', amount: coupon, reason: 'bond:redeem', counterparty: gangId });
   }
   if (totalDiverted > 0) {
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, totalDiverted]);
