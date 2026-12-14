@@ -504,27 +504,31 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
     {
         _guardOpening(key, params);
 
-        // Snapshot for the surge, keyed per PoolId so multi-hop/cross-pool swaps never alias,
-        // and anchored across same-block transactions via `_blockPrePrice[id]`.
+        // Snapshot for the surge on SELLS only, keyed per PoolId so multi-hop/cross-pool swaps
+        // never alias, and anchored across same-block transactions via `_blockPrePrice[id]`.
+        // Buys must not anchor pre-price below the post-buy OMR price.
         if (surgeMaxBps > 0) {
-            PoolId id = key.toId();
-            bytes32 slot = keccak256(abi.encode(PRE_PRICE_SLOT, id));
-            uint256 existing;
-            assembly ("memory-safe") {
-                existing := tload(slot)
-            }
-            if (existing == 0) {
-                uint256 nowBlock = _blockNumber();
-                uint256 packed = _blockPrePrice[id];
-                uint160 prePrice;
-                if ((packed >> 160) == nowBlock && uint160(packed) != 0) {
-                    prePrice = uint160(packed);
-                } else {
-                    (prePrice,,,) = StateLibrary.getSlot0(poolManager, id);
-                    _blockPrePrice[id] = (nowBlock << 160) | uint256(prePrice);
-                }
+            bool zeroIsOmr = Currency.unwrap(key.currency0) == omr;
+            if (zeroIsOmr != (Currency.unwrap(key.currency1) == omr) && params.zeroForOne == zeroIsOmr) {
+                PoolId id = key.toId();
+                bytes32 slot = keccak256(abi.encode(PRE_PRICE_SLOT, id));
+                uint256 existing;
                 assembly ("memory-safe") {
-                    tstore(slot, prePrice)
+                    existing := tload(slot)
+                }
+                if (existing == 0) {
+                    uint256 nowBlock = _blockNumber();
+                    uint256 packed = _blockPrePrice[id];
+                    uint160 prePrice;
+                    if ((packed >> 160) == nowBlock && uint160(packed) != 0) {
+                        prePrice = uint160(packed);
+                    } else {
+                        (prePrice,,,) = StateLibrary.getSlot0(poolManager, id);
+                        _blockPrePrice[id] = (nowBlock << 160) | uint256(prePrice);
+                    }
+                    assembly ("memory-safe") {
+                        tstore(slot, prePrice)
+                    }
                 }
             }
         }
@@ -584,6 +588,9 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         PoolId id = key.toId();
         uint160 postSqrtPriceX96 = _writeTickAccumulator(id);
         emit ObservationRequested(id);
+        if (surgeMaxBps > 0 && postSqrtPriceX96 != 0) {
+            _advanceSurgeHighWatermark(key, params, id, postSqrtPriceX96);
+        }
 
         (Currency feeCurrency, uint256 total) = _fee(key, params, delta, postSqrtPriceX96);
         if (total == 0) return (IHooks.afterSwap.selector, 0);
@@ -652,7 +659,7 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         // rather than permanent. The permanent buy-side rate the four-slice resolution calls for is
         // deliberately NOT this (design §3): it is an economic surface with a fourth recipient, and it
         // should not arrive smuggled in behind a launch guard.
-        uint256 rate = isSell ? _sellRate(key.toId(), postSqrtPriceX96) : _openingBuyRate(key);
+        uint256 rate = isSell ? _sellRate(key.toId(), postSqrtPriceX96, zeroIsOmr) : _openingBuyRate(key);
         if (rate == 0) return (feeCurrency, 0);
 
         // The unspecified currency is the OUTPUT for an exact-input swap and the INPUT for an
@@ -670,13 +677,48 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         total = (base * rate) / 10000;
     }
 
+    /// @dev After a BUY raises OMR's price above an existing same-block/same-tx sell anchor,
+    ///      advance that anchor to the post-buy high-watermark so a subsequent dump back down pays
+    ///      surge tax from the peak. A small buy that leaves OMR below the existing anchor never
+    ///      lowers/resets the anchor, so wash buys cannot erase a dump anchor.
+    function _advanceSurgeHighWatermark(
+        PoolKey calldata key,
+        SwapParams calldata params,
+        PoolId id,
+        uint160 postSqrtPriceX96
+    ) private {
+        bool zeroIsOmr = Currency.unwrap(key.currency0) == omr;
+        if (zeroIsOmr == (Currency.unwrap(key.currency1) == omr)) return;
+        if (params.zeroForOne == zeroIsOmr) return; // sell: never raise/alter anchor here
+
+        uint256 nowBlock = _blockNumber();
+        uint256 packed = _blockPrePrice[id];
+        if ((packed >> 160) == nowBlock) {
+            uint160 blockPre = uint160(packed);
+            if (blockPre != 0 && (zeroIsOmr ? postSqrtPriceX96 > blockPre : postSqrtPriceX96 < blockPre)) {
+                _blockPrePrice[id] = (nowBlock << 160) | uint256(postSqrtPriceX96);
+            }
+        }
+        bytes32 slot = keccak256(abi.encode(PRE_PRICE_SLOT, id));
+        uint256 txPre;
+        assembly ("memory-safe") {
+            txPre := tload(slot)
+        }
+        if (txPre != 0 && (zeroIsOmr ? uint256(postSqrtPriceX96) > txPre : uint256(postSqrtPriceX96) < txPre)) {
+            assembly ("memory-safe") {
+                tstore(slot, postSqrtPriceX96)
+            }
+        }
+    }
+
     /// @dev The sell rate: the flat base, raised toward `surgeMaxBps` by the PRICE IMPACT this swap
-    ///      actually caused. Impact is measured, not modelled — the pre-swap `sqrtPriceX96` was
-    ///      stashed in transient storage by `beforeSwap`, and the post-swap price is read here — so
-    ///      there is no oracle, no liquidity math, and nothing for a manipulated feed to loosen.
-    ///      The result can only ever sit BETWEEN `sellTaxBps` and `surgeMaxBps`, both of which the
-    ///      Safe set under `MAX_SELL_TAX_BPS` — the anti-rug wall binds the surge by construction.
-    function _sellRate(PoolId id, uint160 postSqrtPriceX96) private view returns (uint256) {
+    ///      actually caused in the sell direction. Impact is measured, not modelled — the pre-swap
+    ///      `sqrtPriceX96` was stashed in transient storage by `beforeSwap`, and the post-swap price
+    ///      is read here — so there is no oracle, no liquidity math, and nothing for a manipulated
+    ///      feed to loosen. The result can only ever sit BETWEEN `sellTaxBps` and `surgeMaxBps`,
+    ///      both of which the Safe set under `MAX_SELL_TAX_BPS` — the anti-rug wall binds the surge
+    ///      by construction.
+    function _sellRate(PoolId id, uint160 postSqrtPriceX96, bool zeroIsOmr) private view returns (uint256) {
         uint256 base = sellTaxBps;
         uint256 ceil = surgeMaxBps;
         if (ceil <= base) return base; // surge off, or configured at/below base: flat
@@ -691,10 +733,9 @@ contract OmertaHook is IHooks, IInitializerHook, IOmrV4ObservationSource, Ownabl
         uint256 post = uint256(postSqrtPriceX96);
         if (post == 0) return base;
 
-        // |Δ sqrtPrice| / sqrtPrice, in bps. sqrtPrice moves ~half as much as price for small moves,
-        // which is fine: `surgeFullBps` is a Safe-set lever calibrated against THIS measure, and a
-        // consistent measure beats a converted one on a mint-adjacent path.
-        uint256 diff = post > pre ? post - pre : pre - post;
+        // Sell-direction Δ sqrtPrice / sqrtPrice, in bps. Selling OMR lowers sqrtPrice when
+        // currency0 == OMR (zeroIsOmr) and raises sqrtPrice when currency1 == OMR (!zeroIsOmr).
+        uint256 diff = zeroIsOmr ? (pre > post ? pre - post : 0) : (post > pre ? post - pre : 0);
         uint256 impactBps = (diff * 10000) / pre;
         if (impactBps >= surgeFullBps) return ceil;
         return base + ((ceil - base) * impactBps) / surgeFullBps;

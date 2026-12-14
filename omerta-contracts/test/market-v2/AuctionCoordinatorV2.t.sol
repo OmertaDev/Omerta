@@ -336,4 +336,35 @@ contract AuctionCoordinatorV2Test is Test, DeployPermit2 {
         assertEq(token.balanceOf(address(coordinator)),0);
         assertEq(token.balanceOf(owner),beforeOwner+LP_RESERVE);
     }
+    function testBindingZeroOrOneWeiRequiredRaiseIsRejected() public {
+        AuctionParameters memory p0 = AuctionParameters(address(0),treasury,address(coordinator),
+            110,120,120,2,address(0),(Q96/4_000_000)/2*2,0,abi.encodePacked(uint24(1_000_000),uint40(10)));
+        OmertaGuardedAuction zeroFloor = new OmertaGuardedAuction(address(token),SALE,p0,
+            IOmertaGenesisClaimGate(address(coordinator)),nft);
+        vm.expectRevert(OmertaAuctionCoordinatorV2.BadConfiguration.selector);
+        coordinator.bind(ISingleGenesisAuction(address(zeroFloor)));
+
+        AuctionParameters memory p1 = AuctionParameters(address(0),treasury,address(coordinator),
+            110,120,120,2,address(0),(Q96/4_000_000)/2*2,1,abi.encodePacked(uint24(1_000_000),uint40(10)));
+        OmertaGuardedAuction oneWeiFloor = new OmertaGuardedAuction(address(token),SALE,p1,
+            IOmertaGenesisClaimGate(address(coordinator)),nft);
+        vm.expectRevert(OmertaAuctionCoordinatorV2.BadConfiguration.selector);
+        coordinator.bind(ISingleGenesisAuction(address(oneWeiFloor)));
+    }
+    function testSafeRecoversTokenReserveAfterUnactivatedAuctionEnds() public {
+        AuctionParameters memory p = AuctionParameters(address(0),treasury,address(coordinator),
+            110,120,120,2,address(0),(Q96/4_000_000)/2*2,10 ether,abi.encodePacked(uint24(1_000_000),uint40(10)));
+        OmertaGuardedAuction unactivated = new OmertaGuardedAuction(address(token),SALE,p,
+            IOmertaGenesisClaimGate(address(coordinator)),nft);
+        // Never call unactivated.onTokensReceived()
+        coordinator.bind(ISingleGenesisAuction(address(unactivated)));
+        token.transfer(address(coordinator),LP_RESERVE);
+        vm.roll(120);
+        assertFalse(unactivated.tokensReceived());
+        uint256 beforeOwner = token.balanceOf(owner);
+        vm.prank(owner);
+        coordinator.recoverTokenDust();
+        assertEq(token.balanceOf(address(coordinator)),0);
+        assertEq(token.balanceOf(owner),beforeOwner+LP_RESERVE);
+    }
 }
