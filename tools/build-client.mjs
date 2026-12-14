@@ -109,10 +109,76 @@ export async function buildClientAssets({ write = true } = {}) {
     }
   }
 
+  // Emit combined content-hashed bundles for single-shot immutable console delivery (#18).
+  const bundleSpecs = {
+    coreJs: {
+      name: 'omerta-core',
+      ext: '.js',
+      loader: 'js',
+      files: [
+        'eth-staking.js', 'player-experience.js',
+        'ux-feedback.js', 'ux-progression.js', 'ux-social.js', 'ux-navigation.js',
+        'ux-workspace.js', 'ux-world.js', 'ux-feel.js', 'ux-session.js', 'ux-tools.js',
+        'ux-identity.js', 'ux-story.js', 'ux-quests.js', 'ux-clues.js', 'ux-task-puzzles.js',
+        'ux-crime-minigame.js', 'ux-flavor.js', 'ux-community.js', 'ux-investigation.js',
+        'ux-coordination.js', 'noir-shell.js', 'retro-console.js',
+        'strategy-command.js', 'strategy-atmosphere.js',
+      ],
+    },
+    corePreCss: {
+      name: 'omerta-core-pre',
+      ext: '.css',
+      loader: 'css',
+      files: [
+        'omerta-ui.css', 'world-fieldwork.css',
+        'ux-feedback.css', 'ux-progression.css', 'ux-social.css', 'ux-navigation.css',
+        'ux-world.css', 'ux-feel.css', 'ux-tools.css', 'ux-identity.css', 'ux-story.css',
+        'ux-quests.css', 'ux-clues.css', 'ux-task-puzzles.css', 'ux-crime-minigame.css',
+        'ux-community.css', 'ux-investigation.css', 'ux-coordination.css', 'noir-ui.css',
+      ],
+    },
+    corePostCss: {
+      name: 'omerta-core-post',
+      ext: '.css',
+      loader: 'css',
+      files: ['strategy-command.css', 'strategy-atmosphere.css', 'retro-console.css'],
+    },
+  };
+  const bundles = {};
+  for (const [key, spec] of Object.entries(bundleSpecs)) {
+    const parts = [];
+    for (const rel of spec.files) {
+      const src = await readFile(path.join(publicDir, rel), 'utf8');
+      parts.push(spec.loader === 'js' ? `/* ${rel} */\n${src};\n` : `/* ${rel} */\n${src}\n`);
+    }
+    const combined = parts.join('\n');
+    const result = await transform(combined, {
+      loader: spec.loader,
+      minify: true,
+      target: spec.loader === 'js' ? 'es2020' : ['chrome90', 'firefox90', 'safari15'],
+      sourcefile: `${spec.name}${spec.ext}`,
+    });
+    const outCode = result.code;
+    const hash = crypto.createHash('sha256').update(outCode).digest('hex').slice(0, 12);
+    const outFile = `${spec.name}.${hash}${spec.ext}`;
+    bundles[key] = {
+      file: `dist/${outFile}`,
+      url: `/dist/${outFile}`,
+      sha256: hash,
+      rawBytes: Buffer.byteLength(combined, 'utf8'),
+      minBytes: Buffer.byteLength(outCode, 'utf8'),
+      files: spec.files,
+    };
+    if (write) {
+      writtenFiles.add(outFile);
+      await writeFile(path.join(distDir, outFile), outCode, 'utf8');
+    }
+  }
+
   if (write) {
     await writeFile(
       path.join(distDir, 'manifest.json'),
-      JSON.stringify({ generatedAt: new Date().toISOString(), assets: manifest }, null, 2) + '\n',
+      JSON.stringify({ generatedAt: new Date().toISOString(), assets: manifest, bundles }, null, 2) + '\n',
       'utf8',
     );
     const existing = await readdir(distDir);
@@ -125,7 +191,7 @@ export async function buildClientAssets({ write = true } = {}) {
 
   const savedBytes = rawBytes - minBytes;
   const savedPct = rawBytes > 0 ? Math.round((savedBytes / rawBytes) * 1000) / 10 : 0;
-  return { count: CLIENT_ASSETS.length, rawBytes, minBytes, savedBytes, savedPct, manifest };
+  return { count: CLIENT_ASSETS.length, rawBytes, minBytes, savedBytes, savedPct, manifest, bundles };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

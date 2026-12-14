@@ -129,18 +129,16 @@
       } catch { /* Hardware audio is optional. */ }
     }
     const groups = {
-      start: 'Core Pillars', streets: 'Core Pillars', garage: 'Core Pillars', kitchen: 'Core Pillars',
-      den: 'Core Pillars', pvp: 'Core Pillars', family: 'Core Pillars', crew: 'Core Pillars',
-      map: 'Core Pillars', profile: 'Core Pillars',
-      life: 'Streets & Law', law: 'Streets & Law', pen: 'Streets & Law', wire: 'Streets & Law',
-      city: 'City & Casework', world: 'City & Casework', deeds: 'City & Casework', discover: 'City & Casework',
-      desk: 'City & Casework', fieldwork: 'City & Casework', scores: 'City & Casework',
-      empire: 'Enterprise', business: 'Enterprise', market: 'Enterprise', port: 'Enterprise',
-      loans: 'Enterprise', portfolio: 'Enterprise', estate: 'Enterprise', store: 'Enterprise',
-      speakeasy: 'Venues', boxing: 'Venues', races: 'Venues', stable: 'Venues',
-      deck: 'Tools',
+      start: 'Start & Streets', streets: 'Start & Streets', garage: 'Start & Streets', life: 'Start & Streets', profile: 'Start & Streets',
+      pvp: 'Crime & Combat', scores: 'Crime & Combat', pen: 'Crime & Combat', law: 'Crime & Combat', wire: 'Crime & Combat',
+      kitchen: 'Empire & Trade', empire: 'Empire & Trade', business: 'Empire & Trade', market: 'Empire & Trade',
+      port: 'Empire & Trade', loans: 'Empire & Trade', portfolio: 'Empire & Trade', store: 'Empire & Trade',
+      family: 'Social & Factions', crew: 'Social & Factions', discover: 'Social & Factions', deeds: 'Social & Factions',
+      den: 'Vice & Sport', speakeasy: 'Vice & Sport', boxing: 'Vice & Sport', races: 'Vice & Sport', stable: 'Vice & Sport',
+      map: 'City & System', city: 'City & System', world: 'City & System', desk: 'City & System',
+      fieldwork: 'City & System', estate: 'City & System', deck: 'City & System', guide: 'City & System',
     };
-    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0, activeTierFilter = 'all';
+    let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, prefsOpenBtn = null, prefsDialog = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, dirOutsideWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0, activeTierFilter = 'all';
     function applyDirectoryFilter() {
       for (const [id, button] of buttons) {
         const bucket = SCREEN_TIER_BUCKET[id] || 'city';
@@ -305,6 +303,20 @@
         insertBeforeLogout(picker);
         themePicker = picker;
       }
+      if (!prefsOpenBtn && typeof document.createElement === 'function') {
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        pBtn.id = 'retro-prefs-open';
+        pBtn.className = 'act';
+        pBtn.textContent = 'Preferences (Appearance, Audio, Nav)';
+        pBtn.addEventListener('click', () => {
+          const menuDetails = document.getElementById('game-menu');
+          if (menuDetails) menuDetails.open = false;
+          openPrefsDialog();
+        });
+        insertBeforeLogout(pBtn);
+        prefsOpenBtn = pBtn;
+      }
       if (!keysOpenBtn && typeof document.createElement === 'function') {
         const keysBtn = document.createElement('button');
         keysBtn.type = 'button';
@@ -335,6 +347,118 @@
       });
       insertBeforeLogout(btn);
       classicToggle = btn;
+    }
+
+    function openPrefsDialog() {
+      if (typeof document.createElement !== 'function' || !document.body) return;
+      if (prefsDialog) {
+        try { prefsDialog.close?.(); } catch { /* noop */ }
+        prefsDialog.remove();
+      }
+      const dlg = document.createElement('dialog');
+      dlg.id = 'omerta-prefs-dialog';
+      dlg.className = 'omerta-prefs-dialog';
+      dlg.setAttribute('aria-labelledby', 'omerta-prefs-title');
+      const activeTheme = root.dataset.retroTheme || 'xbox';
+      const activeSfx = retroSfxEnabled();
+      const activeVol = Math.round(retroVolumeScale() * 100);
+      const activeLang = safeGet('omerta_lang') || 'en';
+      dlg.innerHTML = `<div class="omerta-prefs-panel">
+        <div class="retro-rack-bar"><span class="retro-rack-led" data-tone="live"></span><span class="retro-rack-ch">SYS-01 // CONSOLE PREFERENCES</span><span class="retro-rack-grooves"></span><button type="button" class="retro-shade-btn" id="prefs-close-x" aria-label="Close preferences">×</button></div>
+        <h2 id="omerta-prefs-title">Preferences</h2>
+        <div class="omerta-prefs-tabs" role="tablist" aria-label="Preference categories">
+          <button type="button" role="tab" aria-selected="true" class="act prime" data-pref-tab="appearance">Appearance</button>
+          <button type="button" role="tab" aria-selected="false" class="act" data-pref-tab="audio">Audio &amp; Haptics</button>
+          <button type="button" role="tab" aria-selected="false" class="act" data-pref-tab="nav">Navigation</button>
+          <button type="button" role="tab" aria-selected="false" class="act" data-pref-tab="lang">Language</button>
+        </div>
+        <div class="omerta-prefs-pane" data-pref-pane="appearance">
+          <p class="d">Choose your console finish or switch to Classic Noir.</p>
+          <div class="omerta-prefs-row">${THEMES.map(([id, label]) => `<button type="button" class="act ${id === activeTheme ? 'prime' : ''}" data-pref-theme="${id}">${label}</button>`).join('')}</div>
+          <div class="omerta-prefs-row" style="margin-top:10px"><button type="button" class="act" id="prefs-switch-classic">Switch to Classic Noir</button></div>
+        </div>
+        <div class="omerta-prefs-pane" data-pref-pane="audio" hidden>
+          <p class="d">Control unified game sound effects and master volume.</p>
+          <div class="omerta-prefs-row">
+            <button type="button" class="act ${activeSfx ? 'prime' : ''}" id="prefs-sfx-toggle">${activeSfx ? 'Sound Effects: ON' : 'Sound Effects: OFF'}</button>
+            <label style="display:flex;align-items:center;gap:8px">Volume <input id="prefs-vol" type="range" min="0" max="150" value="${activeVol}"> <span id="prefs-vol-val">${activeVol}%</span></label>
+          </div>
+        </div>
+        <div class="omerta-prefs-pane" data-pref-pane="nav" hidden>
+          <p class="d">Manage your pinned Quick Deck slots and view keyboard shortcuts.</p>
+          <div class="omerta-prefs-row">
+            <button type="button" class="act" id="prefs-reset-pins">Reset Quick Deck Pins</button>
+            <button type="button" class="act" id="prefs-open-keys">Keyboard Shortcuts (?)</button>
+          </div>
+        </div>
+        <div class="omerta-prefs-pane" data-pref-pane="lang" hidden>
+          <p class="d">Select interface display language.</p>
+          <select id="prefs-lang-sel" aria-label="Display language">
+            <option value="en"${activeLang === 'en' ? ' selected' : ''}>English</option>
+            <option value="es"${activeLang === 'es' ? ' selected' : ''}>Español</option>
+            <option value="pt"${activeLang === 'pt' ? ' selected' : ''}>Português</option>
+            <option value="it"${activeLang === 'it' ? ' selected' : ''}>Italiano</option>
+            <option value="fr"${activeLang === 'fr' ? ' selected' : ''}>Français</option>
+          </select>
+        </div>
+      </div>`;
+      document.body.append(dlg);
+      prefsDialog = dlg;
+      const close = () => { try { dlg.close?.(); } catch { /* noop */ } dlg.remove(); prefsDialog = null; };
+      dlg.querySelector('#prefs-close-x')?.addEventListener('click', close);
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+      dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+      const tabsEls = [...dlg.querySelectorAll('[data-pref-tab]')];
+      const panes = [...dlg.querySelectorAll('[data-pref-pane]')];
+      for (const tb of tabsEls) {
+        tb.addEventListener('click', () => {
+          const id = tb.dataset.prefTab;
+          for (const t of tabsEls) {
+            const on = t.dataset.prefTab === id;
+            t.setAttribute('aria-selected', String(on));
+            t.classList.toggle('prime', on);
+          }
+          for (const p of panes) p.hidden = p.dataset.prefPane !== id;
+        });
+      }
+      for (const th of dlg.querySelectorAll('[data-pref-theme]')) {
+        th.addEventListener('click', () => {
+          const picked = applyTheme(th.dataset.prefTheme);
+          for (const b of dlg.querySelectorAll('[data-pref-theme]')) b.classList.toggle('prime', b.dataset.prefTheme === picked);
+          retroSfx('click');
+        });
+      }
+      dlg.querySelector('#prefs-switch-classic')?.addEventListener('click', () => { close(); classicToggle?.click(); });
+      dlg.querySelector('#prefs-sfx-toggle')?.addEventListener('click', (e) => {
+        const next = window.OmertaAudio?.toggle ? window.OmertaAudio.toggle() : !retroSfxEnabled();
+        if (!window.OmertaAudio?.toggle) safeSet('omerta_sfx', next ? 'on' : 'off');
+        e.currentTarget.textContent = next ? 'Sound Effects: ON' : 'Sound Effects: OFF';
+        e.currentTarget.classList.toggle('prime', Boolean(next));
+      });
+      dlg.querySelector('#prefs-vol')?.addEventListener('input', (e) => {
+        const v = Number(e.currentTarget.value);
+        const lbl = dlg.querySelector('#prefs-vol-val');
+        if (lbl) lbl.textContent = v + '%';
+        try {
+          const cur = JSON.parse(safeGet('omerta_feedback') || '{}');
+          cur.volume = v;
+          safeSet('omerta_feedback', JSON.stringify(cur));
+        } catch { /* noop */ }
+      });
+      dlg.querySelector('#prefs-reset-pins')?.addEventListener('click', () => {
+        safeSet(STORAGE_PINS, JSON.stringify(DEFAULT_PINS));
+        const st = getState() || {};
+        if (st.me && st.tabs) syncCommandDock(st.me, st.tabs, st.currentTab);
+        retroSfx('chime');
+      });
+      dlg.querySelector('#prefs-open-keys')?.addEventListener('click', () => { close(); toggleKeysDialog(true); });
+      dlg.querySelector('#prefs-lang-sel')?.addEventListener('change', (e) => {
+        const next = e.currentTarget.value;
+        safeSet('omerta_lang', next);
+        const nativeLang = document.querySelector('#ux-lang-select, [data-lang-select]');
+        if (nativeLang) { nativeLang.value = next; nativeLang.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      if (typeof dlg.showModal === 'function') dlg.showModal();
     }
     function atlas(tab, districts) {
       if (!tab || !districts.length || tab.querySelector('.retro-atlas')) return;
@@ -1440,97 +1564,139 @@
     }
 
     function buildCommandDockContents(container, me, tabs, currentTab, compact) {
-      container.textContent = '';
       const pins = loadPins(tabs);
-      const pinGroup = document.createElement('div');
-      pinGroup.className = 'retro-quick-pins';
-      pinGroup.setAttribute('role', 'group');
-      pinGroup.setAttribute('aria-label', 'Pinned quick deck');
-      pins.forEach((tabId, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'retro-pin-btn';
-        btn.dataset.retroPinSlot = String(idx + 1);
-        btn.dataset.retroPinTab = tabId;
-        btn.setAttribute('aria-pressed', String(tabId === currentTab));
-        if (tabId === currentTab) btn.classList.add('is-active');
-        if (!compact) {
-          const kbd = document.createElement('kbd');
-          kbd.className = 'retro-kbd';
-          kbd.textContent = String(idx + 1);
-          btn.append(kbd);
+      const pinSig = pins.join(',') + '|' + (currentTab && tabs[currentTab] ? currentTab : '') + '|' + (compact ? '1' : '0');
+      const existingPinGroup = typeof container.querySelector === 'function' ? container.querySelector(':scope > .retro-quick-pins') : null;
+      const pinMatches = existingPinGroup && existingPinGroup.dataset?.pinSig === pinSig;
+      if (!pinMatches) {
+        const pinGroup = document.createElement('div');
+        pinGroup.className = 'retro-quick-pins';
+        pinGroup.dataset.pinSig = pinSig;
+        pinGroup.setAttribute('role', 'group');
+        pinGroup.setAttribute('aria-label', 'Pinned quick deck');
+        pins.forEach((tabId, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'retro-pin-btn';
+          btn.dataset.retroPinSlot = String(idx + 1);
+          btn.dataset.retroPinTab = tabId;
+          btn.setAttribute('aria-pressed', String(tabId === currentTab));
+          if (tabId === currentTab) btn.classList.add('is-active');
+          if (!compact) {
+            const kbd = document.createElement('kbd');
+            kbd.className = 'retro-kbd';
+            kbd.textContent = String(idx + 1);
+            btn.append(kbd);
+          }
+          const lbl = document.createElement('span');
+          lbl.textContent = tabs[tabId] || tabId;
+          btn.append(lbl);
+          btn.addEventListener('click', () => openScreen(tabId));
+          pinGroup.append(btn);
+        });
+        if (currentTab && tabs[currentTab]) {
+          const isPinned = pins.includes(currentTab);
+          const star = document.createElement('button');
+          star.type = 'button';
+          star.className = 'retro-pin-toggle';
+          star.dataset.retroPinCurrent = currentTab;
+          star.setAttribute('aria-pressed', String(isPinned));
+          star.title = isPinned ? 'Unpin current screen from Quick Deck' : 'Pin current screen to Quick Deck (slot 1)';
+          star.setAttribute('aria-label', star.title);
+          star.textContent = isPinned ? '★' : '☆';
+          star.addEventListener('click', () => togglePin(currentTab, tabs));
+          pinGroup.append(star);
         }
-        const lbl = document.createElement('span');
-        lbl.textContent = tabs[tabId] || tabId;
-        btn.append(lbl);
-        btn.addEventListener('click', () => openScreen(tabId));
-        pinGroup.append(btn);
-      });
-      if (currentTab && tabs[currentTab]) {
-        const isPinned = pins.includes(currentTab);
-        const star = document.createElement('button');
-        star.type = 'button';
-        star.className = 'retro-pin-toggle';
-        star.dataset.retroPinCurrent = currentTab;
-        star.setAttribute('aria-pressed', String(isPinned));
-        star.title = isPinned ? 'Unpin current screen from Quick Deck' : 'Pin current screen to Quick Deck (slot 1)';
-        star.setAttribute('aria-label', star.title);
-        star.textContent = isPinned ? '★' : '☆';
-        star.addEventListener('click', () => togglePin(currentTab, tabs));
-        pinGroup.append(star);
+        if (existingPinGroup && typeof existingPinGroup.replaceWith === 'function') existingPinGroup.replaceWith(pinGroup);
+        else { container.textContent = ''; container.append(pinGroup); }
+      } else {
+        for (const btn of existingPinGroup.querySelectorAll?.('[data-retro-pin-tab]') || []) {
+          const active = btn.dataset.retroPinTab === currentTab;
+          btn.setAttribute('aria-pressed', String(active));
+          btn.classList?.toggle?.('is-active', active);
+        }
       }
-      container.append(pinGroup);
 
       const ready = collectReadinessSignals(me, tabs).slice(0, compact ? 4 : 2);
+      const readyTabsSig = ready.map((item) => item.tab).join(',');
+      const existingLcd = typeof container.querySelector === 'function' ? container.querySelector(':scope > .retro-ready-lcd') : null;
       if (ready.length) {
-        const lcd = document.createElement('div');
-        lcd.className = 'retro-ready-lcd';
-        lcd.setAttribute('role', 'group');
-        lcd.setAttribute('aria-label', 'Live readiness clocks');
-        for (const item of ready) {
-          const pill = document.createElement('button');
-          pill.type = 'button';
-          pill.className = 'retro-ready-pill';
-          pill.dataset.state = item.state;
-          pill.dataset.retroReadyTab = item.tab;
-          const dot = document.createElement('span');
-          dot.className = 'retro-led-dot';
-          dot.setAttribute('aria-hidden', 'true');
-          const name = document.createElement('span');
-          name.className = 'retro-ready-name';
-          name.textContent = item.label;
-          const val = document.createElement('span');
-          val.className = 'retro-ready-val';
-          val.textContent = item.value;
-          pill.append(dot, name, val);
-          pill.addEventListener('click', () => openScreen(item.tab));
-          lcd.append(pill);
+        if (existingLcd && existingLcd.dataset?.readyTabsSig === readyTabsSig) {
+          const pills = existingLcd.querySelectorAll?.('[data-retro-ready-tab]') || [];
+          ready.forEach((item, idx) => {
+            const pill = pills[idx];
+            if (!pill) return;
+            pill.dataset.state = item.state;
+            const nameEl = pill.querySelector?.('.retro-ready-name');
+            if (nameEl && nameEl.textContent !== item.label) nameEl.textContent = item.label;
+            const valEl = pill.querySelector?.('.retro-ready-val');
+            if (valEl && valEl.textContent !== item.value) valEl.textContent = item.value;
+          });
+        } else {
+          const lcd = document.createElement('div');
+          lcd.className = 'retro-ready-lcd';
+          lcd.dataset.readyTabsSig = readyTabsSig;
+          lcd.setAttribute('role', 'group');
+          lcd.setAttribute('aria-label', 'Live readiness clocks');
+          for (const item of ready) {
+            const pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'retro-ready-pill';
+            pill.dataset.state = item.state;
+            pill.dataset.retroReadyTab = item.tab;
+            const dot = document.createElement('span');
+            dot.className = 'retro-led-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            const name = document.createElement('span');
+            name.className = 'retro-ready-name';
+            name.textContent = item.label;
+            const val = document.createElement('span');
+            val.className = 'retro-ready-val';
+            val.textContent = item.value;
+            pill.append(dot, name, val);
+            pill.addEventListener('click', () => openScreen(item.tab));
+            lcd.append(pill);
+          }
+          if (existingLcd && typeof existingLcd.replaceWith === 'function') existingLcd.replaceWith(lcd);
+          else {
+            const tierEl = typeof container.querySelector === 'function' ? container.querySelector(':scope > .retro-dir-tier-pills') : null;
+            if (tierEl && typeof tierEl.before === 'function') tierEl.before(lcd);
+            else container.append(lcd);
+          }
         }
-        container.append(lcd);
+      } else if (existingLcd) {
+        existingLcd.remove();
       }
       if (compact) {
-        const tierBar = document.createElement('div');
-        tierBar.className = 'retro-dir-tier-pills';
-        tierBar.setAttribute('role', 'group');
-        tierBar.setAttribute('aria-label', 'Filter directory tiers');
-        for (const [tierId, tierLabel] of TIER_FILTERS) {
-          const pill = document.createElement('button');
-          pill.type = 'button';
-          pill.className = 'retro-tier-pill';
-          pill.dataset.retroTierFilter = tierId;
-          pill.setAttribute('aria-pressed', String(activeTierFilter === tierId));
-          pill.textContent = tierLabel;
-          pill.addEventListener('click', () => {
-            activeTierFilter = tierId;
-            for (const p of tierBar.querySelectorAll?.('[data-retro-tier-filter]') || []) {
-              p.setAttribute('aria-pressed', String(p.dataset.retroTierFilter === activeTierFilter));
-            }
-            applyDirectoryFilter();
-            retroSfx('click');
-          });
-          tierBar.append(pill);
+        const existingTierBar = typeof container.querySelector === 'function' ? container.querySelector(':scope > .retro-dir-tier-pills') : null;
+        if (existingTierBar) {
+          for (const p of existingTierBar.querySelectorAll?.('[data-retro-tier-filter]') || []) {
+            p.setAttribute('aria-pressed', String(p.dataset.retroTierFilter === activeTierFilter));
+          }
+        } else {
+          const tierBar = document.createElement('div');
+          tierBar.className = 'retro-dir-tier-pills';
+          tierBar.setAttribute('role', 'group');
+          tierBar.setAttribute('aria-label', 'Filter directory tiers');
+          for (const [tierId, tierLabel] of TIER_FILTERS) {
+            const pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'retro-tier-pill';
+            pill.dataset.retroTierFilter = tierId;
+            pill.setAttribute('aria-pressed', String(activeTierFilter === tierId));
+            pill.textContent = tierLabel;
+            pill.addEventListener('click', () => {
+              activeTierFilter = tierId;
+              for (const p of tierBar.querySelectorAll?.('[data-retro-tier-filter]') || []) {
+                p.setAttribute('aria-pressed', String(p.dataset.retroTierFilter === activeTierFilter));
+              }
+              applyDirectoryFilter();
+              retroSfx('click');
+            });
+            tierBar.append(pill);
+          }
+          container.append(tierBar);
         }
-        container.append(tierBar);
       }
     }
 
@@ -1907,9 +2073,22 @@
         });
         directory.append(summary, nav);
         top.prepend(directory);
+        // Keep #leftcol (#character-sheet: The Sheet, Check-in, Heal, Last Word) accessible in Retro mode
+        // while #city-directory itself is hidden to eliminate duplicate navigation.
+        const sidebar = document.getElementById('city-sidebar');
+        const leftcol = document.getElementById('leftcol');
+        if (sidebar && leftcol && leftcol.parentElement !== sidebar) sidebar.append(leftcol);
+        if (!dirOutsideWired && typeof document.addEventListener === 'function') {
+          dirOutsideWired = true;
+          document.addEventListener('pointerdown', (event) => {
+            if (directory?.open && typeof directory.contains === 'function' && !directory.contains(event.target)) {
+              directory.open = false;
+            }
+          });
+        }
       }
       directory.hidden = false;
-      const WORKSPACE_ORDER = ['Core Pillars', 'Streets & Law', 'City & Casework', 'Enterprise', 'Venues', 'Tools', 'Other'];
+      const WORKSPACE_ORDER = ['Start & Streets', 'Crime & Combat', 'Empire & Trade', 'Social & Factions', 'Vice & Sport', 'City & System', 'Other'];
       const WORKSPACE_BRIDGES = {
         casework: { label: 'Casework Workspace', tabs: ['desk', 'fieldwork', 'world', 'deeds'] },
         enterprise: { label: 'Empire Workspace', tabs: ['empire', 'business', 'kitchen', 'market', 'loans', 'portfolio'] },

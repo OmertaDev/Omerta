@@ -119,7 +119,7 @@ const signup = async (name) => {
 
   // Verify SW routes unversioned on-chain/consigliere scripts through network-first
   const swSrc = fs.readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /omerta-shell-v14/, 'SW cache bumped to v14');
+  assert.match(swSrc, /omerta-shell-v(1[4-9]|[2-9]\d)/, 'SW cache bumped to v14+');
   assert.ok(swSrc.includes('/\\.(?:js|css)$/i.test(url.pathname)'), 'SW routes all same-origin .js/.css network-first');
 
   const adminHtml = fs.readFileSync('public/admin.html', 'utf8');
