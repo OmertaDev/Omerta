@@ -8517,7 +8517,8 @@
             catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
           } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
         };
-        claim.querySelector('#claim-go').onclick = async () => {
+        const cg = claim.querySelector('#claim-go');
+        if (cg) cg.onclick = async () => {
           const r = await api('POST', '/v1/auth/upgrade',
             { provider: claim.querySelector('#claim-provider').value, token: claim.querySelector('#claim-token').value.trim() });
           if (r.code < 400) {
