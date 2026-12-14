@@ -365,6 +365,37 @@ export async function buildServer() {
   const clientPublicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
   const clientShell = prepareClientShell(clientHtml, (asset: DomainValue) => {
     try { return readFileSync(join(clientPublicDir, asset.slice(1))); } catch { return null; } // optional interface assets may be absent
+  }, { bundle: true });
+  const distGzCache = new Map<string, { raw: Buffer; gz: Buffer; etag: string; contentType: string }>();
+  app.get('/dist/:file', async (req: DomainValue, reply: DomainValue) => {
+    const file = String(req.params?.file || '');
+    if (!/^[a-z0-9][a-z0-9._-]*\.(?:js|css)$/i.test(file) || file.includes('..')) {
+      return reply.code(404).send({ error: 'asset_unavailable' });
+    }
+    let entry = distGzCache.get(file);
+    if (!entry) {
+      const virtual = clientShell.virtualBundles?.get(file);
+      let raw: Buffer | null = null;
+      let contentType = file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8';
+      if (virtual) {
+        raw = Buffer.from(virtual.content, 'utf8');
+        contentType = virtual.contentType;
+      } else {
+        try { raw = readFileSync(join(clientPublicDir, 'dist', file)); } catch { raw = null; }
+      }
+      if (!raw) return reply.code(404).send({ error: 'asset_unavailable' });
+      const gz = zlib.gzipSync(raw, { level: 9 });
+      const etag = '"' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) + '"';
+      entry = { raw, gz, etag, contentType };
+      if (distGzCache.size < 128) distGzCache.set(file, entry);
+    }
+    reply.type(entry.contentType)
+      .header('Cache-Control', 'public, max-age=31536000, immutable')
+      .header('etag', entry.etag)
+      .header('Vary', 'Accept-Encoding');
+    if (req.headers['if-none-match'] === entry.etag) return reply.code(304).send();
+    return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+      ? reply.header('content-encoding', 'gzip').send(entry.gz) : reply.send(entry.raw);
   });
   const gamePage = servePage(clientShell.html, privateHeaders, '/');
   const serveClientAsset = (source: DomainValue, revision: DomainValue, contentType = 'application/javascript; charset=utf-8') => {
@@ -414,6 +445,9 @@ export async function buildServer() {
   let wikiHtml = '<!doctype html><title>OMERTA codex</title><p>Codex file missing (public/wiki.html).</p>';
   try { wikiHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'wiki.html'), 'utf8'); } catch { /* headless */ }
   app.get('/wiki', servePage(wikiHtml, {}, '/wiki'));
+  let wikiProtocolHtml = '<!doctype html><title>OMERTA protocol specification</title><p>Protocol specification missing (public/wiki-protocol.html).</p>';
+  try { wikiProtocolHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'wiki-protocol.html'), 'utf8'); } catch { /* headless */ }
+  app.get('/wiki/protocol', servePage(wikiProtocolHtml, {}, '/wiki/protocol'));
   let arenaHtml = '<!doctype html><title>OMERTA arena</title><p>Arena file missing (public/arena.html).</p>';
   try { arenaHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'arena.html'), 'utf8'); } catch { /* headless */ }
   app.get('/arena', servePage(arenaHtml, {}, '/arena'));
@@ -450,7 +484,10 @@ export async function buildServer() {
     let gzPromise: Promise<Buffer> | null = null;
     return async (req: DomainValue, reply: DomainValue) => {
       if (!raw || !etag) return reply.code(404).send({ error: 'asset_unavailable' });
-      reply.type(contentType).header('Cache-Control', cacheControl).header('etag', etag).header('Vary', 'Accept-Encoding');
+      const effCache = (req.query?.client || (req.query?.v && /^[a-f0-9]{10,}$/i.test(String(req.query.v))))
+        ? 'public, max-age=31536000, immutable'
+        : cacheControl;
+      reply.type(contentType).header('Cache-Control', effCache).header('etag', etag).header('Vary', 'Accept-Encoding');
       if (req.headers['if-none-match'] === etag) return reply.code(304).send();
       if (raw.length >= GZIP_MIN && COMPRESSIBLE.test(contentType) && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
         gzPromise ||= gzipAsync(raw, { level: 9 });
@@ -508,9 +545,16 @@ export async function buildServer() {
   app.get('/genesis-deploy', genesisdeployPage);
   app.get('/genesis-deploy.html', genesisdeployPage);
   const reviewedModule = (name: DomainValue) => {
-    const code = readFileSync(pub(name), 'utf8');
-    return async (req: DomainValue, reply: DomainValue) => reply.type('application/javascript; charset=utf-8')
-      .header('cache-control', 'no-store').send(code);
+    const raw = Buffer.from(readFileSync(pub(name), 'utf8'), 'utf8');
+    const gz = zlib.gzipSync(raw, { level: 9 });
+    const etag = '"' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) + '"';
+    return async (req: DomainValue, reply: DomainValue) => {
+      const effCache = req.query?.client ? 'public, max-age=31536000, immutable' : 'no-store';
+      reply.type('application/javascript; charset=utf-8').header('cache-control', effCache).header('etag', etag).header('Vary', 'Accept-Encoding');
+      if (req.headers['if-none-match'] === etag) return reply.code(304).send();
+      return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+        ? reply.header('content-encoding', 'gzip').send(gz) : reply.send(raw);
+    };
   };
   app.get('/genesis-deploy-client.js', reviewedModule('genesis-deploy-client.js'));
   app.get('/inventory-bond-client.js', reviewedModule('inventory-bond-client.js'));
@@ -1169,7 +1213,7 @@ export async function buildServer() {
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
     if (!Invites.inviteModeEnabled() || !['GET', 'HEAD'].includes(req.method)) return;
     const path = req.routeOptions?.url || req.url.split('?')[0];
-    const isView = ['/wiki', '/arena', '/blotter'].includes(path) || /^\/(?:u|beef|rivalry|card|deed)\//.test(path);
+    const isView = ['/wiki', '/wiki/protocol', '/arena', '/blotter'].includes(path) || /^\/(?:u|beef|rivalry|card|deed)\//.test(path);
     const route = routeRegistry.find((r: DomainValue) => r.method === 'GET' && r.url === path);
     const isBoard = path.startsWith('/v1/') && route && !route.hasAuth && !publicLaunchReads.has(path)
       && !/^\/v1\/(?:auth|access|art|avatar|identity|digest|rwa|deeds\/plate)\//.test(path);

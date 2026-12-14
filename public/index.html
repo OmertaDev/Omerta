@@ -1275,6 +1275,19 @@
   .world-board details { margin-top: 12px; }
   .world-board summary { cursor: pointer; min-height: 32px; color: var(--dim); }
   @media (max-width: 760px) { .world-columns { grid-template-columns: 1fr; } .world-heading { flex-wrap: wrap; } .world-card { padding: 16px; } }
+  @media (max-width: 768px) { input, select, textarea { font-size: 16px !important; } #chapter-unlock-modal { bottom: max(76px, calc(16px + env(safe-area-inset-bottom, 0px))) !important; } }
+  .create-name-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 4px; }
+  .create-name-chip { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line2); border-radius: 999px; background: var(--panel2); color: var(--ink); font-size: 13px; cursor: pointer; }
+  .create-name-chip:hover { border-color: var(--neon); color: var(--neon); }
+  .create-signin-row { margin-top: 12px; display: flex; justify-content: center; }
+  dialog#book-drawer-modal { border: 0; padding: 16px; background: transparent; max-width: 760px; width: min(760px, calc(100vw - 24px)); color: var(--ink); margin: auto; }
+  dialog#book-drawer-modal::backdrop { background: rgba(8, 7, 10, .86); backdrop-filter: blur(2px); }
+  .streets-status-bar { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--panel); }
+  .streets-status-bar > summary { cursor: pointer; font-size: 12.5px; color: var(--dim); list-style: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .streets-status-bar > summary::-webkit-details-marker { display: none; }
+  .streets-status-bar__body { margin-top: 8px; display: grid; gap: 8px; }
+  .hl-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  .hl-cat-ic { display: inline-flex; width: 15px; height: 15px; vertical-align: -2px; margin-right: 4px; flex: none; }
 </style>
 <link rel="stylesheet" href="/omerta-ui.css?v=20261105-noir-release">
 <link rel="stylesheet" href="/world-fieldwork.css?v=20261016-refinements-1">
@@ -1743,19 +1756,14 @@
         <article class="omr-pillar"><span class="omr-pillar__label">Current gameplay · planned custody</span><h3>Know what is at stake</h3><p>Gameplay staking reduces kill exposure from 50% of loose or unbonding $OMR to 20% of staked $OMR. Remaining principal unbonds for six hours; losses reduce what returns. The stake itself pays no personal APY.</p><p>Stock Token delivery, reserve-backed extraction and on-chain gameplay custody have separate implementation and launch requirements. They are not active production benefits.</p><a href="/wiki#economy">Read the economy →</a> · <a href="/wiki#grillv2">Read custody and Stock Token status →</a></article>
       </div>
     </details>
-  </section>
-
-  <div class="band band--ledger" data-reveal>
-    <picture class="landing-art" aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 24px), 1024px" data-srcset="/art/interior-scores-640.webp 640w, /art/interior-scores-1024.webp 1024w"><img data-lazy-src="/art/interior-scores.jpg" width="1024" height="576" loading="lazy" decoding="async" alt=""></picture>
-    <div class="artifact-kicker">Ledger note 01</div>
-    <h2>HOW CASH AND $OMR WORK</h2>
-    <p>Street cash cannot become $OMR at any price or through any route. Cash pays for jobs, rackets, fronts, heists, the casino, and the track. $OMR has a separate ledger. The Window only converts $OMR into cash.</p>
-    <details>
-      <summary>Read how the books work</summary>
-      <p>Playing more jobs does not issue $OMR or pay a token wage or yield. Issuance follows a defined set of rules. The Window pays cash only when its till can cover the redemption; eligible spent tokens return to Desk inventory.</p>
-      <p>Your street can die, businesses can be seized, and loose cash or $OMR can be looted. The game records both currencies and checks their totals for conservation. Holding $OMR can improve capacity and economic efficiency without raising the combat ceiling.</p>
+    <details class="omr-pillars-drawer" style="margin-top:10px">
+      <summary>Ledger note: how cash and $OMR stay separate</summary>
+      <div style="padding-top:10px">
+        <p>Street cash cannot become $OMR at any price or through any route. Cash pays for jobs, rackets, fronts, heists, the casino, and the track. $OMR has a separate ledger. The Window only converts $OMR into cash when its till can cover the redemption; eligible spent tokens return to Desk inventory.</p>
+        <p>Playing more jobs does not issue $OMR or pay a token wage or yield. Your street can die, businesses can be seized, and loose cash or $OMR can be looted. The game records both currencies and checks their totals for conservation.</p>
+      </div>
     </details>
-  </div>
+  </section>
 
   <section class="closing-entry" aria-labelledby="closing-entry-title" data-reveal>
     <div class="closing-entry__lead">
@@ -1766,7 +1774,7 @@
         <div class="encore"><button class="act cta" id="btn-guest2" data-i18n="e_bones">ENTER THE CITY →</button></div>
         <button class="act closing-wallet-btn" id="btn-wallet-onboard" type="button">Sign up &amp; connect wallet</button>
       </div>
-      <p class="d closing-entry__note">Sign in first, then connect a wallet to prove your address. On-chain features are not active in production yet.</p>
+      <p class="d closing-entry__note">Sign in first, then connect a wallet to prove your address whenever you are ready.</p>
     </div>
 
     <div class="signin">
@@ -1793,14 +1801,14 @@
           <p><b>4.</b> Developers and agents can use the provider-token box with an OAuth2 token from their own X app or a Privy session. Players signing in through x.com should use the X button above.</p>
         </div>
       </details>
-      <details id="token-signin"><summary>Developers only: sign in with a raw provider token</summary>
+      <details id="token-signin"><summary>Developer &amp; API token sign-in</summary>
         <div class="signin-form-row">
           <label class="visually-hidden" for="auth-provider">Identity provider</label>
           <select id="auth-provider" aria-label="Identity provider"><option value="x">X (Twitter)</option><option value="privy">Privy</option></select>
           <label class="visually-hidden" for="auth-token">Provider access token</label>
           <input id="auth-token" placeholder="provider access token" size="24" autocomplete="off">
           <button class="act" id="btn-provider">SIGN IN</button>
-          <div class="sub signin-status">X requires an OAuth2 user token from your own app with read scope. Privy requires your session's ES256 JWT. For regular sign-in, use the X button above.</div>
+          <div class="sub signin-status">For headless clients and agents — see <a href="/play">Connect an AI</a> for MCP &amp; API setup.</div>
         </div>
       </details>
       <details id="recovery-signin"><summary>Have a recovery code? Restore your street</summary>
@@ -1844,15 +1852,20 @@
   <form id="character-form">
     <label for="new-name">Street name</label>
     <input id="new-name" name="name" placeholder="2–24 characters" minlength="2" maxlength="24" required autocomplete="nickname" aria-describedby="new-name-hint create-error" style="font-size:16px">
-  <p class="field-hint" id="new-name-hint">Choose the name other players will know you by.</p>
+    <div class="create-name-tools">
+      <button type="button" class="act" id="btn-roll-name">🎲 Roll a street name</button>
+      <span id="create-name-chips" aria-label="Suggested noir aliases" style="display:contents"></span>
+    </div>
+    <p class="field-hint" id="new-name-hint">Pick a noir alias above or type your own unique street name.</p>
     <details class="referral" id="referral-details">
       <summary>Did another player send you? <span class="d">Optional</span></summary>
       <label for="new-ref">Their street name</label>
-      <input id="new-ref" name="referral" placeholder="street name" autocomplete="off" style="font-size:14px" title="If a player told you about OMERTÀ, type their street name — they get credit as you come up.">
+      <input id="new-ref" name="referral" placeholder="street name" autocomplete="off" style="font-size:16px" title="If a player told you about OMERTÀ, type their street name — they get credit as you come up.">
     </details>
     <div class="field-error" id="create-error" role="alert" aria-live="assertive"></div>
     <div class="dossier-actions"><span class="d">You start in the Docks with $500.</span><button class="act prime" type="submit" id="btn-create" style="font-size:15px;padding:10px 24px">START IN THE DOCKS →</button></div>
   </form>
+  <div class="create-signin-row"><button type="button" class="act" id="btn-create-signin">Already have an account? Sign in</button></div>
   <p class="dossier-note">You'll get a suggested first move. Open the Codex whenever you need the rules.</p>
 </main>
 
@@ -7133,12 +7146,14 @@
     const who = r.body?.player?.character || r.body?.player;
     if (r.code >= 400 || !who || typeof who.name !== 'string') return showDown(r);
     downStop();
-    const sessionResult = await api('GET', '/v1/session', undefined, { isCurrent: () => projections.current(r.stamp) });
+    const [sessionResult, rulesResult] = await Promise.all([
+      api('GET', '/v1/session', undefined, { isCurrent: () => projections.current(r.stamp) }),
+      rules ? Promise.resolve(null) : api('GET', '/v1/rules'),
+    ]);
     if (!projections.current(r.stamp)) return;
     session = sessionResult.body || null;
-    if (!rules) {
-      const rr = await api('GET', '/v1/rules');
-      if (rr.code < 400 && rr.body && !rr.body.error) rules = rr.body;
+    if (rulesResult && rulesResult.code < 400 && rulesResult.body && !rulesResult.body.error) {
+      rules = rulesResult.body;
     }
     if (!projections.current(r.stamp)) return;
     show('screen-main');
@@ -7362,6 +7377,45 @@
     }
   });
   $('#new-name')?.addEventListener('input', () => { $('#create-error').textContent = ''; });
+  {
+    const NOIR_NAMES = [
+      'Sal Two-Tone', 'Frankie Nails', 'Vinnie Glass', 'Marlo Vance', 'Nadia Mercer', 'Louie Brass',
+      'Carmine Slate', 'Dante Crow', 'Rocco Velvet', 'Sonia Spade', 'Mikey Ledger', 'Tessa Rook',
+      'Benny Wire', 'Gino Spade', 'Kira Black', 'Paulie Silk', 'Elena Frost', 'Joey Bricks',
+      'Mona Vance', 'Ray Mercer', 'Nino Steel', 'Vera Shade', 'Toby Keys', 'Marco Ash',
+    ];
+    const renderNameChips = () => {
+      const host = $('#create-name-chips');
+      if (!host) return;
+      const pool = [...NOIR_NAMES].sort(() => Math.random() - 0.5).slice(0, 3);
+      host.innerHTML = pool.map((alias) => `<button type="button" class="create-name-chip" data-alias="${esc(alias)}">${esc(alias)}</button>`).join('');
+      host.querySelectorAll('[data-alias]').forEach((chip) => {
+        chip.onclick = () => {
+          const inp = $('#new-name');
+          if (!inp) return;
+          inp.value = chip.dataset.alias;
+          $('#create-error').textContent = '';
+          inp.focus();
+        };
+      });
+    };
+    renderNameChips();
+    const rollBtn = $('#btn-roll-name');
+    if (rollBtn) rollBtn.onclick = () => {
+      const pick = NOIR_NAMES[Math.floor(Math.random() * NOIR_NAMES.length)];
+      const inp = $('#new-name');
+      if (inp) { inp.value = pick; $('#create-error').textContent = ''; inp.focus(); }
+      renderNameChips();
+    };
+    const signInBack = $('#btn-create-signin');
+    if (signInBack) signInBack.onclick = () => {
+      token = null;
+      projections.setSession(null);
+      localStorage.removeItem('omerta_token');
+      show('screen-auth');
+      document.getElementById('enter-city')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    };
+  }
   $('#btn-logout').onclick = async () => {
     // A GUEST has no way back in — the token IS the only key, so signing out abandons the street
     // forever. (A real player's alpha-critical bug: "burn the papers" read like a gameplay action,
@@ -8614,7 +8668,7 @@
       dlg = document.createElement('div');
       dlg.id = 'chapter-unlock-modal';
       dlg.setAttribute('role', 'status');
-      dlg.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:92;max-width:420px;width:calc(100vw - 32px)';
+      dlg.style.cssText = 'position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom, 0px));z-index:92;max-width:420px;width:calc(100vw - 32px)';
       dlg.innerHTML = `<div class="card" style="width:100%;border-color:var(--gold);box-shadow:0 12px 36px rgba(0,0,0,.72)">
         <div class="d" style="color:var(--gold);letter-spacing:1.4px;font-size:11px;font-weight:700">📖 THE BOOK — CHAPTER ${chIdx + 1} OPENED</div>
         <h3 style="margin:6px 0 4px">${esc(me.book.chapter.name || `Chapter ${chIdx + 1}`)}</h3>
@@ -11898,6 +11952,10 @@
     const myCargo = Object.entries(me.cargo || {}).filter(([, q]) => q > 0);
     t.innerHTML = `
       ${!allListings.length ? coachCard('Trade with other players', 'Auction cars or buy and sell goods at a fixed price. Pick up goods at the seller\'s dock. There are no listings right now; post one below or check back.') : ''}
+      <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;border-color:var(--gold)">
+        <div><span class="t">🔥 Hot Loot Marketplace</span> <span class="d">Trade expirable &amp; Immortal Hot Gear directly with other players (5% house cut).</span></div>
+        <button type="button" class="act prime" id="mk-open-hotloot-market">🏪 Open Hot Loot Market →</button>
+      </div>
       <div class="row" style="flex-wrap:wrap"><label>Direction <select id="market-direction"><option value="all">All listings</option><option value="buy">Buy</option><option value="sell">Sell to orders</option></select></label>
         <label>Kind <select id="market-kind"><option value="all">All kinds</option><option value="good">Goods</option><option value="order">Buy orders</option><option value="car">Cars</option><option value="boat">Boats</option><option value="gun">Firearms</option><option value="precursor">Lab precursors</option><option value="contraband">Contraband lots</option></select></label>
         <label>District <select id="market-district"><option value="">All districts</option>${marketDistricts.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></label>
@@ -11975,6 +12033,12 @@
       act('POST', `/v1/market/${b.dataset.claim}/claim`, {}).then(rerender));
     t.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/market/${b.dataset.cancel}/cancel`, {}).then(rerender));
+    const openHlMkt = t.querySelector('#mk-open-hotloot-market');
+    if (openHlMkt) openHlMkt.onclick = () => {
+      hotLootUiState.open = true;
+      hotLootUiState.view = 'market';
+      setTab('streets');
+    };
     const listCar = t.querySelector('#mk-listcar');
     if (listCar) listCar.onclick = () => {
       const body = { carId: t.querySelector('#mk-car').value, minBid: Number(t.querySelector('#mk-minbid').value) };
@@ -13049,6 +13113,17 @@ async function renderStart() {
     }
   }
 
+  const hotLootUiState = {
+    open: false,
+    view: 'stash',
+    codexTier: 'all',
+    codexCat: 'all',
+    codexQuery: '',
+    codexPage: 1,
+    codexDisc: 'all',
+    marketTier: 'all',
+    marketQuery: '',
+  };
   let _streetsRenderSeq = 0;
   async function renderStreets() {
     const seq = ++_streetsRenderSeq;
@@ -13422,10 +13497,29 @@ async function renderStart() {
       ${hlEquipped.length ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${hlEquipped.map((g) => `<span class="chip" style="border-color:${esc(g.color || 'var(--gold)')};color:${esc(g.color || 'var(--gold)')}">${esc(g.tierName)}: ${esc(g.name)}${g.archetype ? ` [${esc(g.archetype)}]` : ''}${g.permanent ? ' · IMMORTAL' : g.remainingSeconds != null ? ` · ${cd(g.remainingSeconds, 'cooled')}` : ''}</span>`).join('')}</div>` : '<div class="d" style="margin-top:4px">Go Loud on crimes to roll expirable Hot Gear (Common → Immortal) and timed/crew Burners. Match 2 Hot Gear archetypes for a 2/2 Set Bonus.</div>'}
       <div id="st-hotloot-drawer" style="display:none;margin-top:8px;border-top:1px solid var(--line);padding-top:8px"></div>
     </div>` : '';
-    const keepHotLootOpen = t.querySelector('#st-hotloot-drawer')?.style.display === 'block';
+    const keepHotLootOpen = hotLootUiState.open || t.querySelector('#st-hotloot-drawer')?.style.display === 'block';
+    const priorityAlerts = [
+      pushLuckBanner,
+      urgentManhuntAlert,
+      cellblockBanner,
+      firstBloodBanner,
+      firstSkillCard,
+      lowNervePivotCard,
+    ].filter(Boolean);
+    const primaryStreetAlert = priorityAlerts[0] || '';
+    const secondaryStreetBanners = [
+      ...priorityAlerts.slice(1),
+      activeBoostBanner,
+      dinerStrip,
+      insideTipStrip,
+      hotHandBar,
+    ].filter(Boolean);
+    const streetStatusSummaryBar = secondaryStreetBanners.length
+      ? `<details class="streets-status-bar"><summary><span>⚡ ${secondaryStreetBanners.length} active street alert${secondaryStreetBanners.length > 1 ? 's' : ''} &amp; buffs</span><span class="chip">Expand</span></summary><div class="streets-status-bar__body">${secondaryStreetBanners.join('')}</div></details>`
+      : '';
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
-      ${pushLuckBanner}${activeBoostBanner}${firstBloodBanner}${firstSkillCard}${dinerStrip}${lowNervePivotCard}${urgentManhuntAlert}${cellblockBanner}${insideTipStrip}${hotHandBar}${hotLootStrip}${streetActionClock()}
+      ${primaryStreetAlert}${streetStatusSummaryBar}${hotLootStrip}${streetActionClock()}
       <div class="grid noir-job-grid">${crimes || restCrimes && '<span class="d" style="color:var(--dim)">no jobs at your level yet — open the full book below</span>' || ''}</div>
       ${streetsOverdriveCard}
       ${rest.length ? sect('crimes-all', 'The Full Book', `every job in the city (${allCrimes.length})`, `<div class="grid noir-job-grid">${restCrimes}</div>`) : ''}
@@ -13538,8 +13632,29 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     }; }
     { const hlToggle = t.querySelector('#st-hotloot-toggle');
       const hlDrawer = t.querySelector('#st-hotloot-drawer');
-      const renderHotLootDrawer = async (codexTierFilter = 'all', showCodex = false, showMarket = false, marketTierFilter = 'all', marketQuery = '', codexCatFilter = 'all', codexQuery = '', codexPage = 1, codexDiscFilter = 'all') => {
+      const catBadgeSvg = (cat, color) => {
+        const c = esc(color || 'var(--gold)');
+        const paths = {
+          watch: '<circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3.2l2 1.3" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+          vehicle: '<path d="M2 10.5h12v-2l-2-3H4l-2 3Z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4.5" cy="11.5" r="1.4" fill="currentColor"/><circle cx="11.5" cy="11.5" r="1.4" fill="currentColor"/>',
+          weapon: '<path d="M2 6h10l2 2h-4l-1 4H7l.8-4H2Z" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+          tailoring: '<path d="M5 2.5 8 5l3-2.5 2.5 3-1.8 1.5V13.5H4.3V7L2.5 5.5Z" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+          spirit: '<path d="M6.5 2h3v2.5L11.5 7v6.5h-7V7l2-2.5Z" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+          cigar: '<path d="M2 11 11 4l2 2-9 7Z" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+          tech: '<rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" fill="currentColor"/>',
+          document: '<path d="M4 2h6l3 3v9H4Z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 8h5M6 10.5h4" stroke="currentColor" stroke-width="1.2"/>',
+          tool: '<path d="M3 13 9.5 6.5a3 3 0 1 1 2 2L5 15Z" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+          heirloom: '<path d="M8 2 13 6.5 8 14 3 6.5Z" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+        };
+        return `<svg class="hl-cat-ic" viewBox="0 0 16 16" aria-hidden="true" style="color:${c}">${paths[cat] || paths.heirloom}</svg>`;
+      };
+      const renderHotLootDrawer = async (patch = {}) => {
         if (!hlDrawer) return;
+        Object.assign(hotLootUiState, patch);
+        const view = hotLootUiState.view || 'stash';
+        const showCodex = view === 'codex';
+        const showMarket = view === 'market';
+        const { codexTier: codexTierFilter, codexCat: codexCatFilter, codexQuery, codexPage, codexDisc: codexDiscFilter, marketTier: marketTierFilter, marketQuery } = hotLootUiState;
         hlDrawer.innerHTML = '<div class="d">Loading Hot Loot, Codex &amp; Market…</div>';
         const mktParams = new URLSearchParams();
         if (marketTierFilter && marketTierFilter !== 'all') mktParams.set('tier', marketTierFilter);
@@ -13553,9 +13668,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         if (codexQuery) codexParams.set('q', codexQuery);
         if (codexDiscFilter && codexDiscFilter !== 'all') codexParams.set('discovered', codexDiscFilter);
         const codexQs = codexParams.toString();
-        const r = await api('GET', '/v1/hot-loot');
-        const mktRes = showMarket ? await api('GET', mktQs ? `/v1/hot-loot/market?${mktQs}` : '/v1/hot-loot/market') : null;
-        const codexRes = showCodex ? await api('GET', codexQs ? `/v1/hot-loot/codex?${codexQs}` : '/v1/hot-loot/codex') : null;
+        const [r, mktRes, codexRes] = await Promise.all([
+          api('GET', '/v1/hot-loot'),
+          showMarket ? api('GET', mktQs ? `/v1/hot-loot/market?${mktQs}` : '/v1/hot-loot/market') : Promise.resolve(null),
+          showCodex ? api('GET', codexQs ? `/v1/hot-loot/codex?${codexQs}` : '/v1/hot-loot/codex') : Promise.resolve(null),
+        ]);
         if (!hlDrawer.isConnected) return;
         const b = r?.body;
         if (!b || r.code >= 400) { hlDrawer.innerHTML = '<div class="d">Could not load Hot Loot right now.</div>'; return; }
@@ -13588,7 +13705,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             const fxLine = fmtFx(it.fx);
             return `<div class="card" style="padding:8px;border-color:${esc(it.color || 'var(--line)')}">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
-                <b style="color:${esc(it.color || 'var(--ink)')}">${esc(it.tierName)} · ${esc(it.name)}${upg > 0 ? ` <span class="chip" style="border-color:var(--gold);color:var(--gold)">+${upg}</span>` : ''}${it.archetype ? ` <span class="d">[${esc(it.archetype)}]</span>` : ''}</b>
+                <b style="color:${esc(it.color || 'var(--ink)')}">${catBadgeSvg(it.category, it.color)}${esc(it.tierName)} · ${esc(it.name)}${upg > 0 ? ` <span class="chip" style="border-color:var(--gold);color:var(--gold)">+${upg}</span>` : ''}${it.archetype ? ` <span class="d">[${esc(it.archetype)}]</span>` : ''}</b>
                 <span class="chip">${it.listed ? `LISTED · ${usd(it.listedPriceCash || 0)}` : it.kind === 'burner' ? (it.crew ? 'CREW BURNER' : 'BURNER') : it.permanent ? 'IMMORTAL' : it.remainingSeconds != null ? cd(it.remainingSeconds, 'cooled') : 'HOT GEAR'}</span>
               </div>
               <div class="d" style="margin:4px 0">${esc(it.desc || '')}${fxLine ? ` · <b>${upg > 0 ? `Upgraded +${upg}` : 'Stats'}: ${esc(fxLine)}</b>` : ''}</div>
@@ -13601,148 +13718,156 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                         : `<button type="button" class="act prime" data-hl-equip="${esc(it.id)}">Equip</button>`)
                       : `<button type="button" class="act prime" data-hl-activate="${esc(it.id)}">Activate${it.crew ? ' (Crew)' : ''}</button>`}
                     ${canUpg && it.upgradeCost ? `<button type="button" class="act" data-hl-upgrade-cash="${esc(it.id)}">Upgrade +${upg + 1} (${usd(it.upgradeCost)})</button>` : ''}
-                    ${canUpg && catalysts.length ? `<select data-hl-cat-sel="${esc(it.id)}" style="font-size:11px;padding:2px 4px">${catalysts.slice(0, 12).map((c) => `<option value="${esc(c.id)}">Fuse: ${esc(c.name)} (${esc(c.tierName)})</option>`).join('')}</select><button type="button" class="act" data-hl-upgrade-cat="${esc(it.id)}">Fuse +${upg + 1}</button>` : ''}
-                    ${!it.equipped && it.tier !== 'immortal' ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:92px;font-size:11px;padding:2px 4px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
-                    ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}">Salvage (+${Number(it.salvagePity || 1)} tip-off)</button>` : ''}
-                    ${canGift && !it.equipped && it.tier !== 'immortal' ? `<select data-hl-gift-target="${esc(it.id)}" style="font-size:11px;padding:2px 4px">${mates.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (L${m.level})</option>`).join('')}</select><button type="button" class="act" data-hl-gift="${esc(it.id)}">Pass (${Number(b.giftsLeftToday || 0)} left)</button>` : ''}`}
+                    ${canUpg && catalysts.length ? `<select data-hl-cat-sel="${esc(it.id)}" style="font-size:12px;padding:3px 6px">${catalysts.slice(0, 12).map((c) => `<option value="${esc(c.id)}">Fuse: ${esc(c.name)} (${esc(c.tierName)})</option>`).join('')}</select><button type="button" class="act" data-hl-upgrade-cat="${esc(it.id)}" data-hl-name="${esc(it.name)}">Fuse +${upg + 1}</button>` : ''}
+                    ${!it.equipped && it.tier !== 'immortal' ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:96px;font-size:12px;padding:3px 6px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
+                    ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}" data-hl-name="${esc(it.name)}">Salvage (+${Number(it.salvagePity || 1)} tip-off)</button>` : ''}
+                    ${canGift && !it.equipped && it.tier !== 'immortal' ? `<select data-hl-gift-target="${esc(it.id)}" style="font-size:12px;padding:3px 6px">${mates.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (L${m.level})</option>`).join('')}</select><button type="button" class="act" data-hl-gift="${esc(it.id)}" data-hl-name="${esc(it.name)}">Pass (${Number(b.giftsLeftToday || 0)} left)</button>` : ''}`}
               </div>
             </div>`;
           }).join('')
           : '<div class="d">No Hot Loot yet — Go Loud on a crime to roll your first drop!</div>';
-        const msCards = (b.milestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)">
+        const msCards = (b.milestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
           <div><b>L${m.level} · ${esc(m.title)}</b> <span class="d">— ${esc(m.rewardLabel)}</span></div>
           ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-ms="${m.level}">Claim</button>` : `<span class="d">Unlock at L${m.level}</span>`}
         </div>`).join('');
-        const codexMsCards = (b.codexMilestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)">
+        const codexMsCards = (b.codexMilestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
           <div><b>${m.count} Discovered · ${esc(m.title)}</b> <span class="d">— ${esc(m.rewardLabel)}</span></div>
           ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-codex-ms="${m.count}">Claim</button>` : `<span class="d">${Number(b.discovery?.discovered || 0)}/${m.count}</span>`}
         </div>`).join('');
         const disc = b.discovery || null;
-        const codexBar = disc ? `<div class="d" style="margin-bottom:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span>📖 Hot Loot Codex: <b>${Number(disc.discovered || 0)}/${Number(disc.total || 0)}</b> discovered (${Number(disc.unlockedAtLevel || 0)} unlocked at L${Number(b.level || 1)})${disc.nextUnlockLevel ? ` · Next unlocks at <b>L${disc.nextUnlockLevel}</b> (+${Number(disc.nextUnlockCount || 0)} new)` : ' · All level tiers unlocked'}</span><span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="act ${showMarket ? 'prime' : ''}" id="st-hl-market-btn">${showMarket ? 'Hide Loot Market' : '🏪 Open Loot Market'}</button><button type="button" class="act ${showCodex ? 'prime' : ''}" id="st-hl-codex-btn">${showCodex ? 'Hide Visual Codex' : 'Open Visual Codex'}</button></span></div>` : '';
+        const claimableCount = (b.milestones || []).filter((m) => m.claimable).length + (b.codexMilestones || []).filter((m) => m.claimable).length;
+        const tabBar = `<div class="hl-tabs" role="tablist" aria-label="Hot Loot sections">
+          <button type="button" role="tab" aria-selected="${view === 'stash'}" class="act ${view === 'stash' ? 'prime' : ''}" data-hl-view="stash">🔥 Stash &amp; Forge (${allItems.length})</button>
+          <button type="button" role="tab" aria-selected="${view === 'codex'}" class="act ${view === 'codex' ? 'prime' : ''}" id="st-hl-codex-btn" data-hl-view="codex">📖 Visual Codex${disc ? ` (${Number(disc.discovered || 0)}/${Number(disc.total || 0)})` : ''}</button>
+          <button type="button" role="tab" aria-selected="${view === 'market'}" class="act ${view === 'market' ? 'prime' : ''}" id="st-hl-market-btn" data-hl-view="market">🏪 Loot Market</button>
+          <button type="button" role="tab" aria-selected="${view === 'milestones'}" class="act ${view === 'milestones' ? 'prime' : ''}" data-hl-view="milestones">★ Milestones${claimableCount ? ` (${claimableCount} ready)` : ''}</button>
+        </div>`;
         const codexData = codexRes?.body || null;
         const codexItems = Array.isArray(codexData?.items) ? codexData.items : [];
         const codexCurPage = Number(codexData?.page || 1);
         const codexTotalPages = Number(codexData?.totalPages || 1);
         const codexTotalMatched = Number(codexData?.total || 0);
         const codexCats = ['all', 'watch', 'vehicle', 'weapon', 'tailoring', 'spirit', 'cigar', 'tech', 'document', 'tool', 'heirloom'];
-        const codexGrid = showCodex ? `<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px">
-          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:6px">${['all', 'common', 'uncommon', 'rare', 'epic', 'immortal'].map((tf) => `<button type="button" class="act ${codexTierFilter === tf ? 'prime' : ''}" data-hl-codex-filter="${tf}">${tf === 'all' ? 'All Tiers' : tf.charAt(0).toUpperCase() + tf.slice(1)}</button>`).join('')}${[['all', 'All'], ['only', 'Discovered'], ['missing', 'Missing']].map(([df, lbl]) => `<button type="button" class="act ${codexDiscFilter === df ? 'prime' : ''}" data-hl-codex-disc="${df}">${lbl}</button>`).join('')}<input type="text" id="st-hl-codex-q" value="${esc(codexQuery)}" placeholder="Search Codex…" style="width:140px;font-size:11px;padding:2px 6px"><button type="button" class="act" id="st-hl-codex-search">Filter</button></div>
+        const codexGrid = showCodex ? `<div style="margin:6px 0;padding:8px;border:1px solid var(--line);border-radius:6px">
+          ${disc ? `<div class="d" style="margin-bottom:6px">Discovered <b>${Number(disc.discovered || 0)}/${Number(disc.total || 0)}</b> (${Number(disc.unlockedAtLevel || 0)} unlocked at L${Number(b.level || 1)})${disc.nextUnlockLevel ? ` · Next unlocks at <b>L${disc.nextUnlockLevel}</b> (+${Number(disc.nextUnlockCount || 0)} new)` : ' · All level tiers unlocked'}</div>` : ''}
+          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:6px">${['all', 'common', 'uncommon', 'rare', 'epic', 'immortal'].map((tf) => `<button type="button" class="act ${codexTierFilter === tf ? 'prime' : ''}" data-hl-codex-filter="${tf}">${tf === 'all' ? 'All Tiers' : tf.charAt(0).toUpperCase() + tf.slice(1)}</button>`).join('')}${[['all', 'All'], ['only', 'Discovered'], ['missing', 'Missing']].map(([df, lbl]) => `<button type="button" class="act ${codexDiscFilter === df ? 'prime' : ''}" data-hl-codex-disc="${df}">${lbl}</button>`).join('')}<input type="text" id="st-hl-codex-q" value="${esc(codexQuery)}" placeholder="Search Codex…" style="width:160px;font-size:12px;padding:3px 8px"><button type="button" class="act" id="st-hl-codex-search">Filter</button></div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${codexCats.map((cf) => `<button type="button" class="act ${codexCatFilter === cf ? 'prime' : ''}" data-hl-codex-cat="${cf}">${cf === 'all' ? 'All Categories' : cf.charAt(0).toUpperCase() + cf.slice(1)}</button>`).join('')}</div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span class="d" style="font-size:11px">Page <b>${codexCurPage}/${codexTotalPages}</b> · ${codexTotalMatched.toLocaleString()} matching items</span><span style="display:flex;gap:4px"><button type="button" class="act" id="st-hl-codex-prev" ${codexCurPage <= 1 ? 'disabled' : ''}>← Prev</button><button type="button" class="act" id="st-hl-codex-next" ${codexCurPage >= codexTotalPages ? 'disabled' : ''}>Next →</button></span></div>
-          <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;max-height:260px;overflow:auto">${codexItems.map((ci) => `<div class="card" style="padding:6px;opacity:${ci.discovered ? '1' : '0.58'};border-color:${ci.discovered ? esc(ci.color || 'var(--line)') : 'var(--line)'}">
-            <div style="font-size:11.5px;font-weight:700;color:${ci.discovered ? esc(ci.color || 'var(--ink)') : 'var(--dim)'}">${esc(ci.tierName)} · ${esc(ci.name)}</div>
-            <div class="d" style="font-size:10.5px">${ci.category ? `[${esc(ci.category)}] · ` : ''}${ci.archetype ? `[${esc(ci.archetype)}] · ` : ''}L${ci.minLvl}+ · ${esc(ci.desc)}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span class="d" style="font-size:12px">Page <b>${codexCurPage}/${codexTotalPages}</b> · ${codexTotalMatched.toLocaleString()} matching items</span><span style="display:flex;gap:4px"><button type="button" class="act" id="st-hl-codex-prev" ${codexCurPage <= 1 ? 'disabled' : ''}>← Prev</button><button type="button" class="act" id="st-hl-codex-next" ${codexCurPage >= codexTotalPages ? 'disabled' : ''}>Next →</button></span></div>
+          <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;max-height:520px;overflow:auto">${codexItems.map((ci) => `<div class="card" style="padding:8px;opacity:${ci.discovered ? '1' : '0.68'};border-color:${ci.discovered ? esc(ci.color || 'var(--line)') : 'var(--line)'}">
+            <div style="font-size:12.5px;font-weight:700;color:${ci.discovered ? esc(ci.color || 'var(--ink)') : 'var(--dim)'}">${catBadgeSvg(ci.category, ci.discovered ? ci.color : 'var(--dim)')}${esc(ci.tierName)} · ${esc(ci.name)}</div>
+            <div class="d" style="font-size:12px;margin-top:3px">${ci.category ? `[${esc(ci.category)}] · ` : ''}${ci.archetype ? `[${esc(ci.archetype)}] · ` : ''}L${ci.minLvl}+ · ${esc(ci.desc)}</div>
           </div>`).join('')}</div>
-          <div class="t" style="margin:8px 0 4px">Codex Collector Milestones</div>
+          <div class="t" style="margin:10px 0 4px">Codex Collector Milestones</div>
           <div>${codexMsCards}</div>
         </div>` : '';
         const mktListings = Array.isArray(mktRes?.body?.listings) ? mktRes.body.listings : [];
-        const marketPanel = showMarket ? `<div style="margin:8px 0;padding:8px;border:1px solid var(--gold);border-radius:6px">
+        const marketPanel = showMarket ? `<div style="margin:6px 0;padding:8px;border:1px solid var(--gold);border-radius:6px">
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:8px">
             <b>🏪 Player Hot Loot Marketplace <span class="d">(5% house cut)</span></b>
             <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
               ${['all', 'common', 'uncommon', 'rare', 'epic', 'immortal'].map((tf) => `<button type="button" class="act ${marketTierFilter === tf ? 'prime' : ''}" data-hl-mkt-tier="${tf}">${tf === 'all' ? 'All' : tf.charAt(0).toUpperCase() + tf.slice(1)}</button>`).join('')}
-              <input type="text" id="st-hl-mkt-q" value="${esc(marketQuery)}" placeholder="Search Rolex, Ferrari…" style="width:150px;font-size:11px;padding:2px 6px">
+              <input type="text" id="st-hl-mkt-q" value="${esc(marketQuery)}" placeholder="Search Rolex, Ferrari…" style="width:165px;font-size:12px;padding:3px 8px">
               <button type="button" class="act" id="st-hl-mkt-search">Search</button>
             </div>
           </div>
           ${mktListings.length
-            ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px;max-height:280px;overflow:auto">${mktListings.map((l) => `<div class="card" style="padding:7px;border-color:${esc(l.color || 'var(--line)')}">
+            ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px;max-height:520px;overflow:auto">${mktListings.map((l) => `<div class="card" style="padding:8px;border-color:${esc(l.color || 'var(--line)')}">
                 <div style="display:flex;justify-content:space-between;gap:4px;align-items:center">
-                  <b style="font-size:12px;color:${esc(l.color || 'var(--ink)')}">${esc(l.tierName)} · ${esc(l.name)}${l.upgradeLevel > 0 ? ` +${l.upgradeLevel}` : ''}</b>
+                  <b style="font-size:12.5px;color:${esc(l.color || 'var(--ink)')}">${catBadgeSvg(l.category, l.color)}${esc(l.tierName)} · ${esc(l.name)}${l.upgradeLevel > 0 ? ` +${l.upgradeLevel}` : ''}</b>
                   <span class="chip">${l.permanent ? 'IMMORTAL' : l.remainingSeconds != null ? cd(l.remainingSeconds, 'cooled') : 'BURNER'}</span>
                 </div>
-                <div class="d" style="font-size:11px;margin:3px 0">${esc(fmtFx(l.fx) || l.desc)}</div>
+                <div class="d" style="font-size:12px;margin:4px 0">${esc(fmtFx(l.fx) || l.desc)}</div>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px">
-                  <span class="d" style="font-size:11px">by <b>${esc(l.sellerName)}</b> · <b>${usd(l.priceCash)}</b></span>
+                  <span class="d" style="font-size:12px">by <b>${esc(l.sellerName)}</b> · <b>${usd(l.priceCash)}</b></span>
                   ${l.isMine
                     ? `<button type="button" class="act" data-hl-mkt-cancel="${esc(l.id)}">Cancel</button>`
                     : `<button type="button" class="act prime" data-hl-mkt-buy="${esc(l.id)}">Buy ${usd(l.priceCash)}</button>`}
                 </div>
               </div>`).join('')}</div>`
-            : '<div class="d">No matching listings right now. List an unequipped piece from your stash below to start the market!</div>'}
+            : '<div class="d">No matching listings right now. Switch to Stash &amp; Forge to list an unequipped piece!</div>'}
         </div>` : '';
         const dp = b.districtPool || null;
         const districtPoolBar = dp ? `<div class="d" style="margin-bottom:6px">📍 <b>${esc(dp.districtName)}</b> Loot Pool (<b>${Number(dp.weightMult || 2.5)}×</b> drop weight): <b>${esc(dp.label)}</b> — ${(dp.categories || []).map((c) => `[${esc(c)}]`).join(' ')}</div>` : '';
+        const viewBody = view === 'codex'
+          ? codexGrid
+          : view === 'market'
+            ? marketPanel
+            : view === 'milestones'
+              ? `<div class="t" style="margin-bottom:4px">Road to 30 Milestones</div><div style="margin-bottom:12px">${msCards}</div><div class="t" style="margin-bottom:4px">Codex Collector Milestones</div><div>${codexMsCards}</div>`
+              : `<div class="grid" style="margin-bottom:10px">${itemCards}</div>`;
         hlDrawer.innerHTML = `
           <div class="d" style="margin-bottom:6px">Go Loud drop chance right now: <b>${Number(b.dropChancePreview || 0)}%</b> · Tip-Off Gauge: <b>${b.pity}/${b.pityMax}</b>${b.activeSet ? ` · Active Set: <b>${esc(b.activeSet.name)}</b> (${esc(b.activeSet.desc)})` : ''}${b.activeBurner ? ` · Active Burner: <b>${esc(b.activeBurner.name)}</b> (${cd(b.activeBurner.remainingSeconds, 'done')})` : ''}${b.crewBurner ? ` · Crew Buff by <b>${esc(b.crewBurner.by)}</b> (${cd(b.crewBurner.remainingSeconds, 'done')})` : ''}</div>
-          ${districtPoolBar}${codexBar}${marketPanel}${codexGrid}
-          <div class="grid" style="margin-bottom:10px">${itemCards}</div>
-          <div class="t" style="margin-bottom:4px">Road to 30 Milestones</div>
-          <div>${msCards}</div>`;
-        const cBtn = hlDrawer.querySelector('#st-hl-codex-btn');
-        if (cBtn) cBtn.onclick = () => renderHotLootDrawer(codexTierFilter, !showCodex, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery, 1, codexDiscFilter);
+          ${districtPoolBar}${tabBar}${viewBody}`;
+        hlDrawer.querySelectorAll('[data-hl-view]').forEach((el) => el.onclick = () => renderHotLootDrawer({ view: el.dataset.hlView }));
         const cSearch = hlDrawer.querySelector('#st-hl-codex-search');
-        if (cSearch) cSearch.onclick = () => {
-          const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq, 1, codexDiscFilter);
-        };
+        const runCodexSearch = () => renderHotLootDrawer({ view: 'codex', codexQuery: hlDrawer.querySelector('#st-hl-codex-q')?.value || '', codexPage: 1 });
+        if (cSearch) cSearch.onclick = runCodexSearch;
+        hlDrawer.querySelector('#st-hl-codex-q')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runCodexSearch(); } });
         const cPrev = hlDrawer.querySelector('#st-hl-codex-prev');
-        if (cPrev) cPrev.onclick = () => renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery, Math.max(1, codexCurPage - 1), codexDiscFilter);
+        if (cPrev) cPrev.onclick = () => renderHotLootDrawer({ view: 'codex', codexPage: Math.max(1, codexCurPage - 1) });
         const cNext = hlDrawer.querySelector('#st-hl-codex-next');
-        if (cNext) cNext.onclick = () => renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery, Math.min(codexTotalPages, codexCurPage + 1), codexDiscFilter);
-        hlDrawer.querySelectorAll('[data-hl-codex-disc]').forEach((el) => el.onclick = () => {
-          const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq, 1, el.dataset.hlCodexDisc);
-        });
-        hlDrawer.querySelectorAll('[data-hl-codex-cat]').forEach((el) => el.onclick = () => {
-          const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, el.dataset.hlCodexCat, cq, 1, codexDiscFilter);
-        });
-        hlDrawer.querySelectorAll('[data-hl-codex-filter]').forEach((el) => el.onclick = () => {
-          const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(el.dataset.hlCodexFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq, 1, codexDiscFilter);
-        });
-        const mBtn = hlDrawer.querySelector('#st-hl-market-btn');
-        if (mBtn) mBtn.onclick = () => renderHotLootDrawer(codexTierFilter, showCodex, !showMarket, marketTierFilter, marketQuery);
+        if (cNext) cNext.onclick = () => renderHotLootDrawer({ view: 'codex', codexPage: Math.min(codexTotalPages, codexCurPage + 1) });
+        hlDrawer.querySelectorAll('[data-hl-codex-disc]').forEach((el) => el.onclick = () =>
+          renderHotLootDrawer({ view: 'codex', codexQuery: hlDrawer.querySelector('#st-hl-codex-q')?.value || '', codexPage: 1, codexDisc: el.dataset.hlCodexDisc }));
+        hlDrawer.querySelectorAll('[data-hl-codex-cat]').forEach((el) => el.onclick = () =>
+          renderHotLootDrawer({ view: 'codex', codexQuery: hlDrawer.querySelector('#st-hl-codex-q')?.value || '', codexPage: 1, codexCat: el.dataset.hlCodexCat }));
+        hlDrawer.querySelectorAll('[data-hl-codex-filter]').forEach((el) => el.onclick = () =>
+          renderHotLootDrawer({ view: 'codex', codexQuery: hlDrawer.querySelector('#st-hl-codex-q')?.value || '', codexPage: 1, codexTier: el.dataset.hlCodexFilter }));
         const mSearch = hlDrawer.querySelector('#st-hl-mkt-search');
-        if (mSearch) mSearch.onclick = () => {
-          const qVal = hlDrawer.querySelector('#st-hl-mkt-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, showCodex, true, marketTierFilter, qVal);
-        };
-        hlDrawer.querySelectorAll('[data-hl-mkt-tier]').forEach((el) => el.onclick = () => {
-          const qVal = hlDrawer.querySelector('#st-hl-mkt-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, showCodex, true, el.dataset.hlMktTier, qVal);
-        });
+        const runMktSearch = () => renderHotLootDrawer({ view: 'market', marketQuery: hlDrawer.querySelector('#st-hl-mkt-q')?.value || '' });
+        if (mSearch) mSearch.onclick = runMktSearch;
+        hlDrawer.querySelector('#st-hl-mkt-q')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runMktSearch(); } });
+        hlDrawer.querySelectorAll('[data-hl-mkt-tier]').forEach((el) => el.onclick = () =>
+          renderHotLootDrawer({ view: 'market', marketTier: el.dataset.hlMktTier, marketQuery: hlDrawer.querySelector('#st-hl-mkt-q')?.value || '' }));
         hlDrawer.querySelectorAll('[data-hl-mkt-buy]').forEach((el) => el.onclick = () =>
-          act('POST', `/v1/hot-loot/market/${el.dataset.hlMktBuy}/buy`, {}).then(() => renderHotLootDrawer(codexTierFilter, showCodex, true, marketTierFilter, marketQuery)));
+          act('POST', `/v1/hot-loot/market/${el.dataset.hlMktBuy}/buy`, {}).then(() => renderHotLootDrawer({ view: 'market' })));
         hlDrawer.querySelectorAll('[data-hl-mkt-cancel]').forEach((el) => el.onclick = () =>
-          act('POST', `/v1/hot-loot/market/${el.dataset.hlMktCancel}/cancel`, {}).then(() => renderHotLootDrawer(codexTierFilter, showCodex, true, marketTierFilter, marketQuery)));
+          act('POST', `/v1/hot-loot/market/${el.dataset.hlMktCancel}/cancel`, {}).then(() => renderHotLootDrawer({ view: 'market' })));
         hlDrawer.querySelectorAll('[data-hl-cancel-listing]').forEach((el) => el.onclick = () =>
-          act('POST', `/v1/hot-loot/market/${el.dataset.hlCancelListing}/cancel`, {}).then(() => renderHotLootDrawer(codexTierFilter, showCodex, showMarket, marketTierFilter, marketQuery)));
+          act('POST', `/v1/hot-loot/market/${el.dataset.hlCancelListing}/cancel`, {}).then(() => renderHotLootDrawer()));
         hlDrawer.querySelectorAll('[data-hl-list]').forEach((el) => el.onclick = () => {
           const inp = hlDrawer.querySelector(`[data-hl-list-price="${el.dataset.hlList}"]`);
           const priceCash = Number(inp?.value || 0);
           if (!priceCash) return;
-          act('POST', `/v1/hot-loot/${el.dataset.hlList}/list`, { priceCash }).then(() => renderHotLootDrawer(codexTierFilter, showCodex, true, marketTierFilter, marketQuery));
+          act('POST', `/v1/hot-loot/${el.dataset.hlList}/list`, { priceCash }).then(() => renderHotLootDrawer({ view: 'market' }));
         });
         hlDrawer.querySelectorAll('[data-hl-upgrade-cash]').forEach((el) => el.onclick = () =>
           act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeCash}/upgrade`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-upgrade-cat]').forEach((el) => el.onclick = () => {
           const sel = hlDrawer.querySelector(`[data-hl-cat-sel="${el.dataset.hlUpgradeCat}"]`);
           const catalystLootId = sel?.value;
+          const catLabel = sel?.options?.[sel.selectedIndex]?.textContent || 'selected catalyst';
           if (!catalystLootId) return;
-          act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeCat}/upgrade`, { catalystLootId }).then(() => renderStreets());
+          act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeCat}/upgrade`, { catalystLootId }, {
+            confirm: { title: `Fuse into ${el.dataset.hlName || 'Hot Gear'}?`, body: `${catLabel} will be permanently destroyed to upgrade this piece.`, yes: 'Fuse & destroy catalyst', no: 'Cancel', danger: true },
+          }).then(() => renderStreets());
         });
         hlDrawer.querySelectorAll('[data-hl-codex-ms]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/codex/${el.dataset.hlCodexMs}/claim`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-gift]').forEach((el) => el.onclick = () => {
           const sel = hlDrawer.querySelector(`[data-hl-gift-target="${el.dataset.hlGift}"]`);
           const targetCharacterId = sel?.value;
+          const mateName = sel?.options?.[sel.selectedIndex]?.textContent || 'your ally';
           if (!targetCharacterId) return;
-          act('POST', `/v1/hot-loot/${el.dataset.hlGift}/gift`, { targetCharacterId }).then(() => renderStreets());
+          act('POST', `/v1/hot-loot/${el.dataset.hlGift}/gift`, { targetCharacterId }, {
+            confirm: { title: `Pass ${el.dataset.hlName || 'Hot Loot'}?`, body: `This transfers the piece permanently to ${mateName} and uses one of today's passes.`, yes: 'Pass piece', no: 'Keep it', danger: true },
+          }).then(() => renderStreets());
         });
         hlDrawer.querySelectorAll('[data-hl-equip]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlEquip}/equip`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-unequip]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlUnequip}/unequip`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-activate]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlActivate}/activate`, {}).then(() => renderStreets()));
-        hlDrawer.querySelectorAll('[data-hl-salvage]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlSalvage}/salvage`, {}).then(() => renderStreets()));
+        hlDrawer.querySelectorAll('[data-hl-salvage]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlSalvage}/salvage`, {}, {
+          confirm: { title: `Salvage ${el.dataset.hlName || 'Hot Loot'}?`, body: 'This permanently breaks down the piece for Tip-Off Gauge pity progress.', yes: 'Salvage piece', no: 'Keep it', danger: true },
+        }).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-ms]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/milestones/${el.dataset.hlMs}/claim`, {}).then(() => renderStreets()));
       };
       if (hlToggle && hlDrawer) hlToggle.onclick = () => {
         const open = hlDrawer.style.display !== 'none';
-        hlDrawer.style.display = open ? 'none' : 'block';
-        if (!open) renderHotLootDrawer();
+        hotLootUiState.open = !open;
+        hlDrawer.style.display = hotLootUiState.open ? 'block' : 'none';
+        if (hotLootUiState.open) renderHotLootDrawer();
       };
       if (keepHotLootOpen && hlDrawer) {
+        hotLootUiState.open = true;
         hlDrawer.style.display = 'block';
         renderHotLootDrawer();
       }
@@ -18101,7 +18226,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'ally-bleed-banner';
-      bar.style.cssText = 'position:sticky;top:0;z-index:60;background:#4a0e14;border-bottom:2px solid var(--bad);padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+      bar.style.cssText = 'position:sticky;top:var(--sat, env(safe-area-inset-top, 0px));z-index:60;background:#4a0e14;border-bottom:2px solid var(--bad);padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
       host.prepend(bar);
     }
     const sec = Math.max(10, Number(d.bleedSeconds || 90));
@@ -18120,23 +18245,35 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   }
 
   async function openBookDrawer() {
+    const returnFocus = document.activeElement;
     const r = await api('GET', '/v1/book');
     if (!r || r.code >= 400) return toast(describe(r?.body, r?.code || 500), true);
     const bk = r.body || {};
     let dlg = $('#book-drawer-modal');
-    if (dlg) dlg.remove();
-    dlg = document.createElement('div');
+    if (dlg) { try { dlg.close?.(); } catch {} dlg.remove(); }
+    dlg = document.createElement('dialog');
     dlg.id = 'book-drawer-modal';
-    dlg.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(8,7,10,.86);display:flex;align-items:center;justify-content:center;padding:16px';
+    dlg.setAttribute('aria-labelledby', 'book-drawer-title');
+    const closeBook = () => {
+      try { dlg.close?.(); } catch {}
+      dlg.remove();
+      if (returnFocus && typeof returnFocus.focus === 'function' && returnFocus.isConnected) {
+        returnFocus.focus({ preventScroll: true });
+      }
+    };
     const chapters = (bk.chapters || []).map((ch, idx) => `
       <details${idx === Number(bk.chapter?.idx || 0) ? ' open' : ''} style="border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;background:var(--panel)">
-        <summary style="cursor:pointer;font-weight:700">Chapter ${idx + 1}: ${esc(ch.name)} <span class="chip">${fmt(ch.done)}/${fmt(ch.of)} · L${fmt(ch.lvl)}+</span></summary>
+        <summary style="cursor:pointer;font-weight:700">Chapter ${idx + 1}: ${esc(ch.name)} <span class="chip">${fmt(ch.done)}/${fmt(ch.of)} · L${fmt(ch.lvl)}+</span>${ch.claimed ? ' <span class="chip" style="border-color:var(--ok);color:var(--ok)">CHEST CLAIMED</span>' : ch.claimable ? ' <span class="chip" style="border-color:var(--gold);color:var(--gold)">CHEST READY</span>' : ''}</summary>
+        ${ch.reward ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px solid var(--line2);border-radius:4px">
+          <div class="d" style="font-size:12px"><b>Chapter Chest:</b> $${fmt(ch.reward.cash)} · +${fmt(ch.reward.respect)} rep · ${esc(String(ch.reward.hotTier || '').toUpperCase())} Hot Loot · Title "${esc(ch.reward.title)}"</div>
+          ${ch.claimable ? `<button type="button" class="act prime" data-claim-chapter="${esc(ch.id)}">Claim Chapter Chest</button>` : ch.claimed ? '<span class="d" style="color:var(--ok)">✓ Claimed</span>' : `<span class="d">${fmt(ch.done)}/${fmt(ch.of)}</span>`}
+        </div>` : ''}
         <div style="margin-top:8px">${(ch.milestones || []).map((ms) => `
           <div style="margin-bottom:8px;padding-left:8px;border-left:2px solid var(--line2)">
-            <div style="font-weight:600;font-size:13px">${esc(ms.name)}</div>
+            <div style="font-weight:600;font-size:13px">${esc(ms.title || ms.name || '')}</div>
             ${(ms.missions || []).map((m) => `
               <div style="margin:4px 0;font-size:12px">
-                <button type="button" class="act" data-book-tab="${esc(m.tab || 'start')}" style="padding:1px 6px;font-size:11px;margin-right:6px">Go →</button>
+                <button type="button" class="act" data-book-tab="${esc(m.tab || 'start')}" style="padding:2px 8px;font-size:12px;margin-right:6px">Go →</button>
                 <b>${esc(m.title)}</b> (${fmt(m.done)}/${fmt(m.of)})
                 <div class="d" style="margin-left:14px">${(m.goals || []).map((g) => `<div>${g.done ? '✓' : '○'} ${esc(g.label || g.id)}</div>`).join('')}</div>
               </div>`).join('')}
@@ -18144,17 +18281,24 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </details>`).join('');
     dlg.innerHTML = `<div class="card" style="max-width:720px;width:100%;max-height:85vh;overflow:auto">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <span class="t">📖 THE BOOK — Nine Chapters of the City</span>
+        <span class="t" id="book-drawer-title">📖 THE BOOK — Nine Chapters of the City</span>
         <button type="button" class="act" id="btn-close-book">Close</button>
       </div>
       ${chapters}
     </div>`;
     document.body.appendChild(dlg);
-    dlg.querySelector('#btn-close-book').onclick = () => dlg.remove();
-    dlg.onclick = (e) => { if (e.target === dlg) dlg.remove(); };
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); closeBook(); });
+    dlg.querySelector('#btn-close-book').onclick = closeBook;
+    dlg.onclick = (e) => { if (e.target === dlg) closeBook(); };
+    dlg.querySelectorAll('[data-claim-chapter]').forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      await act('POST', `/v1/book/chapters/${encodeURIComponent(b.dataset.claimChapter)}/claim`);
+      await openBookDrawer();
+    });
     dlg.querySelectorAll('[data-book-tab]').forEach((b) => b.onclick = () => {
       const tab = b.dataset.bookTab;
-      dlg.remove();
+      closeBook();
       setTab(tab);
     });
   }

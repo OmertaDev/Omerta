@@ -24,7 +24,11 @@
       const current = state();
       return current.me ? `${current.session?.accountId || current.me.accountId || current.me.id || ''}:${current.me.id || ''}` : '';
     };
-    const active = () => !destroyed && !!state().me && state().currentTab === 'start';
+    const eligibleOnStart = () => {
+      const me = state().me;
+      return Boolean(me && (Number(me.level || 1) >= 5 || me.gang));
+    };
+    const active = () => !destroyed && !!state().me && (state().currentTab === 'map' || (state().currentTab === 'start' && eligibleOnStart()));
     const visibleMap = () => active() && (media.matches || stage?.open);
     const districts = () => {
       const here = state().me?.loc || '';
@@ -89,16 +93,7 @@
           if (root.open) { readMap(); paint(); }
         });
       }
-      const resources = document.createElement('dl'); resources.className = 'strategy-resource-ribbon'; resources.setAttribute('aria-label', 'Your resources');
-      for (const [id, label, icon, hint] of [
-        ['cash', 'Cash', '$', 'Cash available to your character'], ['omr', '$OMR', '◈', 'Your liquid $OMR balance'],
-        ['respect', 'Respect', '✦', 'Respect earned by your character'], ['energy', 'Energy', 'ϟ', 'Physical work uses energy'],
-        ['nerve', 'Nerve', '◇', 'Street crimes use nerve'], ['heat', 'Heat', '♨', 'The attention you have drawn from the law'],
-      ]) {
-        const item = document.createElement('div'); item.className = 'strategy-resource'; item.dataset.strategyResource = id; item.title = hint;
-        item.innerHTML = '<span class="strategy-resource-icon" aria-hidden="true"></span><dt></dt><dd><strong></strong></dd>';
-        text(item.querySelector('.strategy-resource-icon'), icon); text(item.querySelector('dt'), label); resources.append(item);
-      }
+      // Wave 33 (#20): Removed duplicate .strategy-resource-ribbon — header HUD + vitals already display live resources.
       const overview = document.createElement('header'); overview.className = 'strategy-overview';
       overview.innerHTML = '<div class="strategy-overview-identity"><p class="strategy-overview-kicker"></p><h2>The balance of power</h2></div><dl class="strategy-overview-stats"></dl>';
       for (const [id, label] of [['family', 'Your family'], ['open', 'Open districts'], ['contests', 'Contests']]) {
@@ -147,7 +142,7 @@
         const button = document.createElement('button'); button.type = 'button'; button.textContent = label; button.dataset.strategyNavigate = tab; button.onclick = () => navigate(tab); inspector.querySelector('.strategy-district-actions').append(button);
       }
       const orders = document.createElement('aside'); orders.className = 'strategy-orders'; orders.setAttribute('aria-label', 'Your next order');
-      root.append(resources, overview, map, inspector, orders);
+      root.append(overview, map, inspector, orders);
       return root;
     }
 
@@ -214,7 +209,8 @@
     }
 
     function mount() {
-      const currentPanel = document.getElementById('tab-start');
+      const targetTab = state().currentTab === 'map' ? 'tab-map' : 'tab-start';
+      const currentPanel = document.getElementById(targetTab);
       if (!currentPanel) return false;
       const desktop = media.matches;
       let root = currentPanel.querySelector(':scope > #strategy-command');
@@ -226,10 +222,15 @@
       } else if (panel !== currentPanel || stage !== root) disposeRenderer();
       panel = currentPanel; stage = root;
       if (state().me?.onchainCrafting) panel.querySelectorAll('.start-first-week').forEach(node => node.remove());
+      const firstJob = panel.querySelector('#start-first-job-card');
       const firstWeek = panel.querySelector('.start-first-week'), orders = stage.querySelector('.strategy-orders');
       orders.hidden = !desktop;
       if (desktop) {
-        if (panel.firstElementChild !== stage) panel.prepend(stage);
+        if (firstJob) {
+          if (firstJob.nextElementSibling !== stage) firstJob.after(stage);
+        } else if (panel.firstElementChild !== stage) {
+          panel.prepend(stage);
+        }
         if (firstWeek && firstWeek.parentElement !== orders) { orders.replaceChildren(); orders.append(firstWeek); }
         else if (!firstWeek) paintOrders(orders);
       } else {
