@@ -26,7 +26,12 @@ async function takeHouse(client: PoolClientLike, tax: DomainValue) {
 }
 
 // ── THE SUPPLIER — makings (§5.3): price drifts ±25% per 4h block, rank-gated ──
+const MAX_MAKINGS_QTY = 2147483647;
+
 export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No calling the Supplier from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No buying makings while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No buying makings under witness protection.');
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
   const parsed = Number(qty);
@@ -34,6 +39,10 @@ export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: 
     throw new GameError('amount', 'Quantity must be a positive whole number.');
   }
   const n = parsed;
+  const curHave = Number(h.owned.makings[drugId] || 0);
+  if (n > MAX_MAKINGS_QTY || curHave + n > MAX_MAKINGS_QTY) {
+    throw new GameError('amount', 'Makings shelf capacity exceeded.');
+  }
   if (tradeRankIdx(Number(ch.trade_rep || 0)) < d.unlock)
     throw new GameError('rank', `The Supplier doesn't show ${d.name} to ${art(TRADE_RANKS[tradeRankIdx(Number(ch.trade_rep || 0))].name, 'a')}. Move more product first.`);
   const unit = Math.round(makingsPriceOf(drugId) * (cityEventOf(dayOf()).mkMult || 1));
@@ -41,13 +50,16 @@ export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: 
   if (!Number.isSafeInteger(cost)) throw new GameError('amount', 'Quantity is too large.');
   if (Number(ch.cash) < cost) throw new GameError('cash', `${n} units of makings run ${usd(cost)} right now.`);
   ch.cash = Number(ch.cash) - cost;
-  h.owned.makings[drugId] = (h.owned.makings[drugId] || 0) + n;
+  h.owned.makings[drugId] = curHave + n;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `makings:${drugId}` });
   return { ok: true, op: 'makings', drug: drugId, name: d.name, unit, qty: n, cost };
 }
 
 // ── LAB LADDER (§5.3): sequential tiers; the top two burn $OMR ──
 export async function upgradeLab(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No fitting out a Kitchen from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No expanding the Kitchen while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No expanding the Kitchen under witness protection.');
   const curIdx = ch.lab ? KITCHENS.findIndex((k: DomainValue) => k.id === ch.lab) : -1;
   const next = KITCHENS[curIdx + 1];
   if (!next) throw new GameError('maxed', 'The Cathedral is as high as chemistry goes.');
@@ -81,6 +93,8 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   if (!k) throw new GameError('no_lab', 'You need a Kitchen first — even a bathtub.');
   if (h.owned.batch) throw new GameError('cooking', "The Kitchen's already working. One batch at a time.");
   if (jailed(ch)) throw new GameError('jailed', 'Nothing cooks while you\'re in county.');
+  if (safeHoused(ch)) throw new GameError('safe', "No firing up the Kitchen while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No cooking under witness protection.');
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
   if (tradeRankIdx(Number(ch.trade_rep || 0)) < d.unlock)
@@ -116,6 +130,8 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
 
 // ── COLLECT (§7.10): fire roll first, then quality; stash merges weighted-average ──
 export async function collect(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No pulling a batch off the burner from lockup.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No pulling a batch off the burner under witness protection.');
   const b = h.owned.batch;
   const k = kitchenOf(ch.lab);
   if (!b || !k) throw new GameError('no_batch', 'Nothing on the burner.');
@@ -171,20 +187,28 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   await consumeStreetActionCooldown(ch, client);
   const ev = cityEventOf(dayOf());
   const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
-  const cornerPremium = rankIdx === 0 ? (CONSTANTS.KITCHEN_ONRAMP_BONUS || 0) : 0;
+  const cornerPremiumRate = (rankIdx === 0 && d.unlock === 0) ? (CONSTANTS.KITCHEN_ONRAMP_BONUS || 0) : 0;
   const ordDealMult = (await activeOrdinance(client))?.dealMult || 1;
   const blk = priceBlock();
   const priorDealt = Number((await client.query(
     'SELECT drug_dealt FROM district_pulse WHERE district=$1 AND price_block=$2',
     [ch.loc, blk],
   )).rows[0]?.drug_dealt || 0);
-  const satActive = priorDealt >= 150 || (priorDealt >= 50 && Number(ch.trade_rep || 0) > 0);
+  const effDealt = priorDealt + n / 2;
+  const satActive = effDealt >= 150 || (effDealt >= 50 && (Number(ch.trade_rep || 0) > 0 || d.unlock > 0));
   const saturationMult = !satActive
     ? 1
-    : Math.max(0.85, 1 - 0.15 * Math.min(1, (priorDealt - 40) / 160));
-  const unit = d.base * demandOf(drugId, ch.loc) * Number(s.quality || 1) * (ev.drugDemand || 1)
-    * (1 + TRADE_RANKS[rankIdx].bonus) * (1 + cornerPremium) * ordDealMult * saturationMult;
-  const gross = Math.floor(unit * n);
+    : Math.max(0.85, 1 - 0.15 * Math.min(1, (effDealt - 40) / 160));
+  const baseUnit = d.base * demandOf(drugId, ch.loc) * Number(s.quality || 1) * (ev.drugDemand || 1)
+    * (1 + TRADE_RANKS[rankIdx].bonus) * ordDealMult * saturationMult;
+  const baseGross = baseUnit * n;
+  const onrampHeadroom = cornerPremiumRate > 0
+    ? Math.max(0, Number(TRADE_RANKS[1]?.at || 25000) - Number(ch.trade_rep || 0))
+    : 0;
+  const onrampBonus = cornerPremiumRate > 0
+    ? Math.min(baseGross, onrampHeadroom) * cornerPremiumRate
+    : 0;
+  const gross = Math.floor(baseGross + onrampBonus);
   await client.query(
     `INSERT INTO district_pulse (district, price_block, drug_dealt, updated_at)
      VALUES ($1, $2, $3, now())
@@ -206,19 +230,22 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   await client.query('UPDATE account_persistent SET product_moved = product_moved + $1 WHERE account_id=$2', [gross, ch.account_id]);
   if (h.acct) h.acct.product_moved = Number(h.acct.product_moved || 0) + gross;
   await bumpFamilyTask(client, h, 'deal', n);
-  await takeHouse(client, tax);
   await h.track(client, ch.account_id, 'deal', { drug: drugId, units: n, heat: Math.round(heatGain * 10) / 10 });
   await h.bumpDaily(client, ch.id, 'deal');
   await bumpMastery(client, h, ch, 'chemistry', 'deal', { units: n }); // THE TRADES — moving product works the same craft
+  await takeHouse(client, tax);
   return { ok: true, op: 'deal', drug: drugId, name: d.name, units: n, earned: net, heat: Math.round(heatGain * 10) / 10,
     play: pl.id, nerve: nerveCost, cooldownMs: PACING.STREET_ACTION_CD_MS,
-    cornerPremium: cornerPremium > 0,
+    cornerPremium: onrampBonus > 0,
     ...(saturationMult < 1 ? { cornerSaturationMult: Math.round(saturationMult * 1000) / 1000 } : {}),
     tradeRank: tradeRankIdx(Number(ch.trade_rep)) };
 }
 
 // ── CREW (§5.3): $50k × (crew+1), max 5 — they sell round the clock via accrual ──
 export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No hiring corner hands from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No hiring corner hands while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No hiring corner hands under witness protection.');
   const crew = Number(ch.crew || 0);
   if (crew >= M4.CREW_MAX) throw new GameError('max', 'Five corners is all one person can keep honest.');
   const cost = M4.CREW_COST_STEP * (crew + 1);
@@ -308,6 +335,9 @@ export async function layOffCrew(ch: CharacterRecord, client: PoolClientLike, h:
 
 // ── HEAT MANAGEMENT (§5.3) ──
 export async function layLow(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No laying low from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're already to ground — surface before working the street to cool heat.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No laying low under witness protection.');
   if (Number(ch.heat || 0) < 5) throw new GameError('cold', "You're already a ghost.");
   const amnesty = (await activeDecree(client))?.id === 'amnesty';
   const poiseLvl = disciplineLvlOf(Number(h.owned?.disciplines?.poise || 0));
@@ -340,6 +370,9 @@ export async function cleanPapers(ch: CharacterRecord, client: PoolClientLike, h
 // ═══ THE KITCHEN → Tier 4 ═══
 
 export async function upgradeModule(ch: CharacterRecord, modId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No upgrading the lab from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No upgrading the lab while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No upgrading the lab under witness protection.');
   const mod = Object.hasOwn(KITCHEN.MODULES, modId) ? KITCHEN.MODULES[modId] : null;
   if (!mod) throw new GameError('bad_module', 'No such lab module.');
   if (!ch.lab) throw new GameError('no_lab', 'Fit a Kitchen before you soup it up.');
@@ -365,6 +398,8 @@ export async function cutStash(ch: CharacterRecord, drugId: DomainValue, client:
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
   if (jailed(ch)) throw new GameError('jailed', "You can't cut product from a cell.");
+  if (safeHoused(ch)) throw new GameError('safe', "No cutting product while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No cutting product under witness protection.');
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);
   if (!s || Number(s.qty) < 1) throw new GameError('stash', `No ${d.name} in the stash to cut.`);
   const curQuality = Number(s.quality);

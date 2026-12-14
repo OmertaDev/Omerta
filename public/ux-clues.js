@@ -4,9 +4,15 @@
   'use strict';
   const element = (tag, text, className) => { const node = document.createElement(tag); if (text != null) node.textContent = String(text); if (className) node.className = className; return node; };
   let lastFeedback = null;
-  window.renderOmertaCluePuzzle = (slot, board, { action, refresh } = {}) => {
+  window.renderOmertaCluePuzzle = (slot, board, { action, refresh, characterId } = {}) => {
     const scroll = board?.scroll, puzzle = scroll?.interaction;
     if (!slot || puzzle?.version !== 2) return false;
+    const actorScope = characterId != null && characterId !== ''
+      ? String(characterId)
+      : (board?.characterId != null && board.characterId !== '' ? String(board.characterId) : '');
+    const scrollFamily = `${actorScope}|${scroll.tierName || ''}|${scroll.of || ''}`;
+    const choiceSig = (puzzle.choices || []).map((c) => c?.id || '').join(',');
+    const stepSignature = `${scrollFamily}|${scroll.step}|${scroll.riddle || ''}|${choiceSig}`;
     const card = element('section', null, 'card clue-puzzle');
     card.dataset.cluePuzzle = puzzle.kind;
     const heading = element('h3', 'The treasure trail');
@@ -26,7 +32,13 @@
     }
     const submit = element('button', `${puzzle.actionLabel || 'Submit deduction'} (${board.digEnergy} energy)`, 'act');
     submit.type = 'submit';
-    const prior = lastFeedback && lastFeedback.step === scroll.step && Date.now() - lastFeedback.at < 30000 ? lastFeedback.text : '';
+    const feedbackMatches = lastFeedback
+      && Date.now() - lastFeedback.at < 30000
+      && lastFeedback.scope === actorScope
+      && lastFeedback.step === scroll.step
+      && (lastFeedback.advanced ? lastFeedback.family === scrollFamily : lastFeedback.sig === stepSignature);
+    if (lastFeedback && !feedbackMatches) lastFeedback = null;
+    const prior = feedbackMatches ? lastFeedback.text : '';
     const result = element('p', prior, 'clue-puzzle-result'); result.setAttribute('role', 'status'); result.setAttribute('aria-live', 'polite');
     form.append(fieldset, submit, result); card.append(form);
     card.append(element('p', 'Travel to the district in the riddle first. Each deduction costs energy; a wrong answer keeps the current step.', 'clue-puzzle-meta'));
@@ -51,10 +63,10 @@
           lastFeedback = null;
           if (typeof refresh === 'function') await refresh();
         } else if (ok2xx && body.ok) {
-          lastFeedback = { step: Number(body.step || (scroll.step + 1)), text, at: Date.now() };
+          lastFeedback = { scope: actorScope, family: scrollFamily, sig: null, step: Number(body.step || (scroll.step + 1)), advanced: true, text, at: Date.now() };
           if (typeof refresh === 'function') await refresh();
         } else {
-          lastFeedback = { step: scroll.step, text, at: Date.now() };
+          lastFeedback = { scope: actorScope, family: scrollFamily, sig: stepSignature, step: scroll.step, advanced: false, text, at: Date.now() };
         }
       } catch {
         if (card.isConnected && slot.contains(card)) result.textContent = 'The deduction could not be confirmed. Refresh the trail before trying again.';

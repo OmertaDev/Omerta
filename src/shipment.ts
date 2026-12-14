@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ═══ THE SHIPMENT (omerta-scarcity-design.md §3) — the contested material ═══
-import { GameError, notify, bus } from './game.ts';
+import { GameError, assertStreetActor, notify, bus } from './game.ts';
 import { accountDailyClaimRows, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { SHIPMENT, DISTRICTS, commissionOf, shipmentDistrictOf, shipmentForecast, shipmentCityCap,
   dayOf, jailed, usd, districtName } from './rules.ts';
@@ -68,7 +68,12 @@ export async function shipmentBoard(ch: CharacterRecord, client: PoolClientLike,
 }
 
 export async function takeShipment(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', "The shipment came and went while you sat in a cell.");
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'The shipment came and went while you sat in a cell.',
+    hosp: "You're in no shape to haul crates off the dock.",
+    safe: 'No grabbing the contested shipment from a safehouse — come out first.',
+    witpro: 'No grabbing the contested shipment under witness protection.',
+  } });
   const day = dayOf();
   const row = await dayRow(client, day);
   if (ch.loc !== row.district)

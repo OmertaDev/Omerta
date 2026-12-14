@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // Authenticated UX companion, crew workspace/community, mentor subjects, investigation/story
 // reader, questing legacy, and community mystery workshop routes (Wave 23 #63).
 import * as G from '../game.ts';
+import * as Crew from '../crew.ts';
 import {
   tacticsBoard,
   crewWorkspaceBoard,
@@ -33,6 +34,39 @@ const stripChar = (r: DomainValue) => {
   return rest;
 };
 
+const OPTIONAL_CREW_FIRST_CHARACTER_LOCKS = Object.freeze({
+  beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+    const snapshot = (await client.query(
+      'SELECT crew_id FROM crew_members WHERE account_id=$1',
+      [accountId],
+    )).rows[0];
+    if (!snapshot) return null;
+    const crew = (await client.query(
+      'SELECT id FROM crews WHERE id=$1 FOR UPDATE',
+      [snapshot.crew_id],
+    )).rows[0];
+    return crew?.id || null;
+  },
+  afterAccountLock: async (client: PoolClientLike, accountId: DomainValue, _character: DomainValue, crewId: DomainValue) => {
+    const membership = (await client.query(
+      'SELECT crew_id FROM crew_members WHERE account_id=$1 FOR UPDATE',
+      [accountId],
+    )).rows[0];
+    const currentCrewId = membership?.crew_id || null;
+    if (currentCrewId !== crewId) {
+      throw new G.GameError('crew_changed', 'Your Crew membership changed during this action.');
+    }
+  },
+});
+
+function communityLockHooks(body: DomainValue) {
+  const type = typeof body?.type === 'string' ? body.type.trim() : '';
+  if (type !== 'manual' && type !== 'crest') return null;
+  const scope = body?.scope === 'family' ? 'family' : body?.scope === 'crew' ? 'crew' : 'auto';
+  if (scope === 'family') return null;
+  return scope === 'crew' ? Crew.CREW_FIRST_CHARACTER_LOCKS : OPTIONAL_CREW_FIRST_CHARACTER_LOCKS;
+}
+
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.get('/v1/ux/tactics', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -57,7 +91,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/ux/community', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     try {
       const out = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-        mutateCrewCommunity(client, ch, req.body || {}));
+        mutateCrewCommunity(client, ch, req.body || {}), communityLockHooks(req.body));
       return stripChar(out);
     } catch (e: DomainValue) {
       if (e?.code === 'community_conflict') {
