@@ -171,21 +171,37 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
   if (call.npc_character !== npc.id) throw new GameError('wrong_contact', 'That is not who called you.');
   if (ch.loc !== call.district)
     throw new GameError('district', `They're waiting at ${districtName(call.district)} — travel there first.`, { district: call.district });
-  if (npc.loc !== call.district || jailed(npc)) {
+  if (npc.loc !== call.district || jailed(npc) || hospitalized(npc) || safeHoused(npc) || witproActive(npc)) {
     await client.query('DELETE FROM contact_calls WHERE character_id=$1', [ch.id]);
-    return { ok: true, call: true, voided: true, from: npc.name,
-      message: jailed(npc)
-        ? "They got pinched since they called — the job's off."
-        : "They moved on since they called — the job's off." };
+    const message = jailed(npc)
+      ? "They got pinched since they called — the job's off."
+      : hospitalized(npc)
+        ? "They ended up under the Doc's care since they called — the job's off."
+        : (safeHoused(npc) || witproActive(npc))
+          ? "They went to ground since they called — the job's off."
+          : "They moved on since they called — the job's off.";
+    return { ok: true, call: true, voided: true, from: npc.name, message };
   }
   const live = call.kind === 'freight'
     ? Math.floor(Number(call.qty) * goodPriceOf(call.good_id, call.district) * CONTACTS.CALL_FREIGHT_PREMIUM_BPS / 10000)
     : Infinity;
-  const pay = Math.min(Number(call.pay), live, Math.floor(Number(npc.cash)));
-  if (pay <= 0) {
-    await client.query('DELETE FROM contact_calls WHERE character_id=$1', [ch.id]);
-    return { ok: true, call: true, voided: true, from: npc.name,
-      message: "They got turned over since they called — the job's off." };
+  const npcCash = Math.floor(Number(npc.cash));
+  let pay: number;
+  if (call.kind === 'freight') {
+    const due = Math.min(Number(call.pay), live);
+    if (due <= 0 || npcCash < due) {
+      await client.query('DELETE FROM contact_calls WHERE character_id=$1', [ch.id]);
+      return { ok: true, call: true, voided: true, from: npc.name,
+        message: "They got turned over since they called — the job's off." };
+    }
+    pay = due;
+  } else {
+    pay = Math.min(Number(call.pay), npcCash);
+    if (pay <= 0) {
+      await client.query('DELETE FROM contact_calls WHERE character_id=$1', [ch.id]);
+      return { ok: true, call: true, voided: true, from: npc.name,
+        message: "They got turned over since they called — the job's off." };
+    }
   }
   if (call.kind === 'freight') {
     const qty = Number(call.qty);
@@ -212,7 +228,7 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
     [ch.account_id, npc.account_id]);
   const jobs = Number(bumped.rows[0]?.jobs || 0);
   let cityFavor: DomainValue = null;
-  if (jobs === 3 || jobs === 7 || jobs === 12) {
+  if (jobs === 3 || jobs === 7 || jobs === 12 || (jobs > 12 && (jobs - 12) % 3 === 0)) {
     const targetNpc = (npc?.is_npc && npc.alive !== false && npc.id !== ch.id)
       ? npc
       : ((await client.query(
@@ -230,23 +246,25 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
           WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
         [ch.id, ownerGen, targetNpc.id, npcGen],
       )).rows[0];
-      const nextFavor = Math.min(3, Math.max(1, Number(curFavor?.favor || 0) + 1));
-      if (curFavor) {
-        await client.query(
-          `UPDATE city_npc_favors SET favor=$5, updated_at=now()
-            WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
-          [ch.id, ownerGen, targetNpc.id, npcGen, nextFavor],
-        );
-      } else {
-        await client.query(
-          `INSERT INTO city_npc_favors (owner_character_id, owner_generation, npc_character_id, npc_generation, favor, updated_at)
-           VALUES ($1, $2, $3, $4, $5, now())
-           ON CONFLICT (owner_character_id, owner_generation, npc_character_id, npc_generation)
-           DO UPDATE SET favor = LEAST(3, city_npc_favors.favor + 1), updated_at = now()`,
-          [ch.id, ownerGen, targetNpc.id, npcGen, nextFavor],
-        );
+      if (Number(curFavor?.favor || 0) < 3) {
+        const nextFavor = Math.min(3, Math.max(1, Number(curFavor?.favor || 0) + 1));
+        if (curFavor) {
+          await client.query(
+            `UPDATE city_npc_favors SET favor=$5, updated_at=now()
+              WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
+            [ch.id, ownerGen, targetNpc.id, npcGen, nextFavor],
+          );
+        } else {
+          await client.query(
+            `INSERT INTO city_npc_favors (owner_character_id, owner_generation, npc_character_id, npc_generation, favor, updated_at)
+             VALUES ($1, $2, $3, $4, $5, now())
+             ON CONFLICT (owner_character_id, owner_generation, npc_character_id, npc_generation)
+             DO UPDATE SET favor = LEAST(3, city_npc_favors.favor + 1), updated_at = now()`,
+            [ch.id, ownerGen, targetNpc.id, npcGen, nextFavor],
+          );
+        }
+        cityFavor = { npcId: targetNpc.id, favor: nextFavor };
       }
-      cityFavor = { npcId: targetNpc.id, favor: nextFavor };
     }
   }
   await h.track(client, ch.account_id, 'contact_call', { kind: call.kind, pay });

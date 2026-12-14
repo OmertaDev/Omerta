@@ -89,11 +89,17 @@ export async function postFavor(ch: CharacterRecord, opts: DomainValue, client: 
   if (safeHoused(ch)) throw new GameError('safe', "Can't put work out while you're to ground — a safehouse is a shield, not a bank.");
   const good = GOODS.find((g: DomainValue) => g.id === opts.goodId);
   if (!good) throw new GameError('bad_good', 'No such trade good.');
-  const qty = Math.floor(Number(opts.qty) || 0);
-  if (!Number.isFinite(qty) || qty < 1 || qty > FAVOR.MAX_QTY)
+  const parseWholeInt = (v: DomainValue) => {
+    if (typeof v === 'boolean' || v === null || v === undefined) return NaN;
+    if (typeof v === 'string' && v.trim() === '') return NaN;
+    const n = Number(v);
+    return Number.isSafeInteger(n) ? n : NaN;
+  };
+  const qty = parseWholeInt(opts?.qty);
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > FAVOR.MAX_QTY)
     throw new GameError('qty', `Ask for 1–${FAVOR.MAX_QTY} units.`);
-  const pay = Math.floor(Number(opts.pay) || 0);
-  if (!Number.isFinite(pay) || pay < FAVOR.MIN_PAY || pay > FAVOR.MAX_PAY)
+  const pay = parseWholeInt(opts?.pay);
+  if (!Number.isSafeInteger(pay) || pay < FAVOR.MIN_PAY || pay > FAVOR.MAX_PAY)
     throw new GameError('pay', `The pay runs ${usd(FAVOR.MIN_PAY)}–${usd(FAVOR.MAX_PAY)}.`);
   const district = DISTRICTS.find((d: DomainValue) => d.id === (opts.district || ch.loc))?.id;
   if (!district) throw new GameError('bad_district', 'No such district.');

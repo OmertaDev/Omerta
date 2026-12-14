@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SPEAKEASY — the social hub (omerta-speakeasy-design.md). ONE club per district, opened by a made
 import { GameError, assertStreetActor, bus, skillMult, bumpMastery } from './game.ts';
-import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
+import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -396,11 +396,14 @@ export async function applyDecor(ch: CharacterRecord, styleId: DomainValue, clie
 
 export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const S = SPEAKEASY.STANDOVER;
-  assertStreetActor(ch, { witpro: false, msgs: {
+  assertStreetActor(ch, { msgs: {
     jailed: 'No muscle work from lockup.',
     hosp: "You're in no shape to lean on anyone.",
-    safe: "You can't run a standover while you're supposed to be to ground." } });
+    safe: "You can't run a standover while you're supposed to be to ground.",
+    witpro: "You're in protective custody — keep your head down." } });
   if (hospitalized(owner)) throw new GameError('hosp', "They're under the Doc's care — even we have rules."); // audit F1: shakedown parity
+  if (safeHoused(owner)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (witproActive(owner)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (levelOf(Number(ch.respect)) < SPEAKEASY.MIN_LEVEL) throw new GameError('level', `Standing over a made man's club takes level ${SPEAKEASY.MIN_LEVEL}.`);
   if (!isMade(h.acct)) throw new GameError('made', 'The room only hands a house to a made man. Pay your dues first.');
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there to lean on the place.");

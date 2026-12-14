@@ -67,15 +67,23 @@ export const siegeDamage = (fighters: DomainValue) => fighters * PRIME_TIME.SIEG
 
 export function primeTimeSummary(now = Date.now()) {
   const s = statusNow(now);
-  const mode = s.pt.mode, happy = s.pt.mechanic === 'happyhour';
-  const title = happy ? 'Prime Time — Happy Hour' : 'Prime Time — Answer the Call';
+  const mode = s.pt.mode, happy = s.pt.mechanic === 'happyhour', siege = s.pt.mechanic === 'siege';
+  const title = happy
+    ? 'Prime Time — Happy Hour'
+    : siege
+      ? 'Prime Time — Siege'
+      : 'Prime Time — Answer the Call';
   const sub = happy
     ? (s.live
       ? (mode === 'value' ? `The house is buying — ${PRIME_TIME.HAPPY_ROUNDS} rounds of walking-around money while the bar's open.` : 'The house is buying — a few rounds with the crew sharpen the card sense.')
       : 'Tonight the house buys rounds for one hour — be at the bar.')
-    : (s.live
-      ? (mode === 'value' ? 'The city\'s out. Answer the call — the more who show, the bigger the cut.' : `The city's out. Answer the call for tonight's badge: ${s.pt.title}.`)
-      : (mode === 'value' ? 'Tonight the whole city gathers for one hour — show up and share the take.' : 'Tonight the whole city gathers for one hour — show up for the badge.'));
+    : siege
+      ? (s.live
+        ? (mode === 'value' ? `The gates are open. Storm the compound with the city — crack it for $${PRIME_TIME.SIEGE_CASH.toLocaleString()} each.` : `The gates are open. Storm the compound with the city for tonight's badge: ${PRIME_TIME.SIEGE_TITLE}.`)
+        : (mode === 'value' ? 'Tonight the city storms the compound for one hour — crack the gates together for the purse.' : `Tonight the city storms the compound for one hour — crack the gates for the ${PRIME_TIME.SIEGE_TITLE} badge.`))
+      : (s.live
+        ? (mode === 'value' ? 'The city\'s out. Answer the call — the more who show, the bigger the cut.' : `The city's out. Answer the call for tonight's badge: ${s.pt.title}.`)
+        : (mode === 'value' ? 'Tonight the whole city gathers for one hour — show up and share the take.' : 'Tonight the whole city gathers for one hour — show up for the badge.'));
   return { kind: 'primetime', icon: '🌃', title, subtitle: sub, tab: 'start',
     live: s.live, closesSeconds: s.live ? s.secondsToEnd : null, opensSeconds: s.live ? null : s.secondsToStart };
 }

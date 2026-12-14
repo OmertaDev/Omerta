@@ -43,16 +43,25 @@ export async function enterSafehouse(ch: CharacterRecord, client: PoolClientLike
 
 // ═══════════════════ BODYGUARDS — TWO-PARTY PROTECTION (M7 Phase 4) ═══════════════════
 
+const MAX_BODYGUARD_PRICE = 100_000_000;
+
 export async function offerBodyguard(ch: CharacterRecord, price: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const p = Math.floor(Number(price) || 0);
+  const raw = Number(price);
+  if (price !== null && price !== undefined && price !== '' && (!Number.isFinite(raw) || raw > MAX_BODYGUARD_PRICE)) {
+    throw new GameError('price', `Protection rates must be a finite dollar figure up to ${usd(MAX_BODYGUARD_PRICE)}.`);
+  }
+  const p = Math.floor(raw || 0);
   if (p <= 0) { ch.guard_price = null; return { ok: true, offering: false }; }
-  if (!Number.isFinite(p)) throw new GameError('price', 'Name a real number.'); // Infinity/NaN → NUMERIC write 500
+  if (!Number.isSafeInteger(p)) throw new GameError('price', 'Name a real number.'); // Infinity/NaN → NUMERIC write 500
   if (p < M3.BODYGUARD_MIN_PRICE) throw new GameError('min', `Nobody stands in front of a bullet for less than ${usd(M3.BODYGUARD_MIN_PRICE)}.`);
   ch.guard_price = p;
   return { ok: true, offering: true, price: p };
 }
 
 export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot hire a street shadow from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "Cannot hire a bodyguard while you're to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No private guards under marshal protection.');
   const price = guard.guard_price != null ? Math.floor(Number(guard.guard_price)) : 0;
   if (!(price > 0)) throw new GameError('not_offering', "They're not in the protection business.");
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No guard alive steps in front of a mad dog. Earn some honor first.');
@@ -144,7 +153,7 @@ export async function bodyguardBoard(pool: Queryable, viewerId: DomainValue = nu
   };
 }
 
-export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, attacker: CharacterRecord, victim: CharacterRecord) {
+export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, attacker: CharacterRecord, victim: CharacterRecord, opts: DomainValue = {}) {
   if (!victim.guarded_by || !victim.guarded_until || new Date(victim.guarded_until) <= new Date()) return null;
   if (victim.guarded_by === attacker.id) return null; // the betrayal
   const gRow = (await client.query(
@@ -200,7 +209,7 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
     victim.guarded_until = null;
   }
   let counterDamage = 0;
-  if (enforcer && attacker?.id && attacker.health != null) {
+  if (enforcer && !opts?.remote && attacker?.id && attacker.health != null) {
     counterDamage = 20;
     attacker.health = Math.max(1, Number(attacker.health) - counterDamage);
   }

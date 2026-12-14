@@ -4,8 +4,12 @@ import { coolLeft } from './rules.ts';
 export function heistMemberReadiness(member: DomainValue, now = Date.now()) {
   if (!member.alive) return { ready: false, committed: false, blockers: ['dead'] };
   const committed = !!(member.committed_until && new Date(member.committed_until).getTime() > now);
-  if (member.safe_until && new Date(member.safe_until).getTime() > now) {
-    return { ready: false, committed, blockers: ['safehouse'] };
+  const hardBlockers: DomainValue[] = [];
+  if (member.safe_until && new Date(member.safe_until).getTime() > now) hardBlockers.push('safehouse');
+  if (member.witpro_until && new Date(member.witpro_until).getTime() > now) hardBlockers.push('witpro');
+  if (member.bleeding) hardBlockers.push('bleeding');
+  if (hardBlockers.length) {
+    return { ready: false, committed, blockers: hardBlockers };
   }
   if (committed) return { ready: true, committed: true, blockers: [] };
   const blockers: DomainValue[] = [];

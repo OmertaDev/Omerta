@@ -50,14 +50,27 @@ export async function setPlate(ch: CharacterRecord, carId: DomainValue, plate: D
   return { ok: true, carId, plate: p, car: carOf(car.model_id)?.name || null, omr: VANITY.PLATE_OMR };
 }
 
+async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
+  if (!gangId) return null;
+  return (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, characterId],
+  )).rows[0]?.role || null;
+}
+
 export async function recolorGang(ch: CharacterRecord, color: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss picks the family colors.');
   const c = String(color || '').trim().toLowerCase();
   if (!/^#[0-9a-f]{6}$/.test(c)) throw new GameError('color', "A crest color is '#rrggbb'.");
-  if (h.owned.gang && String(h.owned.gang.color || '').toLowerCase() === c)
+  const g = (await client.query('SELECT id, color FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (await liveGangRole(client, g.id, ch.id) !== 'boss') {
+    throw new GameError('rank', 'Only the boss picks the family colors.');
+  }
+  if (String(g.color || '').toLowerCase() === c)
     throw new GameError('same', 'The family already flies those colors.');
   await spendOmr(client, h, VANITY.GANG_COLOR_OMR, 'vanity:gang:color');
-  await client.query('UPDATE gangs SET color=$2 WHERE id=$1', [h.owned.gangId, c]);
+  await client.query('UPDATE gangs SET color=$2 WHERE id=$1', [g.id, c]);
   if (h.owned.gang) h.owned.gang.color = c;
   return { ok: true, color: c, omr: VANITY.GANG_COLOR_OMR };
 }
@@ -65,6 +78,10 @@ export async function recolorGang(ch: CharacterRecord, color: DomainValue, clien
 export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss commissions the family seal.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (await liveGangRole(client, g.id, ch.id) !== 'boss') {
+    throw new GameError('rank', 'Only the boss commissions the family seal.');
+  }
   const next = GANG_SEALS.find((s: DomainValue) => s.tier === Number(g.seal || 0) + 1);
   if (!next) throw new GameError('maxed', 'The family already bears the highest seal there is.');
   if (Number(g.omr_reserve) < next.omr)
@@ -82,7 +99,10 @@ export async function buyFoundation(ch: CharacterRecord, client: PoolClientLike,
   if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
-  if (!g) throw new GameError('gang', 'No family to endow.');
+  if (!g) throw new GameError('no_gang', 'No family to endow.');
+  const liveRole = await liveGangRole(client, g.id, ch.id);
+  if (liveRole !== 'boss' && liveRole !== 'underboss')
+    throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
   const next = FOUNDATION.TIERS.find((t: DomainValue) => t.tier === Number(g.foundation || 0) + 1);
   if (!next) throw new GameError('maxed', 'The family is already the highest pillar of the community there is.');
   if (Number(g.omr_reserve) < next.omr)
@@ -111,6 +131,10 @@ export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: Do
   if (newName != null && !/^[\w .,'&-]+$/.test(newName)) throw new GameError('name', 'Family name: letters, numbers and simple punctuation only (no look-alike unicode).'); // R8
   if (newTag != null && !/^[A-Z0-9]{2,4}$/.test(newTag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (await liveGangRole(client, g.id, ch.id) !== 'boss') {
+    throw new GameError('rank', 'Only the boss renames the family.');
+  }
   const finalName = newName ?? g.name, finalTag = newTag ?? g.tag;
   if (finalName === g.name && finalTag === g.tag)
     throw new GameError('same', 'The family already goes by that name and tag.');

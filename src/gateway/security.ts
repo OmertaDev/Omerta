@@ -29,6 +29,22 @@ export function canonical(value: DomainValue): DomainValue {
   return JSON.stringify(value);
 }
 
+export function isValidIsoDateTime(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return false;
+  if (match[8] && (Number(match[9]) > 23 || Number(match[10]) > 59)) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() + 1 !== month || probe.getUTCDate() !== day) return false;
+  return Number.isFinite(Date.parse(value));
+}
+
 export function validate(value: DomainValue, schema: DomainValue) {
   if (!schema) fail('invalid_arguments');
   if (schema.enum && !schema.enum.includes(value)) fail('invalid_arguments');
@@ -48,7 +64,7 @@ export function validate(value: DomainValue, schema: DomainValue) {
     if (typeof value !== 'string' || value.length < (schema.minLength || 0)
         || value.length > (schema.maxLength ?? 4096)
         || (schema.pattern && !new RegExp(schema.pattern).test(value))
-        || (schema.format === 'date-time' && (!/^\d{4}-\d{2}-\d{2}T/.test(value) || !Number.isFinite(Date.parse(value))))) fail('invalid_arguments');
+        || (schema.format === 'date-time' && !isValidIsoDateTime(value))) fail('invalid_arguments');
   } else if (schema.type === 'integer' || schema.type === 'number') {
     if (typeof value !== 'number' || !Number.isFinite(value)
         || (schema.type === 'integer' && !Number.isSafeInteger(value))
@@ -115,8 +131,8 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
       const nowIso = new Date(now()).toISOString();
       const activeCount = Number((await db.query(
         `SELECT COUNT(*)::int AS n FROM agent_gateway_connections
-          WHERE account_id=$1 AND revoked_at IS NULL AND expires_at > $2`,
-        [accountId, nowIso],
+          WHERE account_id=$1 AND revoked_at IS NULL AND expires_at > $2 AND token_version=$3`,
+        [accountId, nowIso, account.token_version],
       )).rows[0]?.n || 0);
       if (activeCount >= MAX_ACTIVE_CONNECTIONS) fail('too_many_connections', 409);
       const id = crypto.randomUUID(), token = 'ogw_' + crypto.randomBytes(32).toString('base64url');
@@ -144,10 +160,15 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
   }
   async function list(accountId: DomainValue) {
     const nowIso = new Date(now()).toISOString();
-    return { connections: (await pool.query(`SELECT * FROM agent_gateway_connections
-      WHERE account_id=$1
-      ORDER BY (CASE WHEN revoked_at IS NULL AND expires_at > $2 THEN 0 ELSE 1 END) ASC, created_at DESC, id
-      LIMIT 100`, [accountId, nowIso])).rows.map(connectionView) };
+    return { connections: (await pool.query(`SELECT c.*, a.token_version AS current_version
+      FROM agent_gateway_connections c
+      JOIN accounts a ON a.id=c.account_id
+      WHERE c.account_id=$1
+      ORDER BY (CASE WHEN c.revoked_at IS NULL AND c.expires_at > $2 AND c.token_version = a.token_version THEN 0 ELSE 1 END) ASC, c.created_at DESC, c.id
+      LIMIT 100`, [accountId, nowIso])).rows.map((row: DomainValue) => ({
+        ...connectionView(row),
+        ...(row.revoked_at == null && Number(row.token_version) !== Number(row.current_version) ? { state: 'revoked' } : {}),
+      })) };
   }
   async function revokeAll(accountId: DomainValue) {
     const result = await pool.query(`UPDATE agent_gateway_connections SET revoked_at=$1

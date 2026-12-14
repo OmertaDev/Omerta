@@ -55,7 +55,7 @@ export async function warBoard(db: Queryable, ch: DomainValue = null) {
     return { id: r.id, name: r.name, tag: r.tag, members: counts[r.id] || 0,
       strengthPct: Math.round((p / FAMILY_WAR.POOL_MAX) * 100), defense: defenseOf(p),
       loot: Math.min(Math.floor(p * FAMILY_WAR.RAID_BPS / 10000), FAMILY_WAR.RAID_MAX, Math.floor(p)),
-      canRaid: !!ch && lvl >= FAMILY_WAR.RAID_MIN_LVL,
+      canRaid: !!ch && lvl >= FAMILY_WAR.RAID_MIN_LVL && !mine && !myPact[r.id]?.active,
       heldBy: holder ? { name: holder.name, tag: holder.tag, mine } : null,
       tributePending: mine ? familyTribute(r.tribute_at, now.getTime()) : null,
       pact: myPact[r.id] || null, allies: allies[r.id] || [],
@@ -95,9 +95,26 @@ export async function raidFamily(ch: CharacterRecord, gangId: DomainValue, clien
   if (Number(ch.energy) < FAMILY_WAR.RAID_ENERGY) throw new GameError('energy', `A raid takes ${FAMILY_WAR.RAID_ENERGY} energy.`);
   if (Number(ch.ammo) < FAMILY_WAR.RAID_AMMO) throw new GameError('ammo', `Bring at least ${FAMILY_WAR.RAID_AMMO} rounds.`);
 
-  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  const preGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0]?.gang_id || null;
+  if (preGang && preGang === gangId) throw new GameError('own_family', "That's your own family.");
+  let g: DomainValue = null;
+  let myGang: DomainValue = null;
+  if (preGang) {
+    for (const id of [String(preGang), String(gangId)].sort()) {
+      if (id === String(gangId)) {
+        g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+      } else {
+        const mine = (await client.query(
+          'SELECT g.id FROM gangs g JOIN gang_members m ON m.gang_id = g.id WHERE g.id=$1 AND m.character_id=$2 FOR SHARE OF g',
+          [preGang, ch.id],
+        )).rows[0];
+        myGang = mine?.id || null;
+      }
+    }
+  } else {
+    g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  }
   if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to hit.');
-  const myGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0]?.gang_id;
   if (myGang && myGang === gangId) throw new GameError('own_family', "That's your own family.");
   if (myGang && g.held_by_gang === myGang) throw new GameError('own_vassal', "You already hold that outfit — you don't raid your own vassal.");
   if (myGang && await pactBetween(client, myGang, gangId)) throw new GameError('pact', "You've a sworn peace with them — break the pact first (and wear the mark).");
@@ -189,21 +206,28 @@ export async function declareNpcWar(ch: CharacterRecord, gangId: DomainValue, cl
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no declaring family wars.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss declares a family war.');
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (gangId === h.owned.gangId) throw new GameError('own_family', "You can't declare war on your own family.");
   const W = FAMILY_WAR.WAR;
-  const g = (await client.query('SELECT id, name, npc_flag, held_by_gang FROM gangs WHERE id=$1', [gangId])).rows[0];
-  if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to war on.');
-  if (g.held_by_gang === h.owned.gangId) throw new GameError('own_vassal', 'You already hold that outfit — no war to declare.');
-  if (await pactBetween(client, h.owned.gangId, gangId)) {
-    throw new GameError('pact', "You've a sworn peace with them — break the pact first (and wear the mark).");
+  let us: DomainValue = null;
+  let g: DomainValue = null;
+  for (const id of [String(h.owned.gangId), String(gangId)].sort()) {
+    const row = (await client.query('SELECT id, name, treasury, npc_flag, held_by_gang FROM gangs WHERE id=$1 FOR UPDATE', [id])).rows[0];
+    if (id === String(h.owned.gangId)) us = row;
+    else g = row;
   }
-  const us = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', "You're not in a family.");
+  if (us.npc_flag) throw new GameError('npc', 'NPC families do not declare player war campaigns.');
   const liveRole = (await client.query(
     'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
     [h.owned.gangId, ch.id],
   )).rows[0]?.role;
   if (liveRole !== 'boss' && liveRole !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss declares a family war.');
+  }
+  if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to war on.');
+  if (g.held_by_gang === h.owned.gangId) throw new GameError('own_vassal', 'You already hold that outfit — no war to declare.');
+  if (await pactBetween(client, h.owned.gangId, gangId)) {
+    throw new GameError('pact', "You've a sworn peace with them — break the pact first (and wear the mark).");
   }
   const active = (await client.query(
     'SELECT npc_gang FROM npc_wars WHERE attacker_gang=$1 AND NOT resolved AND ends_at > now()', [h.owned.gangId])).rows;
@@ -268,6 +292,9 @@ export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClie
     [h.owned.gangId],
   )).rows;
   const g = lockedGangs.find((r: DomainValue) => String(r.id) === String(h.owned.gangId));
+  if (!g) throw new GameError('no_gang', "You're not in a family.");
+  const liveMember = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0];
+  if (!liveMember) throw new GameError('no_gang', "You're not in a family.");
   const held = lockedGangs.filter((r: DomainValue) => String(r.held_by_gang) === String(h.owned.gangId) && r.npc_flag);
   let total = 0; const collected: DomainValue[] = [];
   for (const r of held) {
@@ -304,7 +331,11 @@ export async function sweepFamilyAggro(pool: DbPool) {
         [a.gang_id, a.target_character],
       ); // one shot — hit or lost trail
       if (claimed.rowCount && g && t) {
-        const reachable = !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t) && !penSafe(t) && !inHole(t);
+        const bleeding = !!(await client.query(
+          "SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1",
+          [t.id],
+        )).rows[0];
+        const reachable = !bleeding && !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t) && !penSafe(t) && !inHole(t);
         const hit = reachable && (process.env.FAMILY_RETAL_P != null ? Number(process.env.FAMILY_RETAL_P) >= 1 : Math.random() < FAMILY_WAR.RETAL_P);
         if (hit) {
           await client.query('UPDATE characters SET hosp_until=$2 WHERE id=$1', [t.id, new Date(Date.now() + FAMILY_WAR.RETAL_HOSP_MS)]);
@@ -399,7 +430,7 @@ async function sweepNpcAggressionInner(pool: DbPool) {
         const allyIds = (await c.query(
           "SELECT gang_a, gang_b FROM gang_relations WHERE kind='pact' AND accepted AND until > now() AND (gang_a=$1 OR gang_b=$1)", [ag.npc_gang])).rows
           .map((r: DomainValue) => (r.gang_a === ag.npc_gang ? r.gang_b : r.gang_a));
-        const npc = new Set((await c.query('SELECT id FROM gangs WHERE npc_flag')).rows.map((r: DomainValue) => r.id));
+        const npc = new Set((await c.query('SELECT id FROM gangs WHERE npc_flag AND held_by_gang IS NULL')).rows.map((r: DomainValue) => r.id));
         let joined = 0;
         for (const allyId of shuffle(allyIds)) {
           if (joined >= A.ALLY_JOIN_MAX) break;

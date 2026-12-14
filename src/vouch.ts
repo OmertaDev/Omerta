@@ -21,6 +21,7 @@ const outCount = async (client: PoolClientLike, acct: DomainValue) =>
   Number((await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [acct])).rows[0].n);
 
 export async function giveVouch(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (ch.is_npc || h?.acct?.agent_flag) throw new GameError('agent', 'Only human players can vouch.');
   const t = await resolveTarget(client, targetCharId);
   if (!t) throw new GameError('gone', 'That street is gone.');
   if (t.account_id === ch.account_id) throw new GameError('self', "You can't vouch for yourself.");
@@ -68,12 +69,16 @@ export async function vouchBoard(client: Queryable, ch: CharacterRecord) {
     .filter(Boolean);
   const inn = (await client.query(
     `SELECT v.voucher_account, c.id, c.name FROM vouches v
-       JOIN characters c ON c.account_id=v.voucher_account AND c.alive
+       JOIN characters c ON c.account_id=v.voucher_account AND c.alive AND NOT c.is_npc
+       JOIN account_persistent va ON va.account_id=v.voucher_account AND NOT va.agent_flag AND NOT va.npc_flag
       WHERE v.target_account=$1 ORDER BY v.at DESC`, [ch.account_id])).rows;
   const outSet = new Set(out.map((r: DomainValue) => r.target_account));
   const inSet = new Set(inn.map((r: DomainValue) => r.voucher_account));
   const mutuals = out.filter((r: DomainValue) => r.alive && inSet.has(r.target_account)).map((r: DomainValue) => ({ id: r.id, name: r.name }));
-  const vouchedBy = await client.query('SELECT COUNT(*) n FROM vouches WHERE target_account=$1', [ch.account_id]);
+  const vouchedBy = await client.query(
+    `SELECT COUNT(*) n FROM vouches v
+       JOIN account_persistent va ON va.account_id=v.voucher_account
+      WHERE v.target_account=$1 AND NOT va.agent_flag AND NOT va.npc_flag`, [ch.account_id]);
   const vouched = await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [ch.account_id]);
   const inboundCount = Number(vouchedBy.rows[0].n);
   const outboundCount = Number(vouched.rows[0].n);
@@ -91,8 +96,10 @@ export async function vouchCounts(client: PoolClientLike, charIds: DomainValue) 
   const counts = new Map<DomainValue, DomainValue>();
   for (const batch of sqlBatches([...new Set(charIds)])) {
     const rows = (await client.query(
-      `SELECT c.id, COUNT(v.target_account) n
-         FROM characters c LEFT JOIN vouches v ON v.target_account=c.account_id
+      `SELECT c.id, COUNT(va.account_id) n
+         FROM characters c
+         LEFT JOIN vouches v ON v.target_account=c.account_id
+         LEFT JOIN account_persistent va ON va.account_id=v.voucher_account AND NOT va.agent_flag AND NOT va.npc_flag
         WHERE c.id IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)
         GROUP BY c.id`, batch)).rows;
     for (const row of rows) counts.set(row.id, Number(row.n));
@@ -105,7 +112,8 @@ export async function vouchLeaderboard(pool: DbPool, limit = 20) {
     `SELECT c.id, c.name, c.account_id, COUNT(v.voucher_account) n
        FROM vouches v JOIN characters c ON c.account_id=v.target_account
        JOIN account_persistent a ON a.account_id=c.account_id
-      WHERE c.alive AND NOT c.is_npc AND NOT a.agent_flag
+       JOIN account_persistent va ON va.account_id=v.voucher_account
+      WHERE c.alive AND NOT c.is_npc AND NOT a.agent_flag AND NOT va.agent_flag AND NOT va.npc_flag
       GROUP BY c.id, c.name, c.account_id`)).rows;
   return rows
     .map((r: DomainValue) => ({ id: r.id, name: r.name, vouches: Number(r.n) }))

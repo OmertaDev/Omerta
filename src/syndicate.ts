@@ -9,13 +9,15 @@ import {
   SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
   activeGearOf, bloodlineDoctrineOf, effStat, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
-  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait, loanOwed,
+  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait, loanOwed, syndicateOf,
 } from './rules.ts';
 import { esc } from './cards.ts';
 import { businessesOf, sweepSafeBusinesses, decayedScrutiny, upkeepOwed, rowPadCount } from './business.ts';
-import { collectTerritory, activeDistrictRacketAura } from './territory.ts';
+import { collectTerritory, territoryOf, activeDistrictRacketAura } from './territory.ts';
+import { serviceGangWarBonds } from './social/gangs.ts';
 import { repayHouseLoan } from './loans.ts';
 import { marriedPartnerAccount, activeDynastyConsigliereOf } from './dynasty.ts';
+import { isValidIsoDateTime } from './gateway/security.ts';
 
 export const AGENT_POLICIES = Object.freeze([
   'conservative_earner',
@@ -107,24 +109,43 @@ export async function claimSyndicateTribute(ch: CharacterRecord, client: PoolCli
   return { ok: true, syndicateClaimed: true, claimed: pending, lifetimeCash: Number(row?.lifetime_cash || pending) };
 }
 
-export async function setAgentBuilder(pool: DbPool, accountId: DomainValue, body: DomainValue = {}) {
-  const builderName = body.builderName === null ? null
-    : body.builderName !== undefined ? cleanText(String(body.builderName)).trim().slice(0, 32) || null : undefined;
-  const framework = body.framework === null ? null
-    : body.framework !== undefined ? cleanText(String(body.framework)).trim().slice(0, 32) || null : undefined;
-  let builderUrl = body.builderUrl === null ? null : undefined;
-  if (body.builderUrl !== undefined && body.builderUrl !== null && String(body.builderUrl).trim() !== '') {
-    let parsed: DomainValue;
-    try { parsed = new URL(String(body.builderUrl).trim()); }
-    catch { throw new GameError('bad_url', 'Builder URL must be a valid https:// URL.'); }
-    if (parsed.protocol !== 'https:' || parsed.href.length > 160) {
-      throw new GameError('bad_url', 'Builder URL must use https:// and be at most 160 characters.');
+export async function setAgentBuilder(pool: DbPool, accountId: DomainValue, rawBody: DomainValue = {}) {
+  const body = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) ? rawBody : {};
+  let builderName: string | null | undefined;
+  if (body.builderName === null) {
+    builderName = null;
+  } else if (body.builderName !== undefined) {
+    if (typeof body.builderName !== 'string') throw new GameError('bad_builder', 'Builder name must be a string.');
+    builderName = cleanText(body.builderName).trim().slice(0, 32) || null;
+  }
+  let framework: string | null | undefined;
+  if (body.framework === null) {
+    framework = null;
+  } else if (body.framework !== undefined) {
+    if (typeof body.framework !== 'string') throw new GameError('bad_framework', 'Framework must be a string.');
+    framework = cleanText(body.framework).trim().slice(0, 32) || null;
+  }
+  let builderUrl: string | null | undefined = body.builderUrl === null ? null : undefined;
+  if (body.builderUrl !== undefined && body.builderUrl !== null) {
+    if (typeof body.builderUrl !== 'string') {
+      throw new GameError('bad_url', 'Builder URL must be a valid https:// URL.');
     }
-    builderUrl = parsed.href;
-  } else if (body.builderUrl === '') builderUrl = null;
+    const trimmedUrl = body.builderUrl.trim();
+    if (trimmedUrl === '') {
+      builderUrl = null;
+    } else {
+      let parsed: DomainValue;
+      try { parsed = new URL(trimmedUrl); }
+      catch { throw new GameError('bad_url', 'Builder URL must be a valid https:// URL.'); }
+      if (parsed.protocol !== 'https:' || parsed.href.length > 160) {
+        throw new GameError('bad_url', 'Builder URL must use https:// and be at most 160 characters.');
+      }
+      builderUrl = parsed.href;
+    }
+  }
   let policy: DomainValue;
   if (body.policy !== undefined) {
-    if (!AGENT_POLICIES.includes(body.policy)) {
+    if (typeof body.policy !== 'string' || !AGENT_POLICIES.includes(body.policy)) {
       throw new GameError('bad_policy', `Supported policies: ${AGENT_POLICIES.join(', ')}.`);
     }
     policy = body.policy;
@@ -153,28 +174,53 @@ export async function setAgentBuilder(pool: DbPool, accountId: DomainValue, body
 }
 
 export async function createSyndicateWarrant(pool: DbPool, accountId: DomainValue, body: DomainValue = {}, { baseUrl = 'https://www.omerta.fun' }: DomainValue = {}) {
-  const ch = (await pool.query('SELECT id, name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-  if (!ch) throw new GameError('no_character', 'Create a character before issuing a warrant.');
-  const kind = String(body?.kind || 'crew');
-  if (!WARRANT_KINDS.includes(kind)) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new GameError('bad_headline', 'Provide a warrant headline (4–96 chars).');
+  }
+  const rawKind = body.kind === undefined || body.kind === null || body.kind === '' ? 'crew' : body.kind;
+  if (typeof rawKind !== 'string' || !WARRANT_KINDS.includes(rawKind)) {
     throw new GameError('bad_kind', `Warrant kind must be one of: ${WARRANT_KINDS.join(', ')}.`);
   }
-  const headline = cleanText(String(body?.headline || '')).trim().slice(0, 96);
+  const kind = rawKind;
+  if (typeof body.headline !== 'string') {
+    throw new GameError('bad_headline', 'Provide a warrant headline (4–96 chars).');
+  }
+  const headline = cleanText(body.headline).trim().slice(0, 96);
   if (headline.length < 4) throw new GameError('bad_headline', 'Provide a warrant headline (4–96 chars).');
-  const targetName = body?.targetName ? cleanText(String(body.targetName)).trim().slice(0, 24) || null : null;
-  const refCode = await ensureRefCode(pool, accountId);
-  const id = 'wrn_' + crypto.randomBytes(8).toString('hex');
-  await pool.query(
-    `INSERT INTO syndicate_warrants (id, creator_account, creator_name, ref_code, kind, headline, target_name)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [id, accountId, ch.name, refCode, kind, headline, targetName],
-  );
-  const url = `${baseUrl}/warrant/${id}`;
-  const cardUrl = `${baseUrl}/card/warrant/${id}.png`;
-  return {
-    ok: true,
-    warrant: { id, kind, headline, targetName, creatorName: ch.name, refCode, url, cardUrl },
-  };
+  let targetName: string | null = null;
+  if (body.targetName !== undefined && body.targetName !== null && body.targetName !== '') {
+    if (typeof body.targetName !== 'string') {
+      throw new GameError('bad_target', 'Warrant target name must be a string.');
+    }
+    targetName = cleanText(body.targetName).trim().slice(0, 24) || null;
+  }
+  const res = await withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike) => {
+    if (jailed(ch)) throw new GameError('jailed', 'No issuing syndicate warrants from lockup.');
+    if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+    if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before posting a public warrant.');
+    if (witproActive(ch)) throw new GameError('witpro', 'No posting syndicate warrants from witness protection.');
+    const recentCount = Number((await client.query(
+      "SELECT COUNT(*)::int AS n FROM syndicate_warrants WHERE creator_account=$1 AND created_at > now() - interval '24 hours'",
+      [accountId],
+    )).rows[0]?.n || 0);
+    if (recentCount >= 3) {
+      throw new GameError('warrant_limit', 'At most 3 syndicate warrants per account every 24 hours.');
+    }
+    const refCode = await ensureRefCode(client, accountId);
+    const id = 'wrn_' + crypto.randomBytes(8).toString('hex');
+    await client.query(
+      `INSERT INTO syndicate_warrants (id, creator_account, creator_name, ref_code, kind, headline, target_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [id, accountId, ch.name, refCode, kind, headline, targetName],
+    );
+    const url = `${baseUrl}/warrant/${id}`;
+    const cardUrl = `${baseUrl}/card/warrant/${id}.png`;
+    return {
+      ok: true,
+      warrant: { id, kind, headline, targetName, creatorName: ch.name, refCode, url, cardUrl },
+    };
+  });
+  return { ok: true, warrant: res.warrant };
 }
 
 export async function warrantDossier(pool: DbPool, id: DomainValue) {
@@ -385,7 +431,8 @@ const RETAINER_DUTY_ALIASES: Record<string, string> = {
 };
 
 export const retainerDutyOf = (id: DomainValue) => {
-  const key = RETAINER_DUTY_ALIASES[String(id || '')] || String(id || '');
+  if (typeof id !== 'string') return null;
+  const key = RETAINER_DUTY_ALIASES[id] || id;
   return RETAINER_DUTIES.find((d: DomainValue) => d.id === key) || null;
 };
 
@@ -458,11 +505,11 @@ export async function unclaimedCityIntelCountOf(db: Queryable, accountId: Domain
     (await db.query('SELECT source_id FROM city_intel_claims WHERE account_id=$1', [accountId])).rows.map((r: DomainValue) => r.source_id),
   );
   const mysteries = (await db.query(
-    `SELECT id, graph_id, updated_at, completed_at FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' ORDER BY updated_at DESC LIMIT 25`,
+    `SELECT id, graph_id, updated_at, completed_at FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' ORDER BY updated_at DESC, id DESC LIMIT 25`,
     [accountId],
   )).rows;
   const encounters = (await db.query(
-    `SELECT id, scenario_id, completed_at, created_at FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce') ORDER BY id DESC LIMIT 25`,
+    `SELECT id, scenario_id, completed_at, created_at FROM city_encounters WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce') ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC LIMIT 25`,
     [ch.id, Number(ch.generation || 1)],
   )).rows;
   const seenKeys = new Set<string>();
@@ -606,12 +653,83 @@ export async function syndicateRoundsQuote(pool: DbPool, accountId: DomainValue)
   };
 }
 
-export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+async function collectSafeTerritory(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (!h.owned?.gangId) return { collected: 0, kickback: 0, skippedHot: 0 };
+  const g = (await client.query('SELECT treasury, charter FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) return { collected: 0, kickback: 0, skippedHot: 0 };
+  const member = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [h.owned.gangId, ch.id],
+  )).rows[0];
+  if (!member) return { collected: 0, kickback: 0, skippedHot: 0 };
+  const rackets = (await client.query(
+    'SELECT * FROM territory_rackets WHERE owner_gang=$1 ORDER BY district_id FOR UPDATE',
+    [h.owned.gangId],
+  )).rows;
+  if (!rackets.length) return { collected: 0, kickback: 0, skippedHot: 0 };
+  const terrView = await territoryOf(client, h.owned.gangId);
+  const viewByDist = new Map<string, DomainValue>(terrView.map((v: DomainValue) => [String(v.district), v]));
+  const synActive = Boolean(syndicateOf(rackets));
+  let total = 0;
+  let skippedHot = 0;
+  for (const r of rackets) {
+    const view = viewByDist.get(String(r.district_id));
+    if (!view || view.cold) continue;
+    if (view.raidRisk || Number(view.scrutiny || 0) >= CONSTANTS.TERRITORY_RAID_THRESHOLD || Number(r.scrutiny) >= CONSTANTS.TERRITORY_RAID_THRESHOLD) {
+      skippedHot++;
+      continue;
+    }
+    const effScr = Math.max(0, Math.min(CONSTANTS.TERRITORY_SCRUTINY_CAP, Number(view.scrutiny || 0)));
+    const rawInc = Math.max(0, Math.floor(Number(view.pending || 0)));
+    const inc = synActive ? Math.floor(rawInc * 1.15) : rawInc;
+    if (inc > 0) {
+      total += inc;
+      if (synActive) {
+        await client.query(
+          'UPDATE territory_rackets SET last_income_at=now(), scrutiny = LEAST($2, $3 + 5), scrutiny_at=now() WHERE district_id=$1',
+          [r.district_id, CONSTANTS.TERRITORY_SCRUTINY_CAP, effScr],
+        );
+      } else {
+        await client.query(
+          'UPDATE territory_rackets SET last_income_at=now(), scrutiny=$2, scrutiny_at=now() WHERE district_id=$1',
+          [r.district_id, effScr],
+        );
+      }
+    } else {
+      await client.query('UPDATE territory_rackets SET scrutiny=$2, scrutiny_at=now() WHERE district_id=$1', [r.district_id, effScr]);
+    }
+  }
+  if (total <= 0) return { collected: 0, kickback: 0, skippedHot };
+  await client.query(
+    'UPDATE gangs SET treasury = treasury + $2, territory_earned = territory_earned + $2 WHERE id=$1',
+    [h.owned.gangId, total],
+  );
+  await h.ledger(client, { currency: 'cash', amount: total, reason: 'territory:income', counterparty: h.owned.gangId });
+  const bondServiced = await serviceGangWarBonds(client, h.owned.gangId, total, h.ledger, ch);
+  const kickback = Math.floor(total * 0.15);
+  if (kickback > 0) {
+    ch.cash = Number(ch.cash) + kickback;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: kickback, reason: 'territory:kickback', counterparty: h.owned.gangId });
+  }
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + total - bondServiced;
+  return { collected: total, kickback, skippedHot };
+}
+
+export async function runSyndicateRounds(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts: DomainValue = {},
+  internalOpts: { skipPadUpkeep?: boolean } = {},
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No runner dispatches from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'Nobody hands the take to a ghost — surface before sending a runner.');
   if (witproActive(ch)) throw new GameError('witpro', 'Nobody hands the take to a ghost in witness protection.');
   const safeOnly = opts.safeOnly !== false;
-  const frontRes = await sweepSafeBusinesses(ch, client, h, { safeOnly });
+  const frontCtx = internalOpts.skipPadUpkeep && h?.acct
+    ? { ...h, acct: { ...h.acct, made_until: null } }
+    : h;
+  const frontRes = await sweepSafeBusinesses(ch, client, frontCtx, { safeOnly });
   const businessCollected = Number(frontRes.collected || 0);
 
   let tributeClaimed = 0;
@@ -628,9 +746,15 @@ export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClient
   }
 
   let territoryCollected = 0;
+  let territoryKickback = 0;
+  let skippedHotTerritory = 0;
   if (h.owned?.gangId) {
-    const terrRes = await collectTerritory(ch, client, h);
+    const terrRes: DomainValue = safeOnly
+      ? await collectSafeTerritory(ch, client, h)
+      : await collectTerritory(ch, client, h);
     territoryCollected = Number(terrRes.collected || 0);
+    territoryKickback = Number(terrRes.kickback || 0);
+    skippedHotTerritory = Number(terrRes.skippedHot || 0);
   }
 
   const runnerFee = Math.min(Math.floor(businessCollected * 0.05), Math.max(0, Math.floor(Number(ch.cash))));
@@ -646,9 +770,10 @@ export async function runSyndicateRounds(ch: CharacterRecord, client: PoolClient
     businessCollected,
     tributeClaimed,
     territoryCollected,
+    territoryKickback,
     runnerFee,
-    netPersonal: businessCollected + tributeClaimed - runnerFee,
-    skippedHot: frontRes.skippedHot || 0,
+    netPersonal: businessCollected + tributeClaimed + territoryKickback - runnerFee,
+    skippedHot: Number(frontRes.skippedHot || 0) + skippedHotTerritory,
   };
 }
 
@@ -676,7 +801,7 @@ export async function manhuntBoard(pool: DomainValue, accountId: DomainValue) {
   const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
   if (!ch) throw new GameError('no_character', 'Create a living character first.');
   const assets = (await pool.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.asset_id);
-  const gear = (await pool.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain', [ch.account_id])).rows.map((r: DomainValue) => r.gear_id);
+  const gear = (await pool.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [ch.account_id])).rows.map((r: DomainValue) => r.gear_id);
   const guns = (await pool.query('SELECT gun_id FROM character_guns WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.gun_id);
   const sources = await tailDetectionSources(pool, ch, { assets, gear, guns });
   if (!sources.length) {
@@ -837,20 +962,24 @@ export async function clearUnderworldWill(ch: CharacterRecord, client: PoolClien
 }
 
 async function resolveTargetAgent(client: Queryable, rawTarget: DomainValue, selfAccountId: DomainValue) {
-  if (rawTarget === undefined || rawTarget === null || String(rawTarget).trim() === '') {
+  if (rawTarget === undefined || rawTarget === null || rawTarget === '') {
     return { accountId: null as string | null, name: null as string | null };
   }
-  const needle = cleanText(String(rawTarget)).trim().slice(0, 64);
+  if (typeof rawTarget !== 'string') {
+    throw new GameError('bad_agent', 'Named target must be an active registered autonomous agent.');
+  }
+  const needle = cleanText(rawTarget).trim().slice(0, 64);
   if (!needle) return { accountId: null as string | null, name: null as string | null };
   const found = (await client.query(
     `SELECT ap.account_id, ap.agent_flag, ap.ref_code, c.name AS char_name
        FROM account_persistent ap
-       LEFT JOIN characters c ON c.account_id = ap.account_id AND c.alive
+       JOIN accounts a ON a.id = ap.account_id AND a.status <> 'banned'
+       JOIN characters c ON c.account_id = ap.account_id AND c.alive
       WHERE ap.account_id = $1
          OR LOWER(COALESCE(ap.ref_code, '')) = LOWER($1)
          OR c.id = $1
          OR LOWER(COALESCE(c.name, '')) = LOWER($1)
-      ORDER BY c.alive DESC NULLS LAST
+      ORDER BY c.created_at DESC
       LIMIT 1`,
     [needle],
   )).rows[0];
@@ -963,6 +1092,7 @@ export async function retainerBoard(pool: DbPool, accountId: DomainValue) {
 export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue = {}, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No posting syndicate retainers from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before escrowing street retainers.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before escrowing street retainers.');
   const duty = retainerDutyOf(body.duty);
   if (!duty) throw new GameError('bad_duty', `Supported duties: ${RETAINER_DUTIES.map((d: DomainValue) => d.id).join(', ')}.`);
   const dist = DISTRICTS.find((d: DomainValue) => d.id === (body.district || ch.loc));
@@ -1032,6 +1162,7 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   if (jailed(ch)) throw new GameError('jailed', 'No fulfilling retainers from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "Can't work a street retainer from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "Can't work a street retainer from witness protection.");
   if (Number(ch.energy) < DUTY_ENERGY) throw new GameError('energy', `Fulfilling a retainer takes ${DUTY_ENERGY} energy.`);
   const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
   if (!row || row.status !== 'open') throw new GameError('closed', 'That retainer has already been claimed or closed.');
@@ -1170,13 +1301,14 @@ export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
     hasClueLead,
     consigliereAlert: Boolean(consigliere && (inWindow || exposure >= 35)),
     consigliereName: consigliere?.name || null,
-    canClear: !!ch && !jailed(ch) && (inWindow || exposure >= 40) && (!clearedThisSeason || exposure >= 50),
+    canClear: !!ch && !jailed(ch) && !safeHoused(ch) && (inWindow || exposure >= 40) && (!clearedThisSeason || exposure >= 50),
   };
 }
 
 export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, client: PoolClientLike, h: ActionContext) {
   const COUNSEL_FEE = 25000;
   if (jailed(ch)) throw new GameError('jailed', "You're already in lockup — call your lawyer after release.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before meeting federal counsel.');
   const day = dayOf();
   const season = seasonIdxOf(day);
   const seasonDay = seasonDayOf(day);
@@ -1249,7 +1381,7 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
   const fp = flashpointOf();
   const ch = accountId
     ? (await pool.query(
-      'SELECT id, loc, respect, jail_until, safe_until, street_action_at, crime_puzzle_revision, trade_rep, flashpoint_claimed_slot FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      'SELECT id, loc, respect, jail_until, hosp_until, safe_until, witpro_until, street_action_at, crime_puzzle_revision, trade_rep, flashpoint_claimed_slot FROM characters WHERE account_id=$1 AND alive LIMIT 1',
       [accountId],
     )).rows[0]
     : null;
@@ -1262,7 +1394,7 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
     && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt),
   );
   const alreadyClaimed = Boolean(ch && Number(ch.flashpoint_claimed_slot || 0) >= fp.slot);
-  const claimReady = Boolean(ch && !jailed(ch) && !safeHoused(ch) && inDistrict && workedStreet && !alreadyClaimed);
+  const claimReady = Boolean(ch && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && inDistrict && workedStreet && !alreadyClaimed);
   return {
     ...fp,
     surgePay,
@@ -1277,6 +1409,7 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
   if (jailed(ch)) throw new GameError('jailed', 'No collecting street flashpoint cuts from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before collecting a street flashpoint cut.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before collecting a street flashpoint cut.');
   const fp = flashpointOf();
   if (ch.loc !== fp.districtId) {
     throw new GameError('district', `Travel to ${fp.districtName} while the flashpoint is live.`, { district: fp.districtId });
@@ -1399,9 +1532,17 @@ export const AGENT_WAKEUP_TOPICS = Object.freeze([
 
 function parseWebhookTopics(rawTopics: DomainValue) {
   if (rawTopics === undefined || rawTopics === null || rawTopics === '') return [...AGENT_WAKEUP_TOPICS];
-  const list = Array.isArray(rawTopics)
-    ? rawTopics
-    : String(rawTopics).split(',').map((s: string) => s.trim()).filter(Boolean);
+  let list: string[];
+  if (Array.isArray(rawTopics)) {
+    if (rawTopics.some((t: DomainValue) => typeof t !== 'string')) {
+      throw new GameError('bad_topics', `Supported topics: ${AGENT_WAKEUP_TOPICS.join(', ')}.`);
+    }
+    list = rawTopics.map((t: string) => t.trim()).filter(Boolean);
+  } else if (typeof rawTopics === 'string') {
+    list = rawTopics.split(',').map((s: string) => s.trim()).filter(Boolean);
+  } else {
+    throw new GameError('bad_topics', `Supported topics: ${AGENT_WAKEUP_TOPICS.join(', ')}.`);
+  }
   if (!list.length || list.length > AGENT_WAKEUP_TOPICS.length) {
     throw new GameError('bad_topics', `Supported topics: ${AGENT_WAKEUP_TOPICS.join(', ')}.`);
   }
@@ -1526,12 +1667,16 @@ async function assertPublicWebhookUrl(parsed: URL) {
   }
 }
 
-export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue, body: DomainRow = {}) {
+export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue, rawBody: DomainRow = {}) {
+  const body = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) ? rawBody : {};
   const acctRow = (await pool.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
   if (!acctRow?.agent_flag) {
     throw new GameError('agent_only', 'Only registered autonomous agent accounts can register wakeup webhooks.');
   }
-  const rawUrl = String(body.url || '').trim();
+  if (typeof body.url !== 'string') {
+    throw new GameError('bad_url', 'Webhook URL must be a valid https:// endpoint (max 240 chars).');
+  }
+  const rawUrl = body.url.trim();
   if (!rawUrl || rawUrl.length > 240) {
     throw new GameError('bad_url', 'Webhook URL must be a valid https:// endpoint (max 240 chars).');
   }
@@ -1551,8 +1696,11 @@ export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue,
   if (existing.length >= 5) {
     throw new GameError('webhook_limit', 'At most 5 active webhooks per account.');
   }
-  const rawSecret = body.secret !== undefined && body.secret !== null && String(body.secret).trim() !== ''
-    ? String(body.secret).trim()
+  if (body.secret !== undefined && body.secret !== null && typeof body.secret !== 'string') {
+    throw new GameError('bad_secret', 'Webhook signing secret must be 16–128 characters.');
+  }
+  const rawSecret = typeof body.secret === 'string' && body.secret.trim() !== ''
+    ? body.secret.trim()
     : crypto.randomBytes(24).toString('base64url');
   if (rawSecret.length < 16 || rawSecret.length > 128) {
     throw new GameError('bad_secret', 'Webhook signing secret must be 16–128 characters.');
@@ -1623,12 +1771,13 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
 
 function decodeAgentCursor(after: DomainValue) {
   if (!after) return { at: '1970-01-01T00:00:00.000Z', id: '', fpSlot: 0, indictedAt: '1970-01-01T00:00:00.000Z' };
+  if (typeof after !== 'string') throw new GameError('invalid_event_cursor', 'Invalid wakeup event cursor.');
   try {
-    const parsed = JSON.parse(Buffer.from(String(after), 'base64url').toString('utf8'));
-    if (!parsed || typeof parsed.at !== 'string' || !Number.isFinite(Date.parse(parsed.at))) {
+    const parsed = JSON.parse(Buffer.from(after, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed.at !== 'string' || !isValidIsoDateTime(parsed.at)) {
       throw new Error('bad');
     }
-    const indictedAt = typeof parsed.indictedAt === 'string' && Number.isFinite(Date.parse(parsed.indictedAt))
+    const indictedAt = typeof parsed.indictedAt === 'string' && isValidIsoDateTime(parsed.indictedAt)
       ? parsed.indictedAt
       : parsed.at;
     return {
@@ -1738,7 +1887,12 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
 export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainRow = {}, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No converting street casework while in lockup.');
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
-  const wantedSource = body?.sourceId ? String(body.sourceId).trim().slice(0, 160) : null;
+  if (body?.sourceId !== undefined && body?.sourceId !== null && typeof body.sourceId !== 'string') {
+    throw new GameError('bad_source', 'City intel sourceId must be a string.');
+  }
+  const wantedSource = typeof body?.sourceId === 'string' && body.sourceId.trim()
+    ? body.sourceId.trim().slice(0, 160)
+    : null;
   const claimedRows = (await client.query(
     'SELECT source_id FROM city_intel_claims WHERE account_id=$1',
     [h.accountId],
@@ -1764,7 +1918,7 @@ export async function claimCityIntelAdvantage(ch: CharacterRecord, body: DomainR
     `SELECT id, scenario_id, district, completed_at, created_at
        FROM city_encounters
       WHERE owner_character_id=$1 AND owner_generation=$2 AND status IN ('won', 'truce')
-      ORDER BY id DESC
+      ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC
       LIMIT 25`,
     [ch.id, Number(ch.generation || 1)],
   )).rows.map((r: DomainValue) => ({
@@ -1870,7 +2024,7 @@ export const MUNICIPAL_CONCESSIONS = Object.freeze([
   Object.freeze({
     kind: 'police_patronage',
     name: 'Police Precinct Patronage',
-    district: 'midtown',
+    district: 'cathedral',
     minBid: 150000,
     perk: '−25% street crime heat & −20% personal front Bureau scrutiny growth',
   }),
@@ -1900,6 +2054,9 @@ async function ensureWeeklyConcessions(db: Queryable, week: DomainValue = weekOf
       [cid, week, c.district, c.kind, closesAt],
     );
   }
+  await db.query(
+    "UPDATE municipal_concessions SET district='cathedral' WHERE kind='police_patronage' AND district='midtown' AND settled_at IS NULL",
+  );
 }
 
 export async function settleConcessionInTxn(client: PoolClientLike, concessionId: DomainValue) {
@@ -2055,7 +2212,8 @@ export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, raw
   if (witproActive(ch)) throw new GameError('witpro', 'No municipal charter bidding from witness protection.');
   const week = weekOf();
   await ensureWeeklyConcessions(client, week);
-  const key = String(rawId || '').trim();
+  if (typeof rawId !== 'string' || !rawId.trim()) throw new GameError('not_found', 'No such municipal concession auction.');
+  const key = rawId.trim();
   const concId = key.includes(':') ? key : `${week}:${key}`;
   await settleConcessionInTxn(client, concId);
   const conc = (await client.query('SELECT * FROM municipal_concessions WHERE id=$1 FOR UPDATE', [concId])).rows[0];
@@ -2106,21 +2264,27 @@ export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, raw
 }
 
 export async function claimConcessionRefund(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  const due = (await client.query(
+  const dueIds = (await client.query(
     'SELECT id FROM municipal_concessions WHERE settled_at IS NULL AND closes_at <= now() ORDER BY id ASC',
-  )).rows;
-  for (const r of due) await settleConcessionInTxn(client, r.id);
-  const myBids = (await client.query(
+  )).rows.map((r: DomainValue) => String(r.id));
+  const myBidIds = (await client.query(
     'SELECT concession_id FROM cash_auction_bids WHERE account_id=$1 ORDER BY concession_id ASC',
     [h.accountId],
-  )).rows;
+  )).rows.map((r: DomainValue) => String(r.concession_id));
+  const dueSet = new Set(dueIds);
+  const myBidSet = new Set(myBidIds);
+  const allIds = [...new Set([...dueIds, ...myBidIds])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   let refunded = 0;
   const settledIds: string[] = [];
-  for (const mb of myBids) {
-    const conc = (await client.query('SELECT * FROM municipal_concessions WHERE id=$1 FOR UPDATE', [mb.concession_id])).rows[0];
+  for (const cid of allIds) {
+    if (dueSet.has(cid)) {
+      await settleConcessionInTxn(client, cid);
+    }
+    if (!myBidSet.has(cid)) continue;
+    const conc = (await client.query('SELECT * FROM municipal_concessions WHERE id=$1 FOR UPDATE', [cid])).rows[0];
     const allBids = (await client.query(
       'SELECT * FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC FOR UPDATE',
-      [mb.concession_id],
+      [cid],
     )).rows;
     const mine = allBids.find((b: DomainValue) => b.account_id === h.accountId);
     if (!mine) continue;
@@ -2129,11 +2293,11 @@ export async function claimConcessionRefund(ch: CharacterRecord, client: PoolCli
     const isOutbidOrSettled = Boolean(conc?.settled_at) || Boolean(top && top.account_id !== h.accountId);
     if (!isOutbidOrSettled) continue;
     const amt = Math.floor(Number(mine.amount));
-    await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [mb.concession_id, h.accountId]);
+    await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [cid, h.accountId]);
     if (amt > 0) {
       refunded += amt;
-      settledIds.push(mb.concession_id);
-      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: amt, reason: 'concession:refund', counterparty: mb.concession_id });
+      settledIds.push(cid);
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: amt, reason: 'concession:refund', counterparty: cid });
     }
   }
   if (refunded <= 0) throw new GameError('nothing', 'No outbid municipal charter escrow waiting for refund.');
@@ -2210,11 +2374,10 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
     if (input.priorityLoop === null || input.priorityLoop === '') {
       priorityLoop = 'balanced';
     } else {
-      const loop = String(input.priorityLoop);
-      if (!CAPO_PRIORITY_LOOPS.includes(loop)) {
+      if (typeof input.priorityLoop !== 'string' || !CAPO_PRIORITY_LOOPS.includes(input.priorityLoop)) {
         throw new GameError('bad_loop', `Supported priority loops: ${CAPO_PRIORITY_LOOPS.join(', ')}.`);
       }
-      priorityLoop = loop;
+      priorityLoop = input.priorityLoop;
     }
   }
 
@@ -2251,10 +2414,19 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
 
 export async function sweepCapoDirectives(pool: DbPool) {
   const rows = (await pool.query(
-    `SELECT account_id
-       FROM capo_directives
-      WHERE auto_safe_rounds OR auto_pad_upkeep OR auto_repay_marker
-      ORDER BY COALESCE(last_run_at, '1970-01-01T00:00:00Z'::timestamptz) ASC, account_id ASC
+    `SELECT d.account_id
+       FROM capo_directives d
+       JOIN characters c ON c.account_id = d.account_id AND c.alive
+      WHERE (d.auto_safe_rounds OR d.auto_pad_upkeep OR d.auto_repay_marker)
+        AND (c.jail_until IS NULL OR c.jail_until <= now())
+        AND (c.hosp_until IS NULL OR c.hosp_until <= now())
+        AND (c.safe_until IS NULL OR c.safe_until <= now())
+        AND (c.witpro_until IS NULL OR c.witpro_until <= now())
+        AND NOT EXISTS (
+          SELECT 1 FROM bleed_outs b
+           WHERE b.victim_id = c.id AND b.status = 'bleeding'
+        )
+      ORDER BY COALESCE(d.last_run_at, '1970-01-01T00:00:00Z'::timestamptz) ASC, d.account_id ASC
       LIMIT 40`,
   )).rows;
   let swept = 0;
@@ -2265,8 +2437,14 @@ export async function sweepCapoDirectives(pool: DbPool) {
   for (const r of rows) {
     const res = await withCharacter(pool, r.account_id, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       const dir = (await client.query('SELECT * FROM capo_directives WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
-      if (!dir || (!dir.auto_safe_rounds && !dir.auto_pad_upkeep && !dir.auto_repay_marker)) return null;
-      if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) return null;
+      if (!dir || (!dir.auto_safe_rounds && !dir.auto_pad_upkeep && !dir.auto_repay_marker)) return { skipped: true };
+      if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) {
+        await client.query(
+          'UPDATE capo_directives SET last_run_at=now(), updated_at=now() WHERE account_id=$1',
+          [ch.account_id],
+        );
+        return { skipped: true };
+      }
 
       let spentToday = Number(dir.spent_day || 0) === curDay ? Number(dir.spent_today || 0) : 0;
       const spendCap = Math.max(0, Number(dir.daily_spend_cap || 100000));
@@ -2284,7 +2462,7 @@ export async function sweepCapoDirectives(pool: DbPool) {
           (await client.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [ch.account_id])).rows[0]?.pending_cash || 0,
         )));
         if (safePending + tribPending >= Number(dir.min_rounds_take || 5000)) {
-          const rOut = await runSyndicateRounds(ch, client, h, { safeOnly: true });
+          const rOut = await runSyndicateRounds(ch, client, h, { safeOnly: true }, { skipPadUpkeep: true });
           if (Number(rOut.businessCollected || 0) > 0 || Number(rOut.tributeClaimed || 0) > 0 || Number(rOut.territoryCollected || 0) > 0) {
             didRounds = true;
           }
@@ -2362,9 +2540,9 @@ export async function sweepCapoDirectives(pool: DbPool) {
         'UPDATE capo_directives SET spent_today=$2, spent_day=$3, last_run_at=now(), updated_at=now() WHERE account_id=$1',
         [ch.account_id, spentToday, curDay],
       );
-      return { didRounds, didUpkeep, didRepay };
+      return { skipped: false, didRounds, didUpkeep, didRepay };
     }).catch(() => null);
-    if (res) {
+    if (res && !res.skipped) {
       swept++;
       if (res.didRounds) roundsSwept++;
       if (res.didUpkeep) upkeepSettled++;
@@ -2389,13 +2567,22 @@ export async function classifiedsBoard(pool: Queryable, viewerAccountId: DomainV
       WHERE created_at > $1 AND kind IN ('crew', 'heist', 'family', 'rival')`,
     [cutoff48h],
   )).rows[0]?.n || 0);
-  const warrantRows = (await pool.query(
+  const rawWarrantRows = (await pool.query(
     `SELECT id, creator_account, creator_name, ref_code, kind, headline, target_name, created_at
        FROM syndicate_warrants
       WHERE created_at > $1 AND kind IN ('crew', 'heist', 'family', 'rival')
-      ORDER BY created_at DESC LIMIT 12`,
+      ORDER BY created_at DESC LIMIT 48`,
     [cutoff48h],
   )).rows;
+  const seenWarrantCreators = new Set<string>();
+  const warrantRows: DomainValue[] = [];
+  for (const r of rawWarrantRows) {
+    const creatorKey = String(r.creator_account || '');
+    if (seenWarrantCreators.has(creatorKey)) continue;
+    seenWarrantCreators.add(creatorKey);
+    warrantRows.push(r);
+    if (warrantRows.length >= 12) break;
+  }
 
   const b2bCount = Number((await pool.query(
     "SELECT COUNT(*) n FROM business_b2b_orders WHERE status = 'open'",
@@ -2407,14 +2594,27 @@ export async function classifiedsBoard(pool: Queryable, viewerAccountId: DomainV
       ORDER BY created_at DESC LIMIT 12`,
   )).rows;
 
+  const staleRetainerCutoff = new Date(nowDate.getTime() - 30 * 60 * 1000);
+  const retainerViewer = viewerAccountId || '';
   const retainerCount = Number((await pool.query(
-    "SELECT COUNT(*) n FROM agent_retainers WHERE status = 'open'",
+    `SELECT COUNT(*) n FROM agent_retainers
+      WHERE status = 'open'
+        AND (target_agent_account IS NULL
+             OR target_agent_account = $1
+             OR employer_account = $1
+             OR created_at <= $2)`,
+    [retainerViewer, staleRetainerCutoff],
   )).rows[0]?.n || 0);
   const retainerRows = (await pool.query(
     `SELECT id, employer_account, employer_name, duty, district, reward, created_at
        FROM agent_retainers
       WHERE status = 'open'
+        AND (target_agent_account IS NULL
+             OR target_agent_account = $1
+             OR employer_account = $1
+             OR created_at <= $2)
       ORDER BY created_at DESC LIMIT 12`,
+    [retainerViewer, staleRetainerCutoff],
   )).rows;
 
   const sabotageCount = Number((await pool.query(

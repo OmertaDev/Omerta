@@ -21,6 +21,7 @@ const sanitizeAutoExecution = (autoRes: DomainValue, callerCharacterId?: DomainV
     delete safeAutoRes.share;
     delete safeAutoRes.hot;
     delete safeAutoRes.stakeRebate;
+    delete safeAutoRes.hotLootBonus;
   }
   return safeAutoRes;
 };
@@ -111,8 +112,52 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.kickHeistMember(ch, req.params.id, req.body?.characterId, client, h)));
     app.post('/v1/heists/:id/rat', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.ratHeist(ch, req.params.id, client, h)));
-    app.post('/v1/heists/:id/execute', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.executeHeist(ch, req.params.id, client, h)));
+    app.post('/v1/heists/:id/execute', { preHandler: auth }, async (req: DomainValue) => {
+      const hid = String(req.params.id || '');
+      const lockHooks = {
+        beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+          if (!hid || hid.includes('\0')) return { chars: new Set<string>(), accts: new Set<string>() };
+          const me = (await client.query('SELECT id, account_id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+          const mems = (await client.query(
+            'SELECT m.character_id, c.account_id FROM crew_heist_members m LEFT JOIN characters c ON c.id = m.character_id AND c.alive WHERE m.heist_id=$1',
+            [hid],
+          )).rows;
+          const charIds = [...new Set([
+            ...(me ? [String(me.id)] : []),
+            ...mems.map((r: DomainValue) => String(r.character_id)),
+          ])].sort();
+          for (const cid of charIds) {
+            await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+          }
+          const acctIds = [...new Set([
+            ...(me?.account_id ? [String(me.account_id)] : []),
+            ...mems.map((r: DomainValue) => (r.account_id ? String(r.account_id) : '')).filter(Boolean),
+          ])].sort();
+          for (const aid of acctIds) {
+            await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+          }
+          return { chars: new Set(charIds), accts: new Set(acctIds) };
+        },
+        afterAccountLock: async (client: PoolClientLike, _accountId: DomainValue, ch: CharacterRecord, prelocked: DomainValue) => {
+          if (!hid || hid.includes('\0')) return;
+          const heist = (await client.query("SELECT id FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [hid])).rows[0];
+          if (!heist) return;
+          const current = (await client.query(
+            'SELECT m.character_id, c.account_id FROM crew_heist_members m LEFT JOIN characters c ON c.id = m.character_id AND c.alive WHERE m.heist_id=$1',
+            [hid],
+          )).rows;
+          const lockedChars = prelocked?.chars instanceof Set ? prelocked.chars : new Set<string>();
+          const lockedAccts = prelocked?.accts instanceof Set ? prelocked.accts : new Set<string>();
+          if (
+            !lockedChars.has(String(ch.id))
+            || current.some((r: DomainValue) => !lockedChars.has(String(r.character_id)) || (r.account_id && !lockedAccts.has(String(r.account_id))))
+          ) {
+            throw new G.GameError('contention', 'The heist crew shifted while lining up — try again.');
+          }
+        },
+      };
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.executeHeist(ch, req.params.id, client, h), lockHooks);
+    });
     app.post('/v1/heists/fence', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.fenceLoot(ch, client, h)));
 }
