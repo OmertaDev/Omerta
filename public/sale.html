@@ -114,25 +114,25 @@
   @media (max-width: 380px) { .deed-districts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .sale-progress__fill { transition: none; } }
 
-  .public-deed-guide { scroll-margin-top: 76px; margin: 28px 0; border: 1px solid #8d8057; border-top: 3px double #c4ab72; border-radius: 6px; background: #20261c; color: #f2e4c1; padding: clamp(14px, 3vw, 25px); }
-  .public-deed-guide:focus-visible { outline: 2px solid #ddf2a5; outline-offset: 3px; }
+  .public-deed-guide { scroll-margin-top: 76px; margin: 28px 0; border: 1px solid var(--om-border-strong, #8d8057); border-top: 3px double var(--om-action-primary, #c4ab72); border-radius: 6px; background: var(--om-surface-panel, #20261c); color: var(--om-text-primary, #f2e4c1); padding: clamp(14px, 3vw, 25px); }
+  .public-deed-guide:focus-visible { outline: 2px solid var(--om-action-primary, #ddf2a5); outline-offset: 3px; }
   .public-deed-guide header h2 { margin: 4px 0 12px; font-size: clamp(24px, 4vw, 36px); }
   .public-deed-guide ol { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); list-style: none; padding: 0; margin: 0; gap: 8px; }
-  .public-deed-guide li { display: flex; gap: 8px; padding: 11px; border: 1px solid #776448; border-radius: 4px; background: #2d3123; }
-  .public-deed-guide li > span { color: #d6eca1; font: 700 12px/1.4 ui-monospace, monospace; }
+  .public-deed-guide li { display: flex; gap: 8px; padding: 11px; border: 1px solid var(--om-border-subtle, #776448); border-radius: 4px; background: var(--om-surface-raised, #2d3123); }
+  .public-deed-guide li > span { color: var(--om-action-primary, #d6eca1); font: 700 12px/1.4 ui-monospace, monospace; }
   .public-deed-guide li h3 { margin: 0 0 5px; font-size: 15px; }
-  .public-deed-guide li p { margin: 0; color: #e1d3b1; font-size: 13px; line-height: 1.45; }
+  .public-deed-guide li p { margin: 0; color: var(--om-text-secondary, #e1d3b1); font-size: 13px; line-height: 1.45; }
   @media (max-width: 680px) { .public-deed-guide ol { grid-template-columns: 1fr; } }
-  body.public-page { background: radial-gradient(circle at 18% 0%, #16241d 0%, #0b0e0d 54%, #070908 100%); color: #e9e4d5; }
-  .public-nav { background: rgba(13, 18, 16, .94); border-bottom: 1px solid #3c4a43; }
-  .public-nav__brand { color: #7ef29a; font-family: var(--om-font-data); letter-spacing: .16em; }
-  .public-nav__cta { background: linear-gradient(180deg, #e0bd72, #b98f3d); border: 1px solid #f0cf88; color: #110d07; font-weight: 700; }
-  .sale-sections { border-bottom-color: #3c4a43; }
-  .sale-kicker { color: #7ef29a; }
-  .sale-title span, .sale-step__number, .sale-percent { color: #e0bd72; }
-  .sale-panel, .deed-card { background: linear-gradient(180deg, #171f1c 0%, #101513 100%); border: 1px solid #4d5e55; border-top: 3px solid #cda653; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 40px rgba(0, 0, 0, .55); }
-  .sale-panel__head, .sale-metrics, .sale-metrics > div, .sale-faq details, .sale-faq { border-color: #313d37; }
-  .sale-status { background: #0c110f; border-color: #4d5e55; color: #e0bd72; }
+  body.public-page { background: var(--om-surface-canvas, #0b0e0d); color: var(--om-text-primary, #e9e4d5); }
+  .public-nav { background: var(--om-surface-panel, rgba(13, 18, 16, .94)); border-bottom: 1px solid var(--om-border-subtle, #3c4a43); }
+  .public-nav__brand { color: var(--om-action-primary, #7ef29a); font-family: var(--om-font-data); letter-spacing: .16em; }
+  .public-nav__cta { background: var(--om-action-primary, #cda653); border: 1px solid var(--om-border-strong, #f0cf88); color: #110d07; font-weight: 700; }
+  .sale-sections { border-bottom-color: var(--om-border-subtle, #3c4a43); }
+  .sale-kicker { color: var(--om-action-primary, #7ef29a); }
+  .sale-title span, .sale-step__number, .sale-percent { color: var(--om-action-primary, #e0bd72); }
+  .sale-panel, .deed-card { background: var(--om-surface-panel, #121715); border: 1px solid var(--om-border-strong, #4d5e55); border-top: 3px solid var(--om-action-primary, #cda653); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 40px rgba(0, 0, 0, .55); }
+  .sale-panel__head, .sale-metrics, .sale-metrics > div, .sale-faq details, .sale-faq { border-color: var(--om-border-subtle, #313d37); }
+  .sale-status { background: var(--om-surface-canvas, #0c110f); border-color: var(--om-border-strong, #4d5e55); color: var(--om-action-primary, #e0bd72); }
   .sale-status[data-status="live"] { color: #7ef29a; border-color: #3fa95d; }
   .sale-progress { background: #0a0e0c; border: 1px solid #3c4a43; }
   .sale-progress__fill { background: linear-gradient(90deg, #3fa95d, #e0bd72); }

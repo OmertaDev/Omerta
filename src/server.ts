@@ -171,7 +171,7 @@ import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.ts';
 import * as Syndicate from './syndicate.ts';
 import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from './agentreferrals.ts';
 import { opportunityBoard } from './opportunities.ts';
-import { arenaBoard, cityBlotterBoard } from './arena.ts';
+import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
 import { agentTurn } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic, bulletinBoard, claimBulletin } from './bulletin.ts';
@@ -323,28 +323,9 @@ export async function buildServer() {
   app.decorate('routes', routeRegistry);
   const baseUrl = canonicalOrigin(process.env.PUBLIC_URL || SOCIAL_GAME_URL);
 
-  // ── THE WIRE — what the player actually DOWNLOADS ─────────────────────────────────────────────
+  // Compression hook is registered AFTER HTTP idempotency onSend so idempotency captures raw JSON without gunzipSync.
   const GZIP_MIN = 1024;
   const COMPRESSIBLE = /^(?:text\/|application\/(?:json|javascript|manifest\+json|xml)|image\/svg)/;
-  app.addHook('onSend', async (req: DomainValue, reply: DomainValue, payload: DomainValue) => {
-    if (reply.raw.headersSent) return payload;
-    if (req.method === 'HEAD') return payload;
-    if (reply.statusCode === 204 || reply.statusCode === 304 || reply.statusCode === 206) return payload;
-    if (reply.getHeader('content-encoding')) return payload;
-    if (!COMPRESSIBLE.test(String(reply.getHeader('content-type') || ''))) return payload;
-    const vary = [...new Set(String(reply.getHeader('Vary') || '').split(',').map((v: DomainValue) => v.trim()).filter(Boolean).concat('Accept-Encoding'))].join(', ');
-    if (!/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
-      reply.header('Vary', vary);
-      return payload;
-    }
-    const buf = typeof payload === 'string' ? Buffer.from(payload)
-      : Buffer.isBuffer(payload) ? payload : null;
-    if (!buf || buf.length < GZIP_MIN) { reply.header('Vary', vary); return payload; }
-    const gz = await gzipAsync(buf, { level: 6 });
-    reply.header('content-encoding', 'gzip').header('Vary', vary)
-      .header('content-length', gz.length);
-    return gz;
-  });
 
   const analyticsRevision = crypto.createHash('sha256').update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'site-analytics.js'))).digest('hex').slice(0, 16);
   const publicPageHtml = (html: DomainValue, path: DomainValue) => enhancePage(html, { baseUrl, path })
@@ -776,7 +757,7 @@ export async function buildServer() {
     reply.type('text/html; charset=utf-8').header('cache-control', 'public, max-age=120');
     return reply.send(Deeds.deedPage(d, { gameUrl: baseUrl }));
   });
-  const CARD_TYPES = new Set(['legend', 'wanted', 'whacked', 'join', 'arena']);
+  const CARD_TYPES = new Set(['legend', 'wanted', 'whacked', 'join', 'arena', 'blotter', 'paper']);
   const clip = (s: DomainValue) => String(s || '').slice(0, 48);
   const renderWarrantSvg = async (rawName: DomainValue, rawRef: DomainValue) => {
     const w = await Syndicate.warrantDossier(pool, rawName);
@@ -788,19 +769,45 @@ export async function buildServer() {
     const wantPng = req.params.name.endsWith('.png');     // X/Twitter won't unfurl an SVG — /card/legend/<name>.png
     const rawName = clip(wantPng ? req.params.name.slice(0, -4) : req.params.name);
     const ref = clip(req.query.ref || rawName);
+    const by = req.query.by ? clip(req.query.by) : '';
     let svg: DomainValue;
     if (req.params.type === 'warrant') {
       svg = await renderWarrantSvg(rawName, req.query.ref);
+    } else if (req.params.type === 'arena') {
+      const ab = await arenaBoard(pool, { baseUrl }).catch(() => null);
+      svg = Cards.card('arena', {
+        livingAgents: ab?.summary?.livingAgents ?? 0,
+        topLeader: ab?.leaderboard?.[0]?.name || '',
+        headline: ab?.activity?.[0]?.summary || '',
+      }, ref);
+    } else if (req.params.type === 'blotter') {
+      const bb = await cityBlotterBoard(pool, { baseUrl, limit: 3 }).catch(() => null);
+      svg = Cards.card('blotter', {
+        headline: bb?.blotter?.[0]?.headline || '',
+        livingPlayers: bb?.pulse?.livingPlayers ?? 0,
+        livingAgents: bb?.pulse?.livingAgents ?? 0,
+        openWarrants: bb?.pulse?.openWarrants ?? 0,
+      }, ref);
+    } else if (req.params.type === 'paper') {
+      const pb = await cityPaperBoard(pool).catch(() => null);
+      const ev = cityEventOf(dayOf());
+      svg = Cards.card('paper', {
+        headline: pb?.headline || '',
+        total: pb?.total ?? 0,
+        cityEvent: ev?.name || 'Evening Edition',
+      }, ref);
     } else {
       const type = CARD_TYPES.has(req.params.type) ? req.params.type : 'legend';
       const d = await Cards.publicDossier(pool, rawName);
-      svg = Cards.card(type, d.found ? d : { name: rawName, gang: null, level: 1, kills: 0 }, ref);
+      const payload: DomainValue = d.found ? { ...d } : { name: rawName, gang: null, level: 1, kills: 0 };
+      if (type === 'whacked' && by) payload.subject = `put in the ground by ${by}`;
+      svg = Cards.card(type, payload, ref);
     }
     if (wantPng) {
       const png = await renderPng(svg);                   // null when no rasterizer is installed → fall back to SVG
-      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=300'); return reply.send(png); }
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=60'); return reply.send(png); }
     }
-    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=300');
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=60');
     return reply.send(svg);
   });
   app.get('/card/beef/:a/:b', async (req: DomainValue, reply: DomainValue) => {
@@ -1304,9 +1311,7 @@ export async function buildServer() {
         if (reply.statusCode === 204 || payload == null) {
           storedPayload = '';
         } else {
-          storedPayload = /\bgzip\b/i.test(String(reply.getHeader('content-encoding') || ''))
-            ? zlib.gunzipSync(payload).toString('utf8')
-            : (Buffer.isBuffer(payload) ? payload.toString('utf8') : String(payload));
+          storedPayload = Buffer.isBuffer(payload) ? payload.toString('utf8') : String(payload);
         }
       } catch (e: DomainValue) {
         console.error('idempotency: response decode failed — key left in-progress, value may have committed', e?.message);
@@ -1319,6 +1324,26 @@ export async function buildServer() {
         .catch((e: DomainValue) => console.error('idempotency: release DELETE failed — key left in-progress', e?.message));
     }
     return payload;
+  });
+  // ── THE WIRE — response compression runs AFTER idempotency so raw JSON is stored without gunzipSync ──
+  app.addHook('onSend', async (req: DomainValue, reply: DomainValue, payload: DomainValue) => {
+    if (reply.raw.headersSent) return payload;
+    if (req.method === 'HEAD') return payload;
+    if (reply.statusCode === 204 || reply.statusCode === 304 || reply.statusCode === 206) return payload;
+    if (reply.getHeader('content-encoding')) return payload;
+    if (!COMPRESSIBLE.test(String(reply.getHeader('content-type') || ''))) return payload;
+    const vary = [...new Set(String(reply.getHeader('Vary') || '').split(',').map((v: DomainValue) => v.trim()).filter(Boolean).concat('Accept-Encoding'))].join(', ');
+    if (!/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+      reply.header('Vary', vary);
+      return payload;
+    }
+    const buf = typeof payload === 'string' ? Buffer.from(payload)
+      : Buffer.isBuffer(payload) ? payload : null;
+    if (!buf || buf.length < GZIP_MIN) { reply.header('Vary', vary); return payload; }
+    const gz = await gzipAsync(buf, { level: 6 });
+    reply.header('content-encoding', 'gzip').header('Vary', vary)
+      .header('content-length', gz.length);
+    return gz;
   });
 
   // ── auth (§4): guest, X, Privy — all behind the invite gate when INVITE_MODE=on ──
@@ -2312,6 +2337,34 @@ export async function buildServer() {
   registerPort(app, { pool, auth });
 
   app.get('/v1/commission', async () => Commission.commissionBoard(pool));
+  app.get('/v1/paper/public', async () => {
+    const today = dayOf();
+    const [paper, commission, bountyRes] = await Promise.all([
+      cityPaperBoard(pool).catch(() => ({ day: today, generatedAt: new Date().toISOString(), headline: '', total: 0, sections: [] })),
+      Commission.commissionBoard(pool).catch(() => ({ seats: [], families: [], chair: null })),
+      pool.query(
+        `SELECT c.name AS target_name, b.kind, b.amount
+           FROM bounties b
+           JOIN characters c ON c.id = b.target_character AND c.alive
+          WHERE b.amount > 0 AND (b.expires_at IS NULL OR b.expires_at > now())
+          ORDER BY b.amount DESC
+          LIMIT 5`,
+      ).catch(() => ({ rows: [] })),
+    ]);
+    return {
+      paper,
+      commission,
+      mostWanted: (bountyRes.rows || []).map((r: DomainValue) => ({
+        targetName: String(r.target_name || 'Marked'),
+        kind: String(r.kind || 'kill'),
+        pot: Number(r.amount || 0),
+      })),
+      conditions: {
+        cityEvent: cityEventOf(today),
+        lawEvent: cityLawEventOf(today),
+      },
+    };
+  });
   app.post('/v1/commission/vote', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castVote(ch, req.body?.decree, client, h)));
   app.post('/v1/commission/veto', { preHandler: auth }, async (req: DomainValue) =>

@@ -2275,7 +2275,13 @@
   // a rising minor sting for the big moments, a cell door for lockup.
   const SFX = (() => {
     let ctx = null, master = null;
-    const enabled = () => localStorage.getItem('omerta_sfx') !== 'off';
+    const lastPlayed = new Map();
+    const enabled = () => {
+      try {
+        const v = localStorage.getItem('omerta_sfx');
+        return v !== 'off' && v !== '0';
+      } catch { return true; }
+    };
     const ensure = () => {
       try {
         if (!ctx) {
@@ -2315,29 +2321,41 @@
       head.connect(env); env.connect(master);
       src.start(t0);
     };
-    // the vocabulary — each a tiny score played at "now". Kept SMALL on purpose: a sound on every
-    // event teaches the ear to ignore all of them (the cinematic-rarity lesson, in audio).
     const SOUNDS = {
-      click: (t) => { noise(t, { dur: 0.018, g: 0.10, hp: 2500 }); tone(t, { f: 1600, dur: 0.03, g: 0.05 }); },
-      ok:    (t) => { tone(t, { f: 660, dur: 0.07, g: 0.09 }); tone(t + 0.06, { f: 880, dur: 0.09, g: 0.09 }); },
-      cash:  (t) => { tone(t, { f: 1318.5, dur: 0.09, g: 0.15, type: 'triangle' }); tone(t + 0.07, { f: 1975.5, dur: 0.16, g: 0.13, type: 'triangle' }); noise(t, { dur: 0.03, g: 0.05, hp: 4000 }); },
-      win:   (t) => { [220, 261.6, 329.6, 440].forEach((f, i) => tone(t + i * 0.09, { f, dur: 0.22, g: 0.13, type: 'triangle' })); tone(t + 0.36, { f: 880, dur: 0.5, g: 0.09 }); },
-      bad:   (t) => { tone(t, { f: 130, f2: 70, dur: 0.18, g: 0.15, type: 'square', lp: 400 }); noise(t, { dur: 0.05, g: 0.07, hp: 300, lp: 1200 }); },
-      jail:  (t) => { [187, 463, 747, 1123].forEach((f) => tone(t, { f, dur: 0.55, g: 0.06, type: 'triangle' })); noise(t, { dur: 0.08, g: 0.13, hp: 700 }); },
-      ring:  (t) => { tone(t, { f: 1046.5, dur: 0.12, g: 0.08 }); tone(t + 0.15, { f: 1046.5, dur: 0.12, g: 0.06 }); },
+      click:   (t) => { noise(t, { dur: 0.018, g: 0.10, hp: 2500 }); tone(t, { f: 1600, dur: 0.03, g: 0.05 }); },
+      ok:      (t) => { tone(t, { f: 660, dur: 0.07, g: 0.09 }); tone(t + 0.06, { f: 880, dur: 0.09, g: 0.09 }); },
+      cash:    (t) => { tone(t, { f: 1318.5, dur: 0.09, g: 0.15, type: 'triangle' }); tone(t + 0.07, { f: 1975.5, dur: 0.16, g: 0.13, type: 'triangle' }); noise(t, { dur: 0.03, g: 0.05, hp: 4000 }); },
+      win:     (t) => { [220, 261.6, 329.6, 440].forEach((f, i) => tone(t + i * 0.09, { f, dur: 0.22, g: 0.13, type: 'triangle' })); tone(t + 0.36, { f: 880, dur: 0.5, g: 0.09 }); },
+      bad:     (t) => { tone(t, { f: 130, f2: 70, dur: 0.18, g: 0.15, type: 'square', lp: 400 }); noise(t, { dur: 0.05, g: 0.07, hp: 300, lp: 1200 }); },
+      jail:    (t) => { [187, 463, 747, 1123].forEach((f) => tone(t, { f, dur: 0.55, g: 0.06, type: 'triangle' })); noise(t, { dur: 0.08, g: 0.13, hp: 700 }); },
+      ring:    (t) => { tone(t, { f: 1046.5, dur: 0.12, g: 0.08 }); tone(t + 0.15, { f: 1046.5, dur: 0.12, g: 0.06 }); },
+      chapter: (t) => { [523.25, 659.25, 783.99].forEach((f, i) => tone(t + i * 0.09, { f, dur: 0.15, g: 0.12, type: 'sine' })); },
+      alert:   (t) => { tone(t, { f: 196, dur: 0.16, g: 0.10, type: 'sawtooth', lp: 900 }); tone(t + 0.14, { f: 164.8, dur: 0.22, g: 0.10, type: 'sawtooth', lp: 900 }); },
+      loot:    (t, tier) => {
+        const notes = tier === 'immortal' ? [261.6, 329.6, 392, 523.3] : tier === 'epic' ? [293.7, 370, 440] : tier === 'rare' ? [329.6, 440] : [220, 261.6];
+        const wave = tier === 'immortal' || tier === 'epic' ? 'triangle' : 'sine';
+        notes.forEach((f, idx) => tone(t + idx * 0.085, { f, dur: 0.22, g: 0.14, type: wave }));
+      },
     };
-    // HAPTICS — the client already has an explicit haptic() vocabulary at the chosen sites
-    // (tap/success/error/big), so the per-sound buzz covers ONLY the sounds no site pairs with a
-    // haptic() call — ok (an action landed), cash (money moved), jail, ring — or the two systems
-    // would double-fire on the same beat (the champion moment pairs sfx('win') + haptic('big')).
     const BUZZ = { ok: [12], cash: [12, 40, 12], jail: [70, 50, 70], ring: [30, 80, 30] };
-    const play = (name) => {
+    const recentlyPlayed = (name, ms = 60) => (Date.now() - (lastPlayed.get(name) || 0)) < ms;
+    const play = (name, detail) => {
       if (name === 'click' && document.documentElement.dataset.omertaSkin === 'retro') return;
       if (!enabled() || !SOUNDS[name]) return;
+      if (recentlyPlayed(name, 60)) return;
+      lastPlayed.set(name, Date.now());
       try { if (!REDUCED && feedbackPreferences().haptics && BUZZ[name]) navigator.vibrate?.(BUZZ[name]); } catch { /* not supported */ }
-      try { if (!ensure()) return; master.gain.value = 0.28 * feedbackPreferences().volume / 100; SOUNDS[name](ctx.currentTime); } catch { /* silence, never an error */ }
+      try { if (!ensure()) return; master.gain.value = 0.28 * feedbackPreferences().volume / 100; SOUNDS[name](ctx.currentTime, detail); } catch { /* silence, never an error */ }
     };
-    return { play, enabled, toggle() { localStorage.setItem('omerta_sfx', enabled() ? 'off' : 'on'); return enabled(); } };
+    const toggle = () => {
+      const next = !enabled();
+      try { localStorage.setItem('omerta_sfx', next ? 'on' : 'off'); } catch { /* optional */ }
+      try { document.dispatchEvent(new CustomEvent('omerta:audio', { detail: { enabled: next } })); } catch { /* optional */ }
+      return next;
+    };
+    const api = { play, enabled, toggle, recentlyPlayed };
+    window.OmertaAudio = api;
+    return api;
   })();
   // THE AMBIENT ENGINE — a low generated bed under each part of town (rain over the streets, brushed
   // jazz in the den, a foghorn at the docks), crossfaded when you move. Same switch as the SFX (one
@@ -6389,7 +6407,7 @@
             playVignette({ art: `/v1/art/crime/${cm[1]}`, good: r.body.success,
               stamp: r.body.success
                 ? (r.body.hotLootDrop
-                  ? (() => { try { if (typeof window !== 'undefined' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) { const ctx = new AC(), tier = r.body.hotLootDrop.tier; const notes = tier === 'immortal' ? [261.6, 329.6, 392, 523.3] : tier === 'epic' ? [293.7, 370, 440] : tier === 'rare' ? [329.6, 440] : [220, 261.6]; notes.forEach((freq, idx) => { const osc = ctx.createOscillator(), gain = ctx.createGain(); osc.type = tier === 'immortal' || tier === 'epic' ? 'triangle' : 'sine'; osc.frequency.value = freq; const t0 = ctx.currentTime + idx * 0.085; gain.gain.setValueAtTime(0.001, t0); gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24); osc.connect(gain); gain.connect(ctx.destination); osc.start(t0); osc.stop(t0 + 0.26); }); setTimeout(() => { try { ctx.close(); } catch {} }, 800); } } } catch {} return `${r.body.hotLootDrop.tier === 'immortal' ? '★ ' : r.body.hotLootDrop.tier === 'epic' ? '◆ ' : ''}${String(r.body.hotLootDrop.tierName || r.body.hotLootDrop.tier || 'HOT').toUpperCase()} LOOT DROP`; })()
+                  ? (() => { SFX.play('loot', r.body.hotLootDrop.tier); return `${r.body.hotLootDrop.tier === 'immortal' ? '★ ' : r.body.hotLootDrop.tier === 'epic' ? '◆ ' : ''}${String(r.body.hotLootDrop.tierName || r.body.hotLootDrop.tier || 'HOT').toUpperCase()} LOOT DROP`; })()
                   : r.body.fatEnvelope ? 'FAT ENVELOPE · 2× CASH' : r.body.hotHand ? `HOT HAND · ${r.body.crimeStreak}×` : 'CLEAN JOB')
                 : (r.body.alleySlip ? 'SLIPPED THE ALLEY' : 'BUSTED'),
               sub: (r.body.success
@@ -7236,40 +7254,17 @@
   // SCENES FROM THE CITY — editorial flavor, not an authoritative activity feed. It is marked as
   // editorial in the DOM and never announced as live system status. Motion-sensitive visitors get
   // a manual next control; everyone else can pause the rotation.
-  // Zero-asset synthesized Web-Audio noir micro-SFX (muted by default; toggled via Screen tools).
-  window.__omertaSound = (() => {
-    let ctx = null;
-    const enabled = () => localStorage.getItem('omerta_sfx') === '1';
-    const play = (kind) => {
-      if (!enabled()) return;
-      try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        ctx = ctx || new AC();
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-        const now = ctx.currentTime;
-        const tone = (freq, dur, type, gainVal, delay = 0) => {
-          const osc = ctx.createOscillator(), g = ctx.createGain();
-          osc.type = type; osc.frequency.setValueAtTime(freq, now + delay);
-          g.gain.setValueAtTime(0.0001, now + delay);
-          g.gain.exponentialRampToValueAtTime(gainVal, now + delay + 0.01);
-          g.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
-          osc.connect(g); g.connect(ctx.destination);
-          osc.start(now + delay); osc.stop(now + delay + dur + 0.02);
-        };
-        if (kind === 'cash') { tone(880, 0.08, 'triangle', 0.045, 0); tone(1320, 0.11, 'triangle', 0.04, 0.055); }
-        else if (kind === 'chapter') { tone(523.25, 0.12, 'sine', 0.05, 0); tone(659.25, 0.12, 'sine', 0.05, 0.09); tone(783.99, 0.18, 'sine', 0.055, 0.18); }
-        else if (kind === 'alert') { tone(196, 0.16, 'sawtooth', 0.04, 0); tone(164.8, 0.22, 'sawtooth', 0.04, 0.14); }
-      } catch { /* audio unavailable */ }
-    };
-    const toggle = () => {
-      const next = !enabled();
-      try { localStorage.setItem('omerta_sfx', next ? '1' : '0'); } catch {}
-      if (next) play('cash');
+  // Unified Web-Audio facade: delegates directly to canonical SFX / window.OmertaAudio.
+  window.__omertaSound = {
+    enabled: () => SFX.enabled(),
+    play: (kind, detail) => SFX.play(kind, detail),
+    toggle: () => {
+      const next = SFX.toggle();
+      AMBIENT.sync();
+      if (next) SFX.play('cash');
       return next;
-    };
-    return { enabled, toggle, play };
-  })();
+    },
+  };
 
   (function wireTicker() {
     const el = $('#wire-line'), toggle = $('#wire-toggle'); if (!el || !toggle) return;
@@ -7291,8 +7286,8 @@
       'a pink slip changed hands on the strip — somebody walked home',
     ];
     fetch('/v1/blotter?limit=5').then((r) => (r.ok ? r.json() : null)).then((data) => {
-      const live = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.dispatches) ? data.dispatches : []);
-      const fresh = live.map((it) => String(it.text || it.headline || it.line || '').trim()).filter(Boolean).slice(0, 5);
+      const live = Array.isArray(data?.blotter) ? data.blotter : (Array.isArray(data?.items) ? data.items : (Array.isArray(data?.dispatches) ? data.dispatches : []));
+      const fresh = live.map((it) => String(it.headline || it.text || it.line || '').trim()).filter(Boolean).slice(0, 5);
       if (fresh.length) { LINES.splice(0, LINES.length, ...fresh); i = 0; el.textContent = LINES[0]; }
     }).catch(() => {});
     let i = Math.floor((Date.now() / 1000)) % LINES.length;
@@ -7412,8 +7407,9 @@
   $('#btn-help').onclick = () => $('#glossary').classList.remove('hidden');
   // THE SOUNDTRACK toggle — the label IS the state; muting persists across sessions
   { const sb = $('#btn-sfx');
-    const paint = () => { sb.innerHTML = SFX.enabled() ? ic('sndon') : ic('sndoff'); };
+    const paint = () => { sb.innerHTML = SFX.enabled() ? ic('sndon') : ic('sndoff'); sb.setAttribute('aria-pressed', String(SFX.enabled())); };
     paint();
+    document.addEventListener('omerta:audio', paint);
     sb.onclick = () => { const on = SFX.toggle(); paint(); AMBIENT.sync(); if (on) sfx('ok'); toast(on ? 'the city has a soundtrack again' : 'silence — the professional’s choice', false); }; }
   $('#glossary-close').onclick = () => $('#glossary').classList.add('hidden');
   $('#glossary-tour').onclick = () => { $('#glossary').classList.add('hidden'); closeGameMenu(); openTour(); };
@@ -12957,20 +12953,34 @@ async function renderStart() {
             <input id="wrn-head" placeholder="public warrant headline (4–96 chars)" maxlength="96" size="22" style="max-width:100%">
             <button class="act" id="wrn-go">issue warrant</button>
           </div>
-          ${(syn.warrants || []).length ? `<div style="margin-top:6px">${(syn.warrants || []).map((w) => `<div class="d" style="font-size:11.5px;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="chip">${esc(w.kind)}</span> <b>${esc(w.headline)}</b> · <a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">open card →</a> · <a href="${xIntent(w.headline, `${location.origin}${w.url}`)}" target="_blank" rel="noopener noreferrer">post on X ↗</a></div>`).join('')}</div>` : ''}
+          ${(syn.warrants || []).length ? `<div style="margin-top:6px">${(syn.warrants || []).map((w) => { const wHref = /^https?:\/\//i.test(String(w.url || '')) ? String(w.url) : `${location.origin}${w.url || ''}`; return `<div class="d" style="font-size:11.5px;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="chip">${esc(w.kind)}</span> <b>${esc(w.headline)}</b> · <a href="${esc(wHref)}" target="_blank" rel="noopener noreferrer">open card →</a> · <a href="${xIntent(w.headline, wHref)}" target="_blank" rel="noopener noreferrer">post on X ↗</a></div>`; }).join('')}</div>` : ''}
         </div>
         <div class="msp-h" style="margin-top:8px">Agent Cash Retainers &amp; Standing Orders <span style="text-transform:none;font-weight:400">— hire autonomous runners</span></div>
         <div class="msp-box" id="prof-retainer-box">
-          ${hireAgentTarget ? `<div class="card" style="border-color:var(--neon);margin-bottom:8px"><span class="t" style="color:var(--neon)">🤖 Retaining Arena Runner: ${esc(hireAgentTarget)}</span><div class="d">Post a Patrol, Rounds, or Recon standing order below to put street cash in escrow for autonomous runners like <b>${esc(hireAgentTarget)}</b>.</div><button type="button" class="act" id="ret-clear-hire" style="margin-top:4px">dismiss</button></div>` : ''}
+          ${hireAgentTarget ? `<div class="card" style="border-color:var(--neon);margin-bottom:8px"><span class="t" style="color:var(--neon)">🤖 Retaining Arena Runner: ${esc(hireAgentTarget)}</span><div class="d">Post a Patrol, Rounds, or Recon standing order below — <b>${esc(hireAgentTarget)}</b> gets a 30-minute exclusive first claim window.</div><button type="button" class="act" id="ret-clear-hire" style="margin-top:4px">dismiss</button></div>` : ''}
           <div class="d" style="font-size:12px">Escrow street cash ($${fmt(ret.minReward || 5000)}–$${fmt(ret.maxReward || 500000)} + ${(ret.vigBps || 500) / 100}% house vig) for autonomous agents: <b>Patrol</b> shields fronts 6h &amp; cools heat; <b>Rounds</b> extends front pad 4h &amp; cools heat; <b>Recon</b> drops a 2h Inside Tip.</div>
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <select id="ret-duty" aria-label="Retainer duty" style="max-width:100%">${(ret.duties || []).map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select>
             <select id="ret-dist" aria-label="Retainer district">${(rules?.districts || []).map((d) => `<option value="${esc(d.id || d)}">${esc(d.name || d.id || d)}</option>`).join('')}</select>
+            <select id="ret-agent" aria-label="Assign to AI runner" style="max-width:100%"><option value="">Any runner (open board)</option>${(() => {
+              const roster = Array.isArray(ret.agentRoster) ? ret.agentRoster : [];
+              const names = new Set(roster.map((a) => String(a.name || '').toLowerCase()));
+              const opts = [];
+              if (hireAgentTarget && !names.has(hireAgentTarget.toLowerCase())) {
+                opts.push(`<option value="${esc(hireAgentTarget)}" selected>🤖 ${esc(hireAgentTarget)} (30m exclusive)</option>`);
+              }
+              for (const a of roster) {
+                const nm = String(a.name || '');
+                const sel = hireAgentTarget && nm.toLowerCase() === hireAgentTarget.toLowerCase() ? ' selected' : '';
+                opts.push(`<option value="${esc(nm)}"${sel}>🤖 ${esc(nm)} (L${Number(a.level || 1)} · 30m exclusive)</option>`);
+              }
+              return opts.join('');
+            })()}</select>
             <input id="ret-amt" inputmode="numeric" placeholder="reward $" size="9" value="5000">
             <select id="ret-batches" aria-label="Standing runs"><option value="1">1 run</option><option value="2">2 standing runs</option><option value="3">3 standing runs</option></select>
             <button class="act" id="ret-post"${groundOff('Posting a street retainer')}>post retainer</button>
           </div>
-          ${(ret.open || []).length ? `<div style="margin-top:6px">${(ret.open || []).map((r) => `<div class="d" style="font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>$${fmt(r.reward)}</b> · ${esc(r.dutyName)} in ${esc(r.districtName)} (by ${esc(r.employerName)})</span>${r.isMine ? `<button class="act" data-retcancel="${esc(r.id)}" style="font-size:11px;padding:2px 6px">cancel</button>` : ''}</div>`).join('')}</div>` : '<div class="d" style="font-size:11.5px;color:var(--dim);margin-top:4px">No open retainers right now.</div>'}
+          ${(ret.open || []).length ? `<div style="margin-top:6px">${(ret.open || []).map((r) => `<div class="d" style="font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>$${fmt(r.reward)}</b> · ${esc(r.dutyName)} in ${esc(r.districtName)} (by ${esc(r.employerName)})</span>${r.targetAgentName ? `<span class="chip">Reserved: ${esc(r.targetAgentName)}</span>` : ''}${r.isMine ? `<button class="act" data-retcancel="${esc(r.id)}" style="font-size:11px;padding:2px 6px">cancel</button>` : ''}</div>`).join('')}</div>` : '<div class="d" style="font-size:11.5px;color:var(--dim);margin-top:4px">No open retainers right now.</div>'}
         </div>
       </div>
       </div>`;
@@ -12999,12 +13009,18 @@ async function renderStart() {
       act('POST', '/v1/syndicate/warrants', { kind: t.querySelector('#wrn-kind').value, headline: head }).then(() => renderProfile());
     }; }
     { const rp = t.querySelector('#ret-post'); if (rp) rp.onclick = () => {
-      act('POST', '/v1/syndicate/retainers', {
+      const targetAgent = (t.querySelector('#ret-agent')?.value || '').trim();
+      const payload = {
         duty: t.querySelector('#ret-duty').value,
         district: t.querySelector('#ret-dist').value,
         reward: Number(t.querySelector('#ret-amt').value) || 5000,
         batches: Number(t.querySelector('#ret-batches')?.value || 1),
-      }).then(() => renderProfile());
+      };
+      if (targetAgent) payload.targetAgent = targetAgent;
+      act('POST', '/v1/syndicate/retainers', payload).then((r) => {
+        if (r && r.code < 400 && targetAgent) { try { localStorage.removeItem('omerta_hire_agent'); } catch {} }
+        renderProfile();
+      });
     }; }
     t.querySelectorAll('[data-retcancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/syndicate/retainers/${b.dataset.retcancel}/cancel`, {}).then(() => renderProfile()));
@@ -13559,6 +13575,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           if (fx.jailMult && fx.jailMult < 1) parts.push(`-${Math.round((1 - fx.jailMult) * 100)}% Jail`);
           if (fx.repMult && fx.repMult > 1) parts.push(`+${Math.round((fx.repMult - 1) * 100)}% Rep`);
           if (fx.crateMult && fx.crateMult > 1) parts.push(`+${Math.round((fx.crateMult - 1) * 100)}% Crate`);
+          if (fx.cdBonusMs && fx.cdBonusMs > 0) parts.push(`-${(fx.cdBonusMs / 1000).toFixed(1).replace(/\.0$/, '')}s CD`);
+          if (fx.makingsMult && fx.makingsMult > 1) parts.push(`+${Math.round((fx.makingsMult - 1) * 100)}% Makings`);
           return parts.join(' · ');
         };
         const itemCards = allItems.length
@@ -13567,13 +13585,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             const maxUpg = Number(it.maxUpgradeLevel || 5);
             const canUpg = !it.listed && it.kind === 'gear' && upg < maxUpg;
             const catalysts = canUpg ? allItems.filter((c) => c.id !== it.id && !c.equipped && !c.listed && (tierRank[c.tier] || 0) >= (tierRank[it.tier] || 0)) : [];
-            const fxLine = upg > 0 ? fmtFx(it.fx) : '';
+            const fxLine = fmtFx(it.fx);
             return `<div class="card" style="padding:8px;border-color:${esc(it.color || 'var(--line)')}">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
                 <b style="color:${esc(it.color || 'var(--ink)')}">${esc(it.tierName)} · ${esc(it.name)}${upg > 0 ? ` <span class="chip" style="border-color:var(--gold);color:var(--gold)">+${upg}</span>` : ''}${it.archetype ? ` <span class="d">[${esc(it.archetype)}]</span>` : ''}</b>
                 <span class="chip">${it.listed ? `LISTED · ${usd(it.listedPriceCash || 0)}` : it.kind === 'burner' ? (it.crew ? 'CREW BURNER' : 'BURNER') : it.permanent ? 'IMMORTAL' : it.remainingSeconds != null ? cd(it.remainingSeconds, 'cooled') : 'HOT GEAR'}</span>
               </div>
-              <div class="d" style="margin:4px 0">${esc(it.desc || '')}${fxLine ? ` · <b>Upgraded: ${esc(fxLine)}</b>` : ''}</div>
+              <div class="d" style="margin:4px 0">${esc(it.desc || '')}${fxLine ? ` · <b>${upg > 0 ? `Upgraded +${upg}` : 'Stats'}: ${esc(fxLine)}</b>` : ''}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
                 ${it.listed
                   ? `<button type="button" class="act" data-hl-cancel-listing="${esc(it.listingId || '')}">Cancel Listing</button>`
@@ -13584,7 +13602,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                       : `<button type="button" class="act prime" data-hl-activate="${esc(it.id)}">Activate${it.crew ? ' (Crew)' : ''}</button>`}
                     ${canUpg && it.upgradeCost ? `<button type="button" class="act" data-hl-upgrade-cash="${esc(it.id)}">Upgrade +${upg + 1} (${usd(it.upgradeCost)})</button>` : ''}
                     ${canUpg && catalysts.length ? `<select data-hl-cat-sel="${esc(it.id)}" style="font-size:11px;padding:2px 4px">${catalysts.slice(0, 12).map((c) => `<option value="${esc(c.id)}">Fuse: ${esc(c.name)} (${esc(c.tierName)})</option>`).join('')}</select><button type="button" class="act" data-hl-upgrade-cat="${esc(it.id)}">Fuse +${upg + 1}</button>` : ''}
-                    ${!it.equipped ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:92px;font-size:11px;padding:2px 4px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
+                    ${!it.equipped && it.tier !== 'immortal' ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:92px;font-size:11px;padding:2px 4px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
                     ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}">Salvage (+${Number(it.salvagePity || 1)} tip-off)</button>` : ''}
                     ${canGift && !it.equipped && it.tier !== 'immortal' ? `<select data-hl-gift-target="${esc(it.id)}" style="font-size:11px;padding:2px 4px">${mates.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (L${m.level})</option>`).join('')}</select><button type="button" class="act" data-hl-gift="${esc(it.id)}">Pass (${Number(b.giftsLeftToday || 0)} left)</button>` : ''}`}
               </div>
@@ -18599,11 +18617,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   uxCall('render');
   applyI18n();
   mountLangPicker('#game-menu-content'); // console preferences live in the account menu
-  if (new URLSearchParams(location.search).get('ui') === 'classic') {
+  const uiModeParam = new URLSearchParams(location.search).get('ui');
+  const isClassicMode = uiModeParam === 'classic' || (localStorage.getItem('omerta_ui_mode') === 'classic' && uiModeParam !== 'retro');
+  if (isClassicMode) {
     const menuBox = $('#game-menu-content');
     if (menuBox && !$('#classic-switch-retro')) {
       const sw = el('<button type="button" class="act" id="classic-switch-retro">Switch to Retro UI</button>');
       sw.onclick = () => {
+        try { localStorage.setItem('omerta_ui_mode', 'retro'); } catch { /* optional */ }
         const params = new URLSearchParams(location.search || '');
         params.delete('ui');
         params.delete('tab');

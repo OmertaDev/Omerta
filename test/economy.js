@@ -258,12 +258,11 @@ await pool.query(`UPDATE account_persistent SET omr = omr + 1200 WHERE account_i
 const modH = { 'x-mod-key': 'test-mod-key' };
 r = await call('POST', '/v1/stake', { token, body: { amount: 5 } });
 assert.equal(r.code, 200, 'stake'); assert(r.body.character.staked >= 5, 'omr staked');
-await seed("last_accrued_at = now() - interval '365 days'"); // a full year at 14% APY
+await seed("last_accrued_at = now() - interval '365 days'"); // a full year — individual staking APY is retired
 me = await meOf(token);
-assert(me.rewards > 0, 'staking rewards accrued lazily');
-// Rewards still ACCRUE on the deposit — they are simply no longer claimable by the individual
-// (tokenomics v2 step 2, design §3). Left accruing rather than zeroed so nothing is destroyed and
-// the number stays auditable; the claim is asserted retired in the 12h-tick block below.
+assert.equal(me.rewards, 0, 'retired individual staking rewards no longer accrue phantom APY');
+// Individual staking yield was permanently retired in favor of Family yield; accrual no longer
+// manufactures unclaimable phantom balances, while principal returns whole on unstake.
 
 // ── NFT gear mint (§5.4): $OMR burn → account-side gear ──
 r = await call('POST', '/v1/gear/brasspin/mint', { token });

@@ -155,7 +155,11 @@
         const allBtn = strip.querySelector('[data-ux-alltabs]');
         if (allBtn) allBtn.onclick = () => { window.toggleOmertaAllTabs?.(true); renderStrip(); strip.querySelector('[data-ux-alltabs]')?.focus(); };
         const sfxBtn = strip.querySelector('[data-ux-sfx]');
-        if (sfxBtn) sfxBtn.onclick = () => { window.__omertaSound?.toggle?.(); renderStrip(); strip.querySelector('[data-ux-sfx]')?.focus(); };
+        if (sfxBtn) sfxBtn.onclick = () => { (window.OmertaAudio || window.__omertaSound)?.toggle?.(); renderStrip(); strip.querySelector('[data-ux-sfx]')?.focus(); };
+        if (!strip.dataset.audioSyncBound) {
+          strip.dataset.audioSyncBound = '1';
+          document.addEventListener('omerta:audio', () => renderStrip());
+        }
         if (focused) [...strip.querySelectorAll('button')].find((b) => b.dataset.uxGo === focused
           || (focused === 'pin' && b.hasAttribute('data-ux-pin'))
           || (focused === 'search' && b.hasAttribute('data-ux-search'))

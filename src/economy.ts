@@ -655,7 +655,7 @@ export async function lockStake(ch: CharacterRecord, tierId: DomainValue, client
     staked, effectiveStake: effectiveStake(h.acct, now) };
 }
 export async function unstake(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  const staked = Number(h.acct.staked), rewards = Number(h.acct.rewards);
+  const staked = Number(h.acct.staked);
   if (staked <= 0) throw new GameError('none', 'Nothing staked.');
   if (staked > 0 && stakeLockActive(h.acct)) {
     const left = Math.ceil((new Date(h.acct.stake_lock_until).getTime() - Date.now()) / 1000);
@@ -667,9 +667,8 @@ export async function unstake(ch: CharacterRecord, client: PoolClientLike, h: Ac
   h.acct.unbonding = Number(h.acct.unbonding || 0) + staked;
   h.acct.unbond_at = new Date(Date.now() + CONSTANTS.UNSTAKE_CD_MS);
   h.acct.staked = 0;
-  const paid = 0;
   return { ok: true, unbonding: staked, unbondSeconds: Math.ceil(CONSTANTS.UNSTAKE_CD_MS / 1000),
-    rewards: paid, stillPending: rewards - paid };
+    rewards: 0, stillPending: 0 };
 }
 export async function claimRewards(..._rest: DomainValue[]) {
   throw new GameError('retired',

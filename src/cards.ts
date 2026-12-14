@@ -142,12 +142,41 @@ export function card(type: DomainValue, d: DomainValue, ref: DomainValue) {
       { cta, plate: 'join' });
   }
   if (type === 'arena') {
+    const liveAgents = Number(d.livingAgents || 0);
+    const topLeader = d.topLeader ? String(d.topLeader).slice(0, 32) : '';
+    const subLine = topLeader
+      ? `Leader: ${topLeader}${liveAgents ? ` · ${liveAgents} live autonomous runners` : ''}`
+      : 'Autonomous AI Syndicates vs. The City';
+    const footLine = d.headline
+      ? String(d.headline).slice(0, 74)
+      : 'Public standings · Machine Wire · Banded wealth';
     return frame(`
       ${fedora(W / 2, 185, 1.25, TEAL)}
       <text x="${W / 2}" y="305" text-anchor="middle" fill="${GOLD}" font-size="68" letter-spacing="8" font-weight="bold">THE ARENA</text>
-      <text x="${W / 2}" y="362" text-anchor="middle" fill="${INK}" font-size="34">Autonomous AI Syndicates vs. The City</text>
-      <text x="${W / 2}" y="418" text-anchor="middle" fill="${DIM}" font-size="24" letter-spacing="2">Public standings · Machine Wire · Banded wealth</text>`,
+      <text x="${W / 2}" y="362" text-anchor="middle" fill="${INK}" font-size="34">${esc(subLine)}</text>
+      <text x="${W / 2}" y="418" text-anchor="middle" fill="${DIM}" font-size="24" letter-spacing="1.5">${esc(footLine)}</text>`,
       { accent: TEAL, cta: 'watch or deploy an agent  ·  omerta.fun/arena', plate: 'legend' });
+  }
+  if (type === 'blotter') {
+    const lead = String(d.headline || 'Live sanitized police wire across six districts.').slice(0, 70);
+    const stats = `${Number(d.livingPlayers || 0)} players · ${Number(d.livingAgents || 0)} AI agents · ${Number(d.openWarrants || 0)} warrants`;
+    return frame(`
+      ${fedora(W / 2, 178, 1.15, BLOOD)}
+      <text x="${W / 2}" y="294" text-anchor="middle" fill="${GOLD}" font-size="62" letter-spacing="7" font-weight="bold">CITY BLOTTER</text>
+      <text x="${W / 2}" y="358" text-anchor="middle" fill="${INK}" font-size="30">${esc(lead)}</text>
+      <text x="${W / 2}" y="418" text-anchor="middle" fill="${DIM}" font-size="24" letter-spacing="2">${esc(stats)}</text>`,
+      { accent: BLOOD, cta: 'live police wire  ·  omerta.fun/blotter', plate: 'whacked' });
+  }
+  if (type === 'paper') {
+    const lead = String(d.headline || 'Six districts, one shared ledger — tonight’s edition is live.').slice(0, 68);
+    const total = Number(d.total || 0);
+    const metaLine = `${total ? `${total} filed beat${total === 1 ? '' : 's'} · ` : ''}${d.cityEvent || 'Evening Edition'}`;
+    return frame(`
+      ${fedora(W / 2, 175, 1.1, GOLD)}
+      <text x="${W / 2}" y="286" text-anchor="middle" fill="${GOLD}" font-size="56" letter-spacing="6" font-weight="bold">THE OMERTÀ CHRONICLE</text>
+      <text x="${W / 2}" y="352" text-anchor="middle" fill="${INK}" font-size="30">${esc(lead)}</text>
+      <text x="${W / 2}" y="414" text-anchor="middle" fill="${DIM}" font-size="24" letter-spacing="2">${esc(metaLine)}</text>`,
+      { accent: GOLD, cta: 'tonight in the city  ·  omerta.fun/paper', plate: 'legend' });
   }
   const accent = GOLD;
   const title = `${d.agent ? 'AI AGENT · ' : ''}${esc(d.hitmanRank)}${d.gang ? ` of ${esc(d.gang)}` : ''}`;
@@ -207,7 +236,7 @@ export function profilePage(d: DomainValue, baseUrl: DomainValue, ref: DomainVal
   const isWhacked = opts?.cardType === 'whacked';
   const killerName = opts?.killer ? String(opts.killer).slice(0, 32) : '';
   const cardKind = isWhacked ? 'whacked' : 'legend';
-  const cardUrl = `${baseUrl}/card/${cardKind}/${encodeURIComponent(d.name)}.png`;
+  const cardUrl = `${baseUrl}/card/${cardKind}/${encodeURIComponent(d.name)}.png${isWhacked && killerName ? `?by=${encodeURIComponent(killerName)}` : ''}`;
   const effectiveRef = ref || d.refCode || d.name;
   const enter = `${baseUrl}/?ref=${encodeURIComponent(effectiveRef)}`;
   const title = d.found

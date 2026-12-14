@@ -5725,3 +5725,4 @@ CREATE TABLE IF NOT EXISTS hot_loot_listings (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_hot_loot_listings_open_loot ON hot_loot_listings (loot_id) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_hot_loot_listings_open ON hot_loot_listings (status, tier, price_cash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_hot_loot_listings_seller ON hot_loot_listings (seller_character_id, status);
+ALTER TABLE hot_loot_listings ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;

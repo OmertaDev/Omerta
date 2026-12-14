@@ -58,11 +58,41 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.listHotLootOnMarket(ch, req.params.id, req.body?.priceCash, client, h)));
 
-  app.post('/v1/hot-loot/market/:listingId/buy', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      HL.buyHotLootListing(ch, req.params.listingId, client, h)));
+  const lockHotLootListingParticipants = (listingId: DomainValue, accountId: DomainValue) => {
+    const prelocked = new Set<string>();
+    return {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        prelocked.clear();
+        const callerId = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0]?.id;
+        const row = (await client.query('SELECT seller_character_id FROM hot_loot_listings WHERE id=$1', [listingId])).rows[0];
+        const ids = [...new Set([callerId, row?.seller_character_id].filter(Boolean).map(String))].sort();
+        for (const id of ids) {
+          await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
+          prelocked.add(id);
+        }
+      },
+      assertParticipantsLocked: async (client: PoolClientLike) => {
+        const row = (await client.query('SELECT seller_character_id FROM hot_loot_listings WHERE id=$1', [listingId])).rows[0];
+        if (row?.seller_character_id && !prelocked.has(String(row.seller_character_id))) {
+          throw new G.GameError('again', 'The board moved — try again.');
+        }
+      },
+    };
+  };
 
-  app.post('/v1/hot-loot/market/:listingId/cancel', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      HL.cancelHotLootListing(ch, req.params.listingId, client, h)));
+  app.post('/v1/hot-loot/market/:listingId/buy', { preHandler: auth }, async (req: DomainValue) => {
+    const lock = lockHotLootListingParticipants(req.params.listingId, req.user.sub);
+    return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      await lock.assertParticipantsLocked(client);
+      return HL.buyHotLootListing(ch, req.params.listingId, client, h);
+    }, { beforeCharacterLock: lock.beforeCharacterLock });
+  });
+
+  app.post('/v1/hot-loot/market/:listingId/cancel', { preHandler: auth }, async (req: DomainValue) => {
+    const lock = lockHotLootListingParticipants(req.params.listingId, req.user.sub);
+    return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      await lock.assertParticipantsLocked(client);
+      return HL.cancelHotLootListing(ch, req.params.listingId, client, h);
+    }, { beforeCharacterLock: lock.beforeCharacterLock });
+  });
 }
