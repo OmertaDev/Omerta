@@ -1,10 +1,17 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE LEDGER — the Season Pass reward track (design omerta-eth-store-design.md deferred item). A
-import { GameError, ledger } from './game.ts';
+import { GameError, ledger, deadlockToRetry } from './game.ts';
 import { drainQueue, fundReserveInTx } from './chain.ts';
 import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap, energyCapOf, ladderFx , coolLeft, coolWait } from './rules.ts';
 
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
+const floor6 = (x: DomainValue) => {
+  const n = Number(x || 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const s = typeof x === 'string' && /^\d+(?:\.\d+)?$/.test(x.trim()) ? x.trim() : n.toFixed(12);
+  const [whole, frac = ''] = s.split('.');
+  return Number(`${whole}.${frac.slice(0, 6).padEnd(6, '0')}`);
+};
 
 const rewardText = (r: DomainValue) => {
   const bits: DomainValue[] = [];
@@ -68,21 +75,28 @@ export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Canonical lock order: vig_prize_pool -> account_persistent (matching Vig.payPrizes) to prevent AB-BA deadlocks.
+    const pp = (await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE')).rows[0];
     const acct = (await client.query('SELECT pass_owed FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct) { await client.query('COMMIT'); return { paid: 0, owed: 0 }; }
-    const owed = round6(Number(acct.pass_owed || 0));
-    if (!(owed > 0)) { await client.query('COMMIT'); return { paid: 0, owed }; }
-    const pp = (await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE')).rows[0];
-    const pay = round6(Math.min(owed, round6(Number(pp?.balance || 0))));
-    if (!(pay > 0)) { await client.query('COMMIT'); return { paid: 0, owed }; } // nothing owed, or the pool is dry — try again when it funds
+    const owedExact = Number(acct.pass_owed || 0);
+    const owed = floor6(acct.pass_owed);
+    if (!(owed > 0)) { await client.query('COMMIT'); return { paid: 0, owed: round6(Math.max(0, owedExact)) }; }
+    const poolAvail = floor6(pp?.balance);
+    const pay = floor6(Math.min(owed, poolAvail));
+    if (!(pay > 0)) { await client.query('COMMIT'); return { paid: 0, owed: round6(owedExact) }; } // nothing owed, or the pool is dry — try again when it funds
+    const debitedPool = await client.query(
+      'UPDATE vig_prize_pool SET balance = balance - $1, paid_total = paid_total + $1 WHERE id=1 AND balance >= $1',
+      [pay],
+    );
+    if (!debitedPool.rowCount) { await client.query('COMMIT'); return { paid: 0, owed: round6(owedExact) }; }
     await client.query('UPDATE account_persistent SET omr = omr + $2, pass_owed = pass_owed - $2 WHERE account_id=$1', [accountId, pay]);
     await ledger(client, { accountId, currency: 'omr', amount: pay, reason: 'prize:omr' }); // backed below
-    await client.query('UPDATE vig_prize_pool SET balance = balance - $1, paid_total = paid_total + $1 WHERE id=1', [pay]);
     await fundReserveInTx(client, pay);
     await client.query('COMMIT');
     await drainQueue(pool); // drain queued withdrawals once funded_omr commits
-    return { paid: pay, owed: round6(owed - pay) };
-  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    return { paid: pay, owed: round6(Math.max(0, owedExact - pay)) };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw deadlockToRetry(e); }
   finally { client.release(); }
 }
 

@@ -4,12 +4,31 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { formatEther, getAddress, keccak256, toBytes } from 'viem';
 import { GameError, notify } from './game.ts';
-import { STORE, PASS, PATRON, MAX_REVIVES_PER_SEASON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf } from './rules.ts';
+import { STORE, PASS, PATRON, MAX_REVIVES_PER_SEASON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf, wireActive, wireTierOf, wireSubTier } from './rules.ts';
 import { spendOmr } from './vanity.ts'; // the audited $OMR till — gates the balance, debits in-memory, ledgers the burn
 
 const uid = () => crypto.randomUUID();
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
 const positiveWei = (s: DomainValue) => { try { return BigInt(s ?? '0') > 0n; } catch { return false; } };
+function canonicalWei(amountWei: DomainValue): string {
+  if (amountWei === undefined || amountWei === null) return '0';
+  if (typeof amountWei === 'bigint') {
+    if (amountWei < 0n) throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei value.');
+    return amountWei.toString();
+  }
+  if (typeof amountWei === 'number') {
+    if (!Number.isSafeInteger(amountWei) || amountWei < 0)
+      throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei value.');
+    return String(amountWei);
+  }
+  if (typeof amountWei === 'string') {
+    const trimmed = amountWei.trim();
+    if (!/^\d+$/.test(trimmed))
+      throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei string.');
+    return BigInt(trimmed).toString();
+  }
+  throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei string.');
+}
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
 const laterMs = (a: DomainValue, b: DomainValue) => Math.max(a, b ? new Date(b).getTime() : 0);
 
@@ -78,17 +97,42 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
   if (g.passDays) {
     const cur = acctCur;
     const wasActive = cur?.pass_until && new Date(cur.pass_until).getTime() > now;
+    const completed = Number(cur?.pass_tier || 0) >= PASS.TRACK.length;
     const until = new Date(laterMs(now, cur?.pass_until) + g.passDays * 86400000);
-    if (wasActive) await client.query('UPDATE account_persistent SET pass_until=$2 WHERE account_id=$1', [accountId, until]);
-    else {
-      const completed = Number(cur?.pass_tier || 0) >= PASS.TRACK.length;
+    if (wasActive && !completed) {
+      await client.query('UPDATE account_persistent SET pass_until=$2 WHERE account_id=$1', [accountId, until]);
+    } else {
       await client.query('UPDATE account_persistent SET pass_until=$2, pass_tier=0, pass_at=NULL, pass_seasons=pass_seasons+$3 WHERE account_id=$1', [accountId, until, completed ? 1 : 0]);
     }
   }
   if (g.wireDays) {
+    const targetTier = Number(g.wireTier || 1);
     if (wireChar) {
-      const until = new Date(laterMs(now, wireChar.wire_until) + g.wireDays * 86400000);
-      const nextTier = Math.max(Number(wireChar.wire_tier || 0), Number(g.wireTier || 1));
+      const active = wireActive(wireChar, now);
+      const curTier = active ? wireTierOf(wireChar, now) : 0;
+      const addedMs = g.wireDays * 86400000;
+      let until: Date;
+      let nextTier: number;
+      if (!active) {
+        until = new Date(now + addedMs);
+        nextTier = targetTier;
+      } else if (curTier > targetTier) {
+        const curSpec = wireSubTier(curTier);
+        const targetSpec = wireSubTier(targetTier);
+        const convertedAddMs = Math.floor(addedMs * (Number(targetSpec.omr || 0) / Math.max(1, Number(curSpec.omr || 1))));
+        until = new Date(laterMs(now, wireChar.wire_until) + convertedAddMs);
+        nextTier = curTier;
+      } else if (curTier > 0 && curTier < targetTier) {
+        const curSpec = wireSubTier(curTier);
+        const targetSpec = wireSubTier(targetTier);
+        const remMs = Math.max(0, new Date(wireChar.wire_until).getTime() - now);
+        const convertedRemMs = Math.floor(remMs * (Number(curSpec.omr || 0) / Math.max(1, Number(targetSpec.omr || 1))));
+        until = new Date(now + convertedRemMs + addedMs);
+        nextTier = targetTier;
+      } else {
+        until = new Date(laterMs(now, wireChar.wire_until) + addedMs);
+        nextTier = targetTier;
+      }
       await client.query('UPDATE characters SET wire_until=$2, wire_tier=$3 WHERE id=$1', [wireChar.id, until, nextTier]);
     } else {
       await client.query('UPDATE account_persistent SET wire_pending_days = wire_pending_days + $2 WHERE account_id=$1', [accountId, g.wireDays]);
@@ -104,12 +148,31 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
 // the account had no living character isn't dropped). Called at character creation; zeroes the parked
 // days. Computed in JS (no pg-mem interval math). No §10.4 surface (an access window, not currency).
 export async function claimPendingWire(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue) {
-  const ch = (await client.query('SELECT wire_until FROM characters WHERE id=$1 FOR UPDATE', [characterId])).rows[0];
+  const ch: DomainValue = (await client.query('SELECT wire_until, wire_tier FROM characters WHERE id=$1 FOR UPDATE', [characterId])).rows[0];
   const a = (await client.query('SELECT wire_pending_days FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
   const days = Number(a?.wire_pending_days || 0);
   if (days <= 0) return 0;
-  const until = new Date(Math.max(Date.now(), ch?.wire_until ? new Date(ch.wire_until).getTime() : 0) + days * 86400000);
-  await client.query('UPDATE characters SET wire_until=$2 WHERE id=$1', [characterId, until]);
+  // Recover the highest wireTier from the parked store_grants covering these pending days (no schema change).
+  const grantRows = (await client.query(
+    'SELECT sku FROM store_grants WHERE account_id=$1 ORDER BY created_at DESC LIMIT 25',
+    [accountId],
+  )).rows;
+  let pendingTier = 0;
+  let coveredDays = 0;
+  for (const gr of grantRows) {
+    const pkg = packageOf(gr.sku) || (typeof gr.sku === 'string' && Object.hasOwn(RETIRED_PACKAGES, gr.sku) ? RETIRED_PACKAGES[gr.sku] : null);
+    if (pkg?.grant?.wireDays) {
+      pendingTier = Math.max(pendingTier, Number(pkg.grant.wireTier || 1));
+      coveredDays += Number(pkg.grant.wireDays);
+      if (coveredDays >= days) break;
+    }
+  }
+  const now = Date.now();
+  const active = ch ? wireActive(ch, now) : false;
+  const curTier = active ? wireTierOf(ch, now) : 0;
+  const nextTier = Math.max(curTier, pendingTier || 1);
+  const until = new Date(laterMs(now, ch?.wire_until) + days * 86400000);
+  await client.query('UPDATE characters SET wire_until=$2, wire_tier=$3 WHERE id=$1', [characterId, until, nextTier]);
   await client.query('UPDATE account_persistent SET wire_pending_days=0 WHERE account_id=$1', [accountId]);
   return days;
 }
@@ -146,9 +209,13 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
     retired?.why || `Unknown package: ${sku}`);
   const addr = norm(payer);
   if (!addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
-  const n = Number(nonce);
-  if (!Number.isInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad payment nonce.');
-  const split = txHash && positiveWei(amountWei) ? storeRevenueSplit(amountWei, routing) : null;
+  const validNonceType = typeof nonce === 'number'
+    || typeof nonce === 'bigint'
+    || (typeof nonce === 'string' && nonce.trim() !== '');
+  const n = validNonceType ? Number(nonce) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad payment nonce.');
+  const weiStr = canonicalWei(amountWei);
+  const split = txHash && positiveWei(weiStr) ? storeRevenueSplit(weiStr, routing) : null;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -158,17 +225,17 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
     try {
       await client.query(
         'INSERT INTO store_payments (nonce, sku, payer_address, amount_wei, tx_hash, revenue_split) VALUES ($1,$2,$3,$4,$5,$6)',
-        [n, sku, addr, String(amountWei ?? '0'), txHash || null, split && JSON.stringify(split)]);
+        [n, sku, addr, weiStr, txHash || null, split && JSON.stringify(split)]);
     } catch (e: DomainValue) {
       await client.query('ROLLBACK').catch(() => {});
       if (e?.code === '23505') return { recorded: false, duplicate: true };
       throw e;
     }
-    if (split) await bookStoreRevenue(client, n, amountWei, split);
+    if (split) await bookStoreRevenue(client, n, weiStr, split);
     const acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1)', [addr])).rows[0];
     let granted = false;
     if (acct) {
-      const doGrant = positiveWei(amountWei);
+      const doGrant = positiveWei(weiStr);
       if (doGrant) await grantPackage(client, acct.account_id, sku, n, !!txHash); // real=!!txHash → patron_spent bumps only on real ETH
       await client.query('UPDATE store_payments SET account_id=$2, granted=$3 WHERE nonce=$1', [n, acct.account_id, doGrant]);
       granted = doGrant;
@@ -191,7 +258,7 @@ export async function reconcileStore(pool: DbPool, accountId: DomainValue, addre
   try {
     await client.query('BEGIN');
     const claimed = (await client.query(
-      'UPDATE store_payments SET granted=true, account_id=$2 WHERE lower(payer_address)=lower($1) AND NOT granted RETURNING nonce, sku, amount_wei, tx_hash',
+      "UPDATE store_payments SET granted=true, account_id=$2 WHERE lower(payer_address)=lower($1) AND NOT granted AND amount_wei <> '0' RETURNING nonce, sku, amount_wei, tx_hash",
       [addr, accountId])).rows;
     if (claimed.some((r: DomainValue) => positiveWei(r.amount_wei))) {
       await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
@@ -216,7 +283,7 @@ export async function sweepUncreditedStore(pool: DbPool) {
   const rows = (await pool.query(
     `SELECT DISTINCT s.payer_address, a.account_id FROM store_payments s
        JOIN account_persistent a ON lower(a.wallet_address) = lower(s.payer_address)
-      WHERE NOT s.granted`)).rows;
+      WHERE NOT s.granted AND s.amount_wei <> '0'`)).rows;
   let granted = 0;
   for (const r of rows) granted += (await reconcileStore(pool, r.account_id, r.payer_address)).granted;
   return { granted };
@@ -285,6 +352,14 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
   // a cosmetic you already own would be a dead re-buy — refuse BEFORE the burn (the mint-credit precedent)
   if (g.cosmetic && (await client.query('SELECT 1 FROM store_cosmetics WHERE account_id=$1 AND style=$2', [ch.account_id, g.cosmetic])).rows[0])
     throw new GameError('owned', 'You already own that decor style.');
+  if (g.wireDays) {
+    const targetTier = Number(g.wireTier || 1);
+    const active = wireActive(ch, now);
+    const curTier = active ? wireTierOf(ch, now) : 0;
+    if (active && curTier > targetTier) {
+      throw new GameError('downgrade', 'You already hold a higher-tier Street Wire subscription — let it expire before stepping down.');
+    }
+  }
   const q: DomainValue = await plexPackageQuote(client, sku);
   // THE PATRON DISCOUNT (Tier-4) — a higher patron tier shaves plexDiscountBps off the PLEX price (the
   // DISCOUNTED $OMR is the number burned). SHIPS AT 0 (pure status) → q.price unchanged; the flagged lever.
@@ -303,20 +378,30 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
   if (g.passDays) {
     const cur = (await client.query('SELECT pass_until, pass_tier FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0];
     const wasActive = cur?.pass_until && new Date(cur.pass_until).getTime() > now;
+    const completed = Number(cur?.pass_tier || 0) >= PASS.TRACK.length; // THE LEDGER PRESTIGE: a finished track → +1 season
     const until = new Date(laterMs(now, cur?.pass_until) + g.passDays * 86400000);
-    if (wasActive) await client.query('UPDATE account_persistent SET pass_until=$2 WHERE account_id=$1', [ch.account_id, until]);
-    else {
-      const completed = Number(cur?.pass_tier || 0) >= PASS.TRACK.length; // THE LEDGER PRESTIGE: a finished track → +1 season
+    if (wasActive && !completed) {
+      await client.query('UPDATE account_persistent SET pass_until=$2 WHERE account_id=$1', [ch.account_id, until]);
+    } else {
       await client.query('UPDATE account_persistent SET pass_until=$2, pass_tier=0, pass_at=NULL, pass_seasons=pass_seasons+$3 WHERE account_id=$1', [ch.account_id, until, completed ? 1 : 0]);
     }
   }
   if (g.wireDays) {
-    ch.wire_until = new Date(laterMs(now, ch.wire_until) + g.wireDays * 86400000); // persistCharacter commits
-    if (g.wireTier) {
-      const nextTier = Math.max(Number(ch.wire_tier || 0), Number(g.wireTier));
-      await client.query('UPDATE characters SET wire_tier=$2 WHERE id=$1', [ch.id, nextTier]);
-      ch.wire_tier = nextTier;
+    const targetTier = Number(g.wireTier || 1);
+    const active = wireActive(ch, now);
+    const curTier = active ? wireTierOf(ch, now) : 0;
+    const addedMs = g.wireDays * 86400000;
+    if (active && curTier > 0 && curTier < targetTier) {
+      const curSpec = wireSubTier(curTier);
+      const targetSpec = wireSubTier(targetTier);
+      const remMs = Math.max(0, new Date(ch.wire_until).getTime() - now);
+      const convertedRemMs = Math.floor(remMs * (Number(curSpec.omr || 0) / Math.max(1, Number(targetSpec.omr || 1))));
+      ch.wire_until = new Date(now + convertedRemMs + addedMs); // persistCharacter commits
+    } else {
+      ch.wire_until = new Date(laterMs(now, ch.wire_until) + addedMs); // persistCharacter commits
     }
+    await client.query('UPDATE characters SET wire_tier=$2 WHERE id=$1', [ch.id, targetTier]);
+    ch.wire_tier = targetTier;
   }
   await client.query('INSERT INTO store_grants (id, account_id, sku, ref) VALUES ($1,$2,$3,NULL)', [uid(), ch.account_id, sku]);
   await h.track(client, ch.account_id, 'plex_package', { sku, omr: price });
@@ -420,8 +505,8 @@ export async function revenueStatus(pool: DbPool) {
   const communityEth = round6(Number(totals.community));
   const founderEth = round6(totals.gross - totals.vig - totals.treasury - totals.community);
   const bySku = (await pool.query(
-    'SELECT sku, COUNT(*) n FROM store_payments WHERE granted GROUP BY sku')).rows.map((r: DomainValue) => ({ sku: r.sku, sold: Number(r.n) }));
-  const pending = Number((await pool.query('SELECT COUNT(*) n FROM store_payments WHERE NOT granted')).rows[0].n);
+    "SELECT sku, COUNT(*) n FROM store_payments WHERE granted AND amount_wei <> '0' GROUP BY sku")).rows.map((r: DomainValue) => ({ sku: r.sku, sold: Number(r.n) }));
+  const pending = Number((await pool.query("SELECT COUNT(*) n FROM store_payments WHERE NOT granted AND amount_wei <> '0'")).rows[0].n);
   return {
     split: STORE.SPLIT_BPS,
     grossEth, founderEth, buybackEth, rwaEth, treasuryEth: rwaEth, communityEth,

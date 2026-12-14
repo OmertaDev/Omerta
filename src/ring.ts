@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // RING POKER (casino step five — design omerta-deep-deferred-design.md §D). True multi-way
 import crypto from 'node:crypto';
 import { GameError, ledger, notify } from './game.ts';
-import { CASINO, levelOf , jailed, usd , districtName } from './rules.ts';
+import { CASINO, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
 import { best7, cmpHand, handName } from './casino.ts';
 
 const uid = () => crypto.randomUUID();
@@ -17,6 +17,55 @@ function shuffle52() {
   return deck;
 }
 const asCards = (arr: DomainValue) => arr.map(([rank, suit]: DomainValue) => ({ rank, suit }));
+
+function parseDeckState(raw: DomainValue): { cards: DomainValue[]; deadContribs: number[] } {
+  const parsed = P(raw);
+  if (Array.isArray(parsed)) return { cards: parsed, deadContribs: [] };
+  if (parsed && typeof parsed === 'object') {
+    const cards = Array.isArray(parsed.cards) ? parsed.cards : [];
+    const deadContribs = Array.isArray(parsed.deadContribs)
+      ? parsed.deadContribs
+        .map((n: DomainValue) => Math.max(0, Math.floor(Number(n) || 0)))
+        .filter((n: number) => n > 0)
+      : [];
+    return { cards, deadContribs };
+  }
+  return { cards: [], deadContribs: [] };
+}
+
+function serializeDeckState(cards: DomainValue[], deadContribs: number[]): string {
+  return deadContribs.length ? J({ cards, deadContribs }) : J(cards);
+}
+
+function recordDeadContrib(t: DomainValue, contributed: DomainValue) {
+  const c = Math.max(0, Math.floor(Number(contributed || 0)));
+  if (!t.street || c <= 0) return;
+  const st = parseDeckState(t.deck);
+  st.deadContribs.push(c);
+  t.deck = serializeDeckState(st.cards, st.deadContribs);
+}
+
+function assertRingActorEligible(ch: CharacterRecord) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to sit at the table — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  if (ch.loc !== CASINO.DISTRICT) {
+    throw new GameError('district', `The back room is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
+  }
+}
+
+function isSeatCharAvailable(c: DomainValue): boolean {
+  return Boolean(
+    c
+    && c.alive
+    && c.loc === CASINO.DISTRICT
+    && !jailed(c)
+    && !hospitalized(c)
+    && !safeHoused(c)
+    && !witproActive(c),
+  );
+}
 
 // ── low-level: load + persist (ABSOLUTE writes, everything under the held table lock) ──
 async function lockTable(client: PoolClientLike, tableId: DomainValue) {
@@ -86,15 +135,18 @@ function showdown(t: DomainValue, seats: DomainValue) {
   }
 
   const pot = Math.floor(Number(t.pot));
-  const rake = Math.min(Math.floor(pot * CASINO.RING.RAKE_BPS / 10000), CASINO.RING.RAKE_CAP_BB * Number(t.bb));
+  const { deadContribs } = parseDeckState(t.deck);
+  const allContribs: number[] = [
+    ...seats.filter((s: DomainValue) => !s._gone).map((s: DomainValue) => Math.max(0, Math.floor(Number(s.contributed || 0)))),
+    ...deadContribs,
+  ];
   const slices: Array<{ eligible: DomainValue[]; amount: number }> = [];
   let accounted = 0;
   for (let i = 0; i < levels.length; i++) {
     const lo = i === 0 ? 0 : levels[i - 1];
     const hi = levels[i];
     let amt = 0;
-    for (const s of seats) {
-      const c = Math.max(0, Math.floor(Number(s.contributed || 0)));
+    for (const c of allContribs) {
       amt += Math.max(0, Math.min(c, hi) - lo);
     }
     const eligible = live.filter((s: DomainValue) => Math.floor(Number(s.contributed || 0)) >= hi);
@@ -103,15 +155,14 @@ function showdown(t: DomainValue, seats: DomainValue) {
   }
   const maxLive = levels[levels.length - 1];
   let foldedExcess = 0;
-  for (const s of seats) {
-    const c = Math.max(0, Math.floor(Number(s.contributed || 0)));
+  for (const c of allContribs) {
     if (c > maxLive) foldedExcess += (c - maxLive);
   }
   if (foldedExcess > 0) {
     slices[slices.length - 1].amount += foldedExcess;
     accounted += foldedExcess;
   }
-  let rem = pot - accounted;
+  const rem = pot - accounted;
   if (rem > 0) {
     slices[0].amount += rem;
   } else if (rem < 0) {
@@ -124,15 +175,50 @@ function showdown(t: DomainValue, seats: DomainValue) {
   }
 
   const activeSlices = slices.filter((sl) => sl.amount > 0 && sl.eligible.length > 0);
-  let rakeLeft = rake;
+  const contestedSlices = activeSlices.filter((sl) => sl.eligible.length >= 2);
+  const rakeablePot = contestedSlices.reduce((sum, sl) => sum + sl.amount, 0);
+  const rake = rakeablePot > 0
+    ? Math.min(rakeablePot, Math.floor(rakeablePot * CASINO.RING.RAKE_BPS / 10000), CASINO.RING.RAKE_CAP_BB * Number(t.bb))
+    : 0;
+  const sliceRakes = contestedSlices.map((sl) => {
+    const exact = rakeablePot > 0 ? (rake * sl.amount) / rakeablePot : 0;
+    const base = Math.min(sl.amount, Math.floor(exact));
+    return { sl, base, frac: exact - base };
+  });
+  let rakeRem = rake - sliceRakes.reduce((sum, x) => sum + x.base, 0);
+  if (rakeRem > 0) {
+    const order = sliceRakes
+      .map((x, idx) => ({ idx, frac: x.frac }))
+      .sort((a, b) => (b.frac - a.frac) || (a.idx - b.idx));
+    while (rakeRem > 0) {
+      let progressed = false;
+      for (const { idx } of order) {
+        if (rakeRem <= 0) break;
+        if (sliceRakes[idx].base < contestedSlices[idx].amount) {
+          sliceRakes[idx].base += 1;
+          rakeRem -= 1;
+          progressed = true;
+        }
+      }
+      if (!progressed) break;
+    }
+  }
+  const rakeBySlice = new Map<{ eligible: DomainValue[]; amount: number }, number>();
+  for (const x of sliceRakes) rakeBySlice.set(x.sl, x.base);
+
   const winnerMap = new Map<number, DomainValue>();
   const sidePots: Array<{ amount: number; winners: string[] }> = [];
-  for (let i = 0; i < activeSlices.length; i++) {
-    const sl = activeSlices[i];
-    const sRake = i === activeSlices.length - 1
-      ? rakeLeft
-      : Math.min(rakeLeft, Math.floor(rake * sl.amount / Math.max(1, pot)));
-    rakeLeft -= sRake;
+  let activeTotal = 0;
+  for (const sl of activeSlices) {
+    activeTotal += sl.amount;
+    if (sl.eligible.length === 1) {
+      const sole = sl.eligible[0];
+      sole.stack = Number(sole.stack) + sl.amount;
+      winnerMap.set(Number(sole.seat), sole);
+      sidePots.push({ amount: sl.amount, winners: [sole.name] });
+      continue;
+    }
+    const sRake = rakeBySlice.get(sl) || 0;
     const netSlice = sl.amount - sRake;
     const eligibleScored = sl.eligible
       .map((s: DomainValue) => ({ s, score: scoreBySeat.get(Number(s.seat)) }))
@@ -151,7 +237,7 @@ function showdown(t: DomainValue, seats: DomainValue) {
   }
 
   t._rake = activeSlices.length ? rake : 0;
-  t._deadPot = activeSlices.length ? 0 : pot;
+  t._deadPot = activeSlices.length ? Math.max(0, pot - activeTotal) : pot;
   const allWinners = [...winnerMap.values()];
   t.last_result = J({
     hand: Number(t.hand_no), pot, rake: t._rake, showdown: true,
@@ -163,10 +249,11 @@ function showdown(t: DomainValue, seats: DomainValue) {
 }
 
 function dealStreet(t: DomainValue) {
-  const deck = P(t.deck), board = P(t.board) || [];
+  const deckState = parseDeckState(t.deck);
+  const deck = deckState.cards, board = P(t.board) || [];
   const n = t.street === 'preflop' ? 3 : 1;
   for (let i = 0; i < n; i++) board.push(deck.shift());
-  t.deck = J(deck); t.board = J(board);
+  t.deck = serializeDeckState(deck, deckState.deadContribs); t.board = J(board);
   t.street = t.street === 'preflop' ? 'flop' : t.street === 'flop' ? 'turn' : 'river';
 }
 
@@ -186,10 +273,18 @@ function runOut(t: DomainValue, seats: DomainValue) {
   showdown(t, seats);
 }
 
-function advance(t: DomainValue, seats: DomainValue, fromSeat: DomainValue) {
+function advance(t: DomainValue, seats: DomainValue, fromSeat: DomainValue, autoCloseSingleChipped = true) {
   const live = inHand(seats);
   if (live.length === 0) { finishHand(t, seats, [], null); return; }          // every live seat died mid-hand
   if (live.length === 1) { finishHand(t, seats, [live[0]], null); return; }   // the last man standing takes it
+  if (autoCloseSingleChipped) {
+    const chipped = live.filter((s: DomainValue) => Number(s.stack) > 0);
+    if (chipped.length < 2 && chipped.every((s: DomainValue) => Number(s.bet_street || 0) >= Number(t.current_bet || 0))) {
+      if (t.street === 'river') { showdown(t, seats); return; }
+      runOut(t, seats);
+      return;
+    }
+  }
   const pending = live.filter((s: DomainValue) => !s.acted && Number(s.stack) > 0);        // all-in seats have nothing to decide
   if (pending.length) { // next pending seat in cyclic order after the seat that just acted
     const after = pending.filter((s: DomainValue) => s.seat > fromSeat);
@@ -203,15 +298,42 @@ function advance(t: DomainValue, seats: DomainValue, fromSeat: DomainValue) {
   if (!openBetting(t, live)) runOut(t, seats);
 }
 
+function reconcileAfterExit(t: DomainValue, seats: DomainValue, exitedSeat: DomainValue, wasActing: boolean) {
+  const live = inHand(seats);
+  if (live.length <= 1) { finishHand(t, seats, live, null); return; }
+  const maxLiveBet = Math.max(0, ...live.map((s: DomainValue) => Number(s.bet_street || 0)));
+  if (Number(t.current_bet || 0) > maxLiveBet) {
+    t.current_bet = maxLiveBet;
+  }
+  const chipped = live.filter((s: DomainValue) => Number(s.stack) > 0);
+  if (chipped.length < 2 && chipped.every((s: DomainValue) => Number(s.bet_street || 0) >= Number(t.current_bet || 0))) {
+    if (t.street === 'river') { showdown(t, seats); return; }
+    runOut(t, seats);
+    return;
+  }
+  if (wasActing) {
+    advance(t, seats, exitedSeat, true);
+  }
+}
+
 function enforceDeadline(t: DomainValue, seats: DomainValue) {
   let guard = 0;
   let mutated = false;
   while (t.street && guard++ < 20) {
     const acting = seats.find((s: DomainValue) => s.seat === t.acting_seat && !s._gone && s.in_hand);
-    if (!acting) { advance(t, seats, t.acting_seat ?? -1); mutated = true; continue; } // the acting seat died/left — reroute
+    if (!acting) { advance(t, seats, t.acting_seat ?? -1, true); mutated = true; continue; } // the acting seat died/left — reroute
     if (t.act_deadline && new Date(t.act_deadline) <= new Date()) {
+      const live = inHand(seats);
+      const chipped = live.filter((s: DomainValue) => Number(s.stack) > 0);
+      const facingZero = Number(acting.bet_street || 0) >= Number(t.current_bet || 0);
+      if (facingZero && chipped.length < 2) {
+        acting.acted = true; // sole remaining chipped seat facing $0 cannot bet — auto-check to run out
+        advance(t, seats, acting.seat, true);
+        mutated = true;
+        continue;
+      }
       acting.in_hand = false; acting.acted = true;                     // the clock folds them
-      advance(t, seats, acting.seat); mutated = true; continue;
+      advance(t, seats, acting.seat, false); mutated = true; continue;
     }
     break;
   }
@@ -238,8 +360,7 @@ export async function openTable(ch: CharacterRecord, body: DomainValue, client: 
 }
 
 export async function sitAt(ch: CharacterRecord, tableId: DomainValue, buyin: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
-  if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The back room is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
+  assertRingActorEligible(ch);
   if (levelOf(Number(ch.respect)) < CASINO.RING.MIN_LVL) throw new GameError('level', 'Earn a name before you sit down.');
   const t = await lockTable(client, tableId);
   const seats = await seatsOf(client, tableId);
@@ -267,13 +388,18 @@ export async function leaveTable(ch: CharacterRecord, tableId: DomainValue, clie
   const mine = seats.find((s: DomainValue) => s.character_id === ch.id);
   if (!mine) throw new GameError('not_seated', "You're not at that table.");
   enforceDeadline(t, seats);
-  if (t.street && mine.in_hand) { // leaving mid-hand folds you (your street bets stay in the pot)
+  const wasInHand = Boolean(t.street && mine.in_hand);
+  const wasActing = t.acting_seat === mine.seat;
+  if (wasInHand) { // leaving mid-hand folds you (your street bets stay in the pot)
     mine.in_hand = false; mine.acted = true;
-    if (t.acting_seat === mine.seat) advance(t, seats, mine.seat);
-    else { const live = inHand(seats); if (live.length <= 1) finishHand(t, seats, live, null); }
   }
-  const out = Math.floor(Number(mine.stack));
+  const out = Math.max(0, Math.floor(Number(mine.stack)));
+  if (t.street) {
+    recordDeadContrib(t, mine.contributed);
+    mine.contributed = 0;
+  }
   mine._gone = true;
+  if (wasInHand) reconcileAfterExit(t, seats, mine.seat, wasActing);
   if (out > 0) {
     ch.cash = Number(ch.cash) + out;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: out, reason: 'casino:ring:leave', counterparty: tableId });
@@ -286,6 +412,7 @@ export async function leaveTable(ch: CharacterRecord, tableId: DomainValue, clie
 }
 
 export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertRingActorEligible(ch);
   const t = await lockTable(client, tableId);
   const seats = await seatsOf(client, tableId);
   if (!seats.some((s: DomainValue) => s.character_id === ch.id)) throw new GameError('not_seated', "You're not at that table.");
@@ -303,12 +430,22 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
     await settleFinish(client, t);
     return { ok: true, handClosed: true, timeoutApplied: true, ...(await viewOf(client, t.id, ch.id)) };
   }
-  const players = seats.filter((s: DomainValue) => Number(s.stack) >= Number(t.bb));
+  const seatCharIds = seats.map((s: DomainValue) => s.character_id);
+  const ph = seatCharIds.map((_: DomainValue, i: number) => `$${i + 1}`).join(',');
+  const seatCharRows = seatCharIds.length
+    ? (await client.query(
+      `SELECT id, alive, loc, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id IN (${ph})`,
+      seatCharIds,
+    )).rows
+    : [];
+  const charById = new Map<string, DomainValue>(seatCharRows.map((c: DomainValue) => [String(c.id), c]));
+  const eligibleSeat = (s: DomainValue) => Number(s.stack) >= Number(t.bb) && isSeatCharAvailable(charById.get(String(s.character_id)));
+  const players = seats.filter(eligibleSeat);
   if (players.length < 2) throw new GameError('short', 'It takes two with the ante to deal.');
   const deck = shuffle52();
   let pot = 0;
   for (const s of seats) {
-    if (Number(s.stack) >= Number(t.bb)) {
+    if (eligibleSeat(s)) {
       s.stack = Number(s.stack) - Number(t.bb); pot += Number(t.bb);
       s.hole = J([deck.shift(), deck.shift()]); s.in_hand = true; s.bet_street = 0; s.acted = false; s.contributed = Number(t.bb);
     } else { s.in_hand = false; s.hole = null; s.contributed = 0; }
@@ -326,6 +463,7 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
 }
 
 export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertRingActorEligible(ch);
   const action = String(body?.action || '');
   const t = await lockTable(client, tableId);
   const seats = await seatsOf(client, tableId);
@@ -419,13 +557,18 @@ export async function wipeRingAtDeath(client: PoolClientLike, victimId: DomainVa
     const seats = await seatsOf(client, tid);
     const mine = seats.find((s: DomainValue) => s.character_id === victimId);
     if (!mine) continue;
-    const stack = Math.floor(Number(mine.stack));
-    if (mine.in_hand && t.street) { mine.in_hand = false; mine.acted = true; }
+    enforceDeadline(t, seats);
+    const stack = Math.max(0, Math.floor(Number(mine.stack)));
+    const wasInHand = Boolean(t.street && mine.in_hand);
+    const wasActing = t.acting_seat === mine.seat;
+    if (wasInHand) { mine.in_hand = false; mine.acted = true; }
+    if (t.street) {
+      recordDeadContrib(t, mine.contributed);
+      mine.contributed = 0;
+    }
     mine._gone = true;
     if (stack > 0) await h.ledger(client, { currency: 'cash', amount: -stack, reason: 'casino:ring:death', counterparty: tid });
-    if (t.street) { enforceDeadline(t, seats); if (t.acting_seat === mine.seat) advance(t, seats, mine.seat); }
-    const live = inHand(seats);
-    if (t.street && live.length <= 1) { finishHand(t, seats, live, null); }
+    if (wasInHand) reconcileAfterExit(t, seats, mine.seat, wasActing);
     await persist(client, t, seats);
     await settleFinish(client, t);
     if (!seats.some((s: DomainValue) => !s._gone)) await client.query('DELETE FROM poker_tables WHERE id=$1', [tid]);
@@ -467,7 +610,7 @@ export async function sweepRingTables(pool: DbPool) {
       const curIds = seats.map((s: DomainValue) => s.character_id).sort().join(',');
       if (preIds !== curIds) { await client.query('ROLLBACK'); continue; }
       for (const s of seats) {
-        const out = Math.floor(Number(s.stack));
+        const out = Math.max(0, Math.floor(Number(s.stack)));
         if (out > 0) {
           const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [s.character_id])).rows[0];
           if (alive) {

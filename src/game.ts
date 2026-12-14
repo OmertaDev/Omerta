@@ -21,11 +21,11 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          REGIMEN, disciplineLvlOf, energyCapOf, nerveCapOf, BUSINESSES, WIRE, RIVALS, CORNER, cornerTasksOf,
          KITCHENS, labModuleCost, recyclesToDesk, DESK_RECYCLE_REASON, isMade, madeSeconds,
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
-         ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, resolveDailyBoard, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
+         ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
          CRIME_FAVOR, RANK_LAP, HOT_CRIME, hotCrimeOf, REST, restedCapOf, restedPreviewOf,
          SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
-         LOAN, CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
+         CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, hotDropDistrictOf, hotLootSlotsOf } from './rules.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { accrue } from './accrual.ts';
@@ -70,7 +70,7 @@ export function assertStreetActor(ch: CharacterRecord, opts: DomainValue = {}) {
   if (opts.energy != null && Number(ch.energy) < opts.energy) throw new GameError('energy', m.energy || `That takes ${opts.energy} energy.`);
 }
 
-export const cleanText = (s: DomainValue) => String(s == null ? '' : s).replace(/[<>"\x60\x00-\x1F\x7F]/g, '');
+export const cleanText = (s: DomainValue) => (typeof s === 'string' ? s : (typeof s === 'number' ? String(s) : '')).replace(/[<>"\x60\x00-\x1F\x7F]/g, '');
 
 export const deadlockToRetry = (e: DomainValue) =>
   (e?.code === '40P01' || e?.code === '23505' || e?.code === '55P03')
@@ -411,7 +411,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const vendettas = (await client.query(
     `SELECT v.sworn, v.expires_at, c.name AS target_name, c.id AS target_id
        FROM vendettas v LEFT JOIN characters c ON c.account_id = v.target_account AND c.alive
-      WHERE v.avenger_account=$1 AND v.expires_at > now()`, [ch.account_id])).rows;
+      WHERE v.avenger_account=$1 AND v.expires_at > now() AND NOT COALESCE(v.concealed, false)`, [ch.account_id])).rows;
   const openCallRow = (await client.query(
     `SELECT cc.kind, cc.good_id, cc.qty, cc.district, cc.pay, cc.expires_at, n.name AS npc_name
        FROM contact_calls cc
@@ -942,8 +942,46 @@ export async function bumpDaily(client: Queryable, characterId: DomainValue, kin
   const delta = Number(amount);
   if (!(delta > 0) || !Number.isFinite(delta)) return;
   counters[kind] = Math.round((Number(counters[kind] || 0) + delta) * 1e6) / 1e6;
-  if (row) await client.query('UPDATE daily_progress SET counters=$3 WHERE character_id=$1 AND day=$2', [characterId, day, JSON.stringify(counters)]);
-  else await client.query('INSERT INTO daily_progress (character_id, day, counters) VALUES ($1,$2,$3)', [characterId, day, JSON.stringify(counters)]);
+  let boardJson: string | null = row?.board ?? null;
+  if (!boardJson) {
+    try {
+      const cRow = (await client.query('SELECT respect, lab, account_id FROM characters WHERE id=$1', [characterId])).rows[0];
+      const gangId = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id || null;
+      const ctx = {
+        lvl: levelOf(Number(cRow?.respect || 0)),
+        hasLab: Boolean(cRow?.lab),
+        accountId: cRow?.account_id || null,
+        gangId,
+      };
+      boardJson = JSON.stringify(dailyJobsFor(day, ctx).map((j: DomainValue) => j.id));
+    } catch (e: DomainValue) {
+      if (e?.code) throw e;
+      boardJson = null;
+    }
+  }
+  if (row) {
+    if (boardJson !== null) {
+      await client.query(
+        'UPDATE daily_progress SET counters=$3, board=COALESCE(board, $4) WHERE character_id=$1 AND day=$2',
+        [characterId, day, JSON.stringify(counters), boardJson],
+      );
+    } else {
+      await client.query(
+        'UPDATE daily_progress SET counters=$3 WHERE character_id=$1 AND day=$2',
+        [characterId, day, JSON.stringify(counters)],
+      );
+    }
+  } else if (boardJson !== null) {
+    await client.query(
+      'INSERT INTO daily_progress (character_id, day, counters, board) VALUES ($1,$2,$3,$4)',
+      [characterId, day, JSON.stringify(counters), boardJson],
+    );
+  } else {
+    await client.query(
+      'INSERT INTO daily_progress (character_id, day, counters) VALUES ($1,$2,$3)',
+      [characterId, day, JSON.stringify(counters)],
+    );
+  }
 }
 
 export function dailyCounterAdvanced(current: DomainValue, baseline = 0) {
@@ -1256,7 +1294,7 @@ export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: Do
 
 // ═══ THE PERSIST COLUMN LISTS — named columns, never positions ═══════════════════════════════════
 export const ACCOUNT_PERSIST_COLUMNS = [
-  ['omr'], ['staked'], ['rewards'], ['prestige'], ['deaths'],
+  ['omr'], ['staked'], ['rewards', 0], ['prestige'], ['deaths'],
   ['recruits'], ['checkins_lifetime'], ['checkin_day', 0], ['checkin_streak', 0], ['ref_paid'], ['onboard'], ['wallet_address'],
   ['minted', false], ['mint_credits', 0], ['respawn_tokens', 0], ['season_revives_used', 0], ['hitman_rep', 0], ['kills', 0],
   ['unbonding', 0], ['unbond_at', null], ['rat', false],
@@ -1279,7 +1317,7 @@ export const CHARACTER_PERSIST_COLUMNS = [
   ['sleep_until', null], ['sleep_used_day', 0],
 ];
 export const ESTATE_ACCOUNT_FIELDS = [
-  'prestige', 'deaths', 'omr', 'unbonding', 'checkin_day', 'checkin_streak',
+  'prestige', 'deaths', 'omr', 'unbonding', 'unbond_at', 'rewards', 'checkin_day', 'checkin_streak',
 ];
 
 const setClauseOf = (cols: DomainValue) => cols.map(([c]: DomainValue, i: DomainValue) => `${c}=$${i + 2}`).join(', ');
@@ -1724,10 +1762,10 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     launderer: { washed: Number(acct?.laundered_lifetime || 0), rank: launderRankOf(acct?.laundered_lifetime).name },
     frontTitles: frontTitles(owned.businesses || []),
     statesman: { statecraft: Number(acct?.statecraft || 0), rank: statesmanRankOf(acct?.statecraft).name },
-    cars: (owned.cars || []).map((c: DomainValue) => ({ id: c.id, model: c.model_id, trim: c.trim_id, dmg: c.dmg, plate: c.plate || null, listed: !!c.listed, pledged: !!c.pledged, tune: Number(c.tune || 0), raceLimit: c.race_limit != null ? Math.floor(Number(c.race_limit)) : null, value: carCollateralValue(c.model_id, c.trim_id, c.dmg), rarity: String(c.rarity || 'common'), run: c.run_id || null, runName: c.run_id ? (runOf(c.run_id)?.name || c.run_id) : null, serial: c.serial != null ? Number(c.serial) : null, runCap: c.run_id ? (runOf(c.run_id)?.cap || null) : null,
-      choices: c.listed || c.pledged ? null : carChoiceQuote(c, {
-        yieldMultipliers: [skillMult({ owned }, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult({ owned }, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(acct), owned?.curator100?.has?.('cars') ? 1.04 : 1],
-        fenceMult: cityEventOf(dayOf()).fenceMult || 1, inFamily: !!owned.gangId,
+    cars: (owned.cars || []).map((c: DomainValue) => ({ id: c.id, model: c.model_id, trim: c.trim_id, dmg: c.dmg, plate: c.plate || null, listed: !!c.listed, pledged: !!c.pledged, pinkSlip: !!c.pink_slip, tune: Number(c.tune || 0), raceLimit: c.race_limit != null ? Math.floor(Number(c.race_limit)) : null, value: carCollateralValue(c.model_id, c.trim_id, c.dmg), rarity: String(c.rarity || 'common'), run: c.run_id || null, runName: c.run_id ? (runOf(c.run_id)?.name || c.run_id) : null, serial: c.serial != null ? Number(c.serial) : null, runCap: c.run_id ? (runOf(c.run_id)?.cap || null) : null,
+      choices: c.listed || c.pledged || c.race_limit != null || c.pink_slip ? null : carChoiceQuote(c, {
+        yieldMultipliers: [skillMult({ owned }, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult({ owned }, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(acct)],
+        fenceMult: (cityEventOf(dayOf()).fenceMult || 1) * (owned?.curator100?.has?.('cars') ? 1.04 : 1), inFamily: !!owned.gangId,
       }) })),
     shipment: Number(ch.shipment || 0),
     bespoke: (owned.bespoke || []).map((b: DomainValue) => ({ id: b.commission_id, serial: Number(b.serial) })),
@@ -1909,9 +1947,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       [ch.account_id, ch.id],
     )).rows;
     const hasLockTool = lockToolRows.some((r: DomainValue) => Number(r.remaining) >= 10);
+    let hasRig: boolean | null = null;
     if (minigame && typeof minigame === 'object' && 'token' in minigame) {
       const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
-      const hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
+      hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
       minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, {
         forgiveMistake: (hasLockTool ? 1 : 0) + (hasRig ? 1 : 0),
         isAgent: !!h.acct?.agent_flag,
@@ -1928,8 +1967,14 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
       }
     } else if (hasLockTool && Number(minigameResult.mistakes) >= 1) {
-      const rawMult = Number(minigameResult.mistakes) >= 3 ? 0 : 1 - 0.15 * Number(minigameResult.mistakes);
-      if (Number(minigameResult.multiplier) > rawMult + 1e-6) {
+      if (hasRig === null) {
+        const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+        hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
+      }
+      const mistakes = Number(minigameResult.mistakes);
+      const baseForgive = hasRig ? 1 : 0;
+      const withoutToolMult = mistakes >= 3 + baseForgive ? 0 : Math.max(0, 1 - 0.15 * Math.max(0, mistakes - baseForgive));
+      if (Number(minigameResult.multiplier) > withoutToolMult + 1e-6) {
         const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:precision_lock_tool', 20);
         if (!wornAcct.worn) {
           await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:precision_lock_tool', 20);
@@ -2120,7 +2165,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
       const isFirstCrime = Number(ch.lc_crime || 0) === 0;
       ch.cash = Number(ch.cash) + take; gainRespect(h, ch, rep + restedUsed); ch.lc_crime += 1;
-      const pushLuckEligible = lvl <= 15 && take > 0;
+      const pushLuckEligible = levelOf(Number(ch.respect)) <= 15 && take > 0;
       const pushLuckPot = pushLuckEligible ? Math.min(2500, Math.max(30, take)) : 0;
       const pushLuckUntil = pushLuckEligible ? new Date(nowMs + 60_000) : null;
       await client.query(
@@ -2473,7 +2518,7 @@ function checkinStateOf(ch: CharacterRecord, acct: DomainValue = {}) {
     streak: Math.max(Number(ch.streak) || 0, Number(acct.checkin_streak) || 0) };
 }
 
-export function checkinQuoteOf(ch: CharacterRecord, acct: DomainValue = {}, today = dayOf(), claimedToday = false) {
+export function checkinQuoteOf(ch: CharacterRecord, acct: DomainValue = {}, today = dayOf(), claimedToday = false, freezeCoveredToday = false) {
   if (typeof acct === 'number') { today = acct; acct = {}; }
   const lvl = levelOf(Number(ch.respect));
   const payAt = (s: DomainValue) => 250 * lvl + 100 * lvl * Math.min(s, 7);
@@ -2481,18 +2526,26 @@ export function checkinQuoteOf(ch: CharacterRecord, acct: DomainValue = {}, toda
   const cur = state.streak;
   const freezes = Math.max(0, Number(acct?.streak_freezes || 0));
   const done = state.day >= today || claimedToday;
-  const freezeCovers = !done && state.day === today - 2 && cur > 0 && freezes > 0;
+  const freezeCovers = !done && state.day === today - 2 && cur > 0 && (freezes > 0 || freezeCoveredToday);
   const streak = done ? cur : ((state.day === today - 1 || freezeCovers) ? cur + 1 : Math.max(1, Math.floor(cur / 2)));
   return { done, streak,
     pay: done ? null : payAt(streak),
     next: streak < 7 ? payAt(streak + 1) : null,
     streakFreezes: freezes,
-    ...(freezeCovers ? { freezeWillApply: true } : {}),
+    ...(freezeCovers && !freezeCoveredToday ? { freezeWillApply: true } : {}),
     ...(!done && streak < cur ? { lapsed: cur } : {}) };
 }
-export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   const today = dayOf();
-  const q = checkinQuoteOf(ch, h.acct, today, !!h.owned?.checkinClaimed);
+  let freezeCoveredToday = Boolean(opts?.freezeCovered);
+  if (!freezeCoveredToday) {
+    const usedRow = (await client.query(
+      "SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='streak_freeze' AND claim_id='used' LIMIT 1",
+      [ch.account_id, today],
+    )).rows[0];
+    if (usedRow) freezeCoveredToday = true;
+  }
+  const q = checkinQuoteOf(ch, h.acct, today, !!h.owned?.checkinClaimed, freezeCoveredToday);
   if (q.done) throw new GameError('done', 'Already checked in today.');
   if (!await takeAccountDailyClaim(client, ch.account_id, today, 'checkin', 'claim'))
     throw new GameError('done', 'Already checked in today.');
@@ -2502,6 +2555,7 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
       'UPDATE account_persistent SET streak_freezes = GREATEST(0, COALESCE(streak_freezes, 0) - 1) WHERE account_id=$1',
       [ch.account_id],
     );
+    await takeAccountDailyClaim(client, ch.account_id, today, 'streak_freeze', 'used');
     h.acct.streak_freezes = Math.max(0, Number(h.acct.streak_freezes || 0) - 1);
   }
   const was = checkinStateOf(ch, h.acct).streak;
@@ -2658,8 +2712,14 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
   if (dir !== 'deposit' && dir !== 'withdraw') throw new GameError('bad_dir', 'Choose deposit or withdraw.');
   if (jailed(ch)) throw new GameError('jailed', 'No banking from lockup.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no banking under marshal cover.");
-  amount = Math.floor(Number(amount));
-  if (!(Number.isFinite(amount) && amount > 0)) throw new GameError('amount', 'Positive amounts only.'); // Number.isFinite rejects Infinity/NaN (E-L3 defense-in-depth)
+  if (typeof amount !== 'number' && (typeof amount !== 'string' || !amount.trim())) {
+    throw new GameError('amount', 'Positive amounts only.');
+  }
+  const rawAmount = Number(amount);
+  if (!(Number.isSafeInteger(rawAmount) && rawAmount > 0)) {
+    throw new GameError('amount', 'Positive amounts only.'); // rejects booleans, floats, Infinity, NaN, and unsafe integers
+  }
+  amount = rawAmount;
   let garnished = 0;
   if (dir === 'deposit') {
     if (safeHoused(ch))
@@ -2673,36 +2733,8 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
     ch.bank_intransit = Number(ch.bank_intransit || 0) + netDeposit;
     ch.bank_intransit_at = new Date();
     if (garnished > 0) {
-      const remDebt = Math.max(0, debt - garnished);
-      ch.welsher_debt = remDebt;
-      if (remDebt === 0) ch.welsher = false;
-      await client.query(
-        'UPDATE characters SET welsher_debt = GREATEST(0, welsher_debt - $2), welsher_lender = CASE WHEN welsher_debt - $2 <= 0 THEN NULL ELSE welsher_lender END WHERE id=$1',
-        [ch.id, garnished],
-      );
-      const lenderId = ch.welsher_lender && ch.welsher_lender !== ch.id ? String(ch.welsher_lender) : null;
-      const vig = Math.floor(garnished * LOAN.VIG_BPS / 10000);
-      const lenderNet = Math.max(0, garnished - vig);
-      let paidLender = false;
-      if (lenderId && lenderNet > 0) {
-        // Canonical lock order: lender character is pre-locked in sorted ID order by bankLockHooks; SKIP LOCKED prevents post-account AB-BA if called directly.
-        const lUpd = await client.query(
-          `UPDATE characters SET cash = cash + $2
-            WHERE id = (SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE SKIP LOCKED)
-            RETURNING id`,
-          [lenderId, lenderNet],
-        );
-        if (lUpd.rowCount) {
-          paidLender = true;
-          await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -garnished, reason: 'loan:garnish', counterparty: lenderId });
-          await h.ledger(client, { characterId: lenderId, currency: 'cash', amount: lenderNet, reason: 'loan:garnish', counterparty: ch.id });
-          if (vig > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [vig]);
-        }
-      }
-      if (!paidLender) {
-        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -garnished, reason: 'loan:garnish' });
-        await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [garnished]);
-      }
+      const { garnishWelsherDebt } = await import('./loans.ts');
+      await garnishWelsherDebt(client, ch, garnished * 2, h.ledger);
     }
   } else {
     if (Number(ch.bank) < amount) throw new GameError('bank', 'Not that much banked.');
@@ -2808,7 +2840,7 @@ export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: Domai
 
     if (sameIp && acct.referral_same_ip_hold !== false) {
       let heldAgentClaim: DomainValue = null;
-      if (agentRecruiter) {
+      if (agentRecruiter && !acct.ref_spark) {
         heldAgentClaim = await claimQualifiedAgentReferral(client, {
           recruiterAccountId,
           recruitAccountId,
@@ -2817,7 +2849,7 @@ export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: Domai
       }
       await track(client, recruitAccountId, 'referral_same_ip_flag', {
         recruiter: recruiterAccountId, qualified: true, blocked: true,
-        ...(agentRecruiter ? { recruiterProfile: 'agent', claimState: heldAgentClaim.state } : {}),
+        ...(heldAgentClaim ? { recruiterProfile: 'agent', claimState: heldAgentClaim.state } : {}),
       });
       await client.query(
         'UPDATE account_persistent SET referral_same_ip_hold=true WHERE account_id=$1',
@@ -2827,7 +2859,7 @@ export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: Domai
       return {
         qualified: false,
         blocked: 'same_ip',
-        ...(agentRecruiter ? { recruiterProfile: 'agent', agentClaimState: heldAgentClaim.state } : {}),
+        ...(heldAgentClaim ? { recruiterProfile: 'agent', agentClaimState: heldAgentClaim.state } : {}),
       };
     }
 
@@ -2836,11 +2868,15 @@ export async function maybeQualifyReferral(pool: DbPool, recruitAccountId: Domai
     let recruiterCash = 0;
     let agentClaim: DomainValue = null;
     if (agentRecruiter) {
-      agentClaim = await claimQualifiedAgentReferral(client, {
-        recruiterAccountId,
-        recruitAccountId,
-        releaseReviewHold: sameIp && acct.referral_same_ip_hold === false,
-      });
+      if (acct.ref_spark) {
+        agentClaim = { amount: 0, state: 'excluded', holdReason: 'human_spark_paid' };
+      } else {
+        agentClaim = await claimQualifiedAgentReferral(client, {
+          recruiterAccountId,
+          recruitAccountId,
+          releaseReviewHold: sameIp && acct.referral_same_ip_hold === false,
+        });
+      }
       recruiterCash = Number(agentClaim.amount || 0);
     } else {
       recruiterCash = Math.round(M4.REF_RECRUITER_CASH * mult);

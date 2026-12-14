@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, gunObjOf, drugOf, jailed, safeHoused, usd, carOf, districtName } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, gunObjOf, drugOf, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
 
 const uid = () => crypto.randomUUID();
@@ -17,10 +17,19 @@ async function takeHouse(client: PoolClientLike, tax: DomainValue) {
   if (tax > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
 }
 const listFee = (ask: DomainValue) => Math.max(MARKET.LIST_FEE_MIN, Math.ceil(ask * MARKET.LIST_FEE_BPS / 10000));
+const LISTING_KINDS = new Set(['car', 'boat', 'gun', 'precursor', 'contraband', 'good']);
+function parseStrictInt(val: DomainValue): number | null {
+  if (typeof val === 'boolean' || Array.isArray(val) || (typeof val !== 'number' && typeof val !== 'string')) {
+    return null;
+  }
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const parsed = Number(val);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
 function parseOptionalQty(qty: DomainValue, fallback: number) {
   if (qty == null) return fallback;
-  const parsed = Number(qty);
-  if (typeof qty === 'boolean' || (typeof qty === 'string' && qty.trim() === '') || !Number.isSafeInteger(parsed) || parsed < 1) {
+  const parsed = parseStrictInt(qty);
+  if (parsed === null || parsed < 1) {
     throw new GameError('qty', 'Quantity must be a whole number of at least 1.');
   }
   return parsed;
@@ -61,14 +70,51 @@ async function paySeller(client: PoolClientLike, h: DomainValue, sellerId: Domai
 // ── LIST — escrow the item, pay the fee, put it on the block ──
 export async function listItem(ch: CharacterRecord, opts: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  let explicitKind: string | null = null;
+  if (opts.kind != null) {
+    if (typeof opts.kind !== 'string' || !LISTING_KINDS.has(opts.kind)) {
+      throw new GameError('bad_kind', 'Unsupported listing kind.');
+    }
+    explicitKind = opts.kind;
+    const hasCar = opts.carId != null && opts.carId !== '';
+    const hasBoat = opts.boatId != null && opts.boatId !== '';
+    const hasGun = opts.gunId != null && opts.gunId !== '';
+    const hasDrug = opts.drugId != null && opts.drugId !== '';
+    const hasGood = opts.goodId != null && opts.goodId !== '';
+    if (explicitKind === 'car' && (hasBoat || hasGun || hasDrug || hasGood)) {
+      throw new GameError('bad_kind', 'Car listings accept only carId.');
+    }
+    if (explicitKind === 'boat' && (hasCar || hasGun || hasDrug || hasGood)) {
+      throw new GameError('bad_kind', 'Boat listings accept only boatId.');
+    }
+    if (explicitKind === 'gun' && (hasCar || hasBoat || hasDrug || hasGood)) {
+      throw new GameError('bad_kind', 'Firearm listings accept only gunId.');
+    }
+    if (explicitKind === 'precursor' && (hasCar || hasBoat || hasGun || (hasGood && (hasDrug || !drugOf(opts.goodId))))) {
+      throw new GameError('bad_kind', 'Precursor listings accept only a valid drugId.');
+    }
+    if (explicitKind === 'contraband' && (hasCar || hasBoat || hasGun || hasDrug || hasGood)) {
+      throw new GameError('bad_kind', 'Contraband listings do not accept another asset id.');
+    }
+    if (explicitKind === 'good' && (hasCar || hasBoat || hasGun || hasDrug)) {
+      throw new GameError('bad_kind', 'Trade-good listings accept only goodId.');
+    }
+  }
   const live = Number((await client.query(
-    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND (status='live' OR (kind='order' AND filled_qty > 0))", [ch.id])).rows[0].n); // audit #2: a cancelled order still holding warehouse goods keeps its slot
+    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND (status='live' OR (status='expired' AND kind <> 'order') OR (kind='order' AND filled_qty > 0))", [ch.id])).rows[0].n); // audit #2: expired non-orders and cancelled orders still holding goods keep their slots
   if (live >= maxListings(h)) throw new GameError('max_listings', `The Market floors you at ${maxListings(h)} live listings.`);
-  const hours = Math.min(maxTtlH(h), Math.max(1, Math.floor(Number(opts.hours) || MARKET.MAX_TTL_H)));
+  let hours = MARKET.MAX_TTL_H;
+  if (opts.hours != null) {
+    const parsedHours = parseStrictInt(opts.hours);
+    if (parsedHours === null || parsedHours < 1) {
+      throw new GameError('hours', 'Duration must be a whole number of at least 1 hour.');
+    }
+    hours = Math.min(maxTtlH(h), parsedHours);
+  }
   const expiresAt = new Date(Date.now() + hours * 3600 * 1000);
   const id = uid();
 
-  if (opts.carId) { // ── a car goes to AUCTION ──
+  if (explicitKind === 'car' || (!explicitKind && opts.carId)) { // ── a car goes to AUCTION ──
     const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
     if (hlRow?.heirloom_car_id && String(hlRow.heirloom_car_id) === String(opts.carId)) {
       throw new GameError('heirloom', 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before listing.');
@@ -77,13 +123,21 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     if (!car) throw new GameError('no_car', 'Not your iron.');
     if (car.listed) throw new GameError('listed', "It's already on the block.");
     if (car.pledged) throw new GameError('pledged', "That car's pledged as loan collateral — square the debt first."); // Loan step 2
-    const minBid = Math.floor(Number(opts.minBid) || 0);
-    if (!Number.isSafeInteger(minBid) || minBid < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
-    const buyNow = opts.buyNow != null ? Math.floor(Number(opts.buyNow)) : null;
-    if (buyNow != null && (!Number.isSafeInteger(buyNow) || buyNow < minBid)) throw new GameError('bad_buy_now', 'Buy-now under the minimum bid makes no sense.');
-    const reserve = opts.reserve != null ? Math.floor(Number(opts.reserve)) : null;
-    if (reserve != null && (!Number.isSafeInteger(reserve) || reserve < minBid || (buyNow != null && reserve > buyNow)))
-      throw new GameError('bad_reserve', 'A reserve sits between the minimum bid and buy-now.');
+    const minBid = parseStrictInt(opts.minBid);
+    if (minBid === null || minBid < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    let buyNow: number | null = null;
+    if (opts.buyNow != null) {
+      const parsedBuyNow = parseStrictInt(opts.buyNow);
+      if (parsedBuyNow === null || parsedBuyNow < minBid) throw new GameError('bad_buy_now', 'Buy-now under the minimum bid makes no sense.');
+      buyNow = parsedBuyNow;
+    }
+    let reserve: number | null = null;
+    if (opts.reserve != null) {
+      const parsedReserve = parseStrictInt(opts.reserve);
+      if (parsedReserve === null || parsedReserve < minBid || (buyNow != null && parsedReserve > buyNow))
+        throw new GameError('bad_reserve', 'A reserve sits between the minimum bid and buy-now.');
+      reserve = parsedReserve;
+    }
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(buyNow ?? reserve ?? minBid) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h))); // BROKER (skills) + TRADES + SHARK doctrine stack; the floor re-asserts
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -98,7 +152,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     return { ok: true, id, kind: 'car', minBid, buyNow, reserve, fee, expiresSeconds: hours * 3600 };
   }
 
-  if (opts.kind === 'boat' || opts.boatId) {
+  if (explicitKind === 'boat' || (!explicitKind && opts.boatId)) {
     const boatId = String(opts.boatId || '').trim();
     if (!boatId) throw new GameError('no_boat', 'Pick a boat from your fleet.');
     const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
@@ -108,8 +162,11 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     if (boat.listed) throw new GameError('listed', "She's already on the block.");
     const openRv = (await client.query('SELECT 1 FROM port_rendezvous_offers WHERE boat_id=$1', [boatId])).rows[0];
     if (openRv) throw new GameError('rendezvous', 'Cancel the open rendezvous handoff offer on that boat first.');
-    const price = Math.floor(Number(opts.price ?? opts.buyNow ?? opts.ask) || 0);
-    if (!Number.isSafeInteger(price) || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    for (const alias of [opts.price, opts.buyNow, opts.ask]) {
+      if (alias != null && parseStrictInt(alias) === null) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    }
+    const price = parseStrictInt(opts.price ?? opts.buyNow ?? opts.ask);
+    if (price === null || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -134,7 +191,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     };
   }
 
-  if (opts.kind === 'gun' || opts.gunId) {
+  if (explicitKind === 'gun' || (!explicitKind && opts.gunId)) {
     const gunId = String(opts.gunId || '').trim();
     const gunSpec = gunObjOf(gunId);
     if (!gunId || !gunSpec) throw new GameError('bad_gun', 'No such piece.');
@@ -144,8 +201,11 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     }
     const ownRow = (await client.query('SELECT 1 FROM character_guns WHERE character_id=$1 AND gun_id=$2 FOR UPDATE', [ch.id, gunId])).rows[0];
     if (!ownRow) throw new GameError('no_gun', "You don't own that piece.");
-    const price = Math.floor(Number(opts.price ?? opts.buyNow ?? opts.ask) || 0);
-    if (!Number.isSafeInteger(price) || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    for (const alias of [opts.price, opts.buyNow, opts.ask]) {
+      if (alias != null && parseStrictInt(alias) === null) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
+    }
+    const price = parseStrictInt(opts.price ?? opts.buyNow ?? opts.ask);
+    if (price === null || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
@@ -178,14 +238,14 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
   }
 
   const CONTRABAND_LOT_BOOK = 2500;
-  if (opts.kind === 'precursor' || (opts.drugId && !opts.goodId)) {
+  if (explicitKind === 'precursor' || (!explicitKind && opts.drugId && !opts.goodId)) {
     const drug = drugOf(opts.drugId || opts.goodId);
     if (!drug) throw new GameError('bad_drug', 'No such precursor line.');
     const have = Number(h.owned.makings?.[drug.id] || 0);
-    const qty = Math.floor(Number(opts.qty) || 0);
-    if (qty < 1 || qty > have) throw new GameError('qty', 'Not that many precursors on your shelf.');
-    const price = Math.floor(Number(opts.price) || 0);
-    if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+    const qty = parseStrictInt(opts.qty);
+    if (qty === null || qty < 1 || qty > have) throw new GameError('qty', 'Not that many precursors on your shelf.');
+    const price = parseStrictInt(opts.price);
+    if (price === null || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
     if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
@@ -201,15 +261,15 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     return { ok: true, id, kind: 'precursor', drug: drug.id, drugName: drug.name, qty, price, district: ch.loc, fee, expiresSeconds: hours * 3600 };
   }
 
-  if (opts.kind === 'contraband') {
+  if (explicitKind === 'contraband') {
     const curBook = Math.floor(Number(ch.contraband || 0));
     const haveLots = Math.floor(curBook / CONTRABAND_LOT_BOOK);
-    const qty = Math.floor(Number(opts.qty) || 0);
-    if (qty < 1 || qty > haveLots) {
+    const qty = parseStrictInt(opts.qty);
+    if (qty === null || qty < 1 || qty > haveLots) {
       throw new GameError('qty', `Each bonded contraband lot represents ${usd(CONTRABAND_LOT_BOOK)} book value (${haveLots} lots available).`);
     }
-    const price = Math.floor(Number(opts.price) || 0);
-    if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Lot price must be at least $1.');
+    const price = parseStrictInt(opts.price);
+    if (price === null || price < 1) throw new GameError('min_price', 'Lot price must be at least $1.');
     if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
     const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
@@ -230,10 +290,10 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
   // ── goods go FIXED-PRICE, pinned to this dock ──
   if (!GOODS.find((g: DomainValue) => g.id === opts.goodId)) throw new GameError('bad_good', 'No such good.');
   const have = h.owned.cargo[opts.goodId] || 0;
-  const qty = Math.floor(Number(opts.qty) || 0);
-  if (qty < 1 || qty > have) throw new GameError('qty', 'Not that much in the trunk.');
-  const price = Math.floor(Number(opts.price) || 0);
-  if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+  const qty = parseStrictInt(opts.qty);
+  if (qty === null || qty < 1 || qty > have) throw new GameError('qty', 'Not that much in the trunk.');
+  const price = parseStrictInt(opts.price);
+  if (price === null || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
   if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
   const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
   if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
@@ -250,25 +310,53 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
 }
 
 // ── BID (cars) — one standing bid; the outbid player is refunded on the spot ──
-export async function bidListing(ch: CharacterRecord, listingId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function bidListing(
+  ch: CharacterRecord,
+  listingId: DomainValue,
+  amount: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: Set<string>,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
-  const amt = Math.floor(Number(amount) || 0);
-  const pre = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live'", [listingId])).rows[0];
-  if (!pre || pre.kind !== 'car') throw new GameError('no_listing', 'Nothing on the block by that number.');
-  if (pre.seller_character === ch.id) throw new GameError('own', "Bidding up your own iron? The Market isn't blind.");
-  const prevBidder = pre.bidder && pre.bidder !== ch.id ? pre.bidder : null;
-  if (prevBidder) {
-    const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive FOR UPDATE', [prevBidder])).rows[0];
-    if (!alive) throw new GameError('again', 'The board moved — bid again.'); // estate is clearing their bid
+  if (safeHoused(ch)) throw new GameError('safe', "No parking cash on the docks from a safehouse — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  const amt = parseStrictInt(amount);
+  if (amt === null || amt < 1) throw new GameError('amount', 'Name a whole-dollar bid.');
+  let preBidder: string | null = null;
+  if (!prelocked) {
+    const pre = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live'", [listingId])).rows[0];
+    if (!pre || pre.kind !== 'car') throw new GameError('no_listing', 'Nothing on the block by that number.');
+    if (pre.seller_character === ch.id) throw new GameError('own', "Bidding up your own iron? The Market isn't blind.");
+    preBidder = pre.bidder || null;
+    const prevBidder = pre.bidder && pre.bidder !== ch.id ? pre.bidder : null;
+    if (prevBidder) {
+      const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive FOR UPDATE', [prevBidder])).rows[0];
+      if (!alive) throw new GameError('again', 'The board moved — bid again.'); // estate is clearing their bid
+    }
   }
   const l = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live' FOR UPDATE", [listingId])).rows[0];
-  if (!l || expired(l)) throw new GameError('no_listing', 'That auction is over.');
-  if ((l.bidder || null) !== (pre.bidder || null)) throw new GameError('again', 'The board moved — bid again.');
+  if (!l || l.kind !== 'car') throw new GameError('no_listing', 'Nothing on the block by that number.');
+  if (l.seller_character === ch.id) throw new GameError('own', "Bidding up your own iron? The Market isn't blind.");
+  if (expired(l)) throw new GameError('no_listing', 'That auction is over.');
+  if (prelocked) {
+    if (l.bidder && l.bidder !== ch.id) {
+      if (!prelocked.has(String(l.bidder))) throw new GameError('again', 'The board moved — bid again.');
+      const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [l.bidder])).rows[0];
+      if (!alive) throw new GameError('again', 'The board moved — bid again.'); // estate is clearing their bid
+    }
+  } else if ((l.bidder || null) !== preBidder) {
+    throw new GameError('again', 'The board moved — bid again.');
+  }
   const floor = l.bid != null
     ? Math.ceil(Number(l.bid) * (1 + MARKET.MIN_RAISE_BPS / 10000))
     : Number(l.price);
   if (amt < floor) throw new GameError('low', `The book wants ${usd(floor)} or better.`);
-  if (Number(ch.cash) < amt) throw new GameError('cash', 'Your pocket is lighter than your mouth.');
+  if (l.buy_now != null && amt >= Number(l.buy_now)) {
+    throw new GameError('above_buy_now', `Buy-now is ${usd(Number(l.buy_now))} — take it outright instead of bidding over it.`);
+  }
+  const ownRefund = l.bidder === ch.id ? Number(l.bid || 0) : 0;
+  if (Number(ch.cash) + ownRefund < amt) throw new GameError('cash', 'Your pocket is lighter than your mouth.');
 
   if (l.bidder && Number(l.bid) > 0) {
     if (l.bidder === ch.id) {
@@ -302,20 +390,28 @@ export async function bidListing(ch: CharacterRecord, listingId: DomainValue, am
 export async function postOrder(ch: CharacterRecord, opts: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', "No parking cash on the docks from a safehouse — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const live = Number((await client.query(
-    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND (status='live' OR (kind='order' AND filled_qty > 0))", [ch.id])).rows[0].n); // audit #2: a cancelled order still holding warehouse goods keeps its slot
+    "SELECT COUNT(*) n FROM market_listings WHERE seller_character=$1 AND (status='live' OR (status='expired' AND kind <> 'order') OR (kind='order' AND filled_qty > 0))", [ch.id])).rows[0].n); // audit #2: expired non-orders and cancelled orders still holding goods keep their slots
   if (live >= maxListings(h)) throw new GameError('max_listings', `The Market floors you at ${maxListings(h)} live listings.`);
   if (!GOODS.find((g: DomainValue) => g.id === opts.goodId)) throw new GameError('bad_good', 'No such good.');
-  const qty = Math.floor(Number(opts.qty) || 0);
-  const price = Math.floor(Number(opts.price) || 0);
-  if (qty < 1) throw new GameError('qty', 'Order at least one unit.');
+  const qty = parseStrictInt(opts.qty);
+  const price = parseStrictInt(opts.price);
+  if (qty === null || qty < 1) throw new GameError('qty', 'Order at least one unit.');
   if (qty > MARKET.ORDER_MAX_QTY) throw new GameError('qty', `An order tops out at ${MARKET.ORDER_MAX_QTY} units.`);
-  if (!Number.isSafeInteger(price) || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
+  if (price === null || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
   const escrow = qty * price;
   if (!Number.isSafeInteger(escrow) || escrow < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
   const { fee } = orderCashQuote(qty, price, h);
+  let hours = MARKET.MAX_TTL_H;
+  if (opts.hours != null) {
+    const parsedHours = parseStrictInt(opts.hours);
+    if (parsedHours === null || parsedHours < 1) {
+      throw new GameError('hours', 'Duration must be a whole number of at least 1 hour.');
+    }
+    hours = Math.min(maxTtlH(h), parsedHours);
+  }
   if (Number(ch.cash) < escrow + fee) throw new GameError('cash', `The order escrows ${usd(escrow)} plus a ${usd(fee)} fee.`);
-  const hours = Math.min(maxTtlH(h), Math.max(1, Math.floor(Number(opts.hours) || MARKET.MAX_TTL_H)));
   ch.cash = Number(ch.cash) - fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
   ch.cash = Number(ch.cash) - escrow;
@@ -374,25 +470,50 @@ export async function claimOrder(ch: CharacterRecord, listingId: DomainValue, cl
 }
 
 // ── BUY — cars at buy-now (instant settle); goods at the dock (partial, trunk-clamped) ──
-export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function buyListing(
+  ch: CharacterRecord,
+  listingId: DomainValue,
+  qty: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: Set<string>,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
-  const pre = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live'", [listingId])).rows[0];
-  if (!pre) throw new GameError('no_listing', 'Nothing on the block by that number.');
-  if (pre.seller_character === ch.id) throw new GameError('own', "It's already yours.");
-  const toLock = [pre.seller_character, ...(pre.kind === 'car' && pre.bidder && pre.bidder !== ch.id ? [pre.bidder] : [])]
-    .filter((id: DomainValue) => id !== ch.id).sort();
-  for (const cid of toLock) {
-    const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid])).rows[0];
-    if (!alive) throw new GameError('again', 'The board moved — try again.');
+  if (qty != null) parseOptionalQty(qty, 1);
+  let preBidder: string | null = null;
+  if (!prelocked) {
+    const pre = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live'", [listingId])).rows[0];
+    if (!pre) throw new GameError('no_listing', 'Nothing on the block by that number.');
+    if (pre.seller_character === ch.id) throw new GameError('own', "It's already yours.");
+    preBidder = pre.bidder || null;
+    const toLock = [pre.seller_character, ...(pre.kind === 'car' && pre.bidder && pre.bidder !== ch.id ? [pre.bidder] : [])]
+      .filter((id: DomainValue) => id !== ch.id).sort();
+    for (const cid of toLock) {
+      const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid])).rows[0];
+      if (!alive) throw new GameError('again', 'The board moved — try again.');
+    }
   }
   const l = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live' FOR UPDATE", [listingId])).rows[0];
-  if (!l || expired(l)) throw new GameError('no_listing', 'That listing is gone.');
-  if ((l.bidder || null) !== (pre.bidder || null)) throw new GameError('again', 'The board moved — try again.');
+  if (!l) throw new GameError('no_listing', 'Nothing on the block by that number.');
+  if (l.seller_character === ch.id) throw new GameError('own', "It's already yours.");
+  if (expired(l)) throw new GameError('no_listing', 'That listing is gone.');
+  if (prelocked) {
+    const participants = [l.seller_character, ...(l.kind === 'car' && l.bidder && l.bidder !== ch.id ? [l.bidder] : [])]
+      .filter((id: DomainValue) => id && id !== ch.id);
+    for (const cid of participants) {
+      if (!prelocked.has(String(cid))) throw new GameError('again', 'The board moved — try again.');
+      const alive = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [cid])).rows[0];
+      if (!alive) throw new GameError('again', 'The board moved — try again.');
+    }
+  } else if ((l.bidder || null) !== preBidder) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
 
   if (l.kind === 'car') {
     if (l.buy_now == null) throw new GameError('no_buy_now', 'That one goes to the hammer — bid.');
     const price = Number(l.buy_now);
-    if (Number(ch.cash) < price) throw new GameError('cash', `Buy-now is ${usd(price)}.`);
+    const ownRefund = l.bidder === ch.id ? Number(l.bid || 0) : 0;
+    if (Number(ch.cash) + ownRefund < price) throw new GameError('cash', `Buy-now is ${usd(price)}.`);
     const car = (await client.query('SELECT id FROM cars WHERE id=$1', [l.car_id])).rows[0];
     if (!car) throw new GameError('again', 'The board moved — try again.');
     if (l.bidder && Number(l.bid) > 0) {
@@ -413,6 +534,7 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'market:bid' });
     const { net } = await paySeller(client, h, l.seller_character, price);
     await client.query('UPDATE cars SET character_id=$2, listed=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [l.car_id, ch.id]);
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [l.seller_character, l.car_id]);
     await logCarCollect(client, ch.id, l.car_id); // THE COLLECTION
     const row = (await client.query('SELECT * FROM cars WHERE id=$1', [l.car_id])).rows[0];
     if (row) h.owned.cars.push(row); // the buyer's view sees the new iron this response
@@ -424,10 +546,19 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
   }
 
   if (l.kind === 'boat') {
+    if (levelOf(Number(ch.respect)) < PORT.MIN_LEVEL) {
+      throw new GameError('level', `The harbormaster deals with level ${PORT.MIN_LEVEL}+.`);
+    }
+    const fleetCap = PORT.FLEET_MAX + (Number(ch.berths) || 0);
+    const fleetCount = Number((await client.query('SELECT COUNT(*) c FROM boats WHERE character_id=$1 AND NOT minted_onchain', [ch.id])).rows[0].c);
+    if (fleetCount >= fleetCap) {
+      throw new GameError('fleet', `Your berths are full (${fleetCap}). Sell a boat or rent a slip.`);
+    }
     const gross = Number(l.price);
     if (Number(ch.cash) < gross) throw new GameError('cash', `That vessel runs ${usd(gross)}.`);
     const boat = (await client.query('SELECT * FROM boats WHERE id=$1 FOR UPDATE', [l.boat_id])).rows[0];
     if (!boat || boat.character_id !== l.seller_character) throw new GameError('again', 'The board moved — try again.');
+    if (boat.minted_onchain) throw new GameError('extracted', "She's on-chain — not eligible for the city block.");
     ch.cash = Number(ch.cash) - gross;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -gross, reason: 'market:bid' });
     const { net } = await paySeller(client, h, l.seller_character, gross);
@@ -541,16 +672,32 @@ export async function buyListing(ch: CharacterRecord, listingId: DomainValue, qt
   return { ok: true, bought: l.good_id, qty: n, paid: gross, remaining: left };
 }
 
-export async function cancelListing(ch: CharacterRecord, listingId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function cancelListing(
+  ch: CharacterRecord,
+  listingId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: Set<string>,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
-  const pre = (await client.query('SELECT bidder FROM market_listings WHERE id=$1', [listingId])).rows[0];
-  if (pre?.bidder && pre.bidder !== ch.id) {
-    await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [pre.bidder]);
+  let preBidder: string | null = null;
+  if (!prelocked) {
+    const pre = (await client.query('SELECT bidder FROM market_listings WHERE id=$1', [listingId])).rows[0];
+    preBidder = pre?.bidder || null;
+    if (pre?.bidder && pre.bidder !== ch.id) {
+      await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [pre.bidder]);
+    }
   }
   const l = (await client.query(
     "SELECT * FROM market_listings WHERE id=$1 AND status IN ('live','expired') FOR UPDATE", [listingId])).rows[0];
   if (!l || l.seller_character !== ch.id) throw new GameError('no_listing', 'Not your listing.');
-  if ((l.bidder || null) !== (pre?.bidder || null)) throw new GameError('again', 'The board moved — try again.');
+  if (prelocked) {
+    if (l.bidder && l.bidder !== ch.id && !prelocked.has(String(l.bidder))) {
+      throw new GameError('again', 'The board moved — try again.');
+    }
+  } else if ((l.bidder || null) !== preBidder) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
   const belowUnmetReserve = l.kind === 'car' && l.reserve != null && l.bidder && Number(l.bid) < Number(l.reserve);
   if (l.bidder && !belowUnmetReserve) throw new GameError('bid_standing', 'Someone holds a bid that can take it — the hammer decides now.');
   if (l.kind === 'car') {
@@ -620,7 +767,7 @@ export async function cancelListing(ch: CharacterRecord, listingId: DomainValue,
 export async function marketBoard(pool: DomainValue) {
   const rows = (await pool.query(
     `SELECT l.*, c.name AS seller FROM market_listings l JOIN characters c ON c.id = l.seller_character
-      WHERE l.status='live' ORDER BY l.expires_at ASC LIMIT 100`)).rows;
+      WHERE l.status='live' AND (l.kind <> 'order' OR l.qty > 0) ORDER BY l.expires_at ASC LIMIT 100`)).rows;
   const carRows = (await pool.query('SELECT id, model_id, trim_id, dmg, plate FROM cars WHERE listed = true')).rows;
   const carOfId = Object.fromEntries(carRows.map((c: DomainValue) => [c.id, c]));
   const boatRows = (await pool.query('SELECT id, kind, hull, engine, rarity FROM boats WHERE listed = true')).rows;
@@ -690,15 +837,18 @@ export async function marketExactAvailability(pool: DomainValue, ch: CharacterRe
        JOIN cars car ON car.id=l.car_id
        LEFT JOIN characters bidder ON bidder.id=l.bidder
       WHERE l.status='live' AND l.expires_at > now() AND l.kind='car'
-        AND l.seller_character <> $1 AND l.buy_now IS NOT NULL AND l.buy_now <= $2
+        AND l.seller_character <> $1 AND l.buy_now IS NOT NULL
+        AND l.buy_now <= $2 + CASE WHEN l.bidder=$1 THEN COALESCE(l.bid, 0) ELSE 0 END
         AND (l.bidder IS NULL OR l.bidder=$1 OR bidder.alive)
       LIMIT 1`, [ch.id, cash])).rows[0];
-  const canBidCar = !!(await pool.query(
+  const canBidCar = !safeHoused(ch) && !witproActive(ch) && !!(await pool.query(
     `SELECT 1 FROM market_listings l LEFT JOIN characters bidder ON bidder.id=l.bidder
       WHERE l.status='live' AND l.expires_at > now() AND l.kind='car'
         AND l.seller_character <> $1
-        AND ((l.bid IS NULL AND l.price <= $2)
-          OR (l.bid IS NOT NULL AND l.bid * $3 <= $2 * 10000))
+        AND ((l.bid IS NULL AND l.price <= $2 AND (l.buy_now IS NULL OR l.price < l.buy_now))
+          OR (l.bid IS NOT NULL
+            AND l.bid * $3 <= ($2 + CASE WHEN l.bidder=$1 THEN l.bid ELSE 0 END) * 10000
+            AND (l.buy_now IS NULL OR l.bid * $3 <= (l.buy_now - 1) * 10000)))
         AND (l.bidder IS NULL OR l.bidder=$1 OR bidder.alive)
       LIMIT 1`, [ch.id, cash, 10000 + MARKET.MIN_RAISE_BPS])).rows[0];
   const personal = (await pool.query("SELECT * FROM market_listings WHERE seller_character=$1 AND depot_id IS NULL AND (status IN ('live','expired') OR (kind='order' AND filled_qty>0))", [ch.id])).rows;
@@ -713,6 +863,7 @@ export function marketAvailability(ch: CharacterRecord, h: DomainValue = {}, boa
   const load: DomainValue = cargoCount(owned.cargo || {});
   const space = Math.max(0, trunkCap(h) - load);
   const liveCount = ownRows.filter((row: DomainValue) => row.status === 'live'
+    || (row.status === 'expired' && row.kind !== 'order')
     || (row.kind === 'order' && Number(row.filled_qty || row.filledQty || 0) > 0)).length;
   const hasSlot = liveCount < maxListings(h);
   const representativeFee = Math.max(MARKET.LIST_FEE_MIN,
@@ -734,7 +885,7 @@ export function marketAvailability(ch: CharacterRecord, h: DomainValue = {}, boa
     && ((owned.cars || []).some((car: DomainValue) => !car.listed && !car.pledged)
       || (owned.guns || []).length > 0
       || Object.values(owned.cargo || {}).some((qty: DomainValue) => Number(qty) > 0));
-  const canPostOrder = !jailed(ch) && !safeHoused(ch) && hasSlot
+  const canPostOrder = !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && hasSlot
     && cash >= MARKET.MIN_PRICE + representativeFee;
   const canFillOrder = exact && Object.hasOwn(exact, 'canFillOrder') ? !!exact.canFillOrder
     : !jailed(ch) && listings.some((listing: DomainValue) => listing.kind === 'order'
@@ -748,10 +899,11 @@ export function marketAvailability(ch: CharacterRecord, h: DomainValue = {}, boa
     : !jailed(ch) && listings.some((listing: DomainValue) => listing.kind === 'car'
     && listing.sellerId !== ch.id && listing.buyNow != null && cash >= Number(listing.buyNow));
   const canBidCar = exact && Object.hasOwn(exact, 'canBidCar') ? !!exact.canBidCar
-    : !jailed(ch) && listings.some((listing: DomainValue) => {
+    : !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && listings.some((listing: DomainValue) => {
     if (listing.kind !== 'car' || listing.sellerId === ch.id) return false;
     const floor = listing.bid == null ? Number(listing.minBid || Infinity)
       : Math.ceil(Number(listing.bid) * (1 + Number(board.levers?.minRaiseBps || MARKET.MIN_RAISE_BPS) / 10000));
+    if (listing.buyNow != null && floor >= Number(listing.buyNow)) return false;
     return cash >= floor;
   });
   const ready = canCancel || canClaim || canList || canPostOrder || canFillOrder || canBuyGood || canBuyCar || canBidCar;
@@ -810,6 +962,7 @@ export async function sweepMarket(pool: DbPool) {
             const bid = Number(l.bid);
             await paySeller(client, h, l.seller_character, bid);
             await client.query('UPDATE cars SET character_id=$2, listed=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [l.car_id, l.bidder]); // clear race flags on transfer (buyer consent)
+            await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [l.seller_character, l.car_id]);
             await logCarCollect(client, l.bidder, l.car_id); // THE COLLECTION
             await client.query("UPDATE market_listings SET status='sold', bid=NULL, bidder=NULL WHERE id=$1", [l.id]);
             await notify(client, l.seller_character, 'market_sold', { listing: l.id, kind: 'car', net: bid - Math.ceil(bid * MARKET.TAKE_BPS / 10000) });

@@ -9,14 +9,17 @@ export const GOODS_MARKET = {
   BLOCK_MS: 4 * 3600 * 1000,
   DAILY_LOT_UNITS: 10,
   REGEN_PER_HOUR: 60,
-  SLIPPAGE_BPS_PER_100: 500,
 };
+
+const recoveredGoodsUnits = (elapsedMs: number) =>
+  Math.floor((Math.max(0, elapsedMs) * GOODS_MARKET.REGEN_PER_HOUR) / 3600000);
 
 export function decayedGoodsCount(raw: DomainValue, updatedAt: DomainValue, nowMs = Date.now()) {
   const count = Number(raw || 0);
   if (count <= 0 || !updatedAt) return Math.max(0, count);
-  const elapsedMs = Math.max(0, nowMs - new Date(updatedAt).getTime());
-  const recovered = Math.floor((elapsedMs / 3600000) * GOODS_MARKET.REGEN_PER_HOUR);
+  const priorMs = new Date(updatedAt).getTime();
+  if (!Number.isFinite(priorMs)) return Math.max(0, count);
+  const recovered = recoveredGoodsUnits(nowMs - priorMs);
   return Math.max(0, count - recovered);
 }
 
@@ -37,7 +40,6 @@ export async function goodsLiquidityBoard(client: Queryable, block = priceBlock(
     demandPerBlock: GOODS_MARKET.DEMAND_PER_BLOCK,
     dailyLotUnits: GOODS_MARKET.DAILY_LOT_UNITS,
     regenPerHour: GOODS_MARKET.REGEN_PER_HOUR,
-    slippageBpsPer100: GOODS_MARKET.SLIPPAGE_BPS_PER_100,
     refreshAt: new Date((block + 1) * GOODS_MARKET.BLOCK_MS).toISOString(),
     districts: Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
       Object.fromEntries(GOODS.map((good: DomainValue) => [good.id, remaining(buckets.get(`${district.id}:${good.id}`), nowMs)])),
@@ -82,11 +84,10 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
     const decSold = decayedGoodsCount(prior.sold, prior.updated_at, nowMs);
     if (decBought < Number(prior.bought) || decSold < Number(prior.sold)) {
       const priorMs = new Date(prior.updated_at).getTime();
-      const unitMs = 3600000 / GOODS_MARKET.REGEN_PER_HOUR;
-      const recovered = Math.floor(Math.max(0, nowMs - priorMs) / unitMs);
+      const recovered = recoveredGoodsUnits(nowMs - priorMs);
       const nextUpdatedAt = (decBought === 0 && decSold === 0)
         ? nowDate
-        : new Date(priorMs + recovered * unitMs);
+        : new Date(priorMs + Math.floor((recovered * 3600000) / GOODS_MARKET.REGEN_PER_HOUR));
       await client.query(
         `UPDATE goods_market_liquidity SET bought=$3, sold=$4, updated_at=$5
            WHERE good_id=$1 AND district=$2 AND price_block=$6`,

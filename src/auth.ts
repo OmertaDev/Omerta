@@ -294,6 +294,10 @@ export async function invalidatePendingAuthFlows(db: DomainValue, accountId: Dom
     [accountId],
   );
   await db.query('DELETE FROM oauth_states WHERE account_id=$1', [accountId]);
+  await db.query(
+    'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
+    [accountId],
+  );
 }
 
 export async function upgradeAccount(
@@ -355,12 +359,16 @@ const xRedirectUri = () => `${(process.env.PUBLIC_URL || process.env.SOCIAL_GAME
 
 export async function xOAuthStart(pool: DbPool, { accountId = null, invite = null, tokenVersion = null }: DomainValue = {}) {
   if (!xOAuthConfigured()) throw new GameError('oauth_unconfigured', 'One-click X sign-in is not configured on this server.');
+  if (invite != null && typeof invite !== 'string') {
+    throw new GameError('invite', 'Invalid invite code.');
+  }
+  const safeInvite = typeof invite === 'string' && invite ? invite.slice(0, 64) : null;
   const state = b64url(crypto.randomBytes(24));
   const verifier = b64url(crypto.randomBytes(48));
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   await pool.query(
     'INSERT INTO oauth_states (state, verifier, purpose, account_id, invite, token_version) VALUES ($1,$2,$3,$4,$5,$6)',
-    [state, verifier, accountId ? 'upgrade' : 'login', accountId, invite ? String(invite).slice(0, 64) : null, tokenVersion == null ? null : Number(tokenVersion)]);
+    [state, verifier, accountId ? 'upgrade' : 'login', accountId, safeInvite, tokenVersion == null ? null : Number(tokenVersion)]);
   const u = new URL('https://x.com/i/oauth2/authorize');
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', String(process.env.X_CLIENT_ID || ''));
@@ -415,7 +423,8 @@ function formatRecoveryCode(hex20: DomainValue) {
 }
 
 export function normalizeRecoveryCode(raw: DomainValue) {
-  const compact = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (typeof raw !== 'string') return null;
+  const compact = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!/^OMR[0-9A-F]{20}$/.test(compact)) return null;
   return compact;
 }
@@ -554,7 +563,7 @@ export function verifyEmailUpgradeBinding(raw: DomainValue, expectedEmail: Domai
       || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null;
   const boundEmail = typeof parsed.email === 'string' ? parsed.email.trim().toLowerCase() : '';
   if (expectedEmail != null) {
-    const want = String(expectedEmail || '').trim().toLowerCase();
+    const want = typeof expectedEmail === 'string' ? expectedEmail.trim().toLowerCase() : '';
     if (!boundEmail || boundEmail !== want) return null;
   }
   return { accountId: parsed.accountId, tv: parsed.tv, email: boundEmail };
@@ -582,9 +591,12 @@ export async function startEmailAuth(
   if (!emailAuthConfigured()) {
     throw new GameError('provider_unavailable', 'Email sign-in is not configured on this server yet.');
   }
-  const addr = String(email || '').trim().toLowerCase();
+  const addr = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!addr || addr.length > 254 || !EMAIL_AUTH_RE.test(addr)) {
     throw new GameError('bad_email', 'Enter a valid email address.');
+  }
+  if (inviteCode != null && typeof inviteCode !== 'string') {
+    throw new GameError('invite', 'Invalid invite code.');
   }
   const purpose = accountId ? 'upgrade' : 'login';
   return withEmailAuthLock(addr, async () => {
@@ -662,8 +674,8 @@ export async function verifyEmailAuth(
   pool: DbPool,
   { email, code, ip, createdIpAuthority = null, callerAccountId = null }: DomainValue,
 ) {
-  const addr = String(email || '').trim().toLowerCase();
-  const cleanCode = String(code || '').trim().replace(/\s+/g, '');
+  const addr = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanCode = typeof code === 'string' ? code.trim().replace(/\s+/g, '') : '';
   if (!addr || !EMAIL_AUTH_RE.test(addr) || !/^\d{6}$/.test(cleanCode)) {
     throw new GameError('bad_code', 'Enter the email address and 6-digit code from your inbox.');
   }

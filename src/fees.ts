@@ -19,12 +19,31 @@ import crypto from 'node:crypto';
 import { GameError, notify, deadlockToRetry } from './game.ts';
 import { recordVigRevenue } from './vig.ts';
 import { recordCommunityRevenue } from './community.ts';
-import { rollStats, TREASURY, COMMUNITY } from './rules.ts';
+import { CONSTANTS, rollStats, TREASURY, COMMUNITY } from './rules.ts';
 
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
 // A payment only grants an entitlement if it actually carried value — belt-and-suspenders
 // against a zero/underpriced fee misconfig on-chain (the contract also enforces a >0 floor).
 const positiveWei = (s: DomainValue) => { try { return BigInt(s ?? '0') > 0n; } catch { return false; } };
+function canonicalWei(amountWei: DomainValue): string {
+  if (amountWei === undefined || amountWei === null) return '0';
+  if (typeof amountWei === 'bigint') {
+    if (amountWei < 0n) throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei value.');
+    return amountWei.toString();
+  }
+  if (typeof amountWei === 'number') {
+    if (!Number.isSafeInteger(amountWei) || amountWei < 0)
+      throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei value.');
+    return String(amountWei);
+  }
+  if (typeof amountWei === 'string') {
+    const trimmed = amountWei.trim();
+    if (!/^\d+$/.test(trimmed))
+      throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei string.');
+    return BigInt(trimmed).toString();
+  }
+  throw new GameError('bad_amount', 'Payment amount must be a non-negative integer wei string.');
+}
 
 async function creditEntitlement(client: PoolClientLike, accountId: DomainValue, kind: DomainValue) {
   if (kind === 'mint') await client.query('UPDATE account_persistent SET mint_credits = mint_credits + 1 WHERE account_id=$1', [accountId]);
@@ -49,6 +68,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     || (typeof nonce === 'string' && nonce.trim() !== '');
   const n = validNonceType ? Number(nonce) : NaN;
   if (!Number.isSafeInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad payment nonce.');
+  const weiStr = canonicalWei(amountWei);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -62,7 +82,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     try {
       await client.query(
         'INSERT INTO fee_payments (nonce, kind, payer_address, amount_wei, tx_hash, mint_dev_only) VALUES ($1,$2,$3,$4,$5,$6)',
-        [n, kind, addr, String(amountWei ?? '0'), txHash || null, kind === 'mint']);
+        [n, kind, addr, weiStr, txHash || null, kind === 'mint']);
     } catch (e: DomainValue) {
       await client.query('ROLLBACK').catch(() => {});
       if (e?.code === '23505') return { recorded: false, duplicate: true };
@@ -85,11 +105,11 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
         if (vigEth > 0 && !(await client.query("SELECT 1 FROM vig_revenue WHERE source='fee' AND ref=$1", [String(n)])).rows[0]) {
           await client.query(
             "INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('fee',$1,$2,$3,$4)",
-            [String(n), kind, weiToEth6(amountWei), vigEth],
+            [String(n), kind, weiToEth6(weiStr), vigEth],
           );
         }
       } else {
-        await recordVigRevenue(client, { source: 'fee', ref: n, kind, amountWei });
+        await recordVigRevenue(client, { source: 'fee', ref: n, kind, amountWei: weiStr });
       }
     }
     // THE FLOAT (omerta-rwa-float-design.md): a FEE_RWA_BPS slice of the same real payment funds the
@@ -98,7 +118,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     // and rwa_revenue never drift from actual ETH routed.
     if (txHash && kind !== 'mint') {
       let grossEth = 0;
-      try { grossEth = Number(BigInt(amountWei ?? '0')) / 1e18; } catch { grossEth = 0; }
+      try { grossEth = Number(BigInt(weiStr)) / 1e18; } catch { grossEth = 0; }
       const rwaEth = routed && routing.toTreasury != null
         ? weiToEth6(routing.toTreasury)
         : Math.round(grossEth * TREASURY.FEE_TREASURY_BPS() / 10000 * 1e6) / 1e6;
@@ -115,7 +135,7 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     let credited = false;
     if (acct) {
       // attribute now; only GRANT the entitlement when the payment carried value
-      const grant = positiveWei(amountWei);
+      const grant = positiveWei(weiStr);
       if (grant) await creditEntitlement(client, acct.account_id, kind);
       await client.query('UPDATE fee_payments SET account_id=$2, credited=$3 WHERE nonce=$1', [n, acct.account_id, grant]);
       credited = grant;
@@ -135,7 +155,7 @@ export async function sweepUncreditedFees(pool: DbPool) {
   const rows = (await pool.query(
     `SELECT DISTINCT f.payer_address, a.account_id FROM fee_payments f
        JOIN account_persistent a ON lower(a.wallet_address) = lower(f.payer_address)
-      WHERE NOT f.credited`)).rows;
+      WHERE NOT f.credited AND f.amount_wei <> '0'`)).rows;
   let credited = 0;
   for (const r of rows) credited += (await reconcileFees(pool, r.account_id, r.payer_address)).credited;
   return { credited };
@@ -160,7 +180,7 @@ export async function reconcileFees(pool: DbPool, accountId: DomainValue, addres
     // path storing a differently-cased address would make the row forever uncreditable AND make the
     // sweep re-select it every cycle (a busy no-op). lower()=lower() closes that.
     const claimed = (await client.query(
-      'UPDATE fee_payments SET credited=true, account_id=$2 WHERE lower(payer_address)=lower($1) AND NOT credited RETURNING kind, amount_wei',
+      "UPDATE fee_payments SET credited=true, account_id=$2 WHERE lower(payer_address)=lower($1) AND NOT credited AND amount_wei <> '0' RETURNING kind, amount_wei",
       [addr, accountId])).rows;
     for (const r of claimed) {
       if (positiveWei(r.amount_wei)) { await creditEntitlement(client, accountId, r.kind); credited++; }
@@ -217,13 +237,36 @@ export async function rerollCharacter(pool: DbPool, accountId: DomainValue) {
     // lock the CHARACTER row first, then the account — the canonical characters→accounts order (a
     // concurrent withCharacter action locks the character too, so the re-roll serializes with it and
     // no persist can clobber the new build, and there's no AB-BA vs the standard lock order).
-    const ch = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
+    const ch = (await client.query('SELECT id, muscle, cunning, speed, forged FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
     if (!ch) throw new GameError('no_character', 'Create a character first.');
     const acct = (await client.query('SELECT reroll_credits FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct) throw new GameError('no_account', 'No such account.');
     if (Number(acct.reroll_credits) < 1)
       throw new GameError('no_reroll_credit', 'Pay the 0.01 ETH re-roll fee on-chain first, then re-roll your build.');
+    // Preserve gym-trained stat points while stripping any wallet-forge bonus/budget perk when replacing a forged build.
+    const currentTotal = Number(ch.muscle || 0) + Number(ch.cunning || 0) + Number(ch.speed || 0);
+    let forgeExtra = 0;
+    if (ch.forged && ch.forged !== 'unknown') {
+      const aud = (await client.query(
+        "SELECT outcome FROM rng_audit WHERE character_id=$1 AND action='wallet_forge' ORDER BY at DESC LIMIT 1",
+        [ch.id],
+      )).rows[0];
+      const m = aud ? /^[^+]+\+(\d+)\+b(\d+)\b/.exec(String(aud.outcome || '')) : null;
+      if (m) {
+        forgeExtra = Number(m[1]) + Number(m[2]);
+      } else {
+        const wr = (await client.query(
+          'SELECT bonus, budget FROM wallet_rolls WHERE account_id=$1 AND archetype=$2 ORDER BY created_at DESC LIMIT 1',
+          [accountId, ch.forged],
+        )).rows[0];
+        if (wr) forgeExtra = Number(wr.bonus || 0) + Number(wr.budget || 0);
+      }
+    }
+    const targetTotal = Math.max(CONSTANTS.CREATE_STAT_TOTAL, currentTotal - forgeExtra);
     const st = rollStats();
+    let extra = targetTotal - CONSTANTS.CREATE_STAT_TOTAL;
+    const statKeys = ['muscle', 'cunning', 'speed'] as const;
+    while (extra-- > 0) st[statKeys[Math.floor(Math.random() * statKeys.length)]] += 1;
     await client.query('UPDATE account_persistent SET reroll_credits = reroll_credits - 1 WHERE account_id=$1', [accountId]);
     // a re-roll REPLACES the build — a wallet-forged archetype (and its bonus) goes with it, so the
     // sheet can never claim a forge over a build the forge did not cast (the stale-promise class)
