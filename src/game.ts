@@ -1110,19 +1110,23 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
 
 async function settleIfDue(pool: DbPool, accountId: DomainValue) {
   const probe = await pool.query(
-    `SELECT c.last_accrued_at, c.heat, c.heat_exposure, c.indicted_at,
+    `SELECT c.last_accrued_at, c.heat, c.heat_exposure, c.indicted_at, c.bank, c.crew,
             c.bank_intransit, c.bank_intransit_at, a.unbonding, a.unbond_at,
-            EXISTS (SELECT 1 FROM stash s WHERE s.character_id = c.id AND s.qty > 0) AS has_stash
+            EXISTS (SELECT 1 FROM stash s WHERE s.character_id = c.id AND s.qty > 0) AS has_stash,
+            EXISTS (SELECT 1 FROM character_rackets r WHERE r.character_id = c.id) AS has_rackets
        FROM characters c LEFT JOIN account_persistent a ON a.account_id = c.account_id
       WHERE c.account_id = $1 AND c.alive`, [accountId]);
   if (!probe.rows.length) return false; // no street — the action's own no_character refusal speaks
   const p = probe.rows[0], now = Date.now();
-  const elapsedDue = (now - +new Date(p.last_accrued_at)) >= 1000;
-  const raidOrIndictEligible = elapsedDue && (
-    (Boolean(p.has_stash) && Number(p.heat || 0) > 60)
+  const elapsedMs = now - +new Date(p.last_accrued_at);
+  const elapsedDue = elapsedMs >= 1000;
+  const settlementDue = elapsedDue && (
+    Boolean(p.has_rackets)
+    || (Boolean(p.has_stash) && (Number(p.heat || 0) > 60 || Number(p.crew || 0) > 0))
     || (!p.indicted_at && Number(p.heat || 0) > LAW.WATCH)
+    || (Number(p.bank || 0) > 0 && elapsedMs >= 60_000)
   );
-  const due = raidOrIndictEligible
+  const due = settlementDue
     || (Number(p.bank_intransit) > 0 && p.bank_intransit_at && now - +new Date(p.bank_intransit_at) >= CONSTANTS.BANK_CLEAR_MS)
     || (Number(p.unbonding) > 0 && p.unbond_at && now >= +new Date(p.unbond_at));
   if (!due) return false;
@@ -1324,12 +1328,13 @@ export async function withCharacterRead(pool: DbPool, accountId: DomainValue, fn
     const bankIntransitBefore = Number(ch.bank_intransit || 0);
     const unbondingBefore = Number(acct?.unbonding || 0);
     const indictedBefore = Boolean(ch.indicted_at);
+    const exposureBefore = Number(ch.heat_exposure || 0);
     const stashBefore = owned.stash.reduce((sum: number, s: DomainValue) => sum + Number(s.qty || 0), 0);
     accrueInMemory(ch, acct, owned, { preview: true }); // never rolls the Bureau raid — a read rolls nothing
     // Wave 35 (#41): serve pure time-tick regen/decay previews directly from memory during normal
     // 3s agent / 30s browser polling without falling back to a write transaction, while still
     // checkpointing on any material economic/legal transition (including sub-cent bank interest
-    // for §10.4 zero-drift ledgering) or after >= 15 min idle (well below the 12h OFFLINE_CAP_MS cap).
+    // for §10.4 zero-drift ledgering, or federal exposure changes) or after >= 15 min idle.
     const READ_CHECKPOINT_MS = 15 * 60 * 1000;
     const needsPersist = dtBeforeReadMs >= READ_CHECKPOINT_MS
       || (bankIntransitBefore > 0 && Number(ch.bank_intransit || 0) === 0)
@@ -1338,6 +1343,7 @@ export async function withCharacterRead(pool: DbPool, accountId: DomainValue, fn
       || Number(ch._bankInterest || 0) > 0
       || Number(ch._crewSale?.units || 0) > 0
       || (!indictedBefore && Boolean(ch.indicted_at || ch._indicted))
+      || Math.abs(Number(ch.heat_exposure || 0) - exposureBefore) >= 1
       || (stashBefore > 0 && Math.min(100, Number(ch.heat || 0)) > 60);
     if (needsPersist) return null; // caller re-runs under the lock to ledger/roll cleanly
 
