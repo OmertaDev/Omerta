@@ -102,16 +102,21 @@ export async function claimDeed(ch: CharacterRecord, body: DomainValue, client: 
   }
   await client.query('UPDATE street_deed_supply SET issued=$1 WHERE id=1', [supply.issued + 1]);
   await consumeDiscoveredDeedClaim(client, ch, name, eligibility);
-  const openBuyerOffers = (await client.query(
-    "SELECT id, amount FROM street_deed_offers WHERE buyer_character=$1 AND status='open' FOR UPDATE",
-    [ch.id],
-  )).rows;
-  for (const o of openBuyerOffers) {
-    const refundAmt = Number(o.amount || 0);
-    await client.query("UPDATE street_deed_offers SET status='cancelled' WHERE id=$1", [o.id]);
-    if (refundAmt > 0) {
-      ch.cash = Number(ch.cash) + refundAmt;
-      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refundAmt, reason: 'deed:offer:refund' });
+  const hasOffersTable = Boolean((await client.query(
+    "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='street_deed_offers'",
+  )).rows[0]);
+  if (hasOffersTable) {
+    const openBuyerOffers = (await client.query(
+      "SELECT id, amount FROM street_deed_offers WHERE buyer_character=$1 AND status='open' FOR UPDATE",
+      [ch.id],
+    )).rows;
+    for (const o of openBuyerOffers) {
+      const refundAmt = Number(o.amount || 0);
+      await client.query("UPDATE street_deed_offers SET status='cancelled' WHERE id=$1", [o.id]);
+      if (refundAmt > 0) {
+        ch.cash = Number(ch.cash) + refundAmt;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refundAmt, reason: 'deed:offer:refund' });
+      }
     }
   }
   await recordDeedEvent(client, ch.account_id, 'claim', `claimed by ${ch.name}`);

@@ -285,7 +285,6 @@ async function holderEnforcementActive(client: Queryable, biz: DomainValue, acto
 }
 
 export async function buyBusiness(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', "You can't open a front from lockup.");
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "Can't open a front while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', "Can't open a front under witness protection.");

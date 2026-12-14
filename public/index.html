@@ -9580,15 +9580,15 @@
           : Number(me?.safeSeconds || 0) > 0 ? `No corner work while you're to ground (${minsTxt(me.safeSeconds)} left).`
           : Number(me?.law?.witproSeconds || 0) > 0 ? `Unavailable in witness protection (${minsTxt(me.law.witproSeconds)} left).`
           : '';
-        const dealOff = dealBlock ? ` disabled aria-disabled="true" title="${esc(dealBlock)}"` : streetActionOff();
+        const dealBlockAttr = dealBlock ? ` disabled aria-disabled="true" title="${esc(dealBlock)}"` : '';
         return `<div class="grid">${me.stash.map((s) => `
         <div class="card"><span class="t">${drugName(s.drug)}</span>
           <div class="d">${s.qty} units · quality ${s.quality} · demand here ×${demandHere[s.drug] ?? '?'}</div>
           <input data-deal="${s.drug}" placeholder="qty" size="5">
           <div class="verbrow">
-            <button class="act" style="opacity:.8" data-dealgo="${s.drug}" data-play="careful" title="${esc(dealBlock || 'work your regulars — half the heat, but it takes patience (double nerve)')}"${dealBlock ? ' disabled aria-disabled="true"' : streetActionOff()}>quiet</button>
-            <button class="act prime" data-dealgo="${s.drug}" data-play="standard"${dealOff}>deal</button>
-            <button class="act risk" data-dealgo="${s.drug}" data-play="flood" title="${esc(dealBlock || 'move weight — half the nerve, but DOUBLE the heat (and churn burns your name)')}"${dealBlock ? ' disabled aria-disabled="true"' : streetActionOff()}>move weight</button>
+            <button class="act" style="opacity:.8" data-dealgo="${s.drug}" data-play="careful" title="${esc(dealBlock || 'work your regulars — half the heat, but it takes patience (double nerve)')}"${dealBlock ? ' disabled aria-disabled="true"' : ''}${streetActionOff()}>quiet</button>
+            <button class="act prime" data-dealgo="${s.drug}" data-play="standard"${dealBlockAttr}${streetActionOff()}>deal</button>
+            <button class="act risk" data-dealgo="${s.drug}" data-play="flood" title="${esc(dealBlock || 'move weight — half the nerve, but DOUBLE the heat (and churn burns your name)')}"${dealBlock ? ' disabled aria-disabled="true"' : ''}${streetActionOff()}>move weight</button>
           </div>
           <button class="act" data-cut="${s.drug}" title="stretch the line — more units, weaker product">cut it ($${fmt(rules?.kitchen?.cut?.cost || 8000)})</button></div>`).join('')}</div>`;
       })()
@@ -16685,13 +16685,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   async function renderPortfolio() {
     const t = $('#tab-portfolio');
-    const revision = navigationRevision, seq = renderPortfolio.revision = (renderPortfolio.revision || 0) + 1, authSnap = token;
+    const revision = navigationRevision, seq = renderPortfolio.revision = (renderPortfolio.revision || 0) + 1;
+    const authSnap = typeof token !== 'undefined' ? token : null;
     t.setAttribute('aria-busy', 'true');
     if (characterCheckoutOnly) {
       t.innerHTML = '<h2>Mint your character NFT</h2><p role="status">Checking your wallet and character checkout…</p>';
       try {
         const identityR = await characterCheckoutStep(() => readCharacterReadiness(), 'Checking your wallet and character checkout…');
-        if (navigationRevision !== revision || seq !== renderPortfolio.revision || token !== authSnap || identityR?.ignored || !characterCheckoutOnly) return;
+        if (navigationRevision !== revision || seq !== renderPortfolio.revision || (typeof token !== 'undefined' && token !== authSnap) || identityR?.ignored || !characterCheckoutOnly) return;
         t.innerHTML = characterWalletHtml(identityR.body || {}, identityR.code) + '<button class="act" id="character-finance">Open the full finance dashboard</button>';
         const wl = $('#wallet-link'); if (wl) wl.onclick = () => linkWallet();
         $('#character-finance').onclick = () => setTab('portfolio');
