@@ -8,13 +8,23 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // the character-cash check is untouched and the treasury check reconciles them. The on-chain
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus } from './game.ts';
+import { GameError, assertStreetActor, bus, effectiveStat } from './game.ts';
 import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
-import { serviceGangWarBonds } from './social/gangs.ts';
+import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
 
 const canCommand = (h: ActionContext) => canFieldCommand(h);
+
+async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
+  if (!gangId) return null;
+  return (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, characterId],
+  )).rows[0]?.role || null;
+}
+const isTopCommand = (role: string | null) => role === 'boss' || role === 'underboss';
+const isFieldCommand = (role: string | null) => role === 'boss' || role === 'underboss' || role === 'capo';
 
 const ratePerHr = (racket: DomainValue) => (territoryTierOf(racket.tier)?.incomePerHr || 0) * territoryTypeOf(racket.kind).incomeMult;
 
@@ -43,9 +53,12 @@ async function familyMults(client: PoolClientLike, gangId: DomainValue, charter:
 }
 const scrutinyStartMs = (r: DomainValue) => Math.max(new Date(r.scrutiny_at).getTime(), r.op_ghost_until ? new Date(r.op_ghost_until).getTime() : 0);
 
-function accrued(racket: DomainValue) {
+function accrued(racket: DomainValue, now = Date.now()) {
   if (!territoryTierOf(racket.tier)) return 0;
-  const elapsed = Math.min(Date.now() - new Date(racket.last_income_at).getTime(), CONSTANTS.TERRITORY_CAP_MS);
+  const effectiveNow = racket.upkeep_at
+    ? Math.min(now, new Date(racket.upkeep_at).getTime() + CONSTANTS.TERRITORY_UPKEEP_COLD_MS)
+    : now;
+  const elapsed = Math.min(effectiveNow - new Date(racket.last_income_at).getTime(), CONSTANTS.TERRITORY_CAP_MS);
   return Math.floor(ratePerHr(racket) * Math.max(0, elapsed) / 3600000);
 }
 
@@ -101,8 +114,14 @@ export async function setDistrictPolicy(ch: CharacterRecord, districtId: DomainV
   if (safeHoused(ch)) throw new GameError('safe', 'Cannot set district policy from a safehouse.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot set district policy from witness protection.');
   if (!DISTRICTS.find((x: DomainValue) => x.id === districtId)) throw new GameError('bad_district', 'No such district.');
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
-  if (!d || !h.owned.gangId || d.holder_gang !== h.owned.gangId) {
+  const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isTopCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss sets district policy.');
+  }
+  if (!d || d.holder_gang !== h.owned.gangId) {
     throw new GameError('turf', 'Your family must hold that district to set its policy.');
   }
   const parseStrictInt = (v: DomainValue) => {
@@ -153,12 +172,19 @@ export async function setDistrictPolicy(ch: CharacterRecord, districtId: DomainV
 
 export async function establishRacket(ch: CharacterRecord, districtId: DomainValue, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
+  if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You can't establish a racket from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You can't establish a racket from witness protection.");
   if (!DISTRICTS.find((d: DomainValue) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
   const type = territoryTypeOf(kind);
   if (kind && type.id !== kind) throw new GameError('bad_kind', `Pick a business: ${TERRITORY_TYPES.map((t: DomainValue) => t.name).join(', ')}.`);
   const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
-  if (!d || d.holder_gang !== h.owned.gangId) throw new GameError('turf', 'Your family must hold that district first.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
+  }
+  if (!d || d.holder_gang !== h.owned.gangId) throw new GameError('turf', 'Your family must hold that district first.');
   const existing = (await client.query('SELECT district_id FROM territory_rackets WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'An operation already runs there — upgrade it instead.');
   const tier = TERRITORY_RACKETS[0];
@@ -177,33 +203,64 @@ export async function upgradeRacket(ch: CharacterRecord, districtId: DomainValue
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the rackets from a safehouse — the take waits.");
   if (witproActive(ch)) throw new GameError('witpro', "You can't run the rackets from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
+  }
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation there to upgrade.');
   if (r.owner_gang !== h.owned.gangId) throw new GameError('not_yours', "That's not your operation.");
   const next = territoryTierOf(Number(r.tier) + 1);
   if (!next) throw new GameError('maxed', 'That operation already runs at full strength.');
   if (isCold(r)) throw new GameError('cold', 'That operation is dark — pay its pad before you pour money into it.');
-  if (Number(g.treasury) < next.cost) throw new GameError('treasury', `${art(next.name, 'The')} takes ${usd(next.cost)} from the treasury.`);
-  const { heatMult } = await familyMults(client, h.owned.gangId, g.charter);
+  const { heatMult, padMult } = await familyMults(client, h.owned.gangId, g.charter);
+  const heldCount = Number((await client.query('SELECT COUNT(*) n FROM districts WHERE holder_gang=$1', [h.owned.gangId])).rows[0]?.n || 0);
+  const upkeepDue = upkeepOwed(r, Date.now(), padMult, heldCount);
+  if (Number(g.treasury) < next.cost + upkeepDue) {
+    throw new GameError('treasury', upkeepDue > 0
+      ? `${art(next.name, 'The')} takes ${usd(next.cost)} from the treasury plus ${usd(upkeepDue)} unpaid upkeep.`
+      : `${art(next.name, 'The')} takes ${usd(next.cost)} from the treasury.`);
+  }
   const raid = await resolveTerritoryRaid(r, Number(g.treasury), client, h, h.owned.gangId, ch.id, heatMult);
   let raidFine = 0;
   if (raid.raided) {
     raidFine = raid.fine;
-    if (Number(g.treasury) - raidFine < next.cost) throw new GameError('treasury', 'The Bureau just hit that operation — the treasury is short.');
+    if (Number(g.treasury) - raidFine < next.cost + upkeepDue) {
+      if (raidFine > 0) {
+        await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, raidFine]);
+        if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - raidFine;
+      }
+      return {
+        ok: true,
+        collect: 'territory',
+        upgraded: false,
+        district: districtId,
+        tier: Number(r.tier),
+        kind: r.kind,
+        raided: [{ district: districtId, seized: raid.seized, fine: raidFine }],
+        reason: 'treasury_short_after_raid',
+      };
+    }
     r.last_income_at = new Date();
   }
   const pending = accrued(r);
-  await client.query('UPDATE gangs SET treasury = treasury - $2 + $3 - $4, territory_earned = territory_earned + $3 WHERE id=$1', [h.owned.gangId, next.cost, pending, raidFine]);
+  await client.query(
+    'UPDATE gangs SET treasury = treasury - $2 - $5 + $3 - $4, territory_earned = territory_earned + $3 WHERE id=$1',
+    [h.owned.gangId, next.cost, pending, raidFine, upkeepDue],
+  );
   await client.query('UPDATE territory_rackets SET tier=$2, last_income_at=now(), upkeep_at=now() WHERE district_id=$1', [districtId, next.tier]);
   await h.ledger(client, { currency: 'cash', amount: -next.cost, reason: 'territory:establish', counterparty: h.owned.gangId });
+  if (upkeepDue > 0) {
+    await h.ledger(client, { currency: 'cash', amount: -upkeepDue, reason: 'territory:upkeep', counterparty: h.owned.gangId });
+  }
   let bondServiced = 0;
   if (pending > 0) {
     await h.ledger(client, { currency: 'cash', amount: pending, reason: 'territory:income', counterparty: h.owned.gangId });
     bondServiced = await serviceGangWarBonds(client, h.owned.gangId, pending, h.ledger, ch);
   }
-  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - next.cost + pending - raidFine - bondServiced;
-  return { ok: true, district: districtId, tier: next.tier, kind: r.kind, name: `${next.name} ${territoryTypeOf(r.kind).name}`, collected: pending,
-    spent: next.cost, incomePerHr: Math.floor(next.incomePerHr * territoryTypeOf(r.kind).incomeMult),
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - next.cost - upkeepDue + pending - raidFine - bondServiced;
+  return { ok: true, upgraded: true, district: districtId, tier: next.tier, kind: r.kind, name: `${next.name} ${territoryTypeOf(r.kind).name}`, collected: pending,
+    spent: next.cost, ...(upkeepDue > 0 ? { upkeepPaid: upkeepDue } : {}), incomePerHr: Math.floor(next.incomePerHr * territoryTypeOf(r.kind).incomeMult),
     ...(raid.raided ? { raided: { seized: raid.seized, fine: raid.fine } } : {}) };
 }
 
@@ -214,6 +271,8 @@ export async function collectTerritory(ch: CharacterRecord, client: PoolClientLi
   if (witproActive(ch))
     throw new GameError('witpro', 'Witness protection cuts off the street — collection waits until you surface.');
   const g = (await client.query('SELECT treasury, charter FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!(await liveGangRole(client, h.owned.gangId, ch.id))) throw new GameError('no_gang', "You're not in a family.");
   const rackets = (await client.query('SELECT * FROM territory_rackets WHERE owner_gang=$1 ORDER BY district_id FOR UPDATE', [h.owned.gangId])).rows;
   const syndicate = syndicateOf(rackets);
   const synActive = Boolean(syndicate);
@@ -273,6 +332,10 @@ export async function collectTerritory(ch: CharacterRecord, client: PoolClientLi
 export async function payTerritoryUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss squares the pad.');
   const g = (await client.query('SELECT treasury, charter FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss squares the pad.');
+  }
   const rackets = (await client.query('SELECT * FROM territory_rackets WHERE owner_gang=$1 ORDER BY district_id FOR UPDATE', [h.owned.gangId])).rows;
   if (!rackets.length) throw new GameError('none', 'Your family runs no operations — no pad to pay.');
   const { padMult } = await familyMults(client, h.owned.gangId, g.charter);
@@ -299,7 +362,14 @@ export async function payTerritoryUpkeep(ch: CharacterRecord, client: PoolClient
 
 export async function fortifyRacket(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss fortifies the rackets.');
+  if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You can't fortify a racket from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You can't fortify a racket from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss fortifies the rackets.');
+  }
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation there to fortify.');
   if (r.owner_gang !== h.owned.gangId) throw new GameError('not_yours', "That's not your operation.");
@@ -326,15 +396,19 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
     throw new GameError('rookie', `Muscling a rival operation takes level ${CONSTANTS.TERRITORY_RIVAL_MIN_LVL}.`);
   if (Number(ch.energy) < CONSTANTS.TERRITORY_RIVAL_ENERGY) throw new GameError('energy', 'Not enough energy for a raid.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!(await liveGangRole(client, h.owned.gangId, ch.id))) throw new GameError('no_gang', 'You need a family to bank the take.');
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation runs there.');
   if (r.owner_gang === h.owned.gangId) throw new GameError('own', "That's your own family's operation.");
   const now = Date.now();
+  if (isCold(r, now)) throw new GameError('cold', 'That operation is dark — nothing running to muscle in on.');
   const alertCool = coolLeft(r.raid_cd_until, now);
   if (alertCool) throw new GameError('cooldown', `That operation is on alert — muscle in again in ${coolWait(alertCool)}.`, { cooldownSeconds: alertCool });
-  const pending = accrued(r);
-  if (pending <= 0) throw new GameError('nothing', "There's nothing in the till to grab right now.");
-  const eff = Number(ch.muscle) + Number(ch.cunning) / 2;
+  const pending = accrued(r, now);
+  const cut = Math.floor(pending * CONSTANTS.TERRITORY_RIVAL_CUT_BPS / 10000);
+  if (pending <= 0 || cut <= 0) throw new GameError('nothing', "There's not enough in the till to make a move worth it.");
+  const eff = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 1 }) + effectiveStat(ch, 'cunning', h.owned, { pvpScale: 1 }) / 2;
   const specActive = await specialistLive(client, r);
   const effFort = Number(r.fortitude) + specFort(r, specActive); // step five: a live specialist stiffens the defense on top of bought fortitude
   const p = Math.max(CONSTANTS.TERRITORY_RIVAL_MIN_P, Math.min(CONSTANTS.TERRITORY_RIVAL_MAX_P,
@@ -353,7 +427,6 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
     return { ok: true, op: 'racket', district: districtId, win: false, dmg: CONSTANTS.TERRITORY_RIVAL_FAIL_DMG,
       cooldownSeconds: Math.round(CONSTANTS.TERRITORY_RIVAL_CD_MS / 1000) };
   }
-  const cut = Math.floor(pending * CONSTANTS.TERRITORY_RIVAL_CUT_BPS / 10000);
   const rate = ratePerHr(r);
   const remainMs = rate > 0 ? Math.floor((pending - cut) / rate * 3600000) : 0;
   await client.query('UPDATE territory_rackets SET last_income_at=$2 WHERE district_id=$1', [districtId, new Date(now - remainMs)]);
@@ -361,11 +434,13 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   await h.ledger(client, { currency: 'cash', amount: cut, reason: 'territory:muscle', counterparty: h.owned.gangId });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + cut;
   await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2);
+  const turfMom = await recordTurfMomentum(client, h.owned.gangId, districtId, 6);
   const sab = await claimMatchingSabotage(client, ch, h, 'racket', String(districtId), String(districtId));
   bus.emit(`gang:${r.owner_gang}`, { type: 'racket_raided', district: districtId, lost: cut });
   await h.track(client, ch.account_id, 'territory_raid', { district: districtId, win: true, cut });
   return { ok: true, op: 'racket', district: districtId, win: true, cut,
     cooldownSeconds: Math.round(CONSTANTS.TERRITORY_RIVAL_CD_MS / 1000),
+    ...(turfMom > 0 ? { turfMomentum: 6 } : {}),
     ...(sab.claimed > 0 ? { sabotageClaimed: sab.paid } : {}) };
 }
 
@@ -373,7 +448,11 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
 export async function assignSpecialist(ch: CharacterRecord, districtId: DomainValue, memberId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss assigns the crew.');
   if (!memberId) throw new GameError('member', 'Name a made man to run it.');
-  await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId]);
+  const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss assigns the crew.');
+  }
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r || r.owner_gang !== h.owned.gangId) throw new GameError('no_racket', "Your family doesn't run that operation.");
   const m = (await client.query(
@@ -394,6 +473,11 @@ export async function assignSpecialist(ch: CharacterRecord, districtId: DomainVa
 
 export async function unassignSpecialist(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss assigns the crew.');
+  const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss assigns the crew.');
+  }
   const r = (await client.query('SELECT owner_gang, specialist FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r || r.owner_gang !== h.owned.gangId) throw new GameError('no_racket', "Your family doesn't run that operation.");
   if (!r.specialist) throw new GameError('none', 'No specialist runs that operation.');
@@ -407,6 +491,11 @@ export async function runTerritoryOp(ch: CharacterRecord, districtId: DomainValu
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't call a special operation from a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "You can't call a special operation from witness protection.");
+  const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss calls a special operation.');
+  }
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r || r.owner_gang !== h.owned.gangId) throw new GameError('no_racket', "Your family doesn't run that operation.");
   if (isCold(r)) throw new GameError('cold', 'That operation is dark — pay its pad before running a special operation.');
@@ -504,6 +593,7 @@ export async function territoryExploreBoard(pool: DomainValue, ch: CharacterReco
       'SELECT * FROM territory_rackets WHERE district_id=$1 AND owner_gang<>$2', [ch.loc, gangId])).rows[0];
     if (row) rival = {
       district: row.district_id,
+      cold: isCold(row),
       pending: accrued(row),
       raidCdSeconds: row.raid_cd_until
         ? Math.max(0, Math.ceil((new Date(row.raid_cd_until).getTime() - Date.now()) / 1000)) : 0,
@@ -522,19 +612,20 @@ export function territoryAvailability(ch: CharacterRecord, h: DomainValue = {}, 
   const canUpkeep = command && own.some((racket: DomainValue) => Number(racket.upkeepOwed || 0) > 0
     && treasury >= Number(racket.upkeepOwed));
   const occupied = new Set(own.map((racket: DomainValue) => racket.district));
-  const canEstablish = command && treasury >= Number(TERRITORY_RACKETS[0]?.cost || Infinity)
+  const canEstablish = command && !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && treasury >= Number(TERRITORY_RACKETS[0]?.cost || Infinity)
     && (owned.held || []).some((district: DomainValue) => !occupied.has(district));
   const canUpgrade = command && !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && own.some((racket: DomainValue) => !racket.cold
-    && racket.nextTier && treasury >= Number(racket.nextTier.cost));
-  const canFortify = command && own.some((racket: DomainValue) => racket.fortCost != null
+    && racket.nextTier && treasury >= Number(racket.nextTier.cost) + Number(racket.upkeepOwed || 0));
+  const canFortify = command && !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && own.some((racket: DomainValue) => racket.fortCost != null
     && treasury >= Number(racket.fortCost));
   const canOperate = command && !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && own.some((racket: DomainValue) => racket.opReady);
   const canUnassign = command && own.some((racket: DomainValue) => !!racket.specialist);
   const rival = board.rival;
-  const canRaid = !!rival && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
+  const canRaid = !!rival && !rival.cold && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
     && levelOf(Number(ch.respect)) >= CONSTANTS.TERRITORY_RIVAL_MIN_LVL
     && Number(ch.energy || 0) >= CONSTANTS.TERRITORY_RIVAL_ENERGY
-    && Number(rival.pending || 0) > 0 && Number(rival.raidCdSeconds || 0) <= 0;
+    && Math.floor(Number(rival.pending || 0) * CONSTANTS.TERRITORY_RIVAL_CUT_BPS / 10000) > 0
+    && Number(rival.raidCdSeconds || 0) <= 0;
   const ready = canCollect || canUpkeep || canEstablish || canUpgrade || canFortify
     || canOperate || canUnassign || canRaid;
   return {

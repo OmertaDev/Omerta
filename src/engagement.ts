@@ -54,7 +54,7 @@ export const SYSTEMS: DomainValue = {
   'vanity': ['vanity_name', 'vanity_gang_name'],
   'the store / pass': ['plex', 'plex_package', 'pass_claim'],
   'growth / social': ['social_task', 'social_post', 'social_boost', 'broadcast_share', 'first_week_step',
-    'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late'],
+    'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late', 'book_chapter_claim'],
 };
 
 export const SYSTEM_IDS: DomainValue = Object.freeze({
@@ -113,6 +113,14 @@ export const NON_ENGAGEMENT = [
   'path_share',
 ];
 
+// Passive/system telemetry events emitted outside player actions (not exported in NON_ENGAGEMENT
+// because test/engagement.js verifies NON_ENGAGEMENT strictly against track(...) call sites).
+const PASSIVE_EVENTS = new Set([
+  'death',
+  'mod_kill_reason',
+  'economy_payout_bound',
+]);
+
 const EVENT_TO_SYSTEM = (() => {
   const m = new Map<DomainValue, DomainValue>();
   for (const [sys, evs] of Object.entries(SYSTEMS as Record<string, string[]>)) for (const e of evs) m.set(e, sys);
@@ -170,8 +178,9 @@ export async function opsEngagement(pool: DbPool, days = 14) {
 
   for (const r of rows) {
     const atMs = new Date(r.at).getTime();
+    const isPassive = PASSIVE_EVENTS.has(r.event);
     const h = human.get(r.account_id);
-    if (h && Number.isFinite(atMs) && atMs > h.lastActiveAt) h.lastActiveAt = atMs;
+    if (h && !isPassive && Number.isFinite(atMs) && atMs > h.lastActiveAt) h.lastActiveAt = atMs;
     if (Number.isFinite(atMs) && atMs < sinceMs) continue;
 
     let props: DomainRow = {};
@@ -195,7 +204,7 @@ export async function opsEngagement(pool: DbPool, days = 14) {
       else if (props.cta === 'download_vertical') pathQuiz.verticalDownloads++;
     } else if (session && r.event === 'path_share') pathQuiz.shares++;
 
-    if (h) {
+    if (h && !isPassive) {
       h.days.add(dayKey(r.at));    // activity day, for DAU + retention
     }
     if (r.event === 'agent_turn_action' && agentIds.has(r.account_id)) {
@@ -218,7 +227,7 @@ export async function opsEngagement(pool: DbPool, days = 14) {
         agentSystems.set(systemId, system);
       }
     }
-    if (nonEng.has(r.event)) continue;
+    if (nonEng.has(r.event) || isPassive) continue;
     const sys = EVENT_TO_SYSTEM.get(r.event);
     if (!sys) { uncatalogued.set(r.event, (uncatalogued.get(r.event) || 0) + 1); continue; }
     if (!perSystem.has(sys)) perSystem.set(sys, { accounts: new Set(), events: 0, last: null });

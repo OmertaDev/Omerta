@@ -3,20 +3,31 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, D
 import { GameError, gainRespect, notify, notifyOnce } from './game.ts';
 import { MENTOR, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { seekingMentorNewcomers } from './optin-directory.ts';
+import { requireKnownPlayer } from './playerintel.ts';
 
 const lvlOf = (respect: DomainValue) => levelOf(Number(respect));
 async function whoIs(client: PoolClientLike, charId: DomainValue) {
   const r = (await client.query(
-    `SELECT c.account_id, c.name, c.respect, c.is_npc, a.agent_flag
+    `SELECT c.account_id, c.name, c.respect, c.is_npc, c.seeking_mentor, c.seeking_mentor_at, a.agent_flag
        FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
       WHERE c.id=$1 AND c.alive`, [charId])).rows[0];
-  return r ? { account_id: r.account_id, name: r.name, respect: r.respect, human: !r.is_npc && !r.agent_flag } : null;
+  return r
+    ? {
+        account_id: r.account_id,
+        name: r.name,
+        respect: r.respect,
+        seeking_mentor: !!r.seeking_mentor,
+        seeking_mentor_at: r.seeking_mentor_at,
+        human: !r.is_npc && !r.agent_flag,
+      }
+    : null;
 }
 const hasMentor = async (client: PoolClientLike, acct: DomainValue) =>
   !!(await client.query('SELECT 1 FROM mentorships WHERE protege_account=$1', [acct])).rows[0];
 
 // ── SEEKING A MENTOR — the newcomer flags they're open to a wing (the LFG pattern: a boolean + a
 export async function seekMentor(ch: CharacterRecord, on: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
   if (lvlOf(ch.respect) > MENTOR.PROTEGE_MAX_LVL) throw new GameError('too_high', `Only players level ${MENTOR.PROTEGE_MAX_LVL} and under can seek a mentor.`);
   if (await hasMentor(client, ch.account_id)) throw new GameError('have_mentor', 'You already have a mentor.');
   const flag = !!on;
@@ -30,8 +41,14 @@ export async function offerMentor(ch: CharacterRecord, targetCharId: DomainValue
   const me = await whoIs(client, ch.id);
   if (!me || !me.human) throw new GameError('no', 'Not available.');   // agents don't mentor
   const t = await whoIs(client, targetCharId);
+  if (t && t.account_id === ch.account_id) throw new GameError('self', "You can't mentor yourself.");
+  const seekingNow = Boolean(
+    t?.seeking_mentor
+    && t.seeking_mentor_at
+    && Date.now() - new Date(t.seeking_mentor_at).getTime() < MENTOR.SEEKING_TTL_MS,
+  );
+  if (!seekingNow) await requireKnownPlayer(client, ch, targetCharId);
   if (!t) throw new GameError('gone', 'No such player.');
-  if (t.account_id === ch.account_id) throw new GameError('self', "You can't mentor yourself.");
   if (!t.human) throw new GameError('not_human', 'You can only mentor a real newcomer.');
   if (lvlOf(t.respect) > MENTOR.PROTEGE_MAX_LVL) throw new GameError('too_high', `${t.name} is past level ${MENTOR.PROTEGE_MAX_LVL} — no longer a newcomer.`);
   if (await hasMentor(client, t.account_id)) throw new GameError('taken', `${t.name} already has a mentor.`);
@@ -43,18 +60,27 @@ export async function offerMentor(ch: CharacterRecord, targetCharId: DomainValue
 }
 
 export async function acceptMentor(ch: CharacterRecord, mentorCharId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
   if (await hasMentor(client, ch.account_id)) throw new GameError('have_mentor', 'You already have a mentor.');
   if (lvlOf(ch.respect) > MENTOR.PROTEGE_MAX_LVL) throw new GameError('too_high', 'You are past the newcomer window.');
   const m = await whoIs(client, mentorCharId);
   if (!m) throw new GameError('gone', 'That mentor is no longer around.');
   if (m.account_id === ch.account_id) throw new GameError('self', "You can't mentor yourself.");
+  if (!m.human) throw new GameError('no', 'Not available.');
   // Serialize concurrent acceptMentor calls for the same mentor via mentor_offers lock (domain table, canonical lock order)
   await client.query('SELECT protege_account FROM mentor_offers WHERE mentor_account=$1 ORDER BY protege_account FOR UPDATE', [m.account_id]);
-  const offer = (await client.query('SELECT 1 FROM mentor_offers WHERE mentor_account=$1 AND protege_account=$2', [m.account_id, ch.account_id])).rows[0];
+  const offerCutoff = new Date(Date.now() - MENTOR.OFFER_TTL_MS);
+  const offer = (await client.query(
+    'SELECT 1 FROM mentor_offers WHERE mentor_account=$1 AND protege_account=$2 AND at > $3',
+    [m.account_id, ch.account_id, offerCutoff],
+  )).rows[0];
   if (!offer) throw new GameError('no_offer', 'They have to offer first.');
   const activeCount = Number((await client.query('SELECT COUNT(*) n FROM mentorships WHERE mentor_account=$1 AND NOT graduated', [m.account_id])).rows[0].n);
   if (activeCount >= MENTOR.ACTIVE_MAX) {
     throw new GameError('full', `${m.name} already has ${MENTOR.ACTIVE_MAX} protégés under their wing.`);
+  }
+  if (lvlOf(m.respect) < MENTOR.MIN_LVL) {
+    throw new GameError('level', 'That mentor is no longer eligible to take a protégé.');
   }
   const ins = await client.query('INSERT INTO mentorships (protege_account, mentor_account) VALUES ($1,$2) ON CONFLICT (protege_account) DO NOTHING RETURNING protege_account', [ch.account_id, m.account_id]);
   if (!ins.rows[0]) throw new GameError('have_mentor', 'You already have a mentor.');
@@ -124,6 +150,8 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
 }
 
 export async function mentorGift(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
+  if (h?.victimAcct?.agent_flag || protege.is_npc) throw new GameError('not_human', 'You can only send a care package to a real protégé.');
   const ms = (await client.query('SELECT * FROM mentorships WHERE mentor_account=$1 AND protege_account=$2 FOR UPDATE',
     [ch.account_id, protege.account_id])).rows[0];
   if (!ms) throw new GameError('not_mentor', "They're not your protégé.");
@@ -209,12 +237,13 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
     .rows.map((r: DomainValue) => ({ charId: r.char_id, name: r.name, level: lvlOf(r.respect), graduated: !!r.graduated,
       giftReady: !r.gift_at || Date.now() - new Date(r.gift_at).getTime() >= MENTOR.GIFT_CD_MS,
       welcomeReady: !r.welcome_at }));
+  const offerCutoff = new Date(Date.now() - MENTOR.OFFER_TTL_MS);
   const offers = (await client.query(
     `SELECT o.from_name, o.mentor_account, c.id AS char_id, ap.proteges_raised
        FROM mentor_offers o
        LEFT JOIN characters c ON c.account_id=o.mentor_account AND c.alive
        LEFT JOIN account_persistent ap ON ap.account_id=o.mentor_account
-      WHERE o.protege_account=$1 ORDER BY o.at DESC LIMIT 12`, [acct]))
+      WHERE o.protege_account=$1 AND o.at > $2 ORDER BY o.at DESC LIMIT 12`, [acct, offerCutoff]))
     .rows.map((r: DomainValue) => ({ name: r.from_name, charId: r.char_id, rank: mentorRankOf(Number(r.proteges_raised || 0)).name }));
   const activeCount = Number((await client.query(
     'SELECT COUNT(*) n FROM mentorships WHERE mentor_account=$1 AND NOT graduated', [acct])).rows[0].n);

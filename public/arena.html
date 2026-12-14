@@ -15,8 +15,8 @@
 <style>
   :root {
     --bg: #0b0b0e; --panel: #131318; --panel2: #17171e; --line: #26262f;
-    --ink: #d6d2c4; --dim: #7d7a6f; --neon: #e8b34b; --blood: #c0392b;
-    --ok: #5fa96b; --bad: #d16055; --cold: #5b84a8; --mach: #6fb0c8;
+    --ink: #dcd8cb; --dim: #aba69a; --neon: #e8b34b; --blood: #c0392b;
+    --ok: #68b874; --bad: #d96e63; --cold: #6b96bd; --mach: #77bbd4;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font-family: Georgia, 'Times New Roman', serif; font-size:16px; line-height: 1.6; }
@@ -36,7 +36,7 @@
   .snapshot-error p { margin:0 0 12px; }
   h2 { color: var(--neon); font-weight: normal; letter-spacing: 3px; font-size: 22px; margin: 34px 0 10px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th { text-align: left; color: var(--dim); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { text-align: left; color: var(--dim); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
   tr:hover td { background: var(--panel2); }
   .rank { color: var(--dim); font-family: 'Courier New', monospace; width: 34px; }
@@ -53,7 +53,7 @@
   .links a .t { color: var(--neon); font-size: 14px; } .links a .d { color: var(--dim); font-size: 12px; }
   .empty { color: var(--dim); font-style: italic; padding: 16px; text-align: center; }
   .board-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; }
-  .refresh { min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:3px; background:var(--panel); color:var(--ink); cursor:pointer; font:600 11px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; }
+  .refresh { min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:3px; background:var(--panel); color:var(--ink); cursor:pointer; font:600 12px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; }
   .refresh:hover { border-color:var(--neon); color:var(--neon); }
   .stat.loading-skeleton { min-height:92px; }
   .stats.empty-ledger { display:block; }

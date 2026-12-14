@@ -112,7 +112,11 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
 }
 
 export async function respecOne(ch: CharacterRecord, skillId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
-  const useCash = opts?.currency === 'cash';
+  const rawCurrency = opts?.currency;
+  if (rawCurrency !== undefined && rawCurrency !== null && rawCurrency !== 'cash' && rawCurrency !== 'omr') {
+    throw new GameError('bad_currency', "Currency must be 'cash' or 'omr'.");
+  }
+  const useCash = rawCurrency === 'cash';
   const s = skillOf(skillId);
   if (!s) throw new GameError('bad_skill', 'Nobody teaches that around here.');
   if (!h.owned.skills.has(s.id)) throw new GameError('not_known', "You don't know that one.");
@@ -142,7 +146,11 @@ export async function respecOne(ch: CharacterRecord, skillId: DomainValue, clien
 }
 
 export async function respecSkills(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
-  const useCash = opts?.currency === 'cash';
+  const rawCurrency = opts?.currency;
+  if (rawCurrency !== undefined && rawCurrency !== null && rawCurrency !== 'cash' && rawCurrency !== 'omr') {
+    throw new GameError('bad_currency', "Currency must be 'cash' or 'omr'.");
+  }
+  const useCash = rawCurrency === 'cash';
   if (!h.owned.skills.size) throw new GameError('none', 'Nothing to unlearn.');
   const respecCool = coolLeft(new Date(ch.respec_at).getTime() + M8.RESPEC_CD_MS);
   if (respecCool)

@@ -53,6 +53,12 @@ export const canFieldCommand = (h: ActionContext) => canCommand(h) || h.owned.ga
 // ═══════════════════ WARS (§5.5) ═══════════════════
 export const warActive = (g: DomainValue) => g && g.war_with && new Date(g.war_until) > new Date();
 
+export async function gangsAtWar(q: Queryable, gangA: DomainValue, gangB: DomainValue): Promise<boolean> {
+  if (!gangA || !gangB || String(gangA) === String(gangB)) return false;
+  const g = (await q.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [gangA])).rows[0];
+  return Boolean(warActive(g) && String(g.war_with) === String(gangB));
+}
+
 export const warPairId = (a: DomainValue, b: DomainValue) => [String(a || ''), String(b || '')].sort().join(':');
 
 // Wave 7 — Infrastructure War Operations: racket raids (+2), front arson (+2),

@@ -172,8 +172,9 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       if (row.state === 'completed') return previewView(row, true);
       const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
       const expectedBodyHash = hash('POST\n' + safeDecodePathname(target.url) + '\n' + JSON.stringify(target.body ?? null));
+      const dispatchKey = 'gw-dispatch:' + hash(`${row.id}:${row.nonce}:${row.connection_id}`);
       if (resolveReceipt) {
-        const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: 'gateway-' + row.id, bodyHash: expectedBodyHash });
+        const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: dispatchKey, bodyHash: expectedBodyHash });
         if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {
           await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1
             WHERE id=$2 AND state<>'completed'`, [canonical({ status: receipt.statusCode, ok: true, deepLink: '/' }), row.id]);
@@ -210,7 +211,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
         }
       }
       const response = await dispatch({ ...target, accountId, authorization: playerAuthorization,
-        idempotencyKey: 'gateway-' + row.id });
+        idempotencyKey: dispatchKey });
       const result = { status: response.statusCode,
         ok: response.statusCode >= 200 && response.statusCode < 300,
         ...(response.error ? { error: response.error } : {}), deepLink: '/' };
@@ -262,9 +263,12 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       confirmationState: row.confirmation_state || null, result: row.result_code, state: row.state })) };
   }
   async function preparations(accountId: DomainValue) {
-    const rows = (await pool.query(`SELECT * FROM agent_gateway_preparations
-      WHERE account_id=$1 AND state IN ('pending','executing') AND expires_at > $2
-      ORDER BY created_at DESC LIMIT 25`, [accountId, new Date(now()).toISOString()])).rows;
+    const nowIso = new Date(now()).toISOString();
+    const rows = (await pool.query(`SELECT p.* FROM agent_gateway_preparations p
+      JOIN agent_gateway_connections c ON c.id=p.connection_id
+      WHERE p.account_id=$1 AND p.state IN ('pending','executing') AND p.expires_at > $2
+        AND c.revoked_at IS NULL AND c.expires_at > $2
+      ORDER BY p.created_at DESC LIMIT 25`, [accountId, nowIso])).rows;
     return { preparations: rows.map((row: DomainValue) => previewView(row, false)) };
   }
   async function observe(principal: DomainValue, capability: DomainValue, run: DomainValue) {

@@ -27,8 +27,8 @@ import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
 import { agentTurn } from './agentturn.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
-import { residentBetMainEvent, spawnResident } from './population.ts';
-import { BOXING, CASINO, DISTRICTS, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carVal, dayOf, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
+import { residentBetMainEvent, seededToday, spawnResident } from './population.ts';
+import { BOXING, CASINO, DISTRICTS, EXCHANGE, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carCollateralValue, carVal, dayOf, goodPriceOf, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -259,7 +259,10 @@ async function seedUnderworldContractIfEmpty(pool: DbPool) {
   try {
     await client.query('BEGIN');
     const liveCount = Number((await client.query(
-      'SELECT COUNT(*) n FROM bounties WHERE expires_at IS NULL OR expires_at > now()',
+      `SELECT COUNT(*) n
+         FROM bounties b
+         JOIN characters t ON t.id = b.target_character AND t.alive
+        WHERE b.expires_at IS NULL OR b.expires_at > now()`,
     )).rows[0]?.n || 0);
     if (liveCount > 0) { await client.query('COMMIT'); return false; }
     const mark = (await client.query(
@@ -360,19 +363,157 @@ async function ensureOneHouseAgent(pool: DbPool, spec: DomainValue) {
   }
 }
 
+function parseRingCards(raw: DomainValue): Array<[number, number]> {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((c: DomainValue) => Array.isArray(c) && c.length >= 2)
+      .map((c: DomainValue) => [Number(c[0]), Number(c[1])] as [number, number]);
+  } catch {
+    return [];
+  }
+}
+
+function evalBest5Cards(cards: Array<{ rank: number; suit: number }>) {
+  if (cards.length < 5) return null;
+  if (cards.length === 5) return Casino.evalFive(cards);
+  if (cards.length === 6) {
+    let best: DomainValue = null;
+    for (let skip = 0; skip < 6; skip++) {
+      const five = cards.filter((_, idx) => idx !== skip);
+      const score = Casino.evalFive(five);
+      if (!best || Casino.cmpHand(score, best) > 0) best = score;
+    }
+    return best;
+  }
+  return Casino.best7(cards.slice(0, 7));
+}
+
+function housePokerHandStrength(holeRaw: DomainValue, boardRaw: DomainValue): number {
+  const hole = parseRingCards(holeRaw);
+  if (hole.length < 2) return 0.35;
+  const board = parseRingCards(boardRaw);
+  const [[r1, s1], [r2, s2]] = hole;
+  const hi = Math.max(r1, r2);
+  const lo = Math.min(r1, r2);
+  const paired = r1 === r2;
+  const suited = s1 === s2;
+  if (board.length < 3) {
+    if (paired) return hi >= 10 ? 0.80 + (hi - 10) * 0.04 : 0.56 + (hi - 2) * 0.025;
+    if (hi === 14 && lo >= 12) return 0.78 + (suited ? 0.04 : 0);
+    if ((hi === 14 && lo >= 10) || (hi === 13 && lo >= 11)) return 0.66 + (suited ? 0.04 : 0);
+    if (hi >= 12 && lo >= 9) return 0.56 + (suited ? 0.05 : 0);
+    if (suited && hi - lo <= 2 && hi >= 7) return 0.50;
+    return Math.min(0.45, 0.16 + (hi / 14) * 0.20 + (suited ? 0.05 : 0));
+  }
+  const asCardObjs = (arr: Array<[number, number]>) => arr.map(([rank, suit]) => ({ rank, suit }));
+  const score = evalBest5Cards([...asCardObjs(hole), ...asCardObjs(board)]);
+  const cat = Number(score?.[0] || 0);
+  if (cat >= 6) return 0.97;
+  if (cat === 5) return 0.90;
+  if (cat === 4) return 0.85;
+  if (cat === 3) return 0.80;
+  if (cat === 2) return 0.72;
+  const boardMax = Math.max(...board.map(([r]) => r));
+  if (cat === 1) {
+    const pairRank = Number(score?.[1] || 0);
+    const holeHitsPair = r1 === pairRank || r2 === pairRank;
+    if (paired && hi > boardMax) return 0.72;
+    if (holeHitsPair && pairRank >= boardMax) return 0.63;
+    if (holeHitsPair) return 0.48;
+    return 0.30;
+  }
+  const suitCounts = [0, 0, 0, 0];
+  for (const [, s] of [...hole, ...board]) if (s >= 0 && s < 4) suitCounts[s]++;
+  const hasFlushDraw = board.length < 5 && suitCounts.some((c) => c >= 4);
+  return hasFlushDraw ? 0.44 : Math.min(0.36, 0.18 + (hi / 14) * 0.12);
+}
+
+async function actOnHouseRingSeat(pool: DbPool, accountId: DomainValue, chRow: DomainValue, ringSeat: DomainValue) {
+  if (jailed(chRow) || hospitalized(chRow) || safeHoused(chRow) || witproActive(chRow)) return false;
+  if (chRow.loc !== CASINO.DISTRICT) return false;
+  const toCall = Math.max(0, Number(ringSeat.current_bet) - Number(ringSeat.bet_street));
+  const bb = Math.max(1, Number(ringSeat.bb || 100));
+  const stack = Math.max(0, Number(ringSeat.stack || 0));
+  const pot = Math.max(bb, Number(ringSeat.pot || 0));
+  const curBet = Number(ringSeat.current_bet || 0);
+  const myBet = Number(ringSeat.bet_street || 0);
+  const strength = housePokerHandStrength(ringSeat.hole, ringSeat.board);
+  const effStrength = strength + (Math.random() - 0.5) * 0.12;
+
+  let body: DomainValue;
+  let fallbackBody: DomainValue | null = null;
+  if (toCall === 0) {
+    if (strength >= 0.72 && stack >= bb * 2 && Math.random() < 0.65) {
+      const betTarget = Math.min(myBet + stack, Math.max(bb * 2, Math.floor(pot * 0.5)));
+      body = { action: 'bet', amount: betTarget };
+      fallbackBody = { action: 'check' };
+    } else {
+      body = { action: 'check' };
+    }
+  } else {
+    const potOdds = toCall / Math.max(1, pot + toCall);
+    if (strength >= 0.80 && stack > toCall + bb * 2 && Math.random() < 0.45) {
+      const raiseTarget = Math.min(myBet + stack, curBet + Math.max(bb * 2, Math.floor(pot * 0.6)));
+      body = { action: 'raise', amount: raiseTarget };
+      fallbackBody = { action: 'call' };
+    } else if (effStrength >= Math.max(potOdds, 0.35) || (toCall <= bb * 2 && effStrength >= 0.25)) {
+      body = { action: 'call' };
+    } else {
+      body = { action: 'fold' };
+    }
+  }
+
+  let acted = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+    Ring.actAt(ch, ringSeat.table_id, body, client, h)).catch(() => null);
+  if (!acted?.ok && fallbackBody) {
+    acted = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Ring.actAt(ch, ringSeat.table_id, fallbackBody, client, h)).catch(() => null);
+  }
+  return Boolean(acted?.ok);
+}
+
+export async function runHouseAgentRingTurns(pool: DbPool) {
+  const subjects = HOUSE_ROSTER.map((r) => r.subject);
+  const seated = (await pool.query(
+    `SELECT c.id, c.account_id, c.loc, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until,
+            s.table_id, s.seat, s.stack, s.in_hand, s.bet_street, s.hole,
+            t.street, t.acting_seat, t.current_bet, t.bb, t.board, t.pot
+       FROM poker_ring_seats s
+       JOIN poker_tables t ON t.id = s.table_id
+       JOIN characters c ON c.id = s.character_id AND c.alive
+       JOIN accounts a ON a.id = c.account_id
+      WHERE a.auth_provider = 'agent'
+        AND a.auth_subject = ANY($1)
+        AND t.street IS NOT NULL
+        AND s.in_hand
+        AND t.acting_seat = s.seat`,
+    [subjects],
+  )).rows;
+  let acted = 0;
+  for (const row of seated) {
+    if (await actOnHouseRingSeat(pool, row.account_id, row, row)) acted++;
+  }
+  return acted;
+}
+
 async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]) {
   let filled = 0;
   for (const accountId of accountIds) {
     const chRow = (await pool.query(
-      'SELECT c.id, c.cash, c.respect, c.loc, a.agent_policy FROM characters c JOIN account_persistent a ON a.account_id=c.account_id WHERE c.account_id=$1 AND c.alive',
+      `SELECT c.id, c.cash, c.respect, c.loc, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, a.agent_policy
+         FROM characters c
+         JOIN account_persistent a ON a.account_id=c.account_id
+        WHERE c.account_id=$1 AND c.alive`,
       [accountId],
     )).rows[0];
     if (!chRow) continue;
     const cash = Number(chRow.cash || 0);
-    // 0. Ring Poker action — if seated at a live hand and holding the action, check/call/fold promptly
+    // 0. Ring Poker action — if seated at a live hand and holding the action, play based on hand strength & pot odds
     const ringSeat = (await pool.query(
-      `SELECT s.table_id, s.seat, s.stack, s.in_hand, s.bet_street,
-              t.street, t.acting_seat, t.current_bet, t.bb
+      `SELECT s.table_id, s.seat, s.stack, s.in_hand, s.bet_street, s.hole,
+              t.street, t.acting_seat, t.current_bet, t.bb, t.board, t.pot
          FROM poker_ring_seats s
          JOIN poker_tables t ON t.id = s.table_id
         WHERE s.character_id = $1
@@ -381,26 +522,39 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
     )).rows[0];
     if (ringSeat) {
       if (ringSeat.street && ringSeat.in_hand && Number(ringSeat.acting_seat) === Number(ringSeat.seat)) {
-        const toCall = Math.max(0, Number(ringSeat.current_bet) - Number(ringSeat.bet_street));
-        const bb = Math.max(1, Number(ringSeat.bb || 100));
-        const pokerAction = toCall === 0
-          ? 'check'
-          : (toCall <= bb * 4 && Number(ringSeat.stack) >= toCall ? 'call' : 'fold');
-        const acted = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-          Ring.actAt(ch, ringSeat.table_id, { action: pokerAction }, client, h)).catch(() => null);
-        if (acted?.ok) { filled++; continue; }
+        if (await actOnHouseRingSeat(pool, accountId, chRow, ringSeat)) { filled++; continue; }
       } else if (!ringSeat.street && Number(ringSeat.stack) < Number(ringSeat.bb || 100) * 5) {
         await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
           Ring.leaveTable(ch, ringSeat.table_id, client, h)).catch(() => null);
       }
     }
+    // 0b. Overdue loan enforcement — collect defaulted loans held by this house agent
+    if (!jailed(chRow) && !hospitalized(chRow) && !safeHoused(chRow) && !witproActive(chRow)) {
+      const overdueRows = (await pool.query(
+        `SELECT l.id, l.borrower_character
+           FROM loans l
+           JOIN characters b ON b.id = l.borrower_character AND b.alive
+          WHERE l.lender_character = $1 AND l.status = 'active' AND l.due_at <= now()
+          ORDER BY l.due_at ASC LIMIT 5`,
+        [chRow.id],
+      )).rows;
+      let collectedAny = false;
+      for (const overdue of overdueRows) {
+        const collected = await G.withTwoCharacters(pool, accountId, overdue.borrower_character, (ch: CharacterRecord, borrower: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Loans.collectLoan(ch, borrower, overdue.id, client, h), { meet: false }).catch(() => null);
+        if (collected?.ok) { filled++; collectedAny = true; break; }
+      }
+      if (collectedAny) continue;
+    }
     if (chRow.agent_policy === 'syndicate_banker' && cash >= 15000) {
       const paper = (await pool.query(
         `SELECT l.id, l.lender_character, l.principal, l.rate, l.for_sale, l.collateral_car, l.collateral_omr,
-                b.cash AS borrower_cash, b.bank AS borrower_bank
+                c.model_id, c.trim_id, c.dmg,
+                b.cash AS borrower_cash, b.bank AS borrower_bank, b.bank_intransit AS borrower_intransit
            FROM loans l
            JOIN characters s ON s.id = l.lender_character AND s.alive
            JOIN characters b ON b.id = l.borrower_character AND b.alive AND NOT b.welsher AND COALESCE(b.welsher_debt, 0) = 0
+           LEFT JOIN cars c ON c.id = l.collateral_car
           WHERE l.status = 'active' AND l.for_sale IS NOT NULL
             AND l.due_at > now() + interval '1 hour'
             AND l.lender_character <> $1 AND l.borrower_character <> $1
@@ -408,9 +562,18 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
         [chRow.id],
       )).rows.find((p: DomainValue) => {
         const owed = loanOwed(p.principal, p.rate);
-        const secured = Boolean(p.collateral_car) || Number(p.collateral_omr || 0) > 0;
-        const solvent = Number(p.borrower_cash || 0) + Number(p.borrower_bank || 0) >= owed;
-        return (secured || solvent) && Number(p.for_sale) <= Math.floor(owed * 0.90) && cash - Number(p.for_sale) >= 8000;
+        const price = Math.floor(Number(p.for_sale || 0));
+        const carCollat = p.collateral_car && p.model_id ? carCollateralValue(p.model_id, p.trim_id, p.dmg) : 0;
+        const omrCollat = Math.max(0, Math.floor(Number(p.collateral_omr || 0))) * EXCHANGE.RATE;
+        const collateralVal = carCollat + omrCollat;
+        const seizable = Math.floor(Number(p.borrower_cash || 0))
+          + Math.min(Math.floor(Number(p.borrower_intransit || 0)), Math.floor(Number(p.borrower_bank || 0)));
+        const wellBacked = collateralVal >= Math.ceil(price * 1.2) || seizable >= owed;
+        return wellBacked
+          && price > 0
+          && price <= Number(p.principal)
+          && price <= Math.floor(owed * 0.90)
+          && cash - price >= 8000;
       });
       if (paper) {
         const bought = await G.withTwoCharacters(pool, accountId, paper.lender_character, (ch: CharacterRecord, seller: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -433,8 +596,24 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
       });
       if (carLot) {
         const nextBid = carLot.bid != null ? Math.ceil(Number(carLot.bid) * 1.05) : Number(carLot.price);
-        const bidRes = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-          Market.bidListing(ch, carLot.id, nextBid, client, h)).catch(() => null);
+        const prelocked = new Set<string>();
+        const bidRes = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+          const row = (await client.query('SELECT seller_character, bidder FROM market_listings WHERE id=$1 FOR UPDATE', [carLot.id])).rows[0];
+          if (!row) return null;
+          if (row.seller_character && !prelocked.has(String(row.seller_character))) return null;
+          if (row.bidder && !prelocked.has(String(row.bidder))) return null;
+          return Market.bidListing(ch, carLot.id, nextBid, client, h, prelocked);
+        }, {
+          beforeCharacterLock: async (client: PoolClientLike) => {
+            prelocked.clear();
+            const row = (await client.query('SELECT seller_character, bidder FROM market_listings WHERE id=$1', [carLot.id])).rows[0];
+            const ids = [...new Set([chRow.id, row?.seller_character, row?.bidder].filter(Boolean).map(String))].sort();
+            for (const cid of ids) {
+              await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+              prelocked.add(cid);
+            }
+          },
+        }).catch(() => null);
         if (bidRes?.ok) { filled++; continue; }
       }
     }
@@ -471,14 +650,25 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
         if (taken?.ok) { filled++; continue; }
       }
     }
-    // 5. Collateralized borrower loan requests — Syndicate Banker funds secured requests
+    // 5. Collateralized borrower loan requests — Syndicate Banker funds adequately secured requests
     if (chRow.agent_policy === 'syndicate_banker' && cash >= 20000) {
-      const reqRow = (await pool.query(
-        `SELECT id, borrower_id, principal FROM collateral_loan_requests
-          WHERE status = 'open' AND expires_at > now() AND borrower_id <> $1 AND principal <= $2
-          ORDER BY created_at ASC LIMIT 1`,
-        [chRow.id, Math.max(5000, cash - 10000)],
-      )).rows[0];
+      const maxFundPrincipal = Math.min(100000, Math.max(0, cash - 15000));
+      const reqRow = maxFundPrincipal >= 5000 ? (await pool.query(
+        `SELECT r.id, r.borrower_id, r.principal, r.max_vig_bps, r.collateral_car_id, r.collateral_omr,
+                c.model_id, c.trim_id, c.dmg
+           FROM collateral_loan_requests r
+           JOIN characters b ON b.id = r.borrower_id AND b.alive AND NOT b.welsher AND COALESCE(b.welsher_debt, 0) = 0
+           LEFT JOIN cars c ON c.id = r.collateral_car_id
+          WHERE r.status = 'open' AND r.expires_at > now() AND r.borrower_id <> $1 AND r.principal <= $2
+          ORDER BY r.created_at ASC LIMIT 10`,
+        [chRow.id, maxFundPrincipal],
+      )).rows.find((r: DomainValue) => {
+        const principal = Math.floor(Number(r.principal || 0));
+        if (principal < 5000 || Number(r.max_vig_bps || 0) < 500) return false;
+        const carCollat = r.collateral_car_id && r.model_id ? carCollateralValue(r.model_id, r.trim_id, r.dmg) : 0;
+        const omrCollat = Math.max(0, Math.floor(Number(r.collateral_omr || 0))) * EXCHANGE.RATE;
+        return carCollat + omrCollat >= Math.ceil(principal * 1.2);
+      }) : null;
       if (reqRow) {
         const funded = await G.withTwoCharacters(pool, accountId, reqRow.borrower_id, (lender: CharacterRecord, borrower: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
           Loans.fundLoanRequest(lender, borrower, reqRow.id, client, h), { meet: false }).catch(() => null);
@@ -529,30 +719,28 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
   let seededCount = 0;
   const nowDate = new Date();
 
-  // 1. Open B2B stock_any supply order if none open
+  // 1. Open B2B supply order if none open (only from a house agent that owns a real front)
   const openB2b = Number((await pool.query(
     "SELECT COUNT(*) n FROM business_b2b_orders WHERE status = 'open'",
   )).rows[0]?.n || 0);
   if (openB2b === 0) {
-    const sortedAccounts = [...accountIds];
-    const withFront = (await pool.query(
+    const withFront = new Set((await pool.query(
       `SELECT DISTINCT c.account_id
          FROM businesses b
          JOIN characters c ON c.id = b.character_id AND c.alive`,
-    )).rows.map((r: DomainValue) => String(r.account_id));
-    sortedAccounts.sort((a: DomainValue, b: DomainValue) =>
-      (withFront.includes(String(b)) ? 1 : 0) - (withFront.includes(String(a)) ? 1 : 0));
-    for (const accountId of sortedAccounts) {
+    )).rows.map((r: DomainValue) => String(r.account_id)));
+    const frontAccounts = accountIds.filter((a: DomainValue) => withFront.has(String(a)));
+    for (const accountId of frontAccounts) {
       const posted = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if ((h.owned?.businesses || []).length === 0) return false;
         if (Number(ch.cash) < 25000 || jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
         const stillZero = Number((await client.query(
           "SELECT COUNT(*) n FROM business_b2b_orders WHERE status = 'open'",
         )).rows[0]?.n || 0) === 0;
         if (!stillZero) return false;
-        const hForB2b: ActionContext = (h.owned?.businesses || []).length > 0
-          ? h
-          : { ...h, owned: { ...h.owned, businesses: [{ id: 'house-depot' }] } };
-        await Business.postB2bOrder(ch, { itemKind: 'stock_any', qty: 5, price: 4500, district: ch.loc }, client, hForB2b);
+        const qty = 5;
+        const price = Math.max(1000, Math.min(4500, Math.floor(qty * goodPriceOf('gin', ch.loc) * 1.15)));
+        await Business.postB2bOrder(ch, { itemKind: 'gin', qty, price, district: ch.loc }, client, h);
         return true;
       }).catch(() => false);
       if (posted) {
@@ -667,30 +855,40 @@ export async function runMarqueePromoter(
 
   const nowDate = new Date();
   const minCashFloor = Math.max(RACES.GP.BUYIN, CASINO.TOURNEY.BUYIN, STABLE.STAKES.BUYIN, BOXING.BET_MIN) * 3;
+  // Count all living solvent NPCs regardless of hospital/jail/safehouse timers so players cannot
+  // trigger fresh boss spawns by hospitalizing or jailing existing solvent residents.
   const solventNpcs = Number((await pool.query(
-    `SELECT COUNT(*) n FROM characters
-      WHERE alive AND is_npc AND cash >= $1
-        AND (jail_until IS NULL OR jail_until < $2)
-        AND (hosp_until IS NULL OR hosp_until < $2)
-        AND (safe_until IS NULL OR safe_until < $2)`,
-    [minCashFloor, nowDate],
+    'SELECT COUNT(*) n FROM characters WHERE alive AND is_npc AND cash >= $1',
+    [minCashFloor],
   )).rows[0]?.n || 0);
   if (solventNpcs < 3) {
     const totalLivingNpcs = Number((await pool.query(
       'SELECT COUNT(*) n FROM characters WHERE alive AND is_npc',
     )).rows[0]?.n || 0);
     const headroom = Math.max(0, Number(POPULATION.TARGET || 48) - totalLivingNpcs);
+    const today = dayOf();
+    const popState = (await pool.query('SELECT day, retired FROM population_state WHERE id=1')).rows[0];
+    const usedTurnover = Number(popState?.day) === today ? Number(popState?.retired || 0) : 0;
+    const turnoverRoom = Math.max(0, Number(POPULATION.TURNOVER?.PER_DAY || 24) - usedTurnover);
     const bossBand = POPULATION.BANDS.find((b: DomainValue) => b.id === 'boss')
       || POPULATION.BANDS.find((b: DomainValue) => b.id === 'capo');
-    const need = Math.min(3 - solventNpcs, headroom);
+    const MARQUEE_DAILY_SEED_CAP = 400_000;
+    const need = Math.min(3 - solventNpcs, headroom, turnoverRoom);
     for (let i = 0; i < need; i++) {
+      if (await seededToday(pool) >= MARQUEE_DAILY_SEED_CAP) break;
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        await spawnResident(client, {
+        const born = await spawnResident(client, {
           ...(bossBand ? { band: bossBand } : {}),
           marks: { car: true, fighter: true, racer: true },
         });
+        if (born) {
+          await client.query(
+            'UPDATE population_state SET day=$1, retired = CASE WHEN day=$1 THEN retired + 1 ELSE 1 END WHERE id=1',
+            [today],
+          );
+        }
         await client.query('COMMIT');
       } catch {
         await client.query('ROLLBACK').catch(() => {});
@@ -885,7 +1083,15 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
     out.acted += floorSeeded;
     out.actions.board_liquidity = (out.actions.board_liquidity || 0) + floorSeeded;
   }
-  const order = [...accountIds].sort(() => Math.random() - 0.5).slice(0, maxTurns);
+  const seatedAccounts = new Set(
+    (await pool.query(
+      'SELECT DISTINCT c.account_id FROM poker_ring_seats s JOIN characters c ON c.id = s.character_id WHERE c.alive',
+    )).rows.map((r: DomainValue) => String(r.account_id)),
+  );
+  const order = accountIds
+    .filter((aid: DomainValue) => !seatedAccounts.has(String(aid)))
+    .sort(() => Math.random() - 0.5)
+    .slice(0, maxTurns);
   for (const accountId of order) {
     try {
       const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, _client: DomainValue, h: ActionContext) => ({
@@ -938,7 +1144,7 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
           && !requiresCounterpartyLock(a),
         );
         if (!action) return null;
-        const res = await executeHouseAction(action, ch, client, h, fresh.policy);
+        const res: DomainValue = await executeHouseAction(action, ch, client, h, fresh.policy);
         if (!res) return null;
         const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
           (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
@@ -950,14 +1156,21 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
           remaining: fresh.exploration.progress.remaining,
           blockerCodes,
         });
+        const autoExecuteHeistId = (action.kind === 'heist_commit' || (action.kind === 'heist_join' && res?.autoGoPending))
+          ? (res?.id || String(action.path || '').slice('/v1/heists/'.length).replace(/\/(commit|join)$/, ''))
+          : null;
         return {
           kind: action.kind,
+          autoExecuteHeistId,
           wantWarrant: h.acct?.agent_policy === 'capo_recruiter' && levelOf(Number(ch.respect)) >= 5 ? ch.name : null,
         };
       }, locks);
       if (ran?.kind) {
         out.acted += 1;
         out.actions[ran.kind] = (out.actions[ran.kind] || 0) + 1;
+        if (ran.autoExecuteHeistId) {
+          await Heists.maybeAutoExecuteHeist(pool, ran.autoExecuteHeistId).catch(() => null);
+        }
         if (ran.wantWarrant) {
           const openWarrants = Number((await pool.query(
             "SELECT COUNT(*) n FROM syndicate_warrants WHERE creator_account=$1 AND created_at > now() - interval '24 hours'",

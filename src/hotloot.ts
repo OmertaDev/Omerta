@@ -227,6 +227,106 @@ export async function grantHotLootItem(
   return trimmed.length ? { ...serialized, trimmed, trimmedPity } : serialized;
 }
 
+export async function addHotLootPity(
+  client: PoolClientLike,
+  characterId: DomainValue,
+  delta: number,
+  owned?: DomainValue,
+) {
+  const inc = Math.max(0, Math.floor(Number(delta || 0)));
+  if (inc <= 0) {
+    const cur = (await client.query('SELECT hot_loot_pity FROM character_tactical_state WHERE actor_id=$1', [String(characterId)])).rows[0];
+    const pity = Math.max(0, Number(cur?.hot_loot_pity || 0));
+    return { pity, pityMax: HOT_LOOT_CONFIG.PITY_MAX };
+  }
+  const tacRes = await client.query(
+    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+     VALUES ($1, LEAST($3::int, $2::int))
+     ON CONFLICT (actor_id) DO UPDATE
+       SET hot_loot_pity = LEAST($3::int, COALESCE(character_tactical_state.hot_loot_pity, 0) + $2::int)
+     RETURNING hot_loot_pity`,
+    [String(characterId), inc, HOT_LOOT_CONFIG.PITY_MAX],
+  );
+  const pity = Math.max(0, Number(tacRes.rows[0]?.hot_loot_pity || 0));
+  if (owned?.tactical) owned.tactical.hotLootPity = pity;
+  return { pity, pityMax: HOT_LOOT_CONFIG.PITY_MAX };
+}
+
+export async function rollActivityHotLoot(
+  client: PoolClientLike,
+  h: DomainValue,
+  ch: CharacterRecord,
+  {
+    source = 'activity',
+    dropChance = 0.25,
+    pityDelta = 1,
+    isHuman = true,
+    minTier = null,
+    nowMs = Date.now(),
+  }: DomainValue = {},
+) {
+  const tacRes = await client.query(
+    'SELECT hot_loot_pity FROM character_tactical_state WHERE actor_id=$1',
+    [String(ch.id)],
+  );
+  const prevPity = Math.max(0, Number(tacRes.rows[0]?.hot_loot_pity || 0));
+  const step = Math.max(1, Math.floor(Number(pityDelta || 1)));
+  const pityReady = prevPity + step >= HOT_LOOT_CONFIG.PITY_MAX;
+  const overrideP = process.env.HOT_LOOT_ACTIVITY_DROP_P != null ? Number(process.env.HOT_LOOT_ACTIVITY_DROP_P) : null;
+  const dropP = overrideP != null
+    ? Math.max(0, Math.min(1, overrideP))
+    : Math.max(0, Math.min(0.95, Number(dropChance || 0)));
+  const roll = Math.random();
+  const dropped = pityReady || (dropP > 0 && roll < dropP);
+  if (!dropped) {
+    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + step);
+    await client.query(
+      `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+       VALUES ($1, $2)
+       ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
+      [String(ch.id), nextPity],
+    );
+    if (h?.owned?.tactical) h.owned.tactical.hotLootPity = nextPity;
+    return { drop: null, pity: nextPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: false };
+  }
+  const lvl = levelOf(Number(ch.respect || 0));
+  const effMinTier = minTier || (pityReady ? (lvl >= 10 ? 'rare' : 'uncommon') : null);
+  const tierRoll = process.env.HOT_LOOT_TIER_ROLL != null ? Number(process.env.HOT_LOOT_TIER_ROLL) : Math.random();
+  const tierId = rollHotLootTier(lvl, tierRoll, { isHuman, minTier: effMinTier });
+  const hotDrop = hotDropDistrictOf(nowMs);
+  const inHotDropDistrict = ch.loc === hotDrop.districtId;
+  const itemDef = pickHotLootItem(tierId, Math.random(), {
+    level: lvl,
+    favoredArchetype: inHotDropDistrict ? hotDrop.archetype : null,
+    districtId: ch.loc,
+  });
+  const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? `${source}_pity` : source, nowMs });
+
+  let resetPity = 0;
+  try {
+    const headStart = (await client.query(
+      'SELECT 1 FROM account_codex_milestones WHERE account_id=$1 AND count_req=10 LIMIT 1',
+      [ch.account_id],
+    )).rows[0];
+    if (headStart) resetPity = 1;
+  } catch { /* pre-schema fallback */ }
+  await client.query(
+    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+     VALUES ($1, $2)
+     ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
+    [String(ch.id), resetPity],
+  );
+  if (h?.owned?.tactical) h.owned.tactical.hotLootPity = resetPity;
+  if (h?.rngLog) await h.rngLog(client, ch.id, `${source}:hot_loot`, roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
+  if (h?.track) await h.track(client, ch.account_id, 'hot_loot_drop', { source, tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady });
+  if (drop.tier === 'immortal') {
+    await logCollect(client, ch.account_id, 'immortals', drop.itemId);
+    await notify(client, ch.id, 'hot_loot_immortal', { itemId: drop.itemId, name: drop.name, tier: drop.tier });
+    postCityWire({ type: 'immortal_loot', who: ch.name, item: drop.name });
+  }
+  return { drop, pity: resetPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady };
+}
+
 export async function rollLoudHotLoot(
   client: PoolClientLike,
   h: ActionContext,
@@ -237,6 +337,8 @@ export async function rollLoudHotLoot(
     crimeStreak = 0,
     isHuman = true,
     won = false,
+    dropBonus = 0,
+    extraPity = 0,
     nowMs = Date.now(),
   }: DomainValue,
 ) {
@@ -245,9 +347,10 @@ export async function rollLoudHotLoot(
     [String(ch.id)],
   );
   const prevPity = Math.max(0, Number(tacRes.rows[0]?.hot_loot_pity || 0));
+  const pityStep = 1 + Math.max(0, Math.floor(Number(extraPity || 0)));
 
   if (!won) {
-    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + 1);
+    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + pityStep);
     await client.query(
       `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
        VALUES ($1, $2)
@@ -260,16 +363,17 @@ export async function rollLoudHotLoot(
 
   const hotDrop = hotDropDistrictOf(nowMs);
   const inHotDropDistrict = ch.loc === hotDrop.districtId;
-  const pityReady = prevPity + 1 >= HOT_LOOT_CONFIG.PITY_MAX;
+  const pityReady = prevPity + pityStep >= HOT_LOOT_CONFIG.PITY_MAX;
   const overrideP = process.env.HOT_LOOT_DROP_P != null ? Number(process.env.HOT_LOOT_DROP_P) : null;
+  const baseDropP = hotLootDropChanceOf({ heat, crimeStreak, isHuman, inHotDropDistrict });
   const dropP = overrideP != null
     ? Math.max(0, Math.min(1, overrideP))
-    : hotLootDropChanceOf({ heat, crimeStreak, isHuman, inHotDropDistrict });
+    : Math.min(0.85, baseDropP * (1 + Math.max(0, Number(dropBonus || 0))));
   const roll = Math.random();
   const dropped = pityReady || (dropP > 0 && roll < dropP);
 
   if (!dropped) {
-    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + 1);
+    const nextPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, prevPity + pityStep);
     await client.query(
       `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
        VALUES ($1, $2)
@@ -369,7 +473,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   );
   const gangId = h.owned?.gang?.id || h.owned?.gangId || null;
   const crewId = h.owned?.crewId || null;
-  let crewMates: { id: string; name: string; level: number }[] = [];
+  const mateMap = new Map<string, { id: string; name: string; level: number; respect: number; relation: 'family' | 'crew' | 'both' }>();
   if (gangId) {
     const mRes = await client.query(
       `SELECT c.id, c.name, c.respect FROM gang_members gm
@@ -378,8 +482,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
         ORDER BY c.respect DESC LIMIT 25`,
       [gangId, ch.id],
     );
-    crewMates = mRes.rows.map((r: DomainValue) => ({ id: r.id, name: r.name, level: levelOf(Number(r.respect || 0)) }));
-  } else if (crewId) {
+    for (const r of mRes.rows) {
+      mateMap.set(String(r.id), { id: r.id, name: r.name, level: levelOf(Number(r.respect || 0)), respect: Number(r.respect || 0), relation: 'family' });
+    }
+  }
+  if (crewId) {
     const mRes = await client.query(
       `SELECT c.id, c.name, c.respect FROM crew_members cm
          JOIN characters c ON c.account_id = cm.account_id AND c.alive
@@ -387,8 +494,17 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
         ORDER BY c.respect DESC LIMIT 25`,
       [crewId, ch.id],
     );
-    crewMates = mRes.rows.map((r: DomainValue) => ({ id: r.id, name: r.name, level: levelOf(Number(r.respect || 0)) }));
+    for (const r of mRes.rows) {
+      const key = String(r.id);
+      const prev = mateMap.get(key);
+      if (prev) prev.relation = 'both';
+      else mateMap.set(key, { id: r.id, name: r.name, level: levelOf(Number(r.respect || 0)), respect: Number(r.respect || 0), relation: 'crew' });
+    }
   }
+  const crewMates = [...mateMap.values()]
+    .sort((a, b) => b.respect - a.respect)
+    .slice(0, 40)
+    .map(({ id, name, level, relation }) => ({ id, name, level, relation }));
   const giftsUsedToday = Number(giftRes.rows[0]?.n || 0);
   const giftsLeftToday = Math.max(0, HOT_LOOT_CONFIG.GIFT_MAX_DAY - giftsUsedToday);
   const claimedCodexSet = new Set(codexMsRes.rows.map((r: DomainValue) => Number(r.count_req)));
@@ -647,8 +763,8 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
     const until = new Date(nowMs + Number(def.durationMs));
     const fxJson = JSON.stringify(fx);
     if (def.crew) {
-      // Apply to self + all living family/crew members
-      const gangId = h.owned?.gang?.id || null;
+      // Apply to self + union of all living family AND crew members
+      const gangId = h.owned?.gang?.id || h.owned?.gangId || null;
       const crewId = h.owned?.crewId || null;
       const targetIds = new Set<string>([String(ch.id)]);
       if (gangId) {
@@ -659,7 +775,8 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
           [gangId],
         )).rows;
         for (const m of members) targetIds.add(String(m.character_id));
-      } else if (crewId) {
+      }
+      if (crewId) {
         const members = (await client.query(
           `SELECT c.id FROM crew_members cm
              JOIN characters c ON c.account_id = cm.account_id AND c.alive

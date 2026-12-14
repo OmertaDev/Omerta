@@ -117,7 +117,7 @@ try {
   )).rows[0];
   assert(conti, 'Calculator Conti exists');
   await pool.query(
-    "UPDATE characters SET loc=$2, respect=$3, cash=cash+60000 WHERE id=$1",
+    "UPDATE characters SET loc=$2, respect=$3, cash=cash+60000, jail_until=NULL, hosp_until=NULL, safe_until=NULL, witpro_until=NULL WHERE id=$1",
     [conti.id, CASINO.DISTRICT, PACING.LEVEL_DIVISOR * 12 * 12],
   );
   await pool.query(

@@ -269,36 +269,9 @@
       mobilePocket.pocket.remove(); mobilePocket = null;
       document.body.classList.remove('ux-has-action-pocket');
     }
-    function reachAction(panel) {
-      // Enhancement passes can run repeatedly while other boards settle. Keep the live
-      // controls and their containing region stable until the renderer actually replaces them.
-      if (mobilePocket?.pocket.isConnected && mobilePocket.pocket.parentElement === panel && panel === activePanel()
-        && window.matchMedia('(max-width: 760px)').matches
-        && mobilePocket.entries.every(entry => entry.node.parentElement === mobilePocket.context)
-        && mobilePocket.pocket.querySelector('.act.prime:not([disabled])')) return;
+    function reachAction() {
+      // Wave 33 (#23): Retired DOM-ripping #ux-action-pocket overlay so mobile cards keep inline controls cleanly.
       restorePocket();
-      if (!panel || !window.matchMedia('(max-width: 760px)').matches || panel !== activePanel()) return;
-      const primary = panel.querySelector('.verbrow .act.prime[data-do]:not([disabled]), .verbrow .act.prime[data-operation-label]:not([disabled])');
-      const row = primary?.closest('.verbrow'), described = primary?.getAttribute('aria-describedby');
-      const terms = described ? document.getElementById(described) : null;
-      if (!row || !terms || !panel.contains(terms)) return;
-      const sourceCard = primary.closest('.card');
-      const pocket = document.createElement('div'); pocket.id = 'ux-action-pocket'; pocket.className = 'ux-action-pocket';
-      pocket.setAttribute('role', 'region'); pocket.setAttribute('aria-label', 'Current job costs and actions');
-      const heading = document.createElement('div'); heading.className = 'ux-action-pocket-title';
-      heading.textContent = sourceCard?.querySelector('.t,b')?.textContent.trim() || primary.dataset.operationLabel || 'Current job';
-      pocket.append(heading);
-      const context = document.createElement('div'); context.className = 'card ux-action-context'; pocket.append(context);
-      const entries = [terms, row].map((node) => { const placeholder = document.createComment('original action position'); node.before(placeholder); context.append(node); return { node, placeholder }; });
-      let note = null;
-      if (sourceCard) {
-        note = document.createElement('div'); note.className = 'ux-pocketed-note';
-        note.textContent = '↑ Controls pinned in Current Job bar above';
-        sourceCard.append(note);
-      }
-      // Keep the first activity first in document and keyboard order while its controls float.
-      panel.prepend(pocket); mobilePocket = { pocket, context, entries, note };
-      document.body.classList.add('ux-has-action-pocket');
     }
     function resourceIcons() {
       document.querySelectorAll('#sheet [data-stathelp], #vitals [data-stathelp]').forEach((el) => {

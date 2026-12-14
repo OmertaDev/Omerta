@@ -28,6 +28,9 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, hotDropDistrictOf, hotLootSlotsOf } from './rules.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
+import { primeTimeActiveBuffs } from './primetime.ts';
+import { activeMonumentEraBonus } from './megaproject.ts';
+import { recordTurfMomentum } from './social/gangs.ts';
 import { accrue } from './accrual.ts';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
@@ -1014,6 +1017,21 @@ export async function cityMedianLevel(q: Queryable): Promise<number> {
   }
 }
 
+export function effectiveStat(
+  ch: DomainValue,
+  stat: DomainValue,
+  owned: DomainValue = {},
+  { pvpScale = 1 }: { pvpScale?: number } = {},
+): number {
+  const assets = owned?.assets || [];
+  const equippedGear = Array.isArray(owned?.equippedGear)
+    ? owned.equippedGear
+    : activeGearOf(owned?.gear || [], ch?.gear_loadout, 3);
+  const base = effStat(ch?.[stat], stat, assets, equippedGear);
+  const hl = Number(owned?.hotLootFx?.[stat] || 0);
+  return base + Math.round(hl * pvpScale);
+}
+
 // ── THE CREW BONUS applied (M4.REF_XP, founder-directed 2026-07-31) ──────────────────────────────
 export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainValue) {
   const bonus = Number(h?.owned?.refBonus) || 0;
@@ -1044,10 +1062,15 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
         const pct = HOT_LOOT_CONFIG.REFILL_TAPER_MID_PCT;
         ch.energy = Math.max(curE, Math.min(maxE, Math.max(curE + PACING.LEVEL_UP_REFILL_FLAT_ENERGY, Math.floor(maxE * pct))));
         ch.nerve = Math.max(curN, Math.min(maxN, Math.max(curN + Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * pct))));
-      } else {
+      } else if (after <= 35) {
+        const midPct = 0.35;
         const flatN = after >= 30
           ? Math.max(Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * 0.40))
-          : Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10);
+          : Math.max(Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * midPct));
+        ch.energy = Math.max(curE, Math.min(maxE, Math.max(curE + PACING.LEVEL_UP_REFILL_FLAT_ENERGY, Math.floor(maxE * midPct))));
+        ch.nerve = Math.max(curN, Math.min(maxN, Math.max(curN + flatN, Math.floor(maxN * midPct))));
+      } else {
+        const flatN = Math.max(Number(PACING.LEVEL_UP_REFILL_FLAT_NERVE || 10), Math.floor(maxN * 0.40));
         ch.energy = Math.max(curE, Math.min(maxE, curE + PACING.LEVEL_UP_REFILL_FLAT_ENERGY));
         ch.nerve = Math.max(curN, Math.min(maxN, curN + flatN));
       }
@@ -1524,6 +1547,9 @@ const COACH_RULES = [
   (s: DomainValue) => !s.ch.indicted_at && rapStageOf(s.ch.heat_exposure, null) === 'investigation' && ['The Bureau is building a case', 'Your exposure is rising toward an indictment. Open The Law to pay a bribe or retain a lawyer, or keep a low profile until the case cools. Costs rise sharply after a case is filed.', 'law'],
   (s: DomainValue) => s.missionReady && s.lvl >= 2 && ['A job came in from the family', 'A story mission is off cooldown. These missions pay the most respect in the game, so take the job to gain levels quickly.', 'start'],
   (s: DomainValue) => s.dailyReady && [`${s.dailyJob.name}: ready to collect`, 'This contract is ready to collect. Collect it on the Daily Work card before the day rolls over.', 'streets'],
+  (s: DomainValue) => s.unequippedHotGear && ['Equip your Hot Gear', 'You have an open Hot Slot and Hot Gear cooling in your stash. Equip it on Streets before the clock runs down.', 'streets'],
+  (s: DomainValue) => s.pityNearFull && ['Tip-Off Gauge is almost full', `You are at ${s.hotLootPity}/${HOT_LOOT_CONFIG.PITY_MAX} on your Tip-Off Gauge — your next Go Loud win guarantees a Hot Loot drop.`, 'streets'],
+  (s: DomainValue) => s.unusedHotBurner && ['Activate a Hot Burner', 'You are carrying an unused timed or Crew Burner from Go Loud. Pop it on Streets before a run to boost odds or buff your crew.', 'streets'],
   (s: DomainValue) => s.dailyJob && s.dailyGuide && [s.dailyJob.name, s.dailyGuide.how, s.dailyGuide.tab],
   (s: DomainValue) => s.work.hustleStep !== 3 && [s.work.hustleStep === null ? "Tonight's hustle is waiting" : 'Your hustle is half-finished', 'Visit three stops in three districts for a payout based on your level. The hustle resets at the end of the day, including unfinished runs.', 'streets'],
   (s: DomainValue) => (s.work.cornerOpen || []).length > 0 && ['The corner has an envelope for you', 'You have an unfinished corner job. Complete it and collect. Corner jobs are the only daily work that pays respect as well as cash.', 'streets'],
@@ -1536,12 +1562,9 @@ const COACH_RULES = [
   (s: DomainValue) => s.lvl > 9 + M3.COACH_SOCIAL_BAND_LVLS && !Number(s.acct.heists_pulled || 0) && ['Find a crew', 'Open Big Scores ▸ Crew Heists to plan or join your first crew score. It needs at least two players and pays more than a solo job.', 'scores'],
   (s: DomainValue) => s.lvl > 22 + M3.COACH_SOCIAL_BAND_LVLS && !Number(s.owned.mastery?.wetwork || 0) && ['No blood on your ledger', 'You have yet to take a contract. Start in Wet Work on the Dueling Circuit when a rival is listed.', 'pvp'],
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && ['Still running solo', 'A family gives you access to shared turf, tribute, wars, and backup. You can also keep playing solo.', 'family'],
+  (s: DomainValue) => s.roadMilestoneReady && [`Claim Road to 30 reward (L${s.roadMilestoneReady.level})`, `${s.roadMilestoneReady.title} is unlocked — ${s.roadMilestoneReady.rewardLabel}. Open Hot Loot & Milestones on Streets to claim it.`, 'streets'],
   (s: DomainValue) => !s.ch.will_business_kind && (s.lvl >= 6 || Number(s.ch.cash) + Number(s.ch.bank) >= 25000 || (s.owned.businesses || []).length > 0) && ['Seal your Underworld Will', 'Seal a Bloodline Trust (30% bank shielded up to $250k) or name an owned front in your Will on My Profile or Streets so your heir starts ahead.', 'profile'],
   (s: DomainValue) => !s.ch.getaway_car_id && s.lvl >= 8 && (s.owned.cars || []).some((c: DomainValue) => !c.listed && !c.pledged && Number(c.dmg || 0) < 90) && ['Stage a getaway car', 'Assign a clean garage car as your staged getaway car in The Garage to boost street crime odds and cut bust time.', 'garage'],
-  (s: DomainValue) => s.roadMilestoneReady && [`Claim Road to 30 reward (L${s.roadMilestoneReady.level})`, `${s.roadMilestoneReady.title} is unlocked — ${s.roadMilestoneReady.rewardLabel}. Open Hot Loot & Milestones on Streets to claim it.`, 'streets'],
-  (s: DomainValue) => s.pityNearFull && ['Tip-Off Gauge is almost full', `You are at ${s.hotLootPity}/${HOT_LOOT_CONFIG.PITY_MAX} on your Tip-Off Gauge — your next Go Loud win guarantees a Hot Loot drop.`, 'streets'],
-  (s: DomainValue) => s.unequippedHotGear && ['Equip your Hot Gear', 'You have an open Hot Slot and Hot Gear cooling in your stash. Equip it on Streets before the clock runs down.', 'streets'],
-  (s: DomainValue) => s.unusedHotBurner && ['Activate a Hot Burner', 'You are carrying an unused timed or Crew Burner from Go Loud. Pop it on Streets before a run to boost odds or buff your crew.', 'streets'],
 ];
 
 const parseOnboard = (raw: DomainValue) => {
@@ -1937,6 +1960,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const nowMs = Date.now();
   let minigameResult: DomainValue = (minigame && typeof minigame === 'object' && !('token' in minigame)) ? minigame : null;
   let crackedPattern = false;
+  let masteredPattern = false;
   if (crimeRequiresMinigame(c)) {
     const lockToolRows = (await client.query(
       `SELECT i.id, COALESCE(s.remaining, 100) AS remaining
@@ -1964,10 +1988,13 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     }
     if (!minigameResult) {
       const cpRow = (await client.query(
-        'SELECT cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2',
+        'SELECT clean_wins, cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2',
         [ch.account_id, c.id],
       )).rows[0];
-      if (cpRow?.cracked_until && new Date(cpRow.cracked_until).getTime() > nowMs) {
+      if (Number(cpRow?.clean_wins || 0) >= 5) {
+        crackedPattern = true;
+        masteredPattern = true;
+      } else if (cpRow?.cracked_until && new Date(cpRow.cracked_until).getTime() > nowMs) {
         crackedPattern = true;
       } else {
         throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
@@ -1995,7 +2022,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const tactRow = (await client.query(
     `SELECT rattled_until, wire_rig_until, cloak_until, crime_streak, rookie_bail_used,
             buzz_until, buzz_kind, buzz_cd_mult, buzz_rep_mult, buzz_cash_mult,
-            buzz_success_bonus, buzz_jobs_left, buzz_nerve_mult
+            buzz_success_bonus, buzz_jobs_left, buzz_nerve_mult, push_luck_last_at
        FROM character_tactical_state WHERE actor_id=$1`,
     [String(ch.id)],
   )).rows[0] || {};
@@ -2112,7 +2139,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
     ...(minigameResult ? { minigame: minigameResult, successChance: chance } : {}),
-    ...(crackedPattern ? { crackedPattern: true, successChance: chance } : {}),
+    ...(crackedPattern ? { crackedPattern: true, ...(masteredPattern ? { masteredPattern: true } : {}), successChance: chance } : {}),
     ...(favorApplies ? { fixerFavor: { applied: true, bonus: favorSuccessBonus, jobsLeft: nextFavorJobsLeft }, successChance: chance } : {}),
   };
   const second = await assignedSoldier(client, ch.id);
@@ -2162,7 +2189,12 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
       let soldierCut = 0;
       if (second) { soldierCut = Math.floor(take * SOLDIERS.CUT_BPS / 10000); take -= soldierCut; }
-      const rep = Math.round(c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)) + streakRepBonus;
+      const ptBuff = primeTimeActiveBuffs(nowMs);
+      const eraBonus = await activeMonumentEraBonus(client, ch.loc, h.owned?.gangId || null);
+      const rep = Math.round(
+        c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)
+        * ptBuff.crimeRepMult * eraBonus.crimeRepMult,
+      ) + streakRepBonus;
       let restedUsed = 0;
       if (isHuman && restedPool >= 1) {
         restedUsed = Math.min(Math.floor(restedPool), rep);
@@ -2171,8 +2203,12 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
       const isFirstCrime = Number(ch.lc_crime || 0) === 0;
       ch.cash = Number(ch.cash) + take; gainRespect(h, ch, rep + restedUsed); ch.lc_crime += 1;
-      const pushLuckEligible = levelOf(Number(ch.respect)) <= 15 && take > 0;
-      const pushLuckPot = pushLuckEligible ? Math.min(2500, Math.max(30, take)) : 0;
+      const postLvl = levelOf(Number(ch.respect));
+      const lastPushMs = tactRow?.push_luck_last_at ? new Date(tactRow.push_luck_last_at).getTime() : 0;
+      const hotStreakPushReady = postLvl >= 16 && nextStreak >= 3 && (!lastPushMs || (nowMs - lastPushMs) >= 3600_000);
+      const pushLuckEligible = (postLvl <= 15 || hotStreakPushReady) && take > 0;
+      const pushLuckCap = postLvl <= 15 ? 2500 : 12000;
+      const pushLuckPot = pushLuckEligible ? Math.min(pushLuckCap, Math.max(30, take)) : 0;
       const pushLuckUntil = pushLuckEligible ? new Date(nowMs + 60_000) : null;
       await client.query(
         `INSERT INTO character_tactical_state (actor_id, crime_streak, buzz_jobs_left, push_luck_until, push_luck_crime, push_luck_pot, favor_jobs_left)
@@ -2299,6 +2335,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         }
       } catch { /* inside tip is non-blocking */ }
       let hotLootResult: DomainValue = null;
+      let turfMomentum = 0;
       if (ap.id === 'loud') {
         try {
           hotLootResult = await rollLoudHotLoot(client, h, ch, {
@@ -2307,13 +2344,20 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
             crimeStreak: nextStreak,
             isHuman,
             won: true,
+            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus,
+            extraPity: ptBuff.hotLootPityBonus,
             nowMs,
           });
         } catch { /* hot loot is non-blocking */ }
+        if (h.owned?.gangId) {
+          const mTotal = await recordTurfMomentum(client, h.owned.gangId, ch.loc, 2);
+          if (mTotal > 0) turfMomentum = 2;
+        }
       }
       return { ok: true, success: true, approach: ap.id, take, rep, crates, makingsDrop, clue,
         ...(hotLootResult?.drop ? { hotLootDrop: hotLootResult.drop } : {}),
         ...(hotLootResult ? { hotLootPity: { pity: hotLootResult.pity, max: hotLootResult.pityMax, triggered: hotLootResult.pityTriggered } } : {}),
+        ...(turfMomentum > 0 ? { turfMomentum } : {}),
         ...(insideTip ? { insideTip } : {}),
         ...(crackedUntilIso ? { crackedUntil: crackedUntilIso } : {}),
         ...(fatEnvelope ? { fatEnvelope: true } : {}),
@@ -2326,9 +2370,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         ...(pushLuckEligible ? {
           pushLuck: {
             available: true,
+            hotStreak: lvl >= 16,
             expiresInSeconds: 60,
             winPct: 58,
-            potentialBonus: Math.max(25, Math.min(2500, Math.round(pushLuckPot * 0.85))),
+            potentialBonus: Math.max(25, Math.min(pushLuckCap, Math.round(pushLuckPot * 0.85))),
             bustFine: Math.floor(pushLuckPot * 0.60),
           },
         } : {}),
@@ -2605,14 +2650,16 @@ export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, 
   if (safeHoused(ch)) throw new GameError('safe', "No pushing your luck from a safehouse — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const lvl = levelOf(Number(ch.respect));
-  if (lvl > 15) throw new GameError('level', 'Push-your-luck double-dips are for street newcomers up to level 15.');
   const tact = (await client.query(
-    'SELECT push_luck_until, push_luck_crime, push_luck_pot FROM character_tactical_state WHERE actor_id=$1 FOR UPDATE',
+    'SELECT push_luck_until, push_luck_crime, push_luck_pot, push_luck_last_at FROM character_tactical_state WHERE actor_id=$1 FOR UPDATE',
     [String(ch.id)],
   )).rows[0];
   const pot = Number(tact?.push_luck_pot || 0);
   const untilMs = tact?.push_luck_until ? new Date(tact.push_luck_until).getTime() : 0;
   if (!pot || untilMs <= Date.now()) {
+    if (lvl > 15) {
+      throw new GameError('level', 'Reach a 3+ Hot Streak to unlock your hourly Push-Your-Luck double-dip.');
+    }
     throw new GameError('expired', 'The street cleared out — pull a fresh job to open a push-your-luck window.');
   }
   const wantFine = Math.floor(pot * 0.60);
@@ -2621,15 +2668,20 @@ export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, 
     throw new GameError('cash', `Need at least ${usd(wantFine)} in pocket or bank to cover the bust risk.`);
   }
   await client.query(
-    'UPDATE character_tactical_state SET push_luck_until=NULL, push_luck_crime=NULL, push_luck_pot=0 WHERE actor_id=$1',
-    [String(ch.id)],
+    `UPDATE character_tactical_state
+        SET push_luck_until=NULL, push_luck_crime=NULL, push_luck_pot=0,
+            push_luck_last_at=CASE WHEN $2 THEN now() ELSE push_luck_last_at END
+      WHERE actor_id=$1`,
+    [String(ch.id), lvl > 15],
   );
   ch.heat = Math.min(100, Number(ch.heat || 0) + 3);
   const winP = process.env.PUSH_LUCK_P != null ? Number(process.env.PUSH_LUCK_P) : 0.58;
   const roll = Math.random();
   if (roll < winP) {
-    const bonusCash = Math.max(25, Math.min(2500, Math.round(pot * 0.85)));
-    const bonusRep = Math.max(1, Math.min(12, Math.round(lvl * 0.8)));
+    const bonusCap = lvl <= 15 ? 2500 : 12000;
+    const repCap = lvl <= 15 ? 12 : 45;
+    const bonusCash = Math.max(25, Math.min(bonusCap, Math.round(pot * 0.85)));
+    const bonusRep = Math.max(1, Math.min(repCap, Math.round(lvl * 0.8)));
     ch.cash = Number(ch.cash) + bonusCash;
     gainRespect(h, ch, bonusRep);
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: bonusCash, reason: 'crime:push_luck' });

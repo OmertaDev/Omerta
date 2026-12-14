@@ -7,6 +7,26 @@ import { bumpHonor, isMadDog } from './honor.ts';
 import { commissionStandingOf } from './commission.ts';
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
+
+async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
+  if (!gangId) return null;
+  return (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, characterId],
+  )).rows[0]?.role || null;
+}
+const isCommandRole = (role: string | null) => role === 'boss' || role === 'underboss';
+
+async function activeNpcWarBetween(client: PoolClientLike, gangA: DomainValue, gangB: DomainValue): Promise<boolean> {
+  const row = (await client.query(
+    `SELECT 1 FROM npc_wars
+      WHERE ((attacker_gang=$1 AND npc_gang=$2) OR (attacker_gang=$2 AND npc_gang=$1))
+        AND NOT resolved AND ends_at > now()
+      LIMIT 1`,
+    [gangA, gangB],
+  )).rows[0];
+  return Boolean(row);
+}
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
 const active = (r: DomainValue) => r && r.accepted && r.until && new Date(r.until) > new Date();
 
@@ -114,8 +134,14 @@ export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
   if (oathbroken(us)) throw new GameError('oathbreaker', 'Your family\'s word is mud right now — the mark has to fade first.');
-  if (gangsAtWar(us, them)) throw new GameError('at_war', "You can't propose a peace treaty while actively at war.");
+  if (gangsAtWar(us, them) || await activeNpcWarBetween(client, us.id, them.id)) {
+    throw new GameError('at_war', "You can't propose a peace treaty while actively at war.");
+  }
   if (await opposingCoalition(client, us.id, them.id)) {
     throw new GameError('coalition', "You can't propose a pact while standing in an opposing coalition.");
   }
@@ -144,17 +170,26 @@ export async function acceptPact(ch: CharacterRecord, targetGangId: DomainValue,
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
   if (oathbroken(us)) throw new GameError('oathbreaker', "Your family's word is mud right now — the mark has to fade first.");
   if (oathbroken(them)) throw new GameError('oathbreaker', "Their word is mud right now — wait until their mark fades.");
-  if (gangsAtWar(us, them)) throw new GameError('at_war', "You can't sign a peace treaty while actively at war.");
+  if (gangsAtWar(us, them) || await activeNpcWarBetween(client, us.id, them.id)) {
+    throw new GameError('at_war', "You can't sign a peace treaty while actively at war.");
+  }
   if (await opposingCoalition(client, us.id, them.id)) {
     throw new GameError('coalition', "You can't sign a pact while standing in an opposing coalition.");
   }
   const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
   if (!r || r.proposed_by === h.owned.gangId) throw new GameError('no_offer', 'There\'s no offer on your table from them.');
-  if (active(r)) throw new GameError('already', 'The treaty already stands.');
+  if (r.accepted) {
+    throw new GameError(active(r) ? 'already' : 'no_offer', active(r) ? 'The treaty already stands.' : 'There\'s no offer on your table from them.');
+  }
   const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
-  await client.query('UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2', [id1, id2, until]);
+  const up = await client.query('UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2 AND NOT accepted', [id1, id2, until]);
+  if (!up.rowCount) throw new GameError('no_offer', 'There\'s no offer on your table from them.');
   bus.emit('streets', { type: 'pact_signed', a: us.name, b: them.name });
   return { ok: true, until, with: them?.name || null };
 }
@@ -167,6 +202,10 @@ export async function breakPact(ch: CharacterRecord, targetGangId: DomainValue, 
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === h.owned.gangId ? g1 : g2, them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!us) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
   const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
   if (!r) throw new GameError('no_pact', 'There\'s nothing between the families to break.');
   const sworn = active(r); // breaking a mere pending offer is free; breaking a SWORN pact is the oathbreak
@@ -193,6 +232,10 @@ export async function formCoalition(ch: CharacterRecord, targetGangId: DomainVal
   const us = g1?.id === h.owned.gangId ? g1 : g2;
   const them = g1?.id === h.owned.gangId ? g2 : g1;
   if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss commits the family.');
+  }
+  if (us.npc_flag || them.npc_flag) throw new GameError('npc', 'NPC families sit outside player coalitions.');
   if (oathbroken(us)) throw new GameError('oathbreaker', 'An oathbreaker family can\'t rally the city.');
   if (await pactActive(client, h.owned.gangId, targetGangId))
     throw new GameError('pact', 'You have a sworn treaty with them — break it first (and wear the mark).');
@@ -214,6 +257,10 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
   if (isMadDog(ch)) throw new GameError('mad_dog', "Nobody stands beside a mad dog — joining doesn't dodge that.");
   const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', 'Coalitions are family business.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss commits the family.');
+  }
+  if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
   const c = (await client.query('SELECT * FROM coalitions WHERE id=$1 AND expires_at > now() FOR UPDATE', [coalitionId])).rows[0];
   if (!c) throw new GameError('no_coalition', 'That coalition has dissolved.');
   if (c.target_gang === h.owned.gangId) throw new GameError('self', 'It\'s aimed at YOU.');
@@ -229,10 +276,29 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
 
 export async function leaveCoalition(ch: CharacterRecord, coalitionId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || !canCommand(h)) throw new GameError('rank', 'Only the boss or underboss walks the family out.');
+  const us = (await client.query('SELECT id, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!us) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss walks the family out.');
+  }
+  if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
   const co = (await client.query(
-    'SELECT g.name FROM coalitions c LEFT JOIN gangs g ON g.id=c.target_gang WHERE c.id=$1', [coalitionId])).rows[0];
+    'SELECT c.id, c.formed_by, g.name FROM coalitions c LEFT JOIN gangs g ON g.id=c.target_gang WHERE c.id=$1 FOR UPDATE OF c',
+    [coalitionId],
+  )).rows[0];
   const r = await client.query('DELETE FROM coalition_members WHERE coalition_id=$1 AND gang_id=$2', [coalitionId, h.owned.gangId]);
   if (!r.rowCount) throw new GameError('no_coalition', 'You weren\'t in it.');
+  if (co) {
+    const remaining = (await client.query(
+      'SELECT gang_id FROM coalition_members WHERE coalition_id=$1 ORDER BY gang_id',
+      [coalitionId],
+    )).rows;
+    if (!remaining.length) {
+      await client.query('DELETE FROM coalitions WHERE id=$1', [coalitionId]);
+    } else if (co.formed_by === h.owned.gangId) {
+      await client.query('UPDATE coalitions SET formed_by=$2 WHERE id=$1', [coalitionId, remaining[0].gang_id]);
+    }
+  }
   return { ok: true, leftCoalition: true, against: co?.name || null };
 }
 
@@ -297,13 +363,39 @@ export async function diplomacyBoard(client: PoolClientLike, h: DomainValue, { l
 export async function dissolveDiplomacy(client: PoolClientLike, gangId: DomainValue) {
   await client.query('DELETE FROM gang_relations WHERE gang_a=$1 OR gang_b=$1', [gangId]);
   await client.query('DELETE FROM coalition_members WHERE gang_id=$1', [gangId]);
-  await client.query('DELETE FROM coalitions WHERE target_gang=$1 OR formed_by=$1', [gangId]);
+  await client.query('DELETE FROM coalitions WHERE target_gang=$1 OR id NOT IN (SELECT coalition_id FROM coalition_members)', [gangId]);
+  const orphanedFounders = (await client.query('SELECT id FROM coalitions WHERE formed_by=$1 FOR UPDATE', [gangId])).rows;
+  for (const co of orphanedFounders) {
+    const next = (await client.query(
+      'SELECT gang_id FROM coalition_members WHERE coalition_id=$1 ORDER BY gang_id LIMIT 1',
+      [co.id],
+    )).rows[0];
+    if (next) {
+      await client.query('UPDATE coalitions SET formed_by=$2 WHERE id=$1', [co.id, next.gang_id]);
+    } else {
+      await client.query('DELETE FROM coalitions WHERE id=$1', [co.id]);
+    }
+  }
   await client.query('DELETE FROM coalition_members WHERE coalition_id NOT IN (SELECT id FROM coalitions)');
 }
 
 export async function sweepDiplomacy(pool: DbPool) {
-  await pool.query('DELETE FROM coalition_members WHERE coalition_id IN (SELECT id FROM coalitions WHERE expires_at <= now())');
-  await pool.query('DELETE FROM coalitions WHERE expires_at <= now()');
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query(
+      `WITH expired AS (DELETE FROM coalitions WHERE expires_at <= now() RETURNING id)
+       DELETE FROM coalition_members WHERE coalition_id IN (SELECT id FROM expired)`,
+    );
+    await c.query('DELETE FROM coalition_members WHERE coalition_id NOT IN (SELECT id FROM coalitions)');
+    await c.query('DELETE FROM gang_relations WHERE accepted AND until <= now()');
+    await c.query('COMMIT');
+  } catch (e: DomainValue) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
 }
 
 // ═══ NPC-FAMILY DIPLOMACY (2026-08-06) — the board stops being all-human ═══
@@ -359,7 +451,7 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
       const [id1, id2] = pair(r.gang_a, r.gang_b);
       const g1 = (await c.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
       const g2 = (await c.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
-      if (!g1 || !g2 || oathbroken(g1) || oathbroken(g2) || gangsAtWar(g1, g2) || await opposingCoalition(c, g1.id, g2.id)) {
+      if (!g1 || !g2 || oathbroken(g1) || oathbroken(g2) || gangsAtWar(g1, g2) || await activeNpcWarBetween(c, g1.id, g2.id) || await opposingCoalition(c, g1.id, g2.id)) {
         await c.query('ROLLBACK');
         continue;
       }
@@ -369,6 +461,10 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
         [r.gang_a, r.gang_b, until]);
       if (up.rowCount) {
         await c.query('DELETE FROM npc_aggression WHERE npc_gang=$1 AND target_gang=$2', [other, r.proposed_by]);
+        await c.query(
+          'DELETE FROM family_aggro WHERE gang_id=$1 AND target_character IN (SELECT character_id FROM gang_members WHERE gang_id=$2)',
+          [other, r.proposed_by],
+        );
         bus.emit('streets', { type: 'npc_pact_signed', npc: (npcRows.find((g: DomainValue) => g.id === other) || {}).name, family: r.proposed_by });
         for (const mem of (await c.query(
           'SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1', [r.proposed_by])).rows)

@@ -6,12 +6,12 @@ import {
   PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, SOCIAL_BOOSTS, PATH_STARTER_KIT,
   FIRST_SESSION_GRACE, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, MARKET, GUNS, socialShareUrl, SOCIAL_LINKS,
   levelOf, dayOf, dailyJobsOf, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
-  hash01, hitmanRankOf, honorTierOf, jailed, IDENTITY } from './rules.ts';
+  hash01, hitmanRankOf, honorTierOf, jailed, hospitalized, safeHoused, witproActive, IDENTITY } from './rules.ts';
 import { verifySocial, verifyPostUp, verifyLegacyPostUp, verifyGrowthTweet, normalizeSocialPostProof,
   normalizeLegacySocialPostProof, requireLinkedXIdentity,
   socialProviders, socialTaskAvailable, throttleXCheck } from './verify.ts';
 import { spendOmr } from './vanity.ts';
-import { accountDailyClaimRows, resolvedBoundedClaimIds, takeAccountDailyClaim, takeAccountDailyClaims,
+import { accountDailyClaimRows, accountDailyClaims, resolvedBoundedClaimIds, takeAccountDailyClaim, takeAccountDailyClaims,
   takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { normalizeLegacyPaidSocialPostProof } from './socialproof.ts';
 import { missionPuzzle, taskPuzzleContext } from './task-puzzle-jobs.ts';
@@ -86,7 +86,11 @@ export async function respec(ch: CharacterRecord, alloc: DomainValue, client: Po
   const reshapeCool = coolLeft(new Date(ch.respec_at).getTime() + M8.RESPEC_CD_MS);
   if (reshapeCool)
     throw new GameError('cooldown', `You can redistribute your stats once a day. Try again in ${coolWait(reshapeCool)}.`, { cooldownSeconds: reshapeCool });
-  const useCash = (opts?.currency ?? alloc?.currency) === 'cash';
+  const rawCurrency = opts?.currency ?? alloc?.currency;
+  if (rawCurrency !== undefined && rawCurrency !== null && rawCurrency !== 'cash' && rawCurrency !== 'omr') {
+    throw new GameError('bad_currency', "Currency must be 'cash' or 'omr'.");
+  }
+  const useCash = rawCurrency === 'cash';
   const cooldownSeconds = Math.round(M8.RESPEC_CD_MS / 1000);
   if (useCash) {
     const cashCost = 25000 + levelOf(Number(ch.respect)) * 1500;
@@ -110,6 +114,9 @@ export async function respec(ch: CharacterRecord, alloc: DomainValue, client: Po
 // ── THE DAILY SCORE (§5.1): 8h cooldown, level-scaled faucet ──
 export async function heist(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "The Score doesn't wait for jailbirds.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "No pulling the Daily Score from a safehouse — a shield, not a bunker.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (Number(ch.health) < 20) throw new GameError('health', 'Not in your condition. See the Doc.');
   const scoreCool = !ch.heist_at ? 0 : ch.solo_heist_at ? coolLeft(ch.solo_heist_at) : ch.crew_heist_at ? 0 : coolLeft(ch.heist_at);
   if (scoreCool)
@@ -154,9 +161,13 @@ export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owne
     .filter((s: DomainValue) => s.got < s.need);
   const lvl = levelOf(Number(ch.respect));
   const isInitiation = !opts.isAgent && FIRST_SESSION_GRACE.INITIATION_MISSION_IDS.includes(mission.id);
+  const stepCdMs = lvl <= 10 ? 5 * 60 * 1000
+    : lvl <= 18 ? 20 * 60 * 1000
+    : lvl <= 25 ? 45 * 60 * 1000
+    : PACING.MISSION_CD_MS;
   const cooldownMs = process.env.MISSION_CD_MS !== undefined
     ? Number(process.env.MISSION_CD_MS)
-    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : (lvl <= 10 ? 5 * 60 * 1000 : PACING.MISSION_CD_MS));
+    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : stepCdMs);
   const cooldownSeconds = cooldownMs > 0 ? coolLeft(ch.mission_at) : 0;
   return { available: missing.length === 0 && !cooldownSeconds, missing, cooldownSeconds, cooldownMs };
 }
@@ -165,6 +176,10 @@ export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owne
 export async function doMission(ch: CharacterRecord, missionId: DomainValue, client: PoolClientLike, h: ActionContext, puzzle?: DomainValue) {
   const m = MISSIONS.find((x: DomainValue) => x.id === missionId);
   if (!m) throw new GameError('bad_mission', 'No such job on the books.');
+  if (jailed(ch)) throw new GameError('jailed', 'No running family jobs from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "No running family jobs from a safehouse — a shield, not a bunker.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const done = (await client.query('SELECT 1 FROM missions_done WHERE character_id=$1 AND mission_id=$2', [ch.id, missionId])).rows.length;
   if (done) throw new GameError('done', 'That chapter is closed.');
   const { missing: short, cooldownMs: missionCd, cooldownSeconds: missionCool } = missionReadiness(ch, m, h.owned, { isAgent: !!h.acct?.agent_flag });
@@ -261,9 +276,11 @@ export async function getDaily(pool: DomainValue, characterId: DomainValue, day 
   const counters = row ? JSON.parse(row.counters) : {};
   const localClaimed = row ? JSON.parse(row.claimed) : [];
   const accountRows = ctx.accountId ? await accountDailyClaimRows(pool, ctx.accountId, day, 'daily') : [];
+  const rerolled = ctx.accountId ? await accountDailyClaims(pool, ctx.accountId, day, 'daily_reroll_job') : new Set();
   const claimed = resolvedBoundedClaimIds(jobs.map((job: DomainValue) => job.id), localClaimed, accountRows);
   return { day, jobs: jobs.map((j: DomainValue) => ({ id: j.id, name: j.name, kind: j.k, goal: j.n, tier: j.tier || 'medium',
-    progress: Math.min(counters[j.k] || 0, j.n), claimed: claimed.has(j.id),
+    progress: rerolled.has(`${characterId}:${j.id}`) ? j.n : Math.min(counters[j.k] || 0, j.n),
+    claimed: claimed.has(j.id),
     ...dailyGuidanceFor(j), blocked: dailyBlockedFor(j, { gangId: ctx.gangId }) })) };
 }
 
@@ -280,9 +297,11 @@ export async function claimDaily(ch: CharacterRecord, jobId: DomainValue, client
   for (const paidId of localClaimed)
     await takeBoundedAccountDailyClaim(client, h.accountId, day, 'daily', paidId, boardIds.length);
   const accountRows = await accountDailyClaimRows(client, h.accountId, day, 'daily');
+  const rerolled = await accountDailyClaims(client, h.accountId, day, 'daily_reroll_job');
   let claimed = resolvedBoundedClaimIds(boardIds, localClaimed, accountRows);
   if (claimed.has(jobId)) throw new GameError('claimed', 'Already paid out.');
-  if ((counters[job.k] || 0) < job.n) throw new GameError('unfinished', "Contract's not finished yet.");
+  const satisfied = rerolled.has(`${ch.id}:${job.id}`) || (counters[job.k] || 0) >= job.n;
+  if (!satisfied) throw new GameError('unfinished', "Contract's not finished yet.");
   if (!await takeBoundedAccountDailyClaim(client, h.accountId, day, 'daily', jobId, board.length))
     throw new GameError('claimed', 'Already paid out.');
   const rowsAfter = await accountDailyClaimRows(client, h.accountId, day, 'daily');
@@ -338,23 +357,23 @@ export async function rerollDaily(ch: CharacterRecord, jobId: DomainValue, clien
   const counters = row ? JSON.parse(row.counters) : {};
   const localClaimed = row ? JSON.parse(row.claimed) : [];
   const accountRows = await accountDailyClaimRows(client, ch.account_id, day, 'daily');
+  const rerolled = await accountDailyClaims(client, ch.account_id, day, 'daily_reroll_job');
   const claimed = resolvedBoundedClaimIds(board.map((j: DomainValue) => j.id), localClaimed, accountRows);
   if (claimed.has(job.id)) throw new GameError('claimed', 'Already paid out.');
   const goal = Number(job.n);
-  if (Number(counters[jobKind] || 0) >= goal)
+  if (rerolled.has(`${ch.id}:${job.id}`) || Number(counters[jobKind] || 0) >= goal)
     throw new GameError('already_done', 'That contract is already satisfied — collect it.');
   if (Number(ch.energy) < 5) throw new GameError('energy', 'Substitute street legwork takes 5 energy.');
   if (!await takeAccountDailyClaim(client, ch.account_id, day, 'daily_reroll', 'swap'))
     throw new GameError('daily_cap', 'You can only substitute one daily contract per day.');
+  await takeAccountDailyClaim(client, ch.account_id, day, 'daily_reroll_job', `${ch.id}:${job.id}`);
   ch.energy = Number(ch.energy) - 5;
-  counters[jobKind] = goal;
   const boardJson = row?.board || JSON.stringify(board.map((j: DomainValue) => j.id));
   if (row) {
-    await client.query('UPDATE daily_progress SET counters=$3, board=COALESCE(board, $4) WHERE character_id=$1 AND day=$2', [ch.id, day, JSON.stringify(counters), boardJson]);
+    await client.query('UPDATE daily_progress SET board=COALESCE(board, $3) WHERE character_id=$1 AND day=$2', [ch.id, day, boardJson]);
   } else {
-    await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed, board) VALUES ($1,$2,$3,$4,$5)', [ch.id, day, JSON.stringify(counters), '[]', boardJson]);
+    await client.query('INSERT INTO daily_progress (character_id, day, counters, claimed, board) VALUES ($1,$2,$3,$4,$5)', [ch.id, day, '{}', '[]', boardJson]);
   }
-  if (h.owned?.work?.dailyCounters) h.owned.work.dailyCounters[jobKind] = goal;
   return { ok: true, op: 'daily_reroll', jobId: job.id, kind: jobKind, goal, progress: goal, energySpent: 5 };
 }
 
@@ -651,7 +670,7 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
 
   // ── the crew you brought in (§7.13) ──
   const refs = (await client.query(
-    `SELECT r.recruit_account, r.qualified_at, a.referral_same_ip_hold
+    `SELECT r.recruit_account, r.qualified_at, a.referral_same_ip_hold, a.agent_flag, a.npc_flag
        FROM referrals r JOIN account_persistent a ON a.account_id=r.recruit_account
       WHERE r.recruiter_account=$1`, [h.accountId])).rows;
   const chRows = refs.length ? (await client.query(
@@ -659,7 +678,7 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
        FROM characters c JOIN referrals r ON r.recruit_account = c.account_id
       WHERE r.recruiter_account = $1`, [h.accountId])).rows : [];
   const sparkRows = refs.length ? (await client.query(
-    `SELECT a.account_id, a.ref_spark, a.referral_same_ip_hold
+    `SELECT a.account_id, a.ref_spark, a.referral_same_ip_hold, a.agent_flag, a.npc_flag
        FROM account_persistent a JOIN referrals r ON r.recruit_account = a.account_id
       WHERE r.recruiter_account = $1`, [h.accountId])).rows : [];
   const charToAcct = new Map<DomainValue, DomainValue>(); // any generation — the payment counterparty was whoever lived then
@@ -670,7 +689,9 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
     if (!cur || (c.alive && !cur.alive)) display.set(c.account_id, c);
   }
   const sparked = new Map(sparkRows.map((r: DomainValue) => [r.account_id,
-    !!r.ref_spark && r.referral_same_ip_hold !== true]));
+    !!r.ref_spark && !r.agent_flag && !r.npc_flag && r.referral_same_ip_hold !== true]));
+  const isQualifiedHumanRef = (r: DomainValue) =>
+    Boolean(r.qualified_at) && !r.agent_flag && !r.npc_flag && r.referral_same_ip_hold !== true;
 
   // ── the take — LEDGER-EXACT recruiting income (see the attribution note above) ──
   const cashRows = (await client.query(
@@ -698,7 +719,7 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
   earnedOmr = Math.round(earnedOmr * 1e6) / 1e6;
   const crewBonus = referralXpBonus(refs.map((r: DomainValue) => {
     const d = display.get(r.recruit_account);
-    return d?.alive && r.qualified_at && r.referral_same_ip_hold !== true
+    return d?.alive && isQualifiedHumanRef(r)
       ? levelOf(Number(d.respect)) : 0;
   }));
 
@@ -707,7 +728,7 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
     return { name: d?.name || 'a lost soul', level: d ? levelOf(Number(d.respect)) : 0,
       alive: !!d?.alive, sparked: sparked.get(r.recruit_account) || false,
       held: r.referral_same_ip_hold === true,
-      qualified: !!r.qualified_at && r.referral_same_ip_hold !== true,
+      qualified: isQualifiedHumanRef(r),
       earnedCash: perRecruitCash.get(r.recruit_account) || 0 };
   }).sort((a: DomainValue, b: DomainValue) => (Number(b.qualified) - Number(a.qualified)) || (b.earnedCash - a.earnedCash) || (b.level - a.level));
 
@@ -728,7 +749,7 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
     recruitsLifetime: Number(acct.recruits || 0),
     recruitsTotal: refs.length,
     recruitsSparked: [...sparked.values()].filter(Boolean).length,
-    recruitsQualified: refs.filter((r: DomainValue) => r.qualified_at && r.referral_same_ip_hold !== true).length,
+    recruitsQualified: refs.filter(isQualifiedHumanRef).length,
     earnedCash, earnedOmr, crewBonus, crewBonusPct: Math.round(crewBonus * 100),
     recruits,
   };
@@ -786,7 +807,8 @@ export async function agentEconomyStats(pool: DbPool) {
   };
 }
 
-const offeredTasks = (onboard: DomainValue, ident: DomainValue) => ONBOARD_TASKS.filter((t: DomainValue) => !!onboard[t.id] || socialTaskAvailable(t.id, ident));
+const offeredTasks = (onboard: DomainValue, ident: DomainValue, isAgent = false) =>
+  ONBOARD_TASKS.filter((t: DomainValue) => !!onboard[t.id] || (!(isAgent && t.social) && socialTaskAvailable(t.id, ident)));
 
 const GAMEPLAY_ONBOARD_TASK_IDS = ['ob_crime', 'ob_boost', 'ob_bank', 'ob_path'];
 
@@ -794,13 +816,14 @@ async function signInIdentity(client: Queryable, accountId: DomainValue) {
   return (await client.query('SELECT auth_provider, auth_subject FROM accounts WHERE id=$1', [accountId])).rows[0] || null;
 }
 
-const CORE_ONBOARD_TASKS = (onboard: DomainValue, ident: DomainValue) =>
-  offeredTasks(onboard, ident).filter((t: DomainValue) => t.id !== 'ob_wallet');
+const CORE_ONBOARD_TASKS = (onboard: DomainValue, ident: DomainValue, isAgent = false) =>
+  offeredTasks(onboard, ident, isAgent).filter((t: DomainValue) => t.id !== 'ob_wallet');
 
 export async function onboardBoard(ch: CharacterRecord, h: DomainValue, client: Queryable) {
   const onboard = typeof h.acct.onboard === 'string' ? JSON.parse(h.acct.onboard || '{}') : (h.acct.onboard || {});
   const ident = client ? await signInIdentity(client, h.accountId) : null;
-  const tasks = offeredTasks(onboard, ident)
+  const isAgent = Boolean(h.acct?.agent_flag);
+  const tasks = offeredTasks(onboard, ident, isAgent)
     .map((t: DomainValue) => ({
       id: t.id, name: t.name, desc: t.desc, reward: t.reward, social: SOCIAL_LINKS[t.id] || t.social || null,
       optional: t.id === 'ob_wallet',
@@ -813,7 +836,7 @@ export async function onboardBoard(ch: CharacterRecord, h: DomainValue, client: 
     const left = born ? new Date(born.created_at).getTime() + M4.REF_CLAIM_WINDOW_MS - Date.now() : 0;
     if (left > 0) referral = { referred: false, canClaim: true, windowSeconds: Math.ceil(left / 1000) };
   }
-  const core = CORE_ONBOARD_TASKS(onboard, ident);
+  const core = CORE_ONBOARD_TASKS(onboard, ident, isAgent);
   return { tasks, claimed: tasks.filter((t: DomainValue) => t.claimed).length, total: tasks.length,
     gameplayDone: GAMEPLAY_ONBOARD_TASK_IDS.every((taskId: DomainValue) => !!onboard[taskId]),
     allDone: Boolean(onboard.__capstone) || core.every((t: DomainValue) => !!onboard[t.id]),
@@ -852,6 +875,9 @@ export async function claimReferral(ch: CharacterRecord, code: DomainValue, clie
     )).rows[0];
     cursor = parent?.referred_by ? String(parent.referred_by) : null;
   }
+  if (cursor) {
+    throw new GameError('cycle', 'That referral chain is too deep to verify safely.');
+  }
   const upd = await client.query(
     'UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL',
     [rec.accountId, h.accountId]);
@@ -870,6 +896,8 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   if (!t) throw new GameError('bad_task', 'Not on the checklist.');
   const onboard = typeof h.acct.onboard === 'string' ? JSON.parse(h.acct.onboard || '{}') : (h.acct.onboard || {});
   if (onboard[taskId]) throw new GameError('claimed', 'Already claimed.');
+  const isAgent = Boolean(h.acct?.agent_flag);
+  if (t.social && isAgent) throw new GameError('agent', "Agent accounts don't earn social task rewards.");
   const ident = await signInIdentity(client, h.accountId);
   if (!socialTaskAvailable(taskId, ident))
     throw new GameError('task_unavailable', "That one isn't part of the checklist on this server.");
@@ -878,11 +906,10 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   if (t.social) await verifySocial(taskId, ident);          // §4: verifies once
   else if (!Object.hasOwn(CHECKS, taskId) || !CHECKS[taskId](ch, h)) throw new GameError('unfinished', 'Complete this task before claiming its reward.');
   onboard[taskId] = true;
-  const coreDone = CORE_ONBOARD_TASKS(onboard, ident).every((x: DomainValue) => onboard[x.id]);
+  const coreDone = CORE_ONBOARD_TASKS(onboard, ident, isAgent).every((x: DomainValue) => onboard[x.id]);
   const capstoneNow = coreDone && !onboard.__capstone;
   if (capstoneNow) onboard.__capstone = true;
   h.acct.onboard = JSON.stringify(onboard);
-  const allDone = Boolean(onboard.__capstone) || coreDone;
   const cash = (t.reward.cash || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.cash : 0);
   const cb = (t.reward.cb || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.cb : 0);
   const en = (t.reward.en || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.en : 0);
@@ -894,7 +921,7 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: `onboard:${taskId}` });
   if (cb > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cb, reason: `onboard:${taskId}` });
   await h.track(client, h.accountId, 'first_week_step', { task: taskId, capstone: capstoneNow });
-  const offered = offeredTasks(onboard, ident);
+  const offered = offeredTasks(onboard, ident, isAgent);
   return { ok: true, task: taskId, taskName: t.name, cash, cb, en, capstone: capstoneNow,
     weekDone: offered.filter((x: DomainValue) => onboard[x.id]).length, weekOf: offered.length };
 }

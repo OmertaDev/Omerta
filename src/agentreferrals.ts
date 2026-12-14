@@ -1,5 +1,5 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
-import { ledger as defaultLedger } from './game.ts';
+import { GameError, ledger as defaultLedger } from './game.ts';
 // Agent recruiter cash is intentionally separate from the human referral profile. This module is
 
 export const AGENT_REFERRAL_QUALIFIER_VERSION = 'agent_human_v1';
@@ -119,6 +119,15 @@ export async function claimQualifiedAgentReferral(client: PoolClientLike, {
   });
 }
 
+const MAX_INT4 = 2147483647;
+
+function parseBudgetInt(raw: DomainValue): number {
+  if (typeof raw === 'boolean' || raw === null || raw === undefined) return NaN;
+  if (typeof raw === 'string' && raw.trim() === '') return NaN;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : NaN;
+}
+
 export async function provisionAgentAcquisitionBudget(pool: DbPool, {
   id,
   campaignId = 'organic',
@@ -129,15 +138,31 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
   active = true,
   expiresAt = null,
 }: DomainValue = {}) {
-  const qCash = Math.floor(Number(qualifiedCash));
-  const rCash = Math.floor(Number(retainedCash));
-  const maxR = Math.floor(Number(maxRecruits));
+  const qCash = parseBudgetInt(qualifiedCash);
+  const rCash = parseBudgetInt(retainedCash);
+  const maxR = parseBudgetInt(maxRecruits);
   const reserve = (qCash + rCash) * maxR;
   if (!(Number.isSafeInteger(qCash) && Number.isSafeInteger(rCash) && Number.isSafeInteger(maxR)
-      && qCash > 0 && rCash >= 0 && maxR > 0 && Number.isSafeInteger(reserve) && reserve > 0)) {
-    const err: DomainValue = new Error('qualifiedCash > 0, retainedCash >= 0, and maxRecruits > 0 must be finite safe integers.');
-    err.code = 'bad_budget';
-    throw err;
+      && qCash > 0 && rCash >= 0 && maxR > 0 && maxR <= MAX_INT4
+      && Number.isSafeInteger(reserve) && reserve > 0)) {
+    throw new GameError('bad_budget', `qualifiedCash > 0, retainedCash >= 0, and 1 <= maxRecruits <= ${MAX_INT4} must be finite safe integers.`);
+  }
+  let parsedExpiresAt: Date | null = null;
+  if (expiresAt !== null && expiresAt !== undefined && expiresAt !== '') {
+    if (expiresAt instanceof Date) {
+      if (!Number.isFinite(expiresAt.getTime())) {
+        throw new GameError('bad_budget', 'expiresAt must be a valid timestamp.');
+      }
+      parsedExpiresAt = expiresAt;
+    } else if (typeof expiresAt === 'string') {
+      const ms = Date.parse(expiresAt);
+      if (!Number.isFinite(ms)) {
+        throw new GameError('bad_budget', 'expiresAt must be a valid ISO timestamp.');
+      }
+      parsedExpiresAt = new Date(ms);
+    } else {
+      throw new GameError('bad_budget', 'expiresAt must be a valid ISO timestamp.');
+    }
   }
   const budgetId = String(id || `${campaignId}:${epochKey}`).slice(0, 80);
   const client = await pool.connect();
@@ -161,10 +186,8 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
     effectiveMaxRecruits = Math.max(maxR, qPaid, rPaid);
     const worstCase = (qCash + rCash) * effectiveMaxRecruits;
     effectiveReserved = Math.max(paid, worstCase);
-    if (!Number.isSafeInteger(worstCase) || !Number.isSafeInteger(effectiveReserved) || effectiveReserved <= 0) {
-      const err: DomainValue = new Error('Budget reserve exceeds safe integer bounds.');
-      err.code = 'bad_budget';
-      throw err;
+    if (effectiveMaxRecruits > MAX_INT4 || !Number.isSafeInteger(worstCase) || !Number.isSafeInteger(effectiveReserved) || effectiveReserved <= 0) {
+      throw new GameError('bad_budget', 'Budget reserve exceeds safe integer bounds.');
     }
     await client.query(
       `INSERT INTO agent_acquisition_budgets
@@ -180,7 +203,7 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
          active = $9,
          expires_at = $10`,
       [budgetId, String(campaignId), String(epochKey), effectiveReserved, effectiveReserved,
-        qCash, rCash, effectiveMaxRecruits, !!active, expiresAt || null],
+        qCash, rCash, effectiveMaxRecruits, !!active, parsedExpiresAt],
     );
     await client.query('COMMIT');
   } catch (e: DomainValue) {

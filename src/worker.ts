@@ -1,6 +1,6 @@
 import type { DbPool, DomainValue } from './types.ts';
 import { startEthRewardsWorker } from './ethrewardsworker.ts';
-import { runHouseAgents, runMarqueePromoter } from './house-agents.ts';
+import { runHouseAgents, runHouseAgentRingTurns, runMarqueePromoter } from './house-agents.ts';
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
@@ -182,9 +182,13 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
   let converted = 0;
   const s0 = await pool.connect();
   let rows: DomainValue;
+  let hasPriorGangs = false;
   try {
-    rows = (await s0.query('SELECT id FROM characters WHERE alive AND season < $1 ORDER BY id', [current])).rows;
+    // Exclude NPC residents from rollover resets so they keep their band levels and never pollute season_recaps/prestige.
+    rows = (await s0.query('SELECT id FROM characters WHERE alive AND NOT is_npc AND season < $1 ORDER BY id', [current])).rows;
+    hasPriorGangs = (await s0.query('SELECT 1 FROM gangs WHERE season < $1 LIMIT 1', [current])).rows.length > 0;
   } finally { s0.release(); }
+  await pool.query('UPDATE characters SET season=$1 WHERE alive AND is_npc AND season < $1', [current]);
   let reckoning: DomainValue = null;
   const pendingSeasons = (await pool.query(
     'SELECT season FROM season_records WHERE NOT crowned AND season < $1 ORDER BY season', [current])).rows
@@ -198,21 +202,37 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
       if (!saved) throw e;
     }
   }
-  // Per-season duel champion latch: exclude NPC residents and guarantee at most one champion award per rollover.
-  let champId: DomainValue = null;
-  if (rows.length > 0) {
+  // Ensure the per-season record exists with decompressed=false BEFORE converting characters so a crash
+  // mid-rollover cannot cause decompression/snapshots to be permanently skipped on retry.
+  if (rows.length > 0 || hasPriorGangs) {
     await pool.query(
-      'INSERT INTO season_records (season, mod_id, crowned, duel_champion_awarded) VALUES ($1, $2, false, false) ON CONFLICT (season) DO NOTHING',
+      'INSERT INTO season_records (season, mod_id, crowned, decompressed, duel_champion_awarded) VALUES ($1, $2, false, false, false) ON CONFLICT (season) DO NOTHING',
       [current, seasonModOf(current).id],
     );
+  }
+  // Per-season duel champion latch: exclude NPCs & agents, require actual duel activity (> ELO_START + won a duel),
+  // and guarantee at most one champion award per rollover.
+  let champId: DomainValue = null;
+  if (rows.length > 0) {
     const champRec = (await pool.query(
       'SELECT duel_champion_awarded FROM season_records WHERE season=$1',
       [current],
     )).rows[0];
     if (champRec && !champRec.duel_champion_awarded) {
       const champ = (await pool.query(
-        `SELECT id FROM characters WHERE alive AND NOT is_npc AND season < $1 AND duel_limit IS NOT NULL
-          ORDER BY duel_elo DESC, id ASC LIMIT 1`, [current])).rows[0];
+        `SELECT c.id
+           FROM characters c
+           JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.alive AND NOT c.is_npc AND NOT ap.agent_flag
+            AND c.season < $1 AND c.duel_limit IS NOT NULL AND c.duel_elo > $2
+            AND EXISTS (
+              SELECT 1 FROM duels d
+               WHERE d.winner_account = c.account_id
+                 AND d.at >= now() - interval '90 days'
+            )
+          ORDER BY c.duel_elo DESC, c.id ASC LIMIT 1`,
+        [current, DUELS.ELO_START],
+      )).rows[0];
       champId = champ ? champ.id : null;
       if (champId === null) {
         await pool.query(
@@ -226,7 +246,7 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const ch = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
+      const ch = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive AND NOT is_npc FOR UPDATE', [id])).rows[0];
       if (!ch || ch.season >= current) { await client.query('ROLLBACK'); continue; }
       const seasonLevel = levelOf(Number(ch.respect));
       const legacy = Math.floor(seasonLevel / 2);
@@ -245,7 +265,7 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
             [crypto.randomUUID(), id, 'duel_champion', JSON.stringify({ season: Math.max(0, current - 1), elo: Number(ch.duel_elo) })]);
         }
       }
-      await client.query('UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, season=$2 WHERE id=$1', [id, current, DUELS.ELO_START]);
+      await client.query('UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, duel_limit=NULL, season=$2 WHERE id=$1', [id, current, DUELS.ELO_START]);
       await client.query('UPDATE account_persistent SET season_sunk=0, season_revives_used=0 WHERE account_id=$1', [ch.account_id]);
       if (legacy > 0)
         await client.query('UPDATE account_persistent SET prestige = prestige + $2 WHERE account_id=$1', [ch.account_id, legacy]);
@@ -259,23 +279,47 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
     } // poison row skipped, batch continues
     finally { client.release(); }
   }
-  const sg = await pool.connect();
+  // Canonical lock isolation: reset account_persistent, run decompression (districts -> gangs -> street_tax -> landmarks),
+  // and reset gangs in separate transactions so no transaction ever inverts account_persistent -> districts -> gangs.
+  const sa = await pool.connect();
   try {
-    await sg.query('BEGIN');
-    const gs = (await sg.query('SELECT id FROM gangs WHERE season < $1 ORDER BY id FOR UPDATE', [current])).rows;
-    for (const { id } of gs)
-      await sg.query('UPDATE gangs SET season_tribute=0, season_wars=0, season=$1 WHERE id=$2 AND season < $1', [current, id]);
+    await sa.query('BEGIN');
     // Reset seasonal revive usage and collector sunk totals for accounts whose characters all belong to prior seasons (including dead heirs).
-    await sg.query(
+    await sa.query(
       `UPDATE account_persistent ap
           SET season_revives_used = 0, season_sunk = 0
         WHERE (ap.season_revives_used > 0 OR ap.season_sunk > 0)
           AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.account_id = ap.account_id AND c.season >= $1)`,
       [current],
     );
-    if (rows.length > 0 || gs.length > 0) {
-      await applySeasonDecompression(sg, current);
-    }
+    await sa.query('COMMIT');
+  } catch (e: DomainValue) {
+    await sa.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally { sa.release(); }
+
+  const pendingDecomp = (await pool.query(
+    'SELECT 1 FROM season_records WHERE season=$1 AND NOT decompressed',
+    [current],
+  )).rows.length > 0;
+  if (rows.length > 0 || hasPriorGangs || pendingDecomp) {
+    const sd = await pool.connect();
+    try {
+      await sd.query('BEGIN');
+      await applySeasonDecompression(sd, current);
+      await sd.query('COMMIT');
+    } catch (e: DomainValue) {
+      await sd.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally { sd.release(); }
+  }
+
+  const sg = await pool.connect();
+  try {
+    await sg.query('BEGIN');
+    const gs = (await sg.query('SELECT id FROM gangs WHERE season < $1 ORDER BY id FOR UPDATE', [current])).rows;
+    for (const { id } of gs)
+      await sg.query('UPDATE gangs SET season_tribute=0, season_wars=0, season=$1 WHERE id=$2 AND season < $1', [current, id]);
     await sg.query('COMMIT');
   } catch (e: DomainValue) {
     await sg.query('ROLLBACK').catch(() => {});
@@ -662,14 +706,29 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   };
   setInterval(guardedHouseAgentsTick, 90000);
 
+  let houseRingTicking = false;
+  const guardedHouseRingTick = async () => {
+    if (houseRingTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
+    houseRingTicking = true;
+    try {
+      await runHouseAgentRingTurns(pool);
+    } catch (err: DomainValue) {
+      console.error('worker: house ring tick failed', err?.message || err);
+    } finally { houseRingTicking = false; }
+  };
+  setInterval(guardedHouseRingTick, 15000);
+
   let marqueeTicking = false;
   const guardedMarqueeTick = async () => {
     if (marqueeTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
     marqueeTicking = true;
     try {
       const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
-      if (mp && mp.acted > 0)
-        console.log(`🏟️ marquee promoter: ${Object.entries(mp.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
+      const settledCount = mp?.settled
+        ? Object.values(mp.settled).reduce((sum: number, n: DomainValue) => sum + Number(n || 0), 0)
+        : 0;
+      if (mp && (mp.promoted || Number(mp.entrantsFilled || 0) > 0 || settledCount > 0))
+        console.log(`🏟️ marquee promoter: promoted=${mp.promoted || 'none'}, entrants=${mp.entrantsFilled || 0}, settled=${settledCount}`);
     } finally { marqueeTicking = false; }
   };
   setInterval(guardedMarqueeTick, 60000);

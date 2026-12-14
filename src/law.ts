@@ -68,6 +68,30 @@ export function lawBoard(ch: CharacterRecord, h: DomainValue) {
   };
 }
 
+async function trimInformantsToExposure(client: PoolClientLike, targetId: DomainValue, exposure: number) {
+  const cap = Math.max(0, Math.floor(exposure));
+  if (cap <= 0) {
+    await client.query('DELETE FROM informants WHERE target_character=$1', [targetId]);
+    return;
+  }
+  const rows = (await client.query(
+    'SELECT id, seed FROM informants WHERE target_character=$1 ORDER BY created_at DESC, id DESC FOR UPDATE',
+    [targetId],
+  )).rows;
+  let budget = cap;
+  for (const row of rows) {
+    const seed = Math.max(0, Math.floor(Number(row.seed || 0)));
+    if (budget <= 0) {
+      await client.query('DELETE FROM informants WHERE id=$1', [row.id]);
+    } else if (seed > budget) {
+      await client.query('UPDATE informants SET seed=$2 WHERE id=$1', [row.id, budget]);
+      budget = 0;
+    } else {
+      budget -= seed;
+    }
+  }
+}
+
 // ── Phase 1 — the bribe (knock the case down a band) ──
 export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No reaching the beat cop from lockup.');
@@ -79,6 +103,7 @@ export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: Acti
   if (Number(ch.cash) < cost) throw new GameError('cash', `The envelope needs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.heat_exposure = Math.max(0, exposure - LAW.BRIBE_CLEAR);
+  await trimInformantsToExposure(client, ch.id, ch.heat_exposure);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]); // seized cash → the buyback pool
   await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'law:bribe' });
   return { ok: true, cost, exposure: Math.round(ch.heat_exposure), stage: rapStageOf(ch.heat_exposure, ch.indicted_at) };
@@ -121,6 +146,7 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
   await rngLog(client, ch.id, 'rico', roll, convicted ? `convicted (P ${p.toFixed(3)})` : `acquitted (P ${p.toFixed(3)})`);
   ch.indicted_at = null;            // the case resolves either way
   ch.jury_bought = false;           // a bought jury is spent on this trial
+  await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   if (!convicted) {
     ch.heat_exposure = Math.min(Number(ch.heat_exposure || 0), LAW.ACQUIT_TO);
     await notify(client, ch.id, 'acquitted', {});
@@ -163,6 +189,7 @@ export async function plea(ch: CharacterRecord, client: PoolClientLike, h: Actio
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:plea' });
   }
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
+  await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   const pleaBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(pleaBase + LAW.PLEA_JAIL_S * 1000);
   await track(client, ch.account_id, 'rico', { plea: true, forfeited: total });
@@ -215,6 +242,7 @@ export async function flip(ch: CharacterRecord, victim: CharacterRecord, client:
   if (witproActive(victim)) throw new GameError('witpro', 'They are already in protective custody — the marshals will not touch them.');
   if (levelOf(Number(victim.respect || 0)) < 2) throw new GameError('too_weak', 'The feds will not deal for a level-1 nobody.');
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
+  await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   const flipBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(flipBase + LAW.FLIP_JAIL_S * 1000);
   h.acct.rat = true; // the permanent badge — follows the bloodline (persistAccount)
@@ -283,6 +311,27 @@ export async function sweepLaw(pool: DbPool, opts: DomainValue = {}) {
       await client.query('COMMIT');
       if (res.convicted) { convicted++; seized += res.forfeited; } else acquitted++;
     } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLaw', id, e?.message || e); }
+    finally { client.release(); }
+  }
+  const staleTargets = (await pool.query(
+    `SELECT i.target_character AS id
+       FROM informants i
+       LEFT JOIN characters c ON c.id = i.target_character
+      GROUP BY i.target_character, c.alive, c.heat_exposure
+     HAVING c.alive IS NOT TRUE OR COALESCE(SUM(i.seed), 0) > COALESCE(c.heat_exposure, 0)`,
+  )).rows;
+  for (const { id } of staleTargets) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const ch = (await client.query('SELECT id, alive, heat_exposure FROM characters WHERE id=$1 FOR UPDATE', [id])).rows[0];
+      if (!ch || !ch.alive) {
+        await client.query('DELETE FROM informants WHERE target_character=$1', [id]);
+      } else {
+        await trimInformantsToExposure(client, id, Number(ch.heat_exposure || 0));
+      }
+      await client.query('COMMIT');
+    } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLaw informants', id, e?.message || e); }
     finally { client.release(); }
   }
   return { convicted, acquitted, seized, cases: rows.length };

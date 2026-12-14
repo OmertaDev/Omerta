@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, PoolClientLike, Queryable } from './types.ts';
 // THE WIRE — the intelligence terminal (design omerta-the-wire-and-revenue-design.md). Information as
 import { GameError, notify, ledger, npcTier, withCharacter } from './game.ts';
-import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, safeHoused, usd } from './rules.ts';
+import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { recordContact } from './contacts.ts';
 import { recordPlayerIntel, requireKnownPlayer } from './playerintel.ts';
@@ -27,6 +27,7 @@ const wealthBand = (v: DomainValue) => {
 const WEALTH_BANDS = ['broke', 'getting by', 'comfortable', 'flush', 'a whale — deep pockets'];
 const HEAT_BANDS = ['cold', 'warm', 'hot', 'red hot'];
 const LAW_STAGES = ['clean', 'watched', 'investigation'];
+const DUEL_STYLES_FAKE = ['brawler', 'gunslinger', 'fencer'];
 function scrambleTap(intel: DomainValue, t: DomainValue) {
   const s = hash01('disinfo:' + t.id + ':' + dayOf());   // stable within a day, wrong on purpose
   return {
@@ -35,6 +36,7 @@ function scrambleTap(intel: DomainValue, t: DomainValue) {
     wealth: WEALTH_BANDS[Math.floor(s * 500) % 5],
     ops: { ...intel.ops, businesses: Math.floor(s * 7) % 5, rackets: Math.floor(s * 70) % 4, territory: 0 }, // family (public record) stays true
     huntingYou: false,   // the disinfo hides the hunt from a bug
+    duelStyle: intel.duelStyle ? DUEL_STYLES_FAKE[Math.floor(s * 900) % DUEL_STYLES_FAKE.length] : null,
   };
 }
 
@@ -55,6 +57,7 @@ async function tapIntel(client: Queryable, watcherId: DomainValue, t: DomainValu
     wealth: wealthBand(Number(t.cash) + Number(t.bank)),
     ops: { businesses: biz, rackets, territory, family },
     huntingYou,
+    duelStyle: t.duel_style || null,
     wanted: !!(t.wanted_until && new Date(t.wanted_until) > new Date()),
   };
 }
@@ -67,13 +70,16 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
   const useCash = opts?.currency === 'cash';
   if (targetId === ch.id) throw new GameError('self', "You don't need a wire to know your own business.");
   await requireKnownPlayer(client, ch, targetId);
-  const t = (await client.query('SELECT id, account_id, loc FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
+  const t = (await client.query(
+    'SELECT id, account_id, loc, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id=$1 AND alive',
+    [targetId],
+  )).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
   if (useCash) {
     if (jailed(ch)) throw new GameError('jailed', 'No planting a street bug from lockup.');
+    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
     if (safeHoused(ch)) throw new GameError('safe', 'Surface before planting a street bug in person.');
-    if (t.loc !== ch.loc)
-      throw new GameError('local_only', 'A cash street bug has to be planted in person — share a district with the mark, or use $OMR on the Wire.');
+    if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   }
   const ops = await spyOps(client, ch.account_id);            // step four: your spymaster tradecraft
   const capoRow = (await client.query(
@@ -94,6 +100,8 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
     cashCost = Math.max(1000, Math.floor(STREET_TAP_CASH * fixerMult * (rival ? RIVALS.WIRE_RIVAL_MULT : 1)));
     if (Number(ch.cash) < cashCost)
       throw new GameError('cash', `Planting a local street bug runs ${usd(cashCost)} in pocket cash.`);
+    if (t.loc !== ch.loc || jailed(t) || hospitalized(t) || safeHoused(t) || witproActive(t))
+      throw new GameError('local_only', 'A cash street bug has to be planted in person — share a district with an active mark, or use $OMR on the Wire.');
     ch.cash = Number(ch.cash) - cashCost;
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cashCost]);
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: -cashCost, reason: 'intel:wiretap' });
@@ -220,6 +228,7 @@ export async function pullDossier(ch: CharacterRecord, targetId: DomainValue, cl
       record: { kills, deaths },
       flags: { wanted: !!(t.wanted_until && new Date(t.wanted_until) > new Date()), welsher: !!t.welsher, rat, indicted: !!t.indicted_at },
       family: gm ? { name: gm.name, role: gm.role } : null,
+      duelStyle: t.duel_style || null,
       watching, // who this mark has wires on — counter-intel
     } };
 }
