@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 export const MARKET_V2_ETH_ABI_NAMES=Object.freeze([
   'OmertaEthRewardsV2','OmertaEthStakingV2','OmertaMarketStateV2','OmertaHookV2','OmertaPoolManagerV2',
 ]);
-export const MARKET_V2_ETH_ABI_DIGEST='401ba16775de3a88a2e08e40c7fe8af174a915c3662e348bdbe969890c57294b';
+export const MARKET_V2_ETH_ABI_DIGEST='e46b8f8822042c41054c23b7e47e61ac9b15d14d3ca2653c9867b4c5aeebadcd';
 const canonical: (v: DomainValue) => DomainValue=(value: DomainValue)=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
   ?Object.fromEntries(Object.keys(value).sort().map((key: DomainValue): DomainValue=>[key,canonical(value[key])])):value;
 export const ethAbiPackDigest=(value: DomainValue)=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');

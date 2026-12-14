@@ -4,6 +4,60 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {validateMarketV2Manifest,makeMarketV2Clients,runMarketV2} from './marketv2keeper.ts';
 const INTERVAL_MS=60000;
+export const ETH_REWARDS_HEALTH_WARN_SECONDS = 48 * 3600;
+export const ETH_REWARDS_HEALTH_CRIT_SECONDS = 24 * 3600;
+const HEALTH_LEASE_ABI = [
+  { name: 'healthValidUntil', type: 'function', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+] as const;
+
+export interface HealthLeaseWatchResult {
+  checked: boolean;
+  status: 'ok' | 'warn_48h' | 'crit_24h' | 'expired' | 'unconfigured' | 'read_error';
+  alert: boolean;
+  remainingSeconds: number | null;
+  healthValidUntil: string | null;
+}
+
+export function evaluateHealthLease(healthValidUntilSec: number, nowSec = Math.floor(Date.now() / 1000)): HealthLeaseWatchResult {
+  if (!Number.isFinite(healthValidUntilSec) || healthValidUntilSec <= 0) {
+    return { checked: true, status: 'expired', alert: true, remainingSeconds: 0, healthValidUntil: null };
+  }
+  const remaining = Math.floor(healthValidUntilSec - nowSec);
+  const iso = new Date(healthValidUntilSec * 1000).toISOString();
+  if (remaining <= 0) {
+    return { checked: true, status: 'expired', alert: true, remainingSeconds: 0, healthValidUntil: iso };
+  }
+  if (remaining <= ETH_REWARDS_HEALTH_CRIT_SECONDS) {
+    return { checked: true, status: 'crit_24h', alert: true, remainingSeconds: remaining, healthValidUntil: iso };
+  }
+  if (remaining <= ETH_REWARDS_HEALTH_WARN_SECONDS) {
+    return { checked: true, status: 'warn_48h', alert: true, remainingSeconds: remaining, healthValidUntil: iso };
+  }
+  return { checked: true, status: 'ok', alert: false, remainingSeconds: remaining, healthValidUntil: iso };
+}
+
+export async function checkEthRewardsHealthLease(
+  manifest: { contracts?: Record<string, { address?: string; artifact?: string }> } | null | undefined,
+  clients: { publicClient?: unknown } | null | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): Promise<HealthLeaseWatchResult> {
+  const entry = Object.values(manifest?.contracts || {}).find((c) => c?.artifact === 'OmertaEthRewardsV2' && c?.address);
+  const pub = clients?.publicClient as { readContract?: (args: { address: string; abi: typeof HEALTH_LEASE_ABI; functionName: 'healthValidUntil' }) => Promise<unknown> } | undefined;
+  if (!entry?.address || typeof pub?.readContract !== 'function') {
+    return { checked: false, status: 'unconfigured', alert: false, remainingSeconds: null, healthValidUntil: null };
+  }
+  try {
+    const raw = await pub.readContract({
+      address: entry.address,
+      abi: HEALTH_LEASE_ABI,
+      functionName: 'healthValidUntil',
+    });
+    return evaluateHealthLease(Number(raw), nowSec);
+  } catch {
+    return { checked: false, status: 'read_error', alert: false, remainingSeconds: null, healthValidUntil: null };
+  }
+}
+
 const problem=(code: DomainValue)=>Object.assign(Error(code),{keeperCode:code});
 const publicCodes=new Set(['disabled','eth_manifest_disabled','eth_manifest_required','eth_manifest_sha_required','eth_manifest_unavailable',
   'eth_manifest_sha_mismatch','eth_manifest_invalid','eth_manifest_domain_mismatch','postgres_required','rpc_required','keeper_key_required',
@@ -56,6 +110,18 @@ export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomatio
       if(!pool||typeof pool.query!=='function'||typeof pool.connect!=='function'||!postgres())throw problem('postgres_required');
       const access=credentials();
       const clients=makeClients(current.manifest,{rpcUrl:access.rpcUrl,privateKey:access.privateKey,signing:true});
+      const lease = await checkEthRewardsHealthLease(current.manifest, clients);
+      if (lease.checked && lease.alert) {
+        try {
+          report({
+            state: 'health_lease',
+            reason: lease.status,
+            remainingSeconds: lease.remainingSeconds,
+            healthValidUntil: lease.healthValidUntil,
+            alert: true,
+          });
+        } catch { /* Watchdog log failure cannot block upkeep. */ }
+      }
       return publish(await run(pool,current.manifest,clients,{dryRun:false}));
     }catch(error: DomainValue){return publish({state:'blocked',reason:safeCode(error?.keeperCode),alert:true});}
     finally{inFlight=false;}

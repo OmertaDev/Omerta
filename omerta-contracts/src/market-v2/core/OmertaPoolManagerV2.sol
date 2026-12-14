@@ -23,7 +23,6 @@ import {IERC6909Claims} from "v4-core/interfaces/external/IERC6909Claims.sol";
 import {PoolId} from "v4-core/types/PoolId.sol";
 import {ModifyLiquidityParams, SwapParams} from "v4-core/types/PoolOperation.sol";
 import {BalanceDelta, BalanceDeltaLibrary, toBalanceDelta} from "v4-core/types/BalanceDelta.sol";
-import {BeforeSwapDelta} from "v4-core/types/BeforeSwapDelta.sol";
 import {Lock} from "v4-core/libraries/Lock.sol";
 import {CurrencyDelta} from "v4-core/libraries/CurrencyDelta.sol";
 import {NonzeroDeltaCount} from "v4-core/libraries/NonzeroDeltaCount.sol";
@@ -74,7 +73,6 @@ abstract contract OmertaProtocolFeesV2 is IProtocolFees, Owned {
     }
 
     function _getPool(PoolId id) internal view virtual returns (Pool.State storage);
-    function _isUnlocked() internal view virtual returns (bool);
     function _checkRestrictedOperator() internal view virtual;
     function _checkPoolKey(PoolKey memory key) internal view virtual;
     function _checkCurrency(Currency currency) internal view virtual;
@@ -144,21 +142,6 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         Currency indexed currency, uint8 indexed bucket, address indexed recipient, uint256 amount
     );
 
-    modifier onlyRestrictedPolicy() {
-        _checkRestrictedPolicy();
-        _;
-    }
-
-    modifier onlyOperator() {
-        _checkRestrictedOperator();
-        _;
-    }
-
-    modifier onlyOperatorUnlocked() {
-        _checkOperatorUnlocked();
-        _;
-    }
-
     constructor(address omr_, address owner_, address[4] memory recipients_, address rewardsRecipient_) OmertaProtocolFeesV2(owner_) {
         if (omr_ == address(0) || omr_.code.length == 0 || owner_ == address(0)) {
             revert InvalidRestrictedConfiguration();
@@ -178,7 +161,8 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function unlock(bytes calldata data) external override onlyOperator returns (bytes memory result) {
+    function unlock(bytes calldata data) external override returns (bytes memory result) {
+        _checkRestrictedOperator();
         if (Lock.isUnlocked()) AlreadyUnlocked.selector.revertWith();
 
         Lock.unlock();
@@ -204,60 +188,52 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     /// @inheritdoc IPoolManager
     function initialize(PoolKey memory key, uint160 sqrtPriceX96)
         external
-        onlyOperator
-        noDelegateCall
         returns (int24 tick)
     {
-        bytes4 roleSel = IOmertaRestrictedOMRV2.operatorRole.selector;
-        address tokenAddr = omr;
-        bool roleOk;
-        uint256 roleVal;
-        assembly ("memory-safe") {
-            mstore(0, roleSel)
-            mstore(4, caller())
-            roleOk := staticcall(gas(), tokenAddr, 0, 36, 0, 32)
-            roleVal := mload(0)
-            if iszero(eq(returndatasize(), 32)) { roleOk := 0 }
-        }
-        if (!roleOk || roleVal != uint256(IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody)) {
+        _checkRestrictedOperator();
+        if (IOmertaRestrictedOMRV2(omr).operatorRole(msg.sender) != IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody) {
             revert RestrictedOperatorRequired();
         }
         _checkPoolKey(key);
         // see TickBitmap.sol for overflow conditions that can arise from tick spacing being too large
         if (key.tickSpacing > MAX_TICK_SPACING) TickSpacingTooLarge.selector.revertWith(key.tickSpacing);
         if (key.tickSpacing < MIN_TICK_SPACING) TickSpacingTooSmall.selector.revertWith(key.tickSpacing);
-        if (!key.hooks.isValidHookAddress(key.fee)) Hooks.HookAddressNotValid.selector.revertWith(address(key.hooks));
+        if (
+            key.fee.isDynamicFee()
+                || (key.hooks.hasPermission(Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG)
+                    && !key.hooks.hasPermission(Hooks.AFTER_SWAP_FLAG))
+        ) Hooks.HookAddressNotValid.selector.revertWith(address(key.hooks));
 
-        uint24 lpFee = key.fee.getInitialLPFee();
+        key.fee.validate();
+        uint24 lpFee = key.fee;
+        bool callHooks = msg.sender != address(key.hooks);
 
-        key.hooks.beforeInitialize(key, sqrtPriceX96);
+        if (callHooks && key.hooks.hasPermission(Hooks.BEFORE_INITIALIZE_FLAG)) {
+            _callHook(key.hooks, abi.encodeCall(IHooks.beforeInitialize, (msg.sender, key, sqrtPriceX96)));
+        }
 
         PoolId id = key.toId();
 
         tick = _pools[id].initialize(sqrtPriceX96, lpFee);
 
-        // event is emitted before the afterInitialize call to ensure events are always emitted in order
-        // emit all details of a pool key. poolkeys are not saved in storage and must always be provided by the caller
-        // the key's fee may be a static fee or a sentinel to denote a dynamic fee.
         emit Initialize(id, key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks, sqrtPriceX96, tick);
 
-        key.hooks.afterInitialize(key, sqrtPriceX96, tick);
+        if (callHooks && key.hooks.hasPermission(Hooks.AFTER_INITIALIZE_FLAG)) {
+            _callHook(key.hooks, abi.encodeCall(IHooks.afterInitialize, (msg.sender, key, sqrtPriceX96, tick)));
+        }
     }
 
     /// @inheritdoc IPoolManager
     function modifyLiquidity(PoolKey memory key, ModifyLiquidityParams memory params, bytes calldata hookData)
         external
-        onlyOperatorUnlocked
-        noDelegateCall
         returns (BalanceDelta callerDelta, BalanceDelta feesAccrued)
     {
+        _checkOperatorUnlocked();
         _checkPoolKey(key);
         PoolId id = key.toId();
         {
             Pool.State storage pool = _getPool(id);
             pool.checkPoolInitialized();
-
-            key.hooks.beforeModifyLiquidity(key, params, hookData);
 
             BalanceDelta principalDelta;
             (principalDelta, feesAccrued) = pool.modifyLiquidity(
@@ -278,35 +254,49 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         // event is emitted before the afterModifyLiquidity call to ensure events are always emitted in order
         emit ModifyLiquidity(id, msg.sender, params.tickLower, params.tickUpper, params.liquidityDelta, params.salt);
 
-        BalanceDelta hookDelta;
-        (callerDelta, hookDelta) = key.hooks.afterModifyLiquidity(key, params, callerDelta, feesAccrued, hookData);
-
-        // if the hook doesn't have the flag to be able to return deltas, hookDelta will always be 0
-        if (hookDelta != BalanceDeltaLibrary.ZERO_DELTA) _accountPoolBalanceDelta(key, hookDelta, address(key.hooks));
+        if (msg.sender != address(key.hooks)) {
+            bool adding = params.liquidityDelta > 0;
+            if (key.hooks.hasPermission(adding ? Hooks.AFTER_ADD_LIQUIDITY_FLAG : Hooks.AFTER_REMOVE_LIQUIDITY_FLAG)) {
+                _callHook(
+                    key.hooks,
+                    abi.encodeWithSelector(
+                        adding ? IHooks.afterAddLiquidity.selector : IHooks.afterRemoveLiquidity.selector,
+                        msg.sender,
+                        key,
+                        params,
+                        callerDelta,
+                        feesAccrued,
+                        hookData
+                    )
+                );
+            }
+        }
 
         _accountPoolBalanceDelta(key, callerDelta, msg.sender);
         unchecked {
-            _tadd(OMR_LIQ_SLOT, int256(callerDelta.amount1()) + int256(hookDelta.amount1()));
+            _tadd(OMR_LIQ_SLOT, int256(callerDelta.amount1()));
         }
     }
 
     /// @inheritdoc IPoolManager
     function swap(PoolKey memory key, SwapParams memory params, bytes calldata hookData)
         external
-        onlyOperatorUnlocked
-        noDelegateCall
         returns (BalanceDelta swapDelta)
     {
+        _checkOperatorUnlocked();
         _checkPoolKey(key);
         if (params.amountSpecified == 0) SwapAmountCannotBeZero.selector.revertWith();
-        BeforeSwapDelta beforeSwapDelta;
         {
             PoolId id = key.toId();
             Pool.State storage pool = _getPool(id);
             pool.checkPoolInitialized();
-            int256 amountToSwap;
-            uint24 lpFeeOverride;
-            (amountToSwap, beforeSwapDelta, lpFeeOverride) = key.hooks.beforeSwap(key, params, hookData);
+            if (msg.sender != address(key.hooks) && key.hooks.hasPermission(Hooks.BEFORE_SWAP_FLAG)) {
+                bytes memory res = _callHook(
+                    key.hooks,
+                    abi.encodeCall(IHooks.beforeSwap, (msg.sender, key, params, hookData))
+                );
+                if (res.length != 96) Hooks.InvalidHookResponse.selector.revertWith();
+            }
 
             // execute swap, account protocol fees, and emit swap event
             // _swap is needed to avoid stack too deep error
@@ -316,33 +306,54 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
                 Pool.SwapParams({
                     tickSpacing: key.tickSpacing,
                     zeroForOne: params.zeroForOne,
-                    amountSpecified: amountToSwap,
+                    amountSpecified: params.amountSpecified,
                     sqrtPriceLimitX96: params.sqrtPriceLimitX96,
-                    lpFeeOverride: lpFeeOverride
+                    lpFeeOverride: 0
                 }),
                 params.zeroForOne ? key.currency0 : key.currency1 // input token
             );
         }
 
-        uint256 tradeFee = _accrueTradeRevenue(key, params, swapDelta);
+        (uint256 tradeFee, bool feeOnCurrency0) = _accrueTradeRevenue(key, params, swapDelta);
         BalanceDelta hookDelta;
-        (swapDelta, hookDelta) = key.hooks.afterSwap(key, params, swapDelta, hookData, beforeSwapDelta);
+        if (msg.sender != address(key.hooks) && key.hooks.hasPermission(Hooks.AFTER_SWAP_FLAG)) {
+            bytes memory res = _callHook(
+                key.hooks,
+                abi.encodeCall(IHooks.afterSwap, (msg.sender, key, params, swapDelta, hookData))
+            );
+            int128 hookDeltaUnspecified;
+            if (key.hooks.hasPermission(Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG)) {
+                if (res.length != 64) Hooks.InvalidHookResponse.selector.revertWith();
+                int256 parsed;
+                assembly ("memory-safe") {
+                    parsed := mload(add(res, 0x40))
+                }
+                hookDeltaUnspecified = parsed.toInt128();
+            }
+            if (hookDeltaUnspecified != 0) {
+                hookDelta = (params.amountSpecified < 0 == params.zeroForOne)
+                    ? toBalanceDelta(0, hookDeltaUnspecified)
+                    : toBalanceDelta(hookDeltaUnspecified, 0);
+                swapDelta = swapDelta - hookDelta;
+            }
+        }
         {
-            // fee=floor(7*x)+floor(x), x=raw*50/10000, so floor(fee/8)=floor(x) exactly.
-            // Rewards are mandatory here; the hook retains only the original 50-bps surcharge.
             int256 maxHookFee = int256(tradeFee / (TRADE_FEE_BPS / MAX_HOOK_FEE_BPS));
             if (int256(hookDelta.amount0()) > maxHookFee || int256(hookDelta.amount1()) > maxHookFee) {
                 revert RestrictedHookNotAllowed();
             }
         }
 
-        // if the hook doesn't have the flag to be able to return deltas, hookDelta will always be 0
         if (hookDelta != BalanceDeltaLibrary.ZERO_DELTA) _accountPoolBalanceDelta(key, hookDelta, address(key.hooks));
 
         _accountPoolBalanceDelta(key, swapDelta, msg.sender);
-        // The fee debt was accounted independently before the hook. Return the same final amount
-        // the caller must settle, without accounting this reduced delta a second time.
-        swapDelta = _subtractTradeFee(params, swapDelta, tradeFee);
+        if (tradeFee != 0) {
+            int256 a0 = int256(swapDelta.amount0());
+            int256 a1 = int256(swapDelta.amount1());
+            if (feeOnCurrency0) a0 -= int256(tradeFee);
+            else a1 -= int256(tradeFee);
+            swapDelta = toBalanceDelta(a0.toInt128(), a1.toInt128());
+        }
         unchecked {
             int256 omrIn = (swapDelta.amount1() < 0 ? -int256(swapDelta.amount1()) : int256(0))
                 + (hookDelta.amount1() < 0 ? -int256(hookDelta.amount1()) : int256(0));
@@ -377,32 +388,20 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function donate(PoolKey memory key, uint256 amount0, uint256 amount1, bytes calldata hookData)
+    /// @dev Donations are disabled on the closed restricted settlement manager; reclaiming unused v4 surface
+    /// preserves EIP-170 headroom while keeping operator-gate enforcement intact.
+    function donate(PoolKey memory, uint256, uint256, bytes calldata)
         external
-        onlyOperatorUnlocked
-        noDelegateCall
-        returns (BalanceDelta delta)
+        view
+        returns (BalanceDelta)
     {
-        _checkPoolKey(key);
-        PoolId poolId = key.toId();
-        Pool.State storage pool = _getPool(poolId);
-        pool.checkPoolInitialized();
-
-        key.hooks.beforeDonate(key, amount0, amount1, hookData);
-
-        delta = pool.donate(amount0, amount1);
-
-        _accountPoolBalanceDelta(key, delta, msg.sender);
-        if (amount1 != 0) _tadd(OMR_NET_SLOT, -int256(amount1));
-
-        // event is emitted before the afterDonate call to ensure events are always emitted in order
-        emit Donate(poolId, msg.sender, amount0, amount1);
-
-        key.hooks.afterDonate(key, amount0, amount1, hookData);
+        _checkOperatorUnlocked();
+        revert RestrictedSettlementNotAllowed();
     }
 
     /// @inheritdoc IPoolManager
-    function sync(Currency currency) external onlyOperator {
+    function sync(Currency currency) external {
+        _checkRestrictedOperator();
         _checkCurrency(currency);
         // address(0) is used for the native currency
         if (currency.isAddressZero()) {
@@ -415,7 +414,8 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function take(Currency currency, address to, uint256 amount) external onlyOperatorUnlocked {
+    function take(Currency currency, address to, uint256 amount) external {
+        _checkOperatorUnlocked();
         _checkCurrency(currency);
         unchecked {
             // negation must be safe as amount is not negative
@@ -425,17 +425,18 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function settle() external payable onlyOperatorUnlocked returns (uint256) {
+    function settle() external payable returns (uint256) {
         return _settle(msg.sender);
     }
 
     /// @inheritdoc IPoolManager
-    function settleFor(address recipient) external payable onlyOperatorUnlocked returns (uint256) {
+    function settleFor(address recipient) external payable returns (uint256) {
         return _settle(recipient);
     }
 
     /// @inheritdoc IPoolManager
-    function clear(Currency currency, uint256 amount) external onlyOperatorUnlocked {
+    function clear(Currency currency, uint256 amount) external {
+        _checkOperatorUnlocked();
         _checkCurrency(currency);
         int256 current = currency.getDelta(msg.sender);
         // Because input is `uint256`, only positive amounts can be cleared.
@@ -448,7 +449,8 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function mint(address to, uint256 id, uint256 amount) external onlyOperatorUnlocked {
+    function mint(address to, uint256 id, uint256 amount) external {
+        _checkOperatorUnlocked();
         unchecked {
             Currency currency = CurrencyLibrary.fromId(id);
             _checkCurrency(currency);
@@ -459,7 +461,8 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function burn(address from, uint256 id, uint256 amount) external onlyOperatorUnlocked {
+    function burn(address from, uint256 id, uint256 amount) external {
+        _checkOperatorUnlocked();
         Currency currency = CurrencyLibrary.fromId(id);
         _checkCurrency(currency);
         _accountDelta(currency, amount.toInt128(), msg.sender);
@@ -467,18 +470,15 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @inheritdoc IPoolManager
-    function updateDynamicLPFee(PoolKey memory key, uint24 newDynamicLPFee) external onlyOperator {
-        _checkPoolKey(key);
-        if (!key.fee.isDynamicFee() || msg.sender != address(key.hooks)) {
-            UnauthorizedDynamicLPFeeUpdate.selector.revertWith();
-        }
-        newDynamicLPFee.validate();
-        PoolId id = key.toId();
-        _pools[id].setLPFee(newDynamicLPFee);
+    /// @dev Market V2 uses fixed LP fees; dynamic LP fee updates are disabled.
+    function updateDynamicLPFee(PoolKey memory, uint24) external view {
+        _checkRestrictedOperator();
+        UnauthorizedDynamicLPFeeUpdate.selector.revertWith();
     }
 
     // if settling native, integrators should still call `sync` first to avoid DoS attack vectors
     function _settle(address recipient) internal returns (uint256 paid) {
+        _checkOperatorUnlocked();
         Currency currency = CurrencyReserves.getSyncedCurrency();
         _checkCurrency(currency);
 
@@ -522,11 +522,6 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         return _pools[id];
     }
 
-    /// @notice Implementation of the _isUnlocked function defined in ProtocolFees
-    function _isUnlocked() internal view override returns (bool) {
-        return Lock.isUnlocked();
-    }
-
     /// @dev Claims can settle approved operators' swaps but cannot become a freely transferable
     /// substitute asset on an unapproved LP. Standard claim approval/burn authorization is retained.
     function transfer(address, uint256, uint256) public pure override(ERC6909, IERC6909Claims) returns (bool) {
@@ -543,12 +538,14 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     /// @notice Anyone may forward a funded bucket to its immutable recipient while locked.
-    function sweep(Currency currency, uint8 bucket) external onlyRestrictedPolicy returns (uint256 amount) {
+    function sweep(Currency currency, uint8 bucket) external returns (uint256 amount) {
+        _checkRestrictedPolicy();
         return _claimRevenue(currency, bucket, _recipient(bucket));
     }
 
     /// @notice A fixed recipient may direct only its own bucket to a chosen receiving address.
-    function claim(Currency currency, uint8 bucket, address to) external onlyRestrictedPolicy returns (uint256 amount) {
+    function claim(Currency currency, uint8 bucket, address to) external returns (uint256 amount) {
+        _checkRestrictedPolicy();
         if (msg.sender != _recipient(bucket)) revert OnlyRevenueRecipient();
         if (to == address(0) || to == address(this)) revert InvalidRestrictedConfiguration();
         return _claimRevenue(currency, bucket, to);
@@ -567,48 +564,39 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
     function _accrueTradeRevenue(PoolKey memory key, SwapParams memory params, BalanceDelta rawDelta)
         private
-        returns (uint256 fee)
+        returns (uint256 fee, bool currency0)
     {
-        bool currency0 = params.amountSpecified < 0 ? !params.zeroForOne : params.zeroForOne;
+        currency0 = params.amountSpecified < 0 ? !params.zeroForOne : params.zeroForOne;
         int256 raw = currency0 ? int256(rawDelta.amount0()) : int256(rawDelta.amount1());
-        uint256 base;
+        uint256 developer;
+        uint256 rwa;
+        uint256 community;
+        uint256 pol;
+        uint256 rewards;
         unchecked {
-            // raw comes from int128: abs(raw)<=2^127, each product<2^136, fee<2^124.
+            // raw comes from int128: abs(raw)<=2^127, each product<2^136, fee<2^124, 127+51+76=254<350.
             // Only these bounded locals are unchecked; ledger additions and narrowing stay checked.
             uint256 magnitude = uint256(raw < 0 ? -raw : raw);
-            base = magnitude * BASE_FEE_BPS / 10_000;
-            fee = base + magnitude * REWARDS_BPS / 10_000;
+            uint256 base = magnitude * BASE_FEE_BPS / 10_000;
+            rewards = magnitude * REWARDS_BPS / 10_000;
+            fee = base + rewards;
+            if (fee == 0) return (0, currency0);
+            developer = base * 127 / BASE_FEE_BPS;
+            rwa = base * 51 / BASE_FEE_BPS;
+            community = base * 76 / BASE_FEE_BPS;
+            pol = base - developer - rwa - community;
         }
-        if (fee == 0) return 0;
         Currency currency = currency0 ? key.currency0 : key.currency1;
-        // Largest-remainder allocation of 350 bps over weights 200:80:120:150:
-        // 127:51:76:96. Atomic-unit rounding residual still belongs to POL.
-        uint256 developer = base * 127 / BASE_FEE_BPS;
-        uint256 rwa = base * 51 / BASE_FEE_BPS;
-        uint256 community = base * 76 / BASE_FEE_BPS;
-        owed[currency][0] += developer;
-        owed[currency][1] += rwa;
-        owed[currency][2] += community;
-        owed[currency][3] += base - developer - rwa - community;
-        owed[currency][4] += fee / (TRADE_FEE_BPS / REWARDS_BPS);
+        mapping(uint8 bucket => uint256 amount) storage bucketOwed = owed[currency];
+        bucketOwed[0] += developer;
+        bucketOwed[1] += rwa;
+        bucketOwed[2] += community;
+        bucketOwed[3] += pol;
+        bucketOwed[4] += rewards;
         totalOwed[currency] += fee;
         // 4% of any int128 magnitude fits a positive int128, including abs(type(int128).min).
         _accountDelta(currency, -(int256(fee).toInt128()), msg.sender);
         emit TradeRevenueAccrued(msg.sender, key.toId(), currency, fee);
-    }
-
-    function _subtractTradeFee(SwapParams memory params, BalanceDelta delta, uint256 fee)
-        private
-        pure
-        returns (BalanceDelta)
-    {
-        if (fee == 0) return delta;
-        bool currency0 = params.amountSpecified < 0 ? !params.zeroForOne : params.zeroForOne;
-        int256 amount0 = int256(delta.amount0());
-        int256 amount1 = int256(delta.amount1());
-        if (currency0) amount0 -= int256(fee);
-        else amount1 -= int256(fee);
-        return toBalanceDelta(amount0.toInt128(), amount1.toInt128());
     }
 
     function _recipient(uint8 bucket) private view returns (address) {
@@ -631,11 +619,19 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         }
     }
 
-    function _checkRestrictedOperator() internal view override {
+    function _checkRestrictedOperator() internal view override noDelegateCall {
         _checkRestrictedPolicy();
         if (_withdrawalGuard != 1) revert WithdrawalReentered();
         if (!_isOperator(msg.sender)) revert RestrictedOperatorRequired();
     }
+
+    uint160 private constant FORBIDDEN_HOOK_FLAGS = Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
+        | Hooks.BEFORE_ADD_LIQUIDITY_FLAG
+        | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
+        | Hooks.AFTER_ADD_LIQUIDITY_RETURNS_DELTA_FLAG
+        | Hooks.AFTER_REMOVE_LIQUIDITY_RETURNS_DELTA_FLAG
+        | Hooks.BEFORE_DONATE_FLAG
+        | Hooks.AFTER_DONATE_FLAG;
 
     function _checkPoolKey(PoolKey memory key) internal view override {
         if (!key.currency0.isAddressZero() || Currency.unwrap(key.currency1) != omr) {
@@ -643,7 +639,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         }
         address hook = address(key.hooks);
         if (hook == address(0)) return;
-        if (!_isOperator(hook) || Hooks.hasPermission(key.hooks, Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG)) {
+        if (!_isOperator(hook) || (uint160(hook) & FORBIDDEN_HOOK_FLAGS) != 0) {
             revert RestrictedHookNotAllowed();
         }
         bytes4 sel = bytes4(keccak256("poolManager()"));
@@ -680,6 +676,10 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     function _checkOperatorUnlocked() private view {
         _checkRestrictedOperator();
         if (!Lock.isUnlocked()) ManagerLocked.selector.revertWith();
+    }
+
+    function _callHook(IHooks self, bytes memory data) private returns (bytes memory) {
+        return self.callHook(data);
     }
 
     function _tadd(uint256 slot, int256 d) private {

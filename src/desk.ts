@@ -39,6 +39,7 @@ export async function bandAnchor(db: Queryable, now = Date.now()) {
     anchor: round8(1 / oracle.omrPerEth),
     omrPerEth: oracle.omrPerEth,
     stale: false,
+    reason: null as string | null,
     ageMs: oracle.ageMs ?? 0,
     windowDays: BAND.ANCHOR_DAYS,
     source: oracle.source,

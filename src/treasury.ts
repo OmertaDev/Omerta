@@ -27,6 +27,7 @@ async function ethPrice(db: Queryable) {
     spot: oracle.omrPerEth,
     price: round6(oracle.omrPerEth * (1 + TREASURY.CLAIM_PREMIUM_BPS / 10000)),
     stale: false,
+    reason: null as string | null,
     ageMs: oracle.ageMs ?? 0,
     source: oracle.source,
   };

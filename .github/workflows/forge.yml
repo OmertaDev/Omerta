@@ -187,6 +187,7 @@ jobs:
         working-directory: .
         run: |
           npm ci
+          node tools/check-contract-sizes.mjs
           npm run test:market-v2
           node tools/eth-rewards-abi-pack.js --check
           npm run test:eth-rewards

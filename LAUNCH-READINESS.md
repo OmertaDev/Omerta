@@ -167,7 +167,7 @@ genesis, liquidity, bonds, RWA delivery, THE BANK, and token withdrawals.
 | **1 — `forge test` green** | Historical: ✅ **896/896 across 43 suites** under pinned forge v1.7.1 at head `b0a214ca` (2026-09-06). Rerun for the selected release. | agents |
 | **2 — scoped agent-led review of contracts AND the signer** | Authorized and in progress for the character NFT workstream; retain the exact source/evidence package and unresolved findings. Broader rails require their own scope coverage. | agents |
 | **3 — owner launch acceptance** | Historical: ✅ **CLEARED 2026-08-13** (founder statement — the then-current checklist). Record current release choices and readiness. | owner |
-| **4 — Uniswap Labs routing approval for `OmertaHook`** | ❌ **mainnet deploy, explorer verification, submission, and approval pending** | external |
+| **4 — Market V2 self-routed `OmertaSwapRouterV2` verification** | ⏳ **Canonical stack is Market V2 (`docs/ADR-MARKET-V2-CANONICAL.md`); mainnet deploy, Blockscout source verification, and `OmertaSwapRouterV2` smoke test pending** | core / ops |
 
 ### Gate 2 — the scoped security review
 
@@ -206,16 +206,9 @@ it to the full list). Retain this as the decision for that dated scope, and reco
 to the current release. **Gate 2 is separate: nothing here should be ARMED until its scoped security
 review and executed evidence are complete.** Product acceptance does not substitute for that evidence.
 
-### Gate 4 — Uniswap Labs routing
+### Gate 4 — Market V2 self-routed `OmertaSwapRouterV2` verification
 
-`OmertaHook` uses swap return deltas to collect the quote-currency sell tax, so Uniswap Labs does not
-pick it up automatically. Follow `UNISWAP-ROUTING.md`: deploy the final audited implementation on the
-supported mainnet early, verify its exact source, initialize the minimally funded static-fee review pool
-required by the live form, submit the manual routing form with the full 9% tax, Safe controls, surge, and
-anti-snipe disclosure, and record affirmative approval. The CREATE2 miner rejects the separate `0x91…`
-address trigger. A hooklist issue improves interface metadata but is not routing approval. Do not seed or
-advertise canonical liquidity until a real interface/router smoke test confirms the approved pool is
-quoted and settles without custom calldata.
+Under `docs/ADR-MARKET-V2-CANONICAL.md`, **Market V2** is the sole canonical launch stack (superseding the dormant V1 chain `4663` deployment and legacy 9% sell-tax `OmertaHook`). Because `OmertaPoolManagerV2.unlock()` is `onlyOperator`, canonical ETH ↔ OMR swaps route directly through the audited, pinned **`OmertaSwapRouterV2`** (charging the canonical `400 bps` fee from `omerta-contracts/config/market-v2-params.json`: `127` dev / `51` RWA / `76` community / `96` POL + `50` native ETH staking, `<= 50 bps` bounded hook surcharge, plus `30 bps` LP fee) rather than third-party Universal Router allowlisting. Before opening public trading: deploy Market V2 with `DeployMarketV2.s.sol` (enforcing distinct `guardian`, `keeper`, and `governanceSafe` identities), verify 100% of canonical sources on Blockscout, verify EIP-7702 withdrawal and OMR → ETH sell-exit continuity, and confirm live read-only `/v1/defi` parity.
 
 ### If gate 2 also goes green — the sequence
 
