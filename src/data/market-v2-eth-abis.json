@@ -6162,7 +6162,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "17ea0ae5c5c1d1c01400f1f7645acb29e8a8b10e80c3771540965193c0838b80",
+      "artifactSha256": "69cca002c843f6fd712bb3ae830f2bb33ccfa0346558067643e338400fe498b3",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -6170,8 +6170,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": false
       },
-      "creationBytecodeHash": "0xbd0c4e64eea508a32f949ccd8abad8c976900bfab287ea7fdafe5c968b7f4317",
-      "runtimeTemplateHash": "0xc94f60fe92968dbb805a728c524dbb69ab9b3ecec7d14ffb5a3b90337394953c",
+      "creationBytecodeHash": "0x2597bef5fdc9d6d12bdd261f9f7a8c072ca9aaedd45d4365d03bc8ca409abc6e",
+      "runtimeTemplateHash": "0x34fa79a83a15ab993f30679b9492b1cc832cc084b0b93feab504ff739d865675",
       "source": "src/market-v2/core/OmertaPoolManagerV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
@@ -6219,7 +6219,7 @@
         "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
         "lib/v4-core/src/types/Slot0.sol": "0x8b4912fac7e25ea680056748121113f902d56f8b2640f421d5c38d438db11c1b",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
-        "src/market-v2/core/OmertaPoolManagerV2.sol": "0xf554c3509fa128de0abff4c86847847f5da6937fd329d8af1fc8abe748119a38"
+        "src/market-v2/core/OmertaPoolManagerV2.sol": "0x6b88f6b8a00ab662862a64626264510d4598a0c6def8f7572f8d93953449c3d5"
       }
     }
   },
@@ -6434,7 +6434,7 @@
       "sha256Lf": "17817f39d227afb78f8233cd77ba01a3a46f06e3551047edcca6289eb8a60298"
     },
     "src/market-v2/core/OmertaPoolManagerV2.sol": {
-      "sha256Lf": "0234c207cfc367d8cf0436e2fa60677af8e0a221fa12a88fd232ca76d305bcc5"
+      "sha256Lf": "f6a194787e3df0ffba055b6e3bcfcb65365c35d74cc4643890f5582a80d6342a"
     }
   }
 }

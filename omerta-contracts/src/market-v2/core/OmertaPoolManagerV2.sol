@@ -568,30 +568,26 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     {
         currency0 = params.amountSpecified < 0 ? !params.zeroForOne : params.zeroForOne;
         int256 raw = currency0 ? int256(rawDelta.amount0()) : int256(rawDelta.amount1());
-        uint256 developer;
-        uint256 rwa;
-        uint256 community;
-        uint256 pol;
+        uint256 base;
         uint256 rewards;
         unchecked {
             // raw comes from int128: abs(raw)<=2^127, each product<2^136, fee<2^124, 127+51+76=254<350.
             // Only these bounded locals are unchecked; ledger additions and narrowing stay checked.
             uint256 magnitude = uint256(raw < 0 ? -raw : raw);
-            uint256 base = magnitude * BASE_FEE_BPS / 10_000;
+            base = magnitude * BASE_FEE_BPS / 10_000;
             rewards = magnitude * REWARDS_BPS / 10_000;
             fee = base + rewards;
             if (fee == 0) return (0, currency0);
-            developer = base * 127 / BASE_FEE_BPS;
-            rwa = base * 51 / BASE_FEE_BPS;
-            community = base * 76 / BASE_FEE_BPS;
-            pol = base - developer - rwa - community;
         }
+        uint256 developer = base * 127 / BASE_FEE_BPS;
+        uint256 rwa = base * 51 / BASE_FEE_BPS;
+        uint256 community = base * 76 / BASE_FEE_BPS;
         Currency currency = currency0 ? key.currency0 : key.currency1;
         mapping(uint8 bucket => uint256 amount) storage bucketOwed = owed[currency];
         bucketOwed[0] += developer;
         bucketOwed[1] += rwa;
         bucketOwed[2] += community;
-        bucketOwed[3] += pol;
+        owed[currency][3] += base - developer - rwa - community;
         bucketOwed[4] += rewards;
         totalOwed[currency] += fee;
         // 4% of any int128 magnitude fits a positive int128, including abs(type(int128).min).
