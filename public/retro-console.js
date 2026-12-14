@@ -2073,6 +2073,11 @@
         });
         directory.append(summary, nav);
         top.prepend(directory);
+        // Keep #leftcol (#character-sheet: The Sheet, Check-in, Heal, Last Word) accessible in Retro mode
+        // while #city-directory itself is hidden to eliminate duplicate navigation.
+        const sidebar = document.getElementById('city-sidebar');
+        const leftcol = document.getElementById('leftcol');
+        if (sidebar && leftcol && leftcol.parentElement !== sidebar) sidebar.append(leftcol);
         if (!dirOutsideWired && typeof document.addEventListener === 'function') {
           dirOutsideWired = true;
           document.addEventListener('pointerdown', (event) => {

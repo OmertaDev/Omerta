@@ -29,8 +29,12 @@ html[data-omerta-skin="retro"] #screen-main #top {
   border-color: var(--retro-chrome);
   box-shadow: inset 0 2px #aa977968, inset 0 -2px #0e0f0b;
 }
-html[data-omerta-skin="retro"] #city-sidebar { display: none; }
-html[data-omerta-skin="retro"] #screen-main #layout { grid-template-columns: minmax(0, 1fr); }
+html[data-omerta-skin="retro"] #city-directory,
+html[data-omerta-skin="retro"] #noir-primary-nav,
+html[data-omerta-skin="retro"] #noir-player-card { display: none; }
+html[data-omerta-skin="retro"] #screen-main #layout { display: grid; grid-template-columns: minmax(0, 1fr); }
+html[data-omerta-skin="retro"] #screen-main #tabpanel { order: 0; }
+html[data-omerta-skin="retro"] #screen-main #city-sidebar { position: static; top: auto; max-height: none; overflow: visible; padding: 0; order: 2; }
 html[data-omerta-skin="retro"] #top h1 { color:var(--retro-fg); }
 html[data-omerta-skin="retro"] #screen-main :is(.noir-player-card,.panel,.noir-screen-heading,.noir-receipt-card,.strategy-panel) {
   border-color: var(--retro-chrome);

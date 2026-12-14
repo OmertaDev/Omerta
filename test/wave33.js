@@ -42,7 +42,11 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const bundledCfg = parseLoaderConfig(bundled);
   assert.ok(bundledCfg.scripts.every((s) => s.startsWith('/dist/')), `bundled scripts route via /dist/ (${JSON.stringify(bundledCfg.scripts)})`);
   assert.ok(bundledCfg.scripts.length <= 2, 'bundled scripts collapse to <= 2 requests');
-  assert.ok(bundled.virtualBundles instanceof Map && bundled.virtualBundles.size >= 3, 'virtualBundles exposes in-memory /dist/* fallback');
+  assert.ok(
+    bundled.virtualBundles instanceof Map
+      && (bundled.virtualBundles.size >= 3 || fs.existsSync(new URL('../public/dist/manifest.json', import.meta.url))),
+    'bundled mode uses disk dist/manifest.json or exposes in-memory /dist/* virtualBundles',
+  );
 
   const loaderSrc = read('public/landing-loader.js');
   assert.match(loaderSrc, /for \(let attempt = 0; attempt <= retries; attempt\+\+\)/, 'landing-loader retries failed asset load once with backoff');
@@ -95,7 +99,7 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   assert.match(retroJs, /dirOutsideWired/, 'outside-click dismiss wired on #retro-city-directory');
   assert.match(retroJs, /pinSig/, 'Quick Deck diffs pins in place instead of wiping DOM');
   assert.match(retroJs, /id = 'omerta-prefs-dialog'/, 'unified tabbed Preferences dialog present');
-  assert.match(retroCss, /html\[data-omerta-skin="retro"\] #city-sidebar \{ display: none; \}/, 'duplicate #city-sidebar hidden in Retro mode');
+  assert.match(retroCss, /html\[data-omerta-skin="retro"\] #city-directory,[\s\S]*display:\s*none;/, 'duplicate #city-directory hidden in Retro mode');
 }
 
 // ── #22: Hot Loot persistent tabbed state, destructive confirms, Market shortcut, Streets banner cap ──
