@@ -58,7 +58,7 @@ const trusted = { schemaVersion: 1, contract: 'OmertaHookV2', constructorSchema:
 const creationDefinitions = {}, reviewed = {
   OmertaReserveFundingV2: { source: 'src/market-v2/OmertaReserveFundingV2.sol', sha256: '37278c312ef02750eb037c7da55f1244faa036bc0e58a90e0f4562b244074559',
     schema: ['address', 'address', 'uint8'] },
-  OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: '4e20cef1ce2dbce99e5b09376ae7b1ed863b274ff68fac999daf097d5403b5ff',
+  OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: '212cfff511d3a1cd770daf338a5fdcf77d1f890a9443e5d140317183e1de7961',
     schema: ['address', 'address', 'address', 'address', 'address', 'uint24', 'int24', 'uint128', 'address', 'address'] },
   OmertaCharacterGuardedAuction: { source: 'src/genesis-auction/OmertaCharacterGuardedAuction.sol', sha256: 'f6d827b66f5dddd538624dacebc28acabc6de619f1f1c2a00328c8be84234dd3',
     schema: ['address', 'uint128', 'tuple', 'address', 'address'] },

@@ -997,4 +997,31 @@ contract OmertaHookTest is Test {
         // Second chunk sees cumulative drop from the pre-tx anchor -> strictly higher effective rate!
         assertGt(fee2 * (net1 + fee1), fee1 * (net2 + fee2), "second split sell pays strictly higher surge rate");
     }
+
+    function test_prior_buy_in_same_block_does_not_corrupt_surge_anchor() public {
+        vm.prank(safe);
+        hook.setSurge(1000, 50); // 9% base -> 10% ceiling at 50 bps sell impact
+
+        // Case 1: Large buy in block B followed by tiny sell must pay ~base rate, NOT surge ceiling.
+        _buyExactIn(10 ether);
+        (uint256 d0, uint256 r0, uint256 l0) = _owed(eth);
+        BalanceDelta tiny = _sellExactIn(0.01e18);
+        (uint256 d1, uint256 r1, uint256 l1) = _owed(eth);
+        uint256 tinyFee = (d1 + r1 + l1) - (d0 + r0 + l0);
+        uint256 tinyGross = uint256(uint128(int128(tiny.amount0()))) + tinyFee;
+        uint256 tinyBps = (tinyFee * 10000) / tinyGross;
+        assertLe(tinyBps, TAX_BPS + 5, "tiny sell after big buy must not trigger surge ceiling");
+
+        // Case 2: Large dump right after a big buy in a new block must trigger surge from post-buy peak,
+        // NOT diff == 0 back to the pre-buy price.
+        vm.roll(block.number + 1);
+        _buyExactIn(20 ether);
+        (uint256 a0, uint256 b0, uint256 c0) = _owed(eth);
+        BalanceDelta dump = _sellExactIn(20e18);
+        (uint256 a1, uint256 b1, uint256 c1) = _owed(eth);
+        uint256 dumpFee = (a1 + b1 + c1) - (a0 + b0 + c0);
+        uint256 dumpGross = uint256(uint128(int128(dump.amount0()))) + dumpFee;
+        uint256 dumpBps = (dumpFee * 10000) / dumpGross;
+        assertGt(dumpBps, TAX_BPS + 50, "dump after same-block buy must pay surge from post-buy high watermark");
+    }
 }

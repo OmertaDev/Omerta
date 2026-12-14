@@ -21,6 +21,7 @@ import {Actions} from "../../lib/v4-periphery/src/libraries/Actions.sol";
 
 interface ISingleGenesisAuctionOutcome {
     function isGraduated() external view returns (bool);
+    function tokensReceived() external view returns (bool);
 }
 
 interface ISingleGenesisAuction {
@@ -37,6 +38,7 @@ interface ISingleGenesisAuction {
     function endBlock() external view returns (uint64);
     function claimBlock() external view returns (uint64);
     function blockNumberish() external view returns (uint256);
+    function requiredCurrencyRaised() external view returns (uint256);
     function sweepCurrency() external;
 }
 
@@ -123,6 +125,7 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
             || auction_.launchGate() != address(this) || auction_.currency() != address(0)
             || auction_.token() != address(omr) || address(auction_.characterNft()) != address(characterNft)
             || auction_.claimBlock() != auction_.endBlock()
+            || auction_.requiredCurrencyRaised() < 2
             || auction_.blockNumberish() >= auction_.startBlock() || address(_key.hooks).code.length == 0) {
             revert BadConfiguration();
         }
@@ -268,14 +271,12 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
                     || address(auction).codehash != auctionCodeHash
                     || auction.blockNumberish() < auction.endBlock()
             ) revert WrongPhase();
-            // Finalize the auction checkpoint before reading graduation. Only an unactivated
-            // auction (reverting with TokensNotReceived) may skip checkpointing.
-            try auction.checkpoint() {} catch (bytes memory reason) {
-                if (reason.length < 4 || bytes4(reason) != bytes4(keccak256("TokensNotReceived()"))) {
-                    revert WrongPhase();
-                }
+            // Finalize the auction checkpoint before reading graduation. An unactivated auction
+            // (tokensReceived == false) cannot accept bids or graduate, so safe may recover reserve.
+            if (ISingleGenesisAuctionOutcome(address(auction)).tokensReceived()) {
+                auction.checkpoint();
+                if (ISingleGenesisAuctionOutcome(address(auction)).isGraduated()) revert WrongPhase();
             }
-            if (ISingleGenesisAuctionOutcome(address(auction)).isGraduated()) revert WrongPhase();
         }
         omr.safeTransfer(safe, omr.balanceOf(address(this)));
     }
