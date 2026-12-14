@@ -26,6 +26,7 @@ import * as S from '../social.ts';
 import * as Store from '../store.ts';
 import * as Router from '../router.ts';
 import * as Vig from '../vig.ts';
+import { modBanBodySchema, modRevokeBodySchema, modKillBodySchema, modConfiscateBodySchema } from '../schemas.ts';
 import * as W from '../growth.ts';
 
 export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSockets }: DomainValue) {
@@ -56,7 +57,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
 
     app.post('/v1/mod/loanhouse/fund', { preHandler: modAuth }, async (req: DomainValue) =>
       Loans.fundLoanHouse(pool, guardNumericInput(req.body?.amount, 'amount')));
-    app.post('/v1/mod/ban', { preHandler: modAuth }, async (req: DomainValue) => {
+    app.post('/v1/mod/ban', { preHandler: modAuth, schema: { body: modBanBodySchema } }, async (req: DomainValue) => {
       const { accountId, reason } = req.body || {};
       if (typeof accountId !== 'string' || !accountId.trim()) throw new G.GameError('args', 'accountId required.');
       const client = await pool.connect();
@@ -67,7 +68,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await A.invalidatePendingAuthFlows(client, accountId);
         await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
         await client.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
-          [accountId, 'ban', reason || null, 'mod']);
+          [accountId, 'ban', reason || null, req.modOperator || 'mod']);
         await client.query('COMMIT');
       } catch (e: DomainValue) {
         await client.query('ROLLBACK').catch(() => {});
@@ -78,7 +79,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       closeAccountSockets(accountId, 4003, 'banned'); // red-team R4 F1: cut the live intel feed now, not at their leisure
       return { ok: true };
     });
-    app.post('/v1/mod/revoke', { preHandler: modAuth }, async (req: DomainValue) => {
+    app.post('/v1/mod/revoke', { preHandler: modAuth, schema: { body: modRevokeBodySchema } }, async (req: DomainValue) => {
       const { accountId } = req.body || {};
       if (typeof accountId !== 'string' || !accountId.trim()) throw new G.GameError('args', 'accountId required.');
       const client = await pool.connect();
@@ -102,7 +103,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       closeAccountSockets(accountId, 4008, 'token_revoked'); // cut any live socket too
       return { ok: true };
     });
-    app.post('/v1/mod/kill', { preHandler: modAuth }, async (req: DomainValue) => {
+    app.post('/v1/mod/kill', { preHandler: modAuth, schema: { body: modKillBodySchema } }, async (req: DomainValue) => {
       const { characterId, reason } = req.body || {};
       if (typeof characterId !== 'string' || !characterId.trim()) throw new G.GameError('args', 'characterId required.');
       const client = await pool.connect();
@@ -143,7 +144,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         client.release();
       }
     });
-    app.post('/v1/mod/confiscate', { preHandler: modAuth }, async (req: DomainValue) => {
+    app.post('/v1/mod/confiscate', { preHandler: modAuth, schema: { body: modConfiscateBodySchema } }, async (req: DomainValue) => {
       const { characterId, amount } = req.body || {};
       if (typeof characterId !== 'string' || !characterId.trim()) throw new G.GameError('args', 'characterId required.');
       const client = await pool.connect();
@@ -186,7 +187,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await client.query('BEGIN');
         for (let i = 0; i < count; i++) {
           const code = generateInviteCode();
-          await client.query('INSERT INTO invite_codes (code, uses_left, created_by) VALUES ($1,$2,$3)', [code, uses, 'mod']);
+          await client.query('INSERT INTO invite_codes (code, uses_left, created_by) VALUES ($1,$2,$3)', [code, uses, req.modOperator || 'mod']);
           codes.push(code);
         }
         await client.query('COMMIT');

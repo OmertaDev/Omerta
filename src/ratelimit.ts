@@ -1,11 +1,15 @@
 import type { DomainValue } from './types.ts';
 import { capoPerksOf } from './rules.ts';
 
-const buckets = new Map<DomainValue, DomainValue>(); // key → {tokens, updatedAt}
+interface MemoryBucket {
+  tokens: number;
+  updatedAt: number;
+}
+const buckets = new Map<string, MemoryBucket>(); // key → {tokens, updatedAt}
 
 const BUCKET_TTL_MS = 5 * 60_000;
 const MAX_BUCKETS = 50_000;
-let sweeper: DomainValue = null;
+let sweeper: ReturnType<typeof setInterval> | null = null;
 function ensureSweeper() {
   if (sweeper) return;
   sweeper = setInterval(() => {
@@ -15,7 +19,7 @@ function ensureSweeper() {
   sweeper.unref?.(); // never hold the process open (clean test/CLI exit)
 }
 
-function takeMemory(key: DomainValue, ratePerSec: DomainValue, burst: DomainValue, now = Date.now()) {
+function takeMemory(key: string, ratePerSec: number, burst: number, now = Date.now()) {
   ensureSweeper();
   let b = buckets.get(key);
   if (!b) {
@@ -47,11 +51,14 @@ function takeMemory(key: DomainValue, ratePerSec: DomainValue, burst: DomainValu
 }
 
 let redis: DomainValue = null;
+// Wave 35 (#46): Authoritative Redis TIME inside Lua (no cross-replica Node clock skew) +
+// registered via defineCommand so ioredis transmits SHA-1 via EVALSHA instead of raw script text.
 const REDIS_TOKEN_BUCKET_LUA = `
 local rate = tonumber(ARGV[1])
 local burst = tonumber(ARGV[2])
-local now_ms = tonumber(ARGV[3])
-local ttl_ms = tonumber(ARGV[4])
+local ttl_ms = tonumber(ARGV[3])
+local t = redis.call('TIME')
+local now_ms = (tonumber(t[1]) * 1000) + math.floor(tonumber(t[2]) / 1000)
 local vals = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(vals[1])
 local ts = tonumber(vals[2])
@@ -76,12 +83,15 @@ redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', tostring(ts))
 redis.call('PEXPIRE', KEYS[1], ttl_ms)
 return { ok, retry_ms }
 `;
-async function takeRedis(key: DomainValue, ratePerSec: DomainValue, burst: DomainValue) {
+export const REDIS_TOKEN_BUCKET_SCRIPT = REDIS_TOKEN_BUCKET_LUA;
+async function takeRedis(key: string, ratePerSec: number, burst: number) {
   const safeRate = Number.isFinite(Number(ratePerSec)) && Number(ratePerSec) > 0 ? Number(ratePerSec) : 1;
   const safeBurst = Number.isFinite(Number(burst)) && Number(burst) > 0 ? Number(burst) : 1;
   const ttlMs = Math.max(5000, Math.ceil((safeBurst / safeRate) * 1000 * 2));
   try {
-    const res = await redis.eval(REDIS_TOKEN_BUCKET_LUA, 1, `rl:${key}`, String(safeRate), String(safeBurst), String(Date.now()), String(ttlMs));
+    const res = typeof redis.takeTokenBucket === 'function'
+      ? await redis.takeTokenBucket(`rl:${key}`, String(safeRate), String(safeBurst), String(ttlMs))
+      : await redis.eval(REDIS_TOKEN_BUCKET_LUA, 1, `rl:${key}`, String(safeRate), String(safeBurst), String(ttlMs));
     const ok = Number(Array.isArray(res) ? res[0] : 0) === 1;
     const rawRetry = Number(Array.isArray(res) ? res[1] : 1000);
     const retryMs = Number.isFinite(rawRetry) ? Math.max(1000, rawRetry) : 1000;
@@ -125,17 +135,20 @@ export async function initRateLimiter() {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
     });
+    if (typeof redis.defineCommand === 'function') {
+      redis.defineCommand('takeTokenBucket', { numberOfKeys: 1, lua: REDIS_TOKEN_BUCKET_LUA });
+    }
     redis.on('error', (err: DomainValue) => {
       console.warn('[ratelimit] redis connection error (local fallback active):', err?.message || err);
     });
-    console.log('[ratelimit] redis-backed atomic buckets');
+    console.log('[ratelimit] redis-backed atomic buckets (EVALSHA + Redis TIME)');
   }
 }
 
 const AGENT_RATE = 1 / 3, AGENT_BURST = 1;   // §10.2: hard, no burst
 const SWAP_RATE = 6 / 60, SWAP_BURST = 6;    // 6 per minute
 
-export async function checkAuthRateLimit({ ip }: DomainValue) {
+export async function checkAuthRateLimit({ ip }: { ip?: string }) {
   const take = redis ? takeRedis : takeMemory;
   const rate = Number(process.env.RATE_AUTH_PER_SEC || 1);
   const burst = Number(process.env.RATE_AUTH_BURST || 20);
@@ -143,7 +156,7 @@ export async function checkAuthRateLimit({ ip }: DomainValue) {
   return r.ok ? null : { retryAfter: r.retryAfter };
 }
 
-export async function checkReadLimit({ accountId }: DomainValue) {
+export async function checkReadLimit({ accountId }: { accountId: string }) {
   const take = redis ? takeRedis : takeMemory;
   const rate = Number(process.env.RATE_READ_PER_SEC || 15);
   const burst = Number(process.env.RATE_READ_BURST || 60);
@@ -151,13 +164,13 @@ export async function checkReadLimit({ accountId }: DomainValue) {
   return r.ok ? null : { retryAfter: r.retryAfter };
 }
 
-export async function checkObservationLimit({ accountId }: DomainValue) {
+export async function checkObservationLimit({ accountId }: { accountId: string }) {
   const take = redis ? takeRedis : takeMemory;
   const result = await take(`observation:${accountId}`, 3, 32);
   return result.ok ? null : { retryAfter: result.retryAfter };
 }
 
-export async function checkPublicRateLimit({ ip }: DomainValue) {
+export async function checkPublicRateLimit({ ip }: { ip?: string }) {
   const take = redis ? takeRedis : takeMemory;
   const rate = Number(process.env.RATE_PUBLIC_PER_SEC || 5);
   const burst = Number(process.env.RATE_PUBLIC_BURST || 30);

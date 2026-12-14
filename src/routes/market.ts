@@ -29,7 +29,23 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       },
     };
   };
-  app.get('/v1/market', async () => Market.marketBoard(pool));
+  app.get('/v1/market', async (req: DomainValue) => {
+    const board = await Market.marketBoard(pool);
+    const hasPaging = req.query?.limit !== undefined || req.query?.offset !== undefined;
+    const rawLimit = Number(req.query?.limit);
+    const rawOffset = Number(req.query?.offset);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+    const allListings = Array.isArray(board?.listings) ? board.listings : [];
+    const total = allListings.length;
+    if (!hasPaging && total <= 200) return board;
+    const page = allListings.slice(offset, offset + limit);
+    return {
+      ...board,
+      listings: page,
+      pagination: { total, limit, offset, hasMore: offset + page.length < total },
+    };
+  });
   app.post('/v1/market', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Market.listItem(ch, {
       kind: req.body?.kind, carId: req.body?.carId, boatId: req.body?.boatId, gunId: req.body?.gunId,

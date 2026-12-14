@@ -167,6 +167,10 @@ envVarGroups:
         value: "off"             # Flip to "on" once /v1/csp-report shows zero unexpected browser violations.
       - key: MEDIA_BASE_URL
         sync: false              # Optional HTTPS CDN origin (e.g. Cloudflare R2 custom domain) to offload /art/* static images & videos from Node.js.
+      - key: MOD_KEYS
+        sync: false              # Optional comma-separated per-operator named mod keys (e.g. "alice:secret1,bob:secret2") for attributed mod_actions & bans.
+      - key: SKIP_BOOT_DDL
+        value: "off"             # Set to "on" once preDeployCommand (npm run db:migrate) is verified to skip startup schema DDL locks entirely.
 
 services:
   # 1) the game server — serves the website (/), the admin dashboard (/admin), the wiki (/wiki), and the API
@@ -189,6 +193,7 @@ services:
     buildCommand: npm ci --omit=dev   # honour the audited lockfile exactly (npm install may re-resolve),
                                       # and keep devDependencies (playwright-core) OUT of the prod image.
                                       # Optional deps (@resvg/resvg-js) still install, so PNG cards work.
+    preDeployCommand: npm run db:migrate
     startCommand: npm start
     healthCheckPath: /health       # Readiness checks database connectivity; worker liveness remains informational.
                                    # (NOT /v1/session — that requires a login and returns 401, failing the check)
@@ -299,6 +304,8 @@ services:
       - fromGroup: omerta-secrets
       - key: NODE_ENV
         value: production
+      - key: PG_POOL_MAX
+        value: "12"              # Bounded pool for concurrent worker sweeps (40 api + 12 worker stays comfortably under pro-4gb limits).
       - key: DATABASE_URL
         fromDatabase:
           name: omerta-db

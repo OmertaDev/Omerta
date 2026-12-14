@@ -9,6 +9,8 @@ import { createEventGateway } from '../gateway/events.ts';
 import { registerMcpHttp } from '../mcp-http.ts';
 import { checkAuthRateLimit, rateLimitsEnabled } from '../ratelimit.ts';
 import { bus, GameError } from '../game.ts';
+import { isDbDown } from '../dbhealth.ts';
+import { reportUnhandledError } from '../observability.ts';
 
 const TOOL_ALIASES: DomainValue = Object.freeze({
   get_player_context: 'get_my_omerta_status',
@@ -163,8 +165,19 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       const errCode = typeof error?.code === 'string' ? error.code : '';
       const known = validStatus && (error instanceof GatewayError || (status <= 499 && /^[a-z][a-z0-9_]{1,79}$/.test(errCode)));
       const code = known && errCode ? errCode : 'gateway_unavailable';
+      const outStatus = known ? status : 503;
+      if (outStatus >= 500 && !isDbDown(error)) {
+        void reportUnhandledError(error, {
+          service: 'omerta-api',
+          surface: 'gateway',
+          method: req?.method,
+          url: req?.url,
+          reqId: req?.reqId,
+          statusCode: outStatus,
+        });
+      }
       if (known && status === 429) reply.header('retry-after', '60');
-      return reply.code(known ? status : 503).send({ error: code });
+      return reply.code(outStatus).send({ error: code });
     }
   };
   const gatewayAuth = respond(async (req: DomainValue, reply: DomainValue) => {

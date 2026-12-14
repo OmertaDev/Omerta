@@ -216,7 +216,8 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
       void connectSubscriber();
     },
     publish(envelope: DomainValue) {
-      if (closed || pubQueueDepth >= MAX_PUB_QUEUE) return Promise.resolve(false);
+      const priority = envelope?.kind === 'close_ws' || envelope?.kind === 'bye';
+      if (closed || (!priority && pubQueueDepth >= MAX_PUB_QUEUE)) return Promise.resolve(false);
       let raw: string;
       try { raw = JSON.stringify(envelope); } catch { return Promise.resolve(false); }
       if (Buffer.byteLength(raw, 'utf8') > MAX_NOTIFY_BYTES) return Promise.resolve(false);
@@ -254,6 +255,70 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
       if (pub) {
         try { await pub.end(); } catch {}
       }
+    },
+  };
+}
+
+// Wave 35 (#46): Optional Redis Pub/Sub transport activated automatically when REDIS_URL is configured.
+// Falls back seamlessly to PostgreSQL LISTEN/NOTIFY when REDIS_URL is unset ($0/mo default).
+export function createRedisPubSubTransport(redisUrl: string, { createClient = null }: DomainValue = {}) {
+  let sub: DomainValue = null;
+  let pub: DomainValue = null;
+  let listener: DomainValue = null;
+  let closed = false;
+  const makeRedis = async () => {
+    if (typeof createClient === 'function') return createClient(redisUrl);
+    const mod: DomainValue = await import('ioredis');
+    const Redis = mod.default || mod;
+    return new Redis(redisUrl, {
+      connectTimeout: 2500,
+      commandTimeout: 2000,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+    });
+  };
+  return {
+    kind: 'redis',
+    start(onMessage: DomainValue) {
+      listener = onMessage;
+      void (async () => {
+        try {
+          const [s, p] = await Promise.all([makeRedis(), makeRedis()]);
+          if (closed) {
+            await Promise.allSettled([s.quit?.(), p.quit?.()]);
+            return;
+          }
+          s.on?.('error', () => {});
+          p.on?.('error', () => {});
+          s.on?.('message', (channel: string, payload: string) => {
+            if (channel !== CLUSTER_CHANNEL || !listener || closed) return;
+            try { listener(JSON.parse(payload)); } catch { /* ignore malformed frame */ }
+          });
+          await s.subscribe?.(CLUSTER_CHANNEL);
+          sub = s;
+          pub = p;
+        } catch { /* non-fatal: local delivery continues */ }
+      })();
+    },
+    async publish(envelope: DomainValue) {
+      if (closed || !pub) return false;
+      try {
+        await pub.publish(CLUSTER_CHANNEL, JSON.stringify(envelope));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async close() {
+      closed = true;
+      listener = null;
+      const s = sub, p = pub;
+      sub = null; pub = null;
+      await Promise.allSettled([
+        s?.unsubscribe?.(CLUSTER_CHANNEL),
+        s?.quit?.(),
+        p?.quit?.(),
+      ]);
     },
   };
 }
@@ -303,11 +368,14 @@ export function createClusterCoordinator({
     };
   }
 
-  const transport = customTransport || createPostgresNotifyTransport(connectionString);
+  const redisUrl = String(process.env.REDIS_URL || '').trim();
+  const transport = customTransport
+    || (redisUrl ? createRedisPubSubTransport(redisUrl) : createPostgresNotifyTransport(connectionString));
   const remotePeers = new Map<DomainValue, DomainValue>(); // peerId -> { seenAt, seq, totalChunks, chunks: Map<idx, Array>, accounts: Map<accountId, obj> }
   let closed = false;
   let presenceSeq = 0;
   let presenceDebounce: DomainValue = null;
+  let lastBroadcastSnapshot = new Map<string, string>(); // accountId -> serialized entry for delta presence
 
   function prunePeers(now = Date.now()) {
     for (const [peerId, peer] of remotePeers) {
@@ -324,6 +392,13 @@ export function createClusterCoordinator({
     if (closed) return;
     const seq = ++presenceSeq;
     const all = [...wsCoverage.values()];
+    const nextSnap = new Map<string, string>();
+    for (const entry of all) {
+      if (entry && typeof entry.accountId === 'string') {
+        nextSnap.set(entry.accountId, JSON.stringify(entry));
+      }
+    }
+    lastBroadcastSnapshot = nextSnap;
     if (all.length === 0) {
       sendEnvelope({ kind: 'presence', seq, idx: 0, total: 1, accounts: [] });
       return;
@@ -335,11 +410,40 @@ export function createClusterCoordinator({
     }
   }
 
+  // Wave 35 (#46): Publish compact presence deltas (HSET/HDEL style) on connect/disconnect instead of
+  // re-serializing the entire online roster on every socket transition; full chunks still reconcile on heartbeat.
+  function broadcastPresenceDeltaNow() {
+    if (closed) return;
+    if (lastBroadcastSnapshot.size === 0 && wsCoverage.size > PRESENCE_CHUNK_SIZE) {
+      broadcastPresenceNow();
+      return;
+    }
+    const added: DomainValue[] = [];
+    const removed: string[] = [];
+    const nextSnap = new Map<string, string>();
+    for (const entry of wsCoverage.values()) {
+      if (!entry || typeof entry.accountId !== 'string') continue;
+      const sig = JSON.stringify(entry);
+      nextSnap.set(entry.accountId, sig);
+      if (lastBroadcastSnapshot.get(entry.accountId) !== sig) added.push(entry);
+    }
+    for (const prevId of lastBroadcastSnapshot.keys()) {
+      if (!nextSnap.has(prevId)) removed.push(prevId);
+    }
+    if (!added.length && !removed.length) return;
+    if (added.length > PRESENCE_CHUNK_SIZE || removed.length > PRESENCE_CHUNK_SIZE * 2) {
+      broadcastPresenceNow();
+      return;
+    }
+    lastBroadcastSnapshot = nextSnap;
+    sendEnvelope({ kind: 'presence_delta', seq: ++presenceSeq, added, removed });
+  }
+
   function schedulePresenceBroadcast() {
     if (closed || presenceDebounce) return;
     presenceDebounce = setTimeout(() => {
       presenceDebounce = null;
-      broadcastPresenceNow();
+      broadcastPresenceDeltaNow();
     }, 25);
     presenceDebounce.unref?.();
   }
@@ -389,6 +493,22 @@ export function createClusterCoordinator({
       for (const p of remotePeers.values()) {
         const hit = p.accounts.get(msg.accountId);
         if (hit) hit.agent = true;
+      }
+      return;
+    }
+
+    if (msg.kind === 'presence_delta' && Number.isInteger(msg.seq)) {
+      if (msg.seq < peer.seq) return;
+      peer.seq = msg.seq;
+      if (Array.isArray(msg.added)) {
+        for (const entry of msg.added) {
+          if (entry && typeof entry.accountId === 'string') peer.accounts.set(entry.accountId, entry);
+        }
+      }
+      if (Array.isArray(msg.removed)) {
+        for (const id of msg.removed) {
+          if (typeof id === 'string') peer.accounts.delete(id);
+        }
       }
       return;
     }
